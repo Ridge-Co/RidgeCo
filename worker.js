@@ -20226,9 +20226,17 @@ async function failRollupRun(env, opts) {
     else errors.push({ step: 'notify_p0', error: 'could not text the urgent-problem alert: ' + failTrim(JSON.stringify(r || {}), 200) });
   }
   if (plan.quiet.length) await finishNotify(plan.quiet);      // already texted by the older alert path; just record that Brett knows
+  let recon = null;   // #247: once a day, close "Fix:" queue rows whose check has stayed green (and reopen ones whose failure came back)
+  const reconKey = new Date(nowMs).toISOString().slice(0, 10);
+  if (String(cfg[FAIL_RECON_KEY] || '') !== reconKey) {
+    const before = errors.length;
+    try { recon = await failQueueReconcileRun(env, plan.all.filter(r => r._row), nowMs, errors); } catch (e) { errors.push({ step: 'queue_reconcile', error: String((e && e.message) || e).slice(0, 200) }); }
+    if (errors.length === before) { try { await failSetConfig(env, FAIL_RECON_KEY, reconKey); } catch (e) { errors.push({ step: 'queue_reconcile_date', error: String((e && e.message) || e).slice(0, 200) }); } }
+  }
   let digest = null;
   if (alertsOn) {
     digest = failDigestPlan(plan.all, nowMs, cfg[FAIL_DIGEST_KEY] || '');
+    if (digest && digest.text && recon && (recon.closed || recon.reopened)) digest.text += ` Queue: auto-closed ${recon.closed} fix row${recon.closed === 1 ? '' : 's'}, reopened ${recon.reopened}.`;
     if (digest) {
       let ok = true;
       if (digest.text) { let r; try { r = await sendSMS(env, cfg.admin_phone, digest.text); } catch (e) { r = { error: String((e && e.message) || e) }; } ok = failSmsOk(r); if (ok) texted++; else errors.push({ step: 'notify_digest', error: 'could not text the morning digest: ' + failTrim(JSON.stringify(r || {}), 200) }); }
