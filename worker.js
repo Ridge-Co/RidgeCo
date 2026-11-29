@@ -17729,8 +17729,18 @@ async function smsInboundSignatureGate(env, request, params) {
 async function handleInboundSMS(env, request) {
   const params=new URLSearchParams(await request.text());
   { const _sigDenied = await smsInboundSignatureGate(env, request, params); if (_sigDenied) return _sigDenied; }   // Nov 16 2026: Twilio signature check (log-only until Config SMS_INBOUND_SIGNATURE_MODE = enforce)
-  const from=params.get('From')||'', body=(params.get('Body')||'').trim().toUpperCase();
+  const from=params.get('From')||'', bodyRaw=(params.get('Body')||'').trim(), body=bodyRaw.toUpperCase();   // body = upper-cased copy for YES/NO only; bodyRaw is what gets stored and shown (queue #109)
   const vendors=await fetchTab(env,'Vendors'); const vendor=vendors.find(v=>v.Phone&&normalizePhone(v.Phone)===normalizePhone(from));
+  // queue #109: every accepted inbound text leaves one SMS_Logs row (last 4 digits + MessageSid only). A failed log write is reported by smsLogRecord.
+  await smsLogRecord(env, { WO_ID: '', Recipient_Type: 'inbound', Phone: '***' + smsIntakeLast4(from), Message: 'inbound text sid=' + String(params.get('MessageSid') || '') + (smsIntakeKeyword(bodyRaw) ? ' keyword=' + smsIntakeKeyword(bodyRaw) : ''), Status: 'received', Log_Source: 'sms-inbound', Message_Type: 'inbound' });
+  // queue #109: tenant texts become drafts in a review list, only when Config sms_intake_enabled = TRUE (blank = exactly the old behaviour below).
+  if (!(vendor && ['YES','Y','NO','N'].includes(body))) {
+    const _cfg = await fetchConfig(env);
+    if (smsIntakeOn(_cfg.sms_intake_enabled)) {
+      const _out = await smsIntakeRoute(env, { params, from: normalizePhone(from), bodyRaw, vendor, tenants: await fetchTab(env, 'Tenants'), cfg: _cfg });
+      if (_out) return _out;
+    }
+  }
   if(!vendor) return twilioResponse('Sorry, we could not find your vendor record. Please contact your coordinator.');
   const workorders=await fetchTab(env,'Work_Orders');
   const recentWO=workorders.filter(w=>w.Vendor_ID===vendor.ID&&w.Status==='Assigned').sort((a,b)=>new Date(b.Created_Date)-new Date(a.Created_Date))[0];
