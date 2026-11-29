@@ -365,6 +365,78 @@ ok(sres.ok && sres.p0_unack.length >= 1 && sres.p0_unack[0].where === 'receipt_p
 { const keep = SHEET; SHEET = null; sres = await L.failStatusForScheduler(env); SHEET = keep; ok(sres.ok === false && /could not read the failure ledger/.test(sres.error), 'if the ledger cannot be read the summary says so (the watcher then emails about it; never a quiet "nothing wrong")'); }
 ok(/function failStatusForScheduler/.test(src) && /failures: await failStatusForScheduler\(env\)/.test(grab('schedStatusHandler', 'async')), '/cron/status carries the ledger summary');
 
+console.log('\n#239: idea-pipeline health (watch_pipeline)');
+{
+  const N = Date.UTC(2026, 10, 29, 12, 0), D = 86400000, iso = (t) => new Date(t).toISOString();
+  const fresh = { digest_at: N - D, state_seen: true, radar_at: N - D, radar_nights: [{ items: 40 }, { items: 30 }, { items: 20 }], home: { last_event: 'COMPLETE', detail: '3 items' }, scout_at: N - 2 * D };
+  let w = L.watchHealthPlan(fresh, N);
+  ok(w.length === 0, 'plan: everything fresh raises nothing');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { digest_at: N - 4 * D }), N);
+  ok(w.length === 1 && w[0].key === 'watch_videos' && w[0].severity === 'P1' && w[0].where === 'watch_pipeline' && /since 2026-11-25 \(4 days\)/.test(w[0].message), 'plan: videos stale 4 days -> one P1 watch_videos naming the date and age');
+  ok(L.watchHealthPlan(Object.assign({}, fresh, { digest_at: N - 3 * D + 1000 }), N).length === 0, 'plan: just under 3 days is still fine');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { radar_at: N - 5 * D, home: { last_event: 'ERROR', detail: 'PC asleep' } }), N);
+  ok(w.length === 1 && w[0].key === 'watch_radar' && /PC asleep/.test(w[0].message), 'plan: radar stale -> watch_radar with the home runner text as the cause');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { radar_nights: [{ items: 3 }, { items: 1 }, { items: 0 }] }), N);
+  ok(w.length === 1 && w[0].key === 'watch_radar' && /almost nothing \(4 items/.test(w[0].message), 'plan: low-yield radar (4 items over 3 nights) is flagged');
+  ok(L.watchHealthPlan(Object.assign({}, fresh, { radar_nights: [{ items: 3 }] }), N).length === 0, 'plan: only one night of history known -> low-yield rule stays quiet');
+  ok(L.watchHealthPlan(Object.assign({}, fresh, { scout_at: N - 4 * D }), N).length === 0, 'plan: Scout 4 days old (Monday case) does NOT alarm: its limit is 5 days');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { scout_at: N - 6 * D }), N);
+  ok(w.length === 1 && w[0].key === 'watch_scout', 'plan: Scout 6 days old -> watch_scout');
+  w = L.watchHealthPlan({ unreadable: { file: 'home/status.json', why: 'GitHub answered HTTP 403' } }, N);
+  ok(w.length === 1 && w[0].key === 'watch_unreadable' && w[0].severity === 'P1' && /403/.test(w[0].message) && /GITHUB_READ_TOKEN/.test(w[0].message), 'plan: unreadable repo -> ONE watch_unreadable, P1, says how to fix');
+  w = L.watchHealthPlan({}, N);
+  ok(w.map(x => x.key).sort().join() === 'watch_radar,watch_scout,watch_videos', 'plan: missing fields are reported, never treated as healthy');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { digest_at: N - 9 * D, radar_at: N - 9 * D, scout_at: N - 9 * D }), N);
+  ok(w.length === 3, 'plan: all three stale -> three separate conditions');
+  ok(L.watchScoutNewest(['2026-11-20T00:00:00Z', '2026-11-27T00:00:00Z', '2026-11-28T00:00:00Z', 'junk'], ['scout-reuse-radar', 'scout-reuse-radar', 'Brett', 'scout-reuse-radar']) === Date.parse('2026-11-27T00:00:00Z'), 'scoutNewest: only Scout-filed rows count, newest wins, junk dates ignored');
+  ok(L.watchScoutNewest([], []) === null, 'scoutNewest: no rows -> null');
+
+  const files = (over) => (p) => {
+    const m = Object.assign({
+      'video-digests/state.json': { status: 200, body: { done: { a: iso(N - 5 * D), b: iso(N - 2 * D) } } },
+      'home/status.json': { status: 200, body: { last_event: 'COMPLETE', last_seen: iso(N - D), detail: 'ok' } },
+      'radar/shortlist/latest.json': { status: 200, body: { generated: iso(N - D), items: [1, 2, 3] } },
+      'radar/shortlist': { status: 200, body: [{ name: 'latest.json' }, { name: '2026-11-27.json' }, { name: '2026-11-28.json' }, { name: '2026-11-26.json' }] },
+      'radar/shortlist/2026-11-28.json': { status: 200, body: { generated: iso(N - 2 * D), items: [1] } },
+      'radar/shortlist/2026-11-27.json': { status: 200, body: { generated: iso(N - 3 * D), items: [] } },
+    }, over || {});
+    return m[p] || { status: 404, body: 'nf' };
+  };
+  const envG = { GITHUB_READ_TOKEN: 'ghp_abc123' };
+  GH = files(); GH_CALLS = [];
+  let c = await L.watchHealthCollect(envG, N, N - D);
+  ok(!c.unreadable && c.digest_at === N - 2 * D && c.radar_nights.length === 3 && c.radar_nights[0].items === 3 && c.scout_at === N - D, 'collect: reads newest digest, radar history (latest + 2 dated files) and passes the Scout time through');
+  ok(L.watchHealthPlan(c, N).length === 1 && L.watchHealthPlan(c, N)[0].key === 'watch_radar', 'collect+plan: 3+1+0 = 4 items over 3 nights -> low-yield flagged end to end');
+  GH = files({ 'home/status.json': { status: 403, body: 'no' } });
+  c = await L.watchHealthCollect(envG, N, null);
+  ok(c.unreadable && c.unreadable.file === 'home/status.json' && /HTTP 403/.test(c.unreadable.why), 'collect: a 403 becomes an unreadable result naming the file and status (never a quiet pass)');
+  c = await L.watchHealthCollect({}, N, null);
+  ok(c.unreadable && /no GITHUB_READ_TOKEN/.test(c.unreadable.why), 'collect: no token -> unreadable, not healthy');
+  GH = files({ 'radar/shortlist': { status: 404, body: 'nf' } });
+  c = await L.watchHealthCollect(envG, N, null);
+  ok(!c.unreadable && c.radar_nights.length === 1, 'collect: a missing history folder only turns off the low-yield rule');
+
+  // full path: cache, call counter, rows appear and clear themselves, no Fix: queue row
+  reset(); GH = files({ 'video-digests/state.json': { status: 200, body: { done: { a: iso(N - 6 * D) } } } }); GH_CALLS = [];
+  SHEET.Ops_Build_Queue = [['ID', 'Timestamp', 'Approved_By'], ['1', iso(N - 2 * D), 'scout-reuse-radar']];
+  SHEET.Message_Queue = [['ID', 'Status', 'Active', 'Send_After', 'Created_Date']];
+  const envF = { GITHUB_READ_TOKEN: 'ghp_abc123' };
+  let r1 = await L.failRollupRun(envF, { nowMs: N });
+  const callsAfterFirst = GH_CALLS.length;
+  let rowV = SHEET.Failures.slice(1).find(x => x[1] === 'cond|watch_videos');
+  ok(rowV && rowV[2] === 'P1' && rowV[10] === 'open' && /since 2026-11-23/.test(rowV[5]), 'rollup: stale videos open one P1 Needs Attention row with the cause text');
+  ok(callsAfterFirst > 0, 'rollup: GitHub was read on the first pass');
+  await L.failRollupRun(envF, { nowMs: N + 900000 }); await L.failRollupRun(envF, { nowMs: N + 1800000 });
+  ok(GH_CALLS.length === callsAfterFirst, 'rollup: later 15-minute passes reuse the 20 h cache (no more GitHub calls)');
+  ok(L.failQueuePlan(SHEET.Failures.slice(1).map(x => ({ ID: x[0], Fingerprint: x[1], Severity: x[2], Status: x[10], First_Seen: iso(N - 3 * D), Notes: '' })), N + 2 * D).every(x => !/^cond\|watch_/.test(x.Fingerprint)), 'queue plan: watch rows never become "Fix:" build rows');
+  GH = files(); GH_CALLS = [];
+  await L.failRollupRun(envF, { nowMs: N + 21 * 3600000 });
+  ok(SHEET.Failures.slice(1).find(x => x[1] === 'cond|watch_videos')[10] === 'fixed', 'rollup: once the data is fresh the next daily pass closes the row by itself');
+  GH = files({ 'video-digests/state.json': { status: 403, body: 'x' } }); SHEET.Config = SHEET.Config.filter(x => x[0] !== 'failure_invariants_json');
+  let rr = await L.failRollupRun(envF, { nowMs: N + 50 * 3600000 });
+  ok(SHEET.Failures.slice(1).some(x => x[1] === 'cond|watch_unreadable' && x[2] === 'P1' && x[10] === 'open') && rr.ok !== false, 'rollup: a GitHub 403 raises watch_unreadable and does not fail the job');
+  GH = null;
+}
 console.log('\nWiring (static) + telemetry bridge');
 const lt = grab('logTelemetry', 'async');
 ok(/Success == null \? '' : rec\.Success\)\.toUpperCase\(\) === 'FALSE'/.test(lt) && /reportFailure\(env/.test(lt), 'logTelemetry mirrors every Success=FALSE row into the ledger');
