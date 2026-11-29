@@ -59,7 +59,9 @@ const schedStatus = () => ({ overdue: OVERDUE.map(o => o.name), jobs: Object.fro
 const SCHED_STATE_KEY = 'Scheduler_State';
 const OPS_QUEUE_TAB = 'Ops_Build_Queue', OPS_QUEUE_COLS = ['ID', 'Timestamp', 'Title', 'Rank', 'Problem', 'Impact', 'Effort', 'Tag', 'First_Step', 'Review_TS', 'Status', 'Approved_By', 'Risk_Class', 'Lens', 'Requires_Spend', 'Spend_Note', 'Workaround'];
 let TWILIO, QUEUE_FAIL;
-const fetch = async (url) => { if (TWILIO instanceof Error) throw TWILIO; return { ok: TWILIO.status === undefined ? true : TWILIO.status < 400, status: TWILIO.status || 200, text: async () => JSON.stringify(TWILIO.body) }; };
+let GH = null, GH_CALLS = [];   // #239: fake GitHub; GH(path) returns { status, body } or null
+const fetch = async (url) => { if (/api\.github\.com/.test(url)) { const p = String(url).split('/contents/')[1]; GH_CALLS.push(p); const g = GH ? GH(p) : null; if (!g) throw new Error('no fake github'); return { ok: g.status < 400, status: g.status, text: async () => typeof g.body === 'string' ? g.body : JSON.stringify(g.body) }; }
+  if (TWILIO instanceof Error) throw TWILIO; return { ok: TWILIO.status === undefined ? true : TWILIO.status < 400, status: TWILIO.status || 200, text: async () => JSON.stringify(TWILIO.body) }; };
 const ensureColumns = async () => {};
 const addRow = async (env, tab, obj) => { if (QUEUE_FAIL) return { status: 500, clone() { return this; }, async json() { return {}; } }; const t = SHEET[tab] || (SHEET[tab] = [OPS_QUEUE_COLS.slice()]); const id = String(t.length); t.push(OPS_QUEUE_COLS.map(c => c === 'ID' ? id : (obj[c] === undefined ? '' : String(obj[c])))); return { status: 200, clone() { return this; }, async json() { return { id }; } }; };
 const constLine = (n) => { const m = new RegExp('^const ' + n + ' = .*;$', 'm').exec(src); if (!m) throw new Error('missing const ' + n); return m[0]; };
