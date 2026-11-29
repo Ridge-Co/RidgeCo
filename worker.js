@@ -594,6 +594,8 @@ const _hubWorkerCore = {
         if (path === '/workorders')             return await getWorkOrdersList(env, url);
         if (path === '/wo-tenants')             return await listWOTenants(env, url);
         if (path === '/intake-queue')           return await intakeQueueList(env);
+        if (path === '/sms-intake')             return await smsIntakeList(env);   // queue #109: admin only (in no portal scope, no narrow-token list)
+        if (path === '/sms-intake/media')       return await smsIntakeMediaProxy(env, url);
         if (path === '/time-entries')           return await listTimeEntries(env, url);
         if (path === '/receipts')               return await listReceipts(env, url);
         if (path === '/receipts-billed')        return await listBilledReceipts(env, url);
