@@ -20459,6 +20459,17 @@ async function failInvariantsCollect(env, nowMs) {
       if (tab === 'Ops_Build_Queue') queueHdr = hdr[0] || [];   // reused below for the Scout check, no second header read
     } catch (e) { if (!isMissingTabError(e)) note('duplicate_ids:' + tab, e); }
   }
+  try {   // #239: idea-pipeline health. The queue read is two single columns; GitHub is read here only, so at most once per 20 h
+    let scoutAt = null;
+    if (queueHdr) {
+      const ti = queueHdr.findIndex(h => h === 'Timestamp'), ai = queueHdr.findIndex(h => h === 'Approved_By');   // -1 = column missing, handled below
+      if (ti >= 0 && ai >= 0) {
+        const colVals = async (i) => (await sheetsRequest(env, 'GET', `/values/Ops_Build_Queue!${col(i)}2:${col(i)}`)).values || [];
+        scoutAt = watchScoutNewest((await colVals(ti)).map(r => r[0]), (await colVals(ai)).map(r => r[0]));
+      }
+    }
+    data.watch = await watchHealthCollect(env, nowMs, scoutAt);
+  } catch (e) { note('watch_pipeline', e); }
   try {
     const vals = (await sheetsRequest(env, 'GET', `/values/${MSG_QUEUE_TAB}`)).values || [];
     const hd = vals[0] || [];
