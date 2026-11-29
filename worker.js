@@ -20356,6 +20356,71 @@ function failInvariantItems(data) {
   for (const e of (data.errors || [])) out.push({ key: 'inv:check_failed:' + e.check, system: 'hub', where: 'integrity_check:' + e.check, severity: 'P1', message: `The daily check "${e.check}" itself could not run: ${failTrim(e.error, 200)}` });
   return out.slice(0, 25);
 }
+// Pure (#239). inputs = { unreadable: {file, why} | null, digest_at: ms|null, state_seen: bool, radar_at: ms|null, radar_nights: [{generated, items}], home: {last_event, last_seen, detail}|null, scout_at: ms|null }.
+// Returns zero to four P1 conditions that clear themselves when the data is fresh again. Never throws.
+function watchHealthPlan(inputs, nowMs) {
+  const inp = inputs || {}, out = [];
+  const ago = (t) => { const d = Math.floor((nowMs - t) / WATCH_DAY_MS); return d + ' day' + (d === 1 ? '' : 's'); };
+  const dateOf = (t) => new Date(t).toISOString().slice(0, 10);
+  const mk = (key, message) => out.push({ key, system: 'hub', where: 'watch_pipeline', severity: 'P1', message });
+  if (inp.unreadable) {
+    mk('watch_unreadable', 'Idea pipeline: the Hub cannot read the watch pipeline files (' + failTrim(inp.unreadable.file, 60) + '): ' + failTrim(inp.unreadable.why, 160) + '. Fix: give the Worker secret GITHUB_READ_TOKEN read access to the repo ' + WATCH_REPO + ' (never paste a token into chat).');
+    return out;
+  }
+  const limit = WATCH_STALE_DAYS * WATCH_DAY_MS;
+  const homeNote = inp.home && (inp.home.last_event || inp.home.detail) ? ' Home runner last said: ' + failTrim((inp.home.last_event || '') + (inp.home.detail ? ' (' + inp.home.detail + ')' : ''), 140) + '.' : '';
+  if (!(typeof inp.digest_at === 'number' && isFinite(inp.digest_at))) mk('watch_videos', 'Idea pipeline: the Video Watcher has no digests on record at all.' + (inp.state_seen ? ' Cause: its state file has no finished videos.' : ' Cause: its state file is empty or missing.'));
+  else if (nowMs - inp.digest_at > limit) mk('watch_videos', 'Idea pipeline: no new video digests since ' + dateOf(inp.digest_at) + ' (' + ago(inp.digest_at) + '). Cause: the Watcher is not finding new videos in any source, or did not run (check its GitHub Action).');
+  const nights = Array.isArray(inp.radar_nights) ? inp.radar_nights.slice(0, 3) : [];
+  if (!(typeof inp.radar_at === 'number' && isFinite(inp.radar_at))) mk('watch_radar', 'Idea pipeline: the Repo Radar has no shortlist on record.' + homeNote);
+  else if (nowMs - inp.radar_at > limit) mk('watch_radar', 'Idea pipeline: no new Repo Radar shortlist since ' + dateOf(inp.radar_at) + ' (' + ago(inp.radar_at) + '). Cause: the home PC did not run or the runner hit an error.' + homeNote);
+  else if (nights.length >= 3) {
+    const total = nights.reduce((n, x) => n + (Number(x.items) || 0), 0);
+    if (total < WATCH_RADAR_MIN_ITEMS_3D) mk('watch_radar', 'Idea pipeline: the Repo Radar ran but found almost nothing (' + total + ' item' + (total === 1 ? '' : 's') + ' over the last 3 nights, needs at least ' + WATCH_RADAR_MIN_ITEMS_3D + '). Its needs list is probably stale (see queue #240).' + homeNote);
+  }
+  const slim = WATCH_SCOUT_STALE_DAYS * WATCH_DAY_MS;
+  if (!(typeof inp.scout_at === 'number' && isFinite(inp.scout_at))) mk('watch_scout', 'Idea pipeline: no Scout-filed row found in the build queue.');
+  else if (nowMs - inp.scout_at > slim) mk('watch_scout', 'Idea pipeline: the Scout has filed nothing since ' + dateOf(inp.scout_at) + ' (' + ago(inp.scout_at) + '; it normally runs Monday and Thursday).');
+  return out;
+}
+// IO (#239). Reads the three pipeline files from the private data repo with GITHUB_READ_TOKEN. Any refusal becomes one watch_unreadable condition, never a silent pass.
+async function watchHealthCollect(env, nowMs, scoutAt) {
+  const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';
+  const base = 'https://api.github.com/repos/' + WATCH_REPO + '/contents/';
+  if (!tok) return { unreadable: { file: WATCH_REPO, why: 'no GITHUB_READ_TOKEN is set on the Worker' } };
+  if (/[^\x21-\x7e]/.test(tok)) return { unreadable: { file: WATCH_REPO, why: 'GITHUB_READ_TOKEN has a space or odd character in it' } };
+  const hdr = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github.raw+json', 'Authorization': 'Bearer ' + tok };
+  const get = async (path) => {
+    let r;
+    try { r = await fetch(base + path, { headers: hdr }); } catch (e) { const x = new Error('network error: ' + String((e && e.message) || e).slice(0, 100)); x.file = path; throw x; }
+    if (!r.ok) { const x = new Error('GitHub answered HTTP ' + r.status); x.file = path; throw x; }
+    return await r.text();
+  };
+  try {
+    const st = JSON.parse(await get('video-digests/state.json'));
+    const times = Object.values((st && st.done) || {}).map(v => Date.parse(v)).filter(t => isFinite(t));
+    const home = JSON.parse(await get('home/status.json'));
+    const latest = JSON.parse(await get('radar/shortlist/latest.json'));
+    const radarAt = Date.parse(latest && latest.generated);
+    const nights = [{ generated: radarAt, items: Array.isArray(latest && latest.items) ? latest.items.length : 0 }];
+    try {   // the two nights before it, when the folder lists dated shortlists; if not, the low-yield rule simply stays quiet (needs 3 nights)
+      const listing = JSON.parse(await get('radar/shortlist'));
+      const files = (Array.isArray(listing) ? listing : []).map(f => String(f && f.name || '')).filter(n => /\.json$/.test(n) && n !== 'latest.json').sort().reverse().slice(0, 2);
+      for (const f of files) { const j = JSON.parse(await get('radar/shortlist/' + f)); nights.push({ generated: Date.parse(j && j.generated), items: Array.isArray(j && j.items) ? j.items.length : 0 }); }
+    } catch (e) { nights.histErr = String((e && e.message) || e).slice(0, 80); }   // silent-ok: optional radar history, the staleness checks still run; the reason is kept on the result
+    return { digest_at: times.length ? Math.max.apply(null, times) : null, state_seen: !!st, radar_at: isFinite(radarAt) ? radarAt : null, radar_nights: nights, home: { last_event: home && home.last_event, last_seen: home && home.last_seen, detail: home && home.detail }, scout_at: scoutAt };
+  } catch (e) { return { unreadable: { file: e && e.file ? e.file : 'pipeline files', why: String((e && e.message) || e).slice(0, 160) } }; }
+}
+// Pure. Newest Timestamp among Ops_Build_Queue rows the Scout filed. timestamps / approvers are parallel column arrays.
+function watchScoutNewest(timestamps, approvers) {
+  let best = null;
+  for (let i = 0; i < approvers.length; i++) {
+    if (String(approvers[i] || '').trim() !== 'scout-reuse-radar') continue;
+    const t = Date.parse(timestamps[i]);
+    if (isFinite(t) && (best === null || t > best)) best = t;
+  }
+  return best;
+}
 // Pure. Ids that appear more than once in a column (blank ids ignored).
 function failDuplicateIds(ids) {
   const seen = new Set(), dup = new Set();
