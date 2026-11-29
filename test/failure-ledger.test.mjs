@@ -57,7 +57,9 @@ const SCHED_TOKEN_MIN_LEN = 24, SCHED_TOKEN_KEY = 'Scheduler_Token';
 const schedEffective = () => ({ jobs: [] });
 const schedStatus = () => ({ overdue: OVERDUE.map(o => o.name), jobs: Object.fromEntries(OVERDUE.map(o => [o.name, { overdue_reason: o.reason }])), tick_age_min: 3 });
 const SCHED_STATE_KEY = 'Scheduler_State';
-const OPS_QUEUE_TAB = 'Ops_Build_Queue', OPS_QUEUE_COLS = ['ID', 'Timestamp', 'Title', 'Rank', 'Problem', 'Impact', 'Effort', 'Tag', 'First_Step', 'Review_TS', 'Status', 'Approved_By', 'Risk_Class', 'Lens', 'Requires_Spend', 'Spend_Note', 'Workaround'];
+const OPS_QUEUE_TAB = 'Ops_Build_Queue', OPS_QUEUE_COLS = ['ID', 'Timestamp', 'Title', 'Rank', 'Problem', 'Impact', 'Effort', 'Tag', 'First_Step', 'Review_TS', 'Status', 'Approved_By', 'Risk_Class', 'Lens', 'Requires_Spend', 'Spend_Note', 'Workaround', 'PR_Number', 'Build_State', 'Build_Updated', 'Held_Note'];
+let QUEUE_WRITE_FAIL = false;   // #247: fake of updateQueueRowOrThrow (writes by header name, like the real one)
+const updateQueueRowOrThrow = async (env, id, fields) => { if (QUEUE_WRITE_FAIL) throw new Error('queue row #' + id + ' could not be updated (HTTP 500)'); const t = SHEET[OPS_QUEUE_TAB]; const ri = t.findIndex((r, i) => i > 0 && String(r[0]) === String(id)); if (ri < 0) throw new Error('queue row #' + id + ' could not be updated (HTTP 404)'); for (const [k, v] of Object.entries(fields)) { const ci = t[0].indexOf(k); if (ci < 0) throw new Error('no column ' + k); t[ri][ci] = String(v); } };
 let TWILIO, QUEUE_FAIL;
 const fetch = async (url) => { if (TWILIO instanceof Error) throw TWILIO; return { ok: TWILIO.status === undefined ? true : TWILIO.status < 400, status: TWILIO.status || 200, text: async () => JSON.stringify(TWILIO.body) }; };
 const ensureColumns = async () => {};
