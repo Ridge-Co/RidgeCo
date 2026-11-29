@@ -20456,6 +20456,7 @@ async function failInvariantsCollect(env, nowMs) {
       const c = col(idx);
       const vals = (await sheetsRequest(env, 'GET', `/values/${tab}!${c}2:${c}`)).values || [];
       data.dup.push({ tab, ids: failDuplicateIds(vals.map(r => r[0])) });
+      if (tab === 'Ops_Build_Queue') queueHdr = hdr[0] || [];   // reused below for the Scout check, no second header read
     } catch (e) { if (!isMissingTabError(e)) note('duplicate_ids:' + tab, e); }
   }
   try {
