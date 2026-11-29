@@ -227,7 +227,7 @@ res = await L.failRollupRun(env, { nowMs: T0 + 900000 });
 ok(SMS.length === 1, 'when Brett switches alerts on, the backlog of urgent problems is texted (once)');
 ok(SHEET.Failures.slice(1).find(x => x[1] === 'cond|alerts_off')[10] === 'fixed', 'and the "alerts are OFF" row clears itself');
 // SMS failure retried
-reset(); SMS_RESULT = { code: 21608, message: 'unverified' };
+reset(); SMS_RESULT = { code: 21608, message: 'unverified' }; quietInv();
 await L.reportFailure(env, { where: 'scheduler_job', message: 'boom' });
 res = await L.failRollupRun(env, { nowMs: T0 });
 ok(res.ok === false && res.errors.some(e => e.step === 'notify_p0') && !SHEET.Failures.slice(1).find(x => x[4] === 'scheduler_job')[11], 'a failed alert text is reported as a job error and the row stays un-notified');
