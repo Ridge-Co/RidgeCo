@@ -41991,6 +41991,8 @@ function formatPhoneDisplay(phone) {
 // ONE place for the wording of the texts the demo "send me a test" button can send. The real handlers and the test button both build their text here,
 // so a test text is always the real copy and a wording change cannot drift between the two. Pure: every value arrives as a plain argument.
 const SMS_MSG = {
+  // queue #109: the optional acknowledgement to a tenant whose text became a draft (Config sms_intake_ack_enabled, default OFF). Deliberately does not say a work order exists yet.
+  tenantIntakeAck: (o) => o.es ? `Ridge Co: recibimos su mensaje sobre ${o.address}. Lo revisaremos y le daremos seguimiento.${o.phone ? ' Para una emergencia llame al ' + o.phone + '.' : ''}` : `Ridge Co: we got your message about ${o.address}. We will review it and follow up.${o.phone ? ' For an emergency call ' + o.phone + '.' : ''}`,
   ownerJobReceived: (o) => `Hi ${o.first}, new ${o.trade || 'General'} request from your tenant at ${o.where}: ${smsShort(o.description, 80) || '(no description)'}. We'll update you once it's scheduled. Ref: ${o.woId}.`,   // D-16: shortened, description cut to 80
   tenantJobReceived: (o) => `Hi ${o.first}, we've received your ${o.trade || 'General'} request at ${o.address} and it's pending assignment and scheduling. We'll be in touch. Ref: ${o.woId}. ${TENANT_STOP_NOTE}`,
   tenantJobAssigned: (o) => `Hi ${o.first}, your ${o.label} has been assigned to ${o.vendorName || 'a technician'}${o.vendorPhone ? ' (' + o.vendorPhone + ')' : ''}. They will contact you to schedule. Ref: ${o.woId}.`,
