@@ -20334,7 +20334,11 @@ const FAIL_INV_STUCK_AFTER_MS = 6 * 3600000;
 const FAIL_TWILIO_P0_USD = 10, FAIL_TWILIO_P1_USD = 25;
 const FAIL_QUEUE_AFTER_MS = 24 * 3600000;
 const FAIL_QUEUE_MAX_PER_RUN = 3;
-const FAIL_NO_QUEUE_KEYS = ['alerts_off', 'no_admin_phone', 'dead_man_off'];   // switches Brett flips himself; not build work
+const FAIL_NO_QUEUE_KEYS = ['alerts_off', 'no_admin_phone', 'dead_man_off', 'watch_videos', 'watch_radar', 'watch_scout', 'watch_unreadable'];   // switches Brett flips himself, and watch-pipeline starvation notices (a prompt to look, not a code bug); not build work
+// Queue #239 (Nov 29 2026): the idea pipeline (Video Watcher, Repo Radar, Scout) must not go quiet unnoticed.
+const WATCH_REPO = 'brett332/data';
+const WATCH_STALE_DAYS = 3, WATCH_SCOUT_STALE_DAYS = 5, WATCH_RADAR_MIN_ITEMS_3D = 5;   // the Scout runs Mon and Thu, so it gets 5 days
+const WATCH_DAY_MS = 86400000;
 
 // Pure. data = { dup: [{tab, ids:[...]}], mq: {stuck, oldest_hours, failed24} | null, twilio: {balance} | null, errors: [{check, error}] }.
 function failInvariantItems(data) {
