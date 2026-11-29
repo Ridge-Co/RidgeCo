@@ -216,7 +216,8 @@ await L.reportFailure(env, { where: 'scheduler_job', message: 'deposit_paid: ok:
 res = await L.failRollupRun(env, { nowMs: T0 + 30 * 60000 });
 ok(res.events_in === 1 && SHEET.Failures.slice(1).find(x => x[4] === 'scheduler_job')[9] === '3' && SMS.length === smsAfter1, 'a new occurrence bumps the count without re-texting inside 6 h');
 // alerts off: recorded, not texted, and the condition tells Brett why
-reset([]); SHEET.Config[0][1] = 'FALSE';
+const quietInv = () => SHEET.Config.push(['failure_invariants_json', JSON.stringify({ at: T0, items: [], balance: null })]);   // #239: no GitHub token in this fake world, so the real check would add a watch_unreadable row; these two tests are about alert texting
+reset([]); SHEET.Config[0][1] = 'FALSE'; quietInv();
 await L.reportFailure(env, { where: 'scheduler_job', message: 'boom' });
 res = await L.failRollupRun(env, { nowMs: T0 });
 ok(SMS.length === 0 && res.alerts_on === false, 'alerts switched off: nothing texted');
