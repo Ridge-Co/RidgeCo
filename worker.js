@@ -917,6 +917,12 @@ const _hubWorkerCore = {
         }
         if (path === '/intake/email')             return await intakeEmail(env, body);
         if (path === '/intake/retry')             return await intakeRetry(env, body);
+        if (path === '/sms-intake/confirm')       return await smsIntakeConfirm(env, body);
+        if (path === '/sms-intake/add-to-wo')     return await smsIntakeAddToWO(env, body);
+        if (path === '/sms-intake/dismiss')       return await smsIntakeDismiss(env, body);
+        if (path === '/sms-intake/restore')       return await smsIntakeRestore(env, body);
+        if (path === '/sms-intake/link')          return await smsIntakeLink(env, body);
+        if (path === '/sms-intake/retry-photos')  return await smsIntakeRetryPhotos(env, body);
         if (path === '/intake/delivery-email')    return await deliveryEmailIntake(env, _idEmail ? Object.assign({}, body, { mailbox: _idEmail, mailbox_claimed: String(body && body.mailbox || '').slice(0, 120) }) : body);   // a verified identity replaces whatever mailbox the body claims   // Oct 23 2026: store delivery emails (INTAKE_TOKEN or WORKER_SECRET)
         if (path === '/workorder/update')         return await updateRow(env, 'Work_Orders', body.id, body.fields);
         if (path === '/wo/max-price')             return await setWoMaxPrice(env, body);   // ADMIN-ONLY (not in ROLE_SCOPES): set / clear the vendor max price
