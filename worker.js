@@ -10079,7 +10079,7 @@ async function intakeQueueList(env) {
   let all;
   try { all = await fetchTab(env, INTAKE_TAB); }
   catch (e) { if (isMissingTabError(e)) return json([]); throw e; }   // GET never creates the tab
-  return json(all.map(({ Raw_Body, Parsed_JSON, ...rest }) => rest).reverse());
+  return json(all.map(({ Raw_Body, Parsed_JSON, Media_JSON, ...rest }) => rest).reverse());
 }
 
 // POST /workorder/self-serve { vendor_id, property_id, trade?, description, approval_source,
