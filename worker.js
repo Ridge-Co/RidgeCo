@@ -17760,8 +17760,8 @@ async function handleInboundSMS(env, request) {
     if(config.admin_phone) await sendSMS(env,config.admin_phone,`❌ ${vendorName} declined ${recentWO.ID}. Needs reassignment.`);
     return twilioResponse(vendor.Language==='es'?`Entendido. Su coordinador ha sido notificado.`:`Understood. Your coordinator has been notified.`);
   }
-  await logSMS(env,recentWO.ID,'vendor_reply',vendor.ID,from,body);
-  if(config.admin_phone) await sendSMS(env,config.admin_phone,`💬 ${vendorName} replied to ${recentWO.ID}: "${body}"`);
+  await logSMS(env,recentWO.ID,'vendor_reply',vendor.ID,from,bodyRaw);
+  if(config.admin_phone) await sendSMS(env,config.admin_phone,`💬 ${vendorName} replied to ${recentWO.ID}: "${bodyRaw}"`);
   return twilioResponse(`Message received. Your coordinator will follow up.`);
 }
 
