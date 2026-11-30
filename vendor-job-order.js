@@ -127,6 +127,7 @@ var JobOrder = (function () {
     return {
       jobDone: !w || hasBill(woId) || isDone(w.Status),
       afterPhotos: _after[woId] === undefined ? null : _after[woId],
+      afterSkipped: isSkipped(w),
       description: (document.getElementById('bill-invdesc') || {}).value || '',
       receipts: receipts
     };
