@@ -822,6 +822,8 @@ const _hubWorkerCore = {
         try { body = await request.json(); } catch (e) { body = {}; }
         // Max price (Nov 5 2026): only the admin can set or change it. A tenant / owner / vendor session can never create or edit it, whatever they put in the body.
         if (callerRole && body && typeof body === 'object') { delete body.max_price; delete body.Max_Price; if (body.fields && typeof body.fields === 'object') delete body.fields.Max_Price; }
+        // Silent work orders (Nov 30 2026): the same rule - a tenant / owner / vendor session can never make a job Silent or skip a message, whatever they put in the body.
+        if (callerRole && body && typeof body === 'object') { delete body.notify_mode; delete body.Notify_Mode; delete body.notify_skip; delete body.skip; if (body.fields && typeof body.fields === 'object') delete body.fields.Notify_Mode; }
         if (callerRole) {
           const _mmb = sessionIdentityMismatch(callerRole, callerSessionId, null, body);
           if (_mmb) return await denySessionIdentity(env, path, callerRole, callerSessionId, _mmb);
