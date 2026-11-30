@@ -80,8 +80,14 @@ test('Worker wiring: routes, test guard, columns, copies, sweep, portal strip', 
 
 test('Preview and send share the same gate decision (parity)', () => {
   assert.match(worker, /function smsGateEvalFor\(/);
+  const norm = (s) => s.replace(/\/\/[^\n]*/g, '').replace(/\s+/g, ' ').trim();
+  const ev = /function smsGateEvalFor[\s\S]*?\n}\n/.exec(worker)[0];
+  const evBody = norm(ev.slice(ev.indexOf('{') + 1, ev.lastIndexOf('}'))).replace(/^(.*)return smsGateDecision\(/, '$1const { sendOk, gateSnapshot } = smsGateDecision(').replace(/;$/, '');
+  const sendSrc = worker.slice(worker.lastIndexOf('const propertyOn = smsToggleOn(opts.property'));
+  const sendBody = norm(/^[\s\S]*?const \{ sendOk, gateSnapshot \} = smsGateDecision\([^\n]*\n/.exec(sendSrc)[0]).replace(/;$/, '');
+  assert.equal(sendBody, evBody, 'the preview gate and the real send gate must be the same code: update both together');
   const uses = worker.match(/smsGateEvalFor\(/g) || [];
-  assert.ok(uses.length >= 3, 'defined once, used by smsGatedSend and the preview planner (' + uses.length + ')');
+  assert.ok(uses.length >= 2, 'defined once and used by the preview planner (' + uses.length + ')');
   const plan = /async function woCreateNotifyPlan[\s\S]*?\nasync function woNotifyPreview/.exec(worker)[0];
   for (const id of ['owner_received', 'tenant_received:', 'vendor_assigned', 'tenant_assigned:', 'tenant_scheduled:', 'owner_scheduled']) assert.ok(plan.includes(id), 'preview lists ' + id);
   assert.match(plan, /notify_mode[^\n]*silent[^\n]*items: \[\]/, 'Silent shows no pop-up');
