@@ -12132,7 +12132,8 @@ async function assignVendor(env, body, internal) {
   // Same assignment, same notify switch. A repeat Assign to the SAME vendor whose email already went is not emailed twice.
   let vendorEmailDetail = { status: 'skipped', reason: 'Notifications were turned off for this assignment' };
   let vendorEmailSent = String(wo.Vendor_ID || '') === String(body.vendor_id) && String(wo.Status || '') === 'Assigned' && String(wo.Vendor_Email_Sent || '').toUpperCase() === 'TRUE';
-  if (notify && vendorEmailSent) vendorEmailDetail = { status: 'skipped', reason: 'This vendor already got the new-work-order email for this assignment' };
+  if (notify && !notifyVendor) vendorEmailDetail = { status: 'skipped', reason: 'Skipped at your request (unticked in the pop-up)' };
+  else if (notify && vendorEmailSent) vendorEmailDetail = { status: 'skipped', reason: 'This vendor already got the new-work-order email for this assignment' };
   else if (notify) {
     let _emailCfg = null;
     try { _emailCfg = await fetchConfig(env); }
