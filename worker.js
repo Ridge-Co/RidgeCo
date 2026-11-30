@@ -9545,6 +9545,100 @@ async function woTriagePreview(env, body) {
 }
 // ── END SEVERITY TRIAGE ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+// ── Creation pop-up (Nov 30 2026, Brett) ─────────────────────────────────────────────────────────────────────
+// POST /workorder/notify-preview {same fields the New Work Order form sends + vendor_id, notify_vendor, sched_date, sched_window} -> the messages creating this
+// job (and the assign + schedule taps the form chains right after) WOULD send: [{ id, recipient_type, name, channel, message_type, when, text }], all of them real
+// ones - a text a switch would block (global / property / customer / tenant / opt-out), a person with no phone, a Silent job all leave the list EMPTY and the Hub
+// shows no pop-up. Brett unticks some; the unticked ids come back as notify_skip on POST /workorder, /assign and /schedule, which skip exactly those.
+// It asks the SAME questions as the real sends (smsGateEvalFor, tenantsForDispatch, isTenantNotifiable, shouldNotifyOwner, the same SMS_MSG builders);
+// test/wo-silent-mode.test.mjs creates the job for real and checks the preview named every text that was queued or sent.
+async function woCreateNotifyPlan(env, body) {
+  body = body || {};
+  if (String(body.notify_mode || '').trim().toLowerCase() === 'silent') return { silent: true, items: [] };
+  const [units, properties, owners, tenants, vendors] = await fetchTabs(env, ['Units', 'Properties', 'Owners', 'Tenants', 'Vendors']);
+  const cfg = await fetchConfig(env);
+  const global = String(cfg.TWILIO_ENABLED || '').toUpperCase() === 'TRUE';
+  const unit = units.find(u => u.ID === body.unit_id), property = properties.find(p => p.ID === body.property_id);
+  const owner = property ? owners.find(o => o.ID === property.Owner_ID) : null;
+  const noFalse = (v) => v !== false && v !== 'FALSE';
+  const woRef = 'WO-new';   // the real number is only known once the job exists
+  const woLike = { ID: woRef, Unit_ID: body.unit_id || '', Property_ID: body.property_id || '', Tenant_ID: body.tenant_id || '', Trade: body.trade || '', Description: body.description || '', Created_Date: new Date().toISOString() };
+  const woRow = Object.assign({}, woLike, { Tenant_Notify_Created: noFalse(body.tenant_notify_created) ? 'TRUE' : 'FALSE', Tenant_Notify_Updates: noFalse(body.tenant_notify_updates) ? 'TRUE' : 'FALSE', Vendor_ID: String(body.vendor_id || ''), Status: body.vendor_id ? 'Assigned' : 'New' });
+  const open = (kind, rec) => smsGateEvalFor({ property, owner, tenant: kind === 'tenant' ? rec : undefined, vendor: kind === 'vendor' ? rec : undefined, message_type: '' }, kind, global, property).sendOk;
+  const personName = (r) => r ? (r.Name || `${r.First_Name || ''} ${r.Last_Name || ''}`.trim() || r.Company || '') : '';
+  const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
+  const dispatch = tenantsForDispatch(tenants, unit, woLike);
+  const tenantNotifyCreated = noFalse(body.tenant_notify_created);
+  const items = [];
+  // 1. Owner "received" - only a tenant-submitted job, immediately (createWorkOrder)
+  if ((body.type || '') === 'tenant' && owner && owner.Phone && property && open('owner', owner) && await shouldNotifyOwner(env, woLike, 'Received')) {
+    items.push({ id: 'owner_received', recipient_type: 'owner', name: personName(owner), channel: 'text', message_type: 'owner_job_received', when: 'now',
+      text: SMS_MSG.ownerJobReceived({ first: owner.First_Name, trade: woLike.Trade, where: propUnitText(property, unit), description: woLike.Description, woId: woRef }) });
+  }
+  // 2. Tenant "received" - queued an hour; a job assigned before then supersedes it (processPendingNotifications), so it is listed only when no vendor is chosen
+  if (tenantNotifyCreated && !woRow.Vendor_ID) for (const t of dispatch) {
+    if (!t.Phone || !isTenantNotifiable(t, woLike) || !open('tenant', t)) continue;
+    items.push({ id: 'tenant_received:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_received', when: 'in 1 hour',
+      text: SMS_MSG.tenantJobReceived({ first: t.First_Name, trade: woLike.Trade, address, woId: woRef }) });
+  }
+  // 3 + 4. Assigning a vendor from the form (the "Notify vendor + tenant now" tick): the vendor's text + email, and each tenant's "assigned" text
+  const vendor = woRow.Vendor_ID ? vendors.find(v => v.ID === woRow.Vendor_ID) : null;
+  if (vendor && body.notify_vendor !== false) {
+    const chans = [];
+    if (vendor.Phone && open('vendor', vendor)) chans.push('text');
+    try { const ep = vendorAssignEmailPlan({ cfg, vendor, property }); if (ep && ep.send) chans.push('email'); } catch (e) { /* silent-ok: no email shown in the pop-up; the real send reports its own failure */ }
+    if (chans.length) items.push({ id: 'vendor_assigned', recipient_type: 'vendor', name: personName(vendor), channel: chans.join(' + '), message_type: 'vendor_job_assigned', when: 'now',
+      text: 'New ' + (woLike.Trade || 'work order') + ' job at ' + address + ' - a text' + (chans.includes('email') ? ' and an email' : '') + ' with the link to the vendor portal.' });
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, woRow) || !open('tenant', t)) continue;
+      items.push({ id: 'tenant_assigned:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_assigned', when: 'now',
+        text: SMS_MSG.tenantJobAssigned({ first: t.First_Name, label: woJobLabel(woRow), vendorName: vendor.Name, vendorPhone: formatPhoneDisplay(vendor.Phone), woId: woRef }) });
+    }
+  }
+  // 5. Scheduling from the form: each tenant's "scheduled" text (when the tenant switch is on) and the owner's
+  const schedDate = String(body.sched_date || '').trim(), schedWin = String(body.sched_window || '').trim();
+  if (schedDate && schedWin) {
+    const today = new Date().toISOString().split('T')[0], withinHour = schedWin === 'Within 1 hour';
+    const when = (schedDate === today || withinHour) ? 'now' : 'later (held to a sensible hour)';
+    if (tenantNotifyCreated && woRow.Tenant_Notify_Updates !== 'FALSE') for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, woRow) || !open('tenant', t)) continue;
+      const dateStr = new Date(schedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+      items.push({ id: 'tenant_scheduled:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_scheduled', when,
+        text: SMS_MSG.tenantJobScheduled({ first: t.First_Name, label: woJobLabel(woRow), address, dateStr, window: schedWin, woId: woRef, withinHour }) });
+    }
+    if (property && owner && owner.Phone && open('owner', owner) && await shouldNotifyOwner(env, woRow, 'Scheduled')) {
+      const dateStr = new Date(schedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      items.push({ id: 'owner_scheduled', recipient_type: 'owner', name: personName(owner), channel: 'text', message_type: 'owner_job_scheduled', when: 'now',
+        text: SMS_MSG.ownerJobScheduled({ first: owner.First_Name, woId: woRef, label: woJobLabel(woRow), where: propUnitText(property, unit), dateStr, window: schedWin }) });
+    }
+  }
+  return { silent: false, items };
+}
+async function woNotifyPreview(env, body) {
+  try {
+    const plan = await woCreateNotifyPlan(env, body || {});
+    return json({ success: true, silent: plan.silent, count: plan.items.length, items: plan.items });
+  } catch (e) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_notify_preview', severity: 'P2', message: 'the creation pop-up list could not be built: ' + String((e && e.message) || e).slice(0, 200) });
+    return json({ error: 'Could not work out which messages this would send: ' + String((e && e.message) || e).slice(0, 160) }, 500);   // the Hub shows this on screen and asks Brett before creating
+  }
+}
+// POST /wo/notify-mode {wo_id, mode: 'silent' | 'normal'} (admin only): flip a job to or from Silent. Audited.
+async function woSetNotifyMode(env, body) {
+  const woId = String((body && body.wo_id) || '').trim();
+  if (!woId) return json({ error: 'Missing wo_id' }, 400);
+  const mode = String((body && body.mode) || '').trim().toLowerCase();
+  if (mode !== 'silent' && mode !== 'normal') return json({ error: "mode must be 'silent' or 'normal'" }, 400);
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'WO not found' }, 404);
+  const next = mode === 'silent' ? 'silent' : '', old = woIsSilent(wo) ? 'silent' : '';
+  if (next === old) return json({ success: true, notify_mode: next, unchanged: true });
+  await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS);
+  await updateWOFields(env, woId, { Notify_Mode: next });
+  await logWOAudit(env, woId, body.updated_by || 'admin', 'admin', 'Notify_Mode', old, next, next ? 'Made Silent: no text or email goes to the tenant, owner or vendor' : 'Back to normal: messages go out as usual');
+  return json({ success: true, notify_mode: next });
+}
+
 async function createWorkOrder(env, body) {
   const _t0 = Date.now();
   // Same property/unit/tenant, same trade/description, seconds apart = a double-tap on
