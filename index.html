@@ -1795,6 +1795,17 @@ window.addEventListener('pageshow', function(e){
 </div>
 
 
+<!-- MESSAGES-THAT-WILL-GO-OUT POP-UP (Nov 30 2026): shown only when creating the job would really send at least one message; Brett unticks what he does not want sent -->
+<div class="modal-overlay" id="modal-notify-pop">
+  <div class="modal" style="max-width:520px">
+    <div class="modal-header"><div class="modal-title" id="notify-pop-title">THESE MESSAGES WILL GO OUT</div></div>
+    <p id="notify-pop-intro" style="color:var(--muted);font-size:12px;margin-bottom:12px">Everything is ticked. Untick any message you do not want sent, then create the work order.</p>
+    <div id="notify-pop-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;max-height:55vh;overflow:auto"></div>
+    <div id="notify-pop-error" style="display:none;background:#fdecea;border:1px solid var(--danger);color:var(--danger);border-radius:6px;padding:10px 12px;font-size:12px;line-height:1.5;margin-bottom:12px"></div>
+    <div class="modal-actions"><button class="btn secondary" style="min-height:44px" onclick="notifyPopCancel()">Cancel</button><button class="btn" id="notify-pop-go" style="min-height:44px" onclick="notifyPopGo()">CREATE + SEND TICKED</button></div>
+  </div>
+</div>
+
 <!-- SCHEDULING MODAL -->
 <div class="modal-overlay" id="modalSchedAdmin">
   <div class="modal" style="max-width:440px">
