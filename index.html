@@ -9555,7 +9555,7 @@ function hubBillNeeds(k, woId, receiptItems, cb) {
   var desc = (document.getElementById('hb-invdesc-' + k) || {}).value || '';
   var finish = function(after, hasReceiptFile) {
     var receipts = receiptItems.map(function(r, i) { return { n: i + 1, amount: r.amount, pay: r.pay, hasImage: hasReceiptFile }; });
-    cb(JobOrder.missingForBill({ jobDone: done, afterPhotos: after, description: desc, receipts: receipts }));
+    cb(JobOrder.missingForBill({ jobDone: done, afterPhotos: after, afterSkipped: woAfterSkipped(wo), description: desc, receipts: receipts }));
   };
   if (typeof JobOrder === 'undefined') { cb([]); return; }
   api('GET', '/attachments?wo_id=' + woId).then(function(items) {
