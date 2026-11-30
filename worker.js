@@ -12058,6 +12058,8 @@ async function assignVendor(env, body, internal) {
   // Sep 28 2026 (recurring WOs): notify_tenant:false = vendor-only dispatch, no tenant text.
   // Defaults TRUE so every existing caller behaves exactly as before.
   const notifyTenantOnAssign = body.notify_tenant !== false;
+  // Nov 30 2026 (creation pop-up): ids Brett unticked. 'vendor_assigned' = the vendor's text AND email; 'tenant_assigned:<tenant id>' = that tenant's text.
+  const _skipAssign = woSkipSet(body), notifyVendor = notify && !_skipAssign.has('vendor_assigned');
   const [workorders, vendors, tenants, units, properties, owners] = await fetchTabs(env, [
     'Work_Orders','Vendors','Tenants','Units','Properties','Owners',
   ]);
