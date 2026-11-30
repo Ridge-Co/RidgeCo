@@ -9615,6 +9615,15 @@ async function createWorkOrder(env, body) {
   const _mpRaw = parseFloat(String(body.max_price == null ? '' : body.max_price).replace(/[$,\s]/g, ''));
   const _maxPrice = Number.isFinite(_mpRaw) && _mpRaw > 0 ? Math.round(_mpRaw * 100) / 100 : 0;
   if (_maxPrice) { try { await ensureColumns(env, 'Work_Orders', ['Max_Price']); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+  // Silent work orders (Nov 30 2026): notify_mode 'silent' = an after-the-fact job that tells nobody. A child made from a Silent job (additional work, a split)
+  // stays Silent unless the caller says otherwise; the column is added only when a Silent job is actually created.
+  let _notifyMode = String(body.notify_mode || '').trim().toLowerCase() === 'silent' ? 'silent' : '';
+  if (body.notify_mode === undefined && body.parent_wo_id) {
+    try { if (woIsSilent(findWO(await fetchTab(env, 'Work_Orders'), body.parent_wo_id))) _notifyMode = 'silent'; }
+    catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_parent_lookup', ref: 'WO ' + body.parent_wo_id, severity: 'P1', message: 'could not check whether the parent work order ' + body.parent_wo_id + ' is Silent, so its new child was NOT made Silent: ' + String((e && e.message) || e).slice(0, 160) }); }
+  }
+  if (_notifyMode) { try { await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+  const _notifySkip = new Set((Array.isArray(body.notify_skip) ? body.notify_skip : []).map(String));   // ids from POST /workorder/notify-preview that Brett unticked
   const data = await sheetsRequest(env, 'GET', `/values/Work_Orders`);
   const rows = data.values || [];
   if (!rows.length) throw new Error('Work_Orders tab has no headers');
