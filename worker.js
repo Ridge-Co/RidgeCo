@@ -18002,6 +18002,56 @@ async function smsReportRegionBlocked(env, rowId, check) {
     message: 'text not sent: destination outside enabled regions (' + (rowId ? 'Message_Queue row ' + rowId : 'no queue row') + ', number ending ' + check.last4 + ')', context: { reason: check.reason } });
 }
 
+// ═══ SILENT WORK ORDERS (Nov 30 2026, Brett) ═══════════════════════════════════════════════════════════════════
+// A job that is already done (an after-the-fact entry) is marked Silent: Work_Orders.Notify_Mode = 'silent'. A Silent work order sends NOTHING to the
+// tenant, the owner or the vendor (texts, emails, held / queued texts, automatic vendor reminders) and no "marked Complete" text to Brett.
+// Still allowed (Brett's decision 3): the QuickBooks invoice email and payment receipts (they never pass these two functions) and a message Brett types by
+// hand for that one job (custom_admin_message, tenant_manual - the compose box warns "This work order is Silent").
+// ONE gate: every work-order text passes sendSMSRaw and every work-order email passes gmailSendEmail, and both ask woSilentCheck first. smsGatedSend asks
+// earlier still, so a skipped text leaves a Message_Queue row and a WO_Audit row that say why - a Silent skip is never an invisible drop.
+// The lint in test/wo-silent-mode.test.mjs pins this: no send function may be added that does not pass the gate.
+const WO_NOTIFY_COLUMNS = ['Notify_Mode'];
+const WO_SILENT_REASON = 'skipped: Silent work order';
+const WO_SILENT_HAND_TYPED = ['custom_admin_message', 'tenant_manual'];
+const WO_SILENT_EXEMPT_TYPES = WO_SILENT_HAND_TYPED.concat(['invoice_email', 'payment_receipt', 'vendor_paid']);
+const WO_SILENT_ADMIN_TYPES = ['admin_wo_complete'];   // the only text to Brett himself that a Silent work order holds back
+function woIsSilent(wo) { return !!wo && String(wo.Notify_Mode || '').trim().toLowerCase() === 'silent'; }
+// Pure. ctx = { message_type, recipient_type }. Would a Silent work order block this one send?
+function woSilentBlocks(ctx) {
+  const mt = String((ctx && ctx.message_type) || ''), rt = String((ctx && ctx.recipient_type) || '');
+  if (WO_SILENT_EXEMPT_TYPES.includes(mt)) return false;
+  if (rt === 'admin') return WO_SILENT_ADMIN_TYPES.includes(mt);   // an alert to Brett (a failed job, a new intake) is about a problem he must see
+  return true;
+}
+// ctx = { wo_id, message_type, recipient_type }. Returns { blocked, reason }. A failed look-up BLOCKS the send and is reported (a text to a tenant of a Silent job
+// is the one mistake this feature exists to prevent; a held text for a normal job is reported and can be sent again).
+async function woSilentCheck(env, ctx) {
+  const woId = String((ctx && ctx.wo_id) || '').trim();
+  if (!woId || !woSilentBlocks(ctx)) return { blocked: false };
+  try {
+    const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+    return woIsSilent(wo) ? { blocked: true, reason: WO_SILENT_REASON } : { blocked: false };
+  } catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_check', ref: 'WO ' + woId, severity: 'P1', message: 'could not check whether ' + woId + ' is a Silent work order, so a ' + (ctx.message_type || 'message') + ' to a ' + (ctx.recipient_type || 'recipient') + ' was held back, not sent: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e2) { console.error('wo_silent_check: reportFailure failed', e2 && e2.message); }
+    return { blocked: true, check_failed: true, reason: 'skipped: could not check whether this work order is Silent' };
+  }
+}
+// A text that smsGatedSend skipped because the work order is Silent: one Message_Queue row (Status skipped, the reason in Gate_Snapshot) and one WO_Audit row.
+async function woSilentSkipRecord(env, opts, kind, silent) {
+  const recipient = kind === 'tenant' ? opts.tenant : kind === 'owner' ? opts.owner : kind === 'admin' ? opts.admin : opts.vendor;
+  const name = recipient ? (recipient.Name || `${recipient.First_Name || ''} ${recipient.Last_Name || ''}`.trim()) : '';
+  const body = smsSanitizeText(String(opts.message_body || ''), {});
+  let queuedId = '';
+  try {
+    const r = await addRow(env, MSG_QUEUE_TAB, { WO_ID: opts.wo_id || '', Message_Type: opts.message_type || '', Recipient_Type: kind || '', Recipient_Name: name, Recipient_Phone: normalizePhone(recipient && recipient.Phone), Message_Body: body, Status: 'skipped', Gate_Snapshot: silent.reason, Created_Date: new Date().toISOString(), Active: 'TRUE' });
+    const j = r && typeof r.json === 'function' ? await r.json() : null;
+    queuedId = String((j && j.id) || '');
+  } catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_skip_record', ref: 'WO ' + (opts.wo_id || ''), severity: 'P2', message: 'a text to a Silent work order was skipped (correct) but its Message_Queue row could not be written: ' + String((e && e.message) || e).slice(0, 160) }); }
+  try { await logMessageAudit(env, { woId: opts.wo_id, channel: 'sms', recipientName: name, recipientType: kind, messageType: opts.message_type || '', messageBody: body, outcome: 'skipped_silent', notes: silent.reason }); }
+  catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_skip_audit', ref: 'WO ' + (opts.wo_id || ''), severity: 'P2', message: 'a text to a Silent work order was skipped (correct) but the WO audit row could not be written: ' + String((e && e.message) || e).slice(0, 160) }); }
+  return { queued_id: queuedId, send_ok: false, sent: false, suppressed: true, suppress_reason: 'silent_wo', silent_skipped: true, gate_snapshot: silent.reason, delivered_to: '', recipient_phone: normalizePhone(recipient && recipient.Phone), message_body: body, original_body: '', translated_to: '' };
+}
+
 // Raw Twilio transport - no gating, sends if credentials are present. Only ever called by
 // (a) sendSMS below, once the global kill switch has already been checked, and (b)
 // smsGatedSend / the queue release paths, which have already run the full gate + Test Mode redirect.
