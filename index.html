@@ -1764,6 +1764,10 @@ window.addEventListener('pageshow', function(e){
     <div class="modal-header"><div class="modal-title">TENANT ACCESS — CONFIRM BEFORE CREATING</div></div>
     <p id="newwo-safety-intro" style="color:var(--muted);font-size:12px;margin-bottom:16px">These settings can be changed any time after creation. Defaults are shown below.</p>
     <div id="newwo-safety-fields" style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px">
+      <label id="safety-silent-row" style="display:flex;align-items:center;gap:10px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text);min-height:44px;background:#f6f1e3;border:1px solid var(--warn);border-radius:6px;padding:8px 10px">
+        <input type="checkbox" id="safety-silent" style="width:auto;padding:0;font-size:16px" onchange="newWoSilentChanged()">
+        <div><div style="font-size:13px;font-weight:600">Silent work order</div><div style="color:var(--muted);font-size:11px">Job is already done. Nobody is told: no texts or emails to the tenant, owner or vendor, now or later. Messages you type yourself and the QuickBooks invoice still go out.</div></div>
+      </label>
       <label style="display:flex;align-items:center;gap:10px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text)">
         <input type="checkbox" id="safety-visible" checked style="width:auto;padding:0;font-size:16px">
         <div><div style="font-size:13px">Show this work order to tenant</div><div style="color:var(--muted);font-size:11px">Tenant can see it in their portal</div></div>
