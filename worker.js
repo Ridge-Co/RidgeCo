@@ -11287,7 +11287,7 @@ const WO_DUP_ENSURE_COLUMNS = WO_BID_COLUMNS.concat(['Checklist', 'Managed_By', 
 // Completed_Date, Invoice_*, QBO_*, Customer_Charge, Deposit_*, Scope_ID, Approval_Stage,
 // Estimate_Revised, Current_Estimate, Hold_Reason, Drive_Folder_*, Void*, Parent_WO_ID,
 // Turnover_*, Recurring_*, Source, Intake_Message_ID, Share_Rev.
-const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes'];
+const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes', 'Notify_Mode'];
 const WO_DUP_TAP_TTL_MS = 8000;
 const __woDupTapCache = new Map();           // "source|vendor" -> { exp, newWoId }   (double-tap guard)
 let __woDupChain = Promise.resolve();        // per-isolate mutex for everything that changes group membership / appends a WO
