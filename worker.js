@@ -12155,6 +12155,7 @@ async function assignVendor(env, body, internal) {
     // General job at the same address. CAP-036 #21: loops every tenant in the unit (was one).
     for (const tenant of woTenants) {
       if (!tenant?.Phone || !isTenantNotifiable(tenant, wo)) continue;
+      if (_skipAssign.has('tenant_assigned:' + tenant.ID)) continue;   // unticked in the pop-up
       const vendorPhoneDisplay = formatPhoneDisplay(vendor.Phone);
       const msg = SMS_MSG.tenantJobAssigned({ first: tenant.First_Name, label: woJobLabel(wo), vendorName: vendor.Name, vendorPhone: vendorPhoneDisplay, woId: body.wo_id });
       const r = await smsGatedSend(env, { wo_id: body.wo_id, message_type: 'tenant_job_assigned', recipient_type: 'tenant', tenant, owner, property, message_body: msg });
