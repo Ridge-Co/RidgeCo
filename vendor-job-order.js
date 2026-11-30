@@ -56,13 +56,14 @@ var JobOrder = (function () {
     if (detail) s += ' — ' + detail;
     return s + ' — expected back ' + f.back;
   }
-  // s = { jobDone, afterPhotos (number, or null when unknown), description, receipts: [{ n, amount, pay, hasImage }] }
+  // s = { jobDone, afterPhotos (number, or null when unknown), afterSkipped (true once Brett or a vendor-with-a-reason skipped it),
+  //       description, receipts: [{ n, amount, pay, hasImage }] }
   // Returns the list of what is still missing: { key: 'complete'|'after'|'desc'|'receipt', n? }.
-  // An unknown photo count never blocks (a failed read must not stop a vendor from being paid).
+  // An unknown photo count never blocks (a failed read must not stop a vendor from being paid). A skipped after photo never blocks either.
   function missingForBill(s) {
     var out = [];
     if (!s.jobDone) out.push({ key: 'complete' });
-    if (s.afterPhotos !== null && s.afterPhotos !== undefined && !(s.afterPhotos > 0)) out.push({ key: 'after' });
+    if (!s.afterSkipped && s.afterPhotos !== null && s.afterPhotos !== undefined && !(s.afterPhotos > 0)) out.push({ key: 'after' });
     if (String(s.description || '').replace(/\s+/g, ' ').trim().length < MIN_DESC) out.push({ key: 'desc' });
     (s.receipts || []).forEach(function (r) {
       if (r.pay === 'reimburse' && r.amount > 0 && !r.hasImage) out.push({ key: 'receipt', n: r.n });
