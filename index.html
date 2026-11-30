@@ -6774,8 +6774,7 @@ function confirmTenantUpdate() {
   }).catch(function(e) { done(); say('var(--danger)', 'Could not send: ' + (e && e.message ? e.message : 'unknown error')); });
 }
 function setWoNotifyMode(woId, mode) {
-  var msg = mode === 'silent' ? 'Make ' + woId + ' Silent? Nobody will be texted or emailed about it from now on (automatic messages and reminders stop). Texts you type yourself and the invoice email still go out.' : 'Put ' + woId + ' back to normal? Messages will go out as usual from now on.';
-  if (!confirm(msg)) return;
+  // No confirm box: one tap, easy to undo with the same button (and every change is in the work order's history).
   api('POST','/wo/notify-mode',{wo_id:woId, mode:mode, updated_by:'admin', updated_by_role:'admin'}).then(function(res){
     if (!res || res.error || !res.success) { toast('Error: '+((res && res.error)||'could not change Silent'),'error'); return; }
     var wo = safeArray(state.workorders).find(function(w){return w.ID===woId;});
