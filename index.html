@@ -4322,11 +4322,67 @@ function clQuickPaste(e, taId){
   if(lines.length){ checklistAppendLines(taId, lines); toast(lines.length+(lines.length===1?' item added':' items added'),'success'); }
   inp.focus();
 }
+// ── Silent work orders + "these messages will go out" pop-up (Nov 30 2026) ───────────────────────────────────
+// Create tap -> (Silent? create at once, nothing is ever sent) else ask the server what creating this job would send.
+// Nothing to send -> create at once, no pop-up. Something to send -> pop-up, all ticked, Brett unticks, the unticked ids go back as notify_skip.
+var _npop = { items: [], busy: false };
+function newWoSilentChanged() {
+  var on = !!(document.getElementById('safety-silent') || {}).checked;
+  ['safety-notify-created','safety-notify-updates'].forEach(function(id){
+    var e = document.getElementById(id); if (!e) return;
+    if (on) { e.dataset.prev = e.checked ? '1' : '0'; e.checked = false; } else if (e.dataset.prev) { e.checked = e.dataset.prev === '1'; }
+    e.disabled = on;
+  });
+}
+function notifyPopCancel() { _npop.busy = false; closeModal('modal-notify-pop'); }
+function notifyPopGo() {
+  if (_npop.busy) return;
+  var skip = _npop.items.filter(function(it){ var c = document.getElementById('npop-' + it.id); return c && !c.checked; }).map(function(it){ return it.id; });
+  notifyPopCancel(); closeModal('modal-notify-pop');
+  submitNewWOGo(skip);
+}
+function notifyPopShow(items, errMsg) {
+  _npop.items = items || []; _npop.busy = false;
+  var list = document.getElementById('notify-pop-list'), err = document.getElementById('notify-pop-error'), go = document.getElementById('notify-pop-go');
+  list.innerHTML = _npop.items.map(function(it){
+    return '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text)">' +
+      '<input type="checkbox" id="npop-' + esc(it.id) + '" checked style="width:22px;height:22px;flex:none;margin-top:2px">' +
+      '<div style="min-width:0"><div style="font-size:13px;font-weight:600">' + esc(it.recipient_type) + ': ' + esc(it.name || '') + ' <span style="font-weight:normal;color:var(--muted)">(' + esc(it.channel) + ', ' + esc(it.when) + ')</span></div>' +
+      '<div style="font-size:12px;color:var(--muted);line-height:1.45;word-break:break-word">' + esc(it.text) + '</div></div></label>';
+  }).join('');
+  if (errMsg) { err.style.display = ''; err.textContent = 'Could not work out which messages this would send: ' + errMsg + ' Creating anyway may send the usual messages.'; go.textContent = 'CREATE ANYWAY'; }
+  else { err.style.display = 'none'; go.textContent = 'CREATE + SEND TICKED'; }
+  openModal('modal-notify-pop');
+}
 function submitNewWO() {
   var propId = document.getElementById('wo-property').value;
   var trade  = document.getElementById('wo-trade').value;
   if (!propId) { toast('Select a property','error'); return; }
   if (!trade)  { toast('Select a trade','error'); return; }
+  if ((document.getElementById('safety-silent') || {}).checked) { submitNewWOGo([]); return; }
+  var unitId = document.getElementById('wo-unit').value;
+  var unit   = state.units.find(function(u){return u.ID===unitId;});
+  var vendorId = (document.getElementById('wo-vendor-opt')||{}).value||'';
+  api('POST','/workorder/notify-preview',{
+    property_id:propId, unit_id:unitId, tenant_id:unit?unit.Tenant_ID||'':'', trade:trade, type:document.getElementById('wo-type').value,
+    description:document.getElementById('wo-desc').value,
+    tenant_notify_created:(document.getElementById('safety-notify-created')||{checked:true}).checked,
+    tenant_notify_updates:(document.getElementById('safety-notify-updates')||{checked:true}).checked,
+    vendor_id:vendorId, notify_vendor:document.getElementById('wo-vendor-notify') ? document.getElementById('wo-vendor-notify').checked : true,
+    sched_date:(document.getElementById('wo-sched-date-opt')||{}).value||'', sched_window:(document.getElementById('wo-sched-window-opt')||{}).value||''
+  }).then(function(res){
+    if (!res || res.error) { notifyPopShow([], (res && res.error) || 'no answer from the server.'); return; }
+    if (!safeArray(res.items).length) { submitNewWOGo([]); return; }
+    notifyPopShow(res.items, '');
+  }).catch(function(e){ logError('Create WO preview', e.message); notifyPopShow([], e.message); });
+}
+function submitNewWOGo(skipIds) {
+  var propId = document.getElementById('wo-property').value;
+  var trade  = document.getElementById('wo-trade').value;
+  if (!propId) { toast('Select a property','error'); return; }
+  if (!trade)  { toast('Select a trade','error'); return; }
+  var silent = !!(document.getElementById('safety-silent') || {}).checked;
+  skipIds = skipIds || [];
   var unitId = document.getElementById('wo-unit').value;
   var unit   = state.units.find(function(u){return u.ID===unitId;});
   var tvVisible = document.getElementById('safety-visible') ? document.getElementById('safety-visible').checked : true;
