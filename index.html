@@ -4353,8 +4353,8 @@ function notifyPopShow(items, errMsg, onGo, goText) {
       '<div style="min-width:0"><div style="font-size:13px;font-weight:600">' + esc(it.recipient_type) + ': ' + esc(it.name || '') + ' <span style="font-weight:normal;color:var(--muted)">(' + esc(it.channel) + ', ' + esc(it.when) + ')</span></div>' +
       '<div style="font-size:12px;color:var(--muted);line-height:1.45;word-break:break-word">' + esc(it.text) + '</div></div></label>';
   }).join('');
-  if (errMsg) { err.style.display = ''; err.textContent = 'Could not work out which messages this would send: ' + errMsg + ' Creating anyway may send the usual messages.'; go.textContent = 'CREATE ANYWAY'; }
-  else { err.style.display = 'none'; go.textContent = 'CREATE + SEND TICKED'; }
+  if (errMsg) { err.style.display = ''; err.textContent = 'Could not work out which messages this would send: ' + errMsg + ' Going ahead may send the usual messages.'; go.textContent = 'GO AHEAD ANYWAY'; }
+  else { err.style.display = 'none'; go.textContent = goText || 'CREATE + SEND TICKED'; }
   openModal('modal-notify-pop');
 }
 function submitNewWO() {
