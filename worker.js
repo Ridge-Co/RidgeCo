@@ -10556,6 +10556,44 @@ async function woVoid(env, body) {
   return json({ success: true });
 }
 
+// ── AFTER-PHOTO SKIP (Nov 30 2026, Brett's ask: PR 1 of WO_SILENT_MODE_PHOTO_SKIP) ───────────────────────────────────────
+// The required AFTER photo (vendor-job-order.js missingForBill) can be skipped. Brett: any work order, one tap, no reason needed.
+// A vendor: only a work order assigned to them (vendorWriteScopeDenied), a reason is required, and a vendor can NEVER clear a skip
+// Brett set. Either way WO_Audit gets a row. A vendor skip is flagged to Brett on screen (badge on the card, detail and Review Bills);
+// never a text (standing rule R-1). The rule itself stays client-side, as before; this only records the skip.
+const AFTER_PHOTO_SKIP_COLUMNS = ['After_Photo_Skip', 'After_Photo_Skip_Reason', 'After_Photo_Skip_At'];
+// PURE. Decide what a skip request may do. cur = the WO's current After_Photo_Skip ('' | 'admin' | 'vendor').
+// Returns { ok:false, status, error } or { ok:true, fields, audit:{ old, new, note } }.
+function afterPhotoSkipPlan(cur, role, skip, reason, nowIso) {
+  const who = role === 'vendor' ? 'vendor' : 'admin';
+  const was = String(cur || '').trim();
+  const why = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (skip) {
+    if (who === 'vendor' && why.length < 3) return { ok: false, status: 400, error: 'A reason is required to skip the after photo. / Se requiere un motivo para omitir la foto final.' };
+    // A vendor skip never overwrites an admin skip (Brett's skip stays Brett's).
+    const by = (was === 'admin') ? 'admin' : who;
+    return { ok: true, fields: { After_Photo_Skip: by, After_Photo_Skip_Reason: (by === 'admin' && who === 'vendor') ? String(arguments[5] || '') : why, After_Photo_Skip_At: nowIso }, audit: { old: was, new: by, note: why || 'skipped' } };
+  }
+  if (!was) return { ok: true, fields: null, audit: null };          // nothing to undo
+  if (who === 'vendor' && was === 'admin') return { ok: false, status: 403, error: 'Ridge Co turned off the after photo for this job, so you cannot change it. / Ridge Co omitió la foto final de este trabajo; usted no puede cambiarlo.' };
+  return { ok: true, fields: { After_Photo_Skip: '', After_Photo_Skip_Reason: '', After_Photo_Skip_At: '' }, audit: { old: was, new: '', note: 'after photo required again' } };
+}
+async function woAfterPhotoSkip(env, body) {
+  const woId = String(body.wo_id || '').trim(); if (!woId) return json({ error: 'wo_id required' }, 400);
+  const skip = body.skip === true || body.skip === 'true';
+  try { await ensureColumns(env, 'Work_Orders', AFTER_PHOTO_SKIP_COLUMNS); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'WO not found' }, 404);
+  const role = String(body.updated_by_role || 'admin') === 'vendor' ? 'vendor' : 'admin';
+  const changedBy = body.updated_by || role;
+  const plan = afterPhotoSkipPlan(wo.After_Photo_Skip, role, skip, body.reason, new Date().toISOString());
+  if (!plan.ok) return json({ error: plan.error }, plan.status);
+  if (!plan.fields) return json({ success: true, after_photo_skip: '', unchanged: true });
+  await updateWOFields(env, woId, plan.fields);
+  await logWOAudit(env, woId, changedBy, role, 'After_Photo_Skip', plan.audit.old, plan.audit.new, plan.audit.note);
+  return json({ success: true, after_photo_skip: plan.fields.After_Photo_Skip, reason: plan.fields.After_Photo_Skip_Reason });
+}
+
 async function woUnvoid(env, body) {
   const woId = body.wo_id; if (!woId) return json({ error: 'wo_id required' }, 400);
   const workorders = await fetchTab(env, 'Work_Orders');
