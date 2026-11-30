@@ -79,6 +79,8 @@ var JobOrder = (function () {
     for (var i = 0; i < l.length; i++) if (String(l[i].ID) === String(woId)) return l[i];
     return null;
   }
+  // True once the after photo was skipped (Work_Orders.After_Photo_Skip = 'admin' | 'vendor'). Pure; takes the WO row or null.
+  function isSkipped(w) { return !!w && String(w.After_Photo_Skip || '').trim() !== ''; }
   // Complete or later. Fails open (true) if the status list did not load, so a missing script never blocks billing.
   function isDone(status) {
     if (typeof WOStatus === 'undefined') return true;
