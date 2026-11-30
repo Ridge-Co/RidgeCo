@@ -15037,7 +15037,7 @@ async function unapproveEstimate(env, body) {
       if (vendor?.Phone) {
         const msgEn = `Hold on WO ${woId} — the approved estimate ($${latest.Subtotal}) has been put back on hold${body.reason ? ': ' + body.reason : ''}. Please don't proceed until we confirm the revised number.`;
         const tv = await translateForVendorDetailed(env, vendor, msgEn), msg = tv.text; // Spanish for a Spanish vendor (Sep 28 2026)
-        await sendSMS(env, vendor.Phone, msg);
+        await sendSMS(env, vendor.Phone, msg, { context: { wo_id: woId, message_type: 'vendor_estimate_unapproved', recipient_type: 'vendor' } });
         await logSMS(env, woId, 'estimate_unapproved', vendor.ID, vendor.Phone, tv.translated ? msg + ' || EN: ' + msgEn : msg);
         vendorTold = true;
       }
