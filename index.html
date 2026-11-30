@@ -3310,6 +3310,7 @@ function openWODetail(woId) {
   if (wo.Status==='Complete') addBtn('Mark Pending Invoice','secondary',function(){updateWOStatus(woId,'Pending Invoice');});
   if (wo.Status==='Invoiced') addBtn('Mark Paid','success',function(){updateWOStatus(woId,'Paid');});
   if (!WOStatus.sets.CLOSED_TERMINAL.includes(wo.Status)) addBtn('Cancel WO','danger',function(){cancelWO(woId);});
+  addBtn(wo.Notify_Mode==='silent' ? '🔔 Back to normal' : '🔕 Make Silent','secondary',function(){setWoNotifyMode(woId, wo.Notify_Mode==='silent' ? 'normal' : 'silent');});
   if (wo.Voided==='TRUE') addBtn('↩ Restore','secondary',function(){unvoidWO(woId);});
   else { if (bgIsOpenForDup(wo)) addBtn('⧉ Duplicate','secondary',function(){openDupModal(woId);}); addBtn('✂ Split','secondary',function(){openSplitModal(woId);}); addBtn('🗑 Void / Hide','danger',function(){openVoidModal(woId);}); }
   openModal('modal-wo-detail');
