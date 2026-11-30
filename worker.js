@@ -18058,6 +18058,24 @@ async function woSilentCheck(env, ctx) {
     return { blocked: true, check_failed: true, reason: 'skipped: could not check whether this work order is Silent' };
   }
 }
+// The Global / Property / Customer / Tenant-or-Vendor switch decision for one text, moved here UNCHANGED from the top of smsGatedSend so the creation pop-up
+// preview (woCreateNotifyPlan) and the real send ask the very same question. opts = the smsGatedSend options (tenant, owner, property, vendor, message_type...).
+function smsGateEvalFor(opts, kind, global, gateProperty) {
+  const propertyOn = smsToggleOn(opts.property && opts.property.SMS_Enabled);
+  const ownerOn    = smsToggleOn(opts.owner && opts.owner.SMS_Enabled);
+  // Oct 14 2026: a tenant the owner roster tool added is held at SMS_Enabled FALSE (consent pending). The WELCOME text Brett sends by
+  // hand is the one message allowed through that switch - nothing automatic is.
+  const _welcomeOverride = opts.message_type === 'tenant_welcome' && opts.allowPendingConsent === true && !!opts.tenant && String(opts.tenant.SMS_Consent || '') === 'pending';
+  const tenantOn   = _welcomeOverride || smsToggleOn(opts.tenant && opts.tenant.SMS_Enabled);
+  const vendorOn   = smsToggleOn(opts.vendor && opts.vendor.SMS_Enabled);
+  const tenantOptOut = String((opts.tenant && opts.tenant.SMS_OptOut) || '').toUpperCase() === 'TRUE';
+  const vendorOptOut = String((opts.vendor && opts.vendor.SMS_OptOut) || '').toUpperCase() === 'TRUE';
+  const tenantMovedOutFlag = kind === 'tenant' && tenantMovedOut(opts.tenant);
+  return smsGateDecision(Object.assign({ global, propertyOn, ownerOn, tenantOn, vendorOn, tenantOptOut, vendorOptOut, kind, tenantMovedOut: tenantMovedOutFlag }, smsPropertyGateFlags(gateProperty)));
+}
+// The creation pop-up lists messages by id; Brett unticks some and the ids he unticked travel back as notify_skip. Pure.
+function woSkipSet(body) { return new Set((body && Array.isArray(body.notify_skip) ? body.notify_skip : []).map(String)); }
+
 // A text that smsGatedSend skipped because the work order is Silent: one Message_Queue row (Status skipped, the reason in Gate_Snapshot) and one WO_Audit row.
 async function woSilentSkipRecord(env, opts, kind, silent) {
   const recipient = kind === 'tenant' ? opts.tenant : kind === 'owner' ? opts.owner : kind === 'admin' ? opts.admin : opts.vendor;
