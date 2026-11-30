@@ -298,7 +298,7 @@ t('qbSendInvoice reads Estimates for the gate', /'Time_Entries','Estimates',\s*\
   t('nudge hold: normal WOs are never held (any stage)', hold({ Type: 'manual', Approval_Stage: '' }) === false && hold({ Type: 'estimate', Approval_Stage: 'Estimated' }) === false);
   // executed sweep: only the nudge decision path is exercised (stubs record what happens)
   const sweepSrc = grabAsync('processVendorNudges');
-  const mkSweep = new Function('ensureVendorReqTab', 'fetchTab', 'fetchConfig', 'findWO', 'updateRow', 'addRow', 'addonNudgeHold', 'VENDOR_REQ_TAB', 'WO_STATUS_COMPLETE_OR_LATER', 'WO_STATUS_INVOICED_OR_LATER', 'VENDOR_NUDGE_MAX', 'VENDOR_NUDGE_REPEAT_HOURS', 'VENDOR_MANUAL_REPEAT_HOURS', 'smsGatedSend', 'sendTemplatedSms', 'notifyVendorTemplated', sweepSrc + '\nreturn processVendorNudges;');
+  const mkSweep = new Function('ensureVendorReqTab', 'fetchTab', 'fetchConfig', 'findWO', 'updateRow', 'addRow', 'addonNudgeHold', 'VENDOR_REQ_TAB', 'woIsSilent', 'WO_STATUS_COMPLETE_OR_LATER', 'WO_STATUS_INVOICED_OR_LATER', 'VENDOR_NUDGE_MAX', 'VENDOR_NUDGE_REPEAT_HOURS', 'VENDOR_MANUAL_REPEAT_HOURS', 'smsGatedSend', 'sendTemplatedSms', 'notifyVendorTemplated', sweepSrc + '\nreturn processVendorNudges;');
   const sweep = async (wo) => {
     const rec = { updates: [], sms: 0 };
     const rows = [{ ID: 'R1', WO_ID: wo.ID, Vendor_ID: 'V1', Request_Type: 'status_update', Status: 'open', Next_Nudge_At: '2000-01-01T00:00:00Z', Nudge_Count: '0' }];
