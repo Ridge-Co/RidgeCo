@@ -4341,8 +4341,8 @@ function notifyPopCancel() { _npop.busy = false; closeModal('modal-notify-pop');
 function notifyPopGo() {
   if (_npop.busy) return;
   var skip = _npop.items.filter(function(it){ var c = document.getElementById('npop-' + it.id); return c && !c.checked; }).map(function(it){ return it.id; });
-  notifyPopCancel(); closeModal('modal-notify-pop');
-  submitNewWOGo(skip);
+  var go = _npop.onGo; notifyPopCancel(); closeModal('modal-notify-pop');
+  if (go) go(skip);
 }
 function notifyPopShow(items, errMsg) {
   _npop.items = items || []; _npop.busy = false;
