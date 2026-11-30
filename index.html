@@ -4411,9 +4411,9 @@ function submitNewWOGo(skipIds) {
     var schedDate = (document.getElementById('wo-sched-date-opt')||{}).value||'';
     var schedWin  = (document.getElementById('wo-sched-window-opt')||{}).value||'';
     var chain = Promise.resolve();
-    if (vendorId) chain = chain.then(function(){ return api('POST','/assign',{wo_id:woId,vendor_id:vendorId,notify:notifyOnAssign}); });
+    if (vendorId) chain = chain.then(function(){ return api('POST','/assign',{wo_id:woId,vendor_id:vendorId,notify:notifyOnAssign,notify_skip:skipIds}); });
     if (schedDate && schedWin) chain = chain.then(function(){
-      return api('POST','/schedule',{wo_id:woId,date:schedDate,window:schedWin,notify_tenant:tvCreated,updated_by:'Admin',updated_by_role:'admin'});
+      return api('POST','/schedule',{wo_id:woId,date:schedDate,window:schedWin,notify_tenant:tvCreated,notify_skip:skipIds,updated_by:'Admin',updated_by_role:'admin'});
     });
     chain.then(function(){ loadAll(); });
     toast('Created '+woId+(vendorId?(notifyOnAssign?' + assigned':' + assigned (silent)'):'')+(schedDate?' + scheduled':''),'success');
