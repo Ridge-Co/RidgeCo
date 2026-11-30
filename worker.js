@@ -17127,7 +17127,7 @@ async function scheduleWO(env, body) {
     // CAP-036 #21: every active tenant in the unit, not just the one Units.Tenant_ID names.
     const address=property?property.Address+(unit&&unit.Unit_Label?' '+formatUnitLabel(unit.Unit_Label):''):'your address';
     for (const tenant of tenantsForDispatch(tenants, unit, wo)) {
-    if(isTenantNotifiable(tenant,wo)){
+    if(isTenantNotifiable(tenant,wo) && !woSkipSet(body).has('tenant_scheduled:'+tenant.ID)){   // Nov 30 2026: an unticked id from the pop-up is skipped
       const dateStr=new Date(schedDate+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'});
       // woJobLabel keeps two same-trade/same-address jobs distinguishable in the text.
       const msg=SMS_MSG.tenantJobScheduled({ first: tenant.First_Name, label: woJobLabel(wo), address, dateStr, window: body.window, woId: body.wo_id, withinHour: !!isWithinHour });
