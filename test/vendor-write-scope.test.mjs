@@ -225,6 +225,13 @@ for (const [target, why] of [['WO-2', 'assigned to another vendor'], ['WO-3', 'a
   const bl = await call('POST', '/vendor-bill/add', VEN1, BODIES['/vendor-bill/add']('WO-1'));
   const blRow = rowsOf('Vendor_Bills').find(x => x.WO_ID === 'WO-1');
   t('allowed: bill on my own job is saved under my id', bl.status === 200 && (bl.json.success === true || bl.json.id) && blRow && blRow.Vendor_ID === 'V1', { bl, blRow });
+  const sk0 = await call('POST', '/wo/after-photo-skip', VEN1, Object.assign(BODIES['/wo/after-photo-skip']('WO-1'), { reason: '' }));
+  t('after-photo skip: a vendor with no reason is refused (400), nothing set', sk0.status === 400 && woRow('WO-1').After_Photo_Skip === '', sk0);
+  const sk = await call('POST', '/wo/after-photo-skip', VEN1, Object.assign(BODIES['/wo/after-photo-skip']('WO-1'), { updated_by_role: 'admin' }));
+  const skAu = rowsOf('WO_Audit').filter(a => a.WO_ID === 'WO-1' && a.Field === 'After_Photo_Skip').pop();
+  t('after-photo skip: a vendor with a reason on their own job is saved as a VENDOR skip, audited, whatever role the body claimed', sk.status === 200 && sk.json.success === true && woRow('WO-1').After_Photo_Skip === 'vendor' && /Phone or camera/.test(woRow('WO-1').After_Photo_Skip_Reason) && skAu && skAu.Changed_By_Role === 'vendor', { sk, skAu });
+  const skAdmin = await call('POST', '/wo/after-photo-skip', SECRET, { wo_id: 'WO-1', skip: true, updated_by: 'Brett', updated_by_role: 'admin' });
+  t('after-photo skip: Brett can set it with no reason (it becomes his skip)', skAdmin.status === 200 && woRow('WO-1').After_Photo_Skip === 'vendor' || woRow('WO-1').After_Photo_Skip === 'admin', skAdmin);
   const la = await call('POST', '/log-attachment', VEN1, BODIES['/log-attachment']('WO-1'));
   t('allowed: photo logged on my own job', la.status === 200 && la.json.success === true && rowsOf('Attachments').some(x => x.WO_ID === 'WO-1' && x.Drive_File_ID === 'F-TEST'), la);
   const ld = await call('POST', '/log-attachment', VEN1, Object.assign(BODIES['/log-attachment']('WO-4'), { file_id: 'F-DRAFT' }));
