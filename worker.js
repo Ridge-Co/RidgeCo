@@ -13958,6 +13958,7 @@ async function moveVendorBillToNewWO(env, body) {
     type: oldWo.Type || 'manual', trade: oldWo.Trade || '', description: '',
     priority: oldWo.Priority || 'normal', room: oldWo.Room || '',
     created_by: movedBy, notes: reason ? `Split from ${oldWoId}: ${reason}` : `Split from ${oldWoId}`,
+    notify_mode: woIsSilent(oldWo) ? 'silent' : '',
   });
   const created = await createRes.clone().json();
   if (!created || !created.id) return json({ error: 'Failed to create the new work order', detail: created }, 500);
