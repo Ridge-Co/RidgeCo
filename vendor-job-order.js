@@ -162,8 +162,8 @@ var JobOrder = (function () {
     loadAfter(woId).then(function (n) {
       if (hasBill(woId) || w.Status !== 'Complete') return;
       var list = [{ key: 'invoice' }];
-      if (n === 0) list.push({ key: 'after' });
-      wrap.innerHTML = needsHtml(list) +
+      if (n === 0 && !isSkipped(w)) list.push({ key: 'after' });
+      wrap.innerHTML = needsHtml(list, woId) +
         '<div style="font-size:11.5px;color:var(--muted);margin-bottom:6px">' + esc(t('Your invoice needs what you did, 1 after photo, and a picture of every receipt you want paid back.')) + '</div>';
     });
   }
