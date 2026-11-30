@@ -17005,7 +17005,7 @@ function quickStatusChange(woId, newStatus) {
     });
     return;
   }
-  api('POST','/status',payload)
+  statusWithPopup(payload)
     .then(function(res){
       if (res.success||res.id) { toast('Status → '+newStatus,'success'); loadAll().then(function(){ openWODetail(woId); }); }
       else toast('Error: '+(res.error||'unknown'),'error');
