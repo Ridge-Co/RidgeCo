@@ -22,7 +22,7 @@ Priority class: it is an operating tool for Brett. It is not customer-facing, bu
 ## 3. What exists (reuse; do not rebuild)
 | Thing | Where | Use |
 |---|---|---|
-| Google Tasks ↔ Sheet two-way sync, live (last sync Nov 30 2026) | `brett332/BrettOS` → `apps-script/tasks-sync/Code.js` (auto-deploys via clasp on push to main; scriptId `1IxKwV5-dAaiwR5dr0lAoHP3a6gdVitKe5nhfi8y3ppGKIUb3s2hcuo6m`) | Already has the Tasks Advanced Service, a 5-min trigger, multi-list routing, learned `Category_Rules`, email capture (`task:` subject), and the review page. **Extend it** to sync with the Worker. |
+| Google Tasks ↔ Sheet two-way sync, live (last sync Nov 30 2026) | `brett332/BrettOS` → `apps-script/tasks-sync/TasksSync.js` (auto-deploys via clasp on push to main; scriptId `1IxKwV5-dAaiwR5dr0lAoHP3a6gdVitKe5nhfi8y3ppGKIUb3s2hcuo6m`) | Already has the Tasks Advanced Service, a 5-min trigger, multi-list routing, learned `Category_Rules`, email capture (`task:` subject), and the review page. **Extend it** to sync with the Worker. |
 | BrettOS Tasks Sheet | `1X2oYjDfnGzJWDI84e1t4p7cbt9iWxq5qbPmNFI9auuA` (tabs Tasks_Sync, Tasks, Projects, Category_Rules, List_Categories, Ventures…) | Source for the one-time import and Category_Rules. **NOT** the RidgeCo Hub sheet `1Kgg…`. |
 | SQLite Durable Object, proven on the Free plan via this deploy path | `wrangler.toml` (`ReadMeterStore`, migration tag `v1`) | Add class `TasksStore` with a new migration tag `v2` `new_sqlite_classes = ["TasksStore"]`. |
 | Hub frontend (static HTML on ridgeco.app), PWA manifests, `sw.js`, `rc-ui.css`/`rc-ui.js`, `DESIGN.md`, `failure-reporter.js`, `push-client.js` | repo root | New page `tasks.html` uses the same design system and failure reporter. |
@@ -137,7 +137,7 @@ Seed the statuses and facets from §4.10–11. All IDs are server-assigned ULIDs
 Add these routes to CODEMAP via `ridgeco-map`. Check that the `/tasks/` prefix does not collide with any existing route (the Hub may have a `/task` or `/tasks-summary` route: grep first).
 *Test:* HTTP tests. Hub admin token → 401 on every `/tasks/*`. Portal token → 401. Agent credential → 200 on `/tasks/agent/*` only. Push the same `client_id` twice → one row. Pull after push → the row is returned. Lockout after 5 bad logins.
 
-**P1.3 Google bridge** (`brett332/BrettOS/apps-script/tasks-sync/Code.js`, additive): a new function `syncWithTasksApp_()` added to the existing 5-min trigger, *after* routing.
+**P1.3 Google bridge** (`brett332/BrettOS/apps-script/tasks-sync/TasksSync.js`, additive): a new function `syncWithTasksApp_()` added to the existing 5-min trigger, *after* routing.
 - Push changed Google tasks since the last run (Google `updated` > stored cursor).
 - Pull app changes and apply them: create, update, complete or move Google tasks. Create or update the project next-step line with the marker line. Strip the marker on read.
 - Report results.
@@ -311,3 +311,13 @@ All are MY CALL unless marked.
 
 **Agent import status**
 - R31. `GET /tasks/agent/import-status` (RO token) lets a session watch the R11 import counts and run the C16 read-only verify.
+
+**Found Nov 30 2026 (after the reader check)**
+- R32. **The sync file is `apps-script/tasks-sync/TasksSync.js`, never `Code.js`.** The Apps Script project has its own unrelated `Code.gs`, and clasp maps by file name, so a `Code.js` would overwrite it. Put new bridge code in `TasksSync.js` or a new file such as `TasksApp.js`.
+- R33. **There is a SECOND writer into Google Tasks: the BrettOS sheet's `Tasks` tab** (`pushProjectTasksToGoogle_` / `pullProjectTaskCompletions_` / `onProjectTasksEdit`).
+  - Any row with a List_Category is created in or patched into Google Tasks every 5 min, with notes rebuilt from Description / Next_Action / Venture / Priority. It carries `Google_Task_ID` / `Google_List_ID` back.
+  - Sessions add tasks this way today (rows BTOS-2026-001 to 058).
+  - On import (R11), these rows import with their facets mapped: Venture→Area, Device→Device, Location_Tags→Where, Context→Type, Project_ID→project, Next_Action/Depends_On→notes.
+  - Then **retire that writer in the same BrettOS PR** (guard `pushProjectTasksToGoogle_` with `tasks_bridge_enabled`) so two writers never patch the same Google task. Otherwise the sheet would overwrite app edits to notes every 5 min.
+  - Until the app is live, the Tasks tab stays the way Claude sessions add tasks.
+- R34. Email capture (`processEmailToTasks`, subject `task:`) is **not active**: there is no Tasks-Inbox Gmail filter, and the `Tasks-Processed` label is empty. Do not turn it on as-is: Uplisting sends "No one has taken this task:" emails that would flood the inbox list. If it is ever wanted, the filter must match `from:me subject:"task:"`.
