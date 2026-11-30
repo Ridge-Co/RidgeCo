@@ -822,6 +822,8 @@ const _hubWorkerCore = {
         try { body = await request.json(); } catch (e) { body = {}; }
         // Max price (Nov 5 2026): only the admin can set or change it. A tenant / owner / vendor session can never create or edit it, whatever they put in the body.
         if (callerRole && body && typeof body === 'object') { delete body.max_price; delete body.Max_Price; if (body.fields && typeof body.fields === 'object') delete body.fields.Max_Price; }
+        // Silent work orders (Nov 30 2026): the same rule - a tenant / owner / vendor session can never make a job Silent or skip a message, whatever they put in the body.
+        if (callerRole && body && typeof body === 'object') { delete body.notify_mode; delete body.Notify_Mode; delete body.notify_skip; if (body.fields && typeof body.fields === 'object') delete body.fields.Notify_Mode; }
         if (callerRole) {
           const _mmb = sessionIdentityMismatch(callerRole, callerSessionId, null, body);
           if (_mmb) return await denySessionIdentity(env, path, callerRole, callerSessionId, _mmb);
@@ -1018,6 +1020,8 @@ const _hubWorkerCore = {
         if (path === '/wo/set-tenant-visibility') return await setTenantVisibility(env, body);
         if (path === '/wo/void')                  return await woVoid(env, body);
         if (path === '/wo/unvoid')                return await woUnvoid(env, body);
+        if (path === '/wo/notify-mode')           return await woSetNotifyMode(env, body);          // ADMIN-ONLY (Nov 30 2026): make a job Silent / back to normal
+        if (path === '/workorder/notify-preview') return await woNotifyPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would creating this job send? (sends nothing)
         if (path === '/wo/after-photo-skip')      return await woAfterPhotoSkip(env, body);
         if (path === '/wo/bulk-void')             return await woBulkVoid(env, body);
         if (path === '/wo/combine')               return await woCombine(env, body);
@@ -9543,6 +9547,100 @@ async function woTriagePreview(env, body) {
 }
 // ── END SEVERITY TRIAGE ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+// ── Creation pop-up (Nov 30 2026, Brett) ─────────────────────────────────────────────────────────────────────
+// POST /workorder/notify-preview {same fields the New Work Order form sends + vendor_id, notify_vendor, sched_date, sched_window} -> the messages creating this
+// job (and the assign + schedule taps the form chains right after) WOULD send: [{ id, recipient_type, name, channel, message_type, when, text }], all of them real
+// ones - a text a switch would block (global / property / customer / tenant / opt-out), a person with no phone, a Silent job all leave the list EMPTY and the Hub
+// shows no pop-up. Brett unticks some; the unticked ids come back as notify_skip on POST /workorder, /assign and /schedule, which skip exactly those.
+// It asks the SAME questions as the real sends (smsGateEvalFor, tenantsForDispatch, isTenantNotifiable, shouldNotifyOwner, the same SMS_MSG builders);
+// test/wo-silent-mode.test.mjs creates the job for real and checks the preview named every text that was queued or sent.
+async function woCreateNotifyPlan(env, body) {
+  body = body || {};
+  if (String(body.notify_mode || '').trim().toLowerCase() === 'silent') return { silent: true, items: [] };
+  const [units, properties, owners, tenants, vendors] = await fetchTabs(env, ['Units', 'Properties', 'Owners', 'Tenants', 'Vendors']);
+  const cfg = await fetchConfig(env);
+  const global = String(cfg.TWILIO_ENABLED || '').toUpperCase() === 'TRUE';
+  const unit = units.find(u => u.ID === body.unit_id), property = properties.find(p => p.ID === body.property_id);
+  const owner = property ? owners.find(o => o.ID === property.Owner_ID) : null;
+  const noFalse = (v) => v !== false && v !== 'FALSE';
+  const woRef = 'WO-new';   // the real number is only known once the job exists
+  const woLike = { ID: woRef, Unit_ID: body.unit_id || '', Property_ID: body.property_id || '', Tenant_ID: body.tenant_id || '', Trade: body.trade || '', Description: body.description || '', Created_Date: new Date().toISOString() };
+  const woRow = Object.assign({}, woLike, { Tenant_Notify_Created: noFalse(body.tenant_notify_created) ? 'TRUE' : 'FALSE', Tenant_Notify_Updates: noFalse(body.tenant_notify_updates) ? 'TRUE' : 'FALSE', Vendor_ID: String(body.vendor_id || ''), Status: body.vendor_id ? 'Assigned' : 'New' });
+  const open = (kind, rec) => smsGateEvalFor({ property, owner, tenant: kind === 'tenant' ? rec : undefined, vendor: kind === 'vendor' ? rec : undefined, message_type: '' }, kind, global, property).sendOk;
+  const personName = (r) => r ? (r.Name || `${r.First_Name || ''} ${r.Last_Name || ''}`.trim() || r.Company || '') : '';
+  const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
+  const dispatch = tenantsForDispatch(tenants, unit, woLike);
+  const tenantNotifyCreated = noFalse(body.tenant_notify_created);
+  const items = [];
+  // 1. Owner "received" - only a tenant-submitted job, immediately (createWorkOrder)
+  if ((body.type || '') === 'tenant' && owner && owner.Phone && property && open('owner', owner) && await shouldNotifyOwner(env, woLike, 'Received')) {
+    items.push({ id: 'owner_received', recipient_type: 'owner', name: personName(owner), channel: 'text', message_type: 'owner_job_received', when: 'now',
+      text: SMS_MSG.ownerJobReceived({ first: owner.First_Name, trade: woLike.Trade, where: propUnitText(property, unit), description: woLike.Description, woId: woRef }) });
+  }
+  // 2. Tenant "received" - queued an hour; a job assigned before then supersedes it (processPendingNotifications), so it is listed only when no vendor is chosen
+  if (tenantNotifyCreated && !woRow.Vendor_ID) for (const t of dispatch) {
+    if (!t.Phone || !isTenantNotifiable(t, woLike) || !open('tenant', t)) continue;
+    items.push({ id: 'tenant_received:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_received', when: 'in 1 hour',
+      text: SMS_MSG.tenantJobReceived({ first: t.First_Name, trade: woLike.Trade, address, woId: woRef }) });
+  }
+  // 3 + 4. Assigning a vendor from the form (the "Notify vendor + tenant now" tick): the vendor's text + email, and each tenant's "assigned" text
+  const vendor = woRow.Vendor_ID ? vendors.find(v => v.ID === woRow.Vendor_ID) : null;
+  if (vendor && body.notify_vendor !== false) {
+    const chans = [];
+    if (vendor.Phone && open('vendor', vendor)) chans.push('text');
+    try { const ep = vendorAssignEmailPlan({ cfg, vendor, property }); if (ep && ep.send) chans.push('email'); } catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_notify_preview_email', severity: 'P2', message: 'the creation pop-up could not tell whether the vendor email would send: ' + String((e && e.message) || e).slice(0, 160) }); }
+    if (chans.length) items.push({ id: 'vendor_assigned', recipient_type: 'vendor', name: personName(vendor), channel: chans.join(' + '), kind_of_text: 'vendor_job_assigned', when: 'now',
+      text: 'New ' + (woLike.Trade || 'work order') + ' job at ' + address + ' - a text' + (chans.includes('email') ? ' and an email' : '') + ' with the link to the vendor portal.' });
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, woRow) || !open('tenant', t)) continue;
+      items.push({ id: 'tenant_assigned:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_assigned', when: 'now',
+        text: SMS_MSG.tenantJobAssigned({ first: t.First_Name, label: woJobLabel(woRow), vendorName: vendor.Name, vendorPhone: formatPhoneDisplay(vendor.Phone), woId: woRef }) });
+    }
+  }
+  // 5. Scheduling from the form: each tenant's "scheduled" text (when the tenant switch is on) and the owner's
+  const schedDate = String(body.sched_date || '').trim(), schedWin = String(body.sched_window || '').trim();
+  if (schedDate && schedWin) {
+    const today = new Date().toISOString().split('T')[0], withinHour = schedWin === 'Within 1 hour';
+    const when = (schedDate === today || withinHour) ? 'now' : 'later (held to a sensible hour)';
+    if (tenantNotifyCreated && woRow.Tenant_Notify_Updates !== 'FALSE') for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, woRow) || !open('tenant', t)) continue;
+      const dateStr = new Date(schedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+      items.push({ id: 'tenant_scheduled:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_scheduled', when,
+        text: SMS_MSG.tenantJobScheduled({ first: t.First_Name, label: woJobLabel(woRow), address, dateStr, window: schedWin, woId: woRef, withinHour }) });
+    }
+    if (property && owner && owner.Phone && open('owner', owner) && await shouldNotifyOwner(env, woRow, 'Scheduled')) {
+      const dateStr = new Date(schedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      items.push({ id: 'owner_scheduled', recipient_type: 'owner', name: personName(owner), channel: 'text', message_type: 'owner_job_scheduled', when: 'now',
+        text: SMS_MSG.ownerJobScheduled({ first: owner.First_Name, woId: woRef, label: woJobLabel(woRow), where: propUnitText(property, unit), dateStr, window: schedWin }) });
+    }
+  }
+  return { silent: false, items };
+}
+async function woNotifyPreview(env, body) {
+  try {
+    const plan = await woCreateNotifyPlan(env, body || {});
+    return json({ success: true, silent: plan.silent, count: plan.items.length, items: plan.items });
+  } catch (e) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_notify_preview', severity: 'P2', message: 'the creation pop-up list could not be built: ' + String((e && e.message) || e).slice(0, 200) });
+    return json({ error: 'Could not work out which messages this would send: ' + String((e && e.message) || e).slice(0, 160) }, 500);   // the Hub shows this on screen and asks Brett before creating
+  }
+}
+// POST /wo/notify-mode {wo_id, mode: 'silent' | 'normal'} (admin only): flip a job to or from Silent. Audited.
+async function woSetNotifyMode(env, body) {
+  const woId = String((body && body.wo_id) || '').trim();
+  if (!woId) return json({ error: 'Missing wo_id' }, 400);
+  const mode = String((body && body.mode) || '').trim().toLowerCase();
+  if (mode !== 'silent' && mode !== 'normal') return json({ error: "mode must be 'silent' or 'normal'" }, 400);
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'WO not found' }, 404);
+  const next = mode === 'silent' ? 'silent' : '', old = woIsSilent(wo) ? 'silent' : '';
+  if (next === old) return json({ success: true, notify_mode: next, unchanged: true });
+  await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS);
+  await updateWOFields(env, woId, { Notify_Mode: next });
+  await logWOAudit(env, woId, body.updated_by || 'admin', 'admin', 'Notify_Mode', old, next, next ? 'Made Silent: no text or email goes to the tenant, owner or vendor' : 'Back to normal: messages go out as usual');
+  return json({ success: true, notify_mode: next });
+}
+
 async function createWorkOrder(env, body) {
   const _t0 = Date.now();
   // Same property/unit/tenant, same trade/description, seconds apart = a double-tap on
@@ -9613,6 +9711,15 @@ async function createWorkOrder(env, body) {
   const _mpRaw = parseFloat(String(body.max_price == null ? '' : body.max_price).replace(/[$,\s]/g, ''));
   const _maxPrice = Number.isFinite(_mpRaw) && _mpRaw > 0 ? Math.round(_mpRaw * 100) / 100 : 0;
   if (_maxPrice) { try { await ensureColumns(env, 'Work_Orders', ['Max_Price']); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+  // Silent work orders (Nov 30 2026): notify_mode 'silent' = an after-the-fact job that tells nobody. A child made from a Silent job (additional work, a split)
+  // stays Silent unless the caller says otherwise; the column is added only when a Silent job is actually created.
+  let _notifyMode = String(body.notify_mode || '').trim().toLowerCase() === 'silent' ? 'silent' : '';
+  if (body.notify_mode === undefined && body.parent_wo_id) {
+    try { if (woIsSilent(findWO(await fetchTab(env, 'Work_Orders'), body.parent_wo_id))) _notifyMode = 'silent'; }
+    catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_parent_lookup', ref: 'WO ' + body.parent_wo_id, severity: 'P1', message: 'could not check whether the parent work order ' + body.parent_wo_id + ' is Silent, so its new child was NOT made Silent: ' + String((e && e.message) || e).slice(0, 160) }); }
+  }
+  if (_notifyMode) { try { await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+  const _notifySkip = new Set((Array.isArray(body.notify_skip) ? body.notify_skip : []).map(String));   // ids from POST /workorder/notify-preview that Brett unticked
   const data = await sheetsRequest(env, 'GET', `/values/Work_Orders`);
   const rows = data.values || [];
   if (!rows.length) throw new Error('Work_Orders tab has no headers');
@@ -9639,7 +9746,8 @@ async function createWorkOrder(env, body) {
     // Vendor Additional Work (Sep 30 2026) — only /wo/additional-work/start sends this, after ensureColumns.
     Parent_WO_ID: body.parent_wo_id||'',
     // Max price (Nov 5 2026) — vendor-facing ceiling, never printed on a description or invoice.
-    Max_Price: _maxPrice ? _maxPrice.toFixed(2) : ''
+    Max_Price: _maxPrice ? _maxPrice.toFixed(2) : '',
+    Notify_Mode: _notifyMode
   }[h] ?? ''));
   const _woAppend = await sheetsRequest(env, 'POST', `/values/Work_Orders:append?valueInputOption=RAW`, { values: [newRow] });
   // Oct 16 2026: if another request took the same WO number in the gap, give THIS row the next free number (and say so in telemetry).
@@ -9667,7 +9775,11 @@ async function createWorkOrder(env, body) {
     // already knows about it; a tenant-submitted request is the one case the owner genuinely
     // wasn't already aware of). Fires immediately — unlike the tenant-side message below,
     // there's no "might get bumped by Assigned soon" concern on the owner side.
-    if ((body.type || '') === 'tenant' && owner?.Phone && property) {
+    if (_notifyMode === 'silent') {
+      // Nothing below is sent or queued for a Silent job. One audit row records that, so the quiet is visible on the work order, not a mystery.
+      await logWOAudit(env, woId, body.created_by || 'admin', 'admin', 'Notify_Mode', '', 'silent', 'Created as a Silent work order: no text or email goes to the tenant, owner or vendor');
+    }
+    if (_notifyMode !== 'silent' && (body.type || '') === 'tenant' && owner?.Phone && property && !_notifySkip.has('owner_received')) {
       const notify = await shouldNotifyOwner(env, woLike, 'Received');
       if (notify) {
         const msg = SMS_MSG.ownerJobReceived({ first: owner.First_Name, trade: woLike.Trade, where: propUnitText(property, unit), description: woLike.Description, woId });
@@ -9683,8 +9795,9 @@ async function createWorkOrder(env, body) {
     // instead of the tenant getting "we got it" immediately followed by "you're assigned".
     // CAP-036 #21: every active tenant in the unit, not just one.
     const tenantNotifyCreated = body.tenant_notify_created !== false && body.tenant_notify_created !== 'FALSE';
-    if (tenantNotifyCreated) for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
+    if (tenantNotifyCreated && _notifyMode !== 'silent') for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
       if (!isTenantNotifiable(tenant, woLike)) continue;
+      if (_notifySkip.has('tenant_received:' + tenant.ID)) continue;   // Brett unticked this one in the creation pop-up
       const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
       const msg = SMS_MSG.tenantJobReceived({ first: tenant.First_Name, trade: woLike.Trade, address, woId });
       const sendAfter = new Date(Date.now() + 1*3600000).toISOString();
@@ -10461,7 +10574,7 @@ async function addonOwnerNotice(env, body) {
   let emailResult = { sent: false, reason: 'no owner email' };
   if (ownerEmail && !emailGate.ok) emailResult = { sent: false, reason: emailGate.reason };
   else if (ownerEmail) {
-    try { const _er = await gmailSendEmail(env, { to: ownerEmail, subject: msg.subject, html: msg.html, recipientType: 'owner' }); emailResult = (_er && _er.sent === false) ? { sent: false, staged: !!_er.staged, reason: _er.note || 'not sent' } : { sent: true }; }
+    try { const _er = await gmailSendEmail(env, { to: ownerEmail, subject: msg.subject, html: msg.html, recipientType: 'owner', woId: parent.ID, messageType: 'owner_addon_notice' }); emailResult = (_er && _er.sent === false) ? { sent: false, staged: !!_er.staged, reason: _er.note || 'not sent' } : { sent: true }; }
     catch (e) { emailResult = { sent: false, reason: String((e && e.message) || e) }; await softFail(env, 'addonOwnerNotice:email', e, { req, severity: 'P0', ref: childId, source: 'send', context: 'owner email for additional work' }); }
   }
   const anyOut = !!(smsResult && (smsResult.sent || smsResult.held_for_quiet_hours)) || emailResult.sent;
@@ -11270,7 +11383,7 @@ const WO_DUP_ENSURE_COLUMNS = WO_BID_COLUMNS.concat(['Checklist', 'Managed_By', 
 // Completed_Date, Invoice_*, QBO_*, Customer_Charge, Deposit_*, Scope_ID, Approval_Stage,
 // Estimate_Revised, Current_Estimate, Hold_Reason, Drive_Folder_*, Void*, Parent_WO_ID,
 // Turnover_*, Recurring_*, Source, Intake_Message_ID, Share_Rev.
-const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes'];
+const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes', 'Notify_Mode'];
 const WO_DUP_TAP_TTL_MS = 8000;
 const __woDupTapCache = new Map();           // "source|vendor" -> { exp, newWoId }   (double-tap guard)
 let __woDupChain = Promise.resolve();        // per-isolate mutex for everything that changes group membership / appends a WO
@@ -11756,7 +11869,7 @@ async function sendVendorAssignEmail(env, { woId, wo, vendor, property, address,
   const mail = vendorAssignEmailBuild({ woId, trade: wo && wo.Trade, address, vendor, link: vendorPortalLink(woId) });
   let res;
   try {
-    res = await gmailSendEmail(env, { to: plan.to, subject: mail.subject, html: mail.html });
+    res = await gmailSendEmail(env, { to: plan.to, subject: mail.subject, html: mail.html, woId, recipientType: 'vendor', messageType: 'vendor_job_assigned' });
   } catch (e) {
     const msg = 'The new-work-order email to ' + (vendor.Name || vendor.ID || 'the vendor') + ' (' + plan.to + ') failed to send: ' + String((e && e.message) || e).slice(0, 200);
     try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'vendor_assign_email', ref: 'WO ' + woId, severity: 'P2', message: msg }); } catch (e2) { console.error('vendor_assign_email: reportFailure failed', e2 && e2.message); }
@@ -11765,8 +11878,9 @@ async function sendVendorAssignEmail(env, { woId, wo, vendor, property, address,
     return { status: 'failed', reason: msg + auditErr, language: mail.language };
   }
   const staged = !!(res && res.staged);
-  const outcome = staged ? 'skipped' : 'sent';
-  const reason = staged ? 'STAGING: emails are stubbed, so nothing was really sent' : 'Email sent to the vendor';
+  const silentSkip = !!(res && res.silent_blocked);
+  const outcome = (staged || silentSkip) ? 'skipped' : 'sent';
+  const reason = silentSkip ? 'No email sent: this is a Silent work order' : staged ? 'STAGING: emails are stubbed, so nothing was really sent' : 'Email sent to the vendor';
   let auditWarn = '';
   try { await logMessageAudit(env, { woId, channel: 'email', recipientName: vendor.Name || vendor.First_Name || '', recipientType: 'vendor', messageType: 'vendor_job_assigned', messageBody: mail.subject + '\n\n' + mail.html, outcome, notes: reason }); }
   catch (e) { auditWarn = ' — but it could not be written to the work order audit log'; try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'vendor_assign_email_audit', ref: 'WO ' + woId, severity: 'P3', message: 'Vendor assignment email went out but the audit row failed: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e4) { console.error('vendor_assign_email_audit: reportFailure failed', e4 && e4.message); } }
@@ -12040,6 +12154,8 @@ async function assignVendor(env, body, internal) {
   // Sep 28 2026 (recurring WOs): notify_tenant:false = vendor-only dispatch, no tenant text.
   // Defaults TRUE so every existing caller behaves exactly as before.
   const notifyTenantOnAssign = body.notify_tenant !== false;
+  // Nov 30 2026 (creation pop-up): ids Brett unticked. 'vendor_assigned' = the vendor's text AND email; 'tenant_assigned:<tenant id>' = that tenant's text.
+  const _skipAssign = woSkipSet(body), notifyVendor = notify && !_skipAssign.has('vendor_assigned');
   const [workorders, vendors, tenants, units, properties, owners] = await fetchTabs(env, [
     'Work_Orders','Vendors','Tenants','Units','Properties','Owners',
   ]);
@@ -12067,8 +12183,9 @@ async function assignVendor(env, body, internal) {
   // Outcome of the vendor text in plain words (Oct 12 2026, Duplicate Work Order): sent / held /
   // failed / skipped + WHY, returned to the caller so a text that did not go out is never silent.
   let vendorSmsDetail = { status: 'skipped', reason: notify ? 'Vendor has no phone number on file' : 'Notifications were turned off for this assignment' };
-  if (notify && !vendor.Phone) vendorSmsDetail = { status: 'failed', reason: 'Vendor has no phone number on file — no text was sent' };
-  if (notify && vendor.Phone) {
+  if (notify && !notifyVendor) vendorSmsDetail = { status: 'skipped', reason: 'Skipped at your request (unticked in the pop-up)' };
+  if (notifyVendor && !vendor.Phone) vendorSmsDetail = { status: 'failed', reason: 'Vendor has no phone number on file — no text was sent' };
+  if (notifyVendor && vendor.Phone) {
     const isSpanish = vendor.Language === 'es';
     // Access-gate: the lockbox code + tenant contact are NOT sent on dispatch — they unlock
     // once the vendor accepts in the portal. Accepting moves the status, which is what lets
@@ -12111,7 +12228,8 @@ async function assignVendor(env, body, internal) {
   // Same assignment, same notify switch. A repeat Assign to the SAME vendor whose email already went is not emailed twice.
   let vendorEmailDetail = { status: 'skipped', reason: 'Notifications were turned off for this assignment' };
   let vendorEmailSent = String(wo.Vendor_ID || '') === String(body.vendor_id) && String(wo.Status || '') === 'Assigned' && String(wo.Vendor_Email_Sent || '').toUpperCase() === 'TRUE';
-  if (notify && vendorEmailSent) vendorEmailDetail = { status: 'skipped', reason: 'This vendor already got the new-work-order email for this assignment' };
+  if (notify && !notifyVendor) vendorEmailDetail = { status: 'skipped', reason: 'Skipped at your request (unticked in the pop-up)' };
+  else if (notify && vendorEmailSent) vendorEmailDetail = { status: 'skipped', reason: 'This vendor already got the new-work-order email for this assignment' };
   else if (notify) {
     let _emailCfg = null;
     try { _emailCfg = await fetchConfig(env); }
@@ -12133,6 +12251,7 @@ async function assignVendor(env, body, internal) {
     // General job at the same address. CAP-036 #21: loops every tenant in the unit (was one).
     for (const tenant of woTenants) {
       if (!tenant?.Phone || !isTenantNotifiable(tenant, wo)) continue;
+      if (_skipAssign.has('tenant_assigned:' + tenant.ID)) continue;   // unticked in the pop-up
       const vendorPhoneDisplay = formatPhoneDisplay(vendor.Phone);
       const msg = SMS_MSG.tenantJobAssigned({ first: tenant.First_Name, label: woJobLabel(wo), vendorName: vendor.Name, vendorPhone: vendorPhoneDisplay, woId: body.wo_id });
       const r = await smsGatedSend(env, { wo_id: body.wo_id, message_type: 'tenant_job_assigned', recipient_type: 'tenant', tenant, owner, property, message_body: msg });
@@ -12712,6 +12831,7 @@ function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], 
   // Max price (Nov 5 2026): vendor-facing only. `...wo` above copies every column, so it is stripped here by default
   // and only the vendor portal view (vendorView) keeps it — tenant, owner and shared-link views never carry it.
   if (!opts.vendorView) delete base.Max_Price;
+  delete base.Notify_Mode;   // Silent work orders (Nov 30 2026): Brett's switch, never shown to a tenant, owner or vendor
   // After-photo skip (Nov 30 2026): the reason is for Brett and the vendor only; tenant, owner and shared-link views never carry it.
   if (opts.tenantView || opts.ownerView || opts.sharedView) { delete base.After_Photo_Skip; delete base.After_Photo_Skip_Reason; delete base.After_Photo_Skip_At; }
   // Tenants get the full technician contact (name+phone+trade) so they can coordinate
@@ -13216,7 +13336,7 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
         : `Hi${vname ? ' ' + vname : ''}, we don't have an email on file for you. Add one in your Ridge Co vendor portal so we can send you a copy of every invoice you submit and when payment is due.`;
       // Phase 2: a refused text (Twilio answers with plain JSON, it does not throw) must not stamp "asked", or the vendor is never asked again; a stamp that fails to save means he is asked on every bill.
       let askErr = '';
-      try { askErr = sendFailure(await sendSMS(env, vendor.Phone, msg)); } catch (e) { askErr = String((e && e.message) || e).slice(0, 200); }
+      try { askErr = sendFailure(await sendSMS(env, vendor.Phone, msg, { context: { wo_id: woId, message_type: 'vendor_email_request', recipient_type: 'vendor' } })); } catch (e) { askErr = String((e && e.message) || e).slice(0, 200); }
       if (askErr) await softFail(env, 'vendorInvoiceConfirm:emailRequestSms', 'The "add your email" text to the vendor did not go out: ' + askErr, { req, severity: 'P0', ref: String(vendor.ID), source: 'send' });
       else {
         try { await updateRow(env, 'Vendors', vendor.ID, { Email_Request_Sent_Date: new Date().toISOString().split('T')[0] }); }
@@ -13292,7 +13412,7 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
   ];
   const subject = isEs ? `Hemos recibido su factura — OT ${woId}` : `We've received your invoice — WO ${woId}`;
   let emailOutcome = 'failed';
-  try { await gmailSendEmail(env, { to: vendor.Email, subject, html: html.filter(Boolean).join('\n') }); emailOutcome = 'sent'; } catch (e) { emailOutcome = 'failed'; await softFail(env, 'vendorInvoiceConfirm:send', e, { req, severity: 'P0', ref: String(woId), source: 'send', context: 'vendor invoice confirmation email' }); throw e; }
+  try { const _vr = await gmailSendEmail(env, { to: vendor.Email, subject, html: html.filter(Boolean).join('\n'), woId, recipientType: 'vendor', messageType: 'vendor_invoice_confirmation' }); emailOutcome = (_vr && _vr.silent_blocked) ? 'skipped_silent' : 'sent'; } catch (e) { emailOutcome = 'failed'; await softFail(env, 'vendorInvoiceConfirm:send', e, { req, severity: 'P0', ref: String(woId), source: 'send', context: 'vendor invoice confirmation email' }); throw e; }
   finally {
     // Per-WO communication audit (Sep 20 2026) — same visibility as the SMS side (smsGatedSend).
     try { await logMessageAudit(env, { woId, channel: 'email', recipientName: vendor.Name || vendor.First_Name || '', recipientType: 'vendor', messageType: 'vendor_invoice_confirmation', messageBody: subject + '\n\n' + html.filter(Boolean).join('\n'), outcome: emailOutcome }); } catch (e) { await softFail(env, 'vendorInvoiceConfirm:audit', e, { req, severity: 'P2', ref: String(woId), source: 'write' }); }
@@ -13940,6 +14060,7 @@ async function moveVendorBillToNewWO(env, body) {
     type: oldWo.Type || 'manual', trade: oldWo.Trade || '', description: '',
     priority: oldWo.Priority || 'normal', room: oldWo.Room || '',
     created_by: movedBy, notes: reason ? `Split from ${oldWoId}: ${reason}` : `Split from ${oldWoId}`,
+    notify_mode: woIsSilent(oldWo) ? 'silent' : '',
   });
   const created = await createRes.clone().json();
   if (!created || !created.id) return json({ error: 'Failed to create the new work order', detail: created }, 500);
@@ -15036,7 +15157,7 @@ async function unapproveEstimate(env, body) {
       if (vendor?.Phone) {
         const msgEn = `Hold on WO ${woId} — the approved estimate ($${latest.Subtotal}) has been put back on hold${body.reason ? ': ' + body.reason : ''}. Please don't proceed until we confirm the revised number.`;
         const tv = await translateForVendorDetailed(env, vendor, msgEn), msg = tv.text; // Spanish for a Spanish vendor (Sep 28 2026)
-        await sendSMS(env, vendor.Phone, msg);
+        await sendSMS(env, vendor.Phone, msg, { context: { wo_id: woId, message_type: 'vendor_estimate_unapproved', recipient_type: 'vendor' } });
         await logSMS(env, woId, 'estimate_unapproved', vendor.ID, vendor.Phone, tv.translated ? msg + ' || EN: ' + msgEn : msg);
         vendorTold = true;
       }
@@ -15895,7 +16016,7 @@ async function addWONote(env, body) {
         // Sep 16 2026 (Brett): same "reply" gap as the tenant-completed text — owner numbers
         // aren't recognized by handleInboundSMS either, so dropped the reply promise here too.
         const ownerMsg = `Hi ${noteOwner.First_Name}, your work order ${body.wo_id} has been placed on hold. Note: ${noteText}.`;
-        await sendSMS(env, noteOwner.Phone, ownerMsg);
+        await sendSMS(env, noteOwner.Phone, ownerMsg, { context: { wo_id: body.wo_id, message_type: 'owner_onhold_note', recipient_type: 'owner' } });
         await logSMS(env, body.wo_id, 'owner_onhold_note', noteOwner.ID, noteOwner.Phone, ownerMsg);
       }
     } catch(e) { /* non-fatal — note already saved */ }
@@ -17102,7 +17223,7 @@ async function scheduleWO(env, body) {
     // CAP-036 #21: every active tenant in the unit, not just the one Units.Tenant_ID names.
     const address=property?property.Address+(unit&&unit.Unit_Label?' '+formatUnitLabel(unit.Unit_Label):''):'your address';
     for (const tenant of tenantsForDispatch(tenants, unit, wo)) {
-    if(isTenantNotifiable(tenant,wo)){
+    if(isTenantNotifiable(tenant,wo) && !woSkipSet(body).has('tenant_scheduled:'+tenant.ID)){   // Nov 30 2026: an unticked id from the pop-up is skipped
       const dateStr=new Date(schedDate+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'});
       // woJobLabel keeps two same-trade/same-address jobs distinguishable in the text.
       const msg=SMS_MSG.tenantJobScheduled({ first: tenant.First_Name, label: woJobLabel(wo), address, dateStr, window: body.window, woId: body.wo_id, withinHour: !!isWithinHour });
@@ -17135,7 +17256,7 @@ async function scheduleWO(env, body) {
   // the tenant toggle happens to be on) and independent of isWithinHour (Brett's own event set
   // — Received/Scheduled/Complete/On_Hold — doesn't have a distinct "technician en route" tier).
   let ownerSMSSent=false;
-  if (property && owner?.Phone) {
+  if (property && owner?.Phone && !woSkipSet(body).has('owner_scheduled')) {
     const notify = await shouldNotifyOwner(env, wo, 'Scheduled');
     if (notify) {
       const dateStr = new Date(schedDate+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
@@ -17364,6 +17485,8 @@ async function processVendorNudges(env) {
     const vendor = vendors.find(v => v.ID === row.Vendor_ID);
     // WO gone, voided, or vendor gone — nothing left to chase.
     if (!wo || wo.Voided === 'TRUE' || !vendor) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_missing' }); continue; }
+    // Silent work orders (Nov 30 2026): a Silent job sends the vendor nothing, so an open reminder is closed for good (not re-armed every day).
+    if (woIsSilent(wo)) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_silent_wo' }); continue; }
     // Cancelled/Declined stop ALL open request types for this WO outright — nothing left worth
     // chasing a vendor for on a job that isn't happening (per Brett, Sep 16 2026).
     if (WOStatus.sets.DEAD.includes(wo.Status)) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_wo_status' }); continue; }
@@ -18002,6 +18125,74 @@ async function smsReportRegionBlocked(env, rowId, check) {
     message: 'text not sent: destination outside enabled regions (' + (rowId ? 'Message_Queue row ' + rowId : 'no queue row') + ', number ending ' + check.last4 + ')', context: { reason: check.reason } });
 }
 
+// ═══ SILENT WORK ORDERS (Nov 30 2026, Brett) ═══════════════════════════════════════════════════════════════════
+// A job that is already done (an after-the-fact entry) is marked Silent: Work_Orders.Notify_Mode = 'silent'. A Silent work order sends NOTHING to the
+// tenant, the owner or the vendor (texts, emails, held / queued texts, automatic vendor reminders) and no "marked Complete" text to Brett.
+// Still allowed (Brett's decision 3): the QuickBooks invoice email and payment receipts (they never pass these two functions) and a message Brett types by
+// hand for that one job (custom_admin_message, tenant_manual - the compose box warns "This work order is Silent").
+// ONE gate: every work-order text passes sendSMSRaw and every work-order email passes gmailSendEmail, and both ask woSilentCheck first. smsGatedSend asks
+// earlier still, so a skipped text leaves a Message_Queue row and a WO_Audit row that say why - a Silent skip is never an invisible drop.
+// The lint in test/wo-silent-mode.test.mjs pins this: no send function may be added that does not pass the gate.
+const WO_NOTIFY_COLUMNS = ['Notify_Mode'];
+const WO_SILENT_REASON = 'skipped: Silent work order';
+const WO_SILENT_HAND_TYPED = ['custom_admin_message', 'tenant_manual'];
+const WO_SILENT_EXEMPT_TYPES = WO_SILENT_HAND_TYPED.concat(['invoice_email', 'payment_receipt', 'vendor_paid']);
+const WO_SILENT_ADMIN_TYPES = ['admin_wo_complete'];   // the only text to Brett himself that a Silent work order holds back
+function woIsSilent(wo) { return !!wo && String(wo.Notify_Mode || '').trim().toLowerCase() === 'silent'; }
+// Pure. ctx = { message_type, recipient_type }. Would a Silent work order block this one send?
+function woSilentBlocks(ctx) {
+  const mt = String((ctx && ctx.message_type) || ''), rt = String((ctx && ctx.recipient_type) || '');
+  if (WO_SILENT_EXEMPT_TYPES.includes(mt)) return false;
+  if (rt === 'admin') return WO_SILENT_ADMIN_TYPES.includes(mt);   // an alert to Brett (a failed job, a new intake) is about a problem he must see
+  return true;
+}
+// ctx = { wo_id, message_type, recipient_type }. Returns { blocked, reason }. A failed look-up BLOCKS the send and is reported (a text to a tenant of a Silent job
+// is the one mistake this feature exists to prevent; a held text for a normal job is reported and can be sent again).
+async function woSilentCheck(env, ctx) {
+  const woId = String((ctx && ctx.wo_id) || '').trim();
+  if (!woId || !woSilentBlocks(ctx)) return { blocked: false };
+  try {
+    const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+    return woIsSilent(wo) ? { blocked: true, reason: WO_SILENT_REASON } : { blocked: false };
+  } catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_check', ref: 'WO ' + woId, severity: 'P1', message: 'could not check whether ' + woId + ' is a Silent work order, so a ' + (ctx.message_type || 'message') + ' to a ' + (ctx.recipient_type || 'recipient') + ' was held back, not sent: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e2) { console.error('wo_silent_check: reportFailure failed', e2 && e2.message); }   // silent-ok: the failure ledger itself is down, the console is the last place left
+    return { blocked: true, check_failed: true, reason: 'skipped: could not check whether this work order is Silent' };
+  }
+}
+// The Global / Property / Customer / Tenant-or-Vendor switch decision for one text, moved here UNCHANGED from the top of smsGatedSend so the creation pop-up
+// preview (woCreateNotifyPlan) and the real send ask the very same question. opts = the smsGatedSend options (tenant, owner, property, vendor, message_type...).
+function smsGateEvalFor(opts, kind, global, gateProperty) {
+  const propertyOn = smsToggleOn(opts.property && opts.property.SMS_Enabled);
+  const ownerOn    = smsToggleOn(opts.owner && opts.owner.SMS_Enabled);
+  // Oct 14 2026: a tenant the owner roster tool added is held at SMS_Enabled FALSE (consent pending). The WELCOME text Brett sends by
+  // hand is the one message allowed through that switch - nothing automatic is.
+  const _welcomeOverride = opts.message_type === 'tenant_welcome' && opts.allowPendingConsent === true && !!opts.tenant && String(opts.tenant.SMS_Consent || '') === 'pending';
+  const tenantOn   = _welcomeOverride || smsToggleOn(opts.tenant && opts.tenant.SMS_Enabled);
+  const vendorOn   = smsToggleOn(opts.vendor && opts.vendor.SMS_Enabled);
+  const tenantOptOut = String((opts.tenant && opts.tenant.SMS_OptOut) || '').toUpperCase() === 'TRUE';
+  const vendorOptOut = String((opts.vendor && opts.vendor.SMS_OptOut) || '').toUpperCase() === 'TRUE';
+  const tenantMovedOutFlag = kind === 'tenant' && tenantMovedOut(opts.tenant);
+  return smsGateDecision(Object.assign({ global, propertyOn, ownerOn, tenantOn, vendorOn, tenantOptOut, vendorOptOut, kind, tenantMovedOut: tenantMovedOutFlag }, smsPropertyGateFlags(gateProperty)));
+}
+// The creation pop-up lists messages by id; Brett unticks some and the ids he unticked travel back as notify_skip. Pure.
+function woSkipSet(body) { return new Set((body && Array.isArray(body.notify_skip) ? body.notify_skip : []).map(String)); }
+
+// A text that smsGatedSend skipped because the work order is Silent: one Message_Queue row (Status skipped, the reason in Gate_Snapshot) and one WO_Audit row.
+async function woSilentSkipRecord(env, opts, kind, silent) {
+  const recipient = kind === 'tenant' ? opts.tenant : kind === 'owner' ? opts.owner : kind === 'admin' ? opts.admin : opts.vendor;
+  const name = recipient ? (recipient.Name || `${recipient.First_Name || ''} ${recipient.Last_Name || ''}`.trim()) : '';
+  const body = smsSanitizeText(String(opts.message_body || ''), {});
+  let queuedId = '';
+  try {
+    const r = await addRow(env, MSG_QUEUE_TAB, { WO_ID: opts.wo_id || '', Message_Type: opts.message_type || '', Recipient_Type: kind || '', Recipient_Name: name, Recipient_Phone: normalizePhone(recipient && recipient.Phone), Message_Body: body, Status: 'skipped', Gate_Snapshot: silent.reason, Created_Date: new Date().toISOString(), Active: 'TRUE' });
+    const j = r && typeof r.json === 'function' ? await r.json() : null;
+    queuedId = String((j && j.id) || '');
+  } catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_skip_record', ref: 'WO ' + (opts.wo_id || ''), severity: 'P2', message: 'a text to a Silent work order was skipped (correct) but its Message_Queue row could not be written: ' + String((e && e.message) || e).slice(0, 160) }); }
+  try { await logMessageAudit(env, { woId: opts.wo_id, channel: 'sms', recipientName: name, recipientType: kind, messageType: opts.message_type || '', messageBody: body, outcome: 'skipped_silent', notes: silent.reason }); }
+  catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_skip_audit', ref: 'WO ' + (opts.wo_id || ''), severity: 'P2', message: 'a text to a Silent work order was skipped (correct) but the WO audit row could not be written: ' + String((e && e.message) || e).slice(0, 160) }); }
+  return { queued_id: queuedId, send_ok: false, sent: false, suppressed: true, suppress_reason: 'silent_wo', silent_skipped: true, gate_snapshot: silent.reason, delivered_to: '', recipient_phone: normalizePhone(recipient && recipient.Phone), message_body: body, original_body: '', translated_to: '' };
+}
+
 // Raw Twilio transport - no gating, sends if credentials are present. Only ever called by
 // (a) sendSMS below, once the global kill switch has already been checked, and (b)
 // smsGatedSend / the queue release paths, which have already run the full gate + Test Mode redirect.
@@ -18026,6 +18217,15 @@ async function sendSMSRaw(env, to, message, opts) {
   const est = san.after;
   const redact = opts.redact === true || /^pin_/.test(String(ctx.message_type || ''));   // a text that carries a login PIN is never copied into the log
   const logBase = { WO_ID: ctx.wo_id || '', Recipient_Type: ctx.recipient_type || '', Phone: to, Message: redact ? '[text not copied here: it contains a login PIN]' : message, Est_Segments: est.pieces, Encoding: est.encoding, Chars: est.units, Message_Type: ctx.message_type || '', Queue_ID: ctx.queue_id || '' };
+  // Silent work orders (Nov 30 2026): the last line of defence. A text for a Silent work order never reaches Twilio, whichever path brought it here
+  // (a new text, a held / quiet-hours release, a deferred Notification_Queue row, a legacy call site).
+  if (ctx.wo_id) {
+    const _silent = await woSilentCheck(env, { wo_id: ctx.wo_id, message_type: ctx.message_type, recipient_type: ctx.recipient_type });
+    if (_silent.blocked) {
+      await smsLogRecord(env, Object.assign({}, logBase, { Status: 'skipped_silent', Note: _silent.reason }));
+      return { skipped: true, silent_blocked: true, reason: 'text not sent: ' + _silent.reason };
+    }
+  }
   const dest = smsDestinationCheck(to);
   if (!dest.ok) {
     if (!ctx.queue_id) await smsReportRegionBlocked(env, '', dest);   // a queue-backed send reports with its row id from smsGatedSend
@@ -19118,6 +19318,7 @@ const SMS_KNOWN_BAD_WINDOW_MS = 30 * 86400000;    // a number Twilio said is inv
 function smsSendOutcome(result) {
   if (result && result.sid) return { sent: true, status: 'sent', sid: result.sid, errorCode: '', reason: '' };
   if (result && result.duplicate) return { sent: false, status: 'skipped', sid: '', errorCode: '', reason: 'duplicate: ' + (result.reason || 'the same text was already sent'), duplicate: true };
+  if (result && result.silent_blocked) return { sent: false, status: 'skipped', sid: '', errorCode: 'silent_wo', reason: result.reason || 'text not sent: Silent work order', silentBlocked: true };   // Nov 30 2026: a Silent work order sends nothing - a calm skip, never a P0
   if (result && result.demo_blocked) return { sent: false, status: 'skipped', sid: '', errorCode: 'blocked_demo', reason: 'demo: ' + (result.reason || 'text not sent: demo safety guard'), demoBlocked: true };   // Nov 11 2026: a calm, logged hold - not a Twilio failure, never a P0
   if (result && result.region_blocked) return { sent: false, status: 'failed', sid: '', errorCode: 'blocked_region', reason: result.reason || 'text not sent: destination outside enabled regions', regionBlocked: true };
   if (result && result.staged) return { sent: false, status: 'failed', sid: '', errorCode: '', reason: 'staging stub: nothing was really sent' };
@@ -19329,6 +19530,11 @@ async function smsGatedSend(env, opts) {
   const testRecipient = normalizePhone(cfg.TWILIO_TEST_RECIPIENT || '+14439617927');
 
   const kind = opts.recipient_type;
+  // Silent work orders (Nov 30 2026): asked BEFORE anything is queued, so a skipped text leaves one Message_Queue row (skipped) and one WO_Audit row.
+  if (opts.wo_id) {
+    const _silent = await woSilentCheck(env, { wo_id: opts.wo_id, message_type: opts.message_type, recipient_type: kind });
+    if (_silent.blocked) return woSilentSkipRecord(env, opts, kind, _silent);
+  }
   // Oct 24 2026 (per-property toggles): a vendor text about a job at a property honours that property's "texts to vendors" switch. Most vendor call sites do not pass
   // the property, so it is looked up (cheaply, see ppResolveGateProperty). A failed lookup is REPORTED and the text goes out (fails open, never silent).
   let gateProperty = opts.property || null;
@@ -19336,6 +19542,7 @@ async function smsGatedSend(env, opts) {
     try { gateProperty = await ppResolveGateProperty(env, opts); }
     catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'sms_vendor_property_lookup', ref: 'WO ' + (opts.wo_id || '') , severity: 'P2', message: 'could not look up the property for a vendor text (' + (opts.message_type || 'text') + ', ' + (opts.wo_id || 'no WO') + '), so the per-property vendor-text switch was NOT checked: ' + String((e && e.message) || e).slice(0, 200) }); }
   }
+  // The decision below is mirrored by smsGateEvalFor (the creation pop-up preview). test/wo-silent-mode.test.mjs fails if the two ever differ.
   const propertyOn = smsToggleOn(opts.property && opts.property.SMS_Enabled);
   const ownerOn    = smsToggleOn(opts.owner && opts.owner.SMS_Enabled);
   // Oct 14 2026: a tenant the owner roster tool added is held at SMS_Enabled FALSE (consent pending). The WELCOME text Brett sends by
@@ -27137,8 +27344,11 @@ function _utf8B64url(str) {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function gmailSendEmail(env, { to, subject, html, _demoChecked, recipientType }) {
+async function gmailSendEmail(env, { to, subject, html, _demoChecked, recipientType, woId, messageType }) {
   if (!to) throw new Error('gmailSendEmail: to required');
+  // Silent work orders (Nov 30 2026): an email about a Silent work order is not sent (woId is passed by every work-order email; messageType 'invoice_email' /
+  // 'payment_receipt' / 'tenant_manual' / 'custom_admin_message' are the allowed ones).
+  if (woId) { const _silent = await woSilentCheck(env, { wo_id: woId, message_type: messageType || 'wo_email', recipient_type: recipientType || '' }); if (_silent.blocked) return { sent: false, skipped: true, silent_blocked: true, reason: 'email not sent: ' + _silent.reason }; }
   if (!_demoChecked) { const _dg = await demoGuardEmail(env, { to, subject, html, recipientType }); if (_dg) return { sent: false, skipped: true, demo_blocked: true, limit: !!_dg.limit, reason: 'email not sent: ' + _dg.reason }; }   // Nov 11 2026 demo safety guard
   if (env.__STAGING__ ?? isStaging(env)) {
     // Staging Gmail policy (test-infrastructure build, Sep 19 2026): default stays fully
@@ -31678,6 +31888,7 @@ async function hubTestWriteAllowed(env, path, body) {
     // test data by name — never anything that could pass as a real record.
     return String((body && body.Name) || '').startsWith('TEST-');
   }
+  if (path === '/workorder/notify-preview') return !!(body && body.property_id) && await isTestRecord(env, 'Properties', body.property_id);   // sends nothing; TEST property only
   if (path === '/workorder') {
     const _pid = body && body.property_id;
     const _prows = await fetchTab(env, 'Properties');
@@ -32179,7 +32390,7 @@ async function hubTestWriteAllowed(env, path, body) {
     const _ir = _irs.find(r => (_key && String(r.ID) === String(_key)) || (_b.bill_id && String(r.Bill_ID) === String(_b.bill_id)));
     return !!_ir && !!_ir.WO_ID && await isTestWO(env, _ir.WO_ID);
   }
-  const _WO_KEYED = ['/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip',
+  const _WO_KEYED = ['/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip', '/wo/notify-mode',
     '/wo/owner-update', '/wo/set-tenant-visibility', '/wo/admin-update', '/wo/tenant-update-manual', '/workorder/notes', '/log-attachment',
     '/create-upload-session', '/receipt/add', '/time-entry/add', '/time-entry/use-notes', '/wo-tenant/add', '/wo-tenant/remove', '/vendor-task-request/create'];
   if (_WO_KEYED.includes(path)) {
