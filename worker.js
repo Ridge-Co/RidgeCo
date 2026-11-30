@@ -9588,7 +9588,7 @@ async function woCreateNotifyPlan(env, body) {
   if (vendor && body.notify_vendor !== false) {
     const chans = [];
     if (vendor.Phone && open('vendor', vendor)) chans.push('text');
-    try { const ep = vendorAssignEmailPlan({ cfg, vendor, property }); if (ep && ep.send) chans.push('email'); } catch (e) { /* silent-ok: no email shown in the pop-up; the real send reports its own failure */ }
+    try { const ep = vendorAssignEmailPlan({ cfg, vendor, property }); if (ep && ep.send) chans.push('email'); } catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_notify_preview_email', severity: 'P2', message: 'the creation pop-up could not tell whether the vendor email would send: ' + String((e && e.message) || e).slice(0, 160) }); }
     if (chans.length) items.push({ id: 'vendor_assigned', recipient_type: 'vendor', name: personName(vendor), channel: chans.join(' + '), message_type: 'vendor_job_assigned', when: 'now',
       text: 'New ' + (woLike.Trade || 'work order') + ' job at ' + address + ' - a text' + (chans.includes('email') ? ' and an email' : '') + ' with the link to the vendor portal.' });
     for (const t of dispatch) {
