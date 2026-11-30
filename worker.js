@@ -12087,8 +12087,9 @@ async function assignVendor(env, body, internal) {
   // Outcome of the vendor text in plain words (Oct 12 2026, Duplicate Work Order): sent / held /
   // failed / skipped + WHY, returned to the caller so a text that did not go out is never silent.
   let vendorSmsDetail = { status: 'skipped', reason: notify ? 'Vendor has no phone number on file' : 'Notifications were turned off for this assignment' };
-  if (notify && !vendor.Phone) vendorSmsDetail = { status: 'failed', reason: 'Vendor has no phone number on file — no text was sent' };
-  if (notify && vendor.Phone) {
+  if (notify && !notifyVendor) vendorSmsDetail = { status: 'skipped', reason: 'Skipped at your request (unticked in the pop-up)' };
+  if (notifyVendor && !vendor.Phone) vendorSmsDetail = { status: 'failed', reason: 'Vendor has no phone number on file — no text was sent' };
+  if (notifyVendor && vendor.Phone) {
     const isSpanish = vendor.Language === 'es';
     // Access-gate: the lockbox code + tenant contact are NOT sent on dispatch — they unlock
     // once the vendor accepts in the portal. Accepting moves the status, which is what lets
