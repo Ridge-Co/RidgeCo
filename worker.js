@@ -12472,7 +12472,7 @@ async function updateStatus(env, body) {
   const ownerEvent = OWNER_STATUS_EVENTS[body.status];
   if (ownerEvent && owner?.Phone) {
     const notify = await shouldNotifyOwner(env, wo, ownerEvent);
-    if (notify) {
+    if (notify && !_statusSkip.has('owner_' + ownerEvent.toLowerCase())) {
       const ownerMsgs = {
         Complete: SMS_MSG.ownerJobComplete({ first: owner.First_Name, woId: body.wo_id, label: woJobLabel(wo), address }),
         On_Hold: `Hi ${owner.First_Name}, ${body.wo_id} (${woJobLabel(wo)}) at ${address} is on hold: ${smsShort(holdReason, 80)}.`,   // D-16: shortened
