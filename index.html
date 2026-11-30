@@ -16998,7 +16998,7 @@ function quickStatusChange(woId, newStatus) {
     // Nov 17 2026: reason from the shared list + expected-back date, both required (same picker as the vendor portal).
     hubHoldDialog(1, function(text) {
       payload.hold_reason = text;
-      api('POST','/status',payload).then(function(res){
+      statusWithPopup(payload).then(function(res){
         if (res.success||res.id) { toast('Status → On Hold','success'); loadAll().then(function(){ openWODetail(woId); }); }
         else toast('Error: '+(res.error||'unknown'),'error');
       });
