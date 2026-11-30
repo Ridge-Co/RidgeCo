@@ -9509,6 +9509,40 @@ function refreshWOStatusBadge(woId, prevStatus) {
   }).catch(function() { /* cosmetic only */ });
 }
 
+// ── After-photo skip (Nov 30 2026, Brett) ────────────────────────────────────────────────────────────────────────────────
+// Brett can skip the required AFTER photo on any work order with one tap (no reason needed). A vendor can skip it only by giving
+// a reason in the portal; that flags the job here on screen (card, detail, Review Bills), never by text (standing rule R-1).
+function woAfterSkipped(w) { return !!w && String(w.After_Photo_Skip || '').trim() !== ''; }
+// Red flag for a VENDOR skip (reason shown); a quiet grey note for one Brett set himself. Empty string when not skipped.
+function afterSkipBadgeHTML(w, full) {
+  if (!woAfterSkipped(w)) return '';
+  if (String(w.After_Photo_Skip) === 'vendor') {
+    var why = String(w.After_Photo_Skip_Reason || '').trim();
+    if (!full) return '<span class="badge" title="' + esc(why) + '" style="background:#fdecea;border:1px solid var(--danger);color:var(--danger);margin-left:4px">📷 after photo skipped</span>';
+    return '<div style="background:#fdecea;border:1px solid var(--danger);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12px;color:var(--danger);font-weight:bold">📷 After photo skipped by vendor: ' + esc(why || 'no reason given') + '</div>';
+  }
+  return full ? '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:6px 12px;margin-bottom:10px;font-size:12px;color:var(--muted)">📷 No after photo needed (set by you)</div>' : '';
+}
+// POST the skip, keep state.workorders in step, then call done(true|false). Errors are loud (toast), never silent.
+function hubSetAfterSkip(woId, skip, done) {
+  api('POST', '/wo/after-photo-skip', { wo_id: woId, skip: !!skip, updated_by: 'Admin', updated_by_role: 'admin' }).then(function(res) {
+    if (res && res.success) {
+      var w = safeArray(state.workorders).find(function(x) { return String(x.ID) === String(woId); });
+      if (w) { w.After_Photo_Skip = skip ? 'admin' : ''; if (!skip) { w.After_Photo_Skip_Reason = ''; w.After_Photo_Skip_At = ''; } }
+      toast(skip ? 'After photo skipped for ' + woId : 'After photo is required again for ' + woId, 'success');
+      if (done) done(true);
+    } else { toast('Error: ' + ((res && res.error) || 'could not save the after-photo setting'), 'error'); if (done) done(false); }
+  }).catch(function() { toast('Error: could not reach the Hub. The after-photo setting was not saved.', 'error'); if (done) done(false); });
+}
+// Detail-view checkbox "No after photo needed". Turning it off on a vendor skip clears it too (Brett may undo anything).
+function hubAfterSkipToggle(woId, cb) {
+  hubSetAfterSkip(woId, !!cb.checked, function(ok) { if (!ok) cb.checked = !cb.checked; else if (typeof openWODetail === 'function') openWODetail(woId); });
+}
+// One tap from the red "still needed" list of the bill gate: skip, then run the bill check again.
+function hubBillSkipAfter(k, woId) {
+  hubSetAfterSkip(woId, true, function(ok) { if (ok) { _hubBillGate[k] = false; hubBillSubmit(k, woId); } });
+}
+
 var _hubBillSaving = {};
 var _hubBillPrevStatus = {};
 var _hubBillGate = {};
