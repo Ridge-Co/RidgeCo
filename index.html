@@ -3725,8 +3725,18 @@ function cancelWO(woId) {
   }).catch(function(e){toast('Error: '+e.message,'error');});
 }
 
+// Status change with the "these messages will go out" pop-up (Nov 30 2026). Asks the server what this change would send; nothing to send (or a Silent job)
+// -> changes the status at once, no pop-up. Otherwise the pop-up lists who gets what, all ticked; the unticked ids go back as notify_skip.
+function statusWithPopup(payload) {
+  return api('POST','/status/preview',{ wo_id:payload.wo_id, status:payload.status, hold_reason:payload.hold_reason||'', updated_by:payload.updated_by||'' }).then(function(res){
+    var go = function(skip){ return api('POST','/status',Object.assign({}, payload, { notify_skip: skip||[] })); };
+    if (!res || res.error) { return new Promise(function(resolve){ notifyPopShow([], (res && res.error) || 'no answer from the server.', function(skip){ resolve(go(skip)); }, 'CHANGE STATUS'); }); }
+    if (!safeArray(res.items).length) return go([]);
+    return new Promise(function(resolve){ notifyPopShow(res.items, '', function(skip){ resolve(go(skip)); }, 'CHANGE STATUS + SEND TICKED'); });
+  });
+}
 function updateWOStatus(woId,status) {
-  api('POST','/status',{wo_id:woId,status:status,updated_by:'admin'}).then(function(){
+  statusWithPopup({wo_id:woId,status:status,updated_by:'admin'}).then(function(){
     toast('Status: '+status,'success'); closeModal('modal-wo-detail'); loadAll();
   }).catch(function(e){logError('Update status',e.message);toast('Error: '+e.message,'error');});
 }
