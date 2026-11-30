@@ -18155,7 +18155,7 @@ async function woSilentCheck(env, ctx) {
     const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
     return woIsSilent(wo) ? { blocked: true, reason: WO_SILENT_REASON } : { blocked: false };
   } catch (e) {
-    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_check', ref: 'WO ' + woId, severity: 'P1', message: 'could not check whether ' + woId + ' is a Silent work order, so a ' + (ctx.message_type || 'message') + ' to a ' + (ctx.recipient_type || 'recipient') + ' was held back, not sent: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e2) { console.error('wo_silent_check: reportFailure failed', e2 && e2.message); }
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_check', ref: 'WO ' + woId, severity: 'P1', message: 'could not check whether ' + woId + ' is a Silent work order, so a ' + (ctx.message_type || 'message') + ' to a ' + (ctx.recipient_type || 'recipient') + ' was held back, not sent: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e2) { console.error('wo_silent_check: reportFailure failed', e2 && e2.message); }   // silent-ok: the failure ledger itself is down, the console is the last place left
     return { blocked: true, check_failed: true, reason: 'skipped: could not check whether this work order is Silent' };
   }
 }
