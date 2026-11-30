@@ -1020,6 +1020,8 @@ const _hubWorkerCore = {
         if (path === '/wo/set-tenant-visibility') return await setTenantVisibility(env, body);
         if (path === '/wo/void')                  return await woVoid(env, body);
         if (path === '/wo/unvoid')                return await woUnvoid(env, body);
+        if (path === '/wo/notify-mode')           return await woSetNotifyMode(env, body);          // ADMIN-ONLY (Nov 30 2026): make a job Silent / back to normal
+        if (path === '/workorder/notify-preview') return await woNotifyPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would creating this job send? (sends nothing)
         if (path === '/wo/after-photo-skip')      return await woAfterPhotoSkip(env, body);
         if (path === '/wo/bulk-void')             return await woBulkVoid(env, body);
         if (path === '/wo/combine')               return await woCombine(env, body);
