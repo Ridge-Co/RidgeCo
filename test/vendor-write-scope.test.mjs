@@ -96,7 +96,7 @@ const mint = (role, id) => { const now = Math.floor(Date.now() / 1000); const bo
 const tab = (name, headers, rows) => store.tabs.set(name, [headers, ...rows.map(r => headers.map(h => r[h] ?? ''))]);
 
 const WOH = ['ID', 'Property_ID', 'Unit_ID', 'Vendor_ID', 'Tenant_ID', 'Status', 'Voided', 'Tenant_Visible', 'Tenant_Notify_Updates', 'Type', 'Created_Date', 'Trade', 'Description', 'Notes', 'Priority', 'Parent_WO_ID', 'Duplicated_From', 'Bid_Group_ID', 'Bid_Winner', 'Addon_Status',
-  'Checklist', 'Scheduled_Date', 'Scheduled_Window', 'Completed_Date', 'Hold_Reason', 'Approval_Stage', 'Estimate_Revised', 'Drive_Folder_URL', 'Drive_Folder_ID', 'Max_Price', 'Vendor_Nudge_Clock', 'Managed_By'];
+  'Checklist', 'Scheduled_Date', 'Scheduled_Window', 'Completed_Date', 'Hold_Reason', 'Approval_Stage', 'Estimate_Revised', 'Drive_Folder_URL', 'Drive_Folder_ID', 'Max_Price', 'Vendor_Nudge_Clock', 'Managed_By', 'After_Photo_Skip', 'After_Photo_Skip_Reason', 'After_Photo_Skip_At'];
 tab('Work_Orders', WOH, [
   { ID: 'WO-1', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Assigned', Created_Date: '2026-10-01', Trade: 'Plumbing', Description: 'mine', Tenant_Notify_Updates: 'FALSE' },
   { ID: 'WO-2', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V2', Status: 'Assigned', Created_Date: '2026-10-02', Trade: 'HVAC', Description: 'someone else\'s', Tenant_Notify_Updates: 'FALSE' },
