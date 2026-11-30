@@ -12445,6 +12445,7 @@ async function updateStatus(env, body) {
       if (!isTenantNotifiable(tenant, wo)) continue;
       const msg = `Hi ${tenant.First_Name}, a technician has accepted your ${woJobLabel(wo)} at ${address} and will contact you to schedule. Ref: ${body.wo_id}.`;
       if (_repeatStatus) continue;   // D-16: already Accepted - the tenant has been told
+      if (_statusSkip.has('tenant_accepted:' + tenant.ID)) continue;   // unticked in the pop-up
       const _ra = await sendSMS(env, tenant.Phone, msg, { context: { wo_id: body.wo_id, message_type: 'tenant_accepted', recipient_type: 'tenant' } });
       if (await smsReportIfFailed(env, 'sms_tenant_accepted', body.wo_id, _ra)) await logSMS(env, body.wo_id, 'tenant_accepted', tenant.ID, tenant.Phone, msg);
     }
