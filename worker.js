@@ -44229,7 +44229,7 @@ async function strAdminState(env) {
     const foreign = feed ? feed.cal.filter(e => !(e.ext && e.ext.ridgecoStr)) : null, views = strComputeViews(ctx, foreign), today = inspEtDate(ctx.now), act = ctx.st.cleaners.filter(x => String(x.Active).toUpperCase() !== 'FALSE');
     const stored = new Set(ctx.st.turnovers.map(t => t.Task_Key));
     const tasks = views.map(v => ({
-      key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests,
+      key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests, win_start: v.winStart || v.date, win_end: v.winEnd || v.date,
       status: v.coveredAny ? (v.via === 'calendar' ? 'on_calendar' : 'covered') : v.status, covered: v.coveredAny, via: v.via, assigned_id: v.status === 'covered' ? v.assigned : '', assigned_name: v.assignedName, note: v.row.Note || '', checkout_text: v.row.Checkout_Text_Sent || '',
       offers: ctx.st.offers.filter(o => o.Task_Key === v.key).map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, status: o.Status, sent_at: o.Sent_At || '', deadline: o.Deadline_At || '', note: o.Note || '' })),
       backups: strBackupPicture(v, act, ctx.st.marks, v.status === 'covered' ? v.assigned : ''), uncovered_alert: !v.coveredAny && strDaysBetween(today, v.date) <= ctx.S.alertDays }));
