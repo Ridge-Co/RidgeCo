@@ -18076,6 +18076,15 @@ async function sendSMSRaw(env, to, message, opts) {
   const est = san.after;
   const redact = opts.redact === true || /^pin_/.test(String(ctx.message_type || ''));   // a text that carries a login PIN is never copied into the log
   const logBase = { WO_ID: ctx.wo_id || '', Recipient_Type: ctx.recipient_type || '', Phone: to, Message: redact ? '[text not copied here: it contains a login PIN]' : message, Est_Segments: est.pieces, Encoding: est.encoding, Chars: est.units, Message_Type: ctx.message_type || '', Queue_ID: ctx.queue_id || '' };
+  // Silent work orders (Nov 30 2026): the last line of defence. A text for a Silent work order never reaches Twilio, whichever path brought it here
+  // (a new text, a held / quiet-hours release, a deferred Notification_Queue row, a legacy call site).
+  if (ctx.wo_id) {
+    const _silent = await woSilentCheck(env, { wo_id: ctx.wo_id, message_type: ctx.message_type, recipient_type: ctx.recipient_type });
+    if (_silent.blocked) {
+      await smsLogRecord(env, Object.assign({}, logBase, { Status: 'skipped_silent', Note: _silent.reason }));
+      return { skipped: true, silent_blocked: true, reason: 'text not sent: ' + _silent.reason };
+    }
+  }
   const dest = smsDestinationCheck(to);
   if (!dest.ok) {
     if (!ctx.queue_id) await smsReportRegionBlocked(env, '', dest);   // a queue-backed send reports with its row id from smsGatedSend
