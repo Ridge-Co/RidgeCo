@@ -475,7 +475,7 @@ const nudge = (extra) => Object.assign({ wo_id: 'WO-1231', message_type: 'vendor
       fetchTab: async (e, tab) => tab === 'Vendor_Requests' ? rows : tab === 'Work_Orders' ? [{ ID: 'WO-1231', Status: 'Assigned', Property_ID: 'P1', Unit_ID: 'U1', Trade: 'Plumbing', Description: 'Fix the leaking kitchen faucet at the sink', Vendor_ID: '19' }] : tab === 'Vendors' ? [Object.assign({ ID: '19', First_Name: 'Regina', Phone: '5403364284', In_House: 'FALSE' }, vendorOver || {})] : tab === 'Properties' ? [{ ID: 'P1', Address: '12 Main St' }] : [{ ID: 'U1', Unit_Label: '2' }],
       fetchConfig: async () => ({ admin_phone: '+14105550100' }),
       findWO: (wos, id) => wos.find(w => w.ID === id), updateRow: async (e, tab, id, f) => { c.updates.push(f); }, addRow: async () => {},
-      addonNudgeHold: () => false, formatUnitLabel: x => String(x), smsGatedSend: async (e, o) => { c.sent.push(o); return gateAnswer; },
+      addonNudgeHold: () => false, woIsSilent: () => false, formatUnitLabel: x => String(x), smsGatedSend: async (e, o) => { c.sent.push(o); return gateAnswer; },
       sendSMS: async () => ({ sid: 'x' }), smsReportIfFailed: async () => true,
     };
     const names = Object.keys(deps);
