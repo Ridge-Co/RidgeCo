@@ -15896,7 +15896,7 @@ async function addWONote(env, body) {
         // Sep 16 2026 (Brett): same "reply" gap as the tenant-completed text — owner numbers
         // aren't recognized by handleInboundSMS either, so dropped the reply promise here too.
         const ownerMsg = `Hi ${noteOwner.First_Name}, your work order ${body.wo_id} has been placed on hold. Note: ${noteText}.`;
-        await sendSMS(env, noteOwner.Phone, ownerMsg);
+        await sendSMS(env, noteOwner.Phone, ownerMsg, { context: { wo_id: body.wo_id, message_type: 'owner_onhold_note', recipient_type: 'owner' } });
         await logSMS(env, body.wo_id, 'owner_onhold_note', noteOwner.ID, noteOwner.Phone, ownerMsg);
       }
     } catch(e) { /* non-fatal — note already saved */ }
