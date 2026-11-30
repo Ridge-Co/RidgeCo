@@ -231,7 +231,9 @@ for (const [target, why] of [['WO-2', 'assigned to another vendor'], ['WO-3', 'a
   const skAu = rowsOf('WO_Audit').filter(a => a.WO_ID === 'WO-1' && a.Field === 'After_Photo_Skip').pop();
   t('after-photo skip: a vendor with a reason on their own job is saved as a VENDOR skip, audited, whatever role the body claimed', sk.status === 200 && sk.json.success === true && woRow('WO-1').After_Photo_Skip === 'vendor' && /Phone or camera/.test(woRow('WO-1').After_Photo_Skip_Reason) && skAu && skAu.Changed_By_Role === 'vendor', { sk, skAu });
   const skAdmin = await call('POST', '/wo/after-photo-skip', SECRET, { wo_id: 'WO-1', skip: true, updated_by: 'Brett', updated_by_role: 'admin' });
-  t('after-photo skip: Brett can set it with no reason (it becomes his skip)', skAdmin.status === 200 && woRow('WO-1').After_Photo_Skip === 'vendor' || woRow('WO-1').After_Photo_Skip === 'admin', skAdmin);
+  t('after-photo skip: Brett can set it with no reason (it becomes his skip)', skAdmin.status === 200 && skAdmin.json.success === true && woRow('WO-1').After_Photo_Skip === 'admin', skAdmin);
+  const skUndo = await call('POST', '/wo/after-photo-skip', VEN1, Object.assign(BODIES['/wo/after-photo-skip']('WO-1'), { skip: false }));
+  t('after-photo skip: a vendor cannot clear a skip Brett set (403), it stays', skUndo.status === 403 && woRow('WO-1').After_Photo_Skip === 'admin', skUndo);
   const la = await call('POST', '/log-attachment', VEN1, BODIES['/log-attachment']('WO-1'));
   t('allowed: photo logged on my own job', la.status === 200 && la.json.success === true && rowsOf('Attachments').some(x => x.WO_ID === 'WO-1' && x.Drive_File_ID === 'F-TEST'), la);
   const ld = await call('POST', '/log-attachment', VEN1, Object.assign(BODIES['/log-attachment']('WO-4'), { file_id: 'F-DRAFT' }));
