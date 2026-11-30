@@ -10570,9 +10570,9 @@ function afterPhotoSkipPlan(cur, role, skip, reason, nowIso) {
   const why = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 300);
   if (skip) {
     if (who === 'vendor' && why.length < 3) return { ok: false, status: 400, error: 'A reason is required to skip the after photo. / Se requiere un motivo para omitir la foto final.' };
-    // A vendor skip never overwrites an admin skip (Brett's skip stays Brett's).
-    const by = (was === 'admin') ? 'admin' : who;
-    return { ok: true, fields: { After_Photo_Skip: by, After_Photo_Skip_Reason: (by === 'admin' && who === 'vendor') ? String(arguments[5] || '') : why, After_Photo_Skip_At: nowIso }, audit: { old: was, new: by, note: why || 'skipped' } };
+    // A vendor skip never overwrites an admin skip (Brett's skip stays Brett's): nothing to write.
+    if (was === 'admin' && who === 'vendor') return { ok: true, fields: null, audit: null };
+    return { ok: true, fields: { After_Photo_Skip: who, After_Photo_Skip_Reason: why, After_Photo_Skip_At: nowIso }, audit: { old: was, new: who, note: why || 'skipped' } };
   }
   if (!was) return { ok: true, fields: null, audit: null };          // nothing to undo
   if (who === 'vendor' && was === 'admin') return { ok: false, status: 403, error: 'Ridge Co turned off the after photo for this job, so you cannot change it. / Ridge Co omitió la foto final de este trabajo; usted no puede cambiarlo.' };
