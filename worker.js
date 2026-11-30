@@ -12730,6 +12730,7 @@ function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], 
   // Max price (Nov 5 2026): vendor-facing only. `...wo` above copies every column, so it is stripped here by default
   // and only the vendor portal view (vendorView) keeps it — tenant, owner and shared-link views never carry it.
   if (!opts.vendorView) delete base.Max_Price;
+  delete base.Notify_Mode;   // Silent work orders (Nov 30 2026): Brett's switch, never shown to a tenant, owner or vendor
   // After-photo skip (Nov 30 2026): the reason is for Brett and the vendor only; tenant, owner and shared-link views never carry it.
   if (opts.tenantView || opts.ownerView || opts.sharedView) { delete base.After_Photo_Skip; delete base.After_Photo_Skip_Reason; delete base.After_Photo_Skip_At; }
   // Tenants get the full technician contact (name+phone+trade) so they can coordinate
