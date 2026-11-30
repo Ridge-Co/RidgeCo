@@ -27202,8 +27202,11 @@ function _utf8B64url(str) {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function gmailSendEmail(env, { to, subject, html, _demoChecked, recipientType }) {
+async function gmailSendEmail(env, { to, subject, html, _demoChecked, recipientType, woId, messageType }) {
   if (!to) throw new Error('gmailSendEmail: to required');
+  // Silent work orders (Nov 30 2026): an email about a Silent work order is not sent (woId is passed by every work-order email; messageType 'invoice_email' /
+  // 'payment_receipt' / 'tenant_manual' / 'custom_admin_message' are the allowed ones).
+  if (woId) { const _silent = await woSilentCheck(env, { wo_id: woId, message_type: messageType || 'wo_email', recipient_type: recipientType || '' }); if (_silent.blocked) return { sent: false, skipped: true, silent_blocked: true, reason: 'email not sent: ' + _silent.reason }; }
   if (!_demoChecked) { const _dg = await demoGuardEmail(env, { to, subject, html, recipientType }); if (_dg) return { sent: false, skipped: true, demo_blocked: true, limit: !!_dg.limit, reason: 'email not sent: ' + _dg.reason }; }   // Nov 11 2026 demo safety guard
   if (env.__STAGING__ ?? isStaging(env)) {
     // Staging Gmail policy (test-infrastructure build, Sep 19 2026): default stays fully
