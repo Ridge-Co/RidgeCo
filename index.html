@@ -4197,6 +4197,8 @@ function openTenantSafetyScreen() {
   var propUnits = safeArray(state.units).filter(function(u){ return String(u.Property_ID) === String(propId) && u.Active !== 'FALSE'; });
   var isWholeMultiUnit = !unitId && propUnits.length > 0;
   // Reset safety screen to defaults
+  var _sil = document.getElementById('safety-silent'); if (_sil) _sil.checked = false;
+  ['safety-notify-created','safety-notify-updates'].forEach(function(id){ var e = document.getElementById(id); if (e) { e.disabled = false; delete e.dataset.prev; } });
   document.getElementById('safety-visible').checked = true;
   document.getElementById('safety-notify-created').checked = !isWholeMultiUnit;
   document.getElementById('safety-notify-updates').checked = !isWholeMultiUnit;
