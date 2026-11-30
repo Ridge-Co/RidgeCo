@@ -19389,6 +19389,11 @@ async function smsGatedSend(env, opts) {
   const testRecipient = normalizePhone(cfg.TWILIO_TEST_RECIPIENT || '+14439617927');
 
   const kind = opts.recipient_type;
+  // Silent work orders (Nov 30 2026): asked BEFORE anything is queued, so a skipped text leaves one Message_Queue row (skipped) and one WO_Audit row.
+  if (opts.wo_id) {
+    const _silent = await woSilentCheck(env, { wo_id: opts.wo_id, message_type: opts.message_type, recipient_type: kind });
+    if (_silent.blocked) return woSilentSkipRecord(env, opts, kind, _silent);
+  }
   // Oct 24 2026 (per-property toggles): a vendor text about a job at a property honours that property's "texts to vendors" switch. Most vendor call sites do not pass
   // the property, so it is looked up (cheaply, see ppResolveGateProperty). A failed lookup is REPORTED and the text goes out (fails open, never silent).
   let gateProperty = opts.property || null;
