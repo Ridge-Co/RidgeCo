@@ -934,6 +934,7 @@ const _hubWorkerCore = {
         if (path === '/owner/tenant-roster/apply')   return await ownerRosterApply(env, callerRole, callerSessionId, body);
         if (path === '/owner/approval/respond')      return await ownerApprovalRespond(env, callerRole, callerSessionId, body);   // queue #138: decline / question; saved + read back before Brett is texted
         if (path === '/assign')                   return await assignVendor(env, body);
+        if (path === '/status/preview')           return await woStatusPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would this status change send? (sends nothing)
         if (path === '/status')                   return await callWithFailureAlert(env, 'wo_status', '/status', () => updateStatus(env, body));
         if (path === '/wo/checklist')             return await saveChecklist(env, body);
         if (path === '/wo/tenant-update-manual')  return await tenantManualUpdate(env, body);
@@ -12363,6 +12364,63 @@ async function setWoMaxPrice(env, body) {
   return json({ success: true, saved: true, wo_id: woId, max_price: stored });
 }
 
+// ── Status pop-up (Nov 30 2026, Brett) ───────────────────────────────────────────────────────────────────────
+// POST /status/preview {wo_id, status, hold_reason?, updated_by?} (admin only) -> the messages that changing this job to this status WOULD send:
+// { silent, items:[{ id, recipient_type, name, channel, kind_of_text, text }] }. Sends nothing, writes nothing. An empty list means no pop-up.
+// ids: tenant_completed:<tenantId>, admin_complete, tenant_accepted:<tenantId>, owner_complete, owner_on_hold. Brett unticks; the ids come back as
+// notify_skip on POST /status and updateStatus skips exactly those. It asks the same questions as updateStatus (same repeat-status rule, tenantsForDispatch,
+// isTenantNotifiable, shouldNotifyOwner, the same SMS_MSG builders, and smsGateEvalFor for the switches); test/wo-status-popup.test.mjs pins the two together.
+async function woStatusNotifyPlan(env, body) {
+  body = body || {};
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), body.wo_id);
+  if (!wo) return { notFound: true, silent: false, items: [] };
+  if (woIsSilent(wo)) return { silent: true, items: [] };
+  const status = String(body.status || '');
+  const repeat = String(wo.Status || '') === status;
+  const config = await fetchConfig(env);
+  const global = String(config.TWILIO_ENABLED || '').toUpperCase() === 'TRUE';
+  const [units, tenants, properties, owners] = await fetchTabs(env, ['Units', 'Tenants', 'Properties', 'Owners']);
+  const unit = units.find(u => u.ID === wo.Unit_ID), property = properties.find(p => p.ID === wo.Property_ID);
+  const owner = property ? owners.find(o => o.ID === property.Owner_ID) : null;
+  const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
+  const personName = (r) => r ? (r.Name || `${r.First_Name || ''} ${r.Last_Name || ''}`.trim() || r.Company || '') : '';
+  const open = (kind, rec) => smsGateEvalFor({ property, owner, tenant: kind === 'tenant' ? rec : undefined, message_type: '' }, kind, global, property).sendOk;
+  const items = [];
+  const dispatch = wo.Tenant_Notify_Updates !== 'FALSE' ? tenantsForDispatch(tenants, unit, wo) : [];
+  if (status === 'Complete') {
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, wo) || !open('tenant', t)) continue;
+      items.push({ id: 'tenant_completed:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', kind_of_text: 'tenant_job_completed', text: SMS_MSG.tenantJobCompleted({ first: t.First_Name, label: woJobLabel(wo), address, woId: body.wo_id }) });
+    }
+    if (config.admin_phone && !repeat && global) items.push({ id: 'admin_complete', recipient_type: 'admin', name: 'You (Brett)', channel: 'text', kind_of_text: 'admin_wo_complete', text: `${body.wo_id} marked Complete${body.updated_by ? ' (by ' + body.updated_by + ')' : ''}. ${woJobLabel(wo)} at ${address}. Pending invoice.` });
+  }
+  if (status === 'Accepted' && !repeat) {
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, wo) || !global) continue;
+      items.push({ id: 'tenant_accepted:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', kind_of_text: 'tenant_accepted', text: `Hi ${t.First_Name}, a technician has accepted your ${woJobLabel(wo)} at ${address} and will contact you to schedule. Ref: ${body.wo_id}.` });
+    }
+  }
+  const ownerEvent = { Complete: 'Complete', 'On Hold': 'On_Hold' }[status];
+  if (ownerEvent && owner && owner.Phone && open('owner', owner) && await shouldNotifyOwner(env, wo, ownerEvent)) {
+    const holdReason = String(body.hold_reason || body.notes || '').trim();
+    const text = ownerEvent === 'On_Hold'
+      ? `Hi ${owner.First_Name}, ${body.wo_id} (${woJobLabel(wo)}) at ${address} is on hold: ${smsShort(holdReason, 80)}.`
+      : SMS_MSG.ownerJobComplete({ first: owner.First_Name, woId: body.wo_id, label: woJobLabel(wo), address });
+    items.push({ id: 'owner_' + ownerEvent.toLowerCase(), recipient_type: 'owner', name: personName(owner), channel: 'text', kind_of_text: ownerEvent === 'On_Hold' ? 'owner_job_on_hold' : 'owner_job_complete', text });
+  }
+  return { silent: false, items };
+}
+async function woStatusPreview(env, body) {
+  try {
+    const plan = await woStatusNotifyPlan(env, body || {});
+    if (plan.notFound) return json({ error: 'WO not found' }, 404);
+    return json({ success: true, silent: plan.silent, count: plan.items.length, items: plan.items });
+  } catch (e) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_status_preview', severity: 'P2', message: 'the status pop-up list could not be built: ' + String((e && e.message) || e).slice(0, 200) });
+    return json({ error: 'Could not work out which messages this would send: ' + String((e && e.message) || e).slice(0, 160) }, 500);
+  }
+}
+
 async function updateStatus(env, body) {
   const _t0 = Date.now();
   // On Hold now REQUIRES a reason (Sep 14 2026, Brett) — checked before anything is written,
@@ -12388,6 +12446,7 @@ async function updateStatus(env, body) {
     if (_gate) return _gate;
   }
   const _repeatStatus = String(wo.Status || '') === String(body.status || '');   // D-16 item 4: the same status posted twice must not re-send the one-off texts
+  const _statusSkip = woSkipSet(body);   // Nov 30 2026: ids Brett unticked in the status pop-up (POST /status/preview); portal sessions cannot send this
   const fields = { Status: body.status };
   if (body.notes) {
     let statusNote = body.notes;
@@ -12421,6 +12480,7 @@ async function updateStatus(env, body) {
     // to name — see tenantsForDispatch's comment for the real Lance/Emily case this fixes.
     if (wo.Tenant_Notify_Updates !== 'FALSE') for (const tenant of tenantsForDispatch(tenants, unit, wo)) {
       if (!isTenantNotifiable(tenant, wo)) continue;
+      if (_statusSkip.has('tenant_completed:' + tenant.ID)) continue;   // unticked in the pop-up
       // TWILIO_SMS_BUILD_BRIEF_v1.0 — tenant_job_completed. woJobLabel keeps two same-trade/
       // same-address jobs distinguishable in the text (see tenant_job_assigned's comment).
       // Sep 16 2026 (Brett): dropped the "reply or call us" line — inbound SMS from a tenant
@@ -12431,7 +12491,7 @@ async function updateStatus(env, body) {
       await smsGatedSend(env, { wo_id: body.wo_id, message_type: 'tenant_job_completed', recipient_type: 'tenant', tenant, owner, property, message_body: msg });
     }
     // D-16: the same status posted again (a double tap, a retry) must not text Brett twice. The transport also refuses an identical text inside 10 minutes.
-    if (config.admin_phone && !_repeatStatus) await smsReportIfFailed(env, 'sms_admin_complete', body.wo_id, await sendSMS(env, config.admin_phone, `${body.wo_id} marked Complete${body.updated_by ? ' (by '+body.updated_by+')' : ''}. ${woJobLabel(wo)} at ${address}. Pending invoice.`, { context: { wo_id: body.wo_id, message_type: 'admin_wo_complete', recipient_type: 'admin' } }));
+    if (config.admin_phone && !_repeatStatus && !_statusSkip.has('admin_complete')) await smsReportIfFailed(env, 'sms_admin_complete', body.wo_id, await sendSMS(env, config.admin_phone, `${body.wo_id} marked Complete${body.updated_by ? ' (by '+body.updated_by+')' : ''}. ${woJobLabel(wo)} at ${address}. Pending invoice.`, { context: { wo_id: body.wo_id, message_type: 'admin_wo_complete', recipient_type: 'admin' } }));
     await updateWOFields(env, body.wo_id, { Owner_Notified: 'PENDING' });
   }
   // Vendor accepted → notify the tenant that a technician has accepted and will reach out.
@@ -12443,6 +12503,7 @@ async function updateStatus(env, body) {
       if (!isTenantNotifiable(tenant, wo)) continue;
       const msg = `Hi ${tenant.First_Name}, a technician has accepted your ${woJobLabel(wo)} at ${address} and will contact you to schedule. Ref: ${body.wo_id}.`;
       if (_repeatStatus) continue;   // D-16: already Accepted - the tenant has been told
+      if (_statusSkip.has('tenant_accepted:' + tenant.ID)) continue;   // unticked in the pop-up
       const _ra = await sendSMS(env, tenant.Phone, msg, { context: { wo_id: body.wo_id, message_type: 'tenant_accepted', recipient_type: 'tenant' } });
       if (await smsReportIfFailed(env, 'sms_tenant_accepted', body.wo_id, _ra)) await logSMS(env, body.wo_id, 'tenant_accepted', tenant.ID, tenant.Phone, msg);
     }
@@ -12469,7 +12530,7 @@ async function updateStatus(env, body) {
   const ownerEvent = OWNER_STATUS_EVENTS[body.status];
   if (ownerEvent && owner?.Phone) {
     const notify = await shouldNotifyOwner(env, wo, ownerEvent);
-    if (notify) {
+    if (notify && !_statusSkip.has('owner_' + ownerEvent.toLowerCase())) {
       const ownerMsgs = {
         Complete: SMS_MSG.ownerJobComplete({ first: owner.First_Name, woId: body.wo_id, label: woJobLabel(wo), address }),
         On_Hold: `Hi ${owner.First_Name}, ${body.wo_id} (${woJobLabel(wo)}) at ${address} is on hold: ${smsShort(holdReason, 80)}.`,   // D-16: shortened
@@ -32390,7 +32451,7 @@ async function hubTestWriteAllowed(env, path, body) {
     const _ir = _irs.find(r => (_key && String(r.ID) === String(_key)) || (_b.bill_id && String(r.Bill_ID) === String(_b.bill_id)));
     return !!_ir && !!_ir.WO_ID && await isTestWO(env, _ir.WO_ID);
   }
-  const _WO_KEYED = ['/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip', '/wo/notify-mode',
+  const _WO_KEYED = ['/status/preview', '/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip', '/wo/notify-mode',
     '/wo/owner-update', '/wo/set-tenant-visibility', '/wo/admin-update', '/wo/tenant-update-manual', '/workorder/notes', '/log-attachment',
     '/create-upload-session', '/receipt/add', '/time-entry/add', '/time-entry/use-notes', '/wo-tenant/add', '/wo-tenant/remove', '/vendor-task-request/create'];
   if (_WO_KEYED.includes(path)) {

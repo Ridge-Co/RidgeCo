@@ -1799,7 +1799,7 @@ window.addEventListener('pageshow', function(e){
 <div class="modal-overlay" id="modal-notify-pop">
   <div class="modal" style="max-width:520px">
     <div class="modal-header"><div class="modal-title" id="notify-pop-title">THESE MESSAGES WILL GO OUT</div></div>
-    <p id="notify-pop-intro" style="color:var(--muted);font-size:12px;margin-bottom:12px">Everything is ticked. Untick any message you do not want sent, then create the work order.</p>
+    <p id="notify-pop-intro" style="color:var(--muted);font-size:12px;margin-bottom:12px">Everything is ticked. Untick any message you do not want sent, then go ahead.</p>
     <div id="notify-pop-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;max-height:55vh;overflow:auto"></div>
     <div id="notify-pop-error" style="display:none;background:#fdecea;border:1px solid var(--danger);color:var(--danger);border-radius:6px;padding:10px 12px;font-size:12px;line-height:1.5;margin-bottom:12px"></div>
     <div class="modal-actions"><button class="btn secondary" style="min-height:44px" onclick="notifyPopCancel()">Cancel</button><button class="btn" id="notify-pop-go" style="min-height:44px" onclick="notifyPopGo()">CREATE + SEND TICKED</button></div>
@@ -3725,8 +3725,18 @@ function cancelWO(woId) {
   }).catch(function(e){toast('Error: '+e.message,'error');});
 }
 
+// Status change with the "these messages will go out" pop-up (Nov 30 2026). Asks the server what this change would send; nothing to send (or a Silent job)
+// -> changes the status at once, no pop-up. Otherwise the pop-up lists who gets what, all ticked; the unticked ids go back as notify_skip.
+function statusWithPopup(payload) {
+  return api('POST','/status/preview',{ wo_id:payload.wo_id, status:payload.status, hold_reason:payload.hold_reason||'', updated_by:payload.updated_by||'' }).then(function(res){
+    var go = function(skip){ return api('POST','/status',Object.assign({}, payload, { notify_skip: skip||[] })); };
+    if (!res || res.error) { return new Promise(function(resolve){ notifyPopShow([], (res && res.error) || 'no answer from the server.', function(skip){ resolve(go(skip)); }, 'CHANGE STATUS'); }); }
+    if (!safeArray(res.items).length) return go([]);
+    return new Promise(function(resolve){ notifyPopShow(res.items, '', function(skip){ resolve(go(skip)); }, 'CHANGE STATUS + SEND TICKED'); });
+  });
+}
 function updateWOStatus(woId,status) {
-  api('POST','/status',{wo_id:woId,status:status,updated_by:'admin'}).then(function(){
+  statusWithPopup({wo_id:woId,status:status,updated_by:'admin'}).then(function(){
     toast('Status: '+status,'success'); closeModal('modal-wo-detail'); loadAll();
   }).catch(function(e){logError('Update status',e.message);toast('Error: '+e.message,'error');});
 }
@@ -4328,7 +4338,7 @@ function clQuickPaste(e, taId){
 // ── Silent work orders + "these messages will go out" pop-up (Nov 30 2026) ───────────────────────────────────
 // Create tap -> (Silent? create at once, nothing is ever sent) else ask the server what creating this job would send.
 // Nothing to send -> create at once, no pop-up. Something to send -> pop-up, all ticked, Brett unticks, the unticked ids go back as notify_skip.
-var _npop = { items: [], busy: false };
+var _npop = { items: [], busy: false, onGo: null };
 function newWoSilentChanged() {
   var on = !!(document.getElementById('safety-silent') || {}).checked;
   ['safety-notify-created','safety-notify-updates'].forEach(function(id){
@@ -4341,11 +4351,11 @@ function notifyPopCancel() { _npop.busy = false; closeModal('modal-notify-pop');
 function notifyPopGo() {
   if (_npop.busy) return;
   var skip = _npop.items.filter(function(it){ var c = document.getElementById('npop-' + it.id); return c && !c.checked; }).map(function(it){ return it.id; });
-  notifyPopCancel(); closeModal('modal-notify-pop');
-  submitNewWOGo(skip);
+  var go = _npop.onGo; notifyPopCancel(); closeModal('modal-notify-pop');
+  if (go) go(skip);
 }
-function notifyPopShow(items, errMsg) {
-  _npop.items = items || []; _npop.busy = false;
+function notifyPopShow(items, errMsg, onGo, goText) {
+  _npop.items = items || []; _npop.busy = false; _npop.onGo = onGo || submitNewWOGo;
   var list = document.getElementById('notify-pop-list'), err = document.getElementById('notify-pop-error'), go = document.getElementById('notify-pop-go');
   list.innerHTML = _npop.items.map(function(it){
     return '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text)">' +
@@ -4353,8 +4363,8 @@ function notifyPopShow(items, errMsg) {
       '<div style="min-width:0"><div style="font-size:13px;font-weight:600">' + esc(it.recipient_type) + ': ' + esc(it.name || '') + ' <span style="font-weight:normal;color:var(--muted)">(' + esc(it.channel) + ', ' + esc(it.when) + ')</span></div>' +
       '<div style="font-size:12px;color:var(--muted);line-height:1.45;word-break:break-word">' + esc(it.text) + '</div></div></label>';
   }).join('');
-  if (errMsg) { err.style.display = ''; err.textContent = 'Could not work out which messages this would send: ' + errMsg + ' Creating anyway may send the usual messages.'; go.textContent = 'CREATE ANYWAY'; }
-  else { err.style.display = 'none'; go.textContent = 'CREATE + SEND TICKED'; }
+  if (errMsg) { err.style.display = ''; err.textContent = 'Could not work out which messages this would send: ' + errMsg + ' Going ahead may send the usual messages.'; go.textContent = 'GO AHEAD ANYWAY'; }
+  else { err.style.display = 'none'; go.textContent = goText || 'CREATE + SEND TICKED'; }
   openModal('modal-notify-pop');
 }
 function submitNewWO() {
@@ -16998,14 +17008,14 @@ function quickStatusChange(woId, newStatus) {
     // Nov 17 2026: reason from the shared list + expected-back date, both required (same picker as the vendor portal).
     hubHoldDialog(1, function(text) {
       payload.hold_reason = text;
-      api('POST','/status',payload).then(function(res){
+      statusWithPopup(payload).then(function(res){
         if (res.success||res.id) { toast('Status → On Hold','success'); loadAll().then(function(){ openWODetail(woId); }); }
         else toast('Error: '+(res.error||'unknown'),'error');
       });
     });
     return;
   }
-  api('POST','/status',payload)
+  statusWithPopup(payload)
     .then(function(res){
       if (res.success||res.id) { toast('Status → '+newStatus,'success'); loadAll().then(function(){ openWODetail(woId); }); }
       else toast('Error: '+(res.error||'unknown'),'error');
