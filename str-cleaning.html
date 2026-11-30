@@ -703,6 +703,29 @@ function openUnassign(key){
     }); }
   });
 }
+function openMove(key){
+  var t = findTask(key); if(!t) return;
+  var lo = t.win_start || t.date, hi = t.win_end || t.date, opts = [], d = lo, n = 0;
+  while(d <= hi && n < 10){
+    if(d !== t.date && d >= (S.today || '')) opts.push('<option value="' + esc(d) + '">' + esc(fmtDay(d)) + '</option>');
+    d = new Date(Date.parse(d + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10); n++;
+  }
+  var what = (t.kind === 'prearrival' ? 'pre-arrival clean' : 'checkout clean');
+  if(!opts.length){ openAction({ title: 'Move the date', say: 'This ' + what + ' has no other day it can move to. The house is only empty on ' + fmtDay(t.date) + '.', go: null, run: null }); return; }
+  openAction({
+    title: 'Move ' + (t.label || fmtDay(t.date)) + ' ' + what,
+    say: 'Moves this one clean to another day when the house is empty. Nobody is texted by the move itself.',
+    body: '<label class="fld" for="mv-d">Move it to</label><select id="mv-d">' + opts.join('') + '</select>'
+      + '<p class="say">The calendar follows on the next scheduler run. ' + (t.status === 'covered' ? '<b>' + esc(t.assigned_name || 'The cleaner') + '</b> is on it now and is NOT told. Use <b>Swap cleaner</b> next: you see the texts, with the new date in them, before anything goes out.' : '') + '</p>',
+    go: 'Move the date',
+    run: function(){
+      return api('POST', '/str/admin/move-date', { task_key: key, new_date: $('mv-d').value }).then(function(r){
+        var w = (r.warnings||[]).map(String);
+        return { tone: w.length ? 'warn' : 'ok', head: r.already ? (r.message || 'No change.') : 'Moved to ' + (r.to_label || '') + '.', extra: w.length ? '<div class="msg warn" style="margin-top:10px" role="alert"><b>Read this</b>' + listHtml(w) + '</div>' : '' };
+      });
+    }
+  });
+}
 function openOffer(key, restart){
   var t = findTask(key); if(!t) return;
   openAction({
