@@ -9578,7 +9578,9 @@ function hubBillShowNeeds(k, woId, missing) {
   var needsComplete = missing.some(function(m) { return m.key === 'complete'; });
   msg.innerHTML = '<div style="background:#fdecea;border:2px solid #b42318;border-radius:6px;padding:10px 12px;color:#b42318">' +
     '<div style="font-weight:bold;font-size:13px;margin-bottom:6px">This bill cannot be saved yet. Still needed:</div>' +
-    '<ul style="margin:0 0 0 18px;padding:0;font-weight:bold;font-size:12.5px">' + missing.map(function(m) { return '<li>' + esc(line(m)) + '</li>'; }).join('') + '</ul>' +
+    '<ul style="margin:0 0 0 18px;padding:0;font-weight:bold;font-size:12.5px">' + missing.map(function(m) {
+      var skipBtn = m.key === 'after' ? ' <button type="button" class="btn small secondary" style="min-height:44px;margin-left:6px" onclick="hubBillSkipAfter(\'' + k + '\',\'' + esc(String(woId)) + '\')">Skip</button>' : '';
+      return '<li>' + esc(line(m)) + skipBtn + '</li>'; }).join('') + '</ul>' +
     (needsComplete ? '<button type="button" class="btn small" style="margin-top:8px" onclick="hubBillMarkComplete(\'' + k + '\',\'' + esc(String(woId)) + '\')">Mark complete now</button>' : '') + '</div>';
 }
 
