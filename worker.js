@@ -9679,7 +9679,11 @@ async function createWorkOrder(env, body) {
     // already knows about it; a tenant-submitted request is the one case the owner genuinely
     // wasn't already aware of). Fires immediately — unlike the tenant-side message below,
     // there's no "might get bumped by Assigned soon" concern on the owner side.
-    if ((body.type || '') === 'tenant' && owner?.Phone && property) {
+    if (_notifyMode === 'silent') {
+      // Nothing below is sent or queued for a Silent job. One audit row records that, so the quiet is visible on the work order, not a mystery.
+      await logWOAudit(env, woId, body.created_by || 'admin', 'admin', 'Notify_Mode', '', 'silent', 'Created as a Silent work order: no text or email goes to the tenant, owner or vendor');
+    }
+    if (_notifyMode !== 'silent' && (body.type || '') === 'tenant' && owner?.Phone && property && !_notifySkip.has('owner_received')) {
       const notify = await shouldNotifyOwner(env, woLike, 'Received');
       if (notify) {
         const msg = SMS_MSG.ownerJobReceived({ first: owner.First_Name, trade: woLike.Trade, where: propUnitText(property, unit), description: woLike.Description, woId });
