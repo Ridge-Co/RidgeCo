@@ -934,6 +934,7 @@ const _hubWorkerCore = {
         if (path === '/owner/tenant-roster/apply')   return await ownerRosterApply(env, callerRole, callerSessionId, body);
         if (path === '/owner/approval/respond')      return await ownerApprovalRespond(env, callerRole, callerSessionId, body);   // queue #138: decline / question; saved + read back before Brett is texted
         if (path === '/assign')                   return await assignVendor(env, body);
+        if (path === '/status/preview')           return await woStatusPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would this status change send? (sends nothing)
         if (path === '/status')                   return await callWithFailureAlert(env, 'wo_status', '/status', () => updateStatus(env, body));
         if (path === '/wo/checklist')             return await saveChecklist(env, body);
         if (path === '/wo/tenant-update-manual')  return await tenantManualUpdate(env, body);
