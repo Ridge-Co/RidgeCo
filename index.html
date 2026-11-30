@@ -6752,7 +6752,8 @@ function openTenantUpdateModal(woId, kind) {
   document.getElementById('tu-title').textContent = photos ? '📸 REQUEST PHOTOS FROM TENANT' : '📱 TEXT UPDATE TO TENANT';
   document.getElementById('tu-hint').textContent = 'Sent as: "Hi [tenant\'s first name], " + what you type here + " Ref: ' + woId + '." — just type the middle part.' + (photos ? ' Edit the ask if you want, or send as-is.' : '');
   document.getElementById('tu-message').value = photos ? PHOTO_REQUEST_DEFAULT : '';
-  document.getElementById('tu-msg').innerHTML = '';
+  var _tuWo = safeArray(state.workorders).find(function(w){return String(w.ID)===String(woId);});
+  document.getElementById('tu-msg').innerHTML = (_tuWo && _tuWo.Notify_Mode === 'silent') ? '<div style="background:#f6f1e3;border:1px solid var(--warn);color:#7a5b00;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.45">🔕 This work order is Silent. Automatic messages are off, but a message you type here still goes out.</div>' : '';
   var btn = document.getElementById('tu-send-btn'); btn.disabled = false; btn.textContent = 'SEND SMS';
   openModal('modal-tenant-update');
 }
