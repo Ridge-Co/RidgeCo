@@ -9699,8 +9699,9 @@ async function createWorkOrder(env, body) {
     // instead of the tenant getting "we got it" immediately followed by "you're assigned".
     // CAP-036 #21: every active tenant in the unit, not just one.
     const tenantNotifyCreated = body.tenant_notify_created !== false && body.tenant_notify_created !== 'FALSE';
-    if (tenantNotifyCreated) for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
+    if (tenantNotifyCreated && _notifyMode !== 'silent') for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
       if (!isTenantNotifiable(tenant, woLike)) continue;
+      if (_notifySkip.has('tenant_received:' + tenant.ID)) continue;   // Brett unticked this one in the creation pop-up
       const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
       const msg = SMS_MSG.tenantJobReceived({ first: tenant.First_Name, trade: woLike.Trade, address, woId });
       const sendAfter = new Date(Date.now() + 1*3600000).toISOString();
