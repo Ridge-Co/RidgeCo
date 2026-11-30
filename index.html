@@ -4328,7 +4328,7 @@ function clQuickPaste(e, taId){
 // ── Silent work orders + "these messages will go out" pop-up (Nov 30 2026) ───────────────────────────────────
 // Create tap -> (Silent? create at once, nothing is ever sent) else ask the server what creating this job would send.
 // Nothing to send -> create at once, no pop-up. Something to send -> pop-up, all ticked, Brett unticks, the unticked ids go back as notify_skip.
-var _npop = { items: [], busy: false };
+var _npop = { items: [], busy: false, onGo: null };
 function newWoSilentChanged() {
   var on = !!(document.getElementById('safety-silent') || {}).checked;
   ['safety-notify-created','safety-notify-updates'].forEach(function(id){
