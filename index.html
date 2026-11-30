@@ -13031,6 +13031,9 @@ function renderIRCard(b, i) {
     flagHtml = '<div style="background:#fdf2e2;border:1px solid var(--warn);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:11px;color:var(--warn)">⚠ ' + hrs + ' hrs billed — consider flat rate override. Check job type below.</div>';
   }
 
+  // After photo skipped by the vendor (reason shown). Screen only: no text goes to Brett (standing rule R-1).
+  flagHtml += afterSkipBadgeHTML(safeArray(state.workorders).find(function(w) { return String(w.ID) === String(woId); }), true);
+
   var laborLine = billType === 'hourly'
     ? hrs + ' hrs × $' + rate.toFixed(0) + '/hr = <b>$' + laborTotal.toFixed(2) + '</b>'
     : 'Flat rate: <b>$' + flatRate.toFixed(2) + '</b>';
