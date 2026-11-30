@@ -151,7 +151,7 @@ var JobOrder = (function () {
     if (!el || !window._billWOId || !m || m.style.display === 'none') return;   // only while the bill window is open
     if (_after[window._billWOId] === undefined) loadAfter(window._billWOId).then(function () { refreshBillPanel(); });
     var list = billMissing();
-    el.innerHTML = list.length ? needsHtml(list)
+    el.innerHTML = list.length ? needsHtml(list, window._billWOId)
       : '<div style="background:#eaf6ee;border:1px solid var(--accent2);border-radius:8px;padding:10px 12px;margin:10px 0;color:var(--accent2);font-weight:bold;font-size:13px">✓ ' + esc(t('Your invoice has everything it needs.')) + '</div>';
   }
 
