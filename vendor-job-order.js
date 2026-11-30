@@ -287,7 +287,73 @@ var JobOrder = (function () {
     }).catch(function () { btn.disabled = false; btn.textContent = t('Put on hold'); say(t('Could not save the hold. Try again.')); });
   }
 
+  // "I can't take an after photo": the vendor must pick a reason; the job is then flagged to Brett on screen (never by text).
+  // Stored reason text is always English (Brett reads it); the vendor sees it through t().
+  var SKIP_REASONS = [
+    { code: 'hidden',  en: "Finished work can't be seen (inside a wall, underground)" },
+    { code: 'denied',  en: 'Tenant or owner did not allow photos' },
+    { code: 'phone',   en: 'Phone or camera problem' },
+    { code: 'other',   en: 'Other (explain)' }
+  ];
+  function skipReasonLabel(code) {
+    for (var i = 0; i < SKIP_REASONS.length; i++) if (SKIP_REASONS[i].code === code) return SKIP_REASONS[i].en;
+    return '';
+  }
+  // f = { code, detail }. Returns { ok, error: 'reason'|'other'|'' }. 'Other' needs a few words of explanation.
+  function checkSkipReason(f) {
+    if (!skipReasonLabel(f && f.code)) return { ok: false, error: 'reason' };
+    if (f.code === 'other' && String(f.detail || '').trim().length < 3) return { ok: false, error: 'other' };
+    return { ok: true, error: '' };
+  }
+  // The one string saved in Work_Orders.After_Photo_Skip_Reason.
+  function skipReasonText(f) {
+    var s = skipReasonLabel(f.code), d = String(f.detail || '').replace(/\s+/g, ' ').trim();
+    return d ? s + ' — ' + d : s;
+  }
+  function openSkipAfter(woId) {
+    var rows = SKIP_REASONS.map(function (r) {
+      return '<label style="display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--border);border-radius:8px;margin-bottom:7px;cursor:pointer;min-height:44px;color:var(--text);font-size:14px;letter-spacing:0;text-transform:none;background:var(--surface2)">' +
+        '<input type="radio" name="jo-skip-reason" value="' + r.code + '" style="width:20px;height:20px;flex:none;margin:0"><span>' + esc(t(r.en)) + '</span></label>';
+    }).join('');
+    overlay(
+      '<div style="font-size:16px;font-weight:bold;color:var(--text);margin-bottom:6px">' + esc(t("Why can't you take an after photo?")) + '</div>' +
+      '<div style="font-size:12.5px;color:var(--muted);line-height:1.5;margin-bottom:10px">' + esc(t('Ridge Co will see your reason on this job.')) + '</div>' + rows +
+      '<div style="font-size:12px;color:var(--muted);margin:10px 0 4px">' + esc(t('Details — required if you pick Other')) + '</div>' +
+      '<textarea id="jo-skip-detail" style="width:100%;min-height:56px;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:var(--font);font-size:13px;padding:9px;border-radius:6px;resize:vertical"></textarea>' +
+      '<div id="jo-msg" style="margin-top:10px"></div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">' +
+        '<button type="button" id="jo-skip-save" style="' + BTN + 'border:none;background:var(--warn);color:#fff">' + esc(t('Continue without an after photo')) + '</button>' +
+        '<button type="button" id="jo-skip-cancel" style="' + BTN + 'border:1px solid var(--border);background:var(--surface2);color:var(--muted)">' + esc(t('Cancel')) + '</button>' +
+      '</div>');
+    document.getElementById('jo-skip-cancel').onclick = closeOverlay;
+    document.getElementById('jo-skip-save').onclick = function () { saveSkipAfter(woId); };
+  }
+  function saveSkipAfter(woId) {
+    var picked = document.querySelector('#jo-overlay input[name="jo-skip-reason"]:checked');
+    var f = { code: picked ? picked.value : '', detail: (document.getElementById('jo-skip-detail') || {}).value || '' };
+    var chk = checkSkipReason(f), msg = document.getElementById('jo-msg');
+    var say = function (s) { msg.innerHTML = '<div style="color:#b42318;font-size:13px;font-weight:bold">⚠ ' + esc(s) + '</div>'; };
+    if (!chk.ok) { say({ reason: t('Pick a reason.'), other: t('Explain the reason in the details box.') }[chk.error]); return; }
+    var btn = document.getElementById('jo-skip-save');
+    btn.disabled = true; btn.textContent = t('Saving…'); msg.innerHTML = '';
+    api('/wo/after-photo-skip', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wo_id: woId, skip: true, reason: skipReasonText(f), updated_by: session.vendor_name, updated_by_role: 'vendor', vendor_id: session.vendor_id })
+    }).then(function (data) {
+      if (data && data.success) {
+        var w = woById(woId); if (w) { w.After_Photo_Skip = 'vendor'; w.After_Photo_Skip_Reason = skipReasonText(f); }
+        closeOverlay(); refreshBillPanel();
+        var idx = -1, l = window._wos || []; for (var i = 0; i < l.length; i++) if (String(l[i].ID) === String(woId)) idx = i;
+        if (idx >= 0) cardNeeds(woId, idx);
+      } else {
+        btn.disabled = false; btn.textContent = t('Continue without an after photo');
+        say((data && data.error) || t('Could not save. Try again.'));
+      }
+    }).catch(function () { btn.disabled = false; btn.textContent = t('Continue without an after photo'); say(t('Could not save. Try again.')); });
+  }
+
   return {
+    SKIP_REASONS: SKIP_REASONS, checkSkipReason: checkSkipReason, skipReasonText: skipReasonText, openSkipAfter: openSkipAfter, isSkipped: isSkipped,
     HOLD_REASONS: HOLD_REASONS, MIN_DESC: MIN_DESC,
     addDays: addDays, validDate: validDate, checkHold: checkHold, holdText: holdText, missingForBill: missingForBill,
     billNeedsComplete: billNeedsComplete, billMissing: billMissing, refreshBillPanel: refreshBillPanel, cardNeeds: cardNeeds, setAfter: setAfter,
