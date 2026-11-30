@@ -1325,6 +1325,7 @@ const _hubWorkerCore = {
         if (path === '/str/admin/offer-now')       return await strAdminOfferNow(env, body);
         if (path === '/str/admin/alert/ack')       return await strAdminAlertAck(env, body);
         if (path === '/str/admin/cancel-decision') return await strAdminCancelDecision(env, body);
+        if (path === '/str/admin/move-date')       return await strAdminMoveDate(env, body);
         if (path === '/str/admin/run')             return await strAdminRun(env, body);
         if (path === '/str/admin/digest-run')      { try { const r = await strRunDigest(env, { dry: !!(body && body.dry) }); return json(Object.assign({ ok: r.ok }, r)); } catch (e) { return await strHandleErr(env, e, 'digest'); } }
         if (path === '/insp-book/slots')           return await inspBookSlots(env, body);
@@ -43306,6 +43307,46 @@ async function strAdminCancelDecision(env, body) {
     return json({ ok: true, action: body.action, warnings: ctx.warnings, errors: ctx.errors });
   } catch (e) { return await strHandleErr(env, e, 'cancel decision'); }
 }
+// POST /str/admin/move-date {task_key, new_date, preview?}   (Nov 30 2026)
+// Moves ONE clean to another day inside its own window: a pre-arrival clean can go from the day before the arrival to the arrival day itself,
+// a checkout clean anywhere up to its window end. The scheduler works every date out from the bookings, so until now there was no way to say
+// "same clean, different day" (Kayla took Wed Dec 16, Gina can do Thu Dec 17, the arrival day). The stored row's Date is the one place the views,
+// calendar, texts, digest and cleaner page read, and the tick only patches Next_Arrival / Win_End / Guests, so the new date stays.
+// It texts and emails NOBODY: Brett swaps the cleaner next and checks those texts, with the new date in them, before pressing Send.
+// preview:true writes nothing. Every outcome is in STR_Log ('date_moved') and in the row's Note.
+async function strAdminMoveDate(env, body) {
+  try {
+    body = body || {};
+    const ctx = await strHandlerCtx(env), today = inspEtDate(ctx.now), r = ctx.st.turnovers.find(t => t.Task_Key === body.task_key), nd = String(body.new_date || '');
+    if (!r) return json({ ok: false, error: 'not_found', message: 'Turnover not found.' }, 404);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nd)) return json({ ok: false, error: 'bad_date', message: 'Pick the new date first.' }, 400);
+    if (r.Status === 'cancelled') return json({ ok: false, error: 'cancelled', message: 'That booking was cancelled.' }, 409);
+    if (strIsHeld(r)) return json({ ok: false, error: 'held', message: 'This clean is waiting for your keep-or-cancel answer. Decide that first.' }, 409);
+    if (r.Date < today) return json({ ok: false, error: 'past', message: 'That date has already passed.' }, 409);
+    if (nd === r.Date) return json({ ok: true, already: true, message: `It is already on ${strFmtDate(nd)}. Nothing changed.` });
+    const lo = r.Win_Start || r.Date, hi = r.Win_End || r.Date;
+    if (nd < today || nd < lo || nd > hi) return json({ ok: false, error: 'out_of_window', message: `This clean can only move between ${strFmtDate(lo < today ? today : lo)} and ${strFmtDate(hi)}, the days the house is empty.` }, 409);
+    const live = ctx.st.offers.filter(o => o.Task_Key === r.Task_Key && STR_OFFER_ACTIVE.includes(o.Status));
+    if (live.length && r.Status !== 'covered') return json({ ok: false, error: 'offer_waiting', message: 'A cleaner has an offer waiting for the old date. Use "Restart the queue" first so nobody answers for the wrong day.' }, 409);
+    const was = r.Date, who = r.Status === 'covered' ? ctx.st.cmap[r.Assigned_Cleaner_ID] : null, warnings = [];
+    if (who) {
+      warnings.push(`${strFirst(who)} has NOT been told about the new date. Use "Swap cleaner" next (you check the texts first), or tell her yourself.`);
+      if (ctx.st.marks[who.ID + '|' + nd] === 'out') warnings.push(`${strFirst(who)} is marked OUT on ${strFmtDate(nd)}.`);
+      if (ctx.st.turnovers.some(x => x.ID !== r.ID && x.Status === 'covered' && String(x.Assigned_Cleaner_ID) === String(who.ID) && x.Date === nd)) warnings.push(`${strFirst(who)} already has another clean on ${strFmtDate(nd)}.`);
+    }
+    const marked = Object.keys(ctx.st.marks).filter(k => k.endsWith('|' + was) && ctx.st.marks[k]).map(k => (ctx.st.cmap[k.split('|')[0]] || {}).Name).filter(Boolean);
+    if (marked.length) warnings.push(`Backup marks for ${strFmtDate(was)} (${marked.join(', ')}) do not carry over to ${strFmtDate(nd)}.`);
+    warnings.push('The cleaning calendar moves on the scheduler\'s next run.');
+    const plan = { task_key: r.Task_Key, from: was, to: nd, from_label: strFmtDate(was), to_label: strFmtDate(nd), cleaner: who ? who.Name : '', warnings };
+    if (body.preview === true) return json(Object.assign({ ok: true, preview: true }, plan));
+    await strSetTurnover(ctx, r, { Date: nd, Note: `moved from ${strFmtDate(was)} by Brett` });
+    invalidateTabCache('STR_Turnovers');
+    const back = (await fetchTab(env, 'STR_Turnovers')).find(x => String(x.ID) === String(r.ID));
+    if (!back || back.Date !== nd) throw strErr('move_not_saved', `The move to ${strFmtDate(nd)} did not save (the sheet still says ${back ? strFmtDate(back.Date) : 'nothing'}). Nothing was texted. Try again.`, 500);
+    await strLog(ctx, r.Task_Key, r.Assigned_Cleaner_ID, 'date_moved', `${strFmtDate(was)} -> ${strFmtDate(nd)} by Brett`);
+    return json(Object.assign({ ok: true }, plan));
+  } catch (e) { return await strHandleErr(env, e, 'move date'); }
+}
 function strBuildTasks(stays, today, S) {
   const maxDate = inspAddDays(today, S.lookahead), starts = [...new Set((stays || []).map(s => s.start))].sort(), byOut = new Map(), out = [], seen = new Set();
   const back = inspAddDays(today, -strPreLookback(S));
@@ -44289,7 +44330,7 @@ async function strAdminState(env) {
     const foreign = feed ? feed.cal.filter(e => !(e.ext && e.ext.ridgecoStr)) : null, views = strComputeViews(ctx, foreign), today = inspEtDate(ctx.now), act = ctx.st.cleaners.filter(x => String(x.Active).toUpperCase() !== 'FALSE');
     const stored = new Set(ctx.st.turnovers.map(t => t.Task_Key));
     const tasks = views.map(v => ({
-      key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests,
+      key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests, win_start: v.winStart || v.date, win_end: v.winEnd || v.date,
       status: v.coveredAny ? (v.via === 'calendar' ? 'on_calendar' : 'covered') : v.status, covered: v.coveredAny, via: v.via, assigned_id: v.status === 'covered' ? v.assigned : '', assigned_name: v.assignedName, note: v.row.Note || '', checkout_text: v.row.Checkout_Text_Sent || '',
       offers: ctx.st.offers.filter(o => o.Task_Key === v.key).map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, status: o.Status, sent_at: o.Sent_At || '', deadline: o.Deadline_At || '', note: o.Note || '' })),
       backups: strBackupPicture(v, act, ctx.st.marks, v.status === 'covered' ? v.assigned : ''), uncovered_alert: !v.coveredAny && strDaysBetween(today, v.date) <= ctx.S.alertDays }));
