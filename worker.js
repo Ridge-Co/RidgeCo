@@ -31877,6 +31877,7 @@ async function hubTestWriteAllowed(env, path, body) {
     // test data by name — never anything that could pass as a real record.
     return String((body && body.Name) || '').startsWith('TEST-');
   }
+  if (path === '/workorder/notify-preview') return !!(body && body.property_id) && await isTestRecord(env, 'Properties', body.property_id);   // sends nothing; TEST property only
   if (path === '/workorder') {
     const _pid = body && body.property_id;
     const _prows = await fetchTab(env, 'Properties');
