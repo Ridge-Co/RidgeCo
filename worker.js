@@ -12388,6 +12388,7 @@ async function updateStatus(env, body) {
     if (_gate) return _gate;
   }
   const _repeatStatus = String(wo.Status || '') === String(body.status || '');   // D-16 item 4: the same status posted twice must not re-send the one-off texts
+  const _statusSkip = woSkipSet(body);   // Nov 30 2026: ids Brett unticked in the status pop-up (POST /status/preview); portal sessions cannot send this
   const fields = { Status: body.status };
   if (body.notes) {
     let statusNote = body.notes;
