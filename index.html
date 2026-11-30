@@ -2616,6 +2616,7 @@ function woCard(w) {
     '<div class="wo-right"><span class="badge '+sc+'">'+(w.Status||'New')+'</span>' +
     stageBadgeHTML(w) +
     agingBadge +
+    afterSkipBadgeHTML(w, false) +
     triChipHTML(w) +
     awExtraBadgeHTML(w) +
     fuBadgeHTML(w.ID) +
@@ -2922,6 +2923,8 @@ function openWODetail(woId) {
     esc(wo.Billing_Log) + '</div></div>' : '') +
     '<table class="data-table" style="margin-bottom:16px">' +
     '<tr><td style="color:var(--muted);width:120px">Status</td><td><span class="badge '+sc+'">'+(wo.Status||'New')+'</span>'+(wo.Status==='On Hold'&&wo.Hold_Reason?hubHoldBadge(wo.Hold_Reason):'')+'</td></tr>' +
+    '<tr><td style="color:var(--muted)">After photo</td><td>' + afterSkipBadgeHTML(wo, true) +
+      '<label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer"><input type="checkbox" style="width:22px;height:22px;flex:none;margin:0"' + (woAfterSkipped(wo) ? ' checked' : '') + ' onchange="hubAfterSkipToggle(\'' + woId + '\',this)"><span>No after photo needed</span></label></td></tr>' +
     (wo.Turnover_Group_ID ? '<tr><td style="color:var(--muted)">Turnover</td><td>🔄 '+esc(wo.Turnover_Group_ID)+' · '+esc(wo.Turnover_Role||'')+(wo.Turnover_Release_Date?' · releases by '+esc(wo.Turnover_Release_Date):'')+'</td></tr>' : '') +
     '<tr><td style="color:var(--muted)">Trade</td><td>'+(wo.Trade||'—')+'</td></tr>' +
     (wo.Room ? '<tr><td style="color:var(--muted)">Room / Area</td><td>'+esc(wo.Room)+'</td></tr>' : '') +
@@ -9509,6 +9512,40 @@ function refreshWOStatusBadge(woId, prevStatus) {
   }).catch(function() { /* cosmetic only */ });
 }
 
+// ── After-photo skip (Nov 30 2026, Brett) ────────────────────────────────────────────────────────────────────────────────
+// Brett can skip the required AFTER photo on any work order with one tap (no reason needed). A vendor can skip it only by giving
+// a reason in the portal; that flags the job here on screen (card, detail, Review Bills), never by text (standing rule R-1).
+function woAfterSkipped(w) { return !!w && String(w.After_Photo_Skip || '').trim() !== ''; }
+// Red flag for a VENDOR skip (reason shown); a quiet grey note for one Brett set himself. Empty string when not skipped.
+function afterSkipBadgeHTML(w, full) {
+  if (!woAfterSkipped(w)) return '';
+  if (String(w.After_Photo_Skip) === 'vendor') {
+    var why = String(w.After_Photo_Skip_Reason || '').trim();
+    if (!full) return '<span class="badge" title="' + esc(why) + '" style="background:#fdecea;border:1px solid var(--danger);color:var(--danger);margin-left:4px">📷 after photo skipped</span>';
+    return '<div style="background:#fdecea;border:1px solid var(--danger);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12px;color:var(--danger);font-weight:bold">📷 After photo skipped by vendor: ' + esc(why || 'no reason given') + '</div>';
+  }
+  return full ? '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:6px 12px;margin-bottom:10px;font-size:12px;color:var(--muted)">📷 No after photo needed (set by you)</div>' : '';
+}
+// POST the skip, keep state.workorders in step, then call done(true|false). Errors are loud (toast), never silent.
+function hubSetAfterSkip(woId, skip, done) {
+  api('POST', '/wo/after-photo-skip', { wo_id: woId, skip: !!skip, updated_by: 'Admin', updated_by_role: 'admin' }).then(function(res) {
+    if (res && res.success) {
+      var w = safeArray(state.workorders).find(function(x) { return String(x.ID) === String(woId); });
+      if (w) { w.After_Photo_Skip = skip ? 'admin' : ''; if (!skip) { w.After_Photo_Skip_Reason = ''; w.After_Photo_Skip_At = ''; } }
+      toast(skip ? 'After photo skipped for ' + woId : 'After photo is required again for ' + woId, 'success');
+      if (done) done(true);
+    } else { toast('Error: ' + ((res && res.error) || 'could not save the after-photo setting'), 'error'); if (done) done(false); }
+  }).catch(function() { toast('Error: could not reach the Hub. The after-photo setting was not saved.', 'error'); if (done) done(false); });
+}
+// Detail-view checkbox "No after photo needed". Turning it off on a vendor skip clears it too (Brett may undo anything).
+function hubAfterSkipToggle(woId, cb) {
+  hubSetAfterSkip(woId, !!cb.checked, function(ok) { if (!ok) cb.checked = !cb.checked; else if (typeof openWODetail === 'function') openWODetail(woId); });
+}
+// One tap from the red "still needed" list of the bill gate: skip, then run the bill check again.
+function hubBillSkipAfter(k, woId) {
+  hubSetAfterSkip(woId, true, function(ok) { if (ok) { _hubBillGate[k] = false; hubBillSubmit(k, woId); } });
+}
+
 var _hubBillSaving = {};
 var _hubBillPrevStatus = {};
 var _hubBillGate = {};
@@ -9521,7 +9558,7 @@ function hubBillNeeds(k, woId, receiptItems, cb) {
   var desc = (document.getElementById('hb-invdesc-' + k) || {}).value || '';
   var finish = function(after, hasReceiptFile) {
     var receipts = receiptItems.map(function(r, i) { return { n: i + 1, amount: r.amount, pay: r.pay, hasImage: hasReceiptFile }; });
-    cb(JobOrder.missingForBill({ jobDone: done, afterPhotos: after, description: desc, receipts: receipts }));
+    cb(JobOrder.missingForBill({ jobDone: done, afterPhotos: after, afterSkipped: woAfterSkipped(wo), description: desc, receipts: receipts }));
   };
   if (typeof JobOrder === 'undefined') { cb([]); return; }
   api('GET', '/attachments?wo_id=' + woId).then(function(items) {
@@ -9544,7 +9581,9 @@ function hubBillShowNeeds(k, woId, missing) {
   var needsComplete = missing.some(function(m) { return m.key === 'complete'; });
   msg.innerHTML = '<div style="background:#fdecea;border:2px solid #b42318;border-radius:6px;padding:10px 12px;color:#b42318">' +
     '<div style="font-weight:bold;font-size:13px;margin-bottom:6px">This bill cannot be saved yet. Still needed:</div>' +
-    '<ul style="margin:0 0 0 18px;padding:0;font-weight:bold;font-size:12.5px">' + missing.map(function(m) { return '<li>' + esc(line(m)) + '</li>'; }).join('') + '</ul>' +
+    '<ul style="margin:0 0 0 18px;padding:0;font-weight:bold;font-size:12.5px">' + missing.map(function(m) {
+      var skipBtn = m.key === 'after' ? ' <button type="button" class="btn small secondary" style="min-height:44px;margin-left:6px" onclick="hubBillSkipAfter(\'' + k + '\',\'' + esc(String(woId)) + '\')">Skip</button>' : '';
+      return '<li>' + esc(line(m)) + skipBtn + '</li>'; }).join('') + '</ul>' +
     (needsComplete ? '<button type="button" class="btn small" style="margin-top:8px" onclick="hubBillMarkComplete(\'' + k + '\',\'' + esc(String(woId)) + '\')">Mark complete now</button>' : '') + '</div>';
 }
 
@@ -12991,6 +13030,9 @@ function renderIRCard(b, i) {
   if (billType === 'hourly' && hrs > 3) {
     flagHtml = '<div style="background:#fdf2e2;border:1px solid var(--warn);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:11px;color:var(--warn)">⚠ ' + hrs + ' hrs billed — consider flat rate override. Check job type below.</div>';
   }
+
+  // After photo skipped by the vendor (reason shown). Screen only: no text goes to Brett (standing rule R-1).
+  flagHtml += afterSkipBadgeHTML(safeArray(state.workorders).find(function(w) { return String(w.ID) === String(woId); }), true);
 
   var laborLine = billType === 'hourly'
     ? hrs + ' hrs × $' + rate.toFixed(0) + '/hr = <b>$' + laborTotal.toFixed(2) + '</b>'

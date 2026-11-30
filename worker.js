@@ -1018,6 +1018,7 @@ const _hubWorkerCore = {
         if (path === '/wo/set-tenant-visibility') return await setTenantVisibility(env, body);
         if (path === '/wo/void')                  return await woVoid(env, body);
         if (path === '/wo/unvoid')                return await woUnvoid(env, body);
+        if (path === '/wo/after-photo-skip')      return await woAfterPhotoSkip(env, body);
         if (path === '/wo/bulk-void')             return await woBulkVoid(env, body);
         if (path === '/wo/combine')               return await woCombine(env, body);
         if (path === '/wo/split')                 return await woSplit(env, body);
@@ -2988,7 +2989,7 @@ async function ownerWriteScopeDenied(env, path, body, ownerId) {
 // Every refusal is a 4xx with a plain reason (English / Spanish, the portal shows it as is) plus a FAILED Ops_Telemetry row
 // (`vendor_write_scope_denied`) - never silent. Routes that check the vendor themselves are left alone: additional work,
 // /vendor-task-request/mark-done, /vendor/update-contact, bill-with-no-job, self-serve work orders, property-access requests.
-const VENDOR_WO_WRITE_PATHS = ['/estimate', '/status', '/wo/checklist', '/schedule', '/time-entry/add', '/receipt/add', '/vendor-bill/add'];   // a work order is REQUIRED
+const VENDOR_WO_WRITE_PATHS = ['/estimate', '/status', '/wo/checklist', '/schedule', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/wo/after-photo-skip'];   // a work order is REQUIRED
 const VENDOR_WO_OPTIONAL_PATHS = ['/upload-photo', '/create-upload-session', '/log-attachment', '/vendor-bill/reconcile-receipts'];          // checked when a work order is named
 const VENDOR_OWN_ROW_DELETE_PATHS = { '/time-entry/delete': { tab: 'Time_Entries', by: 'Entered_By_ID', what: 'time entry' }, '/receipt/delete': { tab: 'Receipts', by: 'Added_By_ID', what: 'receipt' } };
 const VENDOR_NOT_YOURS_MSG = 'This work order is not assigned to you, so nothing was saved. Contact Ridge Co if this is a mistake. / Esta orden de trabajo no está asignada a usted, así que no se guardó nada. Comuníquese con Ridge Co si es un error.';
@@ -3029,7 +3030,7 @@ async function vendorWriteScopeDenied(env, path, body, vendorId) {
   if (b.Vendor_ID !== undefined && b.Vendor_ID !== null && b.Vendor_ID !== '' && String(b.Vendor_ID) !== sid) return await vendorWriteDeny(env, path, sid, 403, 'Forbidden', `sent Vendor_ID=${String(b.Vendor_ID).slice(0, 40)}`);
   if (path === '/vendor-bill/add') { b.Vendor_ID = sid; if (String(b.Entered_By || '').toLowerCase() === 'hub') delete b.Entered_By; }   // 'hub' is how the Hub marks its own bills (it skips the vendor checklist gate); a vendor session cannot claim it
   if (path === '/estimate' || path === '/status' || path === '/schedule') b.vendor_id = sid;
-  if (path === '/status' || path === '/schedule' || path === '/wo/checklist') b.updated_by_role = 'vendor';
+  if (path === '/status' || path === '/schedule' || path === '/wo/checklist' || path === '/wo/after-photo-skip') b.updated_by_role = 'vendor';
   if (path === '/time-entry/add') { b.role = 'vendor'; b.entered_by_id = sid; }
   if (path === '/receipt/add') { b.role = 'vendor'; b.added_by_id = sid; }
   return null;
@@ -10556,6 +10557,44 @@ async function woVoid(env, body) {
   return json({ success: true });
 }
 
+// ── AFTER-PHOTO SKIP (Nov 30 2026, Brett's ask: PR 1 of WO_SILENT_MODE_PHOTO_SKIP) ───────────────────────────────────────
+// The required AFTER photo (vendor-job-order.js missingForBill) can be skipped. Brett: any work order, one tap, no reason needed.
+// A vendor: only a work order assigned to them (vendorWriteScopeDenied), a reason is required, and a vendor can NEVER clear a skip
+// Brett set. Either way WO_Audit gets a row. A vendor skip is flagged to Brett on screen (badge on the card, detail and Review Bills);
+// never a text (standing rule R-1). The rule itself stays client-side, as before; this only records the skip.
+const AFTER_PHOTO_SKIP_COLUMNS = ['After_Photo_Skip', 'After_Photo_Skip_Reason', 'After_Photo_Skip_At'];
+// PURE. Decide what a skip request may do. cur = the WO's current After_Photo_Skip ('' | 'admin' | 'vendor').
+// Returns { ok:false, status, error } or { ok:true, fields, audit:{ old, new, note } }.
+function afterPhotoSkipPlan(cur, role, skip, reason, nowIso) {
+  const who = role === 'vendor' ? 'vendor' : 'admin';
+  const was = String(cur || '').trim();
+  const why = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (skip) {
+    if (who === 'vendor' && why.length < 3) return { ok: false, status: 400, error: 'A reason is required to skip the after photo. / Se requiere un motivo para omitir la foto final.' };
+    // A vendor skip never overwrites an admin skip (Brett's skip stays Brett's): nothing to write.
+    if (was === 'admin' && who === 'vendor') return { ok: true, fields: null, audit: null };
+    return { ok: true, fields: { After_Photo_Skip: who, After_Photo_Skip_Reason: why, After_Photo_Skip_At: nowIso }, audit: { old: was, new: who, note: why || 'skipped' } };
+  }
+  if (!was) return { ok: true, fields: null, audit: null };          // nothing to undo
+  if (who === 'vendor' && was === 'admin') return { ok: false, status: 403, error: 'Ridge Co turned off the after photo for this job, so you cannot change it. / Ridge Co omitió la foto final de este trabajo; usted no puede cambiarlo.' };
+  return { ok: true, fields: { After_Photo_Skip: '', After_Photo_Skip_Reason: '', After_Photo_Skip_At: '' }, audit: { old: was, new: '', note: 'after photo required again' } };
+}
+async function woAfterPhotoSkip(env, body) {
+  const woId = String(body.wo_id || '').trim(); if (!woId) return json({ error: 'wo_id required' }, 400);
+  const skip = body.skip === true || body.skip === 'true';
+  try { await ensureColumns(env, 'Work_Orders', AFTER_PHOTO_SKIP_COLUMNS); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'WO not found' }, 404);
+  const role = String(body.updated_by_role || 'admin') === 'vendor' ? 'vendor' : 'admin';
+  const changedBy = body.updated_by || role;
+  const plan = afterPhotoSkipPlan(wo.After_Photo_Skip, role, skip, body.reason, new Date().toISOString());
+  if (!plan.ok) return json({ error: plan.error }, plan.status);
+  if (!plan.fields) return json({ success: true, after_photo_skip: '', unchanged: true });
+  await updateWOFields(env, woId, plan.fields);
+  await logWOAudit(env, woId, changedBy, role, 'After_Photo_Skip', plan.audit.old, plan.audit.new, plan.audit.note);
+  return json({ success: true, after_photo_skip: plan.fields.After_Photo_Skip, reason: plan.fields.After_Photo_Skip_Reason });
+}
+
 async function woUnvoid(env, body) {
   const woId = body.wo_id; if (!woId) return json({ error: 'wo_id required' }, 400);
   const workorders = await fetchTab(env, 'Work_Orders');
@@ -12673,6 +12712,8 @@ function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], 
   // Max price (Nov 5 2026): vendor-facing only. `...wo` above copies every column, so it is stripped here by default
   // and only the vendor portal view (vendorView) keeps it — tenant, owner and shared-link views never carry it.
   if (!opts.vendorView) delete base.Max_Price;
+  // After-photo skip (Nov 30 2026): the reason is for Brett and the vendor only; tenant, owner and shared-link views never carry it.
+  if (opts.tenantView || opts.ownerView || opts.sharedView) { delete base.After_Photo_Skip; delete base.After_Photo_Skip_Reason; delete base.After_Photo_Skip_At; }
   // Tenants get the full technician contact (name+phone+trade) so they can coordinate
   // access directly once someone's assigned — that's the whole point of showing it.
   if (opts.tenantView) { delete base.access_notes; delete base.legacy_lockbox; base.lockboxes = []; }
@@ -30174,7 +30215,7 @@ async function smsGatePreviewHandler(env, url) {
 }
 
 const ROLE_SCOPES = {
-  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/upload-photo','/wishlist/add','/schedule','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
+  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/wo/after-photo-skip','/upload-photo','/wishlist/add','/schedule','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
     // Vendor Additional Work (Sep 30 2026): ownership of the parent / child WO is re-checked server-side in each handler.
     '/wo/additional-work','/wo/additional-work/start','/wo/additional-work/submit','/wo/additional-work/withdraw',
     // Vendor Standalone Billing + Self-Serve Work Orders (Sep 24 2026 build brief §2-4):
@@ -32138,7 +32179,7 @@ async function hubTestWriteAllowed(env, path, body) {
     const _ir = _irs.find(r => (_key && String(r.ID) === String(_key)) || (_b.bill_id && String(r.Bill_ID) === String(_b.bill_id)));
     return !!_ir && !!_ir.WO_ID && await isTestWO(env, _ir.WO_ID);
   }
-  const _WO_KEYED = ['/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid',
+  const _WO_KEYED = ['/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip',
     '/wo/owner-update', '/wo/set-tenant-visibility', '/wo/admin-update', '/wo/tenant-update-manual', '/workorder/notes', '/log-attachment',
     '/create-upload-session', '/receipt/add', '/time-entry/add', '/time-entry/use-notes', '/wo-tenant/add', '/wo-tenant/remove', '/vendor-task-request/create'];
   if (_WO_KEYED.includes(path)) {
