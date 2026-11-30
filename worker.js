@@ -11756,7 +11756,7 @@ async function sendVendorAssignEmail(env, { woId, wo, vendor, property, address,
   const mail = vendorAssignEmailBuild({ woId, trade: wo && wo.Trade, address, vendor, link: vendorPortalLink(woId) });
   let res;
   try {
-    res = await gmailSendEmail(env, { to: plan.to, subject: mail.subject, html: mail.html });
+    res = await gmailSendEmail(env, { to: plan.to, subject: mail.subject, html: mail.html, woId, recipientType: 'vendor', messageType: 'vendor_job_assigned' });
   } catch (e) {
     const msg = 'The new-work-order email to ' + (vendor.Name || vendor.ID || 'the vendor') + ' (' + plan.to + ') failed to send: ' + String((e && e.message) || e).slice(0, 200);
     try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'vendor_assign_email', ref: 'WO ' + woId, severity: 'P2', message: msg }); } catch (e2) { console.error('vendor_assign_email: reportFailure failed', e2 && e2.message); }
