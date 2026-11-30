@@ -4344,8 +4344,8 @@ function notifyPopGo() {
   var go = _npop.onGo; notifyPopCancel(); closeModal('modal-notify-pop');
   if (go) go(skip);
 }
-function notifyPopShow(items, errMsg) {
-  _npop.items = items || []; _npop.busy = false;
+function notifyPopShow(items, errMsg, onGo, goText) {
+  _npop.items = items || []; _npop.busy = false; _npop.onGo = onGo || submitNewWOGo;
   var list = document.getElementById('notify-pop-list'), err = document.getElementById('notify-pop-error'), go = document.getElementById('notify-pop-go');
   list.innerHTML = _npop.items.map(function(it){
     return '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text)">' +
