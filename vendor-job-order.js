@@ -112,10 +112,18 @@ var JobOrder = (function () {
     if (item.key === 'invoice') return t('Send your invoice');
     return '';
   }
-  function needsHtml(list) {
+  // woId (optional) turns on the "I can't take an after photo" link under the after-photo line.
+  function needsHtml(list, woId) {
     return '<div style="background:#fdecea;border:2px solid #b42318;border-radius:8px;padding:12px;margin:10px 0;color:#b42318">' +
       '<div style="font-weight:bold;font-size:13px;letter-spacing:.03em;margin-bottom:6px">⚠ ' + esc(t('To get paid, you still need:')) + '</div>' +
-      list.map(function (it) { return '<div style="font-weight:bold;font-size:13px;line-height:1.5">✗ ' + esc(needText(it)) + '</div>'; }).join('') +
+      list.map(function (it) {
+        var line = '<div style="font-weight:bold;font-size:13px;line-height:1.5">✗ ' + esc(needText(it)) + '</div>';
+        if (it.key === 'after' && woId) {
+          line += '<div style="margin:2px 0 6px 16px"><a href="#" onclick="JobOrder.openSkipAfter(' + esc(JSON.stringify(String(woId))) + ');return false" ' +
+            'style="display:inline-block;min-height:44px;line-height:44px;font-size:13px;font-weight:normal;color:#b42318;text-decoration:underline">' + esc(t("I can't take an after photo")) + '</a></div>';
+        }
+        return line;
+      }).join('') +
       '</div>';
   }
 
