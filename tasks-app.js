@@ -49,7 +49,7 @@
   /* ---------- app ---------- */
   var PARAMS = new URLSearchParams(location.search), STAGING = PARAMS.has('staging');
   var API = PARAMS.get('api') || (STAGING ? 'https://maintenance-hub-staging.brett-2f8.workers.dev' : 'https://maintenance-hub.brett-2f8.workers.dev');
-  var CONNECT_URL = 'https://script.google.com/a/macros/bmoremanagement.com/s/AKfycbw9-FjmVfm86mQpzjvTDzrnHOy1HGCGvR4MIVBbEK6yHiYOoIaK1PQ0MWDCzhCEWLpT/exec';
+  var CONNECT_URL = 'https://script.google.com/a/macros/bmoremanagement.com/s/AKfycbzltTOJzjv_rkHUGeWpzcVLIoB2qnUEcFuPIun-Iw12FC-71jL0vIREmElTIKKk6PBu2w/exec';
   var TABLES = ['lists', 'projects', 'tasks', 'notes', 'statuses', 'facets', 'tags', 'people', 'shares', 'settings'];
   var S = { rows: {}, cursor: 0, outbox: [], session: '', device: '', route: 'today', listId: null, projectId: null, quickMode: 'note', archived: true, q: '', filters: { tagIds: [] }, openGroups: {}, lastSync: 0, syncState: 'ok', failures: 0, lastError: '', storeDown: false, lastInteract: Date.now() };
   TABLES.forEach(function (t) { S.rows[t] = {}; });
