@@ -53059,7 +53059,8 @@ class TasksStore {
     t('notes', 'title TEXT, body TEXT, pinned INTEGER DEFAULT 0, color TEXT, project_id TEXT, task_id TEXT, archived_at INTEGER, tag_ids TEXT, source TEXT, keep_key TEXT');
     t('statuses', 'name TEXT, color TEXT, sort INTEGER, is_done INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1, hidden INTEGER DEFAULT 0');
     t('facets', 'name TEXT, single INTEGER DEFAULT 0, sort INTEGER, hidden INTEGER DEFAULT 0');
-    t('tags', 'facet_id TEXT, name TEXT, sort INTEGER, hidden INTEGER DEFAULT 0');
+    t('tags', 'facet_id TEXT, name TEXT, sort INTEGER, hidden INTEGER DEFAULT 0, color TEXT');
+    try { this.run('ALTER TABLE tags ADD COLUMN color TEXT'); } catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; }   // tags made before Dec 1 2026 have no colour column; any other error must surface
     t('people', 'name TEXT, phone TEXT, note TEXT');
     t('shares', 'person_id TEXT, list_id TEXT, project_id TEXT');
     t('settings', 'value TEXT');
