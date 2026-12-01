@@ -1424,6 +1424,78 @@ export class ReadMeterStore {
   }
 }
 
+// ── Tasks app (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0) ─────────────────────────────────────────────────────────────────────────────
+// /tasks/* is answered here, BEFORE the Hub auth gate. The store (class TasksStore, a SQLite Durable Object, TASKS_STORE binding) checks the human
+// session (X-Tasks-Session) or the Google bridge key (X-Tasks-Bridge) itself. This function only: (1) strips every X-Tasks-* header the caller sent
+// (so nobody can claim to be the agent or the scheduler), (2) lets /tasks/agent/* in ONLY for the broker's two narrow tokens (never WORKER_SECRET,
+// Hub sessions or portal tokens), (3) emails one-time codes (the store hands the code back; it is never returned to the browser), and
+// (4) files a failure-ledger row if the store cannot be reached. No secret is added anywhere.
+const TASKS_AGENT_RO = ['/tasks/agent/search', '/tasks/agent/import-status'];
+const TASKS_AGENT_WRITE = ['/tasks/agent/add', '/tasks/agent/update', '/tasks/agent/import-keep', '/tasks/agent/import-google-status'];
+function tasksJson(o, status) { return new Response(JSON.stringify(o), { status: status || 200, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } }); }
+function tasksStub(env) { try { const ns = env && env.TASKS_STORE; return ns && typeof ns.idFromName === 'function' ? ns.get(ns.idFromName('tasks-v1')) : null; } catch (e) { return null; } }   // silent-ok: a missing binding is reported by every caller
+async function tasksCall(env, path, init, extraHeaders) {   // used by the scheduler: the Worker itself, never a client
+  const stub = tasksStub(env); if (!stub) throw new Error('TASKS_STORE binding is missing on this Worker');
+  const h = new Headers(extraHeaders || {}); h.set('X-Tasks-Mode', 'internal');
+  const r = await stub.fetch('https://tasks.internal' + path, { method: 'POST', headers: h, body: '{}' });
+  let j = {}; try { j = await r.json(); } catch (e) { throw new Error('tasks store ' + path + ' answered with something that is not JSON (HTTP ' + r.status + ')'); }
+  if (!r.ok || j.ok === false) throw new Error('tasks store ' + path + ' -> HTTP ' + r.status + ' ' + String(j.error || '').slice(0, 160));
+  return j;
+}
+async function tasksRoute(request, env, ctx, url) {
+  const path = url.pathname, method = request.method;
+  const stub = tasksStub(env);
+  if (!stub) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_store_binding_missing', ref: 'TASKS_STORE', severity: 'P1', message: 'The Tasks app store (Durable Object binding TASKS_STORE) is not connected to this Worker, so /tasks/* cannot work. Check that wrangler.toml migration v2 deployed.' }); } catch (e) { console.error('[tasks] ledger write failed:', String((e && e.message) || e).slice(0, 200)); }
+    return tasksJson({ ok: false, store: false, error: 'The Tasks store is not connected to this Worker.' }, 503);
+  }
+  const h = new Headers();
+  for (const [k, v] of request.headers) { if (!/^x-tasks-/i.test(k) || /^x-tasks-(session|bridge|device)$/i.test(k)) h.set(k, v); }
+  h.set('X-Tasks-IP', request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown');
+  if (path.startsWith('/tasks/agent/')) {
+    const tok = request.headers.get('X-Auth-Token') || '';
+    const ro = method === 'GET' && TASKS_AGENT_RO.includes(path) && !!env.HUB_PROD_RO_TOKEN && tok === env.HUB_PROD_RO_TOKEN;
+    const wr = method === 'POST' && TASKS_AGENT_WRITE.includes(path) && !!env.HUB_PROD_WRITE_TOKEN && tok === env.HUB_PROD_WRITE_TOKEN;
+    if (!ro && !wr) return tasksJson({ ok: false, error: 'unauthorized' }, 401);
+    h.set('X-Tasks-Mode', 'agent'); h.set('X-Tasks-Agent', 'claude'); h.delete('X-Tasks-Session'); h.delete('X-Tasks-Bridge');
+  }
+  let res;
+  try {
+    const init = { method, headers: h }; if (method === 'POST') init.body = await request.text();
+    res = await stub.fetch('https://tasks.internal' + path + url.search, init);
+  } catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_store_unreachable', ref: path, severity: 'P1', message: 'The Tasks store did not answer ' + method + ' ' + path + ': ' + String((e && e.message) || e).slice(0, 200) }); } catch (e2) { console.error('[tasks] ledger write failed:', String((e2 && e2.message) || e2).slice(0, 200)); }
+    return tasksJson({ ok: false, error: 'The Tasks store did not answer.' }, 502);
+  }
+  const text = await res.text(); let j = null; try { j = JSON.parse(text); } catch (e) { j = null; }   // silent-ok: a non-JSON store answer is passed on as is below
+  if (res.status >= 500 && !(env.__STAGING__)) { try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_store_error', ref: path, severity: 'P2', message: 'Tasks store error on ' + method + ' ' + path + ': ' + String((j && j.error) || text).slice(0, 200) }); } catch (e) { console.error('[tasks] ledger write failed:', String((e && e.message) || e).slice(0, 200)); } }
+  if (j && j.mail && j.mail.code) {                         // a one-time code: email it, never return it
+    const purposeText = { setup: 'set up your Tasks password', reset: 'reset your Tasks password', login: 'sign in to Tasks' }[j.mail.purpose] || 'continue';
+    let sent = null;
+    try { sent = await gmailSendEmail(env, { to: SMS_DC_DEFAULT_TO, subject: 'Your Tasks code: ' + j.mail.code, html: '<p>Use this code to ' + purposeText + ':</p><p style="font-size:28px;letter-spacing:4px"><b>' + j.mail.code + '</b></p><p>It works for 15 minutes. If you did not ask for it, ignore this email.</p>' }); }
+    catch (e) { sent = { sent: false, error: String((e && e.message) || e).slice(0, 200) }; }
+    if (!sent || !(sent.sent || sent.staged)) {
+      try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_code_email_failed', ref: j.mail.purpose, severity: 'P1', message: 'The Tasks sign-in code email could not be sent: ' + String((sent && (sent.error || sent.reason)) || 'no result').slice(0, 200) }); } catch (e) { console.error('[tasks] ledger write failed:', String((e && e.message) || e).slice(0, 200)); }
+      return tasksJson({ ok: false, error: 'The code email could not be sent. Try again in a minute.' }, 502);
+    }
+    return tasksJson({ ok: true, emailed: true, staged: !!sent.staged });
+  }
+  return new Response(text, { status: res.status, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
+}
+async function tasksDailyStep(env) {
+  if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
+  return await tasksCall(env, '/tasks/_int/daily');
+}
+async function tasksWatchStep(env) {
+  if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
+  const d = await tasksCall(env, '/tasks/_int/watch');
+  if (d && d.alarm) {
+    const r = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_google_bridge_silent', ref: 'tasks_bridge', severity: 'P1', message: 'The Tasks app has had no good Google Tasks sync for ' + d.minutes_silent + ' minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No text is sent (standing rule R-1).' });
+    if (r && r.ok === false) throw new Error('could not write the Tasks bridge failure row: ' + String(r.error || '').slice(0, 160));
+  }
+  return d;
+}
+
 // Thin wrapper (Sep 29 2026): every response to the read-only PRODUCTION token is scrubbed of
 // login PINs / named Config secrets (see scrubResponseForProdReadToken). Everything else passes through.
 export default {
