@@ -1467,6 +1467,8 @@ function rowCard(r){
     // detection missed. sug.manual_refund only appears when Brett himself flipped it (see
     // listReceiptReconQueue in worker.js) — an auto-detected refund doesn't get an "undo" here,
     // since that's a real scanner finding, not a manual guess.
+    // Nov 30 2026 (Brett): share one receipt across several work orders / properties / business expense (even, dollar amount or percent, must add up to the receipt total).
+    if (!excluded && !isRefund) html += '<button class="btn secondary small" onclick="toggleSplit(\''+r.ID+'\')">✂️ Split across several jobs</button>';
     if (!excluded && !isRefund) html += '<button class="btn secondary small" onclick="markRefundPending(\''+r.ID+'\', true, this)">🔄 Mark as refund</button>';
     if (isRefund && sug.manual_refund) html += '<button class="btn secondary small" onclick="markRefundPending(\''+r.ID+'\', false, this)">↩ Not a refund</button>';
     if (!excluded && !isRefund) html += '<button class="btn secondary small" onclick="markCustomerCard(\''+r.ID+'\', true, this)">💳 This was on a customer\'s card</button>';
