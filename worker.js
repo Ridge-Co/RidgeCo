@@ -21222,7 +21222,6 @@ function schedApplyOverrides(jobs, raw) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) { errors.push(`${name}: must be an object`); continue; }
     const norm = {};
     for (const k of Object.keys(o)) {
-      if (k === 'quiet') { errors.push(`${name}: quiet windows (pausing a job overnight) are not active yet - remove "quiet"`); continue; }
       if (!SCHED_OVERRIDE_FIELDS.includes(k)) { errors.push(`${name}: unknown field "${k}" (allowed: ${SCHED_OVERRIDE_FIELDS.join(', ')})`); continue; }
       const v = o[k];
       if (k === 'enabled') { if (typeof v !== 'boolean') errors.push(`${name}: enabled must be true or false`); else norm.enabled = v; }
