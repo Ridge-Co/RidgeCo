@@ -21299,10 +21299,16 @@ function schedStatus(state, now, jobs, aiPausedAt) {
       overdue = true; reason = `started ${ageMin(js.last_start)} min ago and never finished (timed out or crashed)`;
     }
     if (job.kind === 'interval') {
-      const okAge = ageMin(js.last_ok);
-      if (grace.in_grace) { /* still inside its grace window - not overdue yet */ }
+      let okAge = ageMin(js.last_ok);
+      const quietNow = schedQuietNow(job, nowDate);   // queue #173
+      if (quietNow) { quietInfo = quietNow; if (!reason) { overdue = false; } }   // paused on purpose: never overdue inside the window (a stuck run above still counts)
+      else if (grace.in_grace) { /* still inside its grace window - not overdue yet */ }
       else if (okAge === null) { overdue = true; reason = reason || 'has never completed successfully'; }
-      else if (okAge > schedOverdueLimitMin(job)) { overdue = true; reason = reason || `last success was ${okAge} min ago (limit ${schedOverdueLimitMin(job)})`; }
+      else {
+        const sinceEnd = schedQuietMinutesSinceEnd(job, nowDate);   // the normal limit counts again from the END of the window
+        if (sinceEnd !== null && sinceEnd < okAge) okAge = sinceEnd;
+        if (okAge > schedOverdueLimitMin(job)) { overdue = true; reason = reason || `last success was ${okAge} min ago${sinceEnd !== null && sinceEnd === okAge ? ' (counted from the end of its quiet window)' : ''} (limit ${schedOverdueLimitMin(job)})`; }
+      }
     } else {
       const expectedToday = job.kind === 'daily' || et.dow === job.dow;
       if (!grace.in_grace && expectedToday && et.minutes >= schedAtMinutes(job.at) + SCHED_OVERDUE_GRACE_MIN && js.last_key !== et.date) {
