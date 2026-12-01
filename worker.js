@@ -5454,8 +5454,33 @@ async function voidAttachmentForReceipt(env, receipt_id) {
 // Attachments gallery row. Works unchanged for an 'attached_only' row too: removeReceiptFromInvoiceReview
 // simply finds nothing to unlink (attach-only never calls appendReceiptToInvoiceReview in the
 // first place), so it's a safe no-op rather than a special case.
+// Nov 30 2026 (receipt split): a split receipt wrote SEVERAL Receipts rows (Confirmed_Receipt_ID is a comma list). Undo pulls every part back out, all-or-nothing on the checks
+// (a missing part or one being sent to QuickBooks right now stops it before anything changes). Reassign / mark-as-refund work on a single receipt, so they refuse a split one.
+async function voidSplitReceiptsForQueueRow(env, row, ids, noteTag) {
+  if (noteTag !== 'undone') return { error: 'This receipt was split across several places. Use "Undo confirmation" first, then handle it as one receipt.', status: 409 };
+  const receipts = await fetchTab(env, 'Receipts');
+  const parts = ids.map(i => receipts.find(rc => String(rc.ID) === String(i)));
+  if (parts.some(p => !p)) return { error: 'Could not find every part of this split in the Receipts sheet — nothing was changed. Check the Receipts tab directly.', status: 404 };
+  if (parts.some(p => qbBatchStatus(p) === 'sending')) return { error: 'One part of this split is being emailed to QuickBooks right now (or a send was interrupted). Open "Waiting to send to QuickBooks", release it or mark it sent, then try again.', status: 409 };
+  const anySent = parts.some(p => String(p.QB_Email_Sent || '').toUpperCase() === 'TRUE');
+  if (anySent) await ensureColumns(env, 'Receipts', QB_BATCH_COLS);
+  const invoiceUnlink = [], attachmentVoid = [], qbDeleteNeededAll = [];
+  for (const original of parts) {
+    const wasSent = String(original.QB_Email_Sent || '').toUpperCase() === 'TRUE';
+    await updateRow(env, 'Receipts', original.ID, Object.assign({
+      Active: 'FALSE',
+      Description: (original.Description || '') + ` [${noteTag} ${new Date().toISOString().slice(0, 10)} — split pulled back into Receipt Reconciler for reversal` + (wasSent ? '; it was already emailed to QuickBooks, delete that entry by hand' : '') + ']',
+    }, wasSent ? { QB_Reversed_Date: new Date().toISOString(), QB_Delete_Confirmed: 'FALSE' } : {}));
+    invoiceUnlink.push(await removeReceiptFromInvoiceReview(env, { receipt_id: original.ID, amount: Number(original.Amount || 0) }));
+    attachmentVoid.push(await voidAttachmentForReceipt(env, original.ID));
+    if (wasSent) qbDeleteNeededAll.push(qbDeleteNeeded(original, row.ID));
+  }
+  return { voidedId: ids.join(','), invoiceUnlink, attachmentVoid, qbDeleteNeeded: qbDeleteNeededAll[0] || null, qbDeleteNeededAll, split: true };
+}
 async function voidConfirmedReceiptForQueueRow(env, row, noteTag) {
   await ensureColumns(env, 'Receipt_Recon_Queue', ['Confirmed_Receipt_ID', 'Manual_Refund']);
+  const splitIds = String(row.Confirmed_Receipt_ID || '').split(',').map(x => x.trim()).filter(Boolean);
+  if (splitIds.length > 1) return await voidSplitReceiptsForQueueRow(env, row, splitIds, noteTag);
   const original = await findReceiptForQueueRow(env, row);
   if (!original) return { error: 'Could not find the original Receipts row for this confirmation — nothing was changed. Check the Receipts tab directly.', status: 404 };
   // Nov 17 2026 (Brett): a receipt already emailed to QuickBooks can be reversed. The Hub side is voided exactly as before; QuickBooks has no delete-by-API here, so the
