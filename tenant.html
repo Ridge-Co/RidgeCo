@@ -862,7 +862,7 @@ function srMarkUp(i) {
   msgEl.innerHTML = '';
   // Always starts from the ORIGINAL file, so marking twice never stacks drawings on a drawing.
   rcMarkup.open(srFiles[i], {
-    lang: 'en',
+    lang: (typeof TLANG !== 'undefined' && TLANG === 'es') ? 'es' : 'en',
     onDone: function(blob) { srMarks[i] = blob; renderSrPreview(); },
     onError: function(m) { msgEl.innerHTML = '<div class="msg error">' + esc(m) + '</div>'; }
   });

@@ -67,3 +67,12 @@ test('storing the choice: a blocked write is logged, not swallowed', () => {
   assert.ok(/catch \(e\) \{ console\.error\('tenant language choice not stored/.test(js));
   assert.ok(!/catch\s*\(\w*\)\s*\{\s*\}/.test(js));
 });
+
+test('photo markup (queue #163): the buttons under each photo, the load error and the tool language are Spanish', () => {
+  assert.equal(es.tenantT('✎ Mark up'), '✎ Marcar foto');
+  assert.equal(es.tenantT('✎ Marked'), '✎ Marcada');
+  assert.equal(es.tenantT('Use original'), 'Usar original');
+  assert.match(es.tenantT('The photo markup tool did not load. Reload the page. If this stays, tell Brett.'), /^La herramienta para marcar fotos/);
+  assert.equal(load().api.tenantT('✎ Mark up'), '✎ Mark up');   // English stays English
+  assert.match(html, /lang: \(typeof TLANG !== 'undefined' && TLANG === 'es'\) \? 'es' : 'en'/, 'tenant.html passes the chosen language to rcMarkup.open');
+});
