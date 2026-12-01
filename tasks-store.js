@@ -28,7 +28,7 @@ export const TABLES = {
   notes: { fields: ['title', 'body', 'pinned', 'color', 'project_id', 'task_id', 'archived_at', 'tag_ids', 'source', 'keep_key'] },
   statuses: { fields: ['name', 'color', 'sort', 'is_done', 'is_active', 'hidden'] },
   facets: { fields: ['name', 'single', 'sort', 'hidden'] },
-  tags: { fields: ['facet_id', 'name', 'sort', 'hidden'] },
+  tags: { fields: ['facet_id', 'name', 'sort', 'hidden', 'color'] },
   people: { fields: ['name', 'phone', 'note'] },
   shares: { fields: ['person_id', 'list_id', 'project_id'] },
   settings: { fields: ['value'] },
