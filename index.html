@@ -28,6 +28,7 @@ window.addEventListener('pageshow', function(e){
 });
 </script>
 <title>Ridge Co — Maintenance Hub</title>
+<!-- uptime probe looks for this text in this page: "Maintenance Hub" (apps-script/hub-scheduler PROBES). Change both together. -->
 <style>
   :root {
     --bg: #eceef1; --surface: #ffffff; --surface2: #f3f5f8; --border: #dce0e6;
@@ -400,6 +401,7 @@ window.addEventListener('pageshow', function(e){
     <button class="btn" onclick="openNewWOModal()">+ New Work Order</button>
     <button class="btn" onclick="window.open('scope-creator.html','_blank')">📝 Scope Creator</button>
     <button class="btn secondary" onclick="window.open('https://script.google.com/a/macros/bmoremanagement.com/s/AKfycbw9-FjmVfm86mQpzjvTDzrnHOy1HGCGvR4MIVBbEK6yHiYOoIaK1PQ0MWDCzhCEWLpT/exec','_blank')">🗒️ Tasks Manager</button>
+    <button class="btn secondary" onclick="window.open('tasks.html','_blank')">✅ Tasks</button>
   </div>
 
   <div class="page" id="page-workorders">
@@ -600,6 +602,7 @@ window.addEventListener('pageshow', function(e){
       <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px"><input type="checkbox" id="tenant-filter-owner-exclude" onchange="renderTenantsPage()"> Exclude this owner instead of showing only them</label>
     </div>
     <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-bottom:10px"><input type="checkbox" id="tenant-filter-stuck" onchange="renderTenantsPage()"> Only show tenants sent a link+PIN who never logged in (follow-ups)</label>
+    <div style="margin-bottom:10px"><label for="tenant-filter-ins" style="color:var(--muted);font-size:13px">Insurance </label><select id="tenant-filter-ins" onchange="renderTenantsPage()" style="font-size:16px"><option value="">All</option><option value="on_file">On file</option><option value="expired">Expired</option><option value="none">None on file</option></select></div>
     <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-bottom:10px"><input type="checkbox" id="tenant-filter-unwelcomed" onchange="renderTenantsPage()"> Only show tenants who haven't received a welcome message</label>
     <div id="tenants-action-bar" style="display:none;background:var(--surface2);border:1px solid var(--accent);border-radius:var(--radius);padding:10px 14px;margin-bottom:10px;align-items:center;gap:10px;flex-wrap:wrap">
       <span class="pin-count-label" style="color:var(--accent);font-size:12px;font-weight:bold">0 selected</span>
@@ -711,6 +714,7 @@ window.addEventListener('pageshow', function(e){
         <option value="inactive">Inactive Only</option>
       </select>
       <button class="btn small secondary" onclick="selectOwnersMissingPin()" title="Tick every listed owner who has no PIN yet, then tap Set PIN for Selected">☑ Select owners with no PIN</button>
+      <button class="btn small secondary" onclick="openOwnerSummaries()" title="Build, read, edit and send the monthly summary email for owners who have it switched on">✉ Monthly summaries</button>
     </div>
     <div id="owners-list"><div class="loading"><span class="spinner"></span>Loading...</div></div>
   </div>
@@ -794,7 +798,9 @@ window.addEventListener('pageshow', function(e){
     <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
       <button class="btn small" onclick="loadPayables(false)">↻ Check QuickBooks</button>
       <button class="btn small" onclick="loadPayables(true)" style="background:var(--surface2);color:var(--text)">↻ Check and save to the sheet</button>
+      <button class="btn small" id="pay-run-btn" onclick="loadPayRun()" style="background:var(--surface2);color:var(--text);min-height:44px">📋 This week's pay run</button>
     </div>
+    <div id="pay-run-panel"></div>
     <div id="payables-alerts"></div>
     <div id="payables-filters"></div>
     <div id="payables-body"><div style="color:var(--muted);font-size:12px">Reading QuickBooks…</div></div>
@@ -913,6 +919,7 @@ window.addEventListener('pageshow', function(e){
         <div class="dl-tool" data-tool="shift-appointments" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="window.open('shift.html','_blank')">⏱ Shift Appointments</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Running late, or re-laying a day? Move your inspections and work-order windows, and tell the right people.</p></div>
         <div class="dl-tool" data-tool="field-inspection" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="window.open('field-inspect.html','_blank')">📋 Field Inspection</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Inspect on site, dictate notes, and make a branded report.</p></div>
         <div class="dl-tool" data-tool="action-center" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="window.open('action-center.html','_blank')">✅ Action Center</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">See who to pay and what to process next.</p></div>
+        <div class="dl-tool" data-tool="requests-to-review" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" id="rq-tile-btn" onclick="window.open('intake.html','_blank')">📥 Requests to review<span id="rq-tile-count"></span></button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Tenant texts waiting for your OK before they become work orders.</p></div>
         <div class="dl-tool" data-tool="needs-attention" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="window.open('failures.html','_blank')">⚠ Needs Attention</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">See everything that is failing in the Hub, worst first.</p></div>
         <div class="dl-tool" data-tool="command-center" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="window.open('command-center.html','_blank')">📊 Command Center</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">The big-picture dashboard.</p></div>
         <div class="dl-tool" data-tool="tasks-manager" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="window.open('https://script.google.com/a/macros/bmoremanagement.com/s/AKfycbw9-FjmVfm86mQpzjvTDzrnHOy1HGCGvR4MIVBbEK6yHiYOoIaK1PQ0MWDCzhCEWLpT/exec','_blank')">🗒️ Tasks Manager</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Sort your inbox tasks into categories (BrettOS).</p></div>
@@ -956,6 +963,7 @@ window.addEventListener('pageshow', function(e){
       <summary><span class="dl-h">Checks &amp; diagnostics</span><span class="dl-sub">Make sure the system itself is healthy</span><span class="dl-count"></span></summary>
       <div class="dl-body"><div class="dl-grid">
         <div class="dl-tool" data-tool="ops-review" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="runOpsReview()">🔎 Run Ops Review</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Run the weekly Optimizer review now. It reads the usage log, saves its findings, and may use AI credits.</p></div>
+        <div class="dl-tool" data-tool="ai-cache-test" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="runAiCacheTest()">🧠 AI Cache Test</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Make two tiny AI calls to check the saved-reading discount works. Uses a fraction of a cent of AI credit.</p></div>
         <div class="dl-tool" data-tool="test-telemetry" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="logTestTelemetry()">📊 Log Test Telemetry Row</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Adds one test row to the usage log to confirm logging works.</p></div>
       </div></div>
     </details>
@@ -1229,7 +1237,7 @@ window.addEventListener('pageshow', function(e){
       </div>
       <div class="form-group" id="wo-unit-group" style="display:none"><label>Unit</label><select id="wo-unit"><option value="">Whole property</option></select></div>
       <div class="form-group"><label>Room / Area <span style="color:var(--muted);font-weight:normal">(optional — vendor-facing)</span></label><input type="text" id="wo-room" placeholder="e.g. Bedroom 2" list="wo-room-list"><datalist id="wo-room-list"></datalist></div>
-      <div class="form-group"><label>Trade</label><select id="wo-trade"></select></div>
+      <div class="form-group"><label>Trade</label><select id="wo-trade" onchange="woTradeChanged()"></select></div>
       <div class="form-group"><label>Priority</label><select id="wo-priority"><option value="normal">Normal</option><option value="urgent">Urgent</option><option value="low">Low</option></select></div>
       <div class="form-group"><label>Type</label><select id="wo-type"><option value="manual">Manual</option><option value="tenant">Tenant Request</option><option value="owner">Owner Request</option><option value="recurring">Recurring/Preventive</option></select></div>
       <div class="form-group full"><label>Description</label><textarea id="wo-desc" class="wo-desc-area" oninput="growDescArea(this)" placeholder="Describe the issue..."></textarea></div>
@@ -1238,7 +1246,7 @@ window.addEventListener('pageshow', function(e){
         <textarea id="wo-checklist" class="cl-area" oninput="checklistRefresh('wo-checklist')" placeholder="One per line, e.g.&#10;Replace faucet cartridge&#10;Re-caulk around sink&#10;Run water & check for leaks"></textarea>
         <div class="cl-hint">One item per line. Pasted bullets / numbers / checkboxes are cleaned up; items are added to the end, never replacing what is here.</div></div>
       <div class="form-group" id="wo-max-price-block"><label>Max price <span style="color:var(--muted);font-weight:normal">(optional — vendor sees it; never on the description or invoice)</span></label><input type="text" inputmode="decimal" id="wo-max-price" placeholder="e.g. 350" autocomplete="off"></div>
-      <div class="form-group"><label>Assign Vendor <span style="color:var(--muted);font-weight:normal">(optional)</span></label><select id="wo-vendor-opt" onchange="woVendorOptChanged()" style="width:100%"><option value="">Assign after creation</option></select></div>
+      <div class="form-group"><label>Assign Vendor <span style="color:var(--muted);font-weight:normal">(optional)</span></label><select id="wo-vendor-opt" onchange="woVendorOptChanged()" style="width:100%"><option value="">Assign after creation</option></select><div id="wo-vendor-suggest-note" style="display:none;margin-top:6px;color:var(--muted);font-size:13px"></div></div>
       <div class="form-group" id="wo-vendor-notify-group" style="display:none"><label style="cursor:pointer;display:flex;align-items:center;gap:6px;margin-top:22px"><input type="checkbox" id="wo-vendor-notify" checked style="width:auto"> Notify vendor + tenant now</label></div>
       <div class="form-group"><label>Schedule Date <span style="color:var(--muted);font-weight:normal">(optional)</span></label><input type="date" id="wo-sched-date-opt"></div>
       <div class="form-group full" id="wo-sched-window-group" style="display:none"><label>Time Window</label><select id="wo-sched-window-opt" style="width:100%"></select></div>
@@ -1288,7 +1296,8 @@ window.addEventListener('pageshow', function(e){
         <select id="assign-vendor-select" onchange="updateAssignPreview()" size="6" style="height:auto;min-height:120px;font-size:13px;cursor:pointer;width:100%"><option value="">Select vendor...</option></select>
       </div>
     </div>
-    <div id="assign-preview" style="margin-top:12px;color:var(--muted);font-size:12px"></div>
+    <div id="assign-preview" style="margin-top:12px;color:var(--muted);font-size:13px"></div>
+    <button class="btn secondary" id="assign-suggest-retry" type="button" style="display:none;margin-top:8px;min-height:44px" onclick="loadAssignSuggestions()">Retry suggestions</button>
     <div class="modal-actions"><button class="btn secondary" onclick="closeModal('modal-assign')">Cancel</button><button class="btn" id="assign-submit-btn" onclick="submitAssign()">Assign + Send SMS</button></div>
   </div>
 </div>
@@ -1754,6 +1763,25 @@ window.addEventListener('pageshow', function(e){
       <div class="form-group full" id="et-unit-row"><label>Unit <span style="font-weight:normal;color:var(--muted)">— reassign within this property; moving to a different property isn't supported here yet</span></label><select id="et-unit"><option value="">Whole property / no unit</option></select></div>
       <div class="form-group full"><label>Status</label><select id="et-active"><option value="TRUE">Active</option><option value="FALSE">Inactive / Moved Out</option></select></div>
     </div>
+    <details id="et-ins-block" style="margin:8px 0 12px">
+      <summary style="cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center">Renters insurance (optional)</summary>
+      <div style="color:var(--muted);font-size:13px;margin:4px 0 8px">A record only. Nothing is required and nothing is sent to the tenant. Only you can see this.</div>
+      <div class="form-grid">
+        <div class="form-group"><label for="et-ins-carrier">Carrier</label><input type="text" id="et-ins-carrier" maxlength="120" style="font-size:16px"></div>
+        <div class="form-group"><label for="et-ins-expiry">Expires</label><input type="date" id="et-ins-expiry" style="font-size:16px"></div>
+        <div class="form-group full"><label for="et-ins-ref">Policy reference (optional)</label><input type="text" id="et-ins-ref" maxlength="80" style="font-size:16px"></div>
+        <div class="form-group full">
+          <label>Certificate</label>
+          <div id="et-ins-cert-status" style="color:var(--muted);font-size:13px;margin-bottom:6px">None on file</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn small secondary" id="et-ins-add" onclick="document.getElementById('et-ins-file').click()">Add certificate</button>
+            <button type="button" class="btn small secondary" id="et-ins-view" onclick="etInsView()" style="display:none">View certificate</button>
+            <button type="button" class="btn small secondary" id="et-ins-remove" onclick="etInsRemove()" style="display:none">Remove</button>
+          </div>
+          <input type="file" id="et-ins-file" accept="image/*,application/pdf" style="display:none" onchange="etInsPicked(this)">
+        </div>
+      </div>
+    </details>
     <div class="modal-actions"><button class="btn secondary" onclick="closeModal('modal-edit-tenant')">Cancel</button><button class="btn" onclick="submitEditTenant()">Save Changes</button></div>
   </div>
 </div>
@@ -1764,6 +1792,10 @@ window.addEventListener('pageshow', function(e){
     <div class="modal-header"><div class="modal-title">TENANT ACCESS — CONFIRM BEFORE CREATING</div></div>
     <p id="newwo-safety-intro" style="color:var(--muted);font-size:12px;margin-bottom:16px">These settings can be changed any time after creation. Defaults are shown below.</p>
     <div id="newwo-safety-fields" style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px">
+      <label id="safety-silent-row" style="display:flex;align-items:center;gap:10px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text);min-height:44px;background:#f6f1e3;border:1px solid var(--warn);border-radius:6px;padding:8px 10px">
+        <input type="checkbox" id="safety-silent" style="width:auto;padding:0;font-size:16px" onchange="newWoSilentChanged()">
+        <div><div style="font-size:13px;font-weight:600">Silent work order</div><div style="color:var(--muted);font-size:12px">Job is already done. Nobody is told: no texts or emails to the tenant, owner or vendor, now or later. Messages you type yourself and the QuickBooks invoice still go out.</div></div>
+      </label>
       <label style="display:flex;align-items:center;gap:10px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text)">
         <input type="checkbox" id="safety-visible" checked style="width:auto;padding:0;font-size:16px">
         <div><div style="font-size:13px">Show this work order to tenant</div><div style="color:var(--muted);font-size:11px">Tenant can see it in their portal</div></div>
@@ -1790,6 +1822,17 @@ window.addEventListener('pageshow', function(e){
   </div>
 </div>
 
+
+<!-- MESSAGES-THAT-WILL-GO-OUT POP-UP (Nov 30 2026): shown only when creating the job would really send at least one message; Brett unticks what he does not want sent -->
+<div class="modal-overlay" id="modal-notify-pop">
+  <div class="modal" style="max-width:520px">
+    <div class="modal-header"><div class="modal-title" id="notify-pop-title">THESE MESSAGES WILL GO OUT</div></div>
+    <p id="notify-pop-intro" style="color:var(--muted);font-size:12px;margin-bottom:12px">Everything is ticked. Untick any message you do not want sent, then go ahead.</p>
+    <div id="notify-pop-list" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;max-height:55vh;overflow:auto"></div>
+    <div id="notify-pop-error" style="display:none;background:#fdecea;border:1px solid var(--danger);color:var(--danger);border-radius:6px;padding:10px 12px;font-size:12px;line-height:1.5;margin-bottom:12px"></div>
+    <div class="modal-actions"><button class="btn secondary" style="min-height:44px" onclick="notifyPopCancel()">Cancel</button><button class="btn" id="notify-pop-go" style="min-height:44px" onclick="notifyPopGo()">CREATE + SEND TICKED</button></div>
+  </div>
+</div>
 
 <!-- SCHEDULING MODAL -->
 <div class="modal-overlay" id="modalSchedAdmin">
@@ -2610,12 +2653,13 @@ function woCard(w) {
   return '<div class="wo-card priority-'+(w.Priority||'normal')+(w.Triage_Tier==='Emergency'?' tri-emergency':'')+'" data-woid="'+w.ID+'" onclick="woCk(this)">' +
     (_bulkWOMode ? '<input type="checkbox" class="wo-bulk-check" data-woid="'+w.ID+'"' +
     ' onclick="event.stopPropagation();var n=document.querySelectorAll(\'.wo-bulk-check:checked\').length;document.getElementById(\'bulk-count\').textContent=n+\' selected\';updateBulkCombineBtn();updateBulkVoidBtn()" style="width:auto;flex:none;cursor:pointer" />' : '') +
-    '<div class="wo-id">'+w.ID+(w.Voided==='TRUE'?' <span style="background:#eee;border:1px solid #999;color:#666;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:.05em">VOIDED — '+esc(w.Void_Reason||'')+'</span>':'')+(w.Priority==='urgent'?' <span style="background:#fdecea;color:#b42318;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:.05em">URGENT</span>':'')+(w.Priority==='high'?' <span style="background:#fdf2e2;color:#fdba74;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">HIGH</span>':'')+(daysOpen>14?' <span style="background:#fdecea;color:#b42318;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">'+daysOpen+'d</span>':(daysOpen>7?' <span style="color:var(--warn);font-size:9px;margin-left:4px">'+daysOpen+'d</span>':''))+'</div>' +
+    '<div class="wo-id">'+w.ID+(w.Notify_Mode==='silent'?' <span title="Nobody is texted or emailed about this job" style="background:#f6f1e3;border:1px solid var(--warn);color:#7a5b00;font-size:12px;padding:1px 5px;border-radius:3px;margin-left:4px">🔕 SILENT</span>':'')+(w.Voided==='TRUE'?' <span style="background:#eee;border:1px solid #999;color:#666;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:.05em">VOIDED — '+esc(w.Void_Reason||'')+'</span>':'')+(w.Priority==='urgent'?' <span style="background:#fdecea;color:#b42318;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:.05em">URGENT</span>':'')+(w.Priority==='high'?' <span style="background:#fdf2e2;color:#fdba74;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">HIGH</span>':'')+(daysOpen>14?' <span style="background:#fdecea;color:#b42318;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">'+daysOpen+'d</span>':(daysOpen>7?' <span style="color:var(--warn);font-size:9px;margin-left:4px">'+daysOpen+'d</span>':''))+'</div>' +
     '<div class="wo-info"><div class="wo-addr">'+addr+(unit?' · Unit '+unit.Unit_Label:'')+'</div>' +
     '<div class="wo-desc">'+(w.Trade||'')+(w.Description?' · '+w.Description.substring(0,60):'')+(w.Owner_WO_Ref?' <span style="color:var(--muted);font-size:10px">[Ref: '+w.Owner_WO_Ref+']</span>':'')+(w.Turnover_Group_ID?' <span style="background:#e8f0fb;color:var(--accent);font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">🔄 '+esc(w.Turnover_Group_ID)+' · '+esc(w.Turnover_Role||'')+'</span>':'')+'</div></div>' +
     '<div class="wo-right"><span class="badge '+sc+'">'+(w.Status||'New')+'</span>' +
     stageBadgeHTML(w) +
     agingBadge +
+    afterSkipBadgeHTML(w, false) +
     triChipHTML(w) +
     awExtraBadgeHTML(w) +
     fuBadgeHTML(w.ID) +
@@ -2922,6 +2966,8 @@ function openWODetail(woId) {
     esc(wo.Billing_Log) + '</div></div>' : '') +
     '<table class="data-table" style="margin-bottom:16px">' +
     '<tr><td style="color:var(--muted);width:120px">Status</td><td><span class="badge '+sc+'">'+(wo.Status||'New')+'</span>'+(wo.Status==='On Hold'&&wo.Hold_Reason?hubHoldBadge(wo.Hold_Reason):'')+'</td></tr>' +
+    '<tr><td style="color:var(--muted)">After photo</td><td>' + afterSkipBadgeHTML(wo, true) +
+      '<label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer"><input type="checkbox" style="width:22px;height:22px;flex:none;margin:0"' + (woAfterSkipped(wo) ? ' checked' : '') + ' onchange="hubAfterSkipToggle(\'' + woId + '\',this)"><span>No after photo needed</span></label></td></tr>' +
     (wo.Turnover_Group_ID ? '<tr><td style="color:var(--muted)">Turnover</td><td>🔄 '+esc(wo.Turnover_Group_ID)+' · '+esc(wo.Turnover_Role||'')+(wo.Turnover_Release_Date?' · releases by '+esc(wo.Turnover_Release_Date):'')+'</td></tr>' : '') +
     '<tr><td style="color:var(--muted)">Trade</td><td>'+(wo.Trade||'—')+'</td></tr>' +
     (wo.Room ? '<tr><td style="color:var(--muted)">Room / Area</td><td>'+esc(wo.Room)+'</td></tr>' : '') +
@@ -3151,10 +3197,13 @@ function openWODetail(woId) {
     }
   }
 
+  loadAuditTrail(woId);
+  function loadAuditTrail(woId){
   api('GET','/wo-audit?wo_id='+woId).then(function(entries){
     var el = document.getElementById('auditTrailBody');
     if (!el) return;
-    if (!entries || !entries.length) { el.innerHTML='<span style="color:var(--muted)">No changes recorded yet.</span>'; return; }
+    if (!Array.isArray(entries)) throw new Error((entries && entries.error) || 'Unexpected response');
+    if (!entries.length) { el.innerHTML='<span style="color:var(--muted)">No changes recorded yet.</span>'; return; }
     function escAuditHtml(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
     var ordered = entries.slice().reverse();
     function renderAuditEntry(a, i){
@@ -3193,7 +3242,13 @@ function openWODetail(woId) {
         '<div id="auditTrailRest" style="display:none">'+restHtml+'</div>';
     }
     el.innerHTML = html;
-  }).catch(function(){ var el=document.getElementById('auditTrailBody'); if(el) el.innerHTML='<span style="color:var(--muted)">Unavailable</span>'; });
+  }).catch(function(e){
+    console.error('[wo-audit]', e);
+    var el=document.getElementById('auditTrailBody');
+    if(el) el.innerHTML='<span style="color:var(--danger)">Couldn\'t load history.</span> <a href="#" onclick="loadAuditTrail(\''+woId+'\');return false" style="color:var(--info)">Retry</a>';
+  });
+  }
+  window.loadAuditTrail = loadAuditTrail;
 
   // Tenant visibility controls in detail. Label names the actual current tenant (when known)
   // instead of a generic "Tenant" — this button IS "remove [tenant] from this work order": it's
@@ -3292,6 +3347,7 @@ function openWODetail(woId) {
   if (wo.Status==='Complete') addBtn('Mark Pending Invoice','secondary',function(){updateWOStatus(woId,'Pending Invoice');});
   if (wo.Status==='Invoiced') addBtn('Mark Paid','success',function(){updateWOStatus(woId,'Paid');});
   if (!WOStatus.sets.CLOSED_TERMINAL.includes(wo.Status)) addBtn('Cancel WO','danger',function(){cancelWO(woId);});
+  addBtn(wo.Notify_Mode==='silent' ? '🔔 Back to normal' : '🔕 Make Silent','secondary',function(){setWoNotifyMode(woId, wo.Notify_Mode==='silent' ? 'normal' : 'silent');});
   if (wo.Voided==='TRUE') addBtn('↩ Restore','secondary',function(){unvoidWO(woId);});
   else { if (bgIsOpenForDup(wo)) addBtn('⧉ Duplicate','secondary',function(){openDupModal(woId);}); addBtn('✂ Split','secondary',function(){openSplitModal(woId);}); addBtn('🗑 Void / Hide','danger',function(){openVoidModal(woId);}); }
   openModal('modal-wo-detail');
@@ -3642,22 +3698,68 @@ function openAssignModal(woId) {
 
   _assignVendorList = safeArray(state.vendors).filter(function(v){return v.Active!=='FALSE';});
   document.getElementById('assign-vendor-search').value = '';
+  _assignSuggest = { items: [], trade: '', seq: _assignSuggest.seq, summary: '' };
   renderAssignVendorOptions('');
   document.getElementById('assign-preview').textContent = '';
   closeModal('modal-wo-detail');
   openModal('modal-assign');
+  loadAssignSuggestions();
   // Focus search box after modal opens
   setTimeout(function(){ var el = document.getElementById('assign-vendor-search'); if(el) el.focus(); }, 100);
 }
 
+// Vendor suggestions (queue #58 Phase 1). Suggestion only: nothing is pre-selected and opening the box writes and texts nothing.
+// OFF unless Config vendor_suggest_enabled is TRUE (the Worker then answers enabled:false and the box looks as it always did).
+var _assignSuggest = { items: [], trade: '', seq: 0, summary: '' };
+function suggestPick(list, items) {
+  return items.map(function(s){ return list.find(function(v){ return String(v.ID) === String(s.vendor_id); }); }).filter(Boolean);
+}
+function suggestOptGroups(list, items, trade, optHtml) {
+  var picked = suggestPick(list, items);
+  if (!picked.length) return optHtml(list);
+  return '<optgroup label="Suggested for ' + esc(trade) + '">' + picked.map(function(v, i){ return optHtml([v], i === 0 ? '★ ' : ''); }).join('') + '</optgroup>' +
+    '<optgroup label="All vendors">' + optHtml(list) + '</optgroup>';
+}
+function loadAssignSuggestions() {
+  var woId = assignWOId, seq = ++_assignSuggest.seq;
+  var prev = document.getElementById('assign-preview'), retry = document.getElementById('assign-suggest-retry');
+  _assignSuggest.items = []; _assignSuggest.summary = '';
+  if (retry) retry.style.display = 'none';
+  var done = false;
+  function failed(msg) {
+    if (done || seq !== _assignSuggest.seq) return; done = true;
+    prev.textContent = 'Suggestions unavailable - showing all vendors.';
+    if (retry) retry.style.display = '';
+    logError('Vendor suggest', msg);
+  }
+  var firstChoice = document.getElementById('assign-vendor-select');
+  var timer = setTimeout(function(){ failed('no answer in 4 seconds'); }, 4000);
+  api('GET', '/vendor-suggest?wo_id=' + encodeURIComponent(woId)).then(function(res){
+    clearTimeout(timer);
+    if (done || seq !== _assignSuggest.seq) return; done = true;
+    if (!res || res.ok === false || res.error) { done = false; failed((res && res.error) || 'empty answer'); return; }
+    if (!res.enabled) { prev.textContent = ''; return; }
+    var items = safeArray(res.suggestions), msg = '';
+    if (!items.length) msg = res.reason === 'no_trade' ? 'This job has no trade set, so there is no suggestion.' : 'No vendor on file for ' + (res.trade || 'this trade') + '. Showing all vendors.';
+    else msg = 'Best match: ' + items[0].name + ' — ' + items[0].reason + '.';
+    if (res.warnings && res.warnings.length) msg += ' ' + res.warnings[0];
+    _assignSuggest.items = items; _assignSuggest.trade = res.trade || ''; _assignSuggest.summary = msg;
+    var q = document.getElementById('assign-vendor-search').value;
+    var keep = firstChoice ? firstChoice.value : '';
+    if (!q) { renderAssignVendorOptions(''); if (keep) firstChoice.value = keep; }
+    prev.textContent = keep ? prev.textContent : msg;
+  }).catch(function(e){ clearTimeout(timer); done = false; failed(e && e.message ? e.message : 'request failed'); });
+  prev.textContent = 'Finding the best match…';
+}
 function renderAssignVendorOptions(query) {
   var q = query.toLowerCase().trim();
   var filtered = q
     ? _assignVendorList.filter(function(v){ return (v.Name||'').toLowerCase().includes(q) || (v.Trade||'').toLowerCase().includes(q) || (v.Phone||'').includes(q); })
     : _assignVendorList;
+  function opts(list, star) { return list.map(function(v){ return '<option value="'+v.ID+'">'+(star||'')+v.Name+' — '+v.Trade+(v.Phone?' — '+v.Phone:'')+'</option>'; }).join(''); }
   document.getElementById('assign-vendor-select').innerHTML =
     '<option value="">— Select vendor —</option>' +
-    filtered.map(function(v){ return '<option value="'+v.ID+'">'+v.Name+' — '+v.Trade+(v.Phone?' — '+v.Phone:'')+'</option>'; }).join('');
+    (q ? opts(filtered) : suggestOptGroups(filtered, _assignSuggest.items, _assignSuggest.trade, opts));
 }
 
 function filterAssignVendors() {
@@ -3681,12 +3783,15 @@ function filterEWOVendors() {
 }
 function updateAssignPreview() {
   var v = state.vendors.find(function(x){return x.ID===document.getElementById('assign-vendor-select').value;});
-  document.getElementById('assign-preview').textContent = v ? 'SMS will be sent to '+v.Name+' ('+v.Phone+') with job details and access info.' : '';
+  var sg = v ? _assignSuggest.items.find(function(s){ return String(s.vendor_id) === String(v.ID); }) : null;
+  document.getElementById('assign-preview').textContent = v ? (sg ? sg.reason + '. ' : '') + 'SMS will be sent to '+v.Name+' ('+v.Phone+') with job details and access info.' : _assignSuggest.summary;
 }
 function submitAssign() {
+  var btn = document.getElementById('assign-submit-btn'); if (btn) { if (btn.disabled) return; btn.disabled = true; }
   var vendorId = document.getElementById('assign-vendor-select').value;
-  if (!vendorId) { toast('Select a vendor','error'); return; }
+  if (!vendorId) { if (btn) btn.disabled = false; toast('Select a vendor','error'); return; }
   api('POST','/assign',{wo_id:assignWOId,vendor_id:vendorId}).then(function(res){
+    if (btn) btn.disabled = false;
     if (res.success) {
       toast('Assigned. Vendor SMS: '+(res.vendor_sms?'✅':'❌')+' | Tenant SMS: '+(res.tenant_sms?'✅':'—'),'success');
       closeModal('modal-assign');
@@ -3696,7 +3801,7 @@ function submitAssign() {
       renderWOPage();
       loadAll();
     }
-  }).catch(function(e){logError('Assign vendor',e.message);toast('Error: '+e.message,'error');});
+  }).catch(function(e){if (btn) btn.disabled = false;logError('Assign vendor',e.message);toast('Error: '+e.message,'error');});
 }
 
 function cancelWO(woId) {
@@ -3706,8 +3811,18 @@ function cancelWO(woId) {
   }).catch(function(e){toast('Error: '+e.message,'error');});
 }
 
+// Status change with the "these messages will go out" pop-up (Nov 30 2026). Asks the server what this change would send; nothing to send (or a Silent job)
+// -> changes the status at once, no pop-up. Otherwise the pop-up lists who gets what, all ticked; the unticked ids go back as notify_skip.
+function statusWithPopup(payload) {
+  return api('POST','/status/preview',{ wo_id:payload.wo_id, status:payload.status, hold_reason:payload.hold_reason||'', updated_by:payload.updated_by||'' }).then(function(res){
+    var go = function(skip){ return api('POST','/status',Object.assign({}, payload, { notify_skip: skip||[] })); };
+    if (!res || res.error) { return new Promise(function(resolve){ notifyPopShow([], (res && res.error) || 'no answer from the server.', function(skip){ resolve(go(skip)); }, 'CHANGE STATUS'); }); }
+    if (!safeArray(res.items).length) return go([]);
+    return new Promise(function(resolve){ notifyPopShow(res.items, '', function(skip){ resolve(go(skip)); }, 'CHANGE STATUS + SEND TICKED'); });
+  });
+}
 function updateWOStatus(woId,status) {
-  api('POST','/status',{wo_id:woId,status:status,updated_by:'admin'}).then(function(){
+  statusWithPopup({wo_id:woId,status:status,updated_by:'admin'}).then(function(){
     toast('Status: '+status,'success'); closeModal('modal-wo-detail'); loadAll();
   }).catch(function(e){logError('Update status',e.message);toast('Error: '+e.message,'error');});
 }
@@ -4160,6 +4275,36 @@ function openNewWOModal() {
 // actually selected in the New Work Order modal. Brett: "there's often no reason to send
 // anything at all" for a WO created purely to record billing for work already done — this
 // is the toggle for that case, default ON so nothing changes unless he explicitly turns it off.
+// Queue #58 Phase 1: suggested vendors for the chosen trade, at the top of the New Work Order vendor list. Never selects one for Brett
+// (this box can text a vendor and the tenant in one tap); "Assign after creation" stays the default. Any failure: the list stays as it was.
+var _woSuggestSeq = 0;
+function woTradeChanged() {
+  var trade = (document.getElementById('wo-trade') || {}).value || '';
+  var seq = ++_woSuggestSeq, vs = document.getElementById('wo-vendor-opt'), note = document.getElementById('wo-vendor-suggest-note');
+  if (!vs || !note) return;
+  note.style.display = 'none'; note.textContent = '';
+  var list = safeArray(state.vendors).filter(function(v){return v.Active!=='FALSE';});
+  function opts(l, star) { return l.map(function(v){ return '<option value="'+v.ID+'">'+(star||'')+v.Name+' — '+v.Trade+'</option>'; }).join(''); }
+  function setNote(t) { note.textContent = t; note.style.display = t ? '' : 'none'; }
+  var keep = vs.value;
+  vs.innerHTML = '<option value="">Assign after creation</option>' + opts(list); vs.value = keep;
+  if (!trade) return;
+  var done = false;
+  function failed(msg) { if (done || seq !== _woSuggestSeq) return; done = true; setNote('Suggestions unavailable - showing all vendors. Pick the trade again to retry.'); logError('Vendor suggest', msg); }
+  var timer = setTimeout(function(){ failed('no answer in 4 seconds'); }, 4000);
+  api('GET', '/vendor-suggest?trade=' + encodeURIComponent(trade)).then(function(res){
+    clearTimeout(timer);
+    if (done || seq !== _woSuggestSeq) return; done = true;
+    if (!res || res.ok === false || res.error) { done = false; failed((res && res.error) || 'empty answer'); return; }
+    if (!res.enabled) return;
+    var items = safeArray(res.suggestions);
+    if (!items.length) { setNote(res.reason === 'no_vendor_for_trade' ? 'No vendor on file for ' + trade + '. Showing all vendors.' : ''); return; }
+    var cur = vs.value;
+    vs.innerHTML = '<option value="">Assign after creation</option>' + suggestOptGroups(list, items, trade, opts);
+    vs.value = cur;
+    setNote('Best match: ' + items[0].name + ' — ' + items[0].reason + '.' + (res.warnings && res.warnings.length ? ' ' + res.warnings[0] : ''));
+  }).catch(function(e){ clearTimeout(timer); done = false; failed(e && e.message ? e.message : 'request failed'); });
+}
 function woVendorOptChanged() {
   var vendorId = (document.getElementById('wo-vendor-opt')||{}).value||'';
   var notifyGroup = document.getElementById('wo-vendor-notify-group');
@@ -4179,6 +4324,8 @@ function openTenantSafetyScreen() {
   var propUnits = safeArray(state.units).filter(function(u){ return String(u.Property_ID) === String(propId) && u.Active !== 'FALSE'; });
   var isWholeMultiUnit = !unitId && propUnits.length > 0;
   // Reset safety screen to defaults
+  var _sil = document.getElementById('safety-silent'); if (_sil) _sil.checked = false;
+  ['safety-notify-created','safety-notify-updates'].forEach(function(id){ var e = document.getElementById(id); if (e) { e.disabled = false; delete e.dataset.prev; } });
   document.getElementById('safety-visible').checked = true;
   document.getElementById('safety-notify-created').checked = !isWholeMultiUnit;
   document.getElementById('safety-notify-updates').checked = !isWholeMultiUnit;
@@ -4304,11 +4451,67 @@ function clQuickPaste(e, taId){
   if(lines.length){ checklistAppendLines(taId, lines); toast(lines.length+(lines.length===1?' item added':' items added'),'success'); }
   inp.focus();
 }
+// ── Silent work orders + "these messages will go out" pop-up (Nov 30 2026) ───────────────────────────────────
+// Create tap -> (Silent? create at once, nothing is ever sent) else ask the server what creating this job would send.
+// Nothing to send -> create at once, no pop-up. Something to send -> pop-up, all ticked, Brett unticks, the unticked ids go back as notify_skip.
+var _npop = { items: [], busy: false, onGo: null };
+function newWoSilentChanged() {
+  var on = !!(document.getElementById('safety-silent') || {}).checked;
+  ['safety-notify-created','safety-notify-updates'].forEach(function(id){
+    var e = document.getElementById(id); if (!e) return;
+    if (on) { e.dataset.prev = e.checked ? '1' : '0'; e.checked = false; } else if (e.dataset.prev) { e.checked = e.dataset.prev === '1'; }
+    e.disabled = on;
+  });
+}
+function notifyPopCancel() { _npop.busy = false; closeModal('modal-notify-pop'); }
+function notifyPopGo() {
+  if (_npop.busy) return;
+  var skip = _npop.items.filter(function(it){ var c = document.getElementById('npop-' + it.id); return c && !c.checked; }).map(function(it){ return it.id; });
+  var go = _npop.onGo; notifyPopCancel(); closeModal('modal-notify-pop');
+  if (go) go(skip);
+}
+function notifyPopShow(items, errMsg, onGo, goText) {
+  _npop.items = items || []; _npop.busy = false; _npop.onGo = onGo || submitNewWOGo;
+  var list = document.getElementById('notify-pop-list'), err = document.getElementById('notify-pop-error'), go = document.getElementById('notify-pop-go');
+  list.innerHTML = _npop.items.map(function(it){
+    return '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text)">' +
+      '<input type="checkbox" id="npop-' + esc(it.id) + '" checked style="width:22px;height:22px;flex:none;margin-top:2px">' +
+      '<div style="min-width:0"><div style="font-size:13px;font-weight:600">' + esc(it.recipient_type) + ': ' + esc(it.name || '') + ' <span style="font-weight:normal;color:var(--muted)">(' + esc(it.channel) + ', ' + esc(it.when) + ')</span></div>' +
+      '<div style="font-size:12px;color:var(--muted);line-height:1.45;word-break:break-word">' + esc(it.text) + '</div></div></label>';
+  }).join('');
+  if (errMsg) { err.style.display = ''; err.textContent = 'Could not work out which messages this would send: ' + errMsg + ' Going ahead may send the usual messages.'; go.textContent = 'GO AHEAD ANYWAY'; }
+  else { err.style.display = 'none'; go.textContent = goText || 'CREATE + SEND TICKED'; }
+  openModal('modal-notify-pop');
+}
 function submitNewWO() {
   var propId = document.getElementById('wo-property').value;
   var trade  = document.getElementById('wo-trade').value;
   if (!propId) { toast('Select a property','error'); return; }
   if (!trade)  { toast('Select a trade','error'); return; }
+  if ((document.getElementById('safety-silent') || {}).checked) { submitNewWOGo([]); return; }
+  var unitId = document.getElementById('wo-unit').value;
+  var unit   = state.units.find(function(u){return u.ID===unitId;});
+  var vendorId = (document.getElementById('wo-vendor-opt')||{}).value||'';
+  api('POST','/workorder/notify-preview',{
+    property_id:propId, unit_id:unitId, tenant_id:unit?unit.Tenant_ID||'':'', trade:trade, type:document.getElementById('wo-type').value,
+    description:document.getElementById('wo-desc').value,
+    tenant_notify_created:(document.getElementById('safety-notify-created')||{checked:true}).checked,
+    tenant_notify_updates:(document.getElementById('safety-notify-updates')||{checked:true}).checked,
+    vendor_id:vendorId, notify_vendor:document.getElementById('wo-vendor-notify') ? document.getElementById('wo-vendor-notify').checked : true,
+    sched_date:(document.getElementById('wo-sched-date-opt')||{}).value||'', sched_window:(document.getElementById('wo-sched-window-opt')||{}).value||''
+  }).then(function(res){
+    if (!res || res.error) { notifyPopShow([], (res && res.error) || 'no answer from the server.'); return; }
+    if (!safeArray(res.items).length) { submitNewWOGo([]); return; }
+    notifyPopShow(res.items, '');
+  }).catch(function(e){ logError('Create WO preview', e.message); notifyPopShow([], e.message); });
+}
+function submitNewWOGo(skipIds) {
+  var propId = document.getElementById('wo-property').value;
+  var trade  = document.getElementById('wo-trade').value;
+  if (!propId) { toast('Select a property','error'); return; }
+  if (!trade)  { toast('Select a trade','error'); return; }
+  var silent = !!(document.getElementById('safety-silent') || {}).checked;
+  skipIds = skipIds || [];
   var unitId = document.getElementById('wo-unit').value;
   var unit   = state.units.find(function(u){return u.ID===unitId;});
   var tvVisible = document.getElementById('safety-visible') ? document.getElementById('safety-visible').checked : true;
@@ -4326,6 +4529,7 @@ function submitNewWO() {
     max_price:((document.getElementById('wo-max-price')||{value:''}).value||'').trim(),
     vendor_needs_access:(document.getElementById('wo-vendor-access')||{value:'auto'}).value,
     tenant_visible: tvVisible, tenant_notify_created: tvCreated, tenant_notify_updates: tvUpdates,
+    notify_mode: silent ? 'silent' : '', notify_skip: skipIds,
     created_by:'admin'
   }).then(function(res){
     if (res.error){logError('Create WO',res.error);toast('WO Error: '+res.error,'error');return;}
@@ -4336,9 +4540,9 @@ function submitNewWO() {
     var schedDate = (document.getElementById('wo-sched-date-opt')||{}).value||'';
     var schedWin  = (document.getElementById('wo-sched-window-opt')||{}).value||'';
     var chain = Promise.resolve();
-    if (vendorId) chain = chain.then(function(){ return api('POST','/assign',{wo_id:woId,vendor_id:vendorId,notify:notifyOnAssign}); });
+    if (vendorId) chain = chain.then(function(){ return api('POST','/assign',{wo_id:woId,vendor_id:vendorId,notify:notifyOnAssign,notify_skip:skipIds}); });
     if (schedDate && schedWin) chain = chain.then(function(){
-      return api('POST','/schedule',{wo_id:woId,date:schedDate,window:schedWin,notify_tenant:tvCreated,updated_by:'Admin',updated_by_role:'admin'});
+      return api('POST','/schedule',{wo_id:woId,date:schedDate,window:schedWin,notify_tenant:tvCreated,notify_skip:skipIds,updated_by:'Admin',updated_by_role:'admin'});
     });
     chain.then(function(){ loadAll(); });
     toast('Created '+woId+(vendorId?(notifyOnAssign?' + assigned':' + assigned (silent)'):'')+(schedDate?' + scheduled':''),'success');
@@ -4817,7 +5021,16 @@ function pdSettingsHtml(){
   });
   groups.forEach(function(g){ h+='<div class="pd-sec"><div class="pd-sec-t">'+esc(g.name)+'</div>'+g.items.map(pdToggleRow).join('')+'</div>'; });
   h+=pdCustomerHtml();
+  h+=pdDriveFolderHtml();
   return h;
+}
+// Queue #115: one folder per property. The id is stored on Properties.Drive_Folder_ID by the first upload; the button opens it.
+function pdDriveFolderHtml(){
+  var p=pdProp(PD.id)||{}, url=String(p.Drive_Folder_URL||'');
+  var body=/^https:\/\/drive\.google\.com\//.test(url)
+    ? '<a class="btn secondary pd-btn" href="'+esc(url)+'" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;min-height:44px">Open Drive folder</a>'
+    : '<div class="pd-help">No Drive folder yet. One is made on the first photo upload.</div>';
+  return '<div class="pd-sec"><div class="pd-sec-t">Drive folder</div>'+body+'</div>';
 }
 function pdToggleRow(t){
   var missing=safeArray(PD.data.missing_columns).indexOf(t.col)>=0 && t.key!=='active';
@@ -5826,6 +6039,8 @@ function renderTenantsPage() {
   var onlyUnwelcomed = !!((document.getElementById('tenant-filter-unwelcomed')||{}).checked);
   var allTenants = safeArray(state.tenants).filter(function(t){return t.Active!=='FALSE';});
   if (onlyUnwelcomed) allTenants = allTenants.filter(function(t){ return t.Welcome_Sent !== 'TRUE'; });
+  var insF = ((document.getElementById('tenant-filter-ins')||{}).value)||'';
+  if (insF) allTenants = allTenants.filter(function(t){ return tenantInsState(t)===insF; });
   loadPortalAccess();
   var onlyStuckT = !!((document.getElementById('tenant-filter-stuck')||{}).checked);
   if (onlyStuckT) allTenants = allTenants.filter(function(t){ return paNeedsFollowUp('tenant', t.ID); });
@@ -5871,7 +6086,7 @@ function renderTenantsPage() {
       else if (t.SMS_Consent === 'attested' && t.Welcome_Sent !== 'TRUE') welcomeBadge += '<div style="color:var(--info);font-size:10px;font-weight:700" title="The owner ticked that these tenants agreed to maintenance texts. No welcome has gone out yet.">✓ owner says agreed · no welcome yet</div>';
       return '<tr>' +
         '<td><input type="checkbox" class="pin-check" data-id="'+t.ID+'" data-type="tenant" data-name="'+nm+'" data-phone="'+(t.Phone||'')+'" onchange="updatePinActionBar(\'tenants-action-bar\')"></td>' +
-        '<td>'+esc(nm)+'</td>' +
+        '<td>'+esc(nm)+tenantInsTag(t)+'</td>' +
         '<td><a href="tel:'+esc(t.Phone||'')+'" style="color:var(--accent);text-decoration:none">'+(t.Phone||'—')+'</a></td>' +
         '<td style="color:var(--muted)">'+(unit?esc(unit.Unit_Label):'—')+'</td>' +
         '<td style="font-size:11px;color:var(--muted)">'+(prop?esc(prop.Address):'—')+'</td>' +
@@ -6418,12 +6633,71 @@ function openEditTenantModal(id) {
     propUnits.map(function(u){ return '<option value="'+u.ID+'"'+(u.ID===_etOriginalUnitId?' selected':'')+'>'+esc(u.Unit_Label||('Unit '+u.ID))+'</option>'; }).join('') +
     (!propUnits.length ? '' : '');
   document.getElementById('et-unit-row').style.display = propUnits.length ? 'block' : (t.Unit_ID ? 'block' : 'none');
+  document.getElementById('et-ins-carrier').value=t.Renters_Ins_Carrier||''; document.getElementById('et-ins-expiry').value=t.Renters_Ins_Expiry||'';
+  document.getElementById('et-ins-ref').value=t.Renters_Ins_Policy_Ref||'';
+  etInsShowCert(!!t.Renters_Ins_Cert_File_ID);
+  document.getElementById('et-ins-block').open = !!(t.Renters_Ins_Carrier||t.Renters_Ins_Expiry||t.Renters_Ins_Cert_File_ID);
   openModal('modal-edit-tenant');
+}
+// Renters insurance (queue #136): a record only. Admin-only endpoints; nothing here texts or emails anyone.
+function etInsShowCert(has) {
+  document.getElementById('et-ins-cert-status').textContent = has ? 'Certificate on file' : 'None on file';
+  document.getElementById('et-ins-view').style.display = has ? '' : 'none';
+  document.getElementById('et-ins-remove').style.display = has ? '' : 'none';
+}
+function etInsRefreshTenant() {
+  return api('GET','/tenants').then(function(rows){ if (Array.isArray(rows)) state.tenants = rows; else throw new Error('tenant list did not load'); }).catch(function(e){ logError('Insurance certificate',e.message); toast('Saved, but the tenant list did not refresh. Reload the page.','warn'); });
+}
+function etInsPicked(input) {
+  var f = input.files && input.files[0]; var id = document.getElementById('et-id').value;
+  if (!f) return;
+  if (f.size > 10*1024*1024) { toast('That file is over 10 MB. Use a smaller photo or PDF.','error'); input.value=''; return; }
+  var btn = document.getElementById('et-ins-add'); btn.disabled = true; btn.textContent = 'Uploading...';
+  var rd = new FileReader();
+  rd.onerror = function(){ btn.disabled=false; btn.textContent='Add certificate'; logError('Insurance certificate','could not read the file'); toast('Could not read that file. Try again.','error'); };
+  rd.onload = function(){
+    var b64 = String(rd.result).split(',')[1] || '';
+    api('POST','/tenant/insurance-cert',{tenant_id:id,file_name:f.name,mime_type:f.type||'',data_base64:b64}).then(function(res){
+      btn.disabled=false; btn.textContent='Add certificate'; input.value='';
+      if (res.error) { logError('Insurance certificate',res.error); toast('Not saved: '+res.error,'error'); return; }
+      toast('Certificate saved','success'); etInsShowCert(true); return etInsRefreshTenant();
+    }).catch(function(e){ btn.disabled=false; btn.textContent='Add certificate'; logError('Insurance certificate',e.message); toast('Not saved: '+e.message,'error'); });
+  };
+  rd.readAsDataURL(f);
+}
+function etInsView() {
+  var id = document.getElementById('et-id').value;
+  window.open(WORKER + '/tenant/insurance-cert?tenant_id=' + encodeURIComponent(id) + '&t=' + encodeURIComponent(AUTH_TOKEN), '_blank');
+}
+function etInsRemove() {
+  var id = document.getElementById('et-id').value;
+  var rb=document.getElementById('et-ins-remove');
+  if (rb.getAttribute('data-armed')!=='1') { rb.setAttribute('data-armed','1'); rb.textContent='Tap again to remove (file stays in Drive)'; setTimeout(function(){ rb.removeAttribute('data-armed'); rb.textContent='Remove'; },5000); return; }
+  rb.removeAttribute('data-armed'); rb.textContent='Remove';
+  api('POST','/tenant/insurance-cert',{tenant_id:id,remove:true}).then(function(res){
+    if (res.error) { logError('Insurance certificate',res.error); toast('Not removed: '+res.error,'error'); return; }
+    toast('Certificate removed','success'); etInsShowCert(false); return etInsRefreshTenant();
+  }).catch(function(e){ logError('Insurance certificate',e.message); toast('Not removed: '+e.message,'error'); });
+}
+// Pure display helper (mirrors tenantInsuranceStatus in worker.js): 'none' | 'on_file' | 'expired'.
+function tenantInsState(t) {
+  var carrier=String((t&&t.Renters_Ins_Carrier)||'').trim(), file=String((t&&t.Renters_Ins_Cert_File_ID)||'').trim(), exp=String((t&&t.Renters_Ins_Expiry)||'').trim();
+  if (!carrier && !file && !exp) return 'none';
+  var today=new Date().toISOString().slice(0,10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(exp) && exp < today) return 'expired';
+  return 'on_file';
+}
+function tenantInsTag(t) {
+  var st=tenantInsState(t);
+  if (st==='on_file') return '<div style="color:var(--accent2);font-size:13px">Ins. on file'+(t.Renters_Ins_Expiry?' (exp. '+esc(t.Renters_Ins_Expiry)+')':'')+'</div>';
+  if (st==='expired') return '<div style="color:var(--warn);font-size:13px;font-weight:600">Ins. expired '+esc(t.Renters_Ins_Expiry)+'</div>';
+  return '';
 }
 function submitEditTenant() {
   var id=document.getElementById('et-id').value;
   var newUnitId = document.getElementById('et-unit').value;
-  var fields={First_Name:document.getElementById('et-first').value,Last_Name:document.getElementById('et-last').value,Phone:document.getElementById('et-phone').value,Email:document.getElementById('et-email').value,Active:document.getElementById('et-active').value};
+  var fields={First_Name:document.getElementById('et-first').value,Last_Name:document.getElementById('et-last').value,Phone:document.getElementById('et-phone').value,Email:document.getElementById('et-email').value,Active:document.getElementById('et-active').value,
+    Renters_Ins_Carrier:document.getElementById('et-ins-carrier').value,Renters_Ins_Expiry:document.getElementById('et-ins-expiry').value,Renters_Ins_Policy_Ref:document.getElementById('et-ins-ref').value};
   var unitChanged = newUnitId !== _etOriginalUnitId;
   if (unitChanged) {
     var newUnit = safeArray(state.units).find(function(u){ return u.ID===newUnitId; });
@@ -6674,7 +6948,8 @@ function openTenantUpdateModal(woId, kind) {
   document.getElementById('tu-title').textContent = photos ? '📸 REQUEST PHOTOS FROM TENANT' : '📱 TEXT UPDATE TO TENANT';
   document.getElementById('tu-hint').textContent = 'Sent as: "Hi [tenant\'s first name], " + what you type here + " Ref: ' + woId + '." — just type the middle part.' + (photos ? ' Edit the ask if you want, or send as-is.' : '');
   document.getElementById('tu-message').value = photos ? PHOTO_REQUEST_DEFAULT : '';
-  document.getElementById('tu-msg').innerHTML = '';
+  var _tuWo = safeArray(state.workorders).find(function(w){return String(w.ID)===String(woId);});
+  document.getElementById('tu-msg').innerHTML = (_tuWo && _tuWo.Notify_Mode === 'silent') ? '<div style="background:#f6f1e3;border:1px solid var(--warn);color:#7a5b00;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.45">🔕 This work order is Silent. Automatic messages are off, but a message you type here still goes out.</div>' : '';
   var btn = document.getElementById('tu-send-btn'); btn.disabled = false; btn.textContent = 'SEND SMS';
   openModal('modal-tenant-update');
 }
@@ -6693,6 +6968,16 @@ function confirmTenantUpdate() {
     if (r && r.send_ok === false) { say('var(--warn,#c8992a)', 'Queued, not sent — SMS is currently gated off (' + (r.gate_snapshot || 'Global OFF') + "). It'll show in the Message Queue review screen once Global/Property/Tenant SMS are turned on."); return; }
     say('var(--danger)', 'Queued but the send itself failed — check the Message Queue review screen.');
   }).catch(function(e) { done(); say('var(--danger)', 'Could not send: ' + (e && e.message ? e.message : 'unknown error')); });
+}
+function setWoNotifyMode(woId, mode) {
+  // No confirm box: one tap, easy to undo with the same button (and every change is in the work order's history).
+  api('POST','/wo/notify-mode',{wo_id:woId, mode:mode, updated_by:'admin', updated_by_role:'admin'}).then(function(res){
+    if (!res || res.error || !res.success) { toast('Error: '+((res && res.error)||'could not change Silent'),'error'); return; }
+    var wo = safeArray(state.workorders).find(function(w){return w.ID===woId;});
+    if (wo) wo.Notify_Mode = res.notify_mode || '';
+    toast(woId + (mode === 'silent' ? ' is now Silent' : ' is back to normal'),'success');
+    closeModal('modal-wo-detail'); renderWOPage(); loadAll();
+  }).catch(function(e){ logError('Silent toggle', e.message); toast('Error: '+e.message,'error'); });
 }
 function sendTenantManualUpdate(woId) { openTenantUpdateModal(woId, 'update'); }
 // CAP-036 #1 (Sep 24 2026) — canned "request photos" template, same send path as above.
@@ -8833,8 +9118,10 @@ function openManageTemplatesModal() {
   refreshTemplates();
 }
 
+var _tmplLoadError = '';
 function refreshTemplates() {
   return api('GET','/wo-templates').then(function(items) {
+    _tmplLoadError = Array.isArray(items) ? '' : ((items && items.error) || 'No answer from the Hub');
     _woTemplates = Array.isArray(items) ? items : [];
     renderTemplates();
     renderTemplatePicker(); // keep the New-WO "From Template" picker in sync if it's open
@@ -8844,7 +9131,8 @@ function refreshTemplates() {
 function renderTemplates() {
   var el = document.getElementById('templates-list');
   if (!el) return;
-  if (!_woTemplates.length) { el.innerHTML = '<div style="color:var(--muted);padding:20px">No custom templates yet. Built-in templates (HVAC filter, pest control, etc.) are always available from "📋 From Template" when creating a WO. Add one here to make it show up there too.</div>'; return; }
+  if (_tmplLoadError) { el.innerHTML = '<div style="color:var(--danger);padding:20px;font-size:15px">Could not load templates: ' + esc(_tmplLoadError) + '<div style="margin-top:10px"><button class="btn secondary" style="min-height:44px" onclick="refreshTemplates()">Retry</button></div></div>'; return; }
+  if (!_woTemplates.length) { el.innerHTML = '<div style="color:var(--muted);padding:20px;font-size:15px">No custom templates yet. Built-in templates (HVAC filter, pest control, etc.) are always available from "📋 From Template" when creating a WO. Add one here to make it show up there too, or tap "Add seasonal starter pack" to start with five ready-made yearly jobs.</div>'; return; }
   el.innerHTML = '<div class="table-wrap"><table class="data-table"><thead><tr><th>Name</th><th>Trade</th><th>Owner</th><th>Schedule</th><th></th></tr></thead><tbody>' +
     _woTemplates.filter(function(t){ return t.Active!=='FALSE'; }).map(function(t) {
       var owner = safeArray(state.owners).find(function(o){ return o.ID===t.Owner_ID; });
@@ -8854,11 +9142,11 @@ function renderTemplates() {
         '<td style="color:var(--muted);font-size:11px">' + (owner?esc(owner.First_Name+(owner.Company?' / '+owner.Company:'')):'Global') + '</td>' +
         '<td style="font-size:11px">' + recurSummaryHtml(t) + (t.Link_URL?'<div><a href="'+esc(t.Link_URL)+'" target="_blank" style="color:var(--info)">'+esc(t.Link_Label||'View')+'</a></div>':'') + '</td>' +
         '<td style="white-space:nowrap">' +
-          '<button class="btn small" style="margin-right:6px;min-height:32px" onclick="openEditTemplateModal(\''+t.ID+'\')">Edit</button>' +
-          '<button class="btn small secondary" style="margin-right:6px;min-height:32px" onclick="openPostNowModal(\''+t.ID+'\')">Post Now</button>' +
-          '<button class="btn small secondary" style="margin-right:6px;min-height:32px" onclick="copyTemplate(\''+t.ID+'\')">Copy</button>' +
-          '<button class="btn small secondary" style="margin-right:6px;min-height:32px" onclick="createWOFromTemplate(\''+t.ID+'\')">Create WO</button>' +
-          '<button class="btn small danger" style="min-height:32px" onclick="if(confirm(\'Delete?\')) api(\'POST\',\'/wo-template/update\',{id:\''+t.ID+'\',fields:{Active:\'FALSE\'}}).then(refreshTemplates)">Del</button>' +
+          '<button class="btn small" style="margin-right:6px;min-height:44px" onclick="openEditTemplateModal(\''+t.ID+'\')">Edit</button>' +
+          '<button class="btn small secondary" style="margin-right:6px;min-height:44px" onclick="openPostNowModal(\''+t.ID+'\')">Post Now</button>' +
+          '<button class="btn small secondary" style="margin-right:6px;min-height:44px" onclick="copyTemplate(\''+t.ID+'\')">Copy</button>' +
+          '<button class="btn small secondary" style="margin-right:6px;min-height:44px" onclick="createWOFromTemplate(\''+t.ID+'\')">Create WO</button>' +
+          '<button class="btn small danger" style="min-height:44px" onclick="if(confirm(\'Delete?\')) api(\'POST\',\'/wo-template/update\',{id:\''+t.ID+'\',fields:{Active:\'FALSE\'}}).then(refreshTemplates)">Del</button>' +
         '</td></tr>';
     }).join('') + '</tbody></table></div>';
 }
@@ -8887,7 +9175,7 @@ function recurDescribe(t) {
   return s;
 }
 function recurSummaryHtml(t) {
-  if (!recurIsOn(t.Recurrence_Enabled)) return '<span style="color:var(--muted)">Manual only</span>';
+  if (!recurIsOn(t.Recurrence_Enabled)) return '<span style="color:var(--muted)">Manual only</span>' + ((t.Freq_Type && !recurTargetsOf(t).length) ? '<div style="color:var(--muted);font-size:13px">Starter - not switched on yet</div>' : '');
   var tg = recurTargetsOf(t), v = safeArray(state.vendors).find(function(x){ return x.ID===t.Default_Vendor_ID; });
   return '<div><b>🔁 ' + esc(recurDescribe(t)) + '</b></div>' +
     '<div style="color:var(--muted)">' + (tg.length ? tg.length+' linked location'+(tg.length>1?'s':'') : '<span style="color:#b42318">not linked to any property yet</span>') +
@@ -9000,6 +9288,39 @@ function saveDescAsSnippet() {
   if (!txt) { toast('Nothing in the description to save','error'); return; }
   var name = prompt('Name this snippet (uses the highlighted text, or the whole description):'); if (!name) return;
   api('POST','/wo-snippet/add',{Name:name.trim(),Text:txt,Active:'TRUE'}).then(function(r){ if (r && r.id) { toast('Snippet saved','success'); loadSnippets(); } else toast('Could not save snippet','error'); });
+}
+// Seasonal starter pack (queue #108): dry run first, then add. Every template is added OFF, with no property, vendor or tenant notice.
+function packListHtml(rows, label) {
+  return rows.map(function(r){ return '<div style="padding:8px 0;border-bottom:1px solid var(--border)"><div style="font-weight:bold">' + esc(r.name) + '</div><div style="color:var(--muted);font-size:13px">' + esc(r.trade||'') + ' · ' + esc(r.due||'') + ' · ' + label + '</div></div>'; }).join('');
+}
+function openSeasonalPackModal() {
+  openModal('modal-seasonal-pack');
+  var body = document.getElementById('pack-body'), btn = document.getElementById('pack-add-btn');
+  btn.style.display = 'none'; btn.disabled = false;
+  document.getElementById('pack-note').style.display = '';
+  body.innerHTML = '<div class="loading">Checking what is already there…</div>';
+  function fail(msg) { body.innerHTML = '<div style="color:var(--danger)">Could not check your templates: ' + esc(msg) + '. Nothing was added.</div><button class="btn secondary" style="min-height:44px;margin-top:8px" onclick="openSeasonalPackModal()">Retry</button>'; }
+  api('POST','/wo-template/seed-seasonal',{dry_run:true}).then(function(r){
+    if (!r || r.ok !== true) { fail((r && r.error) || 'no answer from the Hub'); return; }
+    var add = r.would_add || [], there = r.already_there || [];
+    if (!add.length) { body.innerHTML = '<div>All five are already in your templates. Nothing to add.</div>' + packListHtml(there, 'already there'); document.getElementById('pack-note').style.display = 'none'; return; }
+    body.innerHTML = packListHtml(add, 'will be added') + packListHtml(there, 'already there - skipped');
+    btn.style.display = '';
+  }).catch(function(e){ fail((e && e.message) || 'network problem'); });
+}
+function confirmSeasonalPack() {
+  var btn = document.getElementById('pack-add-btn'); btn.disabled = true;   // double-tap guard: first line, before any await
+  var body = document.getElementById('pack-body');
+  api('POST','/wo-template/seed-seasonal',{dry_run:false}).then(function(r){
+    if (!r || typeof r.ok !== 'boolean') { btn.disabled = false; body.insertAdjacentHTML('afterbegin','<div style="color:var(--danger);margin-bottom:8px">Could not add the pack: ' + esc((r && r.error) || 'no answer from the Hub') + '. Check the list before trying again.</div>'); return; }
+    var added = r.added || [], failed = r.failed || [];
+    var msg = '<div style="margin-bottom:8px;font-weight:bold">Added ' + added.length + '. Open each one to pick properties and switch it on.</div>';
+    if (failed.length) msg += '<div style="color:var(--danger);margin-bottom:8px">Could not add: ' + failed.map(function(f){ return esc(f.name) + ' (' + esc(f.error) + ')'; }).join('; ') + '</div>';
+    body.innerHTML = msg;
+    document.getElementById('pack-note').style.display = 'none';
+    if (failed.length) { btn.disabled = false; btn.textContent = 'Try the rest again'; } else { btn.style.display = 'none'; }
+    refreshTemplates();
+  }).catch(function(e){ btn.disabled = false; body.insertAdjacentHTML('afterbegin','<div style="color:var(--danger);margin-bottom:8px">Could not add the pack: ' + esc((e && e.message) || 'network problem') + '. Check the list before trying again.</div>'); });
 }
 function copyTemplate(id) {
   var t = _woTemplates.find(function(x){ return x.ID===id; }); if (!t) return;
@@ -9509,6 +9830,40 @@ function refreshWOStatusBadge(woId, prevStatus) {
   }).catch(function() { /* cosmetic only */ });
 }
 
+// ── After-photo skip (Nov 30 2026, Brett) ────────────────────────────────────────────────────────────────────────────────
+// Brett can skip the required AFTER photo on any work order with one tap (no reason needed). A vendor can skip it only by giving
+// a reason in the portal; that flags the job here on screen (card, detail, Review Bills), never by text (standing rule R-1).
+function woAfterSkipped(w) { return !!w && String(w.After_Photo_Skip || '').trim() !== ''; }
+// Red flag for a VENDOR skip (reason shown); a quiet grey note for one Brett set himself. Empty string when not skipped.
+function afterSkipBadgeHTML(w, full) {
+  if (!woAfterSkipped(w)) return '';
+  if (String(w.After_Photo_Skip) === 'vendor') {
+    var why = String(w.After_Photo_Skip_Reason || '').trim();
+    if (!full) return '<span class="badge" title="' + esc(why) + '" style="background:#fdecea;border:1px solid var(--danger);color:var(--danger);margin-left:4px">📷 after photo skipped</span>';
+    return '<div style="background:#fdecea;border:1px solid var(--danger);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12px;color:var(--danger);font-weight:bold">📷 After photo skipped by vendor: ' + esc(why || 'no reason given') + '</div>';
+  }
+  return full ? '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:6px 12px;margin-bottom:10px;font-size:12px;color:var(--muted)">📷 No after photo needed (set by you)</div>' : '';
+}
+// POST the skip, keep state.workorders in step, then call done(true|false). Errors are loud (toast), never silent.
+function hubSetAfterSkip(woId, skip, done) {
+  api('POST', '/wo/after-photo-skip', { wo_id: woId, skip: !!skip, updated_by: 'Admin', updated_by_role: 'admin' }).then(function(res) {
+    if (res && res.success) {
+      var w = safeArray(state.workorders).find(function(x) { return String(x.ID) === String(woId); });
+      if (w) { w.After_Photo_Skip = skip ? 'admin' : ''; if (!skip) { w.After_Photo_Skip_Reason = ''; w.After_Photo_Skip_At = ''; } }
+      toast(skip ? 'After photo skipped for ' + woId : 'After photo is required again for ' + woId, 'success');
+      if (done) done(true);
+    } else { toast('Error: ' + ((res && res.error) || 'could not save the after-photo setting'), 'error'); if (done) done(false); }
+  }).catch(function() { toast('Error: could not reach the Hub. The after-photo setting was not saved.', 'error'); if (done) done(false); });
+}
+// Detail-view checkbox "No after photo needed". Turning it off on a vendor skip clears it too (Brett may undo anything).
+function hubAfterSkipToggle(woId, cb) {
+  hubSetAfterSkip(woId, !!cb.checked, function(ok) { if (!ok) cb.checked = !cb.checked; else if (typeof openWODetail === 'function') openWODetail(woId); });
+}
+// One tap from the red "still needed" list of the bill gate: skip, then run the bill check again.
+function hubBillSkipAfter(k, woId) {
+  hubSetAfterSkip(woId, true, function(ok) { if (ok) { _hubBillGate[k] = false; hubBillSubmit(k, woId); } });
+}
+
 var _hubBillSaving = {};
 var _hubBillPrevStatus = {};
 var _hubBillGate = {};
@@ -9521,7 +9876,7 @@ function hubBillNeeds(k, woId, receiptItems, cb) {
   var desc = (document.getElementById('hb-invdesc-' + k) || {}).value || '';
   var finish = function(after, hasReceiptFile) {
     var receipts = receiptItems.map(function(r, i) { return { n: i + 1, amount: r.amount, pay: r.pay, hasImage: hasReceiptFile }; });
-    cb(JobOrder.missingForBill({ jobDone: done, afterPhotos: after, description: desc, receipts: receipts }));
+    cb(JobOrder.missingForBill({ jobDone: done, afterPhotos: after, afterSkipped: woAfterSkipped(wo), description: desc, receipts: receipts }));
   };
   if (typeof JobOrder === 'undefined') { cb([]); return; }
   api('GET', '/attachments?wo_id=' + woId).then(function(items) {
@@ -9544,7 +9899,9 @@ function hubBillShowNeeds(k, woId, missing) {
   var needsComplete = missing.some(function(m) { return m.key === 'complete'; });
   msg.innerHTML = '<div style="background:#fdecea;border:2px solid #b42318;border-radius:6px;padding:10px 12px;color:#b42318">' +
     '<div style="font-weight:bold;font-size:13px;margin-bottom:6px">This bill cannot be saved yet. Still needed:</div>' +
-    '<ul style="margin:0 0 0 18px;padding:0;font-weight:bold;font-size:12.5px">' + missing.map(function(m) { return '<li>' + esc(line(m)) + '</li>'; }).join('') + '</ul>' +
+    '<ul style="margin:0 0 0 18px;padding:0;font-weight:bold;font-size:12.5px">' + missing.map(function(m) {
+      var skipBtn = m.key === 'after' ? ' <button type="button" class="btn small secondary" style="min-height:44px;margin-left:6px" onclick="hubBillSkipAfter(\'' + k + '\',\'' + esc(String(woId)) + '\')">Skip</button>' : '';
+      return '<li>' + esc(line(m)) + skipBtn + '</li>'; }).join('') + '</ul>' +
     (needsComplete ? '<button type="button" class="btn small" style="margin-top:8px" onclick="hubBillMarkComplete(\'' + k + '\',\'' + esc(String(woId)) + '\')">Mark complete now</button>' : '') + '</div>';
 }
 
@@ -12992,6 +13349,9 @@ function renderIRCard(b, i) {
     flagHtml = '<div style="background:#fdf2e2;border:1px solid var(--warn);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:11px;color:var(--warn)">⚠ ' + hrs + ' hrs billed — consider flat rate override. Check job type below.</div>';
   }
 
+  // After photo skipped by the vendor (reason shown). Screen only: no text goes to Brett (standing rule R-1).
+  flagHtml += afterSkipBadgeHTML(safeArray(state.workorders).find(function(w) { return String(w.ID) === String(woId); }), true);
+
   var laborLine = billType === 'hourly'
     ? hrs + ' hrs × $' + rate.toFixed(0) + '/hr = <b>$' + laborTotal.toFixed(2) + '</b>'
     : 'Flat rate: <b>$' + flatRate.toFixed(2) + '</b>';
@@ -13815,6 +14175,42 @@ function payablesDepositSweep() {
   }).catch(function(e) { _payablesAlerts.sweepFailed = (e && e.message) || String(e); _payablesAlerts.sweep = null; renderPayablesAlerts(); });
 }
 
+// This week's pay run (queue #53 Phase 1 of 4, Nov 22 2026). READ-ONLY: lists the vendor bills that are ready to pay (customer paid in
+// full, funds should have cleared, no duplicate warning) per vendor, and why the rest are not. It never pays anything: Brett pays in QuickBooks.
+// On tap only (it reads QuickBooks once more); a failed read says so with Retry, never an empty "nothing to pay".
+function payRunMoney(n) { return '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function loadPayRun() {
+  var host = document.getElementById('pay-run-panel'), btn = document.getElementById('pay-run-btn');
+  if (!host) return;
+  if (btn) btn.disabled = true;
+  host.innerHTML = '<div style="color:var(--muted);font-size:12px;margin-bottom:12px">Reading QuickBooks for this week\'s pay run…</div>';
+  api('GET', '/qb/pay-run?days=90').then(function(res) {
+    if (!res || res.ok !== true || !Array.isArray(res.ready) || !Array.isArray(res.not_ready)) throw new Error((res && res.error) || 'Unexpected answer from the Hub');
+    renderPayRun(host, res);
+  }).catch(function(e) {
+    console.error('[loadPayRun]', e);
+    host.innerHTML = '<div style="background:#fdecea;border:1px solid var(--danger);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:12px;color:var(--danger)">' +
+      'Could not check QuickBooks for the pay run: ' + esc((e && e.message) || e) + ' <button class="btn small" style="min-height:44px;margin-left:6px" onclick="loadPayRun()">Try again</button></div>';
+  }).then(function() { if (btn) btn.disabled = false; });
+}
+function renderPayRun(host, res) {
+  var ready = res.ready, nr = res.not_ready;
+  var warn = safeArray(res.warnings).length ? '<div style="color:var(--warn);font-size:12px;margin-bottom:8px">QuickBooks check had ' + res.warnings.length + ' notice(s); they are listed on the Who To Pay page.</div>' : '';
+  var head = '<div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:bold">This week\'s pay run' + (res.as_of ? ' · as of ' + esc(res.as_of) : '') + '</div>' +
+    '<div style="font-size:1.4rem;font-weight:bold;margin:4px 0">' + payRunMoney(res.grand_total) + ' <span style="font-size:12px;font-weight:normal;color:var(--muted)">' + res.ready_count + ' bill' + (res.ready_count === 1 ? '' : 's') + ' ready to pay in QuickBooks</span></div>';
+  var body = ready.length ? ready.map(function(g) {
+    return '<div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-top:8px;background:var(--surface)">' +
+      '<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>' + esc(g.vendor) + '</b><b>' + payRunMoney(g.total) + '</b></div>' +
+      g.bills.map(function(b) {
+        return '<div style="font-size:12px;margin-top:6px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>' + esc(b.wo_id || b.ir_id) + (b.customer_clears_on ? ' <span style="color:var(--muted)">· cleared ' + esc(b.customer_clears_on) + '</span>' : '') + '</span><span>' + payRunMoney(b.amount) +
+          (b.bill_id ? ' · <a href="' + qbBillLink(b.bill_id) + '" target="_blank" rel="noopener" style="color:var(--info);display:inline-block;min-height:44px;line-height:44px">open bill in QB</a>' : ' · <span style="color:var(--warn)">no QB bill id</span>') + '</span></div>';
+      }).join('') + '</div>';
+  }).join('') : '<div style="color:var(--muted);font-size:12px;margin-top:8px">Nothing is ready to pay this week.</div>';
+  var notReady = nr.length ? '<details style="margin-top:10px"><summary style="cursor:pointer;min-height:44px;line-height:44px;font-size:12px;font-weight:bold">Not ready (' + nr.length + ') — and why</summary>' +
+    nr.map(function(b) { return '<div style="font-size:12px;margin-top:6px;border-left:3px solid var(--border);padding-left:8px"><b>' + esc(b.vendor) + '</b> · ' + esc(b.wo_id || b.ir_id) + ' · ' + payRunMoney(b.amount) + '<div style="color:var(--muted)">' + esc(b.reason) + '</div></div>'; }).join('') + '</details>' : '';
+  host.innerHTML = '<div style="border:2px solid var(--accent2);border-radius:10px;padding:12px;margin-bottom:14px;background:var(--surface2)">' + head + warn + body + notReady +
+    '<div style="font-size:12px;color:var(--muted);margin-top:10px">Read only. Nothing here pays anyone: you pay in QuickBooks, then use Check QuickBooks to refresh.</div></div>';
+}
 function loadPayables(save) {
   _payablesLastSave = !!save;
   var el = document.getElementById('payables-body');
@@ -14932,6 +15328,7 @@ function previewQBSend(id, justApproved) {
   _qbSendJustApproved = justApproved ? id : null;
   _qbNet = { decision: '', scope_id: '', job_complete: false, override_overbill: false, instant_pay: undefined };
   _qbPrev = null;
+  _qbDraft = { state: 'idle', text: '', draft: '', note: '', busy: false };
   document.getElementById('qb-send-title-sub').textContent = 'IR ' + id;
   document.getElementById('qb-send-msg').innerHTML = '';
   openModal('modal-qb-send');
@@ -14969,6 +15366,60 @@ function qbNetChoose(decision, scopeId) { _qbNet.decision = decision; _qbNet.sco
 function qbNetToggle(key, val) { _qbNet[key] = val; if (_qbPrev) { document.getElementById('qb-send-preview').innerHTML = renderQBPreview(_qbPrev); document.getElementById('qb-send-confirm-btn').disabled = !!qbPreviewBlockReason(_qbPrev); } }
 function qbFeeToggle(on) { _qbNet.instant_pay = !!on; qbLoadPreview(); }
 function qbMoney(n) { return '$' + (parseFloat(n)||0).toFixed(2); }
+
+// Queue #266: "Draft a summary" under the generic-description warning. Brett only. The AI drafts, Brett edits and approves,
+// "Use this on the invoice" saves it to the bill's Invoice_Description (verified on the Worker) and reloads the preview.
+// Nothing goes to QuickBooks until the normal Send button is tapped. The AI being paused or failing never blocks sending.
+var _qbDraft = { state: 'idle', text: '', draft: '', note: '', busy: false };
+function qbDraftBoxHtml(p) {
+  if (!p || !p.can_draft_summary) return '';
+  return '<div id="qb-draft-box" style="margin-top:8px">' + qbDraftInner() + '</div>';
+}
+function qbDraftInner() {
+  var d = _qbDraft, btn = 'min-height:44px;width:100%;margin-top:8px';
+  if (d.state === 'idle') {
+    return '<button class="btn secondary" style="' + btn + '" onclick="qbDraftStart()">Draft a summary</button>' +
+      '<div style="color:var(--muted);font-size:12px;margin-top:4px">Writes 1 to 3 plain sentences about the work for the owner. You edit it before it goes on the invoice.</div>';
+  }
+  if (d.state === 'loading') {
+    return '<button class="btn secondary" style="' + btn + '" disabled>Drafting…</button>';
+  }
+  var note = d.note ? '<div style="color:' + (d.state === 'error' ? 'var(--danger)' : 'var(--muted)') + ';font-size:12px;margin-bottom:6px">' + (d.state === 'error' ? '⚠ ' : '') + esc(d.note) + '</div>' : '';
+  return '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:10px">' + note +
+    '<label style="font-size:12px;color:var(--muted)" for="qb-draft-text">What the owner will read on the invoice</label>' +
+    '<textarea id="qb-draft-text" rows="4" maxlength="600" style="width:100%;box-sizing:border-box;font-size:16px;margin-top:4px;resize:vertical" oninput="_qbDraft.text=this.value">' + esc(d.text) + '</textarea>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">' +
+      '<button class="btn" style="min-height:44px;flex:1 1 200px" ' + (d.busy ? 'disabled' : '') + ' onclick="qbDraftUse()">' + (d.busy ? 'Saving…' : 'Use this on the invoice') + '</button>' +
+      '<button class="btn secondary" style="min-height:44px;flex:1 1 120px" ' + (d.busy ? 'disabled' : '') + ' onclick="qbDraftDiscard()">Discard</button>' +
+    '</div></div>';
+}
+function qbDraftPaint() { var el = document.getElementById('qb-draft-box'); if (el) el.innerHTML = qbDraftInner(); }
+function qbDraftStart() {
+  var id = _qbCurrent; if (!id || _qbDraft.state === 'loading') return;
+  _qbDraft = { state: 'loading', text: '', draft: '', note: '', busy: false }; qbDraftPaint();
+  api('POST', '/invoice/draft-summary', { ir_id: id }, 60000).then(function(res){
+    if (_qbCurrent !== id) return;
+    if (!res || res.ok === false) { _qbDraft = { state: 'error', text: '', draft: '', note: (res && res.error) || 'Could not draft a summary. Type one below.', busy: false }; }
+    else if (res.draft) { _qbDraft = { state: 'ready', text: res.draft, draft: res.draft, note: 'Check this reads right. Change anything you like.', busy: false }; }
+    else { _qbDraft = { state: res.error ? 'error' : 'ready', text: '', draft: '', note: res.error || res.reason || 'Type a summary below.', busy: false }; }
+    qbDraftPaint();
+  }).catch(function(e){
+    if (_qbCurrent !== id) return;
+    _qbDraft = { state: 'error', text: '', draft: '', note: 'Could not draft a summary (' + (e.message || '?') + '). Type one below; sending is not affected.', busy: false }; qbDraftPaint();
+  });
+}
+function qbDraftDiscard() { _qbDraft = { state: 'idle', text: '', draft: '', note: '', busy: false }; qbDraftPaint(); }
+function qbDraftUse() {
+  var id = _qbCurrent, d = _qbDraft; if (!id || d.busy) return;
+  var ta = document.getElementById('qb-draft-text'); if (ta) d.text = ta.value;
+  if (!String(d.text || '').trim()) { d.note = 'Type a summary first, or Discard.'; d.state = 'error'; qbDraftPaint(); return; }
+  d.busy = true; qbDraftPaint();
+  api('POST', '/invoice/draft-summary/use', { ir_id: id, text: d.text, draft: d.draft }).then(function(res){
+    if (_qbCurrent !== id) return;
+    if (!res || !res.ok) { d.busy = false; d.state = 'error'; d.note = (res && res.error) || 'Not saved. Try again.'; qbDraftPaint(); return; }
+    qbLoadPreview();   // shows the exact final invoice line; the box is gone because the bill now has a description
+  }).catch(function(e){ if (_qbCurrent !== id) return; d.busy = false; d.state = 'error'; d.note = 'Not saved (' + (e.message || '?') + '). Try again.'; qbDraftPaint(); });
+}
 
 // Signed-proposal panel: suggest the matching proposal, show what was already billed, ask Brett to confirm.
 function renderQBNettingPanel(n) {
@@ -15102,7 +15553,7 @@ function renderQBPreview(p) {
     renderQBBillBlock(p.bill, p.vendor) +
     ((p.bill && !p.bill.skipped && !p.bill.in_house) ? renderQBFeePanel(p.fee, p.vendor && p.vendor.display, true) : '') +
     (p.photo_link ? '<div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;font-size:11px;color:var(--muted)">🖼 Customer invoice links job photos</div>' : '') +
-    warns + already;
+    warns + qbDraftBoxHtml(p) + already;
 }
 
 // CAP-036 #14: overridePendingInfo (true only when re-called from the "Send anyway" button
@@ -15680,9 +16131,10 @@ function qbSendRows(rows, btn, statusEl, heldBack) {
   <div class="modal" style="max-width:700px">
     <div class="modal-header"><div class="modal-title">WO TEMPLATES — MANAGE</div><button class="modal-close" onclick="closeModal('modal-manage-templates')">✕</button></div>
     <p style="color:var(--muted);font-size:12px;margin-bottom:12px">Custom templates pre-fill new WO forms — including a link to a Google Sheet, document, or checklist. These show up under "Your Templates" in the "📋 From Template" picker when creating a work order, alongside the built-in ones.</p>
-    <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center">
-      <button class="btn small" onclick="openAddTemplateModal()">+ Add Template</button>
-      <button class="btn secondary small" onclick="refreshTemplates()">↻ Refresh</button>
+    <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center;flex-wrap:wrap">
+      <button class="btn small" style="min-height:44px" onclick="openAddTemplateModal()">+ Add Template</button>
+      <button class="btn secondary small" style="min-height:44px" id="pack-open-btn" onclick="openSeasonalPackModal()">Add seasonal starter pack</button>
+      <button class="btn secondary small" style="min-height:44px" onclick="refreshTemplates()">↻ Refresh</button>
     </div>
     <div id="templates-list"><div class="loading">Loading…</div></div>
     <div class="modal-actions">
@@ -15776,6 +16228,16 @@ function qbSendRows(rows, btn, statusEl, heldBack) {
       <button class="btn secondary" onclick="closeModal('modal-add-template')">Cancel</button>
       <button class="btn" id="tmpl-save-btn" onclick="submitAddTemplate()">SAVE TEMPLATE</button>
     </div>
+  </div>
+</div>
+
+<!-- SEASONAL STARTER PACK MODAL (queue #108, Nov 18 2026): preview first (dry run), then add. Admin only. -->
+<div class="modal-overlay" id="modal-seasonal-pack">
+  <div class="modal" style="max-width:520px">
+    <div class="modal-header"><div class="modal-title">SEASONAL STARTER PACK</div><button class="modal-close" onclick="closeModal('modal-seasonal-pack')">✕</button></div>
+    <div id="pack-body" style="font-size:15px"><div class="loading">Checking what is already there…</div></div>
+    <p id="pack-note" style="color:var(--muted);font-size:13px;margin:12px 0 0">These are added switched OFF and linked to no property. Nothing is posted and nobody is texted until you open one, pick properties and turn it on.</p>
+    <div class="modal-actions"><button class="btn secondary" style="min-height:44px" onclick="closeModal('modal-seasonal-pack')">Close</button><button class="btn" style="min-height:44px;display:none" id="pack-add-btn" onclick="confirmSeasonalPack()">Add these templates</button></div>
   </div>
 </div>
 
@@ -15885,6 +16347,35 @@ function qbSendRows(rows, btn, statusEl, heldBack) {
 </div>
 
 <!-- EDIT OWNER MODAL (Aug 20, 2026 — replaces the old "edit via the Sheet" toast; real edit like Vendor/Tenant/Property) -->
+<!-- OWNER SUMMARIES (queue #122, Phase 1): Brett builds, reads, edits, test-sends, sends or skips each owner's monthly email. Nothing is sent without Send. -->
+<div class="modal-overlay" id="modal-owner-summaries">
+  <div class="modal" style="max-width:720px">
+    <div class="modal-header"><div class="modal-title">OWNER SUMMARIES</div><button class="modal-close" onclick="closeModal('modal-owner-summaries')">✕</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
+      <div class="form-group" style="margin:0"><label for="os-month">Month</label><input type="month" id="os-month" style="font-size:16px" onchange="osLoad()"></div>
+      <button class="btn" id="os-build-btn" onclick="osBuild()">Build drafts</button>
+    </div>
+    <p style="color:var(--muted);font-size:13px;margin:0 0 12px">Only owners with “Monthly summary email” switched on get a draft (Edit owner). Nothing goes out until you press Send on a draft.</p>
+    <div id="os-staging" style="display:none;background:var(--warn-bg);color:var(--warn-text);border-radius:var(--radius);padding:8px 12px;font-size:13px;margin-bottom:12px">Staging: emails are held here, nothing really sends.</div>
+    <div id="os-build-msg"></div>
+    <div id="os-list"><div class="loading"><span class="spinner"></span>Loading...</div></div>
+    <div id="os-detail" style="display:none;border-top:1px solid var(--border);margin-top:12px;padding-top:12px">
+      <input type="hidden" id="os-id">
+      <div id="os-to" style="font-size:15px;font-weight:600;margin-bottom:8px"></div>
+      <div class="form-group"><label for="os-subject">Subject</label><input type="text" id="os-subject" style="font-size:16px"></div>
+      <label style="font-size:13px;font-weight:600">What the owner will see (tap the text to change it)</label>
+      <iframe id="os-frame" sandbox="allow-same-origin" title="Email preview" style="width:100%;height:320px;border:1px solid var(--border);border-radius:var(--radius);background:#fff"></iframe>
+      <div id="os-msg" style="margin-top:8px"></div>
+      <div class="modal-actions" style="flex-wrap:wrap">
+        <button class="btn secondary" id="os-skip-btn" onclick="osAct('skip')">Skip</button>
+        <button class="btn secondary" id="os-save-btn" onclick="osAct('save')">Save changes</button>
+        <button class="btn secondary" id="os-test-btn" onclick="osAct('test-send')">Send me a test</button>
+        <button class="btn" id="os-send-btn" onclick="osAct('send')">Send to owner</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-edit-owner">
   <div class="modal" style="max-width:480px">
     <div class="modal-header"><div class="modal-title">EDIT OWNER</div><button class="modal-close" onclick="closeModal('modal-edit-owner')">✕</button></div>
@@ -15899,6 +16390,9 @@ function qbSendRows(rows, btn, statusEl, heldBack) {
       <div class="form-group"><label>PIN</label><input type="text" id="eo-pin" maxlength="8" style="text-transform:uppercase"></div>
       <div class="form-group"><label>Active</label>
         <select id="eo-active"><option value="TRUE">Active</option><option value="FALSE">Inactive</option></select>
+      </div>
+      <div class="form-group"><label for="eo-monthly">Monthly summary email</label>
+        <select id="eo-monthly"><option value="">Off</option><option value="TRUE">On (you review each one)</option></select>
       </div>
     </div>
     <div class="form-grid" style="border-top:1px solid var(--border);padding-top:12px;margin-top:4px">
@@ -16066,6 +16560,97 @@ function loadTenantWOSettings(force) {
   }).catch(function() { return state._tenantWOSettings || { owners: [], properties: [] }; });
 }
 
+// ── OWNER SUMMARIES (queue #122, Phase 1) ──
+var __osDrafts = [];
+function osPrevMonth() { var d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2); }
+function openOwnerSummaries() {
+  var m = document.getElementById('os-month'); if (m && !m.value) m.value = osPrevMonth();
+  document.getElementById('os-detail').style.display = 'none';
+  document.getElementById('os-build-msg').innerHTML = '';
+  openModal('modal-owner-summaries'); osLoad();
+}
+function osErr(el, msg, retry) {
+  el.innerHTML = '<div style="background:var(--danger-bg);color:var(--danger);border-radius:var(--radius);padding:8px 12px;font-size:13px">' + esc(msg) + (retry ? ' <button class="btn small secondary" onclick="' + retry + '">Try again</button>' : '') + '</div>';
+}
+function osLoad() {
+  var el = document.getElementById('os-list'), month = document.getElementById('os-month').value || osPrevMonth();
+  el.innerHTML = '<div class="loading"><span class="spinner"></span>Loading...</div>';
+  api('GET', '/owner-summary/list?month=' + encodeURIComponent(month)).then(function(r) {
+    if (!r || r.error) { osErr(el, (r && r.error) || 'Could not load the drafts', 'osLoad()'); return; }
+    __osDrafts = safeArray(r.drafts);
+    document.getElementById('os-staging').style.display = r.staging ? 'block' : 'none';
+    if (!__osDrafts.length) { el.innerHTML = '<div style="color:var(--muted);font-size:15px;padding:12px 0">No drafts for this month. Press Build drafts.</div>'; return; }
+    el.innerHTML = __osDrafts.map(function(d) {
+      var c = d.counts || {}, color = d.status === 'Sent' ? 'var(--success)' : d.status === 'Failed' ? 'var(--danger)' : d.status === 'Skipped' ? 'var(--muted)' : 'var(--accent)';
+      return '<button type="button" onclick="osOpen(\'' + esc(d.id) + '\')" style="display:block;width:100%;text-align:left;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px;margin-bottom:8px;min-height:44px;font-family:var(--font);font-size:15px;color:var(--text);cursor:pointer">' +
+        '<span style="font-weight:600">' + esc(d.owner_name) + '</span> <span style="color:' + color + ';font-size:13px;font-weight:600">' + esc(d.status) + '</span><br>' +
+        '<span style="color:var(--muted);font-size:13px">' + esc((c.completed || 0) + ' done / ' + (c.open || 0) + ' open / ' + (c.scheduled || 0) + ' scheduled') + (d.send_result && d.status === 'Failed' ? ' · ' + esc(d.send_result) : '') + '</span></button>';
+    }).join('');
+  }).catch(function(e) { osErr(el, 'Could not load the drafts: ' + e.message, 'osLoad()'); });
+}
+function osBuild() {
+  var btn = document.getElementById('os-build-btn'), msg = document.getElementById('os-build-msg'), month = document.getElementById('os-month').value || osPrevMonth();
+  btn.disabled = true; msg.innerHTML = '<div class="loading"><span class="spinner"></span>Building...</div>';
+  api('POST', '/owner-summary/build', { month: month }).then(function(r) {
+    btn.disabled = false;
+    if (!r || r.error) { osErr(msg, (r && r.error) || 'Build failed', 'osBuild()'); return; }
+    var lines = [];
+    lines.push('Built ' + safeArray(r.built).length + ' draft(s).');
+    safeArray(r.skipped).forEach(function(s) { lines.push(s.owner + ': ' + s.reason); });
+    safeArray(r.failed).forEach(function(s) { lines.push('PROBLEM, ' + s.owner + ': ' + s.reason); });
+    if (r.partial) lines.push('More owners are waiting (' + r.remaining + '). Press Build drafts again.');
+    msg.innerHTML = '<div style="background:' + (safeArray(r.failed).length ? 'var(--warn-bg);color:var(--warn-text)' : 'var(--info-bg);color:var(--text)') + ';border-radius:var(--radius);padding:8px 12px;font-size:13px;margin-bottom:12px">' + lines.map(esc).join('<br>') + '</div>';
+    osLoad();
+  }).catch(function(e) { btn.disabled = false; osErr(msg, 'Build failed: ' + e.message, 'osBuild()'); });
+}
+function osOpen(id) {
+  var d = __osDrafts.filter(function(x) { return String(x.id) === String(id); })[0]; if (!d) return;
+  document.getElementById('os-id').value = d.id;
+  document.getElementById('os-to').textContent = 'To: ' + (d.to_email || 'NO EMAIL ON FILE') + ' (' + d.owner_name + ')';
+  document.getElementById('os-subject').value = d.subject || '';
+  document.getElementById('os-msg').innerHTML = d.status === 'Failed' && d.send_result ? '<div style="color:var(--danger);font-size:13px">' + esc(d.send_result) + '</div>' : '';
+  var f = document.getElementById('os-frame'); f.onload = function() { try { f.contentDocument.designMode = d.status === 'Draft' ? 'on' : 'off'; } catch (e) { document.getElementById('os-msg').innerHTML = '<div style="color:var(--danger);font-size:13px">Preview could not switch to edit mode: ' + esc(e.message) + '</div>'; } };
+  f.srcdoc = d.body_html || '';
+  var locked = d.status === 'Sent' || d.status === 'Skipped';
+  ['os-skip-btn', 'os-save-btn', 'os-send-btn'].forEach(function(b) { document.getElementById(b).disabled = locked || (b === 'os-save-btn' && d.status !== 'Draft'); });
+  document.getElementById('os-test-btn').disabled = false;
+  document.getElementById('os-detail').style.display = 'block';
+  document.getElementById('os-detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function osAct(kind) {
+  var id = document.getElementById('os-id').value, msg = document.getElementById('os-msg');
+  var btnId = { skip: 'os-skip-btn', save: 'os-save-btn', 'test-send': 'os-test-btn', send: 'os-send-btn' }[kind], btn = document.getElementById(btnId);
+  if (kind === 'send' || kind === 'skip') {   // two taps instead of a browser dialog: the first arms the button, the second does it
+    var armed = btn.getAttribute('data-armed') === '1';
+    if (!armed) {
+      btn.setAttribute('data-armed', '1'); btn.setAttribute('data-label', btn.textContent);
+      btn.textContent = kind === 'send' ? 'Tap again to send now' : 'Tap again to skip';
+      msg.innerHTML = '<div style="color:var(--warn-text);background:var(--warn-bg);border-radius:var(--radius);padding:8px 12px;font-size:13px">' + (kind === 'send' ? 'This goes to the owner right away and cannot be unsent.' : 'This owner gets no summary this month.') + '</div>';
+      setTimeout(function() { if (btn.getAttribute('data-armed') === '1') { btn.removeAttribute('data-armed'); btn.textContent = btn.getAttribute('data-label'); } }, 6000);
+      return;
+    }
+    btn.removeAttribute('data-armed'); btn.textContent = btn.getAttribute('data-label');
+  }
+  var body = { id: id };
+  var doCall = function() {
+    return api('POST', '/owner-summary/' + kind, body).then(function(r) {
+      if (!r || r.error) { msg.innerHTML = '<div style="color:var(--danger);font-size:13px">' + esc((r && r.error) || 'That did not work') + '</div>'; btn.disabled = false; return; }
+      toast(kind === 'send' ? 'Sent' : kind === 'test-send' ? 'Test sent to you' : kind === 'skip' ? 'Skipped' : 'Saved', 'success');
+      if (kind === 'send' || kind === 'skip') document.getElementById('os-detail').style.display = 'none';
+      else btn.disabled = false;
+      osLoad();
+    });
+  };
+  btn.disabled = true;   // before any await: a second tap can never send twice
+  var f = document.getElementById('os-frame'), saveFirst = (kind === 'save' || kind === 'send' || kind === 'test-send');
+  var chain = Promise.resolve();
+  if (saveFirst) {
+    var html = ''; try { html = f.contentDocument.body.innerHTML; } catch (e) { html = ''; }
+    var d = __osDrafts.filter(function(x) { return String(x.id) === String(id); })[0];
+    if (d && d.status === 'Draft' && html) chain = api('POST', '/owner-summary/save', { id: id, subject: document.getElementById('os-subject').value, html: html }).then(function(r) { if (!r || r.error) throw new Error((r && r.error) || 'Could not save your changes'); });
+  }
+  chain.then(doCall).catch(function(e) { btn.disabled = false; msg.innerHTML = '<div style="color:var(--danger);font-size:13px">' + esc(e.message) + '</div>'; });
+}
 function openEditOwnerModal(id) {
   var o = safeArray(state.owners).find(function(x){return x.ID===id;}); if(!o) return;
   document.getElementById('eo-id').value = o.ID;
@@ -16080,6 +16665,7 @@ function openEditOwnerModal(id) {
   document.getElementById('eo-b-city').value = o.Billing_City||''; document.getElementById('eo-b-state').value = o.Billing_State||'';
   document.getElementById('eo-b-zip').value = o.Billing_Zip||''; document.getElementById('eo-b-phone').value = o.Billing_Phone||''; document.getElementById('eo-b-email').value = o.Billing_Email||'';
   document.getElementById('eo-active').value = o.Active==='FALSE' ? 'FALSE' : 'TRUE';
+  document.getElementById('eo-monthly').value = String(o.Monthly_Summary||'').toUpperCase()==='TRUE' ? 'TRUE' : '';
   document.getElementById('eo-two-toggle').value = o.Tenant_WO_Toggle==='ON'||o.Tenant_WO_Toggle==='OFF' ? o.Tenant_WO_Toggle : '';
   document.getElementById('eo-two-propids').value = o.Tenant_WO_Property_IDs||'';
   document.getElementById('eo-held-note').value = o.Held_Contact_Note||'';
@@ -16109,6 +16695,7 @@ function submitEditOwner() {
     Billing_City: document.getElementById('eo-b-city').value.trim(), Billing_State: document.getElementById('eo-b-state').value.trim().toUpperCase(),
     Billing_Zip: document.getElementById('eo-b-zip').value.trim(), Billing_Phone: document.getElementById('eo-b-phone').value.trim(), Billing_Email: document.getElementById('eo-b-email').value.trim(),
     Active: document.getElementById('eo-active').value,
+    Monthly_Summary: document.getElementById('eo-monthly').value,
   };
   var twoToggle = document.getElementById('eo-two-toggle').value;
   var twoPropIds = document.getElementById('eo-two-propids').value.trim();
@@ -16870,14 +17457,14 @@ function quickStatusChange(woId, newStatus) {
     // Nov 17 2026: reason from the shared list + expected-back date, both required (same picker as the vendor portal).
     hubHoldDialog(1, function(text) {
       payload.hold_reason = text;
-      api('POST','/status',payload).then(function(res){
+      statusWithPopup(payload).then(function(res){
         if (res.success||res.id) { toast('Status → On Hold','success'); loadAll().then(function(){ openWODetail(woId); }); }
         else toast('Error: '+(res.error||'unknown'),'error');
       });
     });
     return;
   }
-  api('POST','/status',payload)
+  statusWithPopup(payload)
     .then(function(res){
       if (res.success||res.id) { toast('Status → '+newStatus,'success'); loadAll().then(function(){ openWODetail(woId); }); }
       else toast('Error: '+(res.error||'unknown'),'error');
@@ -17624,6 +18211,19 @@ function runOpsReview() {
   }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(String(e)) + '</span>'; });
 }
 
+function runAiCacheTest() {
+  var el = document.getElementById('admin-tool-result');
+  if (el) el.textContent = '⏳ Making two tiny AI calls…';
+  var fail = function(msg) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(msg) + '</span> <button type="button" class="btn small secondary" onclick="runAiCacheTest()">Try again</button>'; };
+  api('POST', '/admin/ai-cache-test', {}).then(function(res) {
+    if (res && res.paused) { if (el) el.innerHTML = '<span style="color:var(--warn)">⏸ ' + esc(res.error || 'AI reading is paused.') + '</span>'; return; }
+    if (!res || res.error || res.ok === false) { fail((res && res.error) || 'failed'); return; }
+    var c = res.calls || [];
+    var rows = c.map(function(x) { return 'Call ' + x.call + ': wrote ' + esc(String(x.cache_write || 0)) + ' · read ' + esc(String(x.cache_read || 0)); }).join('<br>');
+    if (el) el.innerHTML = '<div style="color:var(--accent2);margin-bottom:6px">' + esc(res.verdict || 'done') + '</div><div>Shared text: ' + esc(String(res.prefix_chars || 0)) + ' characters</div><div>' + rows + '</div>';
+  }).catch(function(e) { fail(String(e)); });
+}
+
 // Log one telemetry row from the Hub — the one-tap way to verify the B-128 spine end to
 // end (self-creates Ops_Telemetry if it doesn't exist yet, then lands a row).
 function logTestTelemetry() {
@@ -18120,7 +18720,7 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo, attemp
       api('POST', '/log-attachment', {
         wo_id: woId, file_id: fileData.id, file_url: fileData.webViewLink || '',
         file_name: file.name, file_type: fileType || 'photo',
-        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url,
+        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url, drive_name: res.drive_name || '',
       }).catch(function(){});
 
       var isVideo = file.type.startsWith('video/');
@@ -18839,6 +19439,24 @@ function submitScheduleMoveOut() {
       }
     }
   }).observe(document.body, { childList: true, subtree: true });
+})();
+</script>
+<script>
+// Queue #109 (Nov 28 2026): "Requests to review (N)" on the Daily work tile. The count only shows when N > 0. A failed count is shown as a warning mark and reported, never hidden.
+(function () {
+  function setCount() {
+    var el = document.getElementById('rq-tile-count'); if (!el) return;
+    if (typeof AUTH_TOKEN === 'undefined' || !AUTH_TOKEN) return;
+    api('GET', '/sms-intake').then(function (d) {
+      var n = (d && d.waiting ? d.waiting.length : 0) + (d && d.parked ? d.parked.length : 0);
+      el.textContent = n > 0 ? ' (' + n + ')' : ''; el.title = '';
+    }).catch(function (e) {
+      el.textContent = ' ⚠'; el.title = 'Could not check for new tenant texts: ' + ((e && e.message) || e);
+      try { if (typeof window.hubReportFailure === 'function') window.hubReportFailure('index.html requests-to-review count', (e && e.message) || String(e)); } catch (x) { console.error('could not report', x); /* silent-ok: the reporter itself failed, console is the last resort */ }
+    });
+  }
+  window.addEventListener('load', function () { setTimeout(setCount, 1500); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') setCount(); });
 })();
 </script>
 </body>

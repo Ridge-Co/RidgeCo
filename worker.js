@@ -22,7 +22,7 @@
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Auth-Token',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Auth-Token, X-Tasks-Session, X-Tasks-Device',
 };
 const PIN_MAX_ATTEMPTS = 4;
 const PIN_LOCKOUT_MIN  = 5;
@@ -94,6 +94,23 @@ function __makeWOStatus() {
   Object.freeze(sets);
 
   var known = ORDER.concat(SIDE, LEGACY, RESERVED);
+
+  // Queue #140 slice (Nov 27 2026): role-aware label, chip colour and advisory transitions. Additive: no existing
+  // group above changed and no existing call site moved to these except the tenant label and the WO-page chip colour,
+  // whose output is pinned by test/wo-status-helpers.test.mjs. Keep these as OBJECTS keyed by status, never arrays
+  // (test/wo-status-ssot.test.mjs fails on any hand-written array of 2+ status names outside this block).
+  var LABEL_TENANT = {'New': 'Request received', 'Assigned': 'Technician assigned', 'Accepted': 'Technician confirmed',
+    'In Progress': 'Work in progress', 'On Hold': 'On hold', 'Complete': 'Completed', 'Pending Invoice': 'Completed',
+    'Invoiced': 'Completed', 'Paid': 'Completed', 'Declined': 'Request declined', 'Cancelled': 'Cancelled'};
+  var COLOR = {'New': '#6b7280', 'Assigned': '#1d4ed8', 'Accepted': '#1d4ed8', 'In Progress': '#b45309',
+    'On Hold': '#b42318', 'Complete': '#1d4ed8', 'Pending Invoice': '#1d4ed8', 'Invoiced': '#1d4ed8',
+    'Paid': '#1d4ed8', 'Cancelled': '#6b7280', 'Declined': '#b42318'};
+  // ADVISORY ONLY (HUB_UX section 4): nothing enforces this, so no write path changes behaviour.
+  var NEXT = {'New': 'Estimate Requested,Assigned,Cancelled,Declined', 'Estimate Requested': 'Assigned,Cancelled,Declined',
+    'Assigned': 'Accepted,In Progress,On Hold,Cancelled,Declined', 'Accepted': 'In Progress,On Hold,Complete,Cancelled',
+    'In Progress': 'On Hold,Complete,Cancelled', 'On Hold': 'In Progress,Complete,Cancelled',
+    'Complete': 'Pending Invoice,Invoiced,Cancelled', 'Pending Invoice': 'Invoiced,Cancelled', 'Invoiced': 'Paid', 'Paid': ''};
+
   return Object.freeze({
     statuses: Object.freeze(ORDER.concat(SIDE)),
     legacy: Object.freeze(LEGACY.slice()),
@@ -105,6 +122,22 @@ function __makeWOStatus() {
     inSet: function (name, s) {
       if (!sets[name]) throw new Error('WOStatus: no such status group "' + name + '"');
       return sets[name].indexOf(s) >= 0;
+    },
+    // Open = field work not finished (FIELD_OPEN). 'Estimate Requested' counts as open for lists via OPEN_WORK (#175), not here.
+    isOpen: function (s) { return sets.FIELD_OPEN.indexOf(s) >= 0; },
+    isActive: function (s) { return sets.ACTIVE.indexOf(s) >= 0; },
+    isClosed: function (s) { return sets.CLOSED_TERMINAL.indexOf(s) >= 0; },
+    // Text for a role. Tenant: never billing words. Owner: Pending Invoice shows as Complete. Anyone else: unchanged.
+    // An unknown status comes back unchanged (what the old `LABELS[s] || s` did).
+    label: function (s, role) {
+      if (role === 'tenant') return LABEL_TENANT[s] || s;
+      if (role === 'owner' && s === 'Pending Invoice') return 'Complete';
+      return s;
+    },
+    color: function (s) { return COLOR[s] || '#6b7280'; },
+    canTransition: function (from, to) {
+      var n = NEXT[from];
+      return typeof n === 'string' && n !== '' && (',' + n + ',').indexOf(',' + to + ',') >= 0;
     }
   });
 }
@@ -193,6 +226,7 @@ const _hubWorkerCore = {
     env = __meterReqEnv(env, request, path);   // Oct 19 2026: child env carrying this request's label for the read meter
     env.__STAGING__ = isStaging(env, url);
     env.__SELF_ORIGIN__ = url.origin;   // the host this request came in on (used to build tenant short links on the right Worker: prod or staging)
+    if (path.startsWith('/tasks/')) return await tasksRoute(request, env, ctx, url);   // Tasks app (Nov 30 2026): own login + own checks, handled BEFORE the Hub auth gate; a Hub admin token or portal token never opens it (TASK_MANAGER_BUILD_BRIEF R2/R3)
     if (request.method === 'GET' && path.startsWith('/r/') && path.length > 3 && path.indexOf('/', 3) < 0) return await deliveryShortRedirect(env, path.slice(3), request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown');   // PUBLIC tenant short link (stateless, signed); see deliveryShortRedirect
     // Staging talks to the Intuit SANDBOX, where production's hardcoded QB_TRADE_MAP ids do not exist.
     // On staging, re-point the map at the sandbox's own items/accounts (created by /qb/setup-trades).
@@ -292,7 +326,7 @@ const _hubWorkerCore = {
       // replacement) so it can't carry a custom header — accept the same session token as a
       // ?t= query param for this one path, same convention already used by the WO share link
       // (wo.html?wo=...&t=...). Every other endpoint still requires the header.
-      const _tok = request.headers.get('X-Auth-Token') || ((path === '/vendor-file/view' || path === '/owner-file/view') ? (url.searchParams.get('t') || '') : '');
+      const _tok = request.headers.get('X-Auth-Token') || ((path === '/vendor-file/view' || path === '/owner-file/view' || path === '/tenant/insurance-cert') ? (url.searchParams.get('t') || '') : '');
       if (_tok !== env.WORKER_SECRET) {
         // Dedicated contacts-sync token (Google Contacts sync). Accepted ONLY for:
         //   • GET on the list endpoints the sync reads, and
@@ -519,7 +553,7 @@ const _hubWorkerCore = {
           // Fully inert unless env.HUB_PROD_WRITE_TOKEN is set, so deploying this has zero effect
           // until the secret is set on both production maintenance-hub AND the gh-broker Worker
           // (Brett only — no session can set a Cloudflare secret).
-          const HUB_PROD_WRITE_PATHS = ['/admin/backfill-scope-wo-vendor', '/admin/ensure-receipts-payment-source', '/admin/gemini-context-update', '/admin/set-alert-flags', '/agent-write', '/admin/backfill-receipt-attachments', '/admin/backfill-approval-stage', '/portal-access/backfill', '/admin/fi-premier-repair', '/admin/fi-originals-bridge', '/admin/backfill-premier-wo', '/failure/update', '/ops-queue-stage', '/ops-queue/risk-check', '/receipt-recon/scan'];
+          const HUB_PROD_WRITE_PATHS = ['/admin/backfill-scope-wo-vendor', '/admin/ensure-receipts-payment-source', '/admin/gemini-context-update', '/admin/set-alert-flags', '/agent-write', '/admin/backfill-receipt-attachments', '/admin/backfill-approval-stage', '/portal-access/backfill', '/admin/fi-premier-repair', '/admin/fi-originals-bridge', '/admin/backfill-premier-wo', '/failure/update', '/ops-queue-stage', '/ops-queue/risk-check', '/receipt-recon/scan', '/tasks/agent/add', '/tasks/agent/update', '/tasks/agent/import-keep', '/tasks/agent/import-google-status'];
           const _prodWriteOk = !!env.HUB_PROD_WRITE_TOKEN && _tok === env.HUB_PROD_WRITE_TOKEN && request.method === 'POST' && HUB_PROD_WRITE_PATHS.includes(path);
           // Narrow QUICKBOOKS-QUERY-ONLY token (Sep 23 2026) — separate from HUB_PROD_WRITE_TOKEN
           // above on purpose: HUB_PROD_WRITE_TOKEN's own allow-list is explicitly barred from ever
@@ -582,6 +616,7 @@ const _hubWorkerCore = {
         if (path === '/version')                return buildVersionJson(env, ctx);
         if (path === '/watchdog/door-system')   return await doorWatchdogStatus(env);
         if (path === '/sheets-identities')      return await sheetsIdentitiesReport(env);   // Nov 2 2026: admin-only check of the main and second Sheets accounts (no secrets shown)
+        if (path === '/read-meter/daily')       return json(await __meterDaily(env, url));   // queue #233: one day's tally from the shared store (zero Sheets reads)
         if (path === '/read-meter')             return json(await __meterSnapshotAll(env, url)); // Oct 19 2026: who/what is spending the Sheets read quota (in-memory, zero Sheets reads)
         if (path === '/model-registry')         return json(modelRegistryInfo()); // B-127: routing table shape only, never key values
         if (path === '/hub-bootstrap')          return await hubBootstrap(env);
@@ -594,6 +629,8 @@ const _hubWorkerCore = {
         if (path === '/workorders')             return await getWorkOrdersList(env, url);
         if (path === '/wo-tenants')             return await listWOTenants(env, url);
         if (path === '/intake-queue')           return await intakeQueueList(env);
+        if (path === '/sms-intake')             return await smsIntakeList(env);   // queue #109: admin only (in no portal scope, no narrow-token list)
+        if (path === '/sms-intake/media')       return await smsIntakeMediaProxy(env, url);
         if (path === '/time-entries')           return await listTimeEntries(env, url);
         if (path === '/receipts')               return await listReceipts(env, url);
         if (path === '/receipts-billed')        return await listBilledReceipts(env, url);
@@ -632,6 +669,7 @@ const _hubWorkerCore = {
         if (path === '/keys-by-unit')           return await keysByUnit(env, url);
         if (path === '/attachments')            return await getAttachments(env, url, callerRole, callerSessionId);
         if (path === '/vendor-file/view')       return await viewInternalFile(env, url, callerRole, callerSessionId);
+        if (path === '/tenant/insurance-cert')  return await tenantInsuranceCertView(env, url, callerRole);   // queue #136, ADMIN-ONLY
         if (path === '/owner-file/view')        return await viewOwnerReceiptFile(env, url, callerRole, callerSessionId);
         if (path === '/selftest/vendor-file-view') return await selfTestVendorFileView(env, url);
         if (path === '/wo-audit')               return await getWOAudit(env, url, callerRole);
@@ -691,6 +729,7 @@ const _hubWorkerCore = {
         if (path === '/wo/additional-work')     return await addonList(env, url, callerRole, callerSessionId);   // vendor (own parent) + admin
         if (path === '/nearby-wos')             return await listNearbyWOs(env, url);
         if (path === '/stale-wos')              return await staleWos(env, url);
+        if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
         if (path === '/qb/test')                return await qbTest(env);
         if (path === '/gmail/test')             return await gmailTest(env, url);
@@ -707,6 +746,7 @@ const _hubWorkerCore = {
         if (path === '/qb/repairable')          return await qbRepairable(env, url);
         if (path === '/qb/repairable-scope')    return await qbRepairableScope(env, url);
         if (path === '/qb/payables')            return await qbPayables(env, url);
+        if (path === '/qb/pay-run')             return await payRunGet(env, url);   // queue #53 phase 1: read-only weekly pay run, admin only
         if (path === '/qb/proposal-billing-sweep') return await proposalBillingSweep(env);
         if (path === '/daily-digest')           return await digestResponse(env, url);
         if (path === '/ops-telemetry')          return await opsTelemetryRead(env, url);
@@ -717,10 +757,12 @@ const _hubWorkerCore = {
         if (path === '/ar/report/opt-in')       return await arReportOptInRead(env, url);
         if (path === '/ar-report/view')         return await arReportView(env, url);
         if (path === '/vendor-performance')     return await vendorPerformance(env, url);
+        if (path === '/vendor-suggest')         return await vendorSuggest(env, url);
         if (path === '/brettos-tasks-summary') return await brettosTasksSummary(env, url);
         if (path === '/vendor-onboarding-status') return await vendorOnboardingStatus(env, url);
         if (path === '/vendor-onboarding-gaps') return await vendorOnboardingGaps(env);
         if (path === '/ops-queue')              return await opsQueueRead(env, url);
+        if (path === '/owner-summary/list')     return await ownerSummaryList(env, url);   // queue #122: admin only
         if (path === '/receipt-queue')          return await listReceiptQueue(env, url);
         if (path === '/receipt-recon/queue')    return await listReceiptReconQueue(env, url);
         if (path === '/receipt-recon/search')   return await receiptReconSearch(env, url);
@@ -750,6 +792,7 @@ const _hubWorkerCore = {
         if (path === '/fi/list')                return await fiRoute(env, 'list', () => fiList(env));
         if (path === '/fi/inspection')          return await fiRoute(env, 'inspection', () => fiGetInspection(env, url));
         if (path === '/fi/photo-sizes')         return await fiRoute(env, 'photo-sizes', () => fiPhotoSizes(env, url));
+        if (path === '/fi/compare')             return await fiRoute(env, 'compare', () => fiCompare(env, url));   // queue #117 phase 1, admin only, read-only
         if (path === '/fi/report')              return await fiRoute(env, 'report', () => fiReport(env, request, url));
         if (path === '/fi/photo/view')          return await fiRoute(env, 'photo-view', () => fiPhotoView(env, url));
         if (path === '/fi/issue-types')         return await fiRoute(env, 'issue-types', () => fiTypesList(env));
@@ -822,6 +865,8 @@ const _hubWorkerCore = {
         try { body = await request.json(); } catch (e) { body = {}; }
         // Max price (Nov 5 2026): only the admin can set or change it. A tenant / owner / vendor session can never create or edit it, whatever they put in the body.
         if (callerRole && body && typeof body === 'object') { delete body.max_price; delete body.Max_Price; if (body.fields && typeof body.fields === 'object') delete body.fields.Max_Price; }
+        // Silent work orders (Nov 30 2026): the same rule - a tenant / owner / vendor session can never make a job Silent or skip a message, whatever they put in the body.
+        if (callerRole && body && typeof body === 'object') { delete body.notify_mode; delete body.Notify_Mode; delete body.notify_skip; if (body.fields && typeof body.fields === 'object') delete body.fields.Notify_Mode; }
         if (callerRole) {
           const _mmb = sessionIdentityMismatch(callerRole, callerSessionId, null, body);
           if (_mmb) return await denySessionIdentity(env, path, callerRole, callerSessionId, _mmb);
@@ -915,6 +960,12 @@ const _hubWorkerCore = {
         }
         if (path === '/intake/email')             return await intakeEmail(env, body);
         if (path === '/intake/retry')             return await intakeRetry(env, body);
+        if (path === '/sms-intake/confirm')       return await smsIntakeConfirm(env, body);
+        if (path === '/sms-intake/add-to-wo')     return await smsIntakeAddToWO(env, body);
+        if (path === '/sms-intake/dismiss')       return await smsIntakeDismiss(env, body);
+        if (path === '/sms-intake/restore')       return await smsIntakeRestore(env, body);
+        if (path === '/sms-intake/link')          return await smsIntakeLink(env, body);
+        if (path === '/sms-intake/retry-photos')  return await smsIntakeRetryPhotos(env, body);
         if (path === '/intake/delivery-email')    return await deliveryEmailIntake(env, _idEmail ? Object.assign({}, body, { mailbox: _idEmail, mailbox_claimed: String(body && body.mailbox || '').slice(0, 120) }) : body);   // a verified identity replaces whatever mailbox the body claims   // Oct 23 2026: store delivery emails (INTAKE_TOKEN or WORKER_SECRET)
         if (path === '/workorder/update')         return await updateRow(env, 'Work_Orders', body.id, body.fields);
         if (path === '/wo/max-price')             return await setWoMaxPrice(env, body);   // ADMIN-ONLY (not in ROLE_SCOPES): set / clear the vendor max price
@@ -932,6 +983,7 @@ const _hubWorkerCore = {
         if (path === '/owner/tenant-roster/apply')   return await ownerRosterApply(env, callerRole, callerSessionId, body);
         if (path === '/owner/approval/respond')      return await ownerApprovalRespond(env, callerRole, callerSessionId, body);   // queue #138: decline / question; saved + read back before Brett is texted
         if (path === '/assign')                   return await assignVendor(env, body);
+        if (path === '/status/preview')           return await woStatusPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would this status change send? (sends nothing)
         if (path === '/status')                   return await callWithFailureAlert(env, 'wo_status', '/status', () => updateStatus(env, body));
         if (path === '/wo/checklist')             return await saveChecklist(env, body);
         if (path === '/wo/tenant-update-manual')  return await tenantManualUpdate(env, body);
@@ -953,9 +1005,10 @@ const _hubWorkerCore = {
         if (path === '/unit/update')              return await updateRow(env, 'Units', body.id, body.fields);
         if (path === '/tenant/add')               return await tenantAddGuarded(env, body);
         if (path === '/tenant/update')            return await tenantUpdateGuarded(env, body);
+        if (path === '/tenant/insurance-cert')    return await tenantInsuranceCert(env, body);   // queue #136, ADMIN-ONLY (in no ROLE_SCOPES list)
         // Billing_* already exist on the live sheet; ensureColumns keeps a fresh/staging sheet from silently dropping them (addRow/updateRow map by existing header only).
-        if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS); return await addOwnerWithQBSync(env, body); }
-        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS); return await updateRow(env, 'Owners', body.id, body.fields); }
+        if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await addOwnerWithQBSync(env, body); }
+        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await updateRow(env, 'Owners', body.id, body.fields); }
         if (path === '/owner/tenant-wo-toggle')   return await setOwnerTenantWOToggle(env, body);
         if (path === '/demo/add')                 return await demoAddProspect(env, body);      // demo portals: admin only (in no role scope)
         if (path === '/demo/reset')               return await demoResetEndpoint(env, body);
@@ -1018,12 +1071,17 @@ const _hubWorkerCore = {
         if (path === '/wo/set-tenant-visibility') return await setTenantVisibility(env, body);
         if (path === '/wo/void')                  return await woVoid(env, body);
         if (path === '/wo/unvoid')                return await woUnvoid(env, body);
+        if (path === '/wo/notify-mode')           return await woSetNotifyMode(env, body);          // ADMIN-ONLY (Nov 30 2026): make a job Silent / back to normal
+        if (path === '/workorder/notify-preview') return await woNotifyPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would creating this job send? (sends nothing)
+        if (path === '/wo/after-photo-skip')      return await woAfterPhotoSkip(env, body);
         if (path === '/wo/bulk-void')             return await woBulkVoid(env, body);
         if (path === '/wo/combine')               return await woCombine(env, body);
         if (path === '/wo/split')                 return await woSplit(env, body);
         if (path === '/wo/duplicate')             return await woDuplicate(env, body);
         if (path === '/wo/triage-set')            return await woTriageSet(env, body);       // queue #142, admin only (in no ROLE_SCOPES list)
         if (path === '/wo/triage-preview')        return await woTriagePreview(env, body);   // queue #142, admin only, writes nothing
+        if (path === '/invoice/draft-summary')    return await invoiceDraftSummary(env, body);      // queue #266, admin only (in no ROLE_SCOPES list), writes nothing
+        if (path === '/invoice/draft-summary/use') return await invoiceDraftSummaryUse(env, body);  // queue #266, admin only, saves Invoice_Description after a tap
         if (path === '/wo/bid-group/unlink')      return await woBidGroupUnlink(env, body);
         if (path === '/wo/bid-group/cancel')      return await woBidGroupCancel(env, body);
         if (path === '/turnover/start')           return await startTurnoverManual(env, body);
@@ -1056,6 +1114,7 @@ const _hubWorkerCore = {
         if (path === '/admin/test-drive')         return await testDriveAccess(env);
         if (path === '/admin/drive-file-check')   return await adminDriveFileCheck(env, body);
         if (path === '/admin/items-summarize-test') return await adminItemsSummarizeTest(env, body);
+        if (path === '/admin/ai-cache-test') return await aiCacheTest(env, body);
         // Oct 16 2026 (AI-credit pause). ADMIN ONLY by construction: neither path is in ROLE_SCOPES, PUBLIC_PATHS or HUB_PROD_WRITE_PATHS, so only
         // WORKER_SECRET (the Hub admin login) reaches them - plus HUB_TEST_TOKEN on STAGING (hubTestWriteAllowed). Tenant/vendor/owner sessions get 401.
         if (path === '/admin/ai-credit-resume')   return await aiCreditResumeHandler(env);
@@ -1111,6 +1170,7 @@ const _hubWorkerCore = {
         if (path === '/wo-template/update')       { await ensureColumns(env, 'WO_Templates', RECUR_TEMPLATE_COLS); return await updateRow(env, 'WO_Templates', body.id, recurSanitizeTemplateFields(body.fields)); }
         if (path === '/wo-template/post-now')     return await recurPostNow(env, body);
         if (path === '/wo-template/copy')         return await recurCopyTemplate(env, body);
+        if (path === '/wo-template/seed-seasonal') return await recurSeedSeasonalPack(env, body);   // queue #108: ADMIN-ONLY (not in PUBLIC_PATHS, not in HUB_PROD_WRITE_PATHS); dry run by default
         if (path === '/wo-template/link')         return await recurLinkTemplate(env, body);
         if (path === '/wo-template/preview')      return await recurPreview(env, body);
         if (path === '/wo-snippet/add')           { await ensureTab(env, WO_SNIPPETS_TAB, WO_SNIPPETS_COLS); return await addRow(env, WO_SNIPPETS_TAB, body); }
@@ -1144,6 +1204,11 @@ const _hubWorkerCore = {
         if (path === '/ar-report/pay-link')       return await arReportPayLink(env, body);
         if (path === '/ops-approve')              return await opsApprove(env, body);
         if (path === '/ops-queue-update')         return await opsQueueUpdate(env, body);
+        if (path === '/owner-summary/build')      return await ownerSummaryBuild(env, body);   // queue #122: admin only; nothing is sent without Send on a draft
+        if (path === '/owner-summary/save')       return await ownerSummarySave(env, body);
+        if (path === '/owner-summary/send')       return await ownerSummarySend(env, body);
+        if (path === '/owner-summary/skip')       return await ownerSummarySkip(env, body);
+        if (path === '/owner-summary/test-send')  return await ownerSummaryTestSend(env, body);
         if (path === '/agent-write')              return await agentWrite(env, body);
         if (path === '/ops-queue-prepare')        return await opsQueuePrepare(env, body);
         if (path === '/ops-queue-status')         return await opsQueueStatus(env, body);
@@ -1264,6 +1329,8 @@ const _hubWorkerCore = {
         if (path === '/fi/route')                 return await fiRoute(env, 'route', () => fiRouteNotes(env, body));
         if (path === '/fi/brand/scrape')          return await fiRoute(env, 'brand-scrape', () => fiBrandScrape(env, body));
         if (path === '/fi/read-label')            return await fiRoute(env, 'read-label', () => fiReadLabel(env, body));
+        if (path === '/assets/read-nameplate')    return await assetRoute(env, 'read-nameplate', () => assetReadNameplate(env, body));   // #145 admin only, proposes, writes nothing
+        if (path === '/assets/save')              return await assetRoute(env, 'save', () => assetSave(env, body));   // #145 admin only, writes one row + read-back
         if (path === '/fi/transcribe/json')       return await fiRoute(env, 'transcribe-json', () => fiTranscribeJson(env, body));
         if (path === '/fi/issue-types/save')      return await fiRoute(env, 'issue-types-save', () => fiTypesSave(env, body));
         if (path === '/fi/issue-types/touch')     return await fiRoute(env, 'issue-types-touch', () => fiTypesTouch(env, body));
@@ -1320,6 +1387,7 @@ const _hubWorkerCore = {
         if (path === '/str/admin/offer-now')       return await strAdminOfferNow(env, body);
         if (path === '/str/admin/alert/ack')       return await strAdminAlertAck(env, body);
         if (path === '/str/admin/cancel-decision') return await strAdminCancelDecision(env, body);
+        if (path === '/str/admin/move-date')       return await strAdminMoveDate(env, body);
         if (path === '/str/admin/run')             return await strAdminRun(env, body);
         if (path === '/str/admin/digest-run')      { try { const r = await strRunDigest(env, { dry: !!(body && body.dry) }); return json(Object.assign({ ok: r.ok }, r)); } catch (e) { return await strHandleErr(env, e, 'digest'); } }
         if (path === '/insp-book/slots')           return await inspBookSlots(env, body);
@@ -1395,8 +1463,16 @@ export class ReadMeterStore {
         const rec = await request.json();
         if (!rec || typeof rec.id !== 'string' || !rec.id || typeof rec.tag !== 'string' || !rec.tag || !rec.payload || typeof rec.payload !== 'object') return new Response('bad record', { status: 400 });
         await st.put('i:' + rec.tag + ':' + rec.id, { id: rec.id, tag: rec.tag, t: now, build: String(rec.build || '').slice(0, 80), payload: rec.payload });
+        let folded = 'ok';
+        try { await this._fold(rec, now); } catch (fe) { folded = 'fold error: ' + String((fe && fe.message) || fe).slice(0, 160); }   // the instance record is saved either way; the daily tally problem is reported to the caller
         await this._prune(now);
-        return new Response('ok');
+        return new Response(folded);
+      }
+      if (request.method === 'GET' && url.pathname === '/daily') {
+        const tag = url.searchParams.get('tag') || 'prd', date = String(url.searchParams.get('date') || '');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return new Response('bad date', { status: 400 });
+        const rec = await st.get('d:' + tag + ':' + date);
+        return new Response(JSON.stringify({ date, tag, record: rec || null }), { headers: { 'content-type': 'application/json' } });
       }
       if (request.method === 'GET' && url.pathname === '/list') {
         const tag = url.searchParams.get('tag') || 'prd', exclude = url.searchParams.get('exclude') || '';
@@ -1408,13 +1484,117 @@ export class ReadMeterStore {
       return new Response('not found', { status: 404 });
     } catch (e) { return new Response('store error: ' + String((e && e.message) || e).slice(0, 200), { status: 500 }); }
   }
+  // Per-day tally (queue #233, Nov 22 2026). Each instance saves its last 60 minutes every time, so the same minute arrives many times:
+  // 'f:<tag>:<id>' remembers the newest minute already counted for that instance, and the minute still in progress is never counted.
+  // Day record 'd:<tag>:<Eastern date>' = { date, reads, x (refusals), mins: {minuteIndex: [reads, refusals]}, src: {label: reads}, tab: {label: reads} }; kept METER_DAILY_KEEP_DAYS days.
+  async _fold(rec, now) {
+    const st = this.state.storage, mins = Array.isArray(rec.payload && rec.payload.mins) ? rec.payload.mins : [];
+    const fk = 'f:' + rec.tag + ':' + rec.id, prev = await st.get(fk), last = prev && typeof prev.last === 'number' ? prev.last : 0;
+    const cutoff = Math.floor(now / 60000) * 60000;
+    const fresh = mins.filter(m => m && typeof m.t === 'number' && m.t > last && m.t < cutoff);
+    if (!fresh.length) return;
+    const days = new Map(), etDate = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    for (const m of fresh) { const d = etDate(m.t); if (!days.has(d)) days.set(d, []); days.get(d).push(m); }
+    for (const [d, ms] of days) {
+      const dk = 'd:' + rec.tag + ':' + d;
+      const day = (await st.get(dk)) || { date: d, reads: 0, x: 0, mins: {}, src: {}, tab: {} };
+      for (const m of ms) {
+        const r = +m.r || 0, x = +m.x || 0, mi = String(Math.floor(m.t / 60000));
+        day.reads += r; day.x += x;
+        const cur = day.mins[mi] || [0, 0]; cur[0] += r; cur[1] += x; day.mins[mi] = cur;
+        for (const e of (Array.isArray(m.s) ? m.s : [])) if (Array.isArray(e) && e[0] !== '(other)') day.src[String(e[0])] = (day.src[String(e[0])] || 0) + (+e[1] || 0);
+        for (const e of (Array.isArray(m.a) ? m.a : [])) if (Array.isArray(e) && e[0] !== '(other)') day.tab[String(e[0])] = (day.tab[String(e[0])] || 0) + (+e[1] || 0);
+      }
+      for (const key of ['src', 'tab']) {
+        const ent = Object.entries(day[key]);
+        if (ent.length > 100) { ent.sort((a, b) => b[1] - a[1]); const keep = ent.slice(0, 60), rest = ent.slice(60).reduce((s2, e) => s2 + e[1], 0); day[key] = Object.fromEntries(keep); day[key]['(other)'] = (day[key]['(other)'] || 0) + rest; }
+      }
+      await st.put(dk, day);
+    }
+    await st.put(fk, { last: Math.max(last, ...fresh.map(m => m.t)), seen: now });
+  }
   async _prune(now) {                                 // at most once a minute: drop records not saved for METER_STORE_TTL_S
     if (now - this.lastPrune < 60000) return;
     this.lastPrune = now;
     const dead = [];
+    const oldest = new Date(now - METER_DAILY_KEEP_DAYS * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    for (const [k, v] of await this.state.storage.list({ prefix: 'd:' })) { if (!v || typeof v.date !== 'string' || v.date < oldest) dead.push(k); }
+    for (const [k, v] of await this.state.storage.list({ prefix: 'f:' })) { if (!v || typeof v.seen !== 'number' || now - v.seen > METER_DAILY_KEEP_DAYS * 86400000) dead.push(k); }
     for (const [k, v] of await this.state.storage.list({ prefix: 'i:' })) if (!v || typeof v.t !== 'number' || now - v.t > METER_STORE_TTL_S * 1000) dead.push(k);
     for (let i = 0; i < dead.length; i += 128) await this.state.storage.delete(dead.slice(i, i + 128));
   }
+}
+
+// ── Tasks app (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0) ─────────────────────────────────────────────────────────────────────────────
+// /tasks/* is answered here, BEFORE the Hub auth gate. The store (class TasksStore, a SQLite Durable Object, TASKS_STORE binding) checks the human
+// session (X-Tasks-Session) or the Google bridge key (X-Tasks-Bridge) itself. This function only: (1) strips every X-Tasks-* header the caller sent
+// (so nobody can claim to be the agent or the scheduler), (2) lets /tasks/agent/* in ONLY for the broker's two narrow tokens (never WORKER_SECRET,
+// Hub sessions or portal tokens), (3) emails one-time codes (the store hands the code back; it is never returned to the browser), and
+// (4) files a failure-ledger row if the store cannot be reached. No secret is added anywhere.
+const TASKS_AGENT_RO = ['/tasks/agent/search', '/tasks/agent/import-status'];
+const TASKS_AGENT_WRITE = ['/tasks/agent/add', '/tasks/agent/update', '/tasks/agent/import-keep', '/tasks/agent/import-google-status'];
+function tasksJson(o, status) { return new Response(JSON.stringify(o), { status: status || 200, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } }); }
+function tasksStub(env) { try { const ns = env && env.TASKS_STORE; return ns && typeof ns.idFromName === 'function' ? ns.get(ns.idFromName('tasks-v1')) : null; } catch (e) { return null; } }   // silent-ok: a missing binding is reported by every caller
+async function tasksCall(env, path, init, extraHeaders) {   // used by the scheduler: the Worker itself, never a client
+  const stub = tasksStub(env); if (!stub) throw new Error('TASKS_STORE binding is missing on this Worker');
+  const h = new Headers(extraHeaders || {}); h.set('X-Tasks-Mode', 'internal');
+  const r = await stub.fetch('https://tasks.internal' + path, { method: 'POST', headers: h, body: '{}' });
+  let j = {}; try { j = await r.json(); } catch (e) { throw new Error('tasks store ' + path + ' answered with something that is not JSON (HTTP ' + r.status + ')'); }
+  if (!r.ok || j.ok === false) throw new Error('tasks store ' + path + ' -> HTTP ' + r.status + ' ' + String(j.error || '').slice(0, 160));
+  return j;
+}
+async function tasksRoute(request, env, ctx, url) {
+  const path = url.pathname, method = request.method;
+  const stub = tasksStub(env);
+  if (!stub) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_store_binding_missing', ref: 'TASKS_STORE', severity: 'P1', message: 'The Tasks app store (Durable Object binding TASKS_STORE) is not connected to this Worker, so /tasks/* cannot work. Check that wrangler.toml migration v2 deployed.' }); } catch (e) { console.error('[tasks] ledger write failed:', String((e && e.message) || e).slice(0, 200)); }
+    return tasksJson({ ok: false, store: false, error: 'The Tasks store is not connected to this Worker.' }, 503);
+  }
+  const h = new Headers();
+  for (const [k, v] of request.headers) { if (!/^x-tasks-/i.test(k) || /^x-tasks-(session|bridge|device)$/i.test(k)) h.set(k, v); }
+  h.set('X-Tasks-IP', request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown');
+  if (path.startsWith('/tasks/agent/')) {
+    const tok = request.headers.get('X-Auth-Token') || '';
+    const ro = method === 'GET' && TASKS_AGENT_RO.includes(path) && !!env.HUB_PROD_RO_TOKEN && tok === env.HUB_PROD_RO_TOKEN;
+    const wr = method === 'POST' && TASKS_AGENT_WRITE.includes(path) && !!env.HUB_PROD_WRITE_TOKEN && tok === env.HUB_PROD_WRITE_TOKEN;
+    if (!ro && !wr) return tasksJson({ ok: false, error: 'unauthorized' }, 401);
+    h.set('X-Tasks-Mode', 'agent'); h.set('X-Tasks-Agent', 'claude'); h.delete('X-Tasks-Session'); h.delete('X-Tasks-Bridge');
+  }
+  let res;
+  try {
+    const init = { method, headers: h }; if (method === 'POST') init.body = await request.text();
+    res = await stub.fetch('https://tasks.internal' + path + url.search, init);
+  } catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_store_unreachable', ref: path, severity: 'P1', message: 'The Tasks store did not answer ' + method + ' ' + path + ': ' + String((e && e.message) || e).slice(0, 200) }); } catch (e2) { console.error('[tasks] ledger write failed:', String((e2 && e2.message) || e2).slice(0, 200)); }
+    return tasksJson({ ok: false, error: 'The Tasks store did not answer.' }, 502);
+  }
+  const text = await res.text(); let j = null; try { j = JSON.parse(text); } catch (e) { j = null; }   // silent-ok: a non-JSON store answer is passed on as is below
+  if (res.status >= 500 && !(env.__STAGING__)) { try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_store_error', ref: path, severity: 'P2', message: 'Tasks store error on ' + method + ' ' + path + ': ' + String((j && j.error) || text).slice(0, 200) }); } catch (e) { console.error('[tasks] ledger write failed:', String((e && e.message) || e).slice(0, 200)); } }
+  if (j && j.mail && j.mail.code) {                         // a one-time code: email it, never return it
+    const purposeText = { setup: 'set up your Tasks password', reset: 'reset your Tasks password', login: 'sign in to Tasks' }[j.mail.purpose] || 'continue';
+    let sent = null;
+    try { sent = await gmailSendEmail(env, { to: SMS_DC_DEFAULT_TO, subject: 'Your Tasks code: ' + j.mail.code, html: '<p>Use this code to ' + purposeText + ':</p><p style="font-size:28px;letter-spacing:4px"><b>' + j.mail.code + '</b></p><p>It works for 15 minutes. If you did not ask for it, ignore this email.</p>' }); }
+    catch (e) { sent = { sent: false, error: String((e && e.message) || e).slice(0, 200) }; }
+    if (!sent || !(sent.sent || sent.staged)) {
+      try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_code_email_failed', ref: j.mail.purpose, severity: 'P1', message: 'The Tasks sign-in code email could not be sent: ' + String((sent && (sent.error || sent.reason)) || 'no result').slice(0, 200) }); } catch (e) { console.error('[tasks] ledger write failed:', String((e && e.message) || e).slice(0, 200)); }
+      return tasksJson({ ok: false, error: 'The code email could not be sent. Try again in a minute.' }, 502);
+    }
+    return tasksJson({ ok: true, emailed: true, staged: !!sent.staged });
+  }
+  return new Response(text, { status: res.status, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
+}
+async function tasksDailyStep(env) {
+  if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
+  return await tasksCall(env, '/tasks/_int/daily');
+}
+async function tasksWatchStep(env) {
+  if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
+  const d = await tasksCall(env, '/tasks/_int/watch');
+  if (d && d.alarm) {
+    const r = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_google_bridge_silent', ref: 'tasks_bridge', severity: 'P1', message: 'The Tasks app has had no good Google Tasks sync for ' + d.minutes_silent + ' minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No text is sent (standing rule R-1).' });
+    if (r && r.ok === false) throw new Error('could not write the Tasks bridge failure row: ' + String(r.error || '').slice(0, 160));
+  }
+  return d;
 }
 
 // Thin wrapper (Sep 29 2026): every response to the read-only PRODUCTION token is scrubbed of
@@ -2989,7 +3169,7 @@ async function ownerWriteScopeDenied(env, path, body, ownerId) {
 // Every refusal is a 4xx with a plain reason (English / Spanish, the portal shows it as is) plus a FAILED Ops_Telemetry row
 // (`vendor_write_scope_denied`) - never silent. Routes that check the vendor themselves are left alone: additional work,
 // /vendor-task-request/mark-done, /vendor/update-contact, bill-with-no-job, self-serve work orders, property-access requests.
-const VENDOR_WO_WRITE_PATHS = ['/estimate', '/status', '/wo/checklist', '/schedule', '/time-entry/add', '/receipt/add', '/vendor-bill/add'];   // a work order is REQUIRED
+const VENDOR_WO_WRITE_PATHS = ['/estimate', '/status', '/wo/checklist', '/schedule', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/wo/after-photo-skip'];   // a work order is REQUIRED
 const VENDOR_WO_OPTIONAL_PATHS = ['/upload-photo', '/create-upload-session', '/log-attachment', '/vendor-bill/reconcile-receipts'];          // checked when a work order is named
 const VENDOR_OWN_ROW_DELETE_PATHS = { '/time-entry/delete': { tab: 'Time_Entries', by: 'Entered_By_ID', what: 'time entry' }, '/receipt/delete': { tab: 'Receipts', by: 'Added_By_ID', what: 'receipt' } };
 const VENDOR_NOT_YOURS_MSG = 'This work order is not assigned to you, so nothing was saved. Contact Ridge Co if this is a mistake. / Esta orden de trabajo no está asignada a usted, así que no se guardó nada. Comuníquese con Ridge Co si es un error.';
@@ -3030,7 +3210,7 @@ async function vendorWriteScopeDenied(env, path, body, vendorId) {
   if (b.Vendor_ID !== undefined && b.Vendor_ID !== null && b.Vendor_ID !== '' && String(b.Vendor_ID) !== sid) return await vendorWriteDeny(env, path, sid, 403, 'Forbidden', `sent Vendor_ID=${String(b.Vendor_ID).slice(0, 40)}`);
   if (path === '/vendor-bill/add') { b.Vendor_ID = sid; if (String(b.Entered_By || '').toLowerCase() === 'hub') delete b.Entered_By; }   // 'hub' is how the Hub marks its own bills (it skips the vendor checklist gate); a vendor session cannot claim it
   if (path === '/estimate' || path === '/status' || path === '/schedule') b.vendor_id = sid;
-  if (path === '/status' || path === '/schedule' || path === '/wo/checklist') b.updated_by_role = 'vendor';
+  if (path === '/status' || path === '/schedule' || path === '/wo/checklist' || path === '/wo/after-photo-skip') b.updated_by_role = 'vendor';
   if (path === '/time-entry/add') { b.role = 'vendor'; b.entered_by_id = sid; }
   if (path === '/receipt/add') { b.role = 'vendor'; b.added_by_id = sid; }
   return null;
@@ -4777,7 +4957,10 @@ async function receiptReconConfirm(env, body) {
   // amount is force-negated no matter what was typed/pre-filled, so a refund can never reach
   // addReceipt as a positive charge from this path.
   const isRefundRow = (suggestion && suggestion.category === 'refund') || Number(row.Total) < 0;
-  const category = noWo ? (isRefundRow ? 'refund' : 'company') : ((suggestion && suggestion.category) || 'billable');
+  // Nov 30 2026 (Brett): a 'company' suggestion (PO says BMORE / 1864) is only a hint. When Brett picks a work order himself on that card ("Bill to this work order") the receipt is
+  // billable like any other job receipt; it must not be written as a 'company' row that carries a work order. A refund suggestion keeps its category.
+  const sugCat = (suggestion && suggestion.category) || '';
+  const category = noWo ? (isRefundRow ? 'refund' : 'company') : ((sugCat === 'company' || !sugCat) ? 'billable' : sugCat);
   const finalAmount = (noWo && isRefundRow) ? -Math.abs(Number(amount) || 0) : amount;
   const addResp = await addReceipt(env, {
     wo_id: wo_id || '', property_id, amount: finalAmount, description, store, date,
@@ -9238,6 +9421,62 @@ async function tenantAddGuarded(env, body) {
   if (String(body.Move_Out_Date || '').trim()) body.Move_Out_Date = rosterNormDate(body.Move_Out_Date);
   return await addRow(env, 'Tenants', body);
 }
+// ── Renters-insurance record (queue #136, Nov 26 2026) ───────────────────────
+// A keeper only: carrier, expiry, optional policy ref and a certificate file on each tenant. NO requirement, NO reminders,
+// nothing is texted or emailed. Admin-only: /tenant/update, /tenant/insurance-cert and the viewer are in no ROLE_SCOPES list
+// and not in PUBLIC_PATHS, and enrichWO / tenantSessionFields / ownerRosterList copy named fields, so these columns never reach a
+// vendor, tenant or owner. Config keys Renters_Ins_Required and Renters_Ins_Reminders_Enabled are RESERVED and read by nothing.
+const TENANT_INSURANCE_COLS = ['Renters_Ins_Carrier', 'Renters_Ins_Expiry', 'Renters_Ins_Policy_Ref', 'Renters_Ins_Cert_File_ID', 'Renters_Ins_Updated_At', 'Renters_Ins_Updated_By'];
+const TENANT_INSURANCE_EDITABLE = ['Renters_Ins_Carrier', 'Renters_Ins_Expiry', 'Renters_Ins_Policy_Ref'];   // the rest are stamped by the server
+const TENANT_INSURANCE_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf'];
+const TENANT_INSURANCE_MAX_BYTES = 10 * 1024 * 1024;
+// Pure. 'none' (nothing on file: no tag), 'on_file' (a carrier or certificate, expiry blank or in the future), 'expired' (expiry before today).
+function tenantInsuranceStatus(t, todayIso) {
+  t = t || {};
+  const carrier = String(t.Renters_Ins_Carrier || '').trim(), file = String(t.Renters_Ins_Cert_File_ID || '').trim(), exp = String(t.Renters_Ins_Expiry || '').trim();
+  if (!carrier && !file && !exp) return { state: 'none', expiry: '' };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(exp) && exp < String(todayIso || '')) return { state: 'expired', expiry: exp };
+  return { state: 'on_file', expiry: exp };
+}
+// Pure. Returns { fields, error }. Only the three editable fields pass; the server-stamped ones are refused from a caller.
+function tenantInsurancePlan(input, actor, nowIso) {
+  const f = {}; const inp = input || {};
+  for (const k of Object.keys(inp)) {
+    if (!k.startsWith('Renters_Ins_')) continue;
+    if (!TENANT_INSURANCE_EDITABLE.includes(k)) return { error: k + ' is set by the server and cannot be edited directly.' };
+  }
+  if (Object.prototype.hasOwnProperty.call(inp, 'Renters_Ins_Carrier')) {
+    const c = String(inp.Renters_Ins_Carrier == null ? '' : inp.Renters_Ins_Carrier).trim();
+    if (c.length > 120) return { error: 'Carrier name is too long (120 characters max).' };
+    f.Renters_Ins_Carrier = c;
+  }
+  if (Object.prototype.hasOwnProperty.call(inp, 'Renters_Ins_Policy_Ref')) {
+    const r = String(inp.Renters_Ins_Policy_Ref == null ? '' : inp.Renters_Ins_Policy_Ref).trim();
+    if (r.length > 80) return { error: 'Policy reference is too long (80 characters max).' };
+    f.Renters_Ins_Policy_Ref = r;
+  }
+  if (Object.prototype.hasOwnProperty.call(inp, 'Renters_Ins_Expiry')) {
+    const e = String(inp.Renters_Ins_Expiry == null ? '' : inp.Renters_Ins_Expiry).trim();
+    if (e) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(e); const d = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+      if (!m || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return { error: 'Insurance expiry "' + e + '" is not a real date (use YYYY-MM-DD).' };
+    }
+    f.Renters_Ins_Expiry = e;
+  }
+  if (Object.keys(f).length) { f.Renters_Ins_Updated_At = nowIso; f.Renters_Ins_Updated_By = actor || 'admin'; }
+  return { fields: f };
+}
+// Pure. One line for the change history. Never carries the policy reference itself.
+function tenantInsuranceChangeNote(tenantId, before, after) {
+  const bits = [];
+  for (const k of ['Renters_Ins_Carrier', 'Renters_Ins_Expiry']) if (Object.prototype.hasOwnProperty.call(after, k) && String(before[k] || '') !== String(after[k] || '')) bits.push(k.replace('Renters_Ins_', '') + ': "' + String(before[k] || '') + '" -> "' + String(after[k] || '') + '"');
+  if (Object.prototype.hasOwnProperty.call(after, 'Renters_Ins_Policy_Ref') && String(before.Renters_Ins_Policy_Ref || '') !== String(after.Renters_Ins_Policy_Ref || '')) bits.push('policy ref changed');
+  if (Object.prototype.hasOwnProperty.call(after, 'Renters_Ins_Cert_File_ID') && String(before.Renters_Ins_Cert_File_ID || '') !== String(after.Renters_Ins_Cert_File_ID || '')) bits.push(after.Renters_Ins_Cert_File_ID ? 'certificate added' : 'certificate removed');
+  return ('tenant=' + tenantId + ' ' + bits.join('; ')).slice(0, 480);
+}
+async function tenantInsuranceLog(env, tenantId, before, after, ok, extra) {
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'tenant_insurance_change', Skill_Or_Endpoint: '/tenant/update', Success: ok ? 'TRUE' : 'FALSE', Notes: (tenantInsuranceChangeNote(tenantId, before, after) + (extra ? ' ' + extra : '')).slice(0, 480) });
+}
 // /tenant/update must not be a back door: it can change a date but never blank the move-in of a tenant.
 async function tenantUpdateGuarded(env, body) {
   const f = body && body.fields;
@@ -9247,7 +9486,92 @@ async function tenantUpdateGuarded(env, body) {
     if (!mi) return json({ error: 'The move-in date cannot be cleared. Without it the tenant would see the previous tenant\'s work orders.', code: 'tenant_dates_required' }, 400);
     f.Move_In_Date = mi;
   }
+  if (f && Object.keys(f).some(k => k.startsWith('Renters_Ins_'))) return await tenantInsuranceUpdate(env, body);
   return await updateRow(env, 'Tenants', body && body.id, f);
+}
+// The insurance fields travel with any other tenant fields in the same save: validate, ensureColumns, write once, read back, log the change.
+async function tenantInsuranceUpdate(env, body) {
+  const id = body && body.id, f = Object.assign({}, body.fields);
+  const plan = tenantInsurancePlan(f, 'admin', new Date().toISOString());
+  if (plan.error) return json({ error: plan.error, code: 'tenant_insurance_invalid' }, 400);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(id));
+  if (!tenant) return json({ error: 'Tenant ' + id + ' not found', code: 'tenant_not_found' }, 404);
+  for (const k of Object.keys(f)) if (k.startsWith('Renters_Ins_')) delete f[k];
+  await ensureColumns(env, 'Tenants', TENANT_INSURANCE_COLS);
+  invalidateTabCache('Tenants');
+  const changed = Object.keys(plan.fields).some(k => !/_Updated_/.test(k) && String(tenant[k] || '') !== String(plan.fields[k] || ''));
+  const toWrite = Object.assign({}, f, changed ? plan.fields : {});
+  if (!Object.keys(toWrite).length) return json({ success: true, message: 'No change' });
+  try { await updateRowVerified(env, 'Tenants', id, toWrite); }
+  catch (e) {
+    try { await tenantInsuranceLog(env, id, tenant, plan.fields, false, String((e && e.message) || e).slice(0, 120)); } catch (le) { await softFail(env, 'tenantInsurance:log', le, { severity: 'P2', ref: String(id), source: 'write', context: 'the insurance change could not be written to telemetry' }); }
+    return json({ error: 'Insurance details were not saved: ' + String((e && e.message) || e), code: 'tenant_insurance_write_failed' }, 500);
+  }
+  if (changed) await tenantInsuranceLog(env, id, tenant, plan.fields, true, '');
+  return json({ success: true });
+}
+// POST /tenant/insurance-cert  { tenant_id, file_name, mime_type, data_base64 }  or  { tenant_id, remove: true }   (admin only)
+async function tenantInsuranceCert(env, body) {
+  body = body || {}; const id = body.tenant_id;
+  if (!id) return json({ error: 'tenant_id required' }, 400);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(id));
+  if (!tenant) return json({ error: 'Tenant ' + id + ' not found', code: 'tenant_not_found' }, 404);
+  await ensureColumns(env, 'Tenants', TENANT_INSURANCE_COLS);
+  invalidateTabCache('Tenants');
+  const now = new Date().toISOString();
+  if (body.remove === true) {
+    // "Remove" keeps the Drive file and only clears the link, so it can be restored by hand.
+    const fields = { Renters_Ins_Cert_File_ID: '', Renters_Ins_Updated_At: now, Renters_Ins_Updated_By: 'admin' };
+    try { await updateRowVerified(env, 'Tenants', id, fields); }
+    catch (e) { try { await tenantInsuranceLog(env, id, tenant, { Renters_Ins_Cert_File_ID: '' }, false, 'remove'); } catch (le) { await softFail(env, 'tenantInsurance:log', le, { severity: 'P2', ref: String(id), source: 'write', context: 'the insurance change could not be written to telemetry' }); } return json({ error: 'Certificate was not removed: ' + String((e && e.message) || e), code: 'tenant_insurance_write_failed' }, 500); }
+    await tenantInsuranceLog(env, id, tenant, { Renters_Ins_Cert_File_ID: '' }, true, '');
+    return json({ success: true, removed: true, kept_file_id: tenant.Renters_Ins_Cert_File_ID || '' });
+  }
+  const mime = String(body.mime_type || '').toLowerCase();
+  if (!TENANT_INSURANCE_MIME.includes(mime)) return json({ error: 'Add a photo (JPG, PNG, HEIC, WebP) or a PDF.', code: 'tenant_insurance_bad_type' }, 400);
+  const b64 = String(body.data_base64 || '');
+  if (!b64) return json({ error: 'No file data', code: 'tenant_insurance_no_file' }, 400);
+  if (b64.length > Math.ceil(TENANT_INSURANCE_MAX_BYTES * 4 / 3) + 8) return json({ error: 'That file is over 10 MB. Use a smaller photo or PDF.', code: 'tenant_insurance_too_big' }, 413);
+  let bytes;
+  try { const bin = atob(b64); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
+  catch (e) { return json({ error: 'The file data was not valid.', code: 'tenant_insurance_bad_data' }, 400); }
+  if (bytes.length > TENANT_INSURANCE_MAX_BYTES) return json({ error: 'That file is over 10 MB. Use a smaller photo or PDF.', code: 'tenant_insurance_too_big' }, 413);
+  const propsRoot = env.DRIVE_PROPERTIES_ROOT;
+  if (!propsRoot) return json({ error: 'DRIVE_PROPERTIES_ROOT env var not set', code: 'drive_not_configured' }, 500);
+  const token = await getAccessToken(env);
+  if (!token) return json({ error: 'Failed to get Google access token', code: 'drive_token' }, 500);
+  // A private folder, never shared anyone-with-link (same rule as vendor bills, FEATURE_LOG rule 13).
+  const folder = await findOrCreateFolder(token, '_Internal — Tenant Insurance', propsRoot, propsRoot);
+  if (!folder || !folder.id) return json({ error: 'Could not find/create the private insurance folder', code: 'drive_folder' }, 500);
+  const ext = mime === 'application/pdf' ? 'pdf' : (mime.split('/')[1] || 'bin').replace('jpeg', 'jpg');
+  const name = ('tenant-' + id + '-renters-insurance-' + now.slice(0, 10) + '.' + ext).replace(/[^\w.\-]/g, '_');
+  const up = await uploadFileToDrive(token, bytes.buffer, name, mime, folder.id, propsRoot);
+  if (!up || !up.id) { try { await tenantInsuranceLog(env, id, tenant, {}, false, 'drive upload failed'); } catch (le) { await softFail(env, 'tenantInsurance:log', le, { severity: 'P2', ref: String(id), source: 'write', context: 'the insurance change could not be written to telemetry' }); } return json({ error: 'The certificate did not upload to Drive. Nothing was saved.', code: 'drive_upload' }, 502); }
+  const fields = { Renters_Ins_Cert_File_ID: up.id, Renters_Ins_Updated_At: now, Renters_Ins_Updated_By: 'admin' };
+  try { await updateRowVerified(env, 'Tenants', id, fields); }
+  catch (e) { try { await tenantInsuranceLog(env, id, tenant, fields, false, 'orphan drive file ' + up.id); } catch (le) { await softFail(env, 'tenantInsurance:log', le, { severity: 'P2', ref: String(id), source: 'write', context: 'the insurance change could not be written to telemetry' }); } return json({ error: 'The file uploaded but could not be linked to the tenant: ' + String((e && e.message) || e) + ' (Drive file ' + up.id + ')', code: 'tenant_insurance_write_failed' }, 500); }
+  await tenantInsuranceLog(env, id, tenant, fields, true, '');
+  return json({ success: true, file_id: up.id });
+}
+// GET /tenant/insurance-cert?tenant_id=  (admin only; streams the private file, never shares it)
+async function tenantInsuranceCertView(env, url, callerRole) {
+  if (callerRole) return json({ error: 'Not found' }, 404);   // a vendor / tenant / owner session can never reach this
+  const id = url.searchParams.get('tenant_id') || '';
+  if (!id) return json({ error: 'tenant_id required' }, 400);
+  try {
+    const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(id));
+    const fileId = tenant && String(tenant.Renters_Ins_Cert_File_ID || '').trim();
+    if (!fileId) return json({ error: 'No certificate on file for this tenant' }, 404);
+    const token = await getAccessToken(env);
+    const meta = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?fields=mimeType&supportsAllDrives=true', { headers: { Authorization: 'Bearer ' + token } });
+    const driveRes = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media&supportsAllDrives=true', { headers: { Authorization: 'Bearer ' + token } });
+    if (!driveRes.ok || !driveRes.body) { await logTelemetry(env, { Source: 'worker', Job_Type: 'tenant_insurance_view_failed', Skill_Or_Endpoint: '/tenant/insurance-cert', Success: 'FALSE', Notes: ('tenant=' + id + ' drive_status=' + driveRes.status).slice(0, 200) }); return json({ error: 'Could not load the certificate from Drive' }, 502); }
+    let mime = 'application/octet-stream'; try { if (meta.ok) mime = (await meta.json()).mimeType || mime; } catch (_) { /* generic type is fine for a viewer */ mime = mime; }   // silent-ok: generic type is fine for a viewer
+    return new Response(driveRes.body, { status: 200, headers: { ...CORS, 'Content-Type': mime, 'Cache-Control': 'private, no-store', 'Content-Disposition': 'inline; filename="renters-insurance-' + String(id).replace(/[^\w.\-]/g, '_') + '"' } });
+  } catch (e) {
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'tenant_insurance_view_failed', Skill_Or_Endpoint: '/tenant/insurance-cert', Success: 'FALSE', Notes: ('tenant=' + id + ' ' + String((e && e.message) || e)).slice(0, 200) });
+    return json({ error: 'Could not load the certificate' }, 502);
+  }
 }
 
 // ── Tenant work-order-submission toggle (Aug 20, 2026) ──────────────────────
@@ -9543,6 +9867,100 @@ async function woTriagePreview(env, body) {
 }
 // ── END SEVERITY TRIAGE ──────────────────────────────────────────────────────────────────────────────────────────────────
 
+// ── Creation pop-up (Nov 30 2026, Brett) ─────────────────────────────────────────────────────────────────────
+// POST /workorder/notify-preview {same fields the New Work Order form sends + vendor_id, notify_vendor, sched_date, sched_window} -> the messages creating this
+// job (and the assign + schedule taps the form chains right after) WOULD send: [{ id, recipient_type, name, channel, message_type, when, text }], all of them real
+// ones - a text a switch would block (global / property / customer / tenant / opt-out), a person with no phone, a Silent job all leave the list EMPTY and the Hub
+// shows no pop-up. Brett unticks some; the unticked ids come back as notify_skip on POST /workorder, /assign and /schedule, which skip exactly those.
+// It asks the SAME questions as the real sends (smsGateEvalFor, tenantsForDispatch, isTenantNotifiable, shouldNotifyOwner, the same SMS_MSG builders);
+// test/wo-silent-mode.test.mjs creates the job for real and checks the preview named every text that was queued or sent.
+async function woCreateNotifyPlan(env, body) {
+  body = body || {};
+  if (String(body.notify_mode || '').trim().toLowerCase() === 'silent') return { silent: true, items: [] };
+  const [units, properties, owners, tenants, vendors] = await fetchTabs(env, ['Units', 'Properties', 'Owners', 'Tenants', 'Vendors']);
+  const cfg = await fetchConfig(env);
+  const global = String(cfg.TWILIO_ENABLED || '').toUpperCase() === 'TRUE';
+  const unit = units.find(u => u.ID === body.unit_id), property = properties.find(p => p.ID === body.property_id);
+  const owner = property ? owners.find(o => o.ID === property.Owner_ID) : null;
+  const noFalse = (v) => v !== false && v !== 'FALSE';
+  const woRef = 'WO-new';   // the real number is only known once the job exists
+  const woLike = { ID: woRef, Unit_ID: body.unit_id || '', Property_ID: body.property_id || '', Tenant_ID: body.tenant_id || '', Trade: body.trade || '', Description: body.description || '', Created_Date: new Date().toISOString() };
+  const woRow = Object.assign({}, woLike, { Tenant_Notify_Created: noFalse(body.tenant_notify_created) ? 'TRUE' : 'FALSE', Tenant_Notify_Updates: noFalse(body.tenant_notify_updates) ? 'TRUE' : 'FALSE', Vendor_ID: String(body.vendor_id || ''), Status: body.vendor_id ? 'Assigned' : 'New' });
+  const open = (kind, rec) => smsGateEvalFor({ property, owner, tenant: kind === 'tenant' ? rec : undefined, vendor: kind === 'vendor' ? rec : undefined, message_type: '' }, kind, global, property).sendOk;
+  const personName = (r) => r ? (r.Name || `${r.First_Name || ''} ${r.Last_Name || ''}`.trim() || r.Company || '') : '';
+  const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
+  const dispatch = tenantsForDispatch(tenants, unit, woLike);
+  const tenantNotifyCreated = noFalse(body.tenant_notify_created);
+  const items = [];
+  // 1. Owner "received" - only a tenant-submitted job, immediately (createWorkOrder)
+  if ((body.type || '') === 'tenant' && owner && owner.Phone && property && open('owner', owner) && await shouldNotifyOwner(env, woLike, 'Received')) {
+    items.push({ id: 'owner_received', recipient_type: 'owner', name: personName(owner), channel: 'text', message_type: 'owner_job_received', when: 'now',
+      text: SMS_MSG.ownerJobReceived({ first: owner.First_Name, trade: woLike.Trade, where: propUnitText(property, unit), description: woLike.Description, woId: woRef }) });
+  }
+  // 2. Tenant "received" - queued an hour; a job assigned before then supersedes it (processPendingNotifications), so it is listed only when no vendor is chosen
+  if (tenantNotifyCreated && !woRow.Vendor_ID) for (const t of dispatch) {
+    if (!t.Phone || !isTenantNotifiable(t, woLike) || !open('tenant', t)) continue;
+    items.push({ id: 'tenant_received:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_received', when: 'in 1 hour',
+      text: SMS_MSG.tenantJobReceived({ first: t.First_Name, trade: woLike.Trade, address, woId: woRef }) });
+  }
+  // 3 + 4. Assigning a vendor from the form (the "Notify vendor + tenant now" tick): the vendor's text + email, and each tenant's "assigned" text
+  const vendor = woRow.Vendor_ID ? vendors.find(v => v.ID === woRow.Vendor_ID) : null;
+  if (vendor && body.notify_vendor !== false) {
+    const chans = [];
+    if (vendor.Phone && open('vendor', vendor)) chans.push('text');
+    try { const ep = vendorAssignEmailPlan({ cfg, vendor, property }); if (ep && ep.send) chans.push('email'); } catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_notify_preview_email', severity: 'P2', message: 'the creation pop-up could not tell whether the vendor email would send: ' + String((e && e.message) || e).slice(0, 160) }); }
+    if (chans.length) items.push({ id: 'vendor_assigned', recipient_type: 'vendor', name: personName(vendor), channel: chans.join(' + '), kind_of_text: 'vendor_job_assigned', when: 'now',
+      text: 'New ' + (woLike.Trade || 'work order') + ' job at ' + address + ' - a text' + (chans.includes('email') ? ' and an email' : '') + ' with the link to the vendor portal.' });
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, woRow) || !open('tenant', t)) continue;
+      items.push({ id: 'tenant_assigned:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_assigned', when: 'now',
+        text: SMS_MSG.tenantJobAssigned({ first: t.First_Name, label: woJobLabel(woRow), vendorName: vendor.Name, vendorPhone: formatPhoneDisplay(vendor.Phone), woId: woRef }) });
+    }
+  }
+  // 5. Scheduling from the form: each tenant's "scheduled" text (when the tenant switch is on) and the owner's
+  const schedDate = String(body.sched_date || '').trim(), schedWin = String(body.sched_window || '').trim();
+  if (schedDate && schedWin) {
+    const today = new Date().toISOString().split('T')[0], withinHour = schedWin === 'Within 1 hour';
+    const when = (schedDate === today || withinHour) ? 'now' : 'later (held to a sensible hour)';
+    if (tenantNotifyCreated && woRow.Tenant_Notify_Updates !== 'FALSE') for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, woRow) || !open('tenant', t)) continue;
+      const dateStr = new Date(schedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+      items.push({ id: 'tenant_scheduled:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_scheduled', when,
+        text: SMS_MSG.tenantJobScheduled({ first: t.First_Name, label: woJobLabel(woRow), address, dateStr, window: schedWin, woId: woRef, withinHour }) });
+    }
+    if (property && owner && owner.Phone && open('owner', owner) && await shouldNotifyOwner(env, woRow, 'Scheduled')) {
+      const dateStr = new Date(schedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      items.push({ id: 'owner_scheduled', recipient_type: 'owner', name: personName(owner), channel: 'text', message_type: 'owner_job_scheduled', when: 'now',
+        text: SMS_MSG.ownerJobScheduled({ first: owner.First_Name, woId: woRef, label: woJobLabel(woRow), where: propUnitText(property, unit), dateStr, window: schedWin }) });
+    }
+  }
+  return { silent: false, items };
+}
+async function woNotifyPreview(env, body) {
+  try {
+    const plan = await woCreateNotifyPlan(env, body || {});
+    return json({ success: true, silent: plan.silent, count: plan.items.length, items: plan.items });
+  } catch (e) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_notify_preview', severity: 'P2', message: 'the creation pop-up list could not be built: ' + String((e && e.message) || e).slice(0, 200) });
+    return json({ error: 'Could not work out which messages this would send: ' + String((e && e.message) || e).slice(0, 160) }, 500);   // the Hub shows this on screen and asks Brett before creating
+  }
+}
+// POST /wo/notify-mode {wo_id, mode: 'silent' | 'normal'} (admin only): flip a job to or from Silent. Audited.
+async function woSetNotifyMode(env, body) {
+  const woId = String((body && body.wo_id) || '').trim();
+  if (!woId) return json({ error: 'Missing wo_id' }, 400);
+  const mode = String((body && body.mode) || '').trim().toLowerCase();
+  if (mode !== 'silent' && mode !== 'normal') return json({ error: "mode must be 'silent' or 'normal'" }, 400);
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'WO not found' }, 404);
+  const next = mode === 'silent' ? 'silent' : '', old = woIsSilent(wo) ? 'silent' : '';
+  if (next === old) return json({ success: true, notify_mode: next, unchanged: true });
+  await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS);
+  await updateWOFields(env, woId, { Notify_Mode: next });
+  await logWOAudit(env, woId, body.updated_by || 'admin', 'admin', 'Notify_Mode', old, next, next ? 'Made Silent: no text or email goes to the tenant, owner or vendor' : 'Back to normal: messages go out as usual');
+  return json({ success: true, notify_mode: next });
+}
+
 async function createWorkOrder(env, body) {
   const _t0 = Date.now();
   // Same property/unit/tenant, same trade/description, seconds apart = a double-tap on
@@ -9613,6 +10031,15 @@ async function createWorkOrder(env, body) {
   const _mpRaw = parseFloat(String(body.max_price == null ? '' : body.max_price).replace(/[$,\s]/g, ''));
   const _maxPrice = Number.isFinite(_mpRaw) && _mpRaw > 0 ? Math.round(_mpRaw * 100) / 100 : 0;
   if (_maxPrice) { try { await ensureColumns(env, 'Work_Orders', ['Max_Price']); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+  // Silent work orders (Nov 30 2026): notify_mode 'silent' = an after-the-fact job that tells nobody. A child made from a Silent job (additional work, a split)
+  // stays Silent unless the caller says otherwise; the column is added only when a Silent job is actually created.
+  let _notifyMode = String(body.notify_mode || '').trim().toLowerCase() === 'silent' ? 'silent' : '';
+  if (body.notify_mode === undefined && body.parent_wo_id) {
+    try { if (woIsSilent(findWO(await fetchTab(env, 'Work_Orders'), body.parent_wo_id))) _notifyMode = 'silent'; }
+    catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_parent_lookup', ref: 'WO ' + body.parent_wo_id, severity: 'P1', message: 'could not check whether the parent work order ' + body.parent_wo_id + ' is Silent, so its new child was NOT made Silent: ' + String((e && e.message) || e).slice(0, 160) }); }
+  }
+  if (_notifyMode) { try { await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+  const _notifySkip = new Set((Array.isArray(body.notify_skip) ? body.notify_skip : []).map(String));   // ids from POST /workorder/notify-preview that Brett unticked
   const data = await sheetsRequest(env, 'GET', `/values/Work_Orders`);
   const rows = data.values || [];
   if (!rows.length) throw new Error('Work_Orders tab has no headers');
@@ -9639,7 +10066,8 @@ async function createWorkOrder(env, body) {
     // Vendor Additional Work (Sep 30 2026) — only /wo/additional-work/start sends this, after ensureColumns.
     Parent_WO_ID: body.parent_wo_id||'',
     // Max price (Nov 5 2026) — vendor-facing ceiling, never printed on a description or invoice.
-    Max_Price: _maxPrice ? _maxPrice.toFixed(2) : ''
+    Max_Price: _maxPrice ? _maxPrice.toFixed(2) : '',
+    Notify_Mode: _notifyMode
   }[h] ?? ''));
   const _woAppend = await sheetsRequest(env, 'POST', `/values/Work_Orders:append?valueInputOption=RAW`, { values: [newRow] });
   // Oct 16 2026: if another request took the same WO number in the gap, give THIS row the next free number (and say so in telemetry).
@@ -9667,7 +10095,11 @@ async function createWorkOrder(env, body) {
     // already knows about it; a tenant-submitted request is the one case the owner genuinely
     // wasn't already aware of). Fires immediately — unlike the tenant-side message below,
     // there's no "might get bumped by Assigned soon" concern on the owner side.
-    if ((body.type || '') === 'tenant' && owner?.Phone && property) {
+    if (_notifyMode === 'silent') {
+      // Nothing below is sent or queued for a Silent job. One audit row records that, so the quiet is visible on the work order, not a mystery.
+      await logWOAudit(env, woId, body.created_by || 'admin', 'admin', 'Notify_Mode', '', 'silent', 'Created as a Silent work order: no text or email goes to the tenant, owner or vendor');
+    }
+    if (_notifyMode !== 'silent' && (body.type || '') === 'tenant' && owner?.Phone && property && !_notifySkip.has('owner_received')) {
       const notify = await shouldNotifyOwner(env, woLike, 'Received');
       if (notify) {
         const msg = SMS_MSG.ownerJobReceived({ first: owner.First_Name, trade: woLike.Trade, where: propUnitText(property, unit), description: woLike.Description, woId });
@@ -9683,8 +10115,9 @@ async function createWorkOrder(env, body) {
     // instead of the tenant getting "we got it" immediately followed by "you're assigned".
     // CAP-036 #21: every active tenant in the unit, not just one.
     const tenantNotifyCreated = body.tenant_notify_created !== false && body.tenant_notify_created !== 'FALSE';
-    if (tenantNotifyCreated) for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
+    if (tenantNotifyCreated && _notifyMode !== 'silent') for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
       if (!isTenantNotifiable(tenant, woLike)) continue;
+      if (_notifySkip.has('tenant_received:' + tenant.ID)) continue;   // Brett unticked this one in the creation pop-up
       const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
       const msg = SMS_MSG.tenantJobReceived({ first: tenant.First_Name, trade: woLike.Trade, address, woId });
       const sendAfter = new Date(Date.now() + 1*3600000).toISOString();
@@ -9716,7 +10149,7 @@ async function createWorkOrder(env, body) {
 // 500 (the poller keeps retrying + emails Brett), and an SMS that did not go out is recorded and
 // returned as sms_sent:false (the poller emails Brett on that too).
 const INTAKE_TAB = 'Intake_Queue';
-const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At'];
+const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At','Tenant_ID','From_Last4','Media_JSON','Suggested_Trade','Reviewed_By','Reviewed_At','Possible_Dup_Of'];   // the last seven: queue #109 (tenant texts), added additively by ensureColumns
 let _intakeTabReady = false;
 const INTAKE_MAX_BODY = 60000;   // a real Buildium email is ~3-8KB; anything bigger is parked, never run through the parsers
 
@@ -10080,7 +10513,385 @@ async function intakeQueueList(env) {
   let all;
   try { all = await fetchTab(env, INTAKE_TAB); }
   catch (e) { if (isMissingTabError(e)) return json([]); throw e; }   // GET never creates the tab
-  return json(all.map(({ Raw_Body, Parsed_JSON, ...rest }) => rest).reverse());
+  return json(all.map(({ Raw_Body, Parsed_JSON, Media_JSON, ...rest }) => rest).reverse());
+}
+
+// ── TENANT TEXT -> DRAFT WORK ORDER IN A REVIEW LIST (queue #109, Nov 28 2026) ───────────────────────────────────────
+// A known tenant texts the Ridge Co number; the Hub keeps the words (and photo links) as a DRAFT row in Intake_Queue (Source "Tenant SMS")
+// and texts Brett a link to intake.html. Brett's tap on "Create work order" makes the WO. Nothing is dispatched, nothing is dropped.
+// Everything is OFF until Config sms_intake_enabled = TRUE (blank = the old behaviour for everyone). Phase 1 of the brief only.
+// Rules this block keeps: one sender (the tenant acknowledgement goes through smsGatedSend, never a direct webhook reply); a write is
+// read back before anything downstream fires; every failure is an Error row / failure-ledger entry; no full phone number is stored
+// in a log, a ledger row or Intake_Queue (only the last 4 digits); the review routes are admin-only (not in any portal scope).
+const SMS_INTAKE_SOURCE = 'Tenant SMS';
+const SMS_INTAKE_MAX_MEDIA = 10;
+const SMS_INTAKE_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
+const SMS_INTAKE_MAX_TEXT = 1500;
+const SMS_INTAKE_NEW_COLS = ['Tenant_ID', 'From_Last4', 'Media_JSON', 'Suggested_Trade', 'Reviewed_By', 'Reviewed_At', 'Possible_Dup_Of'];
+const SMS_INTAKE_DISMISS_REASONS = ['spam', 'wrong number', 'not maintenance', 'handled by phone'];
+const SMS_INTAKE_TRADE_WORDS = [
+  ['Plumbing', /\b(leak\w*|drip\w*|faucet|sink|toilet|clog\w*|clogged|drain\w*|pipe\w*|plumb\w*|water heater|hot water|shower|bathtub|tub|sewer|sewage|flood\w*|overflow\w*)\b/i],
+  ['Electrical', /\b(outlet\w*|electric\w*|breaker\w*|power out|no power|sparks?|sparking|light switch|wiring|gfci)\b/i],
+  ['HVAC', /\b(hvac|furnace|heat|heater|heating|a\/c|ac unit|air condition\w*|thermostat|no cool\w*|boiler|radiator)\b/i],
+  ['Appliance', /\b(fridge|refrigerator|freezer|stove|oven|range|dishwasher|washer|dryer|microwave|disposal)\b/i],
+  ['Locks', /\b(locked out|lockout|deadbolt|door lock|lock|key|keys)\b/i],
+  ['Pest Control', /\b(roach\w*|mice|mouse|rats?|rodent\w*|bed ?bugs?|ants|pests?|termite\w*|wasps?|bees)\b/i],
+  ['Roofing', /\b(roof|shingle\w*|gutter\w*)\b/i],
+  ['Windows', /\b(window\w*|screen door|glass)\b/i],
+];
+// PURE. One trade only when the words point at exactly one; unclear or mixed = '' (never guessed into the WO).
+function smsIntakeGuessTrade(text) {
+  const s = String(text == null ? '' : text);
+  const hits = SMS_INTAKE_TRADE_WORDS.filter(([, re]) => re.test(s)).map(([t]) => t);
+  return hits.length === 1 ? hits[0] : '';
+}
+// PURE. 'stop' | 'start' | 'help' | '' - the carrier keywords (English and Spanish). Never turned into a draft.
+function smsIntakeKeyword(body) {
+  const w = String(body == null ? '' : body).trim().toUpperCase().replace(/[^A-ZÑ]/g, '');
+  if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'ALTO'].includes(w)) return 'stop';
+  if (['START', 'UNSTOP', 'YESSTART'].includes(w)) return 'start';
+  if (['HELP', 'INFO', 'AYUDA'].includes(w)) return 'help';
+  return '';
+}
+// PURE. [{ url, type }] from Twilio's NumMedia / MediaUrl<i> / MediaContentType<i> (only twilio.com links are kept).
+function smsIntakeMedia(params) {
+  const n = Math.min(parseInt(params.get('NumMedia') || '0', 10) || 0, SMS_INTAKE_MAX_MEDIA), out = [];
+  for (let i = 0; i < n; i++) {
+    const url = String(params.get('MediaUrl' + i) || '').trim();
+    if (/^https:\/\/([a-z0-9-]+\.)*twilio\.com\//i.test(url)) out.push({ url, type: String(params.get('MediaContentType' + i) || '').slice(0, 60) });
+  }
+  return out;
+}
+// PURE. Basic auth for Twilio's media links (API key pair), UTF-8 safe encoder (no new btoa: test/bug-class-tripwires.test.mjs).
+function smsIntakeBasicAuth(env) { return 'Basic ' + bytesToB64(new TextEncoder().encode(`${env.TWILIO_API_SID}:${env.TWILIO_API_KEY}`)); }
+function smsIntakeJson(s, fallback) { try { const v = JSON.parse(String(s || '')); return v == null ? fallback : v; } catch (_) { return fallback; } }
+function smsIntakeEmptyReply() { return new Response('<?xml version="1.0" encoding="UTF-8"?><Response></Response>', { headers: { 'Content-Type': 'text/xml' } }); }
+const smsIntakeOn = (v) => String(v == null ? '' : v).trim().toUpperCase() === 'TRUE';
+const smsIntakeLast4 = (p) => String(p || '').replace(/\D/g, '').slice(-4);
+const smsIntakeFirstName = (t) => String((t && t.First_Name) || '').trim() || 'Tenant';
+// PURE. The text of the alert to Brett (plain ASCII, kept to one piece where the words allow).
+function smsIntakeAlertText(o) {
+  const n = o.media || 0;
+  return smsSanitizeText(`New text request: ${o.first}, ${o.where}: "${smsShort(o.text, 90)}"${n ? ' ' + n + ' photo' + (n === 1 ? '' : 's') : ''}. Review: ${PORTAL_BASE}/intake.html`);
+}
+
+async function smsIntakeFail(env, where, message, ctx, severity) {
+  const r = await reportFailure(env, { system: 'hub', source: 'sms-inbound', where, ref: '/sms-inbound', severity: severity || 'P1', message: smsMaskPhones(message), context: ctx || {} });
+  if (!r || !r.ok) console.error('[sms-intake] could not file failure ' + where + ': ' + message);
+  return r;
+}
+
+// Entry from handleInboundSMS (intake switched ON, sender is not "a vendor saying YES/NO"). Returns a Response, or null = carry on with the vendor code.
+async function smsIntakeRoute(env, c) {
+  const { params, from, bodyRaw, vendor, tenants } = c;
+  const sid = String(params.get('MessageSid') || params.get('SmsMessageSid') || '').trim();
+  const kw = smsIntakeKeyword(bodyRaw);
+  if (kw) return vendor ? null : smsIntakeEmptyReply();            // recorded in SMS_Logs by the caller; Twilio answers STOP/HELP itself
+  const media = smsIntakeMedia(params);
+  if (!bodyRaw && !media.length) return vendor ? null : smsIntakeEmptyReply();
+  const matches = from ? tenants.filter(t => normalizePhone(t.Phone) === from) : [];
+  const current = matches.filter(isTenantCurrent);
+  if (current.length === 1 && !vendor) return await smsIntakeGuard(env, c, sid, () => smsIntakeDraft(env, { ...c, sid, media, tenant: current[0] }));
+  if (current.length > 1 || (current.length >= 1 && vendor)) return await smsIntakeGuard(env, c, sid, () => smsIntakePark(env, { ...c, sid, media, reason: 'phone matches more than one person', tenant: null }));
+  if (!vendor) return await smsIntakeGuard(env, c, sid, () => smsIntakePark(env, { ...c, sid, media, reason: matches.length ? 'number belongs to a tenant who is no longer active' : 'unknown number', tenant: null }));
+  return null;                                                      // a vendor's free-text reply: the existing relay
+}
+
+// Any throw becomes ONE Error row per MessageSid + a ledger entry + one text to Brett, and Twilio still gets an empty answer (so it does not retry forever).
+async function smsIntakeGuard(env, c, sid, fn) {
+  try { return await fn(); }
+  catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await smsIntakeFail(env, 'sms_intake', 'A tenant text could not be turned into a draft: ' + msg, { message_sid: sid, from_last4: smsIntakeLast4(c.from) }, 'P1');
+    try {
+      await intakeEnsureTab(env);
+      const prior = (await fetchTab(env, INTAKE_TAB)).filter(q => q.Message_ID === sid && q.Status === 'Error');
+      if (!prior.length) {
+        const sms = await intakeSmsAdmin(env, `Tenant text NOT saved (ends ${smsIntakeLast4(c.from)}): ${msg}`.slice(0, 300), '', null);
+        await intakeAppendRow(env, { Received_At: new Date().toISOString(), Source: SMS_INTAKE_SOURCE, Message_ID: sid, Subject: 'Text', Status: 'Error', Reason: msg.slice(0, 400), SMS_Status: sms, From_Last4: smsIntakeLast4(c.from), Raw_Body: String(c.bodyRaw || '').slice(0, 45000), Processed_At: new Date().toISOString() });
+      }
+    } catch (e2) { await smsIntakeFail(env, 'sms_intake_error_row', 'Could not even save the Error row for a tenant text: ' + String((e2 && e2.message) || e2).slice(0, 200), { message_sid: sid }, 'P1'); }
+    return smsIntakeEmptyReply();
+  }
+}
+
+// A row Brett has to look at but nothing can be guessed for (unknown number, two people on one number).
+async function smsIntakePark(env, c) {
+  await intakeEnsureTab(env);
+  const queue = await fetchTab(env, INTAKE_TAB);
+  if (queue.find(q => q.Source === SMS_INTAKE_SOURCE && (q.Message_ID === c.sid || String(q.Parsed_JSON || '').includes('"' + c.sid + '"')))) return smsIntakeEmptyReply();   // Twilio re-delivery
+  const l4 = smsIntakeLast4(c.from);
+  // one row per number per 24 h for unknown numbers: later texts join it instead of making a pile
+  const day = queue.find(q => q.Source === SMS_INTAKE_SOURCE && q.Status === 'Parked' && q.From_Last4 === l4 && q.Reason === c.reason && Date.now() - Date.parse(q.Received_At || '') < 24 * 3600000);
+  if (day) {
+    const p = smsIntakeJson(day.Parsed_JSON, { sids: [], texts: [] }); p.sids = (p.sids || []).concat([c.sid]); p.texts = (p.texts || []).concat([{ at: new Date().toISOString(), body: c.bodyRaw }]);
+    const media = smsIntakeJson(day.Media_JSON, []).concat(c.media).slice(0, SMS_INTAKE_MAX_MEDIA);
+    await updateRow(env, INTAKE_TAB, day.ID, { Raw_Body: (String(day.Raw_Body || '') + '\n' + c.bodyRaw).trim().slice(0, 45000), Parsed_JSON: JSON.stringify(p).slice(0, 45000), Media_JSON: JSON.stringify(media), Processed_At: new Date().toISOString() });
+    const back = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(day.ID));
+    if (!back || !String(back.Parsed_JSON || '').includes('"' + c.sid + '"')) throw new Error('Intake_Queue row ' + day.ID + ' did not keep the added text');
+    return smsIntakeEmptyReply();
+  }
+  const rowId = await intakeAppendRow(env, { Received_At: new Date().toISOString(), Source: SMS_INTAKE_SOURCE, Message_ID: c.sid, Subject: 'Text from number ending ' + l4, Status: 'Parked', Reason: c.reason, Title: smsShort(c.bodyRaw, 80), SMS_Status: '', From_Last4: l4,
+    Parsed_JSON: JSON.stringify({ sids: [c.sid], texts: [{ at: new Date().toISOString(), body: c.bodyRaw }] }), Raw_Body: String(c.bodyRaw || '').slice(0, 45000), Media_JSON: JSON.stringify(c.media), Suggested_Trade: smsIntakeGuessTrade(c.bodyRaw), Processed_At: new Date().toISOString() });
+  // Brett is texted about a parked row only when he asked for it (Config sms_intake_unknown_text_brett), and "two people" rows always (they are rare and need a decision).
+  if (smsIntakeOn(c.cfg.sms_intake_unknown_text_brett) || c.reason === 'phone matches more than one person') {
+    const sms = await intakeSmsAdmin(env, smsSanitizeText(`Text from a number the Hub cannot place (ends ${l4}, ${c.reason}): "${smsShort(c.bodyRaw, 80)}". Review: ${PORTAL_BASE}/intake.html`), '', null);
+    await updateRow(env, INTAKE_TAB, rowId, { SMS_Status: sms });
+    if (sms !== 'sent') await smsIntakeFail(env, 'sms_intake_alert', 'The alert text to Brett for a parked tenant text did not send (' + sms + '). The row is on the review page.', { queue_id: rowId }, 'P2');
+  }
+  return smsIntakeEmptyReply();
+}
+
+async function smsIntakeDraft(env, c) {
+  const tenant = c.tenant, now = new Date().toISOString();
+  await intakeEnsureTab(env);
+  const queue = await fetchTab(env, INTAKE_TAB);
+  const mine = queue.filter(q => q.Source === SMS_INTAKE_SOURCE);
+  if (mine.find(q => q.Message_ID === c.sid || String(q.Parsed_JSON || '').includes('"' + c.sid + '"'))) return smsIntakeEmptyReply();   // Twilio re-delivery: first outcome stands, nothing written
+  const minutes = Math.max(1, parseInt(c.cfg.sms_intake_merge_minutes, 10) || 15);
+  const open = mine.filter(q => q.Status === 'Draft' && String(q.Tenant_ID) === String(tenant.ID) && Date.now() - Date.parse(q.Processed_At || q.Received_At || '') < minutes * 60000)
+    .sort((a, b) => Date.parse(b.Processed_At || b.Received_At || '') - Date.parse(a.Processed_At || a.Received_At || ''))[0];
+  if (open) {
+    const p = smsIntakeJson(open.Parsed_JSON, { sids: [open.Message_ID], texts: [] }); p.sids = (p.sids || []).concat([c.sid]); p.texts = (p.texts || []).concat([{ at: now, body: c.bodyRaw }]);
+    const media = smsIntakeJson(open.Media_JSON, []).concat(c.media).slice(0, SMS_INTAKE_MAX_MEDIA);
+    const joined = (String(open.Raw_Body || '') + (c.bodyRaw ? '\n' + c.bodyRaw : '')).trim().slice(0, 45000);
+    const u = await updateRow(env, INTAKE_TAB, open.ID, { Raw_Body: joined, Parsed_JSON: JSON.stringify(p).slice(0, 45000), Media_JSON: JSON.stringify(media), Suggested_Trade: open.Suggested_Trade || smsIntakeGuessTrade(joined), Processed_At: now });
+    const back = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(open.ID));
+    if (!u || u.status !== 200 || !back || !String(back.Parsed_JSON || '').includes('"' + c.sid + '"')) throw new Error('Intake_Queue draft ' + open.ID + ' did not keep the added text');
+    return smsIntakeEmptyReply();
+  }
+  const [properties, units] = await fetchTabs(env, ['Properties', 'Units']);
+  const property = properties.find(p => String(p.ID) === String(tenant.Property_ID)) || null;
+  const unit = tenant.Unit_ID ? units.find(u => String(u.ID) === String(tenant.Unit_ID)) : null;
+  const where = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : '(no property on file)';
+  let reason = '';
+  if (!property) reason = 'tenant has no property on file';
+  else if (!(await resolveTenantSubmitAccess(env, String(property.ID), tenant.Unit_ID || ''))) reason = 'tenant requests are switched off for this unit';
+  const rowId = await intakeAppendRow(env, { Received_At: now, Source: SMS_INTAKE_SOURCE, Message_ID: c.sid, Subject: 'Text from ' + smsIntakeFirstName(tenant), Status: 'Draft', Reason: reason, Property_ID: property ? property.ID : '', Unit_ID: tenant.Unit_ID || '', Address_Raw: where,
+    Title: smsShort(c.bodyRaw, 80) || '(photo only)', SMS_Status: 'pending', Parsed_JSON: JSON.stringify({ sids: [c.sid], texts: [{ at: now, body: c.bodyRaw }] }), Raw_Body: String(c.bodyRaw || '').slice(0, 45000),
+    Tenant_ID: tenant.ID, From_Last4: smsIntakeLast4(c.from), Media_JSON: JSON.stringify(c.media), Suggested_Trade: smsIntakeGuessTrade(c.bodyRaw), Processed_At: now });
+  // The row is on the page now. Only then: the alert to Brett, then (switch, default OFF) the tenant acknowledgement.
+  const sms = await intakeSmsAdmin(env, smsIntakeAlertText({ first: smsIntakeFirstName(tenant), where, text: c.bodyRaw || '(photo only)', media: c.media.length }), '', property);
+  await updateRow(env, INTAKE_TAB, rowId, { SMS_Status: sms });
+  if (sms !== 'sent') await smsIntakeFail(env, 'sms_intake_alert', 'The alert text to Brett for a new tenant text did not send (' + sms + '). The draft is on the review page.', { queue_id: rowId }, 'P2');
+  if (smsIntakeOn(c.cfg.sms_intake_ack_enabled) && !reason) {
+    try {
+      const es = String(tenant.Language || '').toLowerCase() === 'es';
+      const msg = SMS_MSG.tenantIntakeAck({ address: where, phone: c.cfg.emergency_phone || c.cfg.office_phone || '', es });
+      const r = await smsGatedSend(env, { wo_id: '', message_type: 'tenant_intake_ack', recipient_type: 'tenant', tenant, property, message_body: msg });
+      if (!r || !r.sent) await smsIntakeFail(env, 'sms_intake_ack', 'The acknowledgement text to a tenant was not sent (' + ((r && r.gate_snapshot) || 'unknown') + ').', { queue_id: rowId }, 'P3');
+    } catch (e) { await smsIntakeFail(env, 'sms_intake_ack', 'The acknowledgement text to a tenant failed: ' + String((e && e.message) || e).slice(0, 200), { queue_id: rowId }, 'P2'); }
+  }
+  return smsIntakeEmptyReply();
+}
+
+// ── The review routes (admin only) ──
+const smsIntakeIsOurs = (q) => q && q.Source === SMS_INTAKE_SOURCE;
+function smsIntakeCard(q, ctx) {
+  const media = smsIntakeJson(q.Media_JSON, []);
+  const tenant = ctx.tenants.find(t => String(t.ID) === String(q.Tenant_ID)) || null;
+  const first = tenant ? smsIntakeFirstName(tenant) : '';
+  const out = { id: String(q.ID), status: q.Status, reason: q.Reason || '', received_at: q.Received_At, last_at: q.Processed_At || q.Received_At, text: q.Raw_Body || '', title: q.Title || '', tenant_id: q.Tenant_ID || '', tenant_name: tenant ? (first + ' ' + String(tenant.Last_Name || '')).trim() : '', from_last4: q.From_Last4 || '',
+    property_id: q.Property_ID || '', unit_id: q.Unit_ID || '', address: q.Address_Raw || '', suggested_trade: q.Suggested_Trade || '', photo_count: media.length, photos_saved: smsIntakeJson(q.Parsed_JSON, {}).photos_saved || 0, wo_id: q.WO_ID || '', possible_dup_of: q.Possible_Dup_Of || '', sms_status: q.SMS_Status || '', reviewed_at: q.Reviewed_At || '' };
+  if (tenant && String(tenant.Language || '').toLowerCase() === 'es') out.language = 'es';
+  if (q.Status === 'Draft' || q.Status === 'Parked') {
+    out.open_wos = ctx.wos.filter(w => String(w.Voided || '').toUpperCase() !== 'TRUE' && !DIGEST_CLOSED.includes(w.Status) && (q.Unit_ID ? String(w.Unit_ID) === String(q.Unit_ID) : (q.Property_ID && String(w.Property_ID) === String(q.Property_ID)))).slice(-5).map(w => ({ id: w.ID, trade: w.Trade || '', status: w.Status || '', description: smsShort(w.Description, 70) }));
+    out.notify = smsIntakeNotifyReadout(ctx, q, tenant);
+  }
+  return out;
+}
+// Who would be texted if Brett creates this as a normal tenant request (read-only; same gate as the real sender).
+function smsIntakeNotifyReadout(ctx, q, tenant) {
+  const property = ctx.properties.find(p => String(p.ID) === String(q.Property_ID)) || null;
+  if (!property) return { tenant: 'No property on file: link the tenant first.', owner: '' };
+  const owner = ctx.owners.find(o => String(o.ID) === String(property.Owner_ID)) || null;
+  const t = tenant ? smsGatePreview({ cfg: ctx.cfg, kind: 'tenant', property, owner, tenant, now: new Date() }) : null;
+  const o = owner ? smsGatePreview({ cfg: ctx.cfg, kind: 'owner', property, owner, now: new Date() }) : null;
+  const ownerPrefers = owner && (owner.Notify_Method || 'sms') !== 'none';
+  return {
+    tenant: !tenant ? 'Tenant: not known.' : (t.will_send || t.will_send_later) ? 'Tenant: will be texted ("request received").' : 'Tenant: not texted (' + (t.reasons[0] ? t.reasons[0].text.replace(/\.$/, '') : t.outcome) + ').',
+    owner: !owner ? 'Owner: none on file.' : (!ownerPrefers ? 'Owner: not texted (owner texts are off for this owner).' : (o.will_send || o.will_send_later) ? 'Owner: may be texted, depending on their notification level.' : 'Owner: not texted (' + (o.reasons[0] ? o.reasons[0].text.replace(/\.$/, '') : o.outcome) + ').'),
+  };
+}
+// GET /sms-intake - drafts + parks + recent done, newest last-activity first. A failed read is an error, never an empty list.
+async function smsIntakeList(env) {
+  let all;
+  try { all = await fetchTab(env, INTAKE_TAB); }
+  catch (e) { if (isMissingTabError(e)) all = []; else throw e; }       // GET never creates the tab
+  const mine = all.filter(smsIntakeIsOurs);
+  const [cfg, tenants, properties, owners, wos] = await Promise.all([fetchConfig(env), fetchTab(env, 'Tenants'), fetchTab(env, 'Properties'), fetchTab(env, 'Owners'), fetchTab(env, 'Work_Orders')]);
+  const ctx = { cfg, tenants, properties, owners, wos };
+  const done = new Set(['Created', 'Added', 'Dismissed']);
+  const rows = mine.map(q => smsIntakeCard(q, ctx)).sort((a, b) => Date.parse(a.received_at || '') - Date.parse(b.received_at || ''));
+  return json({ ok: true, enabled: smsIntakeOn(cfg.sms_intake_enabled), ack_enabled: smsIntakeOn(cfg.sms_intake_ack_enabled), waiting: rows.filter(r => r.status === 'Draft'), parked: rows.filter(r => r.status === 'Parked' || r.status === 'Error'), done: rows.filter(r => done.has(r.status)).reverse().slice(0, 50) });
+}
+async function smsIntakeRowFor(env, id) {
+  await intakeEnsureTab(env);
+  const row = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(id));
+  if (!row || !smsIntakeIsOurs(row)) return null;
+  return row;
+}
+async function smsIntakeMark(env, row, fields) {
+  const u = await updateRow(env, INTAKE_TAB, row.ID, Object.assign({ Reviewed_By: 'admin', Reviewed_At: new Date().toISOString() }, fields));
+  const back = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(row.ID));
+  const want = fields.Status;
+  if (!u || u.status !== 200 || !back || (want && back.Status !== want)) throw new Error('Intake_Queue row ' + row.ID + ' did not save status ' + want);
+  return back;
+}
+// POST /sms-intake/confirm {id, trade?, priority?, description?, quiet?}
+async function smsIntakeConfirm(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status === 'Created' && row.WO_ID) return json({ success: true, duplicate: true, wo_id: row.WO_ID });
+  if (row.Status === 'Creating') return json({ error: 'this request is already being created - wait a moment and refresh' }, 409);
+  if (row.Status !== 'Draft') return json({ error: 'only a waiting request can be created (this one is ' + row.Status + (row.Status === 'Parked' ? '; link it to a tenant first' : '') + ')' }, 409);
+  if (!row.Property_ID) return json({ error: 'no property on file for this tenant - link the tenant first' }, 422);
+  const description = String(body.description != null ? body.description : row.Raw_Body || '').trim().slice(0, SMS_INTAKE_MAX_TEXT);
+  if (!description) return json({ error: 'description required' }, 400);
+  const priority = ['urgent', 'normal', 'low'].includes(String(body.priority || '').toLowerCase()) ? String(body.priority).toLowerCase() : 'normal';
+  const trade = String(body.trade != null ? body.trade : row.Suggested_Trade || '').trim().slice(0, 40);
+  const quiet = body.quiet === true || body.quiet === 'true';
+  await smsIntakeMark(env, row, { Status: 'Creating' });             // claim: a second tap sees "Creating" and does not make a second WO
+  let woId = '';
+  try {
+    const woBody = { property_id: row.Property_ID, unit_id: row.Unit_ID || '', tenant_id: row.Tenant_ID || '', type: quiet ? 'manual' : 'tenant', trade, priority, description, created_by: 'tenant-sms',
+      notes: 'Source: tenant text (ends ' + (row.From_Last4 || '----') + ') ' + String(row.Received_At || '').slice(0, 16).replace('T', ' ') + ' UTC' };
+    if (quiet) { woBody.tenant_notify_created = false; woBody.tenant_notify_updates = false; }
+    const cr = await createWorkOrder(env, woBody);
+    const cj = await cr.json();
+    if (cr.status !== 200 || !cj || cj.success !== true || !cj.id) throw new Error('createWorkOrder failed: ' + JSON.stringify(cj).slice(0, 200));
+    woId = cj.id;
+    await ensureColumns(env, 'Work_Orders', ['Source', 'Intake_Message_ID']);
+    await updateWOFields(env, woId, { Source: SMS_INTAKE_SOURCE, Intake_Message_ID: row.Message_ID });
+    const wo = (await fetchTab(env, 'Work_Orders')).find(w => String(w.ID) === String(woId));
+    if (!wo || wo.Source !== SMS_INTAKE_SOURCE || String(wo.Intake_Message_ID) !== String(row.Message_ID)) throw new Error(woId + ' did not read back with Source "Tenant SMS"');
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await smsIntakeFail(env, 'sms_intake_confirm', 'Create work order from a tenant text failed: ' + msg, { queue_id: String(row.ID), wo_id: woId }, 'P1');
+    try { await updateRow(env, INTAKE_TAB, row.ID, woId ? { Status: 'Created', WO_ID: woId, Reason: 'WO made but not verified: ' + msg.slice(0, 200) } : { Status: 'Draft', Reason: 'create failed: ' + msg.slice(0, 250) }); }
+    catch (e2) { await smsIntakeFail(env, 'sms_intake_confirm', 'Could not put the request row back after a failed create (row ' + row.ID + ' may be stuck on Creating).', { queue_id: String(row.ID) }, 'P1'); }
+    return json({ success: false, error: msg, wo_id: woId }, 500);
+  }
+  await smsIntakeMark(env, row, { Status: 'Created', WO_ID: woId, Reason: '' });
+  const photos = await smsIntakeCopyPhotos(env, row, woId);
+  return json({ success: true, wo_id: woId, quiet, photos });
+}
+// Copy the texted photos into the WO's Drive folder and log them in Attachments. A failure is reported on the row and can be retried; it never undoes the WO.
+async function smsIntakeCopyPhotos(env, rowIn, woId) {
+  const row = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(rowIn.ID)) || rowIn;
+  const media = smsIntakeJson(row.Media_JSON, []);
+  const parsed = smsIntakeJson(row.Parsed_JSON, {});
+  const doneUrls = new Set(parsed.photos_done || []);
+  const todo = media.filter(m => !doneUrls.has(m.url));
+  if (!todo.length) return { total: media.length, saved: media.length - todo.length, failed: 0 };
+  const errors = [];
+  let saved = 0;
+  try {
+    if (!env.TWILIO_API_SID || !env.TWILIO_API_KEY) throw new Error('Twilio API key not configured: cannot download the texted photos');
+    const propsRoot = env.DRIVE_PROPERTIES_ROOT; if (!propsRoot) throw new Error('DRIVE_PROPERTIES_ROOT not set');
+    const token = await getAccessToken(env); if (!token) throw new Error('no Google access token');
+    const prop = (await fetchTab(env, 'Properties')).find(p => String(p.ID) === String(row.Property_ID));
+    const propFolder = await findOrCreateFolder(token, (prop && prop.Address) || 'Unknown Property', propsRoot, propsRoot);
+    if (!propFolder || !propFolder.id) throw new Error('could not find or create the property folder');
+    const woFolder = await findOrCreateFolder(token, woId, propFolder.id);
+    if (!woFolder || !woFolder.id) throw new Error('could not find or create the WO folder');
+    const auth = smsIntakeBasicAuth(env);
+    let idx = (parsed.photos_done || []).length;
+    for (const m of todo) {
+      idx++;
+      try {
+        const r = await fetch(m.url, { headers: { Authorization: auth }, redirect: 'follow' });
+        if (!r.ok) throw new Error('Twilio answered ' + r.status);
+        const buf = await r.arrayBuffer();
+        if (buf.byteLength > SMS_INTAKE_MEDIA_MAX_BYTES) throw new Error('photo is over 5 MB (' + Math.round(buf.byteLength / 1048576) + ' MB)');
+        const mime = String(m.type || r.headers.get('content-type') || 'image/jpeg').split(';')[0];
+        const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'jpg';
+        const name = `tenant-text-${woId}-${idx}.${ext}`;
+        const up = await uploadFileToDrive(token, buf, name, mime, woFolder.id, propsRoot);
+        if (!up || !up.id) throw new Error('Drive upload failed');
+        await driveShareAnyone(token, up.id);
+        const ar = await addRow(env, 'Attachments', { WO_ID: woId, File_Name: name, File_Type: 'photo', Drive_File_ID: up.id, Drive_URL: up.webViewLink || up.id, Mime_Type: mime, Created_Date: new Date().toISOString().split('T')[0], Active: 'TRUE' });
+        if (!ar || ar.status !== 200) throw new Error('Attachments row did not save');
+        parsed.photos_done = (parsed.photos_done || []).concat([m.url]); saved++;
+      } catch (e) { errors.push('photo ' + idx + ': ' + String((e && e.message) || e).slice(0, 120)); }
+    }
+    if (woFolder.webViewLink) { await updateWOField(env, woId, 'Drive_Folder_URL', woFolder.webViewLink); await updateWOField(env, woId, 'Drive_Folder_ID', woFolder.id); }
+  } catch (e) { errors.push(String((e && e.message) || e).slice(0, 200)); }
+  const total = media.length, done = (parsed.photos_done || []).length;
+  parsed.photos_saved = done;
+  const reason = errors.length ? `${done} of ${total} photos saved (${errors.join('; ').slice(0, 300)})` : '';
+  try { await updateRow(env, INTAKE_TAB, row.ID, { Parsed_JSON: JSON.stringify(parsed).slice(0, 45000), Reason: reason }); }
+  catch (e) { errors.push('row note not saved: ' + String((e && e.message) || e).slice(0, 100)); }
+  if (errors.length) await smsIntakeFail(env, 'sms_intake_photos', `${done} of ${total} texted photos were saved to ${woId}: ${errors.join('; ').slice(0, 300)}`, { queue_id: String(row.ID), wo_id: woId }, 'P2');
+  return { total, saved: done, failed: total - done, errors };
+}
+// POST /sms-intake/retry-photos {id}
+async function smsIntakeRetryPhotos(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (!row.WO_ID || !['Created', 'Added'].includes(row.Status)) return json({ error: 'no work order yet' }, 409);
+  return json({ success: true, wo_id: row.WO_ID, photos: await smsIntakeCopyPhotos(env, row, row.WO_ID) });
+}
+// POST /sms-intake/add-to-wo {id, wo_id}
+async function smsIntakeAddToWO(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status === 'Added' && row.WO_ID === String(body.wo_id)) return json({ success: true, duplicate: true, wo_id: row.WO_ID });
+  if (row.Status !== 'Draft') return json({ error: 'only a waiting request can be added to a work order (this one is ' + row.Status + ')' }, 409);
+  const wo = (await fetchTab(env, 'Work_Orders')).find(w => String(w.ID) === String(body.wo_id));
+  if (!wo) return json({ error: 'work order not found: ' + body.wo_id }, 404);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(row.Tenant_ID));
+  const who = tenant ? (smsIntakeFirstName(tenant) + ' ' + String(tenant.Last_Name || '')).trim() : 'tenant';
+  const nr = await addWONote(env, { wo_id: wo.ID, note: String(row.Raw_Body || '(photo only)').slice(0, SMS_INTAKE_MAX_TEXT), author: who + ' (by text)', author_role: 'tenant-text' });
+  const nj = await nr.json();
+  if (nr.status !== 200 || (nj && nj.error)) { await smsIntakeFail(env, 'sms_intake_add_note', 'Could not add a tenant text to ' + wo.ID + ': ' + JSON.stringify(nj).slice(0, 200), { queue_id: String(row.ID) }, 'P1'); return json({ success: false, error: (nj && nj.error) || 'note not added' }, 500); }
+  await smsIntakeMark(env, row, { Status: 'Added', WO_ID: wo.ID });
+  return json({ success: true, wo_id: wo.ID, photos: await smsIntakeCopyPhotos(env, Object.assign({}, row, { Status: 'Added' }), wo.ID) });
+}
+// POST /sms-intake/dismiss {id, reason}  /  POST /sms-intake/restore {id}  - nothing is ever deleted
+async function smsIntakeDismiss(env, body) {
+  const reason = String((body && body.reason) || '').trim().toLowerCase();
+  if (!SMS_INTAKE_DISMISS_REASONS.includes(reason)) return json({ error: 'reason required: ' + SMS_INTAKE_DISMISS_REASONS.join(', ') }, 400);
+  const row = await smsIntakeRowFor(env, body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status === 'Dismissed') return json({ success: true, duplicate: true });
+  if (!['Draft', 'Parked', 'Error'].includes(row.Status)) return json({ error: 'this request is ' + row.Status }, 409);
+  await smsIntakeMark(env, row, { Status: 'Dismissed', Reason: 'dismissed: ' + reason + (row.Status === 'Parked' ? ' (was parked: ' + row.Reason + ')' : '') });
+  return json({ success: true });
+}
+async function smsIntakeRestore(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status !== 'Dismissed') return json({ error: 'only a dismissed request can be restored' }, 409);
+  await smsIntakeMark(env, row, { Status: row.Tenant_ID ? 'Draft' : 'Parked', Reason: row.Tenant_ID ? '' : 'restored: unknown number' });
+  return json({ success: true });
+}
+// POST /sms-intake/link {id, tenant_id} - a parked row (unknown number) becomes a normal draft for that tenant.
+async function smsIntakeLink(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status !== 'Parked') return json({ error: 'only a parked request can be linked' }, 409);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(body.tenant_id));
+  if (!tenant) return json({ error: 'tenant not found' }, 404);
+  const [properties, units] = await fetchTabs(env, ['Properties', 'Units']);
+  const property = properties.find(p => String(p.ID) === String(tenant.Property_ID));
+  const unit = tenant.Unit_ID ? units.find(u => String(u.ID) === String(tenant.Unit_ID)) : null;
+  await smsIntakeMark(env, row, { Status: 'Draft', Reason: '', Tenant_ID: tenant.ID, Property_ID: property ? property.ID : '', Unit_ID: tenant.Unit_ID || '', Address_Raw: property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : '' });
+  return json({ success: true });
+}
+// GET /sms-intake/media?id=&n= - admin-only proxy for one texted photo (never a public link). Only photos listed on the row can be fetched.
+async function smsIntakeMediaProxy(env, url) {
+  const row = await smsIntakeRowFor(env, url.searchParams.get('id'));
+  if (!row) return json({ error: 'request not found' }, 404);
+  const media = smsIntakeJson(row.Media_JSON, []);
+  const m = media[parseInt(url.searchParams.get('n') || '0', 10)];
+  if (!m) return json({ error: 'no such photo on this request' }, 404);
+  if (!env.TWILIO_API_SID || !env.TWILIO_API_KEY) return json({ error: 'Twilio API key not configured' }, 503);
+  const r = await fetch(m.url, { headers: { Authorization: smsIntakeBasicAuth(env) }, redirect: 'follow' });
+  if (!r.ok) return json({ error: 'Twilio answered ' + r.status + ' (photos expire after a while)' }, 502);
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength > SMS_INTAKE_MEDIA_MAX_BYTES) return json({ error: 'photo is over 5 MB' }, 413);
+  return new Response(buf, { headers: { 'Content-Type': String(m.type || r.headers.get('content-type') || 'image/jpeg').split(';')[0], 'Cache-Control': 'private, no-store' } });
 }
 
 // POST /workorder/self-serve { vendor_id, property_id, trade?, description, approval_source,
@@ -10461,7 +11272,7 @@ async function addonOwnerNotice(env, body) {
   let emailResult = { sent: false, reason: 'no owner email' };
   if (ownerEmail && !emailGate.ok) emailResult = { sent: false, reason: emailGate.reason };
   else if (ownerEmail) {
-    try { const _er = await gmailSendEmail(env, { to: ownerEmail, subject: msg.subject, html: msg.html, recipientType: 'owner' }); emailResult = (_er && _er.sent === false) ? { sent: false, staged: !!_er.staged, reason: _er.note || 'not sent' } : { sent: true }; }
+    try { const _er = await gmailSendEmail(env, { to: ownerEmail, subject: msg.subject, html: msg.html, recipientType: 'owner', woId: parent.ID, messageType: 'owner_addon_notice' }); emailResult = (_er && _er.sent === false) ? { sent: false, staged: !!_er.staged, reason: _er.note || 'not sent' } : { sent: true }; }
     catch (e) { emailResult = { sent: false, reason: String((e && e.message) || e) }; await softFail(env, 'addonOwnerNotice:email', e, { req, severity: 'P0', ref: childId, source: 'send', context: 'owner email for additional work' }); }
   }
   const anyOut = !!(smsResult && (smsResult.sent || smsResult.held_for_quiet_hours)) || emailResult.sent;
@@ -10555,6 +11366,44 @@ async function woVoid(env, body) {
     }
   }
   return json({ success: true });
+}
+
+// ── AFTER-PHOTO SKIP (Nov 30 2026, Brett's ask: PR 1 of WO_SILENT_MODE_PHOTO_SKIP) ───────────────────────────────────────
+// The required AFTER photo (vendor-job-order.js missingForBill) can be skipped. Brett: any work order, one tap, no reason needed.
+// A vendor: only a work order assigned to them (vendorWriteScopeDenied), a reason is required, and a vendor can NEVER clear a skip
+// Brett set. Either way WO_Audit gets a row. A vendor skip is flagged to Brett on screen (badge on the card, detail and Review Bills);
+// never a text (standing rule R-1). The rule itself stays client-side, as before; this only records the skip.
+const AFTER_PHOTO_SKIP_COLUMNS = ['After_Photo_Skip', 'After_Photo_Skip_Reason', 'After_Photo_Skip_At'];
+// PURE. Decide what a skip request may do. cur = the WO's current After_Photo_Skip ('' | 'admin' | 'vendor').
+// Returns { ok:false, status, error } or { ok:true, fields, audit:{ old, new, note } }.
+function afterPhotoSkipPlan(cur, role, skip, reason, nowIso) {
+  const who = role === 'vendor' ? 'vendor' : 'admin';
+  const was = String(cur || '').trim();
+  const why = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (skip) {
+    if (who === 'vendor' && why.length < 3) return { ok: false, status: 400, error: 'A reason is required to skip the after photo. / Se requiere un motivo para omitir la foto final.' };
+    // A vendor skip never overwrites an admin skip (Brett's skip stays Brett's): nothing to write.
+    if (was === 'admin' && who === 'vendor') return { ok: true, fields: null, audit: null };
+    return { ok: true, fields: { After_Photo_Skip: who, After_Photo_Skip_Reason: why, After_Photo_Skip_At: nowIso }, audit: { old: was, new: who, note: why || 'skipped' } };
+  }
+  if (!was) return { ok: true, fields: null, audit: null };          // nothing to undo
+  if (who === 'vendor' && was === 'admin') return { ok: false, status: 403, error: 'Ridge Co turned off the after photo for this job, so you cannot change it. / Ridge Co omitió la foto final de este trabajo; usted no puede cambiarlo.' };
+  return { ok: true, fields: { After_Photo_Skip: '', After_Photo_Skip_Reason: '', After_Photo_Skip_At: '' }, audit: { old: was, new: '', note: 'after photo required again' } };
+}
+async function woAfterPhotoSkip(env, body) {
+  const woId = String(body.wo_id || '').trim(); if (!woId) return json({ error: 'wo_id required' }, 400);
+  const skip = body.skip === true || body.skip === 'true';
+  try { await ensureColumns(env, 'Work_Orders', AFTER_PHOTO_SKIP_COLUMNS); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'WO not found' }, 404);
+  const role = String(body.updated_by_role || 'admin') === 'vendor' ? 'vendor' : 'admin';
+  const changedBy = body.updated_by || role;
+  const plan = afterPhotoSkipPlan(wo.After_Photo_Skip, role, skip, body.reason, new Date().toISOString());
+  if (!plan.ok) return json({ error: plan.error }, plan.status);
+  if (!plan.fields) return json({ success: true, after_photo_skip: '', unchanged: true });
+  await updateWOFields(env, woId, plan.fields);
+  await logWOAudit(env, woId, changedBy, role, 'After_Photo_Skip', plan.audit.old, plan.audit.new, plan.audit.note);
+  return json({ success: true, after_photo_skip: plan.fields.After_Photo_Skip, reason: plan.fields.After_Photo_Skip_Reason });
 }
 
 async function woUnvoid(env, body) {
@@ -11232,7 +12081,7 @@ const WO_DUP_ENSURE_COLUMNS = WO_BID_COLUMNS.concat(['Checklist', 'Managed_By', 
 // Completed_Date, Invoice_*, QBO_*, Customer_Charge, Deposit_*, Scope_ID, Approval_Stage,
 // Estimate_Revised, Current_Estimate, Hold_Reason, Drive_Folder_*, Void*, Parent_WO_ID,
 // Turnover_*, Recurring_*, Source, Intake_Message_ID, Share_Rev.
-const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes'];
+const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes', 'Notify_Mode'];
 const WO_DUP_TAP_TTL_MS = 8000;
 const __woDupTapCache = new Map();           // "source|vendor" -> { exp, newWoId }   (double-tap guard)
 let __woDupChain = Promise.resolve();        // per-isolate mutex for everything that changes group membership / appends a WO
@@ -11718,7 +12567,7 @@ async function sendVendorAssignEmail(env, { woId, wo, vendor, property, address,
   const mail = vendorAssignEmailBuild({ woId, trade: wo && wo.Trade, address, vendor, link: vendorPortalLink(woId) });
   let res;
   try {
-    res = await gmailSendEmail(env, { to: plan.to, subject: mail.subject, html: mail.html });
+    res = await gmailSendEmail(env, { to: plan.to, subject: mail.subject, html: mail.html, woId, recipientType: 'vendor', messageType: 'vendor_job_assigned' });
   } catch (e) {
     const msg = 'The new-work-order email to ' + (vendor.Name || vendor.ID || 'the vendor') + ' (' + plan.to + ') failed to send: ' + String((e && e.message) || e).slice(0, 200);
     try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'vendor_assign_email', ref: 'WO ' + woId, severity: 'P2', message: msg }); } catch (e2) { console.error('vendor_assign_email: reportFailure failed', e2 && e2.message); }
@@ -11727,8 +12576,9 @@ async function sendVendorAssignEmail(env, { woId, wo, vendor, property, address,
     return { status: 'failed', reason: msg + auditErr, language: mail.language };
   }
   const staged = !!(res && res.staged);
-  const outcome = staged ? 'skipped' : 'sent';
-  const reason = staged ? 'STAGING: emails are stubbed, so nothing was really sent' : 'Email sent to the vendor';
+  const silentSkip = !!(res && res.silent_blocked);
+  const outcome = (staged || silentSkip) ? 'skipped' : 'sent';
+  const reason = silentSkip ? 'No email sent: this is a Silent work order' : staged ? 'STAGING: emails are stubbed, so nothing was really sent' : 'Email sent to the vendor';
   let auditWarn = '';
   try { await logMessageAudit(env, { woId, channel: 'email', recipientName: vendor.Name || vendor.First_Name || '', recipientType: 'vendor', messageType: 'vendor_job_assigned', messageBody: mail.subject + '\n\n' + mail.html, outcome, notes: reason }); }
   catch (e) { auditWarn = ' — but it could not be written to the work order audit log'; try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'vendor_assign_email_audit', ref: 'WO ' + woId, severity: 'P3', message: 'Vendor assignment email went out but the audit row failed: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e4) { console.error('vendor_assign_email_audit: reportFailure failed', e4 && e4.message); } }
@@ -12002,6 +12852,8 @@ async function assignVendor(env, body, internal) {
   // Sep 28 2026 (recurring WOs): notify_tenant:false = vendor-only dispatch, no tenant text.
   // Defaults TRUE so every existing caller behaves exactly as before.
   const notifyTenantOnAssign = body.notify_tenant !== false;
+  // Nov 30 2026 (creation pop-up): ids Brett unticked. 'vendor_assigned' = the vendor's text AND email; 'tenant_assigned:<tenant id>' = that tenant's text.
+  const _skipAssign = woSkipSet(body), notifyVendor = notify && !_skipAssign.has('vendor_assigned');
   const [workorders, vendors, tenants, units, properties, owners] = await fetchTabs(env, [
     'Work_Orders','Vendors','Tenants','Units','Properties','Owners',
   ]);
@@ -12029,8 +12881,9 @@ async function assignVendor(env, body, internal) {
   // Outcome of the vendor text in plain words (Oct 12 2026, Duplicate Work Order): sent / held /
   // failed / skipped + WHY, returned to the caller so a text that did not go out is never silent.
   let vendorSmsDetail = { status: 'skipped', reason: notify ? 'Vendor has no phone number on file' : 'Notifications were turned off for this assignment' };
-  if (notify && !vendor.Phone) vendorSmsDetail = { status: 'failed', reason: 'Vendor has no phone number on file — no text was sent' };
-  if (notify && vendor.Phone) {
+  if (notify && !notifyVendor) vendorSmsDetail = { status: 'skipped', reason: 'Skipped at your request (unticked in the pop-up)' };
+  if (notifyVendor && !vendor.Phone) vendorSmsDetail = { status: 'failed', reason: 'Vendor has no phone number on file — no text was sent' };
+  if (notifyVendor && vendor.Phone) {
     const isSpanish = vendor.Language === 'es';
     // Access-gate: the lockbox code + tenant contact are NOT sent on dispatch — they unlock
     // once the vendor accepts in the portal. Accepting moves the status, which is what lets
@@ -12073,7 +12926,8 @@ async function assignVendor(env, body, internal) {
   // Same assignment, same notify switch. A repeat Assign to the SAME vendor whose email already went is not emailed twice.
   let vendorEmailDetail = { status: 'skipped', reason: 'Notifications were turned off for this assignment' };
   let vendorEmailSent = String(wo.Vendor_ID || '') === String(body.vendor_id) && String(wo.Status || '') === 'Assigned' && String(wo.Vendor_Email_Sent || '').toUpperCase() === 'TRUE';
-  if (notify && vendorEmailSent) vendorEmailDetail = { status: 'skipped', reason: 'This vendor already got the new-work-order email for this assignment' };
+  if (notify && !notifyVendor) vendorEmailDetail = { status: 'skipped', reason: 'Skipped at your request (unticked in the pop-up)' };
+  else if (notify && vendorEmailSent) vendorEmailDetail = { status: 'skipped', reason: 'This vendor already got the new-work-order email for this assignment' };
   else if (notify) {
     let _emailCfg = null;
     try { _emailCfg = await fetchConfig(env); }
@@ -12095,6 +12949,7 @@ async function assignVendor(env, body, internal) {
     // General job at the same address. CAP-036 #21: loops every tenant in the unit (was one).
     for (const tenant of woTenants) {
       if (!tenant?.Phone || !isTenantNotifiable(tenant, wo)) continue;
+      if (_skipAssign.has('tenant_assigned:' + tenant.ID)) continue;   // unticked in the pop-up
       const vendorPhoneDisplay = formatPhoneDisplay(vendor.Phone);
       const msg = SMS_MSG.tenantJobAssigned({ first: tenant.First_Name, label: woJobLabel(wo), vendorName: vendor.Name, vendorPhone: vendorPhoneDisplay, woId: body.wo_id });
       const r = await smsGatedSend(env, { wo_id: body.wo_id, message_type: 'tenant_job_assigned', recipient_type: 'tenant', tenant, owner, property, message_body: msg });
@@ -12206,6 +13061,63 @@ async function setWoMaxPrice(env, body) {
   return json({ success: true, saved: true, wo_id: woId, max_price: stored });
 }
 
+// ── Status pop-up (Nov 30 2026, Brett) ───────────────────────────────────────────────────────────────────────
+// POST /status/preview {wo_id, status, hold_reason?, updated_by?} (admin only) -> the messages that changing this job to this status WOULD send:
+// { silent, items:[{ id, recipient_type, name, channel, kind_of_text, text }] }. Sends nothing, writes nothing. An empty list means no pop-up.
+// ids: tenant_completed:<tenantId>, admin_complete, tenant_accepted:<tenantId>, owner_complete, owner_on_hold. Brett unticks; the ids come back as
+// notify_skip on POST /status and updateStatus skips exactly those. It asks the same questions as updateStatus (same repeat-status rule, tenantsForDispatch,
+// isTenantNotifiable, shouldNotifyOwner, the same SMS_MSG builders, and smsGateEvalFor for the switches); test/wo-status-popup.test.mjs pins the two together.
+async function woStatusNotifyPlan(env, body) {
+  body = body || {};
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), body.wo_id);
+  if (!wo) return { notFound: true, silent: false, items: [] };
+  if (woIsSilent(wo)) return { silent: true, items: [] };
+  const status = String(body.status || '');
+  const repeat = String(wo.Status || '') === status;
+  const config = await fetchConfig(env);
+  const global = String(config.TWILIO_ENABLED || '').toUpperCase() === 'TRUE';
+  const [units, tenants, properties, owners] = await fetchTabs(env, ['Units', 'Tenants', 'Properties', 'Owners']);
+  const unit = units.find(u => u.ID === wo.Unit_ID), property = properties.find(p => p.ID === wo.Property_ID);
+  const owner = property ? owners.find(o => o.ID === property.Owner_ID) : null;
+  const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
+  const personName = (r) => r ? (r.Name || `${r.First_Name || ''} ${r.Last_Name || ''}`.trim() || r.Company || '') : '';
+  const open = (kind, rec) => smsGateEvalFor({ property, owner, tenant: kind === 'tenant' ? rec : undefined, message_type: '' }, kind, global, property).sendOk;
+  const items = [];
+  const dispatch = wo.Tenant_Notify_Updates !== 'FALSE' ? tenantsForDispatch(tenants, unit, wo) : [];
+  if (status === 'Complete') {
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, wo) || !open('tenant', t)) continue;
+      items.push({ id: 'tenant_completed:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', kind_of_text: 'tenant_job_completed', text: SMS_MSG.tenantJobCompleted({ first: t.First_Name, label: woJobLabel(wo), address, woId: body.wo_id }) });
+    }
+    if (config.admin_phone && !repeat && global) items.push({ id: 'admin_complete', recipient_type: 'admin', name: 'You (Brett)', channel: 'text', kind_of_text: 'admin_wo_complete', text: `${body.wo_id} marked Complete${body.updated_by ? ' (by ' + body.updated_by + ')' : ''}. ${woJobLabel(wo)} at ${address}. Pending invoice.` });
+  }
+  if (status === 'Accepted' && !repeat) {
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, wo) || !global) continue;
+      items.push({ id: 'tenant_accepted:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', kind_of_text: 'tenant_accepted', text: `Hi ${t.First_Name}, a technician has accepted your ${woJobLabel(wo)} at ${address} and will contact you to schedule. Ref: ${body.wo_id}.` });
+    }
+  }
+  const ownerEvent = { Complete: 'Complete', 'On Hold': 'On_Hold' }[status];
+  if (ownerEvent && owner && owner.Phone && open('owner', owner) && await shouldNotifyOwner(env, wo, ownerEvent)) {
+    const holdReason = String(body.hold_reason || body.notes || '').trim();
+    const text = ownerEvent === 'On_Hold'
+      ? `Hi ${owner.First_Name}, ${body.wo_id} (${woJobLabel(wo)}) at ${address} is on hold: ${smsShort(holdReason, 80)}.`
+      : SMS_MSG.ownerJobComplete({ first: owner.First_Name, woId: body.wo_id, label: woJobLabel(wo), address });
+    items.push({ id: 'owner_' + ownerEvent.toLowerCase(), recipient_type: 'owner', name: personName(owner), channel: 'text', kind_of_text: ownerEvent === 'On_Hold' ? 'owner_job_on_hold' : 'owner_job_complete', text });
+  }
+  return { silent: false, items };
+}
+async function woStatusPreview(env, body) {
+  try {
+    const plan = await woStatusNotifyPlan(env, body || {});
+    if (plan.notFound) return json({ error: 'WO not found' }, 404);
+    return json({ success: true, silent: plan.silent, count: plan.items.length, items: plan.items });
+  } catch (e) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_status_preview', severity: 'P2', message: 'the status pop-up list could not be built: ' + String((e && e.message) || e).slice(0, 200) });
+    return json({ error: 'Could not work out which messages this would send: ' + String((e && e.message) || e).slice(0, 160) }, 500);
+  }
+}
+
 async function updateStatus(env, body) {
   const _t0 = Date.now();
   // On Hold now REQUIRES a reason (Sep 14 2026, Brett) — checked before anything is written,
@@ -12231,6 +13143,7 @@ async function updateStatus(env, body) {
     if (_gate) return _gate;
   }
   const _repeatStatus = String(wo.Status || '') === String(body.status || '');   // D-16 item 4: the same status posted twice must not re-send the one-off texts
+  const _statusSkip = woSkipSet(body);   // Nov 30 2026: ids Brett unticked in the status pop-up (POST /status/preview); portal sessions cannot send this
   const fields = { Status: body.status };
   if (body.notes) {
     let statusNote = body.notes;
@@ -12264,6 +13177,7 @@ async function updateStatus(env, body) {
     // to name — see tenantsForDispatch's comment for the real Lance/Emily case this fixes.
     if (wo.Tenant_Notify_Updates !== 'FALSE') for (const tenant of tenantsForDispatch(tenants, unit, wo)) {
       if (!isTenantNotifiable(tenant, wo)) continue;
+      if (_statusSkip.has('tenant_completed:' + tenant.ID)) continue;   // unticked in the pop-up
       // TWILIO_SMS_BUILD_BRIEF_v1.0 — tenant_job_completed. woJobLabel keeps two same-trade/
       // same-address jobs distinguishable in the text (see tenant_job_assigned's comment).
       // Sep 16 2026 (Brett): dropped the "reply or call us" line — inbound SMS from a tenant
@@ -12274,7 +13188,7 @@ async function updateStatus(env, body) {
       await smsGatedSend(env, { wo_id: body.wo_id, message_type: 'tenant_job_completed', recipient_type: 'tenant', tenant, owner, property, message_body: msg });
     }
     // D-16: the same status posted again (a double tap, a retry) must not text Brett twice. The transport also refuses an identical text inside 10 minutes.
-    if (config.admin_phone && !_repeatStatus) await smsReportIfFailed(env, 'sms_admin_complete', body.wo_id, await sendSMS(env, config.admin_phone, `${body.wo_id} marked Complete${body.updated_by ? ' (by '+body.updated_by+')' : ''}. ${woJobLabel(wo)} at ${address}. Pending invoice.`, { context: { wo_id: body.wo_id, message_type: 'admin_wo_complete', recipient_type: 'admin' } }));
+    if (config.admin_phone && !_repeatStatus && !_statusSkip.has('admin_complete')) await smsReportIfFailed(env, 'sms_admin_complete', body.wo_id, await sendSMS(env, config.admin_phone, `${body.wo_id} marked Complete${body.updated_by ? ' (by '+body.updated_by+')' : ''}. ${woJobLabel(wo)} at ${address}. Pending invoice.`, { context: { wo_id: body.wo_id, message_type: 'admin_wo_complete', recipient_type: 'admin' } }));
     await updateWOFields(env, body.wo_id, { Owner_Notified: 'PENDING' });
   }
   // Vendor accepted → notify the tenant that a technician has accepted and will reach out.
@@ -12286,6 +13200,7 @@ async function updateStatus(env, body) {
       if (!isTenantNotifiable(tenant, wo)) continue;
       const msg = `Hi ${tenant.First_Name}, a technician has accepted your ${woJobLabel(wo)} at ${address} and will contact you to schedule. Ref: ${body.wo_id}.`;
       if (_repeatStatus) continue;   // D-16: already Accepted - the tenant has been told
+      if (_statusSkip.has('tenant_accepted:' + tenant.ID)) continue;   // unticked in the pop-up
       const _ra = await sendSMS(env, tenant.Phone, msg, { context: { wo_id: body.wo_id, message_type: 'tenant_accepted', recipient_type: 'tenant' } });
       if (await smsReportIfFailed(env, 'sms_tenant_accepted', body.wo_id, _ra)) await logSMS(env, body.wo_id, 'tenant_accepted', tenant.ID, tenant.Phone, msg);
     }
@@ -12312,7 +13227,7 @@ async function updateStatus(env, body) {
   const ownerEvent = OWNER_STATUS_EVENTS[body.status];
   if (ownerEvent && owner?.Phone) {
     const notify = await shouldNotifyOwner(env, wo, ownerEvent);
-    if (notify) {
+    if (notify && !_statusSkip.has('owner_' + ownerEvent.toLowerCase())) {
       const ownerMsgs = {
         Complete: SMS_MSG.ownerJobComplete({ first: owner.First_Name, woId: body.wo_id, label: woJobLabel(wo), address }),
         On_Hold: `Hi ${owner.First_Name}, ${body.wo_id} (${woJobLabel(wo)}) at ${address} is on hold: ${smsShort(holdReason, 80)}.`,   // D-16: shortened
@@ -12674,6 +13589,9 @@ function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], 
   // Max price (Nov 5 2026): vendor-facing only. `...wo` above copies every column, so it is stripped here by default
   // and only the vendor portal view (vendorView) keeps it — tenant, owner and shared-link views never carry it.
   if (!opts.vendorView) delete base.Max_Price;
+  delete base.Notify_Mode;   // Silent work orders (Nov 30 2026): Brett's switch, never shown to a tenant, owner or vendor
+  // After-photo skip (Nov 30 2026): the reason is for Brett and the vendor only; tenant, owner and shared-link views never carry it.
+  if (opts.tenantView || opts.ownerView || opts.sharedView) { delete base.After_Photo_Skip; delete base.After_Photo_Skip_Reason; delete base.After_Photo_Skip_At; }
   // Tenants get the full technician contact (name+phone+trade) so they can coordinate
   // access directly once someone's assigned — that's the whole point of showing it.
   if (opts.tenantView) { delete base.access_notes; delete base.legacy_lockbox; base.lockboxes = []; }
@@ -12681,7 +13599,29 @@ function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], 
   // the vendor relationship mediated through Brett rather than owners going around him.
   if (opts.ownerView)  { delete base.Invoice_ID; base.Display_Status = base.Status === 'Pending Invoice' ? 'Complete' : base.Status; base.vendor_phone = ''; }
   if (opts.tenantView || opts.ownerView || opts.vendorView || opts.sharedView || opts.viewingVendorId) { for (const k of Object.keys(base)) if (k.startsWith('Triage_')) delete base[k]; }   // queue #142: triage is Brett's, never tenant / owner / vendor facing
+  stripInternalNotes(base, opts, accessGated);   // queue #231 slice (a): mutates `base`
   return stripExternalMoney(base, opts);
+}
+
+// Queue #231 slice (a) (Nov 24 2026): internal notes never reach an external view. enrichWO spreads every Work_Orders column
+// (`...wo`), and a bid-group copy carries Admin_Notes, Owner_Notes and Entry_Notes from the source job (WO_DUP_COPY_FIELDS), so a
+// vendor who was only asked to bid could read Brett's private notes and the owner's notes. Admin_Notes and Owner_Notes are Brett's
+// and the owner's: no vendor, tenant or shared-link view ever shows them (owner sessions are handled by the owner allow-list) (no page reads them; Vendor_Admin_Notes is the field
+// written FOR vendors and stays). Until the vendor has accepted the job (accessGated), Entry_Notes and the tenant's name are held
+// back too, the same rule as the lockbox and tenant phone (brief default for question 3: hidden until awarded).
+// PURE. Returns the same object with the fields removed.
+function stripInternalNotes(base, opts, accessGated) {
+  const o = opts || {};
+  // Owner views are not listed: an owner SESSION is cut down by the owner allow-list (ownerPick), and the admin secret previewing the
+  // owner route keeps the whole row on purpose (test/owner-allowlist.test.mjs).
+  const external = !!(o.tenantView || o.vendorView || o.sharedView || o.viewingVendorId);
+  if (!external) return base;
+  delete base.Admin_Notes; delete base.Owner_Notes;
+  if (o.vendorView && accessGated) {
+    delete base.Entry_Notes; delete base.WO_Contact_Name;
+    base.tenant_name = ''; base.tenant_record_name = '';
+  }
+  return base;
 }
 
 // Nov 24 2026 (Brett: "Vendor page shows payment info! This is never supposed to be possible."): WO-1253's vendor
@@ -13176,7 +14116,7 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
         : `Hi${vname ? ' ' + vname : ''}, we don't have an email on file for you. Add one in your Ridge Co vendor portal so we can send you a copy of every invoice you submit and when payment is due.`;
       // Phase 2: a refused text (Twilio answers with plain JSON, it does not throw) must not stamp "asked", or the vendor is never asked again; a stamp that fails to save means he is asked on every bill.
       let askErr = '';
-      try { askErr = sendFailure(await sendSMS(env, vendor.Phone, msg)); } catch (e) { askErr = String((e && e.message) || e).slice(0, 200); }
+      try { askErr = sendFailure(await sendSMS(env, vendor.Phone, msg, { context: { wo_id: woId, message_type: 'vendor_email_request', recipient_type: 'vendor' } })); } catch (e) { askErr = String((e && e.message) || e).slice(0, 200); }
       if (askErr) await softFail(env, 'vendorInvoiceConfirm:emailRequestSms', 'The "add your email" text to the vendor did not go out: ' + askErr, { req, severity: 'P0', ref: String(vendor.ID), source: 'send' });
       else {
         try { await updateRow(env, 'Vendors', vendor.ID, { Email_Request_Sent_Date: new Date().toISOString().split('T')[0] }); }
@@ -13252,7 +14192,7 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
   ];
   const subject = isEs ? `Hemos recibido su factura — OT ${woId}` : `We've received your invoice — WO ${woId}`;
   let emailOutcome = 'failed';
-  try { await gmailSendEmail(env, { to: vendor.Email, subject, html: html.filter(Boolean).join('\n') }); emailOutcome = 'sent'; } catch (e) { emailOutcome = 'failed'; await softFail(env, 'vendorInvoiceConfirm:send', e, { req, severity: 'P0', ref: String(woId), source: 'send', context: 'vendor invoice confirmation email' }); throw e; }
+  try { const _vr = await gmailSendEmail(env, { to: vendor.Email, subject, html: html.filter(Boolean).join('\n'), woId, recipientType: 'vendor', messageType: 'vendor_invoice_confirmation' }); emailOutcome = (_vr && _vr.silent_blocked) ? 'skipped_silent' : 'sent'; } catch (e) { emailOutcome = 'failed'; await softFail(env, 'vendorInvoiceConfirm:send', e, { req, severity: 'P0', ref: String(woId), source: 'send', context: 'vendor invoice confirmation email' }); throw e; }
   finally {
     // Per-WO communication audit (Sep 20 2026) — same visibility as the SMS side (smsGatedSend).
     try { await logMessageAudit(env, { woId, channel: 'email', recipientName: vendor.Name || vendor.First_Name || '', recipientType: 'vendor', messageType: 'vendor_invoice_confirmation', messageBody: subject + '\n\n' + html.filter(Boolean).join('\n'), outcome: emailOutcome }); } catch (e) { await softFail(env, 'vendorInvoiceConfirm:audit', e, { req, severity: 'P2', ref: String(woId), source: 'write' }); }
@@ -13900,6 +14840,7 @@ async function moveVendorBillToNewWO(env, body) {
     type: oldWo.Type || 'manual', trade: oldWo.Trade || '', description: '',
     priority: oldWo.Priority || 'normal', room: oldWo.Room || '',
     created_by: movedBy, notes: reason ? `Split from ${oldWoId}: ${reason}` : `Split from ${oldWoId}`,
+    notify_mode: woIsSilent(oldWo) ? 'silent' : '',
   });
   const created = await createRes.clone().json();
   if (!created || !created.id) return json({ error: 'Failed to create the new work order', detail: created }, 500);
@@ -14996,7 +15937,7 @@ async function unapproveEstimate(env, body) {
       if (vendor?.Phone) {
         const msgEn = `Hold on WO ${woId} — the approved estimate ($${latest.Subtotal}) has been put back on hold${body.reason ? ': ' + body.reason : ''}. Please don't proceed until we confirm the revised number.`;
         const tv = await translateForVendorDetailed(env, vendor, msgEn), msg = tv.text; // Spanish for a Spanish vendor (Sep 28 2026)
-        await sendSMS(env, vendor.Phone, msg);
+        await sendSMS(env, vendor.Phone, msg, { context: { wo_id: woId, message_type: 'vendor_estimate_unapproved', recipient_type: 'vendor' } });
         await logSMS(env, woId, 'estimate_unapproved', vendor.ID, vendor.Phone, tv.translated ? msg + ' || EN: ' + msgEn : msg);
         vendorTold = true;
       }
@@ -15855,7 +16796,7 @@ async function addWONote(env, body) {
         // Sep 16 2026 (Brett): same "reply" gap as the tenant-completed text — owner numbers
         // aren't recognized by handleInboundSMS either, so dropped the reply promise here too.
         const ownerMsg = `Hi ${noteOwner.First_Name}, your work order ${body.wo_id} has been placed on hold. Note: ${noteText}.`;
-        await sendSMS(env, noteOwner.Phone, ownerMsg);
+        await sendSMS(env, noteOwner.Phone, ownerMsg, { context: { wo_id: body.wo_id, message_type: 'owner_onhold_note', recipient_type: 'owner' } });
         await logSMS(env, body.wo_id, 'owner_onhold_note', noteOwner.ID, noteOwner.Phone, ownerMsg);
       }
     } catch(e) { /* non-fatal — note already saved */ }
@@ -16186,6 +17127,72 @@ async function createDriveFolder(token, name, parentId) {
 async function findOrCreateFolder(token, name, parentId, sharedDriveId) {
   const existing = await findDriveFolder(token, name, parentId, sharedDriveId);
   return existing || await createDriveFolder(token, name, parentId);
+}
+
+// ── Drive folder convention (queue #115 Phase 1, Nov 26 2026) — written down in context/DRIVE_FOLDER_CONVENTION_v1.0.md ──
+// Standard file name for a NEW upload: <YYYY-MM-DD>_WO-<id>_<type>_<HHMMSS>-<4 random>.<ext>, Eastern time. Pure.
+// Never carries an address, tenant, owner or vendor name. The portal keeps showing the ORIGINAL name (Attachments.File_Name).
+const DRIVE_STD_TYPES = ['before', 'after', 'receipt', 'invoice', 'bill', 'report', 'photo', 'video', 'other'];
+const DRIVE_MIME_EXT = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/heif': 'heif', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'application/pdf': 'pdf' };
+function driveStdFileName(o) {
+  o = o || {};
+  const now = o.now instanceof Date ? o.now : new Date();
+  const parts = {}; for (const x of new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(now)) parts[x.type] = x.value;
+  const date = parts.year + '-' + parts.month + '-' + parts.day, time = parts.hour + parts.minute + parts.second;
+  const mime = String(o.mimeType || '').toLowerCase();
+  let type = String(o.fileType || '').toLowerCase().replace(/[^a-z_]/g, ''); if (!DRIVE_STD_TYPES.includes(type)) type = 'other';
+  if (type === 'photo' && mime.startsWith('video/')) type = 'video';
+  const wo = String(o.woId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+  let ext = ''; const m = /\.([A-Za-z0-9]{1,5})$/.exec(String(o.originalName || '').trim()); if (m) ext = m[1].toLowerCase();
+  if (!ext) ext = DRIVE_MIME_EXT[mime] || 'bin';
+  const rand = String(o.rand != null ? o.rand : Math.random().toString(36).slice(2, 6).padEnd(4, '0')).replace(/[^a-z0-9]/gi, '').slice(0, 4).toLowerCase().padEnd(4, '0');
+  return date + '_' + (wo ? 'WO-' + wo : 'upload') + '_' + type + '_' + time + '-' + rand + '.' + ext;
+}
+// The ONE folder for a property: the id stored on Properties.Drive_Folder_ID, else found/created by the address on the Properties tab
+// (never the browser's text) and stored. If no property can be resolved it falls back to today's behaviour (browser address) and logs one
+// telemetry row. A failed save of the id never fails the upload; it is logged. Returns { id, webViewLink, source }.
+async function drivePropertyFolder(env, token, propsRoot, o) {
+  o = o || {};
+  const fb = String(o.fallbackAddr || 'Unknown Property').trim() || 'Unknown Property';
+  let prop = null, why = '';
+  try {
+    const [wos, props] = await fetchTabs(env, ['Work_Orders', 'Properties']);
+    let pid = String(o.propertyId || '').trim();
+    if (!pid && o.woId) { const wo = findWO(wos, o.woId); if (wo) pid = String(wo.Property_ID || '').trim(); }
+    if (pid) prop = props.find(p => String(p.ID) === pid) || null;
+    if (!prop) why = pid ? 'property ' + pid + ' is not on the Properties tab' : 'no property found for WO ' + (o.woId || '(none)');
+    else if (!String(prop.Address || '').trim()) { why = 'property ' + pid + ' has no address'; prop = null; }
+  } catch (e) { why = 'lookup failed: ' + String((e && e.message) || e).slice(0, 120); }
+  if (!prop) {
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'drive_folder_fallback', Skill_Or_Endpoint: '/create-upload-session', Success: 'FALSE', Notes: ('wo=' + (o.woId || '') + ' ' + why + ' -> used "' + fb + '"').slice(0, 480) }); }
+    catch (le) { await softFail(env, 'drivePropertyFolder:fallbackLog', le, { severity: 'P2', ref: String(o.woId || ''), source: 'write', context: 'the Drive folder fallback could not be logged' }); }
+    const f = await findOrCreateFolder(token, fb, propsRoot, propsRoot);
+    return f && f.id ? Object.assign({}, f, { source: 'fallback' }) : f;
+  }
+  const storedId = String(prop.Drive_Folder_ID || '').trim();
+  if (storedId) {
+    // One cheap check that the stored folder still exists and is not in the trash; a stale id must never stop uploads.
+    try {
+      const r = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(storedId) + '?fields=id,trashed,mimeType,webViewLink&supportsAllDrives=true', { headers: { Authorization: 'Bearer ' + token } });
+      if (r.ok) { const j = await r.json(); if (j && j.id && !j.trashed && j.mimeType === 'application/vnd.google-apps.folder') return { id: j.id, webViewLink: j.webViewLink || String(prop.Drive_Folder_URL || ''), source: 'stored' }; }
+      await logTelemetry(env, { Source: 'worker', Job_Type: 'drive_folder_stale', Skill_Or_Endpoint: '/create-upload-session', Success: 'FALSE', Notes: ('property=' + prop.ID + ' stored folder ' + storedId + ' check status ' + r.status + '; looking it up by address again').slice(0, 480) });
+    } catch (e) { await softFail(env, 'drivePropertyFolder:verifyStored', e, { severity: 'P2', ref: String(prop.ID), source: 'read', context: 'the stored Drive folder could not be checked; the address lookup was used instead' }); }
+  }
+  // First use (or a stale id): look for the sheet's address, then for the browser's spelling an older upload may have used, else create.
+  const addr = String(prop.Address).trim();
+  let folder = await findDriveFolder(token, addr, propsRoot, propsRoot);
+  if (!folder && fb !== addr && fb !== 'Unknown Property') folder = await findDriveFolder(token, fb, propsRoot, propsRoot);
+  if (!folder) folder = await createDriveFolder(token, addr, propsRoot);
+  if (!folder || !folder.id) return folder;
+  const url = folder.webViewLink || ('https://drive.google.com/drive/folders/' + folder.id);
+  try {
+    await ensureColumns(env, 'Properties', ['Drive_Folder_ID', 'Drive_Folder_URL']);
+    await updateRowVerified(env, 'Properties', prop.ID, { Drive_Folder_ID: folder.id, Drive_Folder_URL: url });
+  } catch (e) {
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'drive_folder_id_not_saved', Skill_Or_Endpoint: '/create-upload-session', Success: 'FALSE', Notes: ('property=' + prop.ID + ' folder=' + folder.id + ' ' + String((e && e.message) || e)).slice(0, 480) }); }
+    catch (le) { await softFail(env, 'drivePropertyFolder:idSaveLog', le, { severity: 'P2', ref: String(prop.ID), source: 'write', context: 'the Drive folder id was not saved on the property and that could not be logged' }); }
+  }
+  return { id: folder.id, webViewLink: url, source: 'found' };
 }
 
 async function uploadFileToDrive(token, arrayBuffer, filename, mimeType, folderId, sharedDriveId) {
@@ -16860,7 +17867,13 @@ async function createUploadSession(env, body) {
   const fileType=(body.file_type||'other').toLowerCase(); // before | after | receipt | invoice | report | other
   try {
     const token=await getAccessToken(env), propsRoot=env.DRIVE_PROPERTIES_ROOT; if(!propsRoot) return json({error:'DRIVE_PROPERTIES_ROOT not configured'},500);
-    const propFolder=await findOrCreateFolder(token,propAddr,propsRoot,propsRoot); if(!propFolder?.id) return json({error:'Cannot create property folder',addr:propAddr},500);
+    // Queue #115: the property folder comes from the id stored on the property (see drivePropertyFolder); a later file of the same
+    // batch that already carries the WO folder id (body.folder_id) does not need the property folder at all.
+    const needsPropFolder = fileType==='invoice' || fileType==='bill' || !body.folder_id;
+    const propFolder = needsPropFolder ? await drivePropertyFolder(env,token,propsRoot,{woId,propertyId:body.property_id,fallbackAddr:propAddr}) : null;
+    if(needsPropFolder && !propFolder?.id) return json({error:'Cannot create property folder',addr:propAddr},500);
+    // Standard Drive file name for new uploads. The ORIGINAL name still goes back as file_name (what each page lists and logs).
+    const driveName = body.keep_name ? fileName : driveStdFileName({woId,fileType,originalName:fileName,mimeType});
 
     // Vendor invoices/bills go to a separate internal folder — never inside the customer WO folder
     if (fileType === 'invoice' || fileType === 'bill') {
@@ -16869,9 +17882,9 @@ async function createUploadSession(env, body) {
       const woLabel = woId||`upload_${Date.now()}`;
       const billsWOFolder = await findOrCreateFolder(token,woLabel,internalRoot.id);
       if(!billsWOFolder?.id) return json({error:'Cannot create WO bills folder'},500);
-      const sessionResp=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Upload-Content-Type':mimeType,'Origin':body.origin||'https://ridge-co.github.io'},body:JSON.stringify({name:fileName,parents:[billsWOFolder.id]})});
+      const sessionResp=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Upload-Content-Type':mimeType,'Origin':body.origin||'https://ridge-co.github.io'},body:JSON.stringify({name:driveName,parents:[billsWOFolder.id]})});
       const uploadUrl=sessionResp.headers.get('Location'); if(!uploadUrl){const errBody=await sessionResp.text();return json({error:'Drive did not return upload URL',status:sessionResp.status,detail:errBody},500);}
-      return json({success:true,upload_url:uploadUrl,wo_folder_id:billsWOFolder.id,wo_folder_url:billsWOFolder.webViewLink||'',file_name:fileName});
+      return json({success:true,upload_url:uploadUrl,wo_folder_id:billsWOFolder.id,wo_folder_url:billsWOFolder.webViewLink||'',file_name:fileName,drive_name:driveName});
     }
 
     // All other file types go into the customer-facing WO folder with subfolders
@@ -16888,9 +17901,9 @@ async function createUploadSession(env, body) {
     }
     // report and other go flat in WO folder
 
-    const sessionResp=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Upload-Content-Type':mimeType,'Origin':body.origin||'https://ridge-co.github.io'},body:JSON.stringify({name:fileName,parents:[targetFolderId]})});
+    const sessionResp=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Upload-Content-Type':mimeType,'Origin':body.origin||'https://ridge-co.github.io'},body:JSON.stringify({name:driveName,parents:[targetFolderId]})});
     const uploadUrl=sessionResp.headers.get('Location'); if(!uploadUrl){const errBody=await sessionResp.text();return json({error:'Drive did not return upload URL',status:sessionResp.status,detail:errBody},500);}
-    return json({success:true,upload_url:uploadUrl,wo_folder_id:woFolder.id,wo_folder_url:woFolder.webViewLink||'',file_name:fileName});
+    return json({success:true,upload_url:uploadUrl,wo_folder_id:woFolder.id,wo_folder_url:woFolder.webViewLink||'',file_name:fileName,drive_name:driveName});
   } catch(e){return json({error:e.message,step:'create_upload_session'},500);}
 }
 
@@ -16903,7 +17916,10 @@ async function logAttachment(env, body) {
     // below is a FIXED object, so the column must exist first and the value must be named here.
     const _addonItem = (body.addon_item === undefined || body.addon_item === null) ? '' : String(body.addon_item).trim();
     if (_addonItem !== '') { try { await ensureColumns(env, 'Attachments', ['Addon_Item']); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
-    await addRow(env,'Attachments',{WO_ID:body.wo_id||'',File_Name:body.file_name||'',File_Type:body.file_type||'photo',Drive_File_ID:body.file_id||'',Drive_URL:body.file_url||'',Mime_Type:body.mime_type||'',Created_Date:new Date().toISOString().split('T')[0],Active:'TRUE',Addon_Item:_addonItem});
+    // Queue #115: the standard Drive name the upload session chose, kept beside the original File_Name (which lists and search still use).
+    let _driveName = String(body.drive_name||'').trim().slice(0,200);
+    if (_driveName) { try { await ensureColumns(env, 'Attachments', ['Drive_Name']); } catch(e) { _driveName = ''; await softFail(env, 'logAttachment:driveNameColumn', e, { severity: 'P2', ref: String(body.wo_id||''), source: 'write', context: 'the attachment was logged without its Drive file name' }); } }
+    await addRow(env,'Attachments',Object.assign({WO_ID:body.wo_id||'',File_Name:body.file_name||'',File_Type:body.file_type||'photo',Drive_File_ID:body.file_id||'',Drive_URL:body.file_url||'',Mime_Type:body.mime_type||'',Created_Date:new Date().toISOString().split('T')[0],Active:'TRUE',Addon_Item:_addonItem}, _driveName ? {Drive_Name:_driveName} : {}));
     // Share the just-uploaded job media anyone-with-link so it opens in the portal without a Google
     // login. This is the resumable-upload path the vendor portal uses (createUploadSession → PUT → here).
     const ft=(body.file_type||'').toLowerCase();
@@ -17062,7 +18078,7 @@ async function scheduleWO(env, body) {
     // CAP-036 #21: every active tenant in the unit, not just the one Units.Tenant_ID names.
     const address=property?property.Address+(unit&&unit.Unit_Label?' '+formatUnitLabel(unit.Unit_Label):''):'your address';
     for (const tenant of tenantsForDispatch(tenants, unit, wo)) {
-    if(isTenantNotifiable(tenant,wo)){
+    if(isTenantNotifiable(tenant,wo) && !woSkipSet(body).has('tenant_scheduled:'+tenant.ID)){   // Nov 30 2026: an unticked id from the pop-up is skipped
       const dateStr=new Date(schedDate+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'});
       // woJobLabel keeps two same-trade/same-address jobs distinguishable in the text.
       const msg=SMS_MSG.tenantJobScheduled({ first: tenant.First_Name, label: woJobLabel(wo), address, dateStr, window: body.window, woId: body.wo_id, withinHour: !!isWithinHour });
@@ -17095,7 +18111,7 @@ async function scheduleWO(env, body) {
   // the tenant toggle happens to be on) and independent of isWithinHour (Brett's own event set
   // — Received/Scheduled/Complete/On_Hold — doesn't have a distinct "technician en route" tier).
   let ownerSMSSent=false;
-  if (property && owner?.Phone) {
+  if (property && owner?.Phone && !woSkipSet(body).has('owner_scheduled')) {
     const notify = await shouldNotifyOwner(env, wo, 'Scheduled');
     if (notify) {
       const dateStr = new Date(schedDate+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
@@ -17324,6 +18340,8 @@ async function processVendorNudges(env) {
     const vendor = vendors.find(v => v.ID === row.Vendor_ID);
     // WO gone, voided, or vendor gone — nothing left to chase.
     if (!wo || wo.Voided === 'TRUE' || !vendor) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_missing' }); continue; }
+    // Silent work orders (Nov 30 2026): a Silent job sends the vendor nothing, so an open reminder is closed for good (not re-armed every day).
+    if (woIsSilent(wo)) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_silent_wo' }); continue; }
     // Cancelled/Declined stop ALL open request types for this WO outright — nothing left worth
     // chasing a vendor for on a job that isn't happening (per Brett, Sep 16 2026).
     if (WOStatus.sets.DEAD.includes(wo.Status)) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_wo_status' }); continue; }
@@ -17722,8 +18740,18 @@ async function smsInboundSignatureGate(env, request, params) {
 async function handleInboundSMS(env, request) {
   const params=new URLSearchParams(await request.text());
   { const _sigDenied = await smsInboundSignatureGate(env, request, params); if (_sigDenied) return _sigDenied; }   // Nov 16 2026: Twilio signature check (log-only until Config SMS_INBOUND_SIGNATURE_MODE = enforce)
-  const from=params.get('From')||'', body=(params.get('Body')||'').trim().toUpperCase();
+  const from=params.get('From')||'', bodyRaw=(params.get('Body')||'').trim(), body=bodyRaw.toUpperCase();   // body = upper-cased copy for YES/NO only; bodyRaw is what gets stored and shown (queue #109)
   const vendors=await fetchTab(env,'Vendors'); const vendor=vendors.find(v=>v.Phone&&normalizePhone(v.Phone)===normalizePhone(from));
+  // queue #109: every accepted inbound text leaves one SMS_Logs row (last 4 digits + MessageSid only). A failed log write is reported by smsLogRecord.
+  await smsLogRecord(env, { WO_ID: '', Recipient_Type: 'inbound', Phone: '***' + smsIntakeLast4(from), Message: 'inbound text sid=' + String(params.get('MessageSid') || '') + (smsIntakeKeyword(bodyRaw) ? ' keyword=' + smsIntakeKeyword(bodyRaw) : ''), Status: 'received', Log_Source: 'sms-inbound', Message_Type: 'inbound' });
+  // queue #109: tenant texts become drafts in a review list, only when Config sms_intake_enabled = TRUE (blank = exactly the old behaviour below).
+  if (!(vendor && ['YES','Y','NO','N'].includes(body))) {
+    const _cfg = await fetchConfig(env);
+    if (smsIntakeOn(_cfg.sms_intake_enabled)) {
+      const _out = await smsIntakeRoute(env, { params, from: normalizePhone(from), bodyRaw, vendor, tenants: await fetchTab(env, 'Tenants'), cfg: _cfg });
+      if (_out) return _out;
+    }
+  }
   if(!vendor) return twilioResponse('Sorry, we could not find your vendor record. Please contact your coordinator.');
   const workorders=await fetchTab(env,'Work_Orders');
   const recentWO=workorders.filter(w=>w.Vendor_ID===vendor.ID&&w.Status==='Assigned').sort((a,b)=>new Date(b.Created_Date)-new Date(a.Created_Date))[0];
@@ -17743,8 +18771,8 @@ async function handleInboundSMS(env, request) {
     if(config.admin_phone) await sendSMS(env,config.admin_phone,`❌ ${vendorName} declined ${recentWO.ID}. Needs reassignment.`);
     return twilioResponse(vendor.Language==='es'?`Entendido. Su coordinador ha sido notificado.`:`Understood. Your coordinator has been notified.`);
   }
-  await logSMS(env,recentWO.ID,'vendor_reply',vendor.ID,from,body);
-  if(config.admin_phone) await sendSMS(env,config.admin_phone,`💬 ${vendorName} replied to ${recentWO.ID}: "${body}"`);
+  await logSMS(env,recentWO.ID,'vendor_reply',vendor.ID,from,bodyRaw);
+  if(config.admin_phone) await sendSMS(env,config.admin_phone,`💬 ${vendorName} replied to ${recentWO.ID}: "${bodyRaw}"`);
   return twilioResponse(`Message received. Your coordinator will follow up.`);
 }
 
@@ -17962,6 +18990,74 @@ async function smsReportRegionBlocked(env, rowId, check) {
     message: 'text not sent: destination outside enabled regions (' + (rowId ? 'Message_Queue row ' + rowId : 'no queue row') + ', number ending ' + check.last4 + ')', context: { reason: check.reason } });
 }
 
+// ═══ SILENT WORK ORDERS (Nov 30 2026, Brett) ═══════════════════════════════════════════════════════════════════
+// A job that is already done (an after-the-fact entry) is marked Silent: Work_Orders.Notify_Mode = 'silent'. A Silent work order sends NOTHING to the
+// tenant, the owner or the vendor (texts, emails, held / queued texts, automatic vendor reminders) and no "marked Complete" text to Brett.
+// Still allowed (Brett's decision 3): the QuickBooks invoice email and payment receipts (they never pass these two functions) and a message Brett types by
+// hand for that one job (custom_admin_message, tenant_manual - the compose box warns "This work order is Silent").
+// ONE gate: every work-order text passes sendSMSRaw and every work-order email passes gmailSendEmail, and both ask woSilentCheck first. smsGatedSend asks
+// earlier still, so a skipped text leaves a Message_Queue row and a WO_Audit row that say why - a Silent skip is never an invisible drop.
+// The lint in test/wo-silent-mode.test.mjs pins this: no send function may be added that does not pass the gate.
+const WO_NOTIFY_COLUMNS = ['Notify_Mode'];
+const WO_SILENT_REASON = 'skipped: Silent work order';
+const WO_SILENT_HAND_TYPED = ['custom_admin_message', 'tenant_manual'];
+const WO_SILENT_EXEMPT_TYPES = WO_SILENT_HAND_TYPED.concat(['invoice_email', 'payment_receipt', 'vendor_paid']);
+const WO_SILENT_ADMIN_TYPES = ['admin_wo_complete'];   // the only text to Brett himself that a Silent work order holds back
+function woIsSilent(wo) { return !!wo && String(wo.Notify_Mode || '').trim().toLowerCase() === 'silent'; }
+// Pure. ctx = { message_type, recipient_type }. Would a Silent work order block this one send?
+function woSilentBlocks(ctx) {
+  const mt = String((ctx && ctx.message_type) || ''), rt = String((ctx && ctx.recipient_type) || '');
+  if (WO_SILENT_EXEMPT_TYPES.includes(mt)) return false;
+  if (rt === 'admin') return WO_SILENT_ADMIN_TYPES.includes(mt);   // an alert to Brett (a failed job, a new intake) is about a problem he must see
+  return true;
+}
+// ctx = { wo_id, message_type, recipient_type }. Returns { blocked, reason }. A failed look-up BLOCKS the send and is reported (a text to a tenant of a Silent job
+// is the one mistake this feature exists to prevent; a held text for a normal job is reported and can be sent again).
+async function woSilentCheck(env, ctx) {
+  const woId = String((ctx && ctx.wo_id) || '').trim();
+  if (!woId || !woSilentBlocks(ctx)) return { blocked: false };
+  try {
+    const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+    return woIsSilent(wo) ? { blocked: true, reason: WO_SILENT_REASON } : { blocked: false };
+  } catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_check', ref: 'WO ' + woId, severity: 'P1', message: 'could not check whether ' + woId + ' is a Silent work order, so a ' + (ctx.message_type || 'message') + ' to a ' + (ctx.recipient_type || 'recipient') + ' was held back, not sent: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e2) { console.error('wo_silent_check: reportFailure failed', e2 && e2.message); }   // silent-ok: the failure ledger itself is down, the console is the last place left
+    return { blocked: true, check_failed: true, reason: 'skipped: could not check whether this work order is Silent' };
+  }
+}
+// The Global / Property / Customer / Tenant-or-Vendor switch decision for one text, moved here UNCHANGED from the top of smsGatedSend so the creation pop-up
+// preview (woCreateNotifyPlan) and the real send ask the very same question. opts = the smsGatedSend options (tenant, owner, property, vendor, message_type...).
+function smsGateEvalFor(opts, kind, global, gateProperty) {
+  const propertyOn = smsToggleOn(opts.property && opts.property.SMS_Enabled);
+  const ownerOn    = smsToggleOn(opts.owner && opts.owner.SMS_Enabled);
+  // Oct 14 2026: a tenant the owner roster tool added is held at SMS_Enabled FALSE (consent pending). The WELCOME text Brett sends by
+  // hand is the one message allowed through that switch - nothing automatic is.
+  const _welcomeOverride = opts.message_type === 'tenant_welcome' && opts.allowPendingConsent === true && !!opts.tenant && String(opts.tenant.SMS_Consent || '') === 'pending';
+  const tenantOn   = _welcomeOverride || smsToggleOn(opts.tenant && opts.tenant.SMS_Enabled);
+  const vendorOn   = smsToggleOn(opts.vendor && opts.vendor.SMS_Enabled);
+  const tenantOptOut = String((opts.tenant && opts.tenant.SMS_OptOut) || '').toUpperCase() === 'TRUE';
+  const vendorOptOut = String((opts.vendor && opts.vendor.SMS_OptOut) || '').toUpperCase() === 'TRUE';
+  const tenantMovedOutFlag = kind === 'tenant' && tenantMovedOut(opts.tenant);
+  return smsGateDecision(Object.assign({ global, propertyOn, ownerOn, tenantOn, vendorOn, tenantOptOut, vendorOptOut, kind, tenantMovedOut: tenantMovedOutFlag }, smsPropertyGateFlags(gateProperty)));
+}
+// The creation pop-up lists messages by id; Brett unticks some and the ids he unticked travel back as notify_skip. Pure.
+function woSkipSet(body) { return new Set((body && Array.isArray(body.notify_skip) ? body.notify_skip : []).map(String)); }
+
+// A text that smsGatedSend skipped because the work order is Silent: one Message_Queue row (Status skipped, the reason in Gate_Snapshot) and one WO_Audit row.
+async function woSilentSkipRecord(env, opts, kind, silent) {
+  const recipient = kind === 'tenant' ? opts.tenant : kind === 'owner' ? opts.owner : kind === 'admin' ? opts.admin : opts.vendor;
+  const name = recipient ? (recipient.Name || `${recipient.First_Name || ''} ${recipient.Last_Name || ''}`.trim()) : '';
+  const body = smsSanitizeText(String(opts.message_body || ''), {});
+  let queuedId = '';
+  try {
+    const r = await addRow(env, MSG_QUEUE_TAB, { WO_ID: opts.wo_id || '', Message_Type: opts.message_type || '', Recipient_Type: kind || '', Recipient_Name: name, Recipient_Phone: normalizePhone(recipient && recipient.Phone), Message_Body: body, Status: 'skipped', Gate_Snapshot: silent.reason, Created_Date: new Date().toISOString(), Active: 'TRUE' });
+    const j = r && typeof r.json === 'function' ? await r.json() : null;
+    queuedId = String((j && j.id) || '');
+  } catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_skip_record', ref: 'WO ' + (opts.wo_id || ''), severity: 'P2', message: 'a text to a Silent work order was skipped (correct) but its Message_Queue row could not be written: ' + String((e && e.message) || e).slice(0, 160) }); }
+  try { await logMessageAudit(env, { woId: opts.wo_id, channel: 'sms', recipientName: name, recipientType: kind, messageType: opts.message_type || '', messageBody: body, outcome: 'skipped_silent', notes: silent.reason }); }
+  catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_skip_audit', ref: 'WO ' + (opts.wo_id || ''), severity: 'P2', message: 'a text to a Silent work order was skipped (correct) but the WO audit row could not be written: ' + String((e && e.message) || e).slice(0, 160) }); }
+  return { queued_id: queuedId, send_ok: false, sent: false, suppressed: true, suppress_reason: 'silent_wo', silent_skipped: true, gate_snapshot: silent.reason, delivered_to: '', recipient_phone: normalizePhone(recipient && recipient.Phone), message_body: body, original_body: '', translated_to: '' };
+}
+
 // Raw Twilio transport - no gating, sends if credentials are present. Only ever called by
 // (a) sendSMS below, once the global kill switch has already been checked, and (b)
 // smsGatedSend / the queue release paths, which have already run the full gate + Test Mode redirect.
@@ -17986,6 +19082,15 @@ async function sendSMSRaw(env, to, message, opts) {
   const est = san.after;
   const redact = opts.redact === true || /^pin_/.test(String(ctx.message_type || ''));   // a text that carries a login PIN is never copied into the log
   const logBase = { WO_ID: ctx.wo_id || '', Recipient_Type: ctx.recipient_type || '', Phone: to, Message: redact ? '[text not copied here: it contains a login PIN]' : message, Est_Segments: est.pieces, Encoding: est.encoding, Chars: est.units, Message_Type: ctx.message_type || '', Queue_ID: ctx.queue_id || '' };
+  // Silent work orders (Nov 30 2026): the last line of defence. A text for a Silent work order never reaches Twilio, whichever path brought it here
+  // (a new text, a held / quiet-hours release, a deferred Notification_Queue row, a legacy call site).
+  if (ctx.wo_id) {
+    const _silent = await woSilentCheck(env, { wo_id: ctx.wo_id, message_type: ctx.message_type, recipient_type: ctx.recipient_type });
+    if (_silent.blocked) {
+      await smsLogRecord(env, Object.assign({}, logBase, { Status: 'skipped_silent', Note: _silent.reason }));
+      return { skipped: true, silent_blocked: true, reason: 'text not sent: ' + _silent.reason };
+    }
+  }
   const dest = smsDestinationCheck(to);
   if (!dest.ok) {
     if (!ctx.queue_id) await smsReportRegionBlocked(env, '', dest);   // a queue-backed send reports with its row id from smsGatedSend
@@ -19078,6 +20183,7 @@ const SMS_KNOWN_BAD_WINDOW_MS = 30 * 86400000;    // a number Twilio said is inv
 function smsSendOutcome(result) {
   if (result && result.sid) return { sent: true, status: 'sent', sid: result.sid, errorCode: '', reason: '' };
   if (result && result.duplicate) return { sent: false, status: 'skipped', sid: '', errorCode: '', reason: 'duplicate: ' + (result.reason || 'the same text was already sent'), duplicate: true };
+  if (result && result.silent_blocked) return { sent: false, status: 'skipped', sid: '', errorCode: 'silent_wo', reason: result.reason || 'text not sent: Silent work order', silentBlocked: true };   // Nov 30 2026: a Silent work order sends nothing - a calm skip, never a P0
   if (result && result.demo_blocked) return { sent: false, status: 'skipped', sid: '', errorCode: 'blocked_demo', reason: 'demo: ' + (result.reason || 'text not sent: demo safety guard'), demoBlocked: true };   // Nov 11 2026: a calm, logged hold - not a Twilio failure, never a P0
   if (result && result.region_blocked) return { sent: false, status: 'failed', sid: '', errorCode: 'blocked_region', reason: result.reason || 'text not sent: destination outside enabled regions', regionBlocked: true };
   if (result && result.staged) return { sent: false, status: 'failed', sid: '', errorCode: '', reason: 'staging stub: nothing was really sent' };
@@ -19289,6 +20395,11 @@ async function smsGatedSend(env, opts) {
   const testRecipient = normalizePhone(cfg.TWILIO_TEST_RECIPIENT || '+14439617927');
 
   const kind = opts.recipient_type;
+  // Silent work orders (Nov 30 2026): asked BEFORE anything is queued, so a skipped text leaves one Message_Queue row (skipped) and one WO_Audit row.
+  if (opts.wo_id) {
+    const _silent = await woSilentCheck(env, { wo_id: opts.wo_id, message_type: opts.message_type, recipient_type: kind });
+    if (_silent.blocked) return woSilentSkipRecord(env, opts, kind, _silent);
+  }
   // Oct 24 2026 (per-property toggles): a vendor text about a job at a property honours that property's "texts to vendors" switch. Most vendor call sites do not pass
   // the property, so it is looked up (cheaply, see ppResolveGateProperty). A failed lookup is REPORTED and the text goes out (fails open, never silent).
   let gateProperty = opts.property || null;
@@ -19296,6 +20407,7 @@ async function smsGatedSend(env, opts) {
     try { gateProperty = await ppResolveGateProperty(env, opts); }
     catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'sms_vendor_property_lookup', ref: 'WO ' + (opts.wo_id || '') , severity: 'P2', message: 'could not look up the property for a vendor text (' + (opts.message_type || 'text') + ', ' + (opts.wo_id || 'no WO') + '), so the per-property vendor-text switch was NOT checked: ' + String((e && e.message) || e).slice(0, 200) }); }
   }
+  // The decision below is mirrored by smsGateEvalFor (the creation pop-up preview). test/wo-silent-mode.test.mjs fails if the two ever differ.
   const propertyOn = smsToggleOn(opts.property && opts.property.SMS_Enabled);
   const ownerOn    = smsToggleOn(opts.owner && opts.owner.SMS_Enabled);
   // Oct 14 2026: a tenant the owner roster tool added is held at SMS_Enabled FALSE (consent pending). The WELCOME text Brett sends by
@@ -19852,6 +20964,7 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^selftest/, 'P1'],
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
+  [/^watch_pipeline/, 'P1'],                // Nov 29 2026 (#239): idea pipeline went quiet; shows on Needs Attention, never texts
   [/^insp_billing_money/, 'P0'],            // Oct 22 2026: a failed QuickBooks invoice / email / stamp on inspection billing is money
   [/^insp_billing_write/, 'P1'],            // Oct 22 2026: a failed customer-config / work-order-number write
   [/^qb_payables_(vendor_)?(paid_)?(payment_)?date_missing/, 'P2'],   // Oct 20 2026: display-only warning ("payment date unavailable"); no money moves. Recorded once with a count, not a P0 on every page load.
@@ -20343,7 +21456,11 @@ const FAIL_INV_STUCK_AFTER_MS = 6 * 3600000;
 const FAIL_TWILIO_P0_USD = 10, FAIL_TWILIO_P1_USD = 25;
 const FAIL_QUEUE_AFTER_MS = 24 * 3600000;
 const FAIL_QUEUE_MAX_PER_RUN = 3;
-const FAIL_NO_QUEUE_KEYS = ['alerts_off', 'no_admin_phone', 'dead_man_off'];   // switches Brett flips himself; not build work
+const FAIL_NO_QUEUE_KEYS = ['alerts_off', 'no_admin_phone', 'dead_man_off', 'watch_videos', 'watch_radar', 'watch_scout', 'watch_unreadable'];   // switches Brett flips himself, and watch-pipeline starvation notices (a prompt to look, not a code bug); not build work
+// Queue #239 (Nov 29 2026): the idea pipeline (Video Watcher, Repo Radar, Scout) must not go quiet unnoticed.
+const WATCH_REPO = 'brett332/data';
+const WATCH_STALE_DAYS = 3, WATCH_SCOUT_STALE_DAYS = 5, WATCH_RADAR_MIN_ITEMS_3D = 5;   // the Scout runs Mon and Thu, so it gets 5 days
+const WATCH_DAY_MS = 86400000;
 
 // Pure. data = { dup: [{tab, ids:[...]}], mq: {stuck, oldest_hours, failed24} | null, twilio: {balance} | null, errors: [{check, error}] }.
 function failInvariantItems(data) {
@@ -20358,8 +21475,74 @@ function failInvariantItems(data) {
     if (tw.balance < FAIL_TWILIO_P0_USD) out.push({ key: 'inv:twilio_balance', system: 'hub', where: 'twilio_balance', severity: 'P0', message: `Twilio balance is $${tw.balance.toFixed(2)}. When it reaches zero every text stops. Add funds in the Twilio console.` });
     else if (tw.balance < FAIL_TWILIO_P1_USD) out.push({ key: 'inv:twilio_balance', system: 'hub', where: 'twilio_balance', severity: 'P1', message: `Twilio balance is $${tw.balance.toFixed(2)} (low). Add funds before it runs out.` });
   }
+  if (data.watch) for (const w of watchHealthPlan(data.watch, data.now)) out.push(w);   // #239; data.watch is null when the check could not run (that case is in data.errors)
   for (const e of (data.errors || [])) out.push({ key: 'inv:check_failed:' + e.check, system: 'hub', where: 'integrity_check:' + e.check, severity: 'P1', message: `The daily check "${e.check}" itself could not run: ${failTrim(e.error, 200)}` });
   return out.slice(0, 25);
+}
+// Pure (#239). inputs = { unreadable: {file, why} | null, digest_at: ms|null, state_seen: bool, radar_at: ms|null, radar_nights: [{generated, items}], home: {last_event, last_seen, detail}|null, scout_at: ms|null }.
+// Returns zero to four P1 conditions that clear themselves when the data is fresh again. Never throws.
+function watchHealthPlan(inputs, nowMs) {
+  const inp = inputs || {}, out = [];
+  const ago = (t) => { const d = Math.floor((nowMs - t) / WATCH_DAY_MS); return d + ' day' + (d === 1 ? '' : 's'); };
+  const dateOf = (t) => new Date(t).toISOString().slice(0, 10);
+  const mk = (key, message) => out.push({ key, system: 'hub', where: 'watch_pipeline', severity: 'P1', message });
+  if (inp.unreadable) {
+    mk('watch_unreadable', 'Idea pipeline: the Hub cannot read the watch pipeline files (' + failTrim(inp.unreadable.file, 60) + '): ' + failTrim(inp.unreadable.why, 160) + '. Fix: give the Worker secret GITHUB_READ_TOKEN read access to the repo ' + WATCH_REPO + ' (never paste a token into chat).');
+    return out;
+  }
+  const limit = WATCH_STALE_DAYS * WATCH_DAY_MS;
+  const homeNote = inp.home && (inp.home.last_event || inp.home.detail) ? ' Home runner last said: ' + failTrim((inp.home.last_event || '') + (inp.home.detail ? ' (' + inp.home.detail + ')' : ''), 140) + '.' : '';
+  if (!(typeof inp.digest_at === 'number' && isFinite(inp.digest_at))) mk('watch_videos', 'Idea pipeline: the Video Watcher has no digests on record at all.' + (inp.state_seen ? ' Cause: its state file has no finished videos.' : ' Cause: its state file is empty or missing.'));
+  else if (nowMs - inp.digest_at > limit) mk('watch_videos', 'Idea pipeline: no new video digests since ' + dateOf(inp.digest_at) + ' (' + ago(inp.digest_at) + '). Cause: the Watcher is not finding new videos in any source, or did not run (check its GitHub Action).');
+  const nights = Array.isArray(inp.radar_nights) ? inp.radar_nights.slice(0, 3) : [];
+  if (!(typeof inp.radar_at === 'number' && isFinite(inp.radar_at))) mk('watch_radar', 'Idea pipeline: the Repo Radar has no shortlist on record.' + homeNote);
+  else if (nowMs - inp.radar_at > limit) mk('watch_radar', 'Idea pipeline: no new Repo Radar shortlist since ' + dateOf(inp.radar_at) + ' (' + ago(inp.radar_at) + '). Cause: the home PC did not run or the runner hit an error.' + homeNote);
+  else if (nights.length >= 3) {
+    const total = nights.reduce((n, x) => n + (Number(x.items) || 0), 0);
+    if (total < WATCH_RADAR_MIN_ITEMS_3D) mk('watch_radar', 'Idea pipeline: the Repo Radar ran but found almost nothing (' + total + ' item' + (total === 1 ? '' : 's') + ' over the last 3 nights, needs at least ' + WATCH_RADAR_MIN_ITEMS_3D + '). Its needs list is probably stale (see queue #240).' + homeNote);
+  }
+  const slim = WATCH_SCOUT_STALE_DAYS * WATCH_DAY_MS;
+  if (!(typeof inp.scout_at === 'number' && isFinite(inp.scout_at))) mk('watch_scout', 'Idea pipeline: no Scout-filed row found in the build queue.');
+  else if (nowMs - inp.scout_at > slim) mk('watch_scout', 'Idea pipeline: the Scout has filed nothing since ' + dateOf(inp.scout_at) + ' (' + ago(inp.scout_at) + '; it normally runs Monday and Thursday).');
+  return out;
+}
+// IO (#239). Reads the three pipeline files from the private data repo with GITHUB_READ_TOKEN. Any refusal becomes one watch_unreadable condition, never a silent pass.
+async function watchHealthCollect(env, nowMs, scoutAt) {
+  const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';
+  const base = 'https://api.github.com/repos/' + WATCH_REPO + '/contents/';
+  if (!tok) return { unreadable: { file: WATCH_REPO, why: 'no GITHUB_READ_TOKEN is set on the Worker' } };
+  if (/[^\x21-\x7e]/.test(tok)) return { unreadable: { file: WATCH_REPO, why: 'GITHUB_READ_TOKEN has a space or odd character in it' } };
+  const hdr = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github.raw+json', 'Authorization': 'Bearer ' + tok };
+  const get = async (path) => {
+    let r;
+    try { r = await fetch(base + path, { headers: hdr }); } catch (e) { const x = new Error('network error: ' + String((e && e.message) || e).slice(0, 100)); x.file = path; throw x; }
+    if (!r.ok) { const x = new Error('GitHub answered HTTP ' + r.status); x.file = path; throw x; }
+    return await r.text();
+  };
+  try {
+    const st = JSON.parse(await get('video-digests/state.json'));
+    const times = Object.values((st && st.done) || {}).map(v => Date.parse(v)).filter(t => isFinite(t));
+    const home = JSON.parse(await get('home/status.json'));
+    const latest = JSON.parse(await get('radar/shortlist/latest.json'));
+    const radarAt = Date.parse(latest && latest.generated);
+    const nights = [{ generated: radarAt, items: Array.isArray(latest && latest.items) ? latest.items.length : 0 }];
+    try {   // the two nights before it, when the folder lists dated shortlists; if not, the low-yield rule simply stays quiet (needs 3 nights)
+      const listing = JSON.parse(await get('radar/shortlist'));
+      const files = (Array.isArray(listing) ? listing : []).map(f => String(f && f.name || '')).filter(n => /\.json$/.test(n) && n !== 'latest.json').sort().reverse().slice(0, 2);
+      for (const f of files) { const j = JSON.parse(await get('radar/shortlist/' + f)); nights.push({ generated: Date.parse(j && j.generated), items: Array.isArray(j && j.items) ? j.items.length : 0 }); }
+    } catch (e) { nights.histErr = String((e && e.message) || e).slice(0, 80); }   // silent-ok: optional radar history, the staleness checks still run; the reason is kept on the result
+    return { digest_at: times.length ? Math.max.apply(null, times) : null, state_seen: !!st, radar_at: isFinite(radarAt) ? radarAt : null, radar_nights: nights, home: { last_event: home && home.last_event, last_seen: home && home.last_seen, detail: home && home.detail }, scout_at: scoutAt };
+  } catch (e) { return { unreadable: { file: e && e.file ? e.file : 'pipeline files', why: String((e && e.message) || e).slice(0, 160) } }; }
+}
+// Pure. Newest Timestamp among Ops_Build_Queue rows the Scout filed. timestamps / approvers are parallel column arrays.
+function watchScoutNewest(timestamps, approvers) {
+  let best = null;
+  for (let i = 0; i < approvers.length; i++) {
+    if (String(approvers[i] || '').trim() !== 'scout-reuse-radar') continue;
+    const t = Date.parse(timestamps[i]);
+    if (isFinite(t) && (best === null || t > best)) best = t;
+  }
+  return best;
 }
 // Pure. Ids that appear more than once in a column (blank ids ignored).
 function failDuplicateIds(ids) {
@@ -20385,7 +21568,8 @@ function failMessageQueueStats(rows, nowMs) {
 }
 // IO. Each check is isolated: one failing check becomes its own item (never hides the others, never silent).
 async function failInvariantsCollect(env, nowMs) {
-  const data = { dup: [], mq: null, twilio: null, errors: [] };
+  const data = { dup: [], mq: null, twilio: null, errors: [], watch: null, now: nowMs };
+  let queueHdr = null;
   const note = (check, e) => data.errors.push({ check, error: String((e && e.message) || e) });
   for (const tab of FAIL_INV_DUP_TABS) {
     try {
@@ -20394,8 +21578,20 @@ async function failInvariantsCollect(env, nowMs) {
       const c = col(idx);
       const vals = (await sheetsRequest(env, 'GET', `/values/${tab}!${c}2:${c}`)).values || [];
       data.dup.push({ tab, ids: failDuplicateIds(vals.map(r => r[0])) });
+      if (tab === 'Ops_Build_Queue') queueHdr = hdr[0] || [];   // reused below for the Scout check, no second header read
     } catch (e) { if (!isMissingTabError(e)) note('duplicate_ids:' + tab, e); }
   }
+  try {   // #239: idea-pipeline health. The queue read is two single columns; GitHub is read here only, so at most once per 20 h
+    let scoutAt = null;
+    if (queueHdr) {
+      const ti = queueHdr.findIndex(h => h === 'Timestamp'), ai = queueHdr.findIndex(h => h === 'Approved_By');   // -1 = column missing, handled below
+      if (ti >= 0 && ai >= 0) {
+        const colVals = async (i) => (await sheetsRequest(env, 'GET', `/values/Ops_Build_Queue!${col(i)}2:${col(i)}`)).values || [];
+        scoutAt = watchScoutNewest((await colVals(ti)).map(r => r[0]), (await colVals(ai)).map(r => r[0]));
+      }
+    }
+    data.watch = await watchHealthCollect(env, nowMs, scoutAt);
+  } catch (e) { note('watch_pipeline', e); }
   try {
     const vals = (await sheetsRequest(env, 'GET', `/values/${MSG_QUEUE_TAB}`)).values || [];
     const hd = vals[0] || [];
@@ -20758,6 +21954,30 @@ function schedEtParts(date) {
   return { date: `${p.year}-${p.month}-${p.day}`, minutes: (+p.hour) * 60 + (+p.minute), dow };
 }
 function schedAtMinutes(at) { const m = /^(\d{1,2}):(\d{2})$/.exec(String(at)); return m ? (+m[1]) * 60 + (+m[2]) : NaN; }
+// QUIET WINDOW (queue #173). `quiet: '23:00-06:00'` = an every-N-minutes job does not run between those Eastern wall-clock times (may cross midnight).
+// Start is inside the window, end is outside it (23:00 is paused, 06:00 runs). Pure. Returns { start, end, text } (minutes since midnight ET) or null when not valid.
+function schedQuietParse(q) {
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(q || ''));
+  if (!m) return null;
+  const start = (+m[1]) * 60 + (+m[2]), end = (+m[3]) * 60 + (+m[4]);
+  if (start === end) return null;
+  const f = (x) => String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0');
+  return { start, end, text: f(start) + '-' + f(end), start_text: f(start), end_text: f(end) };
+}
+// Pure. Is `nowDate` inside this job's quiet window (ET wall clock, DST-correct via schedEtParts)? -> { end_text, since_end_min } or null.
+function schedQuietNow(job, nowDate) {
+  const w = job && job.quiet ? schedQuietParse(job.quiet) : null;
+  if (!w) return null;
+  const mm = schedEtParts(nowDate).minutes;
+  const inside = w.start < w.end ? (mm >= w.start && mm < w.end) : (mm >= w.start || mm < w.end);
+  return inside ? { end_text: w.end_text, window: w.text } : null;
+}
+// Pure. Minutes since the most recent quiet-window END (ET wall clock), for judging "overdue" from the end of the window. null when the job has no window or is inside one.
+function schedQuietMinutesSinceEnd(job, nowDate) {
+  const w = job && job.quiet ? schedQuietParse(job.quiet) : null;
+  if (!w || schedQuietNow(job, nowDate)) return null;
+  return (schedEtParts(nowDate).minutes - w.end + 1440) % 1440;
+}
 
 // ── The registry. Priority = daily/weekly jobs first, then interval jobs, each group in array order. Add a job here; never add a cron. ──────────────────────────
 // kind 'interval': due when >= every_min since its last START. 'daily'/'weekly': due once per ET calendar day
@@ -20803,6 +22023,7 @@ function schedJobDue(job, js, nowDate, aiPausedAt) {
   if (job.disabled) return null;                                  // turned off in the Apps Script JOBS table (enabled:false)
   if (job.gate === 'ai_paused' && !aiPausedAt) return null;       // gated job: costs nothing and writes nothing unless AI is paused
   if (job.kind === 'interval') {
+    if (schedQuietNow(job, nowDate)) return null;                  // queue #173: inside its quiet window - not due; no claim, no state write, no Sheets read
     const last = Date.parse(js.last_start || '');
     if (!isNaN(last) && last <= nowMs + 5 * 60000 && nowMs - last < job.every_min * 60000) return null;
     return { key: 'interval' };
@@ -20902,8 +22123,8 @@ function schedGrace(job, js, nowMs, ticking) {
 // whole map (400 + telemetry), so a typo in the table is an email, not a job that quietly keeps its old time.
 // `every_min` is the HUMAN cadence ("every 15 minutes"); the Hub subtracts 1 minute of jitter allowance (the ticks are never
 // exactly 15:00 apart), which is why the registry stores 14 for a 15-minute job.
-// RESERVED, deliberately NOT implemented: `quiet` (an overnight pause window). It is rejected with a plain message until built.
-const SCHED_OVERRIDE_FIELDS = ['enabled', 'every_min', 'at', 'dow'];
+// `quiet` (queue #173): an overnight pause window for every-N-minutes jobs, '23:00-06:00' Eastern. Refused on a `critical` job and on daily / weekly jobs.
+const SCHED_OVERRIDE_FIELDS = ['enabled', 'every_min', 'at', 'dow', 'quiet'];
 const SCHED_EVERY_MIN_MAX = 24 * 60;
 function schedHumanEvery(job) { return job.every_human || (job.every_min + 1); }
 function schedOverdueLimitMin(job) { return Math.max(SCHED_OVERDUE_INTERVAL_MIN, 3 * schedHumanEvery(job)); }
@@ -20919,7 +22140,6 @@ function schedApplyOverrides(jobs, raw) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) { errors.push(`${name}: must be an object`); continue; }
     const norm = {};
     for (const k of Object.keys(o)) {
-      if (k === 'quiet') { errors.push(`${name}: quiet windows (pausing a job overnight) are not active yet - remove "quiet"`); continue; }
       if (!SCHED_OVERRIDE_FIELDS.includes(k)) { errors.push(`${name}: unknown field "${k}" (allowed: ${SCHED_OVERRIDE_FIELDS.join(', ')})`); continue; }
       const v = o[k];
       if (k === 'enabled') { if (typeof v !== 'boolean') errors.push(`${name}: enabled must be true or false`); else norm.enabled = v; }
@@ -20935,6 +22155,12 @@ function schedApplyOverrides(jobs, raw) {
         if (job.kind !== 'weekly') errors.push(`${name}: only weekly jobs have a day of the week`);
         else if (!Number.isInteger(v) || v < 0 || v > 6) errors.push(`${name}: dow must be 0 (Sunday) to 6 (Saturday)`);
         else norm.dow = v;
+      } else if (k === 'quiet') {
+        const w = typeof v === 'string' ? schedQuietParse(v) : null;
+        if (job.critical) errors.push(`${name}: it is a critical job and must keep running all night - remove "quiet"`);
+        else if (job.kind !== 'interval') errors.push(`${name}: only every-N-minutes jobs can have a quiet window; a ${job.kind} job runs once a day at its own time`);
+        else if (!w) errors.push(`${name}: quiet must look like "23:00-06:00" (24-hour Eastern time, start and end different)`);
+        else norm.quiet = w.text;
       }
     }
     if (Object.keys(norm).length) applied[name] = norm;
@@ -20948,6 +22174,7 @@ function schedApplyOverrides(jobs, raw) {
     if (o.every_min !== undefined) { j.every_min = o.every_min <= 1 ? 1 : o.every_min - 1; j.every_human = o.every_min; }
     if (o.at !== undefined) j.at = o.at;
     if (o.dow !== undefined) j.dow = o.dow;
+    if (o.quiet !== undefined) j.quiet = o.quiet;
     return j;
   });
   return { jobs: out, applied, errors };
@@ -20959,7 +22186,7 @@ function schedEffective(state) {
 }
 function schedExpected(job) {
   if (job.disabled) return 'DISABLED (enabled:false in the JOBS table)';
-  if (job.kind === 'interval') return job.every_human ? `every ${job.every_human} min` : `every ${job.every_min}+ min`;
+  if (job.kind === 'interval') return (job.every_human ? `every ${job.every_human} min` : `every ${job.every_min}+ min`) + (job.quiet ? `, paused ${job.quiet} ET` : '');
   if (job.kind === 'daily') return `daily after ${job.at} ET`;
   return `${SCHED_DOW_NAMES[job.dow]} after ${job.at} ET`;
 }
@@ -20984,16 +22211,22 @@ function schedStatus(state, now, jobs, aiPausedAt) {
       continue;
     }
     const startMs = Date.parse(js.last_start || ''), endMs = Date.parse(js.last_end || '');
-    let overdue = false, reason = '';
+    let overdue = false, reason = '', quietInfo = null;
     const grace = schedGrace(job, js, nowMs, !!(state && state.last_tick));   // Oct 20 2026: a new / just re-enabled job is not "overdue" for the first stretch
     if (!isNaN(startMs) && (isNaN(endMs) || endMs < startMs) && nowMs - startMs > SCHED_CLAIM_TTL_MS + 60000) {
       overdue = true; reason = `started ${ageMin(js.last_start)} min ago and never finished (timed out or crashed)`;
     }
     if (job.kind === 'interval') {
-      const okAge = ageMin(js.last_ok);
-      if (grace.in_grace) { /* still inside its grace window - not overdue yet */ }
+      let okAge = ageMin(js.last_ok);
+      const quietNow = schedQuietNow(job, nowDate);   // queue #173
+      if (quietNow) { quietInfo = quietNow; if (!reason) { overdue = false; } }   // paused on purpose: never overdue inside the window (a stuck run above still counts)
+      else if (grace.in_grace) { /* still inside its grace window - not overdue yet */ }
       else if (okAge === null) { overdue = true; reason = reason || 'has never completed successfully'; }
-      else if (okAge > schedOverdueLimitMin(job)) { overdue = true; reason = reason || `last success was ${okAge} min ago (limit ${schedOverdueLimitMin(job)})`; }
+      else {
+        const sinceEnd = schedQuietMinutesSinceEnd(job, nowDate);   // the normal limit counts again from the END of the window
+        if (sinceEnd !== null && sinceEnd < okAge) okAge = sinceEnd;
+        if (okAge > schedOverdueLimitMin(job)) { overdue = true; reason = reason || `last success was ${okAge} min ago${sinceEnd !== null && sinceEnd === okAge ? ' (counted from the end of its quiet window)' : ''} (limit ${schedOverdueLimitMin(job)})`; }
+      }
     } else {
       const expectedToday = job.kind === 'daily' || et.dow === job.dow;
       if (!grace.in_grace && expectedToday && et.minutes >= schedAtMinutes(job.at) + SCHED_OVERDUE_GRACE_MIN && js.last_key !== et.date) {
@@ -21004,7 +22237,7 @@ function schedStatus(state, now, jobs, aiPausedAt) {
     // Oct 16 2026: skipped on purpose because AI credit is paused -> shown as "paused: AI credit", NOT overdue (the pause itself is the loud, already-alerted problem).
     const pausedNow = !!aiPausedAt && job.kind !== 'interval' && js.paused_key === et.date && js.paused_ep === aiPausedAt && js.last_key !== et.date;
     if (pausedNow) { overdue = false; reason = ''; }
-    out.jobs[job.name] = Object.assign({ expected: schedExpected(job), enabled: true, last_ok: js.last_ok || null, last_end: js.last_end || null, last_status: js.last_status || null, last_error: js.last_error || null, seeded: !!js.last_seeded, overdue, overdue_reason: overdue ? reason : '' }, pausedNow ? { paused: true, paused_reason: js.last_error || 'paused: AI credit' } : {}, grace.in_grace && !overdue ? { grace: true, grace_reason: `${grace.why}; judged overdue after another ~${grace.until_min} min if it still has not run` } : {});
+    out.jobs[job.name] = Object.assign({ expected: schedExpected(job), enabled: true, last_ok: js.last_ok || null, last_end: js.last_end || null, last_status: js.last_status || null, last_error: js.last_error || null, seeded: !!js.last_seeded, overdue, overdue_reason: overdue ? reason : '' }, pausedNow ? { paused: true, paused_reason: js.last_error || 'paused: AI credit' } : {}, quietInfo ? { paused: true, paused_reason: `quiet window ${quietInfo.window} ET - paused until ${quietInfo.end_text}`, quiet: job.quiet } : (job.quiet ? { quiet: job.quiet } : {}), grace.in_grace && !overdue ? { grace: true, grace_reason: `${grace.why}; judged overdue after another ~${grace.until_min} min if it still has not run` } : {});
     if (overdue) out.overdue.push(job.name);
   }
   return out;
@@ -21100,6 +22333,8 @@ async function schedRunSweepChecks(env) {
   // A selftest FINDING is delivered by selftestRun itself (its own digest + telemetry); only a run that cannot execute is a job failure.
   detail.selftest = await schedStep('selftest', async () => { const r = await maybeRunDailySelftest(env); return (r && r.total !== undefined) ? { ok: r.ok, total: r.total, passed: r.passed, selftest_failed: r.failed, errors: r.errors || [] } : r; }, errors);
   detail.dead_man_switch = await schedStep('dead_man_switch', () => checkDeadManSwitch(env), errors);
+  detail.tasks_watch = await schedStep('tasks_watch', () => tasksWatchStep(env), errors);   // Nov 30 2026 Tasks app: no new job, rides this 14-minute check like demo_sweep; alarms if the Google bridge had no good run for 60 minutes (only while the bridge is on)
+  detail.tasks_daily = await schedStep('tasks_daily', () => tasksDailyStep(env), errors);   // Nov 30 2026 Tasks app: the store runs its archive / Trash purge / stale count at most once per 20 hours, so this is a no-op on every other tick
   detail.demo_sweep = await schedStep('demo_sweep', () => demoSweep(env), errors);   // Nov 11 2026: clears demo prospects whose time is up (no new job, no cron: rides the existing 14-minute check)
   // Last on purpose: folds this tick's telemetry failures into the ledger and texts Brett (no-silent-failures A1).
   detail.failure_ledger = await schedStep('failure_ledger', () => failRollupRun(env), errors);
@@ -22194,6 +23429,69 @@ async function recurCopyTemplate(env, body) {
   return await addRow(env, 'WO_Templates', copy);
 }
 
+// ── SEASONAL STARTER PACK (queue #108, Nov 18 2026) ─────────────────────────────────────────────────────
+// Five ready-made yearly preventive-maintenance templates for the recurring-WO engine above. Every one is seeded switched OFF, linked to no
+// property, with no vendor, no tenant notice and no max price, so seeding can never post a WO or text anyone. First due dates are next year's
+// (the engine never posts more than RECUR_LOOKBACK_DAYS late); this year's winterization is a Post Now after Brett links properties.
+// monthly_date + Freq_Interval 12 = yearly, 6 = twice a year, anchored on the Start_Date month. Descriptions carry no codes, prices or names.
+const SEASONAL_PM_PACK = [
+  { Name: 'PM - Winterization (pipes + outside faucets)', Trade: 'Plumbing', Freq_Interval: '12', Freq_Day_Of_Month: '1', Start_Date: '2027-11-01', _due: 'Every Nov 1',
+    Description: 'Shut off and drain every outside faucet / hose bib from the inside shutoff. Remove hoses. Insulate exposed pipes in crawl space, basement, garage and exterior walls. Check that heat is on and set no lower than 55. Photo of each faucet and each insulated run.' },
+  { Name: 'PM - HVAC pre-season service', Trade: 'HVAC', Freq_Interval: '6', Freq_Day_Of_Month: '1', Start_Date: '2027-04-01', _due: 'Every Apr 1 and Oct 1',
+    Description: 'Pre-season service: replace filter (note size), clean coils and condensate line, test heating and cooling, check thermostat. Photo of new filter and data plate. Report anything that needs a repair quote.' },
+  { Name: 'PM - Dryer vent cleaning', Trade: 'General', Freq_Interval: '12', Freq_Day_Of_Month: '15', Start_Date: '2027-09-15', _due: 'Every Sep 15',
+    Description: 'Clean dryer vent from dryer to outside cap. Check for kinks, crushed duct and a working exterior flap. Before and after photos.' },
+  { Name: 'PM - Water heater flush', Trade: 'Plumbing', Freq_Interval: '12', Freq_Day_Of_Month: '15', Start_Date: '2027-05-15', _due: 'Every May 15',
+    Description: 'Flush tank until water runs clear. Test the relief valve. Check for leaks, rust and the age on the data plate. Photo of data plate.' },
+  { Name: 'PM - Smoke / CO detector batteries', Trade: 'General', Freq_Interval: '12', Freq_Day_Of_Month: '10', Start_Date: '2027-03-10', _due: 'Every Mar 10',
+    Description: 'Test every smoke and CO detector. Replace batteries. Replace any unit over 10 years old (date is on the back). List the count and locations in your note.' },
+];
+function recurPackKey(n) { return String(n == null ? '' : n).toLowerCase().replace(/\s+/g, ' ').trim(); }
+function recurPackRow(p) {
+  const f = Object.assign({}, p); delete f._due;
+  return recurSanitizeTemplateFields(Object.assign(f, { Priority: 'normal', Freq_Type: 'monthly_date', Lead_Days: '14', Recurrence_Enabled: 'FALSE', Season_Enabled: 'FALSE', Targets: '[]', Default_Vendor_ID: '', Notify_Tenant: 'FALSE', Owner_ID: '', Active: 'TRUE' }));   // no max price column is set on purpose: absent = blank (the max-price guard test keeps that column to the vendor-facing code)
+}
+// POST /wo-template/seed-seasonal { dry_run? } - dry_run defaults to TRUE; only an explicit dry_run:false writes. Skips any pack name that already has an
+// Active template (case and spacing ignored). A real run re-reads the tab and confirms every new name landed; failures are returned by name and logged.
+async function recurSeedSeasonalPack(env, body) {
+  const dry = !(body && body.dry_run === false);
+  let tpls;
+  try { tpls = await fetchTab(env, 'WO_Templates'); }
+  catch (e) {
+    const msg = schedErrText(e).slice(0, 300);
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'seasonal_pack_seed', Skill_Or_Endpoint: '/wo-template/seed-seasonal', Success: 'FALSE', Notes: 'could not read WO_Templates: ' + msg });
+    return json({ ok: false, error: 'Could not read your templates, so nothing was checked or added: ' + msg }, 500);
+  }
+  const have = new Set(tpls.filter(t => String(t.Active || '').toUpperCase() !== 'FALSE').map(t => recurPackKey(t.Name)));
+  const missing = SEASONAL_PM_PACK.filter(p => !have.has(recurPackKey(p.Name)));
+  const there = SEASONAL_PM_PACK.filter(p => have.has(recurPackKey(p.Name))).map(p => ({ name: p.Name, trade: p.Trade, due: p._due }));
+  const show = (p) => ({ name: p.Name, trade: p.Trade, due: p._due });
+  if (dry) return json({ ok: true, dry_run: true, would_add: missing.map(show), already_there: there });
+  if (!missing.length) return json({ ok: true, dry_run: false, added: [], already_there: there, failed: [] });
+  const added = [], failed = [];
+  try { await recurEnsureCols(env); }
+  catch (e) { const msg = schedErrText(e).slice(0, 300); await logTelemetry(env, { Source: 'worker', Job_Type: 'seasonal_pack_seed', Skill_Or_Endpoint: '/wo-template/seed-seasonal', Success: 'FALSE', Notes: 'could not prepare the template columns: ' + msg }); return json({ ok: false, error: 'Could not prepare the template columns, so nothing was added: ' + msg }, 500); }
+  for (const p of missing) {
+    try {
+      const res = await addRow(env, 'WO_Templates', recurPackRow(p));
+      let j = null; try { j = await res.json(); } catch (je) { j = null; }
+      if (!res.ok || !j || !j.success) throw new Error((j && j.error) || ('HTTP ' + res.status));
+      added.push({ id: String(j.id), name: p.Name });
+    } catch (e) { failed.push({ name: p.Name, error: schedErrText(e).slice(0, 200) }); }
+  }
+  // Verify the writes (C4): re-read and confirm each new name is really there, OFF, with no targets.
+  if (added.length) {
+    let after = null;
+    try { after = await fetchTab(env, 'WO_Templates'); } catch (e) { for (const a of added.splice(0)) failed.push({ name: a.name, error: 'saved but could not be confirmed: ' + schedErrText(e).slice(0, 120) }); }
+    if (after) for (const a of added.slice()) {
+      const row = after.find(t => String(t.ID) === a.id && recurPackKey(t.Name) === recurPackKey(a.name));
+      if (!row || String(row.Recurrence_Enabled).toUpperCase() === 'TRUE' || String(row.Targets || '[]').replace(/\s/g, '') !== '[]') { added.splice(added.indexOf(a), 1); failed.push({ name: a.name, error: row ? 'was written with recurrence on or a property attached' : 'not found after the write' }); }
+    }
+  }
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'seasonal_pack_seed', Skill_Or_Endpoint: '/wo-template/seed-seasonal', Success: failed.length ? 'FALSE' : 'TRUE', Notes: ('added ' + added.length + (failed.length ? '; failed: ' + failed.map(f => f.name + ' (' + f.error + ')').join(', ') : '')).slice(0, 480) });
+  return json({ ok: failed.length === 0, dry_run: false, added, already_there: there, failed });
+}
+
 // POST /wo-template/link { template_id, property_id, unit_id?, action:'add'|'remove' } — the one
 // write path the Templates page, Property page and Unit page all use, so links stay in sync.
 async function recurLinkTemplate(env, body) {
@@ -22505,6 +23803,13 @@ async function buildDigest(env) {
     await softFail(env, 'digest:stuck-receipts', e, { req, severity: 'P1' });
     warnings.push('Could not check for receipts that failed to read: ' + String((e && e.message) || e).slice(0, 120));
   }
+  // Queue #233: yesterday's Sheets read tally from the shared store (no Sheets reads). Unreadable is said so in the digest, never shown as "no problems".
+  let quota;
+  try { quota = await __meterDaily(env, null); } catch (qe) { quota = { ok: false, error: String((qe && qe.message) || qe).slice(0, 200) }; }
+  if (!quota.ok) {
+    try { await reportFailure(env, { system: 'hub', source: 'digest', where: 'quota_digest_read', severity: 'P2', message: 'The daily digest could not read yesterday\'s Sheets read tally: ' + quota.error }); }
+    catch (re) { console.error('[quota_digest_read] could not file the failure', String((re && re.message) || re)); }
+  }
   // Tenant fix-checks (Oct 16 2026): answers waiting for Brett + checks nobody answered. An unreadable list is reported IN the digest, never skipped.
   const fuDigest = await fuDigestLines(env);
   await softFlush(env, req);   // sends the queued corrupt-cell report before the digest returns
@@ -22516,7 +23821,7 @@ async function buildDigest(env) {
     billsTotal,
     wins: wins.map(w=>`WO-${w.ID} · ${w.Property_Address||('prop '+(w.Property_ID||'?'))} · ${w.Status} · ${String(w.Description||'').slice(0,45)}`),
     pulse: { properties: activeRows(props).length, tenants: activeRows(tenants).length, vendors: activeRows(vendors).length, open_wos: open.length, pending_bills: pendingBills.length },
-    healthAlerts, stuckReceipts,
+    healthAlerts, stuckReceipts, quota,
   };
 }
 
@@ -22543,11 +23848,22 @@ async function staleWos(env, url) {
   return json({ ok: true, threshold_days: days, count: stale.length, stale: stale.slice(0, 100) });
 }
 
-function formatDigestText(d) {
+// Queue #233: the one quota line for the digest (or ''). Calm day = nothing. Under about 130 characters; labels carry no names or ids.
+function quotaDigestLine(q, minBusy) {
+  if (!q) return '';
+  if (q.ok === false) return 'Sheets quota: could not read yesterday\'s meter';
+  const min = isFinite(minBusy) && minBusy >= 0 ? minBusy : 5;
+  if (!(q.refusals > 0 || q.busy_minutes >= min) || q.no_data) return '';
+  const top = (q.top_sources || []).filter(x => x[0] !== '(other)').slice(0, 3).map(x => x[0] + ' ' + x[1]).join(', ');
+  return 'Sheets quota: ' + q.busy_minutes + ' busy minutes, ' + q.refusals + ' refusals yesterday.' + (top ? ' Top: ' + top + '.' : '');
+}
+function formatDigestText(d, minBusy) {
   const L = [];
   L.push(`RIDGE CO — DAILY DIGEST · ${d.stamp}`); L.push('');
-  if ((d.healthAlerts && d.healthAlerts.length) || (d.stuckReceipts && d.stuckReceipts.length) || (d.warnings && d.warnings.length)) {
+  const qLine = quotaDigestLine(d.quota, minBusy);
+  if ((d.healthAlerts && d.healthAlerts.length) || (d.stuckReceipts && d.stuckReceipts.length) || (d.warnings && d.warnings.length) || qLine) {
     L.push('▶ SYSTEM HEALTH');
+    if (qLine) L.push('⚠ ' + qLine);
     (d.warnings||[]).forEach(x=>L.push('⚠ '+x+' (numbers below may be incomplete)'));
     (d.healthAlerts||[]).forEach(x=>L.push('⚠ '+x));
     (d.stuckReceipts||[]).forEach(x=>L.push('⚠ Receipt could not be read after 3 tries: '+x));
@@ -22577,7 +23893,7 @@ function formatDigestText(d) {
 async function deliverDigest(env, digest) {
   const cfg = await fetchConfig(env);
   if (String(cfg.digest_enabled||'').toUpperCase() !== 'TRUE') return { delivered:false, reason:'digest_enabled not TRUE (dormant)' };
-  const text = formatDigestText(digest);
+  const text = formatDigestText(digest, parseInt(cfg.quota_digest_min_busy_minutes, 10));
   const out = { sms:null, email:null };
   if (String(cfg.digest_sms_enabled||'').toUpperCase()==='TRUE' && cfg.digest_sms_to && env.TWILIO_FROM) out.sms = await sendSMS(env, cfg.digest_sms_to, text);
   if (String(cfg.digest_email_enabled||'').toUpperCase()==='TRUE' && cfg.digest_email_to) out.email = await deliverDigestEmail(env, cfg.digest_email_to, 'Ridge Co — Daily Digest', text);
@@ -23178,6 +24494,7 @@ const JOB_ROUTES = {
   qb_reconcile:        'REASON',
   tenant_message:      'REASON',
   final_classification:'REASON',
+  invoice_summary:     'REASON',   // queue #266: customer-facing words on an invoice (pinned to REASON anyway)
 };
 
 // job = { type, tier?, prompt, input?, schema?, maxTokens?, customerFacing?, moneyFacing?, media?, source? }
@@ -25714,6 +27031,24 @@ async function selftestDeliverDigest(env, digestText) {
   }
 }
 
+// Notes text for the `selftest` telemetry row (Nov 22 2026, queue #271). Pure. Keeps the old "passed, trigger=..." and "failing: ..." text
+// FIRST (Needs Attention reads it), then, only for the sliced daily run (opts.slices set), says WHY the number looks like ~20 s:
+// slice count, the last slice (what Latency_ms measures), summed per-check time and the three slowest checks. 300-char cap: the
+// slowest list is dropped first, then the pacing note; the failing list is never cut by the extras.
+function selftestTelemetryNotes(agg, endpointResults, opts) {
+  opts = opts || {};
+  const head = `${agg.passed}/${agg.total} passed, trigger=${opts.trigger || 'manual'}${agg.failed ? '; failing: ' + agg.failures.map(f => f.name).join(', ') : ''}`;
+  if (opts.slices == null) return head.slice(0, 300);
+  const sec = (ms) => (Math.round((Number(ms) || 0) / 100) / 10).toFixed(1) + 's';
+  const checks = (endpointResults || []).filter(r => r && r.latency_ms != null);
+  const total = checks.reduce((a, r) => a + (Number(r.latency_ms) || 0), 0);
+  const slowest = checks.slice().sort((a, b) => (b.latency_ms || 0) - (a.latency_ms || 0)).slice(0, 3).map(r => `${r.name} ${sec(r.latency_ms)}`).join(', ');
+  const base = `${head}; ${opts.slices} slice${opts.slices === 1 ? '' : 's'}; last slice ${sec(opts.lastSliceMs)}; checks total ${sec(total)}`;
+  const tries = [`${base}; slowest: ${slowest}; paced 2.5s between Sheets reads (by design)`, `${base}; slowest: ${slowest}`, base];
+  for (const t of tries) if (t.length <= 300) return t;
+  return head.slice(0, 300);
+}
+
 // Everything after the checks have run: tally, digest, deliver, record, self-instrument. NOTHING here is swallowed (Oct 14 2026):
 // a digest that cannot be sent, a history row that cannot be written or a telemetry row that cannot be logged is pushed onto
 // `errors` so the caller (the scheduler job, or the /selftest response) shows it.
@@ -25734,7 +27069,7 @@ async function selftestFinish(env, endpointResults, goldenResults, opts, t0) {
   // Self-instrument (PAT-031 pattern, same as runWeeklyReview) — the selftest is itself a
   // measured job, and its OWN success reflects whether every check passed, not just whether the
   // function ran without throwing.
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'selftest', Skill_Or_Endpoint: 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: `${agg.passed}/${agg.total} passed, trigger=${opts.trigger || 'manual'}${agg.failed ? '; failing: ' + agg.failures.map(f => f.name).join(', ') : ''}`.slice(0, 300) }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'selftest', Skill_Or_Endpoint: 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: selftestTelemetryNotes(agg, endpointResults, opts) }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
   catch (e) { errors.push({ step: 'selftest_telemetry', error: schedErrText(e) }); }
   return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults };
 }
@@ -25757,6 +27092,9 @@ async function selftestRun(env, opts) {
 // SELFTEST_SLICE_MS, saves its progress in the Config row `selftest_progress`, and the next tick carries on; when the last
 // check is done the digest/history/telemetry go out exactly once. A progress read/write failure THROWS (the job shows failed).
 const SELFTEST_PROGRESS_KEY = 'selftest_progress';
+// Expected range for the LAST slice (the number Latency_ms on the `selftest` telemetry row holds): 15 to 30 s. About 8 Sheets reads spaced
+// CRON_READ_GAP_MS (2.5 s) apart is ~20 s on its own; that spacing is what protects the read quota (rules 214/215/228), so ~20 s is by design.
+// The Notes on that row now name the slice count, summed check time and slowest three checks (queue #271).
 const SELFTEST_SLICE_MS = 30 * 1000;
 const SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;   // do not START the golden checks with less than this left in the slice
 async function selftestReadProgress(env) {
@@ -25786,6 +27124,7 @@ async function selftestRunSlice(env, today, opts) {
   let prog = await read();
   if (!prog || prog.date !== today) prog = { date: today, started: new Date(t0).toISOString(), endpoint: [], golden: null, complete: false };
   if (prog.complete) return { skipped: true, reason: `already finished today (${today})` };
+  prog.slices = (Number(prog.slices) || 0) + 1;   // queue #271: a progress row from the previous version has no `slices`; it just starts counting here
   while (prog.endpoint.length < checks.length && now() < deadline) prog.endpoint.push(await runOne(checks[prog.endpoint.length]));
   if (prog.endpoint.length < checks.length) {
     await write(prog);
@@ -25798,7 +27137,7 @@ async function selftestRunSlice(env, today, opts) {
     }
     prog.golden = await (opts.golden ? opts.golden() : selftestRunGoldenChecks(env));
   }
-  const res = await selftestFinish(env, prog.endpoint, prog.golden, { deliver: true, trigger: 'cron' }, t0);
+  const res = await selftestFinish(env, prog.endpoint, prog.golden, { deliver: true, trigger: 'cron', slices: prog.slices, lastSliceMs: now() - t0 }, t0);
   prog.complete = true; prog.finished = new Date(now()).toISOString(); prog.summary = { total: res.total, passed: res.passed, failed: res.failed };
   try { await write(prog); }
   catch (e) { res.errors.push({ step: 'selftest_progress', error: 'finished, but could not mark today as done (it may run again): ' + schedErrText(e) }); }
@@ -25870,6 +27209,262 @@ async function arAging(env, url) {
     .sort((a, b) => b.oldest_days - a.oldest_days || b.total - a.total);
   list.sort((a, b) => b.age_days - a.age_days || b.balance - a.balance);
   return json({ ok: true, as_of: new Date(now).toISOString().slice(0, 10), total_open: +totalOpen.toFixed(2), open_count: list.length, buckets, by_customer: customers, invoices: list.slice(0, 100) });
+}
+
+// ── OWNER SUMMARY — monthly plain-English email to each owner (queue #122, Phase 1, Nov 22 2026) ─────────────────────────
+// Brett builds last month's drafts on demand, reads each exactly as the owner will, edits, test-sends to himself, then Sends or
+// Skips. NOTHING is ever sent without Brett pressing Send on that draft. No spend, no KPIs: work completed / open / scheduled only
+// (Brett Nov 17: owners never see what they spend; no time-to-complete, no averages). Phase 2 (a scheduler job that only BUILDS
+// drafts) and Phase 3 (AI wording) are NOT built here. Reads Work_Orders / Properties / Owners once for all owners. Never reads
+// Max_Price or any cost column. Every function below is admin-only: none is on an owner-session path.
+const OWNER_SUMMARY_TAB = 'Owner_Summaries';
+const OWNER_SUMMARY_COLS = ['ID', 'Owner_ID', 'Month', 'Status', 'To_Email', 'Subject', 'Body_Html', 'Counts_Json', 'Built_At', 'Edited_At', 'Sent_At', 'Send_Result'];
+const OWNER_SUMMARY_SLICE = 20;
+const OWNER_SUMMARY_PORTAL_URL = 'https://ridge-co.github.io/RidgeCo/owner.html';
+const OWNER_SUMMARY_STATUS_WORDS = { 'New': 'Received', 'Estimate Requested': 'Received', 'Assigned': 'Vendor assigned', 'Accepted': 'Vendor accepted',
+  'In Progress': 'In progress', 'On Hold': 'On hold', 'Complete': 'Completed', 'Pending Invoice': 'Completed', 'Invoiced': 'Completed', 'Paid': 'Completed' };
+// PURE. 'YYYY-MM-DD' (Eastern) for a sheet date cell (a plain date or an ISO timestamp); '' when blank or unreadable.
+function ownerSummaryDay(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
+// PURE. 'Thu, Nov 12' from 'YYYY-MM-DD' (DESIGN.md: people never see 2026-11-12).
+function ownerSummaryNiceDate(day) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
+  if (!m) return String(day || '');
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+// PURE. 'YYYY-MM' for the calendar month before `todayISO` ('YYYY-MM-DD', Eastern).
+function ownerSummaryPrevMonth(todayISO) {
+  let y = parseInt(String(todayISO).slice(0, 4), 10), m = parseInt(String(todayISO).slice(5, 7), 10) - 1;
+  if (m < 1) { m = 12; y -= 1; }
+  return y + '-' + String(m).padStart(2, '0');
+}
+function ownerSummaryMonthLabel(month) {
+  const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  return (names[parseInt(String(month).slice(5, 7), 10) - 1] || String(month)) + ' ' + String(month).slice(0, 4);
+}
+// PURE. Three lists for one owner and one calendar month (Eastern): Completed (Completed_Date in the month), Open now, Scheduled (today or later).
+// Voided, add-on children and hidden bid copies are left out. Each row: where, WO number, job, status in owner wording, date. No money field is read.
+function ownerSummaryCollect(owner, properties, workorders, month, todayISO) {
+  const propById = new Map();
+  for (const p of (properties || [])) if (String(p.Owner_ID || '') === String(owner.ID)) propById.set(String(p.ID), p);
+  const out = { completed: [], open: [], scheduled: [] };
+  for (const w of (workorders || [])) {
+    if (!propById.has(String(w.Property_ID))) continue;
+    if (w.Voided === 'TRUE' || String(w.Type || '') === 'addon' || isHiddenBidCopy(w)) continue;
+    if (WOStatus.sets.DEAD.includes(w.Status)) continue;
+    const prop = propById.get(String(w.Property_ID));
+    const row = (date) => ({ wo: String(w.WO_ID || w.ID || ''), where: [prop.Address, prop.City].filter(Boolean).join(', '), job: woJobLabel(w), trade: w.Trade || 'General',
+      status: OWNER_SUMMARY_STATUS_WORDS[w.Status] || String(w.Status || ''), date: date || '' });
+    const done = ownerSummaryDay(w.Completed_Date);
+    if (done && done.slice(0, 7) === month) out.completed.push(row(done));
+    if (WOStatus.sets.OPEN_WORK.includes(w.Status)) {
+      out.open.push(row(''));
+      const sched = ownerSummaryDay(w.Scheduled_Date);
+      if (sched && sched >= todayISO) out.scheduled.push(row(sched));
+    }
+  }
+  const byDate = (a, b) => String(a.date).localeCompare(String(b.date)) || String(a.wo).localeCompare(String(b.wo), undefined, { numeric: true });
+  out.completed.sort(byDate); out.scheduled.sort(byDate); out.open.sort(byDate);
+  out.counts = { completed: out.completed.length, open: out.open.length, scheduled: out.scheduled.length };
+  return out;
+}
+// PURE. Deterministic template (no AI): single column, readable at 390 px, past tense, WO number on every line, English only.
+function ownerSummaryHtml(data) {
+  const e = _escHtml;
+  const section = (title, rows, withDate) => {
+    const body = rows.length
+      ? '<ul style="margin:6px 0 0;padding-left:18px">' + rows.map(r => `<li style="margin:0 0 6px">${e(r.where)}: ${e(r.job)} (work order ${e(r.wo)}), ${e(r.status)}${withDate && r.date ? ', ' + e(ownerSummaryNiceDate(r.date)) : ''}</li>`).join('') + '</ul>'
+      : '<p style="margin:6px 0 0;color:#555">Nothing this month.</p>';
+    return `<h2 style="font-size:16px;margin:18px 0 0">${e(title)}</h2>${body}`;
+  };
+  return '<div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.45;max-width:560px;margin:0 auto;padding:12px;color:#222">'
+    + `<p style="margin:0 0 10px">Hi ${e(data.ownerName || 'there')},</p>`
+    + `<p style="margin:0 0 10px">Here is where things stand at your properties for ${e(data.monthLabel)}.</p>`
+    + section('Completed this month', data.completed, true)
+    + section('Scheduled', data.scheduled, true)
+    + `<p style="margin:18px 0 0">Anything waiting on your approval, and the photos for each job, are in <a href="${e(data.portalUrl || OWNER_SUMMARY_PORTAL_URL)}">your owner portal</a>.</p>`
+    + '<p style="margin:14px 0 0">Thank you,<br>Ridge Co</p></div>';
+}
+// PURE. {ok, hits}. The owner email may never carry a dollar sign, a spend / cost / total / average / YTD word, a time-to-complete figure,
+// an access code or an internal-note field name. A hit means the draft is marked Failed and can never be sent.
+function ownerSummaryScrub(html) {
+  const raw = String(html == null ? '' : html);
+  const text = raw.replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&amp;|&lt;|&gt;|&quot;|&#39;/g, ' ');
+  const hits = [];
+  const test = (re, label, textOnly) => { if ((!textOnly && re.test(raw)) || re.test(text)) hits.push(label); };   // words are checked on the visible text only (inline CSS has "margin")
+  test(/\$/, 'a dollar sign');
+  test(/\d+(\.\d+)?\s*(hours?|hrs?|days?)\s+to\s+(complete|finish|close)/i, 'a time-to-complete figure', true);
+  test(/\b(spend|spent|spending|total|totals|cost|costs|average|averages|avg|ytd|margin|markup|price|prices|invoice amount|paid)\b/i, 'a spend / cost / total / average word', true);
+  test(/lockbox|door code|gate code|key ?code|access code|lock code/i, 'an access code');
+  test(/admin_notes|owner_notes|vendor_admin_notes|entry_notes/i, 'an internal field name');
+  return { ok: hits.length === 0, hits };
+}
+// PURE. The owner-facing name, and a draft built for one owner. A job line whose text trips the scrub (a description mentioning a cost word)
+// falls back to the trade alone for that line; if the draft still fails, the caller marks it Failed.
+function ownerSummaryBuildDraft(owner, properties, workorders, month, todayISO) {
+  const data = ownerSummaryCollect(owner, properties, workorders, month, todayISO);
+  const name = [owner.First_Name, owner.Last_Name].filter(Boolean).join(' ').trim() || owner.Company || '';
+  for (const k of ['completed', 'open', 'scheduled']) data[k] = data[k].map(r => ownerSummaryScrub(r.job + ' ' + r.where).ok ? r : Object.assign({}, r, { job: r.trade + ' job' }));
+  const payload = { ownerName: name, monthLabel: ownerSummaryMonthLabel(month), completed: data.completed, open: data.open, scheduled: data.scheduled, portalUrl: OWNER_SUMMARY_PORTAL_URL };
+  const html = ownerSummaryHtml(payload);
+  return { html, counts: data.counts, empty: !data.counts.completed && !data.counts.scheduled, scrub: ownerSummaryScrub(html), subject: `Your ${ownerSummaryMonthLabel(month)} property update from Ridge Co` };
+}
+function ownerSummaryOn(owner) { return String((owner && owner.Monthly_Summary) || '').trim().toUpperCase() === 'TRUE' && String(owner.Active || '').toUpperCase() !== 'FALSE'; }
+
+async function ownerSummaryTabRows(env) {
+  await ensureTab(env, OWNER_SUMMARY_TAB, OWNER_SUMMARY_COLS);
+  await ensureColumns(env, OWNER_SUMMARY_TAB, OWNER_SUMMARY_COLS);
+  invalidateTabCache(OWNER_SUMMARY_TAB);
+  return await fetchTab(env, OWNER_SUMMARY_TAB);
+}
+// One new draft row, written then read back (rule 3): a row that is not there afterwards is an error, never "built".
+async function ownerSummaryAddVerified(env, fields) {
+  const res = await addRow(env, OWNER_SUMMARY_TAB, fields);
+  let j = null; try { j = await res.clone().json(); } catch (e) { throw new Error('Owner_Summaries add: unreadable answer (' + schedErrText(e) + ')'); }
+  if (!j || j.success !== true || !j.id) throw new Error('Owner_Summaries row for owner ' + fields.Owner_ID + ' was not added (' + ((j && j.error) || (res && res.status)) + ')');
+  invalidateTabCache(OWNER_SUMMARY_TAB);
+  const back = (await fetchTab(env, OWNER_SUMMARY_TAB)).find(r => String(r.ID) === String(j.id));
+  if (!back || String(back.Owner_ID) !== String(fields.Owner_ID) || String(back.Month) !== String(fields.Month)) throw new Error('Owner_Summaries row ' + j.id + ' did not read back after the add');
+  return back;
+}
+function ownerSummaryView(row, ownersById) {
+  const o = ownersById.get(String(row.Owner_ID)) || {};
+  let counts = {}; try { counts = JSON.parse(row.Counts_Json || '{}'); } catch (e) { counts = { error: 'Counts_Json unreadable: ' + schedErrText(e) }; }
+  return { id: row.ID, owner_id: row.Owner_ID, owner_name: [o.First_Name, o.Last_Name].filter(Boolean).join(' ').trim() || o.Company || ('Owner ' + row.Owner_ID), month: row.Month, status: row.Status,
+    to_email: row.To_Email, subject: row.Subject, body_html: row.Body_Html, counts, built_at: row.Built_At, edited_at: row.Edited_At, sent_at: row.Sent_At, send_result: row.Send_Result };
+}
+
+// POST /owner-summary/build {month?, owner_id?}  Builds drafts for owners whose Monthly_Summary switch is ON. Never overwrites a Draft, a Sent or a Skipped row.
+// At most OWNER_SUMMARY_SLICE owners per call; answers {partial:true, remaining} when there are more (call again).
+async function ownerSummaryBuild(env, body) {
+  body = body || {};
+  const today = etTodayISO();
+  const month = String(body.month || ownerSummaryPrevMonth(today));
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ ok: false, error: 'month must look like 2026-10' }, 400);
+  await ensureColumns(env, 'Owners', ['Monthly_Summary']);
+  invalidateTabCache('Owners');
+  const [owners, properties, workorders] = await fetchTabs(env, ['Owners', 'Properties', 'Work_Orders']);
+  const existing = await ownerSummaryTabRows(env);
+  const have = new Map(existing.filter(r => r.Month === month).map(r => [String(r.Owner_ID), r]));
+  const res = { ok: true, month, built: [], skipped: [], failed: [], errors: [] };
+  const pool = owners.filter(o => !body.owner_id || String(o.ID) === String(body.owner_id));
+  let done = 0, remaining = 0;
+  for (const o of pool) {
+    const id = String(o.ID);
+    const name = [o.First_Name, o.Last_Name].filter(Boolean).join(' ').trim() || o.Company || ('Owner ' + id);
+    if (!ownerSummaryOn(o)) { res.skipped.push({ owner_id: id, owner: name, reason: 'summary switch is off' }); continue; }
+    const prior = have.get(id);
+    if (prior && prior.Status !== 'Failed') { res.skipped.push({ owner_id: id, owner: name, reason: 'already ' + String(prior.Status).toLowerCase() }); continue; }
+    if (!String(o.Email || '').trim()) { res.skipped.push({ owner_id: id, owner: name, reason: 'no email on file' }); continue; }
+    if (done >= OWNER_SUMMARY_SLICE) { remaining++; continue; }
+    done++;
+    try {
+      const d = ownerSummaryBuildDraft(o, properties, workorders, month, today);
+      if (d.empty) { res.skipped.push({ owner_id: id, owner: name, reason: 'nothing to report' }); continue; }
+      const fields = { Owner_ID: id, Month: month, Status: d.scrub.ok ? 'Draft' : 'Failed', To_Email: String(o.Email).trim(), Subject: d.subject, Body_Html: d.html,
+        Counts_Json: JSON.stringify(d.counts), Built_At: new Date().toISOString(), Edited_At: '', Sent_At: '', Send_Result: d.scrub.ok ? '' : 'scrub failed: ' + d.scrub.hits.join(', ') };
+      if (prior) { await updateRowVerified(env, OWNER_SUMMARY_TAB, prior.ID, fields); }
+      else await ownerSummaryAddVerified(env, fields);
+      if (d.scrub.ok) res.built.push({ owner_id: id, owner: name, counts: d.counts });
+      else { res.failed.push({ owner_id: id, owner: name, reason: fields.Send_Result }); res.errors.push({ step: 'owner_summary_scrub', owner_id: id, error: fields.Send_Result }); }
+    } catch (e) {
+      res.failed.push({ owner_id: id, owner: name, reason: schedErrText(e) });
+      res.errors.push({ step: 'owner_summary_build', owner_id: id, error: schedErrText(e) });
+    }
+  }
+  if (remaining) { res.partial = true; res.remaining = remaining; }
+  // One telemetry row per run, not per owner (Ops_Telemetry cap).
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_summary_build', Skill_Or_Endpoint: '/owner-summary/build', Success: res.errors.length ? 'FALSE' : 'TRUE', Notes: `month=${month} built=${res.built.length} skipped=${res.skipped.length} failed=${res.failed.length} remaining=${remaining}`.slice(0, 300) }); }
+  catch (e) { res.errors.push({ step: 'owner_summary_telemetry', error: schedErrText(e) }); }
+  return json(res);
+}
+// GET /owner-summary/list?month=YYYY-MM  The drafts for a month (admin only). A failed read answers an error, never an empty list.
+async function ownerSummaryList(env, url) {
+  const month = String((url && url.searchParams.get('month')) || ownerSummaryPrevMonth(etTodayISO()));
+  const [owners, rows] = await Promise.all([fetchTab(env, 'Owners'), ownerSummaryTabRows(env)]);
+  const byId = new Map(owners.map(o => [String(o.ID), o]));
+  const staging = !!(env.__STAGING__ ?? isStaging(env));
+  return json({ ok: true, month, staging, drafts: rows.filter(r => r.Month === month).map(r => ownerSummaryView(r, byId)) });
+}
+async function ownerSummaryRowOrError(env, id) {
+  const rows = await ownerSummaryTabRows(env);
+  const row = rows.find(r => String(r.ID) === String(id));
+  if (!row) return { err: json({ ok: false, error: 'No such owner summary: ' + id }, 404) };
+  return { row };
+}
+// POST /owner-summary/save {id, subject?, html?}  Only a Draft can be edited; the new text must pass the scrub or nothing is saved.
+async function ownerSummarySave(env, body) {
+  const { row, err } = await ownerSummaryRowOrError(env, body && body.id);
+  if (err) return err;
+  if (row.Status !== 'Draft') return json({ ok: false, error: 'Only a Draft can be edited (this one is ' + row.Status + ')' }, 409);
+  const fields = { Edited_At: new Date().toISOString() };
+  if (body.subject != null) fields.Subject = String(body.subject).slice(0, 200);
+  if (body.html != null) {
+    const s = ownerSummaryScrub(body.html);
+    if (!s.ok) return json({ ok: false, error: 'Not saved: the text contains ' + s.hits.join(', ') + '. Owners never see spend, costs or access codes.', hits: s.hits }, 422);
+    fields.Body_Html = String(body.html);
+  }
+  const back = await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, fields);
+  return json({ ok: true, id: back.ID });
+}
+// POST /owner-summary/skip {id}
+async function ownerSummarySkip(env, body) {
+  const { row, err } = await ownerSummaryRowOrError(env, body && body.id);
+  if (err) return err;
+  if (row.Status === 'Sent') return json({ ok: false, error: 'Already sent; it cannot be skipped' }, 409);
+  await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Status: 'Skipped', Edited_At: new Date().toISOString() });
+  return json({ ok: true, id: row.ID, status: 'Skipped' });
+}
+// POST /owner-summary/test-send {id}  Sends the draft to Brett's own inbox (Config Owner_Summary_Test_To). Changes nothing on the draft.
+async function ownerSummaryTestSend(env, body) {
+  const { row, err } = await ownerSummaryRowOrError(env, body && body.id);
+  if (err) return err;
+  const scrub = ownerSummaryScrub(row.Body_Html);
+  if (!scrub.ok) return json({ ok: false, error: 'Draft contains ' + scrub.hits.join(', ') + '; not sent' }, 422);
+  const cfg = await fetchConfig(env);
+  const to = String(cfg.Owner_Summary_Test_To || cfg.STR_CAL_IMPERSONATE || '').trim();   // Brett's own inbox; STR_CAL_IMPERSONATE already holds it
+  if (!to) return json({ ok: false, error: 'No test address: set Config Owner_Summary_Test_To to your own email' }, 422);
+  const r = await gmailSendEmail(env, { to, subject: '[TEST] ' + row.Subject, html: row.Body_Html });
+  if (!r || !r.sent) return json({ ok: false, error: 'Test email was not sent: ' + ((r && (r.reason || r.note)) || 'no confirmation from Gmail'), result: r }, 502);
+  return json({ ok: true, sent_to: to });
+}
+// POST /owner-summary/send {id}  The Sent mark is written and READ BACK first (so a second tap or a second tab is refused), then the email goes out.
+// A send that fails or is held (demo guard, staging stub) turns the row Failed with the reason, tells Brett, and can be retried; Sent blocks forever.
+async function ownerSummarySend(env, body) {
+  const { row, err } = await ownerSummaryRowOrError(env, body && body.id);
+  if (err) return err;
+  if (row.Status === 'Sent') return json({ ok: false, error: 'Already sent on ' + (row.Sent_At || '?') + '; it cannot be sent twice' }, 409);
+  if (row.Status === 'Skipped') return json({ ok: false, error: 'This draft was skipped; build it again to send it' }, 409);
+  const scrub = ownerSummaryScrub(row.Body_Html);
+  if (!scrub.ok) {
+    await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Status: 'Failed', Send_Result: 'scrub failed: ' + scrub.hits.join(', ') });
+    return json({ ok: false, error: 'Not sent: the text contains ' + scrub.hits.join(', '), hits: scrub.hits }, 422);
+  }
+  if (!String(row.To_Email || '').trim()) return json({ ok: false, error: 'No owner email on this draft; not sent' }, 422);
+  const sentAt = new Date().toISOString();
+  await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Status: 'Sent', Sent_At: sentAt, Send_Result: 'sending' });
+  let r = null, failure = '';
+  try { r = await gmailSendEmail(env, { to: String(row.To_Email).trim(), subject: row.Subject, html: row.Body_Html, recipientType: 'owner' }); }
+  catch (e) { failure = 'email send threw: ' + schedErrText(e); }
+  if (!failure && !(r && r.sent)) failure = 'email was not sent: ' + ((r && (r.reason || r.note)) || 'no confirmation from Gmail');
+  if (failure) {
+    try { await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Status: 'Failed', Sent_At: '', Send_Result: failure.slice(0, 300) }); }
+    catch (e) { failure += ' (and the row could not be marked Failed: ' + schedErrText(e) + ')'; }
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_summary_send', Skill_Or_Endpoint: '/owner-summary/send', Success: 'FALSE', Notes: `summary=${row.ID} owner=${row.Owner_ID} ${failure}`.slice(0, 300) }); } catch (e) { failure += ' (telemetry also failed)'; }
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'owner_summary_send', ref: 'Owner_Summaries ' + row.ID, severity: 'P1', message: 'Monthly owner summary ' + row.ID + ' did not go out: ' + failure });
+    return json({ ok: false, error: failure, id: row.ID, status: 'Failed' }, 502);
+  }
+  await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Send_Result: 'sent ' + (r.message_id || '') });
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_summary_send', Skill_Or_Endpoint: '/owner-summary/send', Success: 'TRUE', Notes: `summary=${row.ID} owner=${row.Owner_ID}`.slice(0, 300) }); }
+  catch (e) { return json({ ok: true, id: row.ID, status: 'Sent', warnings: ['sent, but the telemetry row failed: ' + schedErrText(e)] }); }
+  return json({ ok: true, id: row.ID, status: 'Sent', sent_at: sentAt });
 }
 
 // ── VENDOR ONBOARDING — Phase 1 (Sep 23 2026, VENDOR_ONBOARDING_BANKING_BUILD_BRIEF_v1.0) ──
@@ -26253,17 +27848,14 @@ async function vendorCompleteOnboarding(env, body) {
 // (Work_Orders + Vendor_Bills + Time_Entries). No new tab, no new column, no writes. Admin-gated
 // by omission from PUBLIC_PATHS (top auth gate), same convention as arAging above, which this
 // is modeled on (aggregate → bucket/roll-up → return json({...})).
-async function vendorPerformance(env, url) {
-  const [vendors, wos, bills, times] = await fetchTabs(
-    env, ['Vendors', 'Work_Orders', 'Vendor_Bills', 'Time_Entries']
-  );
+// vendorPerfRows (queue #58): the per-vendor math, lifted out so the scorecard and /vendor-suggest share ONE calculation.
+function vendorPerfRows(vendors, wos, bills, times) {
   // "Done" here means the job itself is finished (billing-lifecycle-agnostic) — distinct from
   // OPEN_WO_STATUSES, which (correctly, for the vendor portal it was built for) still counts
   // Complete/Pending Invoice as "open" because there's billing follow-up left. Guarding `open`
   // below with `&& !DONE.has(w.Status)` reconciles the two so a completed-but-unbilled job never
   // double-counts as both done and open.
   const DONE = new Set(WOStatus.sets.DONE_THROUGH_PAID);
-  const now = Date.now();
   const daysBetween = (a, b) => {
     const ta = Date.parse(a), tb = Date.parse(b);
     return (isNaN(ta) || isNaN(tb)) ? null : Math.max(0, Math.round((tb - ta) / 86400000));
@@ -26298,6 +27890,14 @@ async function vendorPerformance(env, url) {
       last_activity: lastActivity,
     };
   }).sort((a, b) => b.jobs_total - a.jobs_total || b.total_billed - a.total_billed);
+  return rows;
+}
+async function vendorPerformance(env, url) {
+  const [vendors, wos, bills, times] = await fetchTabs(
+    env, ['Vendors', 'Work_Orders', 'Vendor_Bills', 'Time_Entries']
+  );
+  const now = Date.now();
+  const rows = vendorPerfRows(vendors, wos, bills, times);
   return json({
     ok: true,
     as_of: new Date(now).toISOString().slice(0, 10),
@@ -26308,6 +27908,102 @@ async function vendorPerformance(env, url) {
     },
     vendors: rows,
   });
+}
+
+// ── Vendor suggestions (queue #58, Phase 1) ──────────────────────────────────────────────────────────────────
+// GET /vendor-suggest?wo_id=  or  ?trade=  — READ-ONLY, admin-only (not in PUBLIC_PATHS, not in any role path list). Ranks the
+// active vendors of a job's trade with the numbers the scorecard already has. It never assigns and never texts: Brett still taps Assign.
+// Config: vendor_suggest_enabled (blank = OFF), vendor_suggest_min_jobs (default 3), vendor_suggest_weights (JSON, optional).
+const VENDOR_SUGGEST_DEFAULT_WEIGHTS = { completion: 40, speed: 30, price: 15, workload: 15 };
+const VENDOR_SUGGEST_LIMIT = 3;
+function vendorTradeTokens(s) {
+  return String(s == null ? '' : s).split(/[,\/;]/).map(t => t.replace(/\s+/g, '').toLowerCase()).filter(Boolean);
+}
+function vendorSuggestWeights(raw) {
+  const out = Object.assign({}, VENDOR_SUGGEST_DEFAULT_WEIGHTS);
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text) return { weights: out, warning: '' };
+  try {
+    const j = JSON.parse(text);
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object');
+    for (const k of Object.keys(VENDOR_SUGGEST_DEFAULT_WEIGHTS)) {
+      if (j[k] === undefined) continue;
+      const n = Number(j[k]);
+      if (!isFinite(n) || n < 0) throw new Error(k + ' must be a number of 0 or more');
+      out[k] = n;
+    }
+    return { weights: out, warning: '' };
+  } catch (e) {
+    return { weights: Object.assign({}, VENDOR_SUGGEST_DEFAULT_WEIGHTS), warning: 'vendor_suggest_weights in Config is not valid (' + String((e && e.message) || e).slice(0, 80) + '); the built-in weights were used.' };
+  }
+}
+// Pure: no reads, no writes. perfRows = vendorPerfRows() output (active vendors only). job = { trade }.
+function rankVendorsForJob(perfRows, job, opts) {
+  opts = opts || {};
+  const w = opts.weights || VENDOR_SUGGEST_DEFAULT_WEIGHTS;
+  const minJobs = opts.minJobs != null ? opts.minJobs : 3;
+  const limit = opts.limit || VENDOR_SUGGEST_LIMIT;
+  const jobTrades = vendorTradeTokens(job && job.trade);
+  if (!jobTrades.length) return { suggestions: [], reason: 'no_trade' };
+  const match = (perfRows || []).filter(r => vendorTradeTokens(r.trade).some(t => jobTrades.includes(t)));
+  if (!match.length) return { suggestions: [], reason: 'no_vendor_for_trade' };
+  // lower-is-better measures are compared only among the matching vendors; a vendor with no data gets the neutral middle
+  const norm = (vals, v) => {
+    const have = vals.filter(x => x != null && isFinite(x));
+    if (v == null || !isFinite(v) || !have.length) return 0.5;
+    const lo = Math.min(...have), hi = Math.max(...have);
+    return hi === lo ? 1 : (hi - v) / (hi - lo);
+  };
+  const days = match.map(r => r.avg_days_to_complete);
+  const bills = match.map(r => (r.bill_count > 0 ? r.avg_bill : null));
+  const scored = match.map(r => {
+    const load = (r.jobs_open || 0) + (r.jobs_open_urgent || 0);
+    const score = (r.completion_rate == null ? 0 : r.completion_rate) * w.completion
+      + norm(days, r.avg_days_to_complete) * w.speed
+      + norm(bills, r.bill_count > 0 ? r.avg_bill : null) * w.price
+      + Math.max(0, 1 - load / 10) * w.workload;
+    const low = (r.jobs_completed || 0) < minJobs;
+    const parts = [];
+    if (low) parts.push('New - not enough history (' + (r.jobs_completed || 0) + ' finished)');
+    else {
+      parts.push(r.jobs_total + ' jobs');
+      if (r.completion_rate != null) parts.push(Math.round(r.completion_rate * 100) + '% finished');
+      if (r.avg_days_to_complete != null) parts.push('about ' + Math.round(r.avg_days_to_complete) + ' days each');
+      parts.push(r.jobs_open + ' open now');
+    }
+    return { vendor_id: r.vendor_id, name: r.name, score: +score.toFixed(1), reason: parts.join(', '), low_history: low, _last: r.last_activity || '' };
+  });
+  scored.sort((a, b) => (a.low_history - b.low_history) || (b.score - a.score) || (b._last < a._last ? -1 : b._last > a._last ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+  return { suggestions: scored.slice(0, limit).map(x => { const { _last, ...rest } = x; return rest; }), reason: '' };
+}
+async function vendorSuggest(env, url) {
+  const woId = String(url.searchParams.get('wo_id') || '').trim();
+  const tradeParam = String(url.searchParams.get('trade') || '').trim();
+  try {
+    const cfg = await fetchConfig(env);
+    if (!/^(true|1|yes|on)$/i.test(String(cfg.vendor_suggest_enabled || '').trim())) {
+      return json({ ok: true, enabled: false, suggestions: [], reason: 'off' });
+    }
+    if (!woId && !tradeParam) return json({ ok: false, error: 'wo_id or trade is required' }, 400);
+    const [vendors, wos, bills, times] = await fetchTabs(env, ['Vendors', 'Work_Orders', 'Vendor_Bills', 'Time_Entries']);
+    let trade = tradeParam;
+    if (woId) {
+      const wo = wos.find(w => String(w.WO_ID || '') === woId || String(w.ID || '') === woId);
+      if (!wo) throw new Error('work order ' + woId + ' was not found, so no suggestion could be made');
+      trade = String(wo.Trade || '').trim();
+    }
+    const { weights, warning } = vendorSuggestWeights(cfg.vendor_suggest_weights);
+    const minRaw = parseInt(cfg.vendor_suggest_min_jobs, 10);
+    const minJobs = isFinite(minRaw) && minRaw >= 0 ? minRaw : 3;
+    const rows = vendorPerfRows(vendors, wos, bills, times);
+    const ranked = rankVendorsForJob(rows, { trade }, { weights, minJobs });
+    return json({ ok: true, enabled: true, trade, suggestions: ranked.suggestions, reason: ranked.reason, warnings: warning ? [warning] : [] });
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_suggest', Skill_Or_Endpoint: '/vendor-suggest', Success: 'FALSE', Notes: (woId ? 'wo ' + woId + ': ' : 'trade ' + tradeParam + ': ') + msg }); }
+    catch (te) { console.error('[vendor_suggest] could not log to Ops_Telemetry', msg, String((te && te.message) || te)); }
+    return json({ ok: false, error: msg }, 500);
+  }
 }
 
 // GET /brettos-tasks-summary — READ-ONLY glance summary of the BrettOS Tasks Sheet (Brett's
@@ -27204,8 +28900,11 @@ function _utf8B64url(str) {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function gmailSendEmail(env, { to, subject, html, _demoChecked, recipientType }) {
+async function gmailSendEmail(env, { to, subject, html, _demoChecked, recipientType, woId, messageType }) {
   if (!to) throw new Error('gmailSendEmail: to required');
+  // Silent work orders (Nov 30 2026): an email about a Silent work order is not sent (woId is passed by every work-order email; messageType 'invoice_email' /
+  // 'payment_receipt' / 'tenant_manual' / 'custom_admin_message' are the allowed ones).
+  if (woId) { const _silent = await woSilentCheck(env, { wo_id: woId, message_type: messageType || 'wo_email', recipient_type: recipientType || '' }); if (_silent.blocked) return { sent: false, skipped: true, silent_blocked: true, reason: 'email not sent: ' + _silent.reason }; }
   if (!_demoChecked) { const _dg = await demoGuardEmail(env, { to, subject, html, recipientType }); if (_dg) return { sent: false, skipped: true, demo_blocked: true, limit: !!_dg.limit, reason: 'email not sent: ' + _dg.reason }; }   // Nov 11 2026 demo safety guard
   if (env.__STAGING__ ?? isStaging(env)) {
     // Staging Gmail policy (test-infrastructure build, Sep 19 2026): default stays fully
@@ -27259,6 +28958,108 @@ async function summarizeItemsCheap(env, items) {
     await aiFailOpenNote(env, 'summarizeItemsCheap', e);   // logged + Ops_Telemetry; the display wording is simply left blank
     return [];
   }
+}
+
+// ── AI HOUSE FACTS (queue #151, Phase 1, Nov 22 2026) ────────────────────────────────────────────────────────────────────
+// One shared, byte-stable "house facts" text that a BATCH of AI jobs can pass as `cachePrefix` to routeAI (#89), so calls 2..N in the same run
+// read Anthropic's prompt cache at 0.1x. No live job passes it yet (Phase 2 = the owner-summary AI rewrite, Phase 3 = triage, only if measured
+// useful); this phase only builds the text and an admin test that PROVES whether the cache hits. Anthropic's cache lives ~5 minutes, so a lone
+// call every few hours would only ever pay the write price: do not pad a prompt with this just to cross the 4096-character minimum.
+// Everything comes from the Sheet at run time (nothing about a property, person or price is written in this file). Hard exclusions, enforced by
+// aiHouseFactsHits() on the finished text: no phone, email, PIN or door / lockbox / access code, no dollar amount, rate, markup or max price.
+const AI_HOUSE_FACTS_TTL_MS = 10 * 60 * 1000;
+let _aiHouseFactsMemo = null;   // { at, text } for this Worker isolate; one batch read of three tabs per 10 minutes
+// PURE. The excluded things found in `text` (empty array = clean).
+function aiHouseFactsHits(text) {
+  const t = String(text == null ? '' : text), hits = [];
+  if (/\(?\b\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}\b/.test(t)) hits.push('a phone number');
+  if (/[\w.+\-]+@[\w\-]+\.[\w.\-]+/.test(t)) hits.push('an email address');
+  if (/\b(code|lockbox|pin|passcode|combination)\b[^.\n]{0,20}\b\d{3,8}\b/i.test(t)) hits.push('an access code or PIN');
+  if (/\$/.test(t)) hits.push('a dollar sign');
+  if (/max.?price|markup|hourly.?rate|\brate\s*[:=]/i.test(t)) hits.push('a price, rate or markup field');
+  return hits;
+}
+// PURE. data = { properties, units, vendors, policy }. Sorted by ID with a fixed field order, no timestamps and no counts that change daily,
+// so two calls with the same sheet produce identical bytes (any drift would kill the cache).
+function aiHouseFactsText(data) {
+  data = data || {};
+  const clean = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  const byId = (a, b) => String(a.ID).localeCompare(String(b.ID), undefined, { numeric: true });
+  const unitsBy = new Map();
+  for (const u of (data.units || [])) {
+    if (u.Active === 'FALSE' || !clean(u.Unit_Label)) continue;
+    const k = String(u.Property_ID); if (!unitsBy.has(k)) unitsBy.set(k, []);
+    unitsBy.get(k).push(clean(u.Unit_Label));
+  }
+  const propLines = (data.properties || []).filter(p => p.Active !== 'FALSE' && clean(p.Address)).slice().sort(byId).map(p => {
+    const us = (unitsBy.get(String(p.ID)) || []).slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return `- ${clean(p.ID)}: ${clean(p.Address)}${clean(p.City) ? ', ' + clean(p.City) : ''}${us.length ? ' (units: ' + us.join(', ') + ')' : ''}`;
+  });
+  const trades = new Set();
+  const vendorLines = (data.vendors || []).filter(v => v.Active !== 'FALSE' && clean(v.Name)).slice().sort(byId).map(v => {
+    const tr = clean(v.Trades || v.Trade); if (tr) tr.split(/[,;/]/).map(clean).filter(Boolean).forEach(x => trades.add(x));
+    return `- ${clean(v.ID)}: ${clean(v.Name)}${tr ? ' (' + tr + ')' : ''}`;
+  });
+  const lines = [
+    'RIDGE CO HOUSE FACTS (shared reference text; it never changes within a run).',
+    '',
+    'Who we are: Ridge Co coordinates maintenance for rental properties. We are a maintenance coordinator, not a property manager. We send the right vendor, keep everyone informed and keep records.',
+    'Rules for every message: plain, calm, past tense for work done, no jargon, no promises about dates we do not control. Owners never see what they spend. Tenants never see billing. Never give a door, lockbox or access code, a phone number or a price.',
+    '',
+    'Work order statuses, in order: ' + WOStatus.statuses.join(', ') + '.',
+    '',
+    'Trades we use: ' + (trades.size ? Array.from(trades).sort((a, b) => a.localeCompare(b)).join(', ') : '(none listed)') + '.',
+    '',
+    'Properties (ID: address, units):', ...(propLines.length ? propLines : ['- (none)']),
+    '',
+    'Vendors (ID: name, trades):', ...(vendorLines.length ? vendorLines : ['- (none)']),
+  ];
+  const policy = clean(data.policy);
+  if (policy) lines.push('', 'House policy: ' + policy);
+  return lines.join('\n');
+}
+// The prefix for this run, or throws. Memoised per isolate for 10 minutes so a batch does not rebuild it per call. A text that trips an exclusion is refused.
+async function aiHouseFacts(env) {
+  if (_aiHouseFactsMemo && Date.now() - _aiHouseFactsMemo.at < AI_HOUSE_FACTS_TTL_MS) return { text: _aiHouseFactsMemo.text, memo: true };
+  const [properties, units, vendors] = await fetchTabs(env, ['Properties', 'Units', 'Vendors']);
+  const cfg = await fetchConfig(env);
+  const text = aiHouseFactsText({ properties, units, vendors, policy: cfg && cfg.AI_House_Policy });
+  const hits = aiHouseFactsHits(text);
+  if (hits.length) throw new Error('house facts refused: the text contains ' + hits.join(', ') + ' (check AI_House_Policy and the property / vendor names)');
+  _aiHouseFactsMemo = { at: Date.now(), text };
+  return { text, memo: false };
+}
+// For callers: NEVER throws. A builder failure is written to telemetry and returned, so the job can run without a prefix (and say why).
+async function aiHouseFactsSafe(env, source) {
+  try { return await aiHouseFacts(env); }
+  catch (e) {
+    const why = schedErrText(e);
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'ai_house_facts', Skill_Or_Endpoint: source || 'aiHouseFacts', Success: 'FALSE', Notes: ('house facts not built; the job runs without a prefix: ' + why).slice(0, 300) }); }
+    catch (e2) { return { text: '', error: why, telemetry_error: schedErrText(e2) }; }
+    return { text: '', error: why };
+  }
+}
+// POST /admin/ai-cache-test {tier?: 'REASON' | 'CHEAP'}  Two short identical calls back to back with the prefix; says plainly whether call 2 read the cache.
+// Admin only. Costs well under a cent. Does nothing (no provider call) while the AI credit guard is paused. routeAI writes its own telemetry row per call.
+async function aiCacheTest(env, body) {
+  const tier = body && body.tier === 'CHEAP' ? 'CHEAP' : 'REASON';
+  const facts = await aiHouseFactsSafe(env, 'aiCacheTest');
+  if (facts.error) return json({ ok: false, error: 'Could not build the house facts: ' + facts.error }, 500);
+  const chars = facts.text.length, out = { ok: true, tier, prefix_chars: chars, calls: [] };
+  for (let i = 1; i <= 2; i++) {
+    try {
+      const r = await routeAI(env, { type: 'ai_cache_test', tier, cachePrefix: facts.text, prompt: 'Reply with the single word: ok', maxTokens: 10, source: 'aiCacheTest' });
+      out.calls.push({ call: i, tokens_in: r.tokens_in, tokens_out: r.tokens_out, cache_write: r.cache_write, cache_read: r.cache_read, model: r.model_used });
+    } catch (e) {
+      if (e && e.name === 'AiCreditPausedError') return json({ ok: false, paused: true, error: 'AI reading is paused (credit guard), so nothing was called.', prefix_chars: chars }, 200);
+      return json({ ok: false, error: 'Call ' + i + ' failed: ' + schedErrText(e), prefix_chars: chars, calls: out.calls }, 502);
+    }
+  }
+  const hit = out.calls[1] && out.calls[1].cache_read > 0;
+  out.verdict = hit ? 'cache HIT on call 2'
+    : chars < ROUTE_AI_CACHE_MIN_CHARS ? `no cache hit: the prefix is only ${chars} characters and the cache marker needs ${ROUTE_AI_CACHE_MIN_CHARS}`
+    : 'no cache hit (the provider did not cache it, or the model does not cache a prefix this size)';
+  return json(out);
 }
 
 // GET|POST /admin/items-summarize-test — read-only diagnostic (Ops_Build_Queue #24, Sep 19
@@ -28956,7 +30757,7 @@ async function woSharedLogAttachment(env, body){
   return await logAttachment(env, {
     wo_id: auth.wo, file_id: body.file_id, file_url: body.file_url,
     file_name: body.file_name, file_type: allowed.includes(ft) ? ft : 'other',
-    mime_type: body.mime_type, wo_folder_id: body.wo_folder_id, wo_folder_url: body.wo_folder_url,
+    mime_type: body.mime_type, wo_folder_id: body.wo_folder_id, wo_folder_url: body.wo_folder_url, drive_name: body.drive_name,
   });
 }
 
@@ -29809,7 +31610,7 @@ async function fixUploadSession(env, body) {
   const [wos, props] = await Promise.all([fetchTab(env, 'Work_Orders'), fetchTab(env, 'Properties')]);
   const wo = findWO(wos, fuS(row.WO_ID)); if (!wo) return json({ ok: false, error: 'Work order not found' }, 404);
   const prop = props.find(p => String(p.ID) === fuS(wo.Property_ID)) || {};
-  return await createUploadSession(env, { wo_id: fuS(row.WO_ID), property: prop.Address || 'Unknown Property', file_name: 'FixCheck-' + row.ID + '-' + fuClip(body.file_name, 80).replace(/[^\w.\- ]/g, '_'), mime_type: mime, file_type: 'photo', origin: body.origin });
+  return await createUploadSession(env, { wo_id: fuS(row.WO_ID), property: prop.Address || 'Unknown Property', keep_name: true, file_name: 'FixCheck-' + row.ID + '-' + fuClip(body.file_name, 80).replace(/[^\w.\- ]/g, '_'), mime_type: mime, file_type: 'photo', origin: body.origin });
 }
 async function fixLogAttachment(env, body) {
   body = body || {};
@@ -30282,7 +32083,7 @@ async function smsGatePreviewHandler(env, url) {
 }
 
 const ROLE_SCOPES = {
-  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/upload-photo','/wishlist/add','/schedule','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
+  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/wo/after-photo-skip','/upload-photo','/wishlist/add','/schedule','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
     // Vendor Additional Work (Sep 30 2026): ownership of the parent / child WO is re-checked server-side in each handler.
     '/wo/additional-work','/wo/additional-work/start','/wo/additional-work/submit','/wo/additional-work/withdraw',
     // Vendor Standalone Billing + Self-Serve Work Orders (Sep 24 2026 build brief §2-4):
@@ -30511,6 +32312,8 @@ const METER_ALARM_GAP_MS = 10 * 60 * 1000;
 const METER_PERSIST_MIN = 60;               // minutes of history each instance saves
 const METER_PERSIST_GAP_MS = 60 * 1000;     // save at most this often per instance
 const METER_STORE_TTL_S = 2 * 60 * 60;      // a saved instance record disappears after 2h
+const METER_DAILY_KEEP_DAYS = 8;            // queue #233: per-day tallies live this long, then the store drops them
+const METER_DAILY_BUSY_READS = 40;          // a minute with this many reads (or any refusal from Google) is 'busy' (same level as the per-minute alarm)
 const METER_MAX_REMOTE = 30;                // most other instances read per view (bounds the size/CPU of one view; truncation is reported)
 const METER_REMOTE_CACHE_MS = 20 * 1000;    // several viewers / refreshes within 20s share one KV read
 const __meter = { isolate: Math.random().toString(36).slice(2, 8), since: 0 /* set on first use: Workers freeze Date.now() at startup */, tag: 'prd', mins: new Map(), lastAlarmAt: 0, pending: null, alarms: 0, faults: 0,
@@ -30719,6 +32522,41 @@ async function __meterReportStoreFault(env, msg) {
       message: 'The Read Meter could not save its counts to its shared store (Durable Object READ_METER_STORE): ' + msg + '. Until fixed, the Read Meter page shows only part of the traffic.', context: { isolate: __meter.isolate } });
     if (!r || r.ok === false) console.error('[read-meter] store fault could not be saved to the failure ledger:', JSON.stringify(r || {}).slice(0, 200));
   } catch (e) { console.error('[read-meter] store fault could not be saved:', String((e && e.message) || e).slice(0, 200)); }
+}
+// Queue #233: a day's tally from the shared store, as numbers + top spenders. Labels never carry a name, phone or id (digestSrcLabel).
+function __digestSrcLabel(k) {
+  const s = String(k || ''), bar = s.indexOf('|'), who = (bar < 0 ? s : s.slice(0, bar)), route = bar < 0 ? '' : s.slice(bar + 1);
+  if (who === 'cron' && /^job:/.test(route)) return 'job ' + route.slice(4).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40);
+  const kind = who.split(':')[0].replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'unknown';
+  const path = route.replace(/^([A-Z]+) /, '$1 ').split('?')[0].split('/').map(seg => (/\d/.test(seg) ? ':id' : seg)).join('/').slice(0, 40);
+  return (kind + ' ' + path).trim();
+}
+async function __meterDaily(env, url) {
+  const etDate = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const date = (url && url.searchParams.get('date')) || etDate(Date.now() - 86400000);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: 'date must look like 2026-11-21' };
+  const stub = __meterStub(env);
+  if (!stub) return { ok: false, date, error: 'the shared meter store (READ_METER_STORE) is not bound, so there is no daily tally' };
+  let body;
+  try {
+    const res = await stub.fetch('https://read-meter.internal/daily?tag=' + encodeURIComponent(__meter.tag) + '&date=' + date);
+    if (!res.ok) throw new Error('shared store answered HTTP ' + res.status + ': ' + String(await res.text()).slice(0, 120));
+    body = await res.json();
+  } catch (e) { return { ok: false, date, error: String((e && e.message) || e).slice(0, 200) }; }
+  const rec = body && body.record;
+  const out = { ok: true, date, complete: date < etDate(Date.now()), reads: 0, refusals: 0, busy_minutes: 0, peak_minute: null, top_sources: [], top_tabs: [], no_data: !rec };
+  if (!rec) return out;
+  out.reads = rec.reads || 0; out.refusals = rec.x || 0;
+  let peak = null;
+  for (const [mi, v] of Object.entries(rec.mins || {})) {
+    if (v[0] >= METER_DAILY_BUSY_READS || v[1] > 0) out.busy_minutes++;
+    if (!peak || v[0] > peak.reads) peak = { at: new Date(+mi * 60000).toISOString(), reads: v[0] };
+  }
+  out.peak_minute = peak;
+  const fold = (o) => { const m = new Map(); for (const [k, v] of Object.entries(o || {})) { const l = k === '(other)' ? k : __digestSrcLabel(k); m.set(l, (m.get(l) || 0) + v); } return Array.from(m.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5); };
+  out.top_sources = fold(rec.src);
+  out.top_tabs = Array.from(Object.entries(rec.tab || {})).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return out;
 }
 // The shared store is one Durable Object (see ReadMeterStore). Not bound (or bound to something else) -> null, and the page says so.
 function __meterStub(env) {
@@ -31745,6 +33583,7 @@ async function hubTestWriteAllowed(env, path, body) {
     // test data by name — never anything that could pass as a real record.
     return String((body && body.Name) || '').startsWith('TEST-');
   }
+  if (path === '/workorder/notify-preview') return !!(body && body.property_id) && await isTestRecord(env, 'Properties', body.property_id);   // sends nothing; TEST property only
   if (path === '/workorder') {
     const _pid = body && body.property_id;
     const _prows = await fetchTab(env, 'Properties');
@@ -31818,6 +33657,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return true;
   }
   if (path === '/wo-template/preview') return true; // read-only computation, writes nothing
+  if (path === '/wo-template/seed-seasonal') return !!(body && body.dry_run === true); // queue #108: the staging token may only run the DRY run (writes nothing); the real seed needs the admin secret
   if (path === '/wo-snippet/add') return String((body && body.Name) || '').startsWith('TEST-');
   if (path === '/wo-snippet/update') {
     const _sn = (await fetchTab(env, WO_SNIPPETS_TAB).catch(() => [])).find(x => String(x.ID) === String(body && body.id)); // silent-ok: a failed read makes the test-write guard refuse, the safe side
@@ -32246,7 +34086,7 @@ async function hubTestWriteAllowed(env, path, body) {
     const _ir = _irs.find(r => (_key && String(r.ID) === String(_key)) || (_b.bill_id && String(r.Bill_ID) === String(_b.bill_id)));
     return !!_ir && !!_ir.WO_ID && await isTestWO(env, _ir.WO_ID);
   }
-  const _WO_KEYED = ['/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid',
+  const _WO_KEYED = ['/status/preview', '/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip', '/wo/notify-mode',
     '/wo/owner-update', '/wo/set-tenant-visibility', '/wo/admin-update', '/wo/tenant-update-manual', '/workorder/notes', '/log-attachment',
     '/create-upload-session', '/receipt/add', '/time-entry/add', '/time-entry/use-notes', '/wo-tenant/add', '/wo-tenant/remove', '/vendor-task-request/create'];
   if (_WO_KEYED.includes(path)) {
@@ -32286,7 +34126,12 @@ async function hubTestWriteAllowed(env, path, body) {
     const _v = (await fetchTab(env, 'Vendor_Bills')).find(r => String(r.ID) === String(_b.id));
     return !!_v && await isTestWO(env, _v.WO_ID);
   }
+  if (path === '/invoice/draft-summary/use') {   // queue #266: staging may only save a description onto a bill of a TEST- work order
+    const _ir = (await fetchTab(env, 'Invoice_Review')).find(r => String(r.ID) === String(_b.ir_id));
+    return !!_ir && await isTestWO(env, _ir.WO_ID);
+  }
   if (path === '/tenant/update') return await isTestRecord(env, 'Tenants', _b.id);
+  if (path === '/tenant/insurance-cert') return await isTestRecord(env, 'Tenants', _b.tenant_id);
   if (path === '/vendor/update') return await isTestRecord(env, 'Vendors', _b.id);
   if (path === '/owner/update') return await isTestRecord(env, 'Owners', _b.id);
   if (path === '/unit/update') return await isTestRecord(env, 'Units', _b.id);
@@ -33587,6 +35432,64 @@ async function qbPayables(env, url) {
       rows,
     });
   } catch (e) { return json({ ok: false, error: e.message }, 500); }
+}
+
+// ── Weekly pay run, Phase 1 of 4 (queue #53, Nov 22 2026) ─────────────────────────────────────────────────────────────
+// READ-ONLY. Turns the rows /qb/payables already works out into "this week's pay run": which vendor bills are ready to pay
+// (customer paid in full AND the funds should have cleared AND no duplicate-payment warning) grouped by vendor with totals,
+// plus a "not ready, and why" list. It never writes to QuickBooks, never texts, never moves money: Brett pays in QuickBooks.
+// PURE (no env, no network): the cleared rule is the one qbPayables already computed (customer_clear_status), so the page and
+// the pay run can never disagree about today's date or the bank-holiday list.
+function payRunAmount(r) {
+  const n = r.vendor_balance != null ? Number(r.vendor_balance) : Number(r.vendor_cost);
+  return isFinite(n) ? n : 0;
+}
+function payRunReason(r) {
+  const st = String(r.state || '');
+  if (st === 'PAY THE VENDOR') {
+    const cs = String(r.customer_clear_status || '');
+    if (cs === 'cleared') return '';   // ready
+    if (cs === 'clearing') return 'funds not cleared until ' + (r.customer_clears_on || 'a date QuickBooks has not given');
+    return 'customer payment date unavailable, check QuickBooks before paying';
+  }
+  if (st === 'possible duplicate') return 'possible duplicate payment, check first';
+  if (st === 'waiting on the owner') return 'customer has not paid';
+  if (st === 'owner paid in part') return 'customer has paid only part';
+  if (st === 'vendor bill missing') return 'vendor bill missing in QuickBooks';
+  if (st === 'unknown') return 'could not tell the customer or bill status, check QuickBooks';
+  return null;   // 'vendor paid' / 'nothing to pay' / anything else: not part of a pay run at all
+}
+function payRunBuild(rows) {
+  const cents = n => Math.round(Number(n) * 100);
+  const byVendor = new Map(), notReady = [];
+  for (const r of (Array.isArray(rows) ? rows : [])) {
+    const why = payRunReason(r);
+    if (why === null) continue;
+    const bill = { wo_id: r.wo_id || '', ir_id: r.ir_id || '', bill_id: r.bill_id || '', vendor_ref: r.vendor_ref || '', amount: payRunAmount(r), customer_paid_date: r.customer_paid_date || '', customer_clears_on: r.customer_clears_on || '' };
+    if (why === '') {
+      const key = (r.vendor_id || '') + '|' + (r.vendor_name || '');
+      if (!byVendor.has(key)) byVendor.set(key, { vendor_id: r.vendor_id || '', vendor: r.vendor_name || '(no vendor name)', bills: [], total_cents: 0 });
+      const g = byVendor.get(key); g.bills.push(bill); g.total_cents += cents(bill.amount);
+    } else notReady.push(Object.assign({ vendor_id: r.vendor_id || '', vendor: r.vendor_name || '(no vendor name)', reason: why }, bill));
+  }
+  const ready = [...byVendor.values()].sort((a, b) => b.total_cents - a.total_cents || a.vendor.localeCompare(b.vendor))
+    .map(g => ({ vendor_id: g.vendor_id, vendor: g.vendor, count: g.bills.length, total: g.total_cents / 100, bills: g.bills }));
+  const grandCents = ready.reduce((n, g) => n + Math.round(g.total * 100), 0);
+  return { ready, not_ready: notReady, grand_total: grandCents / 100, ready_count: ready.reduce((n, g) => n + g.count, 0), not_ready_count: notReady.length };
+}
+// GET /qb/pay-run (admin only, same gate as /qb/payables). Calls qbPayables ONCE; no second QuickBooks read path. If the payables read
+// fails the answer is an ERROR, never an empty "nothing to pay" list.
+async function payRunGet(env, url) {
+  const sink = [];
+  let res, data, failure = '';
+  try { res = await qbPayables(env, url); data = await res.json(); }
+  catch (e) { failure = String((e && e.message) || e).slice(0, 200); await logAndCollectError(env, sink, 'pay_run', '/qb/pay-run', 'could not read /qb/payables', e); }
+  if (!failure && (!res.ok || !data || data.ok !== true || !Array.isArray(data.rows))) {
+    failure = String((data && data.error) || ('HTTP ' + res.status)).slice(0, 200);
+    await logAndCollectError(env, sink, 'pay_run', '/qb/pay-run', '/qb/payables did not return a list', new Error(failure));
+  }
+  if (failure) return json({ ok: false, error: 'Could not check QuickBooks for the pay run: ' + failure, warnings: sink }, 502);
+  return json(Object.assign({ ok: true, as_of: data.as_of, warnings: data.warnings || [] }, payRunBuild(data.rows)));
 }
 
 // POST /qb/sync-payments { days? }
@@ -37125,6 +39028,105 @@ function laborDescriptionIsGeneric(billRow, timeEntries) {
   return !list.some(e => laborEntryText(e));
 }
 
+// Nov 24 2026 (queue #266): the narrow gap left after the Nov 2 work-done list. A vendor-bill invoice where the bill has no
+// Invoice_Description, no time entry on it says anything, and the work order has no checklist: the owner would read only the generic
+// work order text. Pure. Standalone invoices are out of scope (they carry their own text).
+function invoiceSummaryNeeded(billRow, timeEntries, wo, env) {
+  const billId = String((billRow && billRow.ID) || '').trim();
+  if (!billId) return false;
+  if (String((billRow && billRow.Standalone) || '').toUpperCase() === 'TRUE') return false;
+  if (englishOnly((billRow && billRow.Invoice_Description) || '').trim()) return false;
+  const list = (Array.isArray(timeEntries) ? timeEntries : []).filter(e => e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId);
+  if (list.some(e => laborEntryText(e))) return false;
+  if (workDoneBlock(wo, env)) return false;
+  return true;
+}
+
+// Pure. Only customer-safe facts: the sanitized work order description, the trade, the completion date and what the vendor typed
+// about materials from the truck. Never amounts, vendor cost or name, tenant name or phone, internal notes, access details.
+function invoiceSummaryInputs(wo, billRow) {
+  const description = sanitizeCustomerText((wo && (wo.Invoice_Memo || wo.Description)) || '').slice(0, 600);
+  const truck = sanitizeCustomerText(englishOnly((billRow && billRow.Truck_Desc) || '')).slice(0, 300);
+  const done = String((wo && wo.Completed_Date) || '').split('T')[0];
+  const facts = { description, trade: String((wo && wo.Trade) || '').trim(), completed: /^\d{4}-\d{2}-\d{2}$/.test(done) ? done : '', materials_from_truck: truck };
+  // Thin = nothing beyond a one-line description. No AI call is made for thin input (it would only invent detail).
+  const lineCount = description ? description.split('\n').length : 0;
+  const thin = !(truck || lineCount > 1 || description.length >= 120);
+  return { facts, thin };
+}
+
+// Pure. Strips markdown, caps at 400 characters at a sentence or word end, and refuses anything that looks like an access detail,
+// a price or a phone number. Returns { text, reason }.
+function invoiceSummaryClean(text) {
+  let t = String(text == null ? '' : text).replace(/```[a-z]*|```/gi, ' ').replace(/[*_#>`~]+/g, '').replace(/^\s*[-•]\s*/gm, '').replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  t = t.replace(/^(summary|draft)\s*:\s*/i, '').trim();
+  if (t.length > 400) {
+    const cut = t.slice(0, 400);
+    const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('.'));
+    t = stop > 120 ? cut.slice(0, stop + 1) : cut.replace(/\s+\S*$/, '') + '…';
+  }
+  if (!t) return { text: '', reason: 'The draft came back empty.' };
+  if (/\$\s*\d|\b\d{3}[-.\s]\d{3,4}[-.\s]?\d{0,4}\b/.test(t)) return { text: '', reason: 'The draft carried a price or phone number, so it was thrown away. Type the summary instead.' };
+  if (looksLikeAccessDetail(t)) return { text: '', reason: 'The draft looked like it carried an access detail, so it was thrown away. Type the summary instead.' };
+  return { text: t, reason: '' };
+}
+
+// POST /invoice/draft-summary { ir_id } (admin only, writes nothing). One routeAI call at most; a paused AI or a failed call answers calmly
+// and never blocks sending the invoice.
+async function invoiceDraftSummary(env, body) {
+  const irId = String((body && (body.ir_id || body.id)) || '').trim();
+  if (!irId) return json({ ok: false, error: 'ir_id is required' }, 400);
+  const [irRows, wos, bills, entries] = await fetchTabs(env, ['Invoice_Review', 'Work_Orders', 'Vendor_Bills', 'Time_Entries']);
+  const ir = irRows.find(r => String(r.ID) === irId);
+  if (!ir) return json({ ok: false, error: 'Invoice_Review row not found' }, 404);
+  const billRow = bills.find(b => String(b.ID) === String(ir.Bill_ID));
+  if (!billRow) return json({ ok: false, error: 'No vendor bill is linked to this invoice review row, so there is nothing to describe.' }, 404);
+  const wo = findWO(wos, ir.WO_ID) || {};
+  const woEntries = entries.filter(e => String(e.WO_ID) === String(ir.WO_ID));
+  if (!invoiceSummaryNeeded(billRow, woEntries, wo, env)) return json({ ok: true, needed: false, draft: '', reason: 'This invoice already says what was done.' });
+  const inp = invoiceSummaryInputs(wo, billRow);
+  if (inp.thin) return json({ ok: true, needed: true, draft: '', reason: 'Not enough detail on the work order to draft a summary. Type one below.' });
+  const prompt = 'Write 1 to 3 short sentences, in plain past tense, telling a property owner what work was done on their property. '
+    + 'Use ONLY the facts below. Do not add anything that is not stated. Do not mention prices, names, phone numbers, codes, or promises. English only. No lists, no markdown.\n\nFACTS (JSON):\n' + JSON.stringify(inp.facts);
+  let out;
+  try {
+    out = await routeAI(env, { type: 'invoice_summary', prompt, maxTokens: 250, customerFacing: true, source: 'invoice-draft-summary' });
+  } catch (e) {
+    if (aiCreditIsPausedError(e)) return json({ ok: true, needed: true, draft: '', paused: true, reason: 'AI drafting is paused right now. Type the summary below; sending the invoice is not affected.' });
+    await logTelemetry(env, { Source: 'invoice-draft-summary', Job_Type: 'invoice_summary_failed', Skill_Or_Endpoint: '/invoice/draft-summary', Success: 'FALSE', Notes: 'ir=' + irId + ' bill=' + String(billRow.ID) + ' ' + String((e && e.message) || e).slice(0, 180) });
+    return json({ ok: true, needed: true, draft: '', error: 'Could not draft a summary (' + String((e && e.message) || e).slice(0, 120) + '). Type one below; sending the invoice is not affected.' });
+  }
+  const c = invoiceSummaryClean(out && out.result);
+  if (!c.text) return json({ ok: true, needed: true, draft: '', reason: c.reason });
+  return json({ ok: true, needed: true, draft: c.text, reason: '', model_used: out.model_used });
+}
+
+// POST /invoice/draft-summary/use { ir_id, text, draft? } (admin only). Saves the approved text onto the bill's Invoice_Description with a
+// verified write. Never overwrites a description that is already there. Nothing is sent to QuickBooks.
+async function invoiceDraftSummaryUse(env, body) {
+  const irId = String((body && (body.ir_id || body.id)) || '').trim();
+  const text = String((body && body.text) || '').trim();
+  if (!irId) return json({ ok: false, error: 'ir_id is required' }, 400);
+  if (!text) return json({ ok: false, error: 'The summary is empty, so nothing was saved.' }, 400);
+  if (text.length > 600) return json({ ok: false, error: 'The summary is ' + text.length + ' characters; keep it under 600.' }, 400);
+  if (looksLikeAccessDetail(text)) return json({ ok: false, error: 'That text looks like it has an access code or lockbox detail. Take it out; it would print on the owner invoice.' }, 400);
+  const irRows = await fetchTab(env, 'Invoice_Review');
+  const ir = irRows.find(r => String(r.ID) === irId);
+  if (!ir || !String(ir.Bill_ID || '').trim()) return json({ ok: false, error: 'No vendor bill is linked to this invoice review row.' }, 404);
+  const billRow = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === String(ir.Bill_ID));
+  if (!billRow) return json({ ok: false, error: 'Vendor bill ' + ir.Bill_ID + ' was not found.' }, 404);
+  if (englishOnly(billRow.Invoice_Description || '').trim()) return json({ ok: false, error: 'This bill already has an Invoice Description, so nothing was changed. Reload the preview.' }, 409);
+  await ensureColumns(env, 'Vendor_Bills', ['Invoice_Description']);
+  try { await updateRowVerified(env, 'Vendor_Bills', billRow.ID, { Invoice_Description: text }); }
+  catch (e) {
+    await logTelemetry(env, { Source: 'invoice-draft-summary', Job_Type: 'invoice_summary_used', Skill_Or_Endpoint: '/invoice/draft-summary/use', Success: 'FALSE', Notes: 'bill=' + billRow.ID + ' ' + String((e && e.message) || e).slice(0, 180) });
+    return json({ ok: false, error: 'The summary was not saved: ' + String((e && e.message) || e).slice(0, 160) }, 500);
+  }
+  const edited = body.draft !== undefined && String(body.draft || '').trim() !== text;
+  await logTelemetry(env, { Source: 'invoice-draft-summary', Job_Type: 'invoice_summary_used', Skill_Or_Endpoint: '/invoice/draft-summary/use', Success: 'TRUE', Notes: 'bill=' + billRow.ID + ' chars=' + text.length + ' edited=' + (edited ? 'yes' : 'no') + (body.draft ? '' : ' typed_by_hand') });
+  return json({ ok: true, saved: true, bill_id: billRow.ID, chars: text.length, edited });
+}
+
 // Async pre-pass for the invoice builders (Sep 28 2026): returns COPIES of the bill row and time
 // entries in which any customer-facing free text that is still Spanish (a vendor-portal bill or
 // time entry is not translated at write time) is replaced by its English translation, in memory
@@ -38592,6 +40594,7 @@ async function qbSendInvoice(env, body) {
                     loan_deduction: +previewLoanDeduction.toFixed(2), loan_balance: +previewLoanBalance.toFixed(2) },
         photo_link: photoFolderUrl,
         already:  { invoice: haveInv ? ir.QB_Invoice_ID : '', bill: haveBill ? ir.QB_Bill_ID : '' },
+        can_draft_summary: invoiceSummaryNeeded(_inEn.billRow, _inEn.timeEntries, wo, env),   // queue #266: the Hub shows "Draft a summary" under the generic-text warning
         warnings,
       }});
     }
@@ -42091,6 +44094,8 @@ function formatPhoneDisplay(phone) {
 // ONE place for the wording of the texts the demo "send me a test" button can send. The real handlers and the test button both build their text here,
 // so a test text is always the real copy and a wording change cannot drift between the two. Pure: every value arrives as a plain argument.
 const SMS_MSG = {
+  // queue #109: the optional acknowledgement to a tenant whose text became a draft (Config sms_intake_ack_enabled, default OFF). Deliberately does not say a work order exists yet.
+  tenantIntakeAck: (o) => o.es ? `Ridge Co: recibimos su mensaje sobre ${o.address}. Lo revisaremos y le daremos seguimiento.${o.phone ? ' Para una emergencia llame al ' + o.phone + '.' : ''}` : `Ridge Co: we got your message about ${o.address}. We will review it and follow up.${o.phone ? ' For an emergency call ' + o.phone + '.' : ''}`,
   ownerJobReceived: (o) => `Hi ${o.first}, new ${o.trade || 'General'} request from your tenant at ${o.where}: ${smsShort(o.description, 80) || '(no description)'}. We'll update you once it's scheduled. Ref: ${o.woId}.`,   // D-16: shortened, description cut to 80
   tenantJobReceived: (o) => `Hi ${o.first}, we've received your ${o.trade || 'General'} request at ${o.address} and it's pending assignment and scheduling. We'll be in touch. Ref: ${o.woId}. ${TENANT_STOP_NOTE}`,
   tenantJobAssigned: (o) => `Hi ${o.first}, your ${o.label} has been assigned to ${o.vendorName || 'a technician'}${o.vendorPhone ? ' (' + o.vendorPhone + ')' : ''}. They will contact you to schedule. Ref: ${o.woId}.`,
@@ -43101,6 +45106,46 @@ async function strAdminCancelDecision(env, body) {
     return json({ ok: true, action: body.action, warnings: ctx.warnings, errors: ctx.errors });
   } catch (e) { return await strHandleErr(env, e, 'cancel decision'); }
 }
+// POST /str/admin/move-date {task_key, new_date, preview?}   (Nov 30 2026)
+// Moves ONE clean to another day inside its own window: a pre-arrival clean can go from the day before the arrival to the arrival day itself,
+// a checkout clean anywhere up to its window end. The scheduler works every date out from the bookings, so until now there was no way to say
+// "same clean, different day" (Kayla took Wed Dec 16, Gina can do Thu Dec 17, the arrival day). The stored row's Date is the one place the views,
+// calendar, texts, digest and cleaner page read, and the tick only patches Next_Arrival / Win_End / Guests, so the new date stays.
+// It texts and emails NOBODY: Brett swaps the cleaner next and checks those texts, with the new date in them, before pressing Send.
+// preview:true writes nothing. Every outcome is in STR_Log ('date_moved') and in the row's Note.
+async function strAdminMoveDate(env, body) {
+  try {
+    body = body || {};
+    const ctx = await strHandlerCtx(env), today = inspEtDate(ctx.now), r = ctx.st.turnovers.find(t => t.Task_Key === body.task_key), nd = String(body.new_date || '');
+    if (!r) return json({ ok: false, error: 'not_found', message: 'Turnover not found.' }, 404);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nd)) return json({ ok: false, error: 'bad_date', message: 'Pick the new date first.' }, 400);
+    if (r.Status === 'cancelled') return json({ ok: false, error: 'cancelled', message: 'That booking was cancelled.' }, 409);
+    if (strIsHeld(r)) return json({ ok: false, error: 'held', message: 'This clean is waiting for your keep-or-cancel answer. Decide that first.' }, 409);
+    if (r.Date < today) return json({ ok: false, error: 'past', message: 'That date has already passed.' }, 409);
+    if (nd === r.Date) return json({ ok: true, already: true, message: `It is already on ${strFmtDate(nd)}. Nothing changed.` });
+    const lo = r.Win_Start || r.Date, hi = r.Win_End || r.Date;
+    if (nd < today || nd < lo || nd > hi) return json({ ok: false, error: 'out_of_window', message: `This clean can only move between ${strFmtDate(lo < today ? today : lo)} and ${strFmtDate(hi)}, the days the house is empty.` }, 409);
+    const live = ctx.st.offers.filter(o => o.Task_Key === r.Task_Key && STR_OFFER_ACTIVE.includes(o.Status));
+    if (live.length && r.Status !== 'covered') return json({ ok: false, error: 'offer_waiting', message: 'A cleaner has an offer waiting for the old date. Use "Restart the queue" first so nobody answers for the wrong day.' }, 409);
+    const was = r.Date, who = r.Status === 'covered' ? ctx.st.cmap[r.Assigned_Cleaner_ID] : null, warnings = [];
+    if (who) {
+      warnings.push(`${strFirst(who)} has NOT been told about the new date. Use "Swap cleaner" next (you check the texts first), or tell her yourself.`);
+      if (ctx.st.marks[who.ID + '|' + nd] === 'out') warnings.push(`${strFirst(who)} is marked OUT on ${strFmtDate(nd)}.`);
+      if (ctx.st.turnovers.some(x => x.ID !== r.ID && x.Status === 'covered' && String(x.Assigned_Cleaner_ID) === String(who.ID) && x.Date === nd)) warnings.push(`${strFirst(who)} already has another clean on ${strFmtDate(nd)}.`);
+    }
+    const marked = Object.keys(ctx.st.marks).filter(k => k.endsWith('|' + was) && ctx.st.marks[k]).map(k => (ctx.st.cmap[k.split('|')[0]] || {}).Name).filter(Boolean);
+    if (marked.length) warnings.push(`Backup marks for ${strFmtDate(was)} (${marked.join(', ')}) do not carry over to ${strFmtDate(nd)}.`);
+    warnings.push('The cleaning calendar moves on the scheduler\'s next run.');
+    const plan = { task_key: r.Task_Key, from: was, to: nd, from_label: strFmtDate(was), to_label: strFmtDate(nd), cleaner: who ? who.Name : '', warnings };
+    if (body.preview === true) return json(Object.assign({ ok: true, preview: true }, plan));
+    await strSetTurnover(ctx, r, { Date: nd, Note: `moved from ${strFmtDate(was)} by Brett` });
+    invalidateTabCache('STR_Turnovers');
+    const back = (await fetchTab(env, 'STR_Turnovers')).find(x => String(x.ID) === String(r.ID));
+    if (!back || back.Date !== nd) throw strErr('move_not_saved', `The move to ${strFmtDate(nd)} did not save (the sheet still says ${back ? strFmtDate(back.Date) : 'nothing'}). Nothing was texted. Try again.`, 500);
+    await strLog(ctx, r.Task_Key, r.Assigned_Cleaner_ID, 'date_moved', `${strFmtDate(was)} -> ${strFmtDate(nd)} by Brett`);
+    return json(Object.assign({ ok: true }, plan));
+  } catch (e) { return await strHandleErr(env, e, 'move date'); }
+}
 function strBuildTasks(stays, today, S) {
   const maxDate = inspAddDays(today, S.lookahead), starts = [...new Set((stays || []).map(s => s.start))].sort(), byOut = new Map(), out = [], seen = new Set();
   const back = inspAddDays(today, -strPreLookback(S));
@@ -44084,7 +46129,7 @@ async function strAdminState(env) {
     const foreign = feed ? feed.cal.filter(e => !(e.ext && e.ext.ridgecoStr)) : null, views = strComputeViews(ctx, foreign), today = inspEtDate(ctx.now), act = ctx.st.cleaners.filter(x => String(x.Active).toUpperCase() !== 'FALSE');
     const stored = new Set(ctx.st.turnovers.map(t => t.Task_Key));
     const tasks = views.map(v => ({
-      key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests,
+      key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests, win_start: v.winStart || v.date, win_end: v.winEnd || v.date,
       status: v.coveredAny ? (v.via === 'calendar' ? 'on_calendar' : 'covered') : v.status, covered: v.coveredAny, via: v.via, assigned_id: v.status === 'covered' ? v.assigned : '', assigned_name: v.assignedName, note: v.row.Note || '', checkout_text: v.row.Checkout_Text_Sent || '',
       offers: ctx.st.offers.filter(o => o.Task_Key === v.key).map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, status: o.Status, sent_at: o.Sent_At || '', deadline: o.Deadline_At || '', note: o.Note || '' })),
       backups: strBackupPicture(v, act, ctx.st.marks, v.status === 'covered' ? v.assigned : ''), uncovered_alert: !v.coveredAny && strDaysBetween(today, v.date) <= ctx.S.alertDays }));
@@ -47552,6 +49597,69 @@ async function fiPhotoSizes(env, url) {
   }
   return json({ ok: true, photos });
 }
+// Queue #117 phase 1 (Nov 24 2026): move-in vs move-out side by side. READ-ONLY: two inspection rows and one FI_Photos read, nothing written.
+// Pure. Area names pair up after lower-casing and dropping punctuation ("Kitchen", "kitchen." and "KITCHEN" are one area). Two areas with the same
+// name inside ONE inspection get "#2", "#3"... so nothing is merged or lost. Areas that exist on one side only are returned, never dropped.
+function fiAreaKey(name) { return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function fiCompareSide(a, photoDates) {
+  const ids = [];
+  const add = list => { for (const p of (list || [])) { const id = String(p); if (!ids.includes(id)) ids.push(id); } };
+  add(a.photo_ids);
+  for (const is of (a.issues || [])) add(is.photo_ids);
+  return {
+    area_id: String(a.id || ''), name: String(a.name || ''), condition: String(a.condition || ''),
+    photos: ids.map(id => ({ id, date: String((photoDates && photoDates[id]) || '').slice(0, 10) })),
+    issues: (a.issues || []).map(is => ({ id: String(is.id || ''), title: String(is.title || ''), trade: String(is.trade || ''), severity: String(is.severity || ''), photo_count: (is.photo_ids || []).length })),
+  };
+}
+function fiCompareDocs(inDoc, outDoc, photoDates) {
+  const index = doc => {
+    const seen = {}, map = new Map(), order = [];
+    for (const a of ((doc && doc.areas) || [])) {
+      if (!a || a.excluded) continue;
+      const base = fiAreaKey(a.name) || 'area';
+      seen[base] = (seen[base] || 0) + 1;
+      const key = seen[base] > 1 ? base + '#' + seen[base] : base;
+      map.set(key, a); order.push(key);
+    }
+    return { map, order };
+  };
+  const I = index(inDoc), O = index(outDoc);
+  const pairs = [];
+  for (const key of O.order) {
+    const o = O.map.get(key), i = I.map.get(key);
+    pairs.push({ key, name: String(o.name || ''), in: i ? fiCompareSide(i, photoDates) : null, out: fiCompareSide(o, photoDates) });
+  }
+  for (const key of I.order) if (!O.map.has(key)) { const i = I.map.get(key); pairs.push({ key, name: String(i.name || ''), in: fiCompareSide(i, photoDates), out: null }); }
+  return { pairs, counts: { paired: pairs.filter(p => p.in && p.out).length, only_move_in: pairs.filter(p => p.in && !p.out).length, only_move_out: pairs.filter(p => !p.in && p.out).length } };
+}
+// GET /fi/compare?move_in=<id>&move_out=<id> (admin only). The two must be a Move-in and a Move-out of the SAME property (and the same unit when both name one).
+async function fiCompare(env, url) {
+  const inId = url.searchParams.get('move_in') || '', outId = url.searchParams.get('move_out') || '';
+  if (!FI_ID_RE.test(inId) || !FI_ID_RE.test(outId) || inId === outId) return fiErr(400, 'bad_id', 'Pick one move-in inspection and one different move-out inspection.');
+  await fiEnsureTabs(env);
+  const [fi, fo] = [await fiFindInspection(env, inId), await fiFindInspection(env, outId)];
+  if (!fi.row) return fiErr(404, 'not_found', 'The move-in inspection was not found.');
+  if (!fo.row) return fiErr(404, 'not_found', 'The move-out inspection was not found.');
+  if (fi.row.o.Inspection_Type !== 'move_in') return fiErr(400, 'not_move_in', 'The first inspection is not a Move-in.');
+  if (fo.row.o.Inspection_Type !== 'move_out') return fiErr(400, 'not_move_out', 'The second inspection is not a Move-out.');
+  let dIn, dOut;
+  try { dIn = JSON.parse(fiJoinRow(fi.row.o)); dOut = JSON.parse(fiJoinRow(fo.row.o)); }
+  catch (e) { return fiErr(500, 'corrupt_doc', 'A saved inspection could not be read. Do not overwrite it. Contact Brett.'); }
+  const pIn = String((dIn.property && dIn.property.id) || fi.row.o.Property_ID || ''), pOut = String((dOut.property && dOut.property.id) || fo.row.o.Property_ID || '');
+  const sameProp = pIn && pOut ? pIn === pOut : fiDupKey(fi.row.o.Address, '') === fiDupKey(fo.row.o.Address, '');
+  if (!sameProp) return fiErr(400, 'different_property', 'These two inspections are for different addresses.');
+  const uIn = String((dIn.property && dIn.property.unit_label) || '').trim().toLowerCase(), uOut = String((dOut.property && dOut.property.unit_label) || '').trim().toLowerCase();
+  if (uIn && uOut && uIn !== uOut) return fiErr(400, 'different_unit', 'These two inspections are for different units.');
+  const pt = await fiReadFresh(env, 'FI_Photos');
+  const want = new Set([...fiPhotoIds(dIn), ...fiPhotoIds(dOut)]);
+  const photoDates = {};
+  for (const r of pt.rows) if (r.o.Active !== 'FALSE' && want.has(r.o.ID)) photoDates[r.o.ID] = r.o.Created_At || '';
+  const cmp = fiCompareDocs(dIn, dOut, photoDates);
+  const side = (row, doc) => ({ id: row.o.ID, date: String(row.o.Inspection_Date || doc.date || '').slice(0, 10), address: row.o.Address, unit: String((doc.property && doc.property.unit_label) || ''), token: row.o.Report_Token || '' });
+  const mi = side(fi.row, dIn), mo = side(fo.row, dOut);
+  return json({ ok: true, move_in: mi, move_out: mo, order_warning: mi.date && mo.date && mi.date > mo.date ? 'The move-in is dated after the move-out. Check the dates.' : '', pairs: cmp.pairs, counts: cmp.counts });
+}
 async function fiGetInspection(env, url) {
   const id = url.searchParams.get('id') || '';
   if (!FI_ID_RE.test(id)) return fiErr(400, 'bad_id', 'Inspection id is missing or malformed.');
@@ -49295,6 +51403,125 @@ async function fiFolderOrganize(env, body) {
 
 // ═══ FI-BLOCK-END ═══════════════════════════════════════════════════════════════════════════════
 
+// ═══ ASSET-BLOCK-START ═════════════════════════════════════════════════════════════════════════
+// APPLIANCE / EQUIPMENT REGISTRY, PHASE 1 of 2 (Ops_Build_Queue #145, Nov 16 2026). Admin-only, endpoints only (no Hub screen yet).
+// A photo of a data plate is read by the SAME vision prompt field inspection uses (fiReadLabel), the admin confirms the parse, and ONE row is saved
+// in a NEW isolated tab `Asset_Registry` tied to Property_ID / Unit_ID. Why a new tab: warranty flag (#249) and replace-vs-repair (#250, #162) all need a
+// per-asset record and there was none (the inspection doc JSON holds equipment but is not queryable per unit).
+//   POST /assets/read-nameplate  PROPOSES only: reads a photo, writes nothing (no Sheet, no Drive), flags a likely duplicate.
+//   POST /assets/save            writes ONE row after validating Property/Unit, refuses a duplicate unless allow_duplicate, then READS IT BACK (rules 6/19).
+//   GET  /assets/list            read-only, ?property_id=&unit_id=
+// None of the three is in PUBLIC_PATHS, ROLE_SCOPES, HUB_PROD_WRITE_PATHS or HUB_TEST_WRITE_PATHS, so each needs the full WORKER_SECRET admin gate
+// (a tenant/owner/vendor session gets 403, the staging test token cannot write). No tenant/owner/vendor name, phone, email, PIN or code is read or stored here.
+const ASSET_TAB = 'Asset_Registry';
+const ASSET_HEADERS = ['ID', 'Property_ID', 'Unit_ID', 'Kind', 'Brand', 'Model', 'Serial', 'Year', 'Fuel', 'Capacity', 'Filter_Size', 'Tonnage', 'Amperage', 'Spaces', 'Name', 'Notes', 'Source', 'Photo_Drive_File_ID', 'Confirmed_By', 'Confirmed_At', 'Warranty_Start', 'Warranty_Months', 'Active', 'Created_At'];
+const ASSET_CAP = { brand: 'Brand', model: 'Model', serial: 'Serial', year: 'Year', fuel: 'Fuel', capacity: 'Capacity', filter_size: 'Filter_Size', tonnage: 'Tonnage', amperage: 'Amperage', spaces: 'Spaces', name: 'Name', notes: 'Notes' };
+const ASSET_MAX_BYTES = 4.5 * 1024 * 1024;   // same cap as fiReadLabel
+const assetNormSerial = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const assetNormText = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, '');
+// Likely duplicate among ACTIVE rows of the same unit (or same property when no unit): same Kind + same normalized serial, else same Brand + Model (+ Kind).
+function assetFindDuplicate(rows, propertyId, unitId, eq) {
+  const ser = assetNormSerial(eq.serial);
+  for (const r of rows || []) {
+    if (r.Active === 'FALSE') continue;
+    if (String(r.Property_ID) !== String(propertyId)) continue;
+    if (String(r.Unit_ID || '') !== String(unitId || '')) continue;
+    if (r.Kind !== eq.kind) continue;
+    if (ser && assetNormSerial(r.Serial) === ser) return { id: r.ID, reason: 'same_serial' };
+    if (!ser && eq.brand && eq.model && assetNormText(r.Brand) === assetNormText(eq.brand) && assetNormText(r.Model) === assetNormText(eq.model) && !assetNormSerial(r.Serial)) return { id: r.ID, reason: 'same_brand_model' };
+  }
+  return null;
+}
+async function assetRoute(env, label, fn) {
+  try { return await fn(); }
+  catch (e) {
+    if (sheetsQuotaBusyError(e)) throw e;   // quota-busy keeps the Hub-wide typed 429 (see fiRoute)
+    console.error('assets/' + label + ' failed:', e && e.message);
+    let telemetryError = '';
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'asset_registry', Skill_Or_Endpoint: '/assets/' + label, Success: 'FALSE', Notes: 'route_error: ' + String((e && e.message) || e).slice(0, 180) }); }
+    catch (te) { telemetryError = String((te && te.message) || te).slice(0, 120); console.error('assets/' + label + ': could not log to Ops_Telemetry:', telemetryError); }
+    return fiErr(500, 'internal', 'The server hit an error (assets/' + label + '). Nothing was reported as saved. Retry; if it repeats, tell Brett.', Object.assign({ detail: String((e && e.message) || e).slice(0, 160) }, telemetryError ? { telemetry_error: telemetryError } : {}));
+  }
+}
+// A missing tab is normal on first use (the tab is created by the first save), so a read of it is an empty list, never an error.
+async function assetRows(env) {
+  try { return await fetchTab(env, ASSET_TAB); }
+  catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+async function assetTelemetry(env, endpoint, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'asset_registry', Skill_Or_Endpoint: endpoint, Success: ok ? 'TRUE' : 'FALSE', Notes: String(notes || '').slice(0, 200) }); }
+  catch (e) { console.error('asset telemetry failed (best-effort):', e && e.message); }   // silent-ok: audit trail only, the route already returned the real outcome to the caller
+}
+async function assetReadNameplate(env, body) {
+  body = body || {};
+  const mime = String(body.mime || '').toLowerCase();
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) return fiErr(400, 'bad_mime', 'Send a jpeg, png or webp photo.');
+  const b64 = String(body.image_base64 || '').replace(/^data:[^,]+,/, '').replace(/\s+/g, '');
+  if (!b64) return fiErr(400, 'photo_missing', 'No photo was sent.');
+  if (Math.floor(b64.length * 0.75) > ASSET_MAX_BYTES) return fiErr(413, 'photo_too_large', 'That photo is over 4.5 MB. Take it again a bit smaller, or type the details by hand.');
+  const kind = FI_EQUIP_KINDS[body.kind] ? body.kind : '';
+  // Same wording as fiReadLabel on purpose (a test pins that they stay identical), so the plate is read the same way in an inspection and here.
+  const prompt = `${kind ? 'This is a ' + FI_EQUIP_KINDS[kind].label.toLowerCase() + '. ' : ''}Read the label.\nReturn JSON only: {"readable":true,"kind":"${Object.keys(FI_EQUIP_KINDS).join('|')}","brand":"","model":"","serial":"","year":"","filter_size":"","fuel":"","tonnage":"","capacity":"","amperage":"","spaces":"","notes":""}\n"year" only if a manufacture date or year is printed (copy it as printed). "notes" may hold other printed ratings (BTU, voltage) in one short line. For an ELECTRICAL PANEL: brand = the panel manufacturer (e.g. Square D, Eaton / Cutler-Hammer, Siemens, GE, Murray, Federal Pacific, Zinsco, Challenger); model = the panel or enclosure model / catalog number exactly as printed (not a breaker's number); "amperage" = the panel or main bus / main breaker rating printed on it (e.g. 100A, 200A), never the amp rating of a single circuit breaker; "spaces" = the number of spaces / circuits the panel is rated for if printed (e.g. 20, 40); put voltage, phase, short-circuit rating or a "max main" in notes. If only the door directory (handwritten circuit list) is visible and no manufacturer label, set readable false. Set readable false if no label text can be read.`;
+  let ai;
+  try { ai = await routeAI(env, { type: 'fi_read_label', tier: 'REASON', schema: true, system: FI_LABEL_SYSTEM, prompt, media: { type: 'image', source: { type: 'base64', media_type: mime, data: b64 } }, maxTokens: 600, source: 'asset-registry' }); }
+  catch (e) {
+    if (aiCreditIsPausedError(e)) { await assetTelemetry(env, '/assets/read-nameplate', false, 'ai_credit_paused'); return fiErr(503, AI_CREDIT_CODE, 'Automatic label reading is paused (AI credit). Type the details by hand.', { code: AI_CREDIT_CODE, paused: true }); }
+    await assetTelemetry(env, '/assets/read-nameplate', false, 'ai_failed: ' + String((e && e.message) || e));
+    return fiErr(502, 'ai_failed', 'The AI could not read this photo. Retry, or type the details by hand.', { detail: String((e && e.message) || e).slice(0, 200) });
+  }
+  const parsed = fiExtractJson(ai.result);
+  if (!parsed || typeof parsed !== 'object') { await assetTelemetry(env, '/assets/read-nameplate', false, 'ai_bad_output'); return fiErr(502, 'ai_bad_output', 'The AI answered in an unexpected format. Retry, or type the details by hand.'); }
+  const eq = fiNormalizeEquipment(Object.assign({}, parsed, { kind: kind || parsed.kind }));
+  if (parsed.readable === false || !eq) { await assetTelemetry(env, '/assets/read-nameplate', true, 'not_readable'); return json({ ok: true, found: false, message: 'No readable label text was found in that photo.' }); }
+  let duplicate_of = null, duplicate_check = 'skipped';
+  if (body.property_id) {
+    try { duplicate_of = assetFindDuplicate(await assetRows(env), body.property_id, body.unit_id, eq); duplicate_check = 'done'; }
+    catch (e) { duplicate_check = 'failed'; console.error('asset duplicate check failed:', e && e.message); }   // a warning only: the save re-checks
+  }
+  await assetTelemetry(env, '/assets/read-nameplate', true, 'found kind=' + eq.kind);
+  return json({ ok: true, found: true, equipment: eq, duplicate_of, duplicate_check, model_used: ai.model_used });
+}
+async function assetSave(env, body) {
+  body = body || {};
+  const eq = fiNormalizeEquipment(body.equipment);   // never trust the shape the client sent
+  if (!eq) return fiErr(400, 'empty', 'Nothing worth saving: fill in at least one detail (brand, model, serial...).');
+  const propertyId = String(body.property_id || '').trim(), unitId = String(body.unit_id || '').trim();
+  if (!propertyId) return fiErr(400, 'bad_request', 'property_id is required.');
+  const [props, units] = await Promise.all([fetchTab(env, 'Properties'), unitId ? fetchTab(env, 'Units') : Promise.resolve([])]);
+  if (!props.some(p => String(p.ID) === propertyId)) return fiErr(404, 'property_not_found', 'No property with that id. Nothing was saved.');
+  if (unitId) {
+    const u = units.find(x => String(x.ID) === unitId);
+    if (!u) return fiErr(404, 'unit_not_found', 'No unit with that id. Nothing was saved.');
+    if (String(u.Property_ID || '') !== propertyId) return fiErr(400, 'unit_property_mismatch', 'That unit does not belong to that property. Nothing was saved.');
+  }
+  // New, isolated tab: ensureTab creates it on first save. ensureColumns then adds any header a later version introduces (never reorders or deletes).
+  await ensureTab(env, ASSET_TAB, ASSET_HEADERS);
+  await ensureColumns(env, ASSET_TAB, ASSET_HEADERS);
+  const dup = assetFindDuplicate(await assetRows(env), propertyId, unitId, eq);
+  if (dup && body.allow_duplicate !== true) return fiErr(409, 'duplicate', 'This looks like an asset already in the registry (' + dup.reason.replace(/_/g, ' ') + '). Nothing was saved. Send allow_duplicate:true to save it anyway.', { duplicate_of: dup });
+  const now = new Date().toISOString();
+  const rec = { Property_ID: propertyId, Unit_ID: unitId, Kind: eq.kind, Source: body.source === 'manual' ? 'manual' : 'nameplate_ocr', Photo_Drive_File_ID: fiStr(body.photo_drive_file_id, 80), Confirmed_By: fiStr(body.confirmed_by, 60) || 'admin', Confirmed_At: now, Created_At: now };
+  for (const [k, colName] of Object.entries(ASSET_CAP)) if (eq[k]) rec[colName] = eq[k];
+  const addResp = await addRow(env, ASSET_TAB, rec);
+  let added = null; try { added = await addResp.json(); } catch (e) { added = null; }
+  if (!addResp.ok || !added || !added.id) { await assetTelemetry(env, '/assets/save', false, 'add_failed'); return fiErr(502, 'not_saved', 'The registry did not accept the row. Nothing was saved. Retry; if it repeats, tell Brett.'); }
+  // Read it back by ID from a fresh read; only then say ok (FEATURE_LOG rules 6/19, "verify the write").
+  invalidateTabCache(ASSET_TAB);
+  const back = (await assetRows(env)).find(r => String(r.ID) === String(added.id));
+  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '');
+  if (!same) { await assetTelemetry(env, '/assets/save', false, 'read_back_mismatch id=' + added.id); return fiErr(502, 'not_confirmed', 'The row was sent but could not be confirmed in the registry. Do not assume it saved: check the list, then retry if it is missing.', { id: added.id }); }
+  await assetTelemetry(env, '/assets/save', true, 'saved id=' + added.id + ' kind=' + eq.kind);
+  return json({ ok: true, id: added.id, row: back });
+}
+async function assetList(env, url) {
+  const pid = String(url.searchParams.get('property_id') || '').trim(), uid = String(url.searchParams.get('unit_id') || '').trim();
+  const rows = (await assetRows(env)).filter(r => r.Active !== 'FALSE' && (!pid || String(r.Property_ID) === pid) && (!uid || String(r.Unit_ID || '') === uid));
+  rows.sort((a, b) => String(a.Kind).localeCompare(String(b.Kind)) || Number(a.ID) - Number(b.ID));
+  await assetTelemetry(env, '/assets/list', true, 'rows=' + rows.length);
+  return json({ ok: true, count: rows.length, assets: rows });
+}
+// ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
+
 // ═══ INSB-BLOCK-START ══════════════════════════════════════════════════════
 // INSPECTION BILLING (Oct 22 2026) — "complete the inspection, everything else follows".
 // Brett: Premier Property Management books inspections by work order; when he taps Complete on an approved booking the Hub
@@ -50120,3 +52347,796 @@ async function insbPdfDownload(env, url) {
   } catch (e) { await insbFail(env, 'pdf_download', e.message, url.searchParams.get('id')); return json({ ok: false, error: 'pdf_failed', message: e.message }, 502); }
 }
 // ═══ INSB-BLOCK-END ════════════════════════════════════════════════════════
+
+// ===== BEGIN tasks-store.js (inlined by scripts/inline-tasks-store.mjs; edit tasks-store.js, never this block) =====
+const { TasksStore: __TasksStoreImpl } = (() => {
+// Tasks app store (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0). ONE SQLite Durable Object (class TasksStore) holds every list, project, task, note,
+// status, facet and tag, plus the login (password hash, device sessions) and the Google Tasks bridge state. Nothing here touches Google Sheets.
+//
+// ROLLBACK WARNING: the class must stay exported from worker.js forever (migration tag v2 created it). Rolling back to code from before v2 is not allowed.
+//
+// Every request reaches this class ONLY through the Worker (worker.js tasksRoute), which has already (a) answered /tasks/agent/* only for the broker
+// tokens and sets X-Tasks-Mode: agent, (b) stamped X-Tasks-IP, and (c) deleted any X-Tasks-* header the caller tried to send. Human routes are checked
+// here against X-Tasks-Session (sha-256 stored), bridge routes against X-Tasks-Bridge (sha-256 stored).
+//
+// The SQL interface used is the Durable Object one: sql.exec(query, ...params) -> cursor (iterable, toArray()). test/_tasks-sql-shim.mjs adapts node:sqlite.
+
+const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function ulid(now = Date.now()) {
+  let t = '', n = now;
+  for (let i = 0; i < 10; i++) { t = B32[n % 32] + t; n = Math.floor(n / 32); }
+  const r = new Uint8Array(16); crypto.getRandomValues(r);
+  let s = ''; for (let i = 0; i < 16; i++) s += B32[r[i] % 32];
+  return t + s;
+}
+
+// Syncable tables: every row carries seq (monotonic change number), origin (who wrote it), fe (JSON: field -> edited_at ms), created, updated, trashed_at.
+// `fields` lists the columns a client mutation may set (never seq/origin/fe/created/updated).
+const TABLES = {
+  lists: { fields: ['name', 'google_list_id', 'sort', 'show_google', 'archived'] },
+  projects: { fields: ['title', 'notes', 'status_id', 'priority', 'list_id', 'pinned_next_task_id', 'archived_at', 'tag_ids', 'due', 'area_note'] },
+  tasks: { fields: ['project_id', 'parent_task_id', 'list_id', 'title', 'notes', 'status_id', 'priority', 'due', 'resurface_at', 'sort', 'assignee_id', 'wo_ids', 'property_id', 'source', 'completed_at', 'archived_at', 'tag_ids', 'opened_at', 'pinned'] },
+  notes: { fields: ['title', 'body', 'pinned', 'color', 'project_id', 'task_id', 'archived_at', 'tag_ids', 'source', 'keep_key'] },
+  statuses: { fields: ['name', 'color', 'sort', 'is_done', 'is_active', 'hidden'] },
+  facets: { fields: ['name', 'single', 'sort', 'hidden'] },
+  tags: { fields: ['facet_id', 'name', 'sort', 'hidden'] },
+  people: { fields: ['name', 'phone', 'note'] },
+  shares: { fields: ['person_id', 'list_id', 'project_id'] },
+  settings: { fields: ['value'] },
+};
+const COLTYPES = {
+  lists: { sort: 'INTEGER', show_google: 'INTEGER', archived: 'INTEGER' },
+  projects: { priority: 'INTEGER' },
+  tasks: { priority: 'INTEGER', sort: 'REAL', pinned: 'INTEGER' },
+  notes: { pinned: 'INTEGER' },
+  statuses: { sort: 'INTEGER', is_done: 'INTEGER', is_active: 'INTEGER', hidden: 'INTEGER' },
+  facets: { single: 'INTEGER', sort: 'INTEGER', hidden: 'INTEGER' },
+  tags: { sort: 'INTEGER', hidden: 'INTEGER' },
+};
+// Server-only columns (never writable by a client mutation).
+const SERVER_COLS = {
+  tasks: ['google_task_id', 'google_updated', 'last_touched', 'prev_status_id', 'removed_from_google', 'cleanup_seen'],
+  projects: ['google_next_task_id', 'last_touched'],
+  notes: [],
+};
+const SEED_STATUSES = [
+  ['To do', '#6b7280', 1, 0, 1], ['Doing', '#2563eb', 2, 0, 1], ['Waiting on someone', '#d97706', 3, 0, 1], ['Done', '#16a34a', 4, 1, 0], ['Someday', '#9ca3af', 5, 0, 0],
+];
+const SEED_FACETS = [
+  ['Area', 0, ['Ridge Co', 'Timbercloth & Iron', 'Cabin', 'Handyman', 'Winchester Hauling', 'Personal/Admin', 'Ideas']],
+  ['Where', 0, ['Baltimore', 'Cabin (Springfield WV)', 'Waynesboro', 'Winchester', 'Anywhere']],
+  ['Device', 1, ['Phone OK', 'Needs desktop']],
+  ['Type', 0, ['Call', 'Email/Message', 'Admin', 'Errand/Buy', 'Fix/Build', 'Research', 'Follow-up', 'Billing']],
+];
+const DEFAULT_SETTINGS = { resurface_days: '3', stale_days: '30', archive_days: '14', trash_days: '30', stuck_days: '7', purge_tombstone_days: '90', bridge_mode: 'off', google_projects_list: 'Projects' };
+const MARKER_RE = /ridgeco\.app\/tasks#/;
+const PBKDF2_ITERS = 100000;
+const SESSION_DAYS = 30;
+const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+async function sha256Hex(s) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(s))); }
+function randHex(n) { const r = new Uint8Array(n); crypto.getRandomValues(r); return hex(r); }
+function ctEq(a, b) { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0; }
+async function pbkdf2(password, saltHex) {
+  const salt = new Uint8Array(saltHex.match(/../g).map(h => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERS }, key, 256));
+}
+
+// ── Pure mapping helpers for the Google bridge (exported: Apps Script keeps a copy; tests cover both) ──
+function stripMarker(notes) {
+  const lines = String(notes || '').replace(/\r/g, '').split('\n').filter(l => !MARKER_RE.test(l));
+  while (lines.length && /^\s*—\s*$/.test(lines[lines.length - 1])) lines.pop();
+  while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+  return lines.join('\n');
+}
+function withMarker(notes, projectId, taskId) {
+  let body = String(notes || '');
+  const tail = '\n—\n↗ ridgeco.app/tasks#p=' + projectId + '&t=' + taskId;
+  if (body.length > 7000) body = body.slice(0, 7000) + '… (full notes in app)';
+  return body + tail;
+}
+function googleDueToDate(due) { if (!due) return null; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(due)); if (!m) return null; if (Number(m[1]) >= 2099) return null; return m[1] + '-' + m[2] + '-' + m[3]; }
+function dateToGoogleDue(d) { return d ? d + 'T00:00:00.000Z' : null; }
+function stripWaitingPrefix(title) { return String(title || '').replace(/^⏳\s*/, ''); }
+
+class TasksStore {
+  constructor(state, env) {
+    this.state = state; this.env = env; this.sql = state.storage.sql; this.ready = false; this.ftsOk = true;
+    this.lastSeen = 0; this.pullsToday = { day: '', n: 0 };
+  }
+  q(query, ...p) { return [...this.sql.exec(query, ...p)]; }
+  one(query, ...p) { return this.q(query, ...p)[0] || null; }
+  run(query, ...p) { this.sql.exec(query, ...p); }
+  tx(fn) { return this.state.storage.transactionSync ? this.state.storage.transactionSync(fn) : fn(); }
+
+  // ── schema ──
+  init() {
+    if (this.ready) return;
+    const common = 'seq INTEGER NOT NULL DEFAULT 0, origin TEXT, fe TEXT, created INTEGER, updated INTEGER, trashed_at INTEGER';
+    const t = (name, cols) => this.run(`CREATE TABLE IF NOT EXISTS ${name} (id TEXT PRIMARY KEY, ${cols}, ${common})`);
+    t('lists', 'name TEXT, google_list_id TEXT, sort INTEGER, show_google INTEGER DEFAULT 0, archived INTEGER DEFAULT 0');
+    t('projects', 'title TEXT, notes TEXT, status_id TEXT, priority INTEGER, list_id TEXT, pinned_next_task_id TEXT, google_next_task_id TEXT, archived_at INTEGER, tag_ids TEXT, due TEXT, area_note TEXT, last_touched INTEGER');
+    t('tasks', 'project_id TEXT, parent_task_id TEXT, list_id TEXT, title TEXT, notes TEXT, status_id TEXT, prev_status_id TEXT, priority INTEGER, due TEXT, resurface_at TEXT, sort REAL, assignee_id TEXT, wo_ids TEXT, property_id TEXT, source TEXT, google_task_id TEXT, google_updated TEXT, removed_from_google INTEGER DEFAULT 0, completed_at INTEGER, archived_at INTEGER, tag_ids TEXT, opened_at INTEGER, pinned INTEGER DEFAULT 0, last_touched INTEGER, cleanup_seen INTEGER');
+    t('notes', 'title TEXT, body TEXT, pinned INTEGER DEFAULT 0, color TEXT, project_id TEXT, task_id TEXT, archived_at INTEGER, tag_ids TEXT, source TEXT, keep_key TEXT');
+    t('statuses', 'name TEXT, color TEXT, sort INTEGER, is_done INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1, hidden INTEGER DEFAULT 0');
+    t('facets', 'name TEXT, single INTEGER DEFAULT 0, sort INTEGER, hidden INTEGER DEFAULT 0');
+    t('tags', 'facet_id TEXT, name TEXT, sort INTEGER, hidden INTEGER DEFAULT 0');
+    t('people', 'name TEXT, phone TEXT, note TEXT');
+    t('shares', 'person_id TEXT, list_id TEXT, project_id TEXT');
+    t('settings', 'value TEXT');
+    this.run('CREATE INDEX IF NOT EXISTS i_tasks_seq ON tasks(seq)'); this.run('CREATE INDEX IF NOT EXISTS i_tasks_gid ON tasks(google_task_id)');
+    this.run('CREATE INDEX IF NOT EXISTS i_notes_keep ON notes(keep_key)');
+    this.run('CREATE TABLE IF NOT EXISTS purged (id TEXT, tbl TEXT, seq INTEGER, at INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS applied (client_id TEXT PRIMARY KEY, result TEXT, at INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS conflict_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT, row_id TEXT, field TEXT, lost_value TEXT, kept_value TEXT, lost_origin TEXT, kept_origin TEXT, at INTEGER, restored INTEGER DEFAULT 0)');
+    this.run('CREATE TABLE IF NOT EXISTS sync_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, ok INTEGER, detail TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS auth (k TEXT PRIMARY KEY, v TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, id TEXT, device TEXT, created INTEGER, last_seen INTEGER, expires INTEGER, revoked INTEGER DEFAULT 0)');
+    this.run('CREATE TABLE IF NOT EXISTS codes (id INTEGER PRIMARY KEY AUTOINCREMENT, purpose TEXT, hash TEXT, expires INTEGER, attempts INTEGER DEFAULT 0, used INTEGER DEFAULT 0)');
+    this.run('CREATE TABLE IF NOT EXISTS lockouts (k TEXT PRIMARY KEY, fails INTEGER, window_start INTEGER, until INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS bridge (k TEXT PRIMARY KEY, v TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS staged_google (kind TEXT, gid TEXT, list_gid TEXT, payload TEXT, PRIMARY KEY(kind, gid))');
+    this.run('CREATE TABLE IF NOT EXISTS cleanup_suggestions (id TEXT PRIMARY KEY, task_id TEXT, label TEXT, evidence TEXT, created INTEGER, decided INTEGER, decision TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER)');
+    try {
+      this.run("CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(kind UNINDEXED, id UNINDEXED, title, body, tags, norm, tokenize = \"unicode61 tokenchars '-#'\")");
+      this.ftsOk = true;
+    } catch (e) {
+      this.ftsOk = false;   // FTS5 missing in this runtime: fall back to LIKE over a normalised column (flagged on /tasks/health)
+      this.run('CREATE TABLE IF NOT EXISTS fts_fb (kind TEXT, id TEXT, title TEXT, body TEXT, tags TEXT, norm TEXT, PRIMARY KEY(kind, id))');
+    }
+    if (!this.one('SELECT v FROM auth WHERE k = ?', 'seeded')) this.seed();
+    this.ready = true;
+  }
+  seed() {
+    const now = Date.now();
+    this.tx(() => {
+      SEED_STATUSES.forEach(([name, color, sort, done, active]) => this.insertRaw('statuses', { id: ulid(), name, color, sort, is_done: done, is_active: active, hidden: 0 }, 'system', now));
+      SEED_FACETS.forEach(([name, single, vals], fi) => {
+        const fid = ulid(); this.insertRaw('facets', { id: fid, name, single, sort: fi + 1, hidden: 0 }, 'system', now);
+        vals.forEach((v, i) => this.insertRaw('tags', { id: ulid(), facet_id: fid, name: v, sort: i + 1, hidden: 0 }, 'system', now));
+      });
+      Object.entries(DEFAULT_SETTINGS).forEach(([k, v]) => this.insertRaw('settings', { id: k, value: v }, 'system', now));
+      this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'seeded', '1');
+    });
+  }
+  nextSeq() { this.run('INSERT INTO counters (k, n) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1', 'seq'); return this.one('SELECT n FROM counters WHERE k = ?', 'seq').n; }
+  setting(k) { const r = this.one('SELECT value FROM settings WHERE id = ?', k); return r ? r.value : (DEFAULT_SETTINGS[k] ?? null); }
+  settingNum(k) { return Number(this.setting(k)) || Number(DEFAULT_SETTINGS[k]) || 0; }
+  setServerSetting(k, v) { this.upsertFields('settings', k, { value: String(v) }, 'system', Date.now(), Date.now()); }
+
+  // ── FTS: the ONE place that writes the search index (R30) ──
+  ftsText(kind, row) {
+    const tags = this.tagNames(row.tag_ids);
+    if (kind === 'task') return { title: row.title || '', body: row.notes || '', tags, wo: row.wo_ids || '' };
+    if (kind === 'note') return { title: row.title || '', body: row.body || '', tags, wo: '' };
+    return { title: row.title || '', body: row.notes || '', tags, wo: '' };
+  }
+  tagNames(tagIdsJson) {
+    let ids = []; try { ids = JSON.parse(tagIdsJson || '[]'); } catch (e) { ids = []; }   // silent-ok: a bad tag list just indexes no tags
+    if (!ids.length) return '';
+    return ids.map(id => { const r = this.one('SELECT name FROM tags WHERE id = ?', id); return r ? '#' + r.name.replace(/\s+/g, '-') + ' ' + r.name : ''; }).join(' ');
+  }
+  ftsPut(kind, id, row, deleted) {
+    if (kind === 'task' || kind === 'note' || kind === 'project') {
+      if (this.ftsOk) this.run('DELETE FROM fts WHERE kind = ? AND id = ?', kind, id); else this.run('DELETE FROM fts_fb WHERE kind = ? AND id = ?', kind, id);
+      if (deleted) return;
+      const x = this.ftsText(kind, row);
+      const all = [x.title, x.body, x.tags, x.wo].join(' ');
+      const norm = all.replace(/[^\p{L}\p{N}\s]+/gu, ' ').toLowerCase();   // punctuation-free copy so "1130" matches "WO-1130"
+      if (this.ftsOk) this.run('INSERT INTO fts (kind, id, title, body, tags, norm) VALUES (?, ?, ?, ?, ?, ?)', kind, id, x.title, x.body, x.tags + ' ' + x.wo, norm);
+      else this.run('INSERT OR REPLACE INTO fts_fb (kind, id, title, body, tags, norm) VALUES (?, ?, ?, ?, ?, ?)', kind, id, x.title, x.body, x.tags + ' ' + x.wo, (all + ' ' + norm).toLowerCase());
+    }
+  }
+  kindOf(tbl) { return { tasks: 'task', notes: 'note', projects: 'project' }[tbl] || null; }
+  afterWrite(tbl, id) {
+    const kind = this.kindOf(tbl); if (!kind) return;
+    const row = this.one(`SELECT * FROM ${tbl} WHERE id = ?`, id);
+    this.ftsPut(kind, id, row || {}, !row || !!row.trashed_at && false);
+  }
+
+  // ── raw row writes (single path; FTS is updated in the same transaction) ──
+  insertRaw(tbl, fields, origin, editedAt) {
+    const now = Date.now(), seq = this.nextSeq();
+    const cols = Object.keys(fields);
+    const fe = {}; cols.forEach(c => { if (c !== 'id') fe[c] = editedAt || now; });
+    const allCols = [...cols, 'seq', 'origin', 'fe', 'created', 'updated'];
+    const vals = [...cols.map(c => fields[c]), seq, origin, JSON.stringify(fe), now, now];
+    this.run(`INSERT INTO ${tbl} (${allCols.join(',')}) VALUES (${allCols.map(() => '?').join(',')})`, ...vals);
+    this.afterWrite(tbl, fields.id);
+    return seq;
+  }
+  // Apply field values to an existing or new row with per-field last-write-wins. Returns { created, changed:[...], lost:[...] }.
+  upsertFields(tbl, id, fields, origin, editedAt, now) {
+    const allowed = TABLES[tbl].fields;
+    const clean = {};
+    for (const [k, v] of Object.entries(fields || {})) if (allowed.includes(k)) clean[k] = this.coerce(tbl, k, v);
+    const row = this.one(`SELECT * FROM ${tbl} WHERE id = ?`, id);
+    if (!row) { this.insertRaw(tbl, { id, ...clean }, origin, editedAt); this.touchTask(tbl, id, now); return { created: true, changed: Object.keys(clean), lost: [] }; }
+    const fe = JSON.parse(row.fe || '{}'), set = [], vals = [], changed = [], lost = [];
+    for (const [k, v] of Object.entries(clean)) {
+      const prevAt = Number(fe[k] || 0), cur = row[k];
+      if (String(cur ?? '') === String(v ?? '')) { if (editedAt >= prevAt) fe[k] = editedAt; continue; }
+      if (editedAt >= prevAt) {    // ties go to the later receipt (this write)
+        if (cur != null && cur !== '' && row.origin && row.origin !== origin && now - Number(row.updated || 0) < 120000) this.logConflict(tbl, id, k, cur, v, row.origin, origin, now);
+        set.push(k + ' = ?'); vals.push(v); fe[k] = editedAt; changed.push(k);
+      } else { lost.push(k); this.logConflict(tbl, id, k, v, cur, origin, row.origin, now); }
+    }
+    if (changed.length || Object.keys(fe).length !== Object.keys(JSON.parse(row.fe || '{}')).length) {
+      const seq = this.nextSeq();
+      this.run(`UPDATE ${tbl} SET ${[...set, 'seq = ?', 'origin = ?', 'fe = ?', 'updated = ?'].join(', ')} WHERE id = ?`, ...vals, seq, changed.length ? origin : row.origin, JSON.stringify(fe), now, id);
+      this.afterWrite(tbl, id); this.touchTask(tbl, id, now);
+    }
+    return { created: false, changed, lost };
+  }
+  coerce(tbl, k, v) {
+    if (v === undefined) return null;
+    if (Array.isArray(v) || (v && typeof v === 'object')) return JSON.stringify(v);
+    const ty = (COLTYPES[tbl] || {})[k];
+    if (ty === 'INTEGER' || ty === 'REAL') { if (v === null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; }
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    return v === null ? null : String(v).slice(0, 200000);
+  }
+  touchTask(tbl, id, now) { if (tbl === 'tasks' || tbl === 'projects') this.run(`UPDATE ${tbl} SET last_touched = ? WHERE id = ?`, now, id); }
+  logConflict(tbl, id, field, lost, kept, lostOrigin, keptOrigin, now) {
+    this.run('INSERT INTO conflict_log (tbl, row_id, field, lost_value, kept_value, lost_origin, kept_origin, at) VALUES (?,?,?,?,?,?,?,?)', tbl, id, field, String(lost ?? ''), String(kept ?? ''), lostOrigin, keptOrigin, now);
+  }
+  setTrash(tbl, id, trashed, origin, now) {
+    const row = this.one(`SELECT id FROM ${tbl} WHERE id = ?`, id); if (!row) return false;
+    const seq = this.nextSeq();
+    this.run(`UPDATE ${tbl} SET trashed_at = ?, seq = ?, origin = ?, updated = ? WHERE id = ?`, trashed ? now : null, seq, origin, now, id);
+    this.afterWrite(tbl, id); return true;
+  }
+  purge(tbl, id, now) {
+    const seq = this.nextSeq();
+    this.run(`DELETE FROM ${tbl} WHERE id = ?`, id); this.run('INSERT INTO purged (id, tbl, seq, at) VALUES (?,?,?,?)', id, tbl, seq, now);
+    const kind = this.kindOf(tbl); if (kind) this.ftsPut(kind, id, {}, true);
+  }
+
+  // ── mutations (push) ──
+  clampEdited(t, now) { const n = Number(t); if (!Number.isFinite(n) || n <= 0) return now; return Math.min(now, Math.max(now - 7 * 86400000, n)); }
+  applyMutation(m, origin, now) {
+    if (!m || typeof m !== 'object') return { ok: false, error: 'bad mutation' };
+    const tbl = m.table;
+    if (!TABLES[tbl]) return { ok: false, error: 'unknown table ' + tbl };
+    let id = m.id;
+    if (tbl === 'settings') { if (!id || !(id in DEFAULT_SETTINGS) || id === 'bridge_mode') return { ok: false, error: 'unknown setting' }; }
+    else if (id) { if (!ULID_RE.test(id)) return { ok: false, error: 'id must be a ULID' }; }
+    else if (m.op === 'upsert') id = ulid(); else return { ok: false, error: 'id required' };
+    const edited = this.clampEdited(m.edited_at, now);
+    if (m.op === 'upsert') {
+      const f = { ...(m.fields || {}) };
+      if (tbl === 'tasks' || tbl === 'projects' || tbl === 'notes') { /* tag_ids validated below */ }
+      if (f.tag_ids !== undefined) { const bad = this.checkSingleFacet(f.tag_ids); if (bad) return { ok: false, error: bad }; }
+      if (tbl === 'tasks' && f.status_id) this.statusSideEffects(id, f, edited);
+      const r = this.upsertFields(tbl, id, f, origin, edited, now);
+      if (tbl === 'tags' && r.changed.includes('name')) this.reindexTag(id);
+      return { ok: true, id, created: r.created, changed: r.changed, lost: r.lost };
+    }
+    if (m.op === 'trash') return this.setTrash(tbl, id, true, origin, now) ? { ok: true, id } : { ok: false, error: 'not found' };
+    if (m.op === 'restore') return this.setTrash(tbl, id, false, origin, now) ? { ok: true, id } : { ok: false, error: 'not found' };
+    if (m.op === 'purge') { this.purge(tbl, id, now); return { ok: true, id }; }
+    return { ok: false, error: 'unknown op ' + m.op };
+  }
+  // A tag rename re-indexes every item carrying that tag, in slices of 200 (R30).
+  reindexTag(tagId) {
+    for (const [tbl, kind] of [['tasks', 'task'], ['notes', 'note'], ['projects', 'project']]) {
+      for (let off = 0; ; off += 200) {
+        const rows = this.q(`SELECT * FROM ${tbl} WHERE tag_ids LIKE ? ORDER BY id LIMIT 200 OFFSET ?`, '%"' + tagId + '"%', off);
+        for (const r of rows) this.ftsPut(kind, r.id, r, false);
+        if (rows.length < 200) break;
+      }
+    }
+  }
+  checkSingleFacet(tagIds) {
+    let ids = tagIds; if (typeof ids === 'string') { try { ids = JSON.parse(ids); } catch (e) { return 'tag_ids must be a list'; } }   // silent-ok: reported to the caller as an error
+    if (!Array.isArray(ids)) return 'tag_ids must be a list';
+    const byFacet = {};
+    for (const tid of ids) {
+      const t = this.one('SELECT facet_id FROM tags WHERE id = ?', tid); if (!t) continue;
+      const f = this.one('SELECT single, name FROM facets WHERE id = ?', t.facet_id);
+      if (f && f.single) { byFacet[t.facet_id] = (byFacet[t.facet_id] || 0) + 1; if (byFacet[t.facet_id] > 1) return 'only one tag allowed in the ' + f.name + ' facet'; }
+    }
+    return '';
+  }
+  statusSideEffects(id, f, edited) {
+    const st = this.one('SELECT is_done FROM statuses WHERE id = ?', f.status_id); const cur = this.one('SELECT status_id FROM tasks WHERE id = ?', id);
+    if (st && st.is_done) { if (f.completed_at === undefined) f.completed_at = Date.now(); }
+    else if (st && f.completed_at === undefined) f.completed_at = null;
+    if (cur && cur.status_id && cur.status_id !== f.status_id) { const cs = this.one('SELECT is_done FROM statuses WHERE id = ?', cur.status_id); if (cs && !cs.is_done) this.run('UPDATE tasks SET prev_status_id = ? WHERE id = ?', cur.status_id, id); }
+  }
+  async push(body, origin) {
+    const now = Date.now(), results = [];
+    const muts = Array.isArray(body && body.mutations) ? body.mutations.slice(0, 200) : [];
+    for (const m of muts) {
+      const cid = m && m.client_id;
+      if (cid) { const done = this.one('SELECT result FROM applied WHERE client_id = ?', String(cid)); if (done) { results.push({ client_id: cid, ...JSON.parse(done.result), replay: true }); continue; } }
+      let r;
+      try { this.tx(() => { r = this.applyMutation(m, origin, now); if (cid && r.ok) this.run('INSERT OR REPLACE INTO applied (client_id, result, at) VALUES (?,?,?)', String(cid), JSON.stringify(r), now); }); }
+      catch (e) { r = { ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
+      const out = { client_id: cid, ...r };
+      if (r.ok && r.id && TABLES[m.table] && m.table !== 'settings') { const row = this.one(`SELECT * FROM ${m.table} WHERE id = ?`, r.id); if (row) out.row = this.publicRow(m.table, row); }   // C4: re-read row so the client shows what was really saved
+      results.push(out);
+    }
+    return { results, cursor: this.maxSeq() };
+  }
+  maxSeq() { const r = this.one('SELECT n FROM counters WHERE k = ?', 'seq'); return r ? r.n : 0; }
+  publicRow(tbl, row) { const o = { ...row }; delete o.fe; return o; }
+
+  // ── pull ──
+  pull(since, origin) {
+    const out = { tables: {}, purged: [], cursor: since, more: false };
+    let budget = 3000;
+    for (const tbl of Object.keys(TABLES)) {
+      const rows = this.q(`SELECT * FROM ${tbl} WHERE seq > ? ORDER BY seq LIMIT ?`, since, budget);
+      out.tables[tbl] = rows.map(r => this.publicRow(tbl, r));
+      budget -= rows.length;
+    }
+    out.purged = this.q('SELECT id, tbl AS "table", seq FROM purged WHERE seq > ? ORDER BY seq LIMIT 2000', since).map(r => ({ id: r.id, table: r.table, purged: true, seq: r.seq }));
+    // The cursor is the highest seq actually returned; if any table filled the budget we say there is more.
+    let max = since; for (const tbl of Object.keys(out.tables)) for (const r of out.tables[tbl]) if (r.seq > max) max = r.seq;
+    for (const p of out.purged) if (p.seq > max) max = p.seq;
+    if (budget <= 0) { out.more = true; } else max = Math.max(max, this.maxSeq());
+    out.cursor = out.more ? max : this.maxSeq();
+    return out;
+  }
+
+  // ── search ──
+  search(qs, includeArchived, limit = 60) {
+    const raw = String(qs || '').trim(); if (!raw) return { tasks: [], notes: [], projects: [] };
+    const toks = raw.split(/\s+/).filter(Boolean).slice(0, 8);
+    let hits = [];
+    if (this.ftsOk) {
+      const exprs = toks.map(t => { const bare = t.replace(/"/g, ''); const norm = bare.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase(); return '(' + [`"${bare}"*`, norm ? `norm:"${norm}"*` : ''].filter(Boolean).join(' OR ') + ')'; });
+      try { hits = this.q('SELECT kind, id FROM fts WHERE fts MATCH ? ORDER BY rank LIMIT 300', exprs.join(' AND ')); } catch (e) { hits = []; }   // silent-ok: a malformed query just matches nothing
+    } else {
+      const where = toks.map(() => 'norm LIKE ?').join(' AND ');
+      hits = this.q(`SELECT kind, id FROM fts_fb WHERE ${where} LIMIT 300`, ...toks.map(t => '%' + t.toLowerCase() + '%'));
+    }
+    const out = { tasks: [], notes: [], projects: [], fts: this.ftsOk ? 'fts5' : 'like-fallback' };
+    for (const h of hits) {
+      const tbl = { task: 'tasks', note: 'notes', project: 'projects' }[h.kind]; if (!tbl) continue;
+      const row = this.one(`SELECT * FROM ${tbl} WHERE id = ?`, h.id);
+      if (!row || row.trashed_at) continue;
+      if (!includeArchived && row.archived_at) continue;
+      const key = tbl; if (out[key].length < limit) out[key].push(this.publicRow(tbl, row));
+    }
+    return out;
+  }
+
+  // ── auth ──
+  now() { return Date.now(); }
+  hasPassword() { return !!this.one('SELECT v FROM auth WHERE k = ?', 'pw_hash'); }
+  lockState(key, now) { const r = this.one('SELECT * FROM lockouts WHERE k = ?', key); return r && r.until > now ? r.until : 0; }
+  bump(key, now, maxFails, windowMs, lockMs) {
+    const r = this.one('SELECT * FROM lockouts WHERE k = ?', key);
+    let fails = 1, ws = now;
+    if (r && now - r.window_start < windowMs) { fails = r.fails + 1; ws = r.window_start; }
+    const until = fails >= maxFails ? now + lockMs : 0;
+    this.run('INSERT OR REPLACE INTO lockouts (k, fails, window_start, until) VALUES (?,?,?,?)', key, fails, ws, until);
+    return { fails, locked: !!until };
+  }
+  clearBumps(key) { this.run('DELETE FROM lockouts WHERE k = ?', key); }
+  async mintCode(purpose, now) {
+    const recent = this.one('SELECT COUNT(*) AS n FROM codes WHERE purpose = ? AND expires > ?', purpose, now - 3600000 + 15 * 60000);
+    if (recent && recent.n >= 5) return null;
+    const r = new Uint32Array(1); crypto.getRandomValues(r); const code = String(r[0] % 1000000).padStart(6, '0');
+    const salt = randHex(8);
+    this.run('INSERT INTO codes (purpose, hash, expires) VALUES (?,?,?)', purpose, salt + ':' + await sha256Hex(salt + code), now + 15 * 60000);
+    return code;
+  }
+  async checkCode(purpose, code, now) {
+    const row = this.one('SELECT * FROM codes WHERE purpose = ? AND used = 0 AND expires > ? AND attempts < 5 ORDER BY id DESC LIMIT 1', purpose, now);
+    if (!row) return false;
+    const [salt, h] = row.hash.split(':');
+    if (ctEq(await sha256Hex(salt + String(code || '')), h)) { this.run('UPDATE codes SET used = 1 WHERE id = ?', row.id); return true; }
+    this.run('UPDATE codes SET attempts = attempts + 1 WHERE id = ?', row.id);
+    return false;
+  }
+  async setPassword(pw) {
+    const salt = randHex(16); this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'pw_salt', salt); this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'pw_hash', await pbkdf2(pw, salt));
+  }
+  async newSession(device, now) {
+    const token = randHex(32), id = ulid(now);
+    this.run('INSERT INTO sessions (hash, id, device, created, last_seen, expires) VALUES (?,?,?,?,?,?)', await sha256Hex(token), id, String(device || 'device').slice(0, 60), now, now, now + SESSION_DAYS * 86400000);
+    return { token, id };
+  }
+  async sessionFrom(request, now) {
+    const t = request.headers.get('X-Tasks-Session'); if (!t) return null;
+    const row = this.one('SELECT * FROM sessions WHERE hash = ? AND revoked = 0 AND expires > ?', await sha256Hex(t), now);
+    if (row && now - row.last_seen > 60000) this.run('UPDATE sessions SET last_seen = ? WHERE hash = ?', now, row.hash);
+    return row;
+  }
+  async bridgeOk(request) {
+    const k = request.headers.get('X-Tasks-Bridge'); if (!k) return false;
+    const r = this.one('SELECT v FROM bridge WHERE k = ?', 'key_hash'); return !!r && ctEq(await sha256Hex(k), r.v);
+  }
+
+  // ── Google bridge ──
+  bget(k) { const r = this.one('SELECT v FROM bridge WHERE k = ?', k); return r ? r.v : null; }
+  bset(k, v) { this.run('INSERT OR REPLACE INTO bridge (k, v) VALUES (?, ?)', k, String(v)); }
+  mode() { return this.setting('bridge_mode') || 'off'; }
+  setMode(m) { this.setServerSetting('bridge_mode', m); }
+  logSync(kind, ok, detail) { this.run('INSERT INTO sync_log (at, kind, ok, detail) VALUES (?,?,?,?)', Date.now(), kind, ok ? 1 : 0, JSON.stringify(detail || {}).slice(0, 2000)); }
+  defaultStatus() { const r = this.one("SELECT id FROM statuses WHERE hidden = 0 AND is_done = 0 AND is_active = 1 ORDER BY sort LIMIT 1"); return r && r.id; }
+  doneStatus() { const r = this.one('SELECT id FROM statuses WHERE hidden = 0 AND is_done = 1 ORDER BY sort LIMIT 1'); return r && r.id; }
+  waitingStatusId() { const r = this.one("SELECT id FROM statuses WHERE name LIKE 'Waiting%' ORDER BY sort LIMIT 1"); return r && r.id; }
+  listForGoogle(gid, title, now) {
+    let l = this.one('SELECT * FROM lists WHERE google_list_id = ?', gid);
+    if (l) return l.id;
+    const id = ulid(now); this.insertRaw('lists', { id, name: title || 'List', google_list_id: gid, sort: 99, show_google: 1, archived: 0 }, 'google', now);
+    return id;
+  }
+  // Apply one Google task to the app. Returns a short outcome string.
+  applyGoogleTask(g, listId, now, parentMap) {
+    const doneSt = this.doneStatus(), todoSt = this.defaultStatus();
+    const existing = this.one('SELECT * FROM tasks WHERE google_task_id = ?', g.id);
+    if (existing && existing.google_updated && g.updated && existing.google_updated === g.updated) return 'unchanged';   // our own write coming back: no ping-pong
+    const title = stripWaitingPrefix(g.title), notes = stripMarker(g.notes), due = googleDueToDate(g.due);
+    const completed = g.status === 'completed';
+    if (g.deleted) { if (existing && !existing.trashed_at) { this.setTrash('tasks', existing.id, true, 'google', now); return 'trashed'; } return 'unchanged'; }
+    if (existing) {
+      if (existing.removed_from_google) this.run('UPDATE tasks SET removed_from_google = 0 WHERE id = ?', existing.id);
+      const f = { title, notes, due, list_id: listId };
+      if (completed && !(this.one('SELECT is_done FROM statuses WHERE id = ?', existing.status_id) || {}).is_done) { f.status_id = doneSt; f.completed_at = now; this.run('UPDATE tasks SET prev_status_id = ? WHERE id = ?', existing.status_id, existing.id); }
+      if (!completed) { const cur = this.one('SELECT is_done FROM statuses WHERE id = ?', existing.status_id); if (cur && cur.is_done) { f.status_id = existing.prev_status_id || todoSt; f.completed_at = null; } }
+      const r = this.upsertFields('tasks', existing.id, f, 'google', now, now);
+      this.run('UPDATE tasks SET google_updated = ? WHERE id = ?', g.updated || null, existing.id);
+      return r.changed.length ? 'updated' : 'unchanged';
+    }
+    const id = ulid(now);
+    let projectId = null, parentTask = null;
+    if (g.parent && parentMap) { const p = this.one('SELECT * FROM tasks WHERE google_task_id = ?', g.parent); if (p) { projectId = this.ensureProjectFor(p, now); parentTask = null; } }
+    this.insertRaw('tasks', { id, project_id: projectId, parent_task_id: parentTask, list_id: listId, title, notes, status_id: completed ? doneSt : todoSt, due, source: 'google', completed_at: completed ? now : null, archived_at: completed ? now : null, sort: now / 1e6 }, 'google', now);
+    this.run('UPDATE tasks SET google_task_id = ?, google_updated = ?, last_touched = ? WHERE id = ?', g.id, g.updated || null, now, id);
+    return 'created';
+  }
+  // R18: a Google task that has children becomes an app Project.
+  ensureProjectFor(parentTask, now) {
+    if (parentTask.project_id && this.one('SELECT id FROM projects WHERE id = ?', parentTask.project_id)) return parentTask.project_id;
+    const pid = ulid(now);
+    this.insertRaw('projects', { id: pid, title: parentTask.title, notes: parentTask.notes || '', status_id: parentTask.status_id, list_id: parentTask.list_id, priority: null }, 'google', now);
+    this.run('UPDATE tasks SET project_id = ? WHERE id = ?', pid, parentTask.id);
+    this.setTrash('tasks', parentTask.id, true, 'google', now);   // the project replaces the parent line in the app; the Google parent is deleted only by the bridge once the project is visible (R18)
+    return pid;
+  }
+  async ingestGoogle(body) {
+    const now = Date.now(), mode = this.mode();
+    if (mode === 'off') return { ok: false, error: 'bridge is off (connect Google Tasks in Settings first)' };
+    const lists = Array.isArray(body.lists) ? body.lists : [], tasks = Array.isArray(body.tasks) ? body.tasks : [];
+    if (mode === 'import') {      // dry run: stage only, nothing visible
+      this.tx(() => {
+        for (const l of lists) this.run('INSERT OR REPLACE INTO staged_google (kind, gid, list_gid, payload) VALUES (?,?,?,?)', 'list', String(l.id), '', JSON.stringify(l));
+        for (const t of tasks) this.run('INSERT OR REPLACE INTO staged_google (kind, gid, list_gid, payload) VALUES (?,?,?,?)', 'task', String(t.id), String(t.list_id || ''), JSON.stringify(t));
+      });
+      this.bset('last_import_push', now); this.logSync('import-stage', true, { lists: lists.length, tasks: tasks.length });
+      return { ok: true, mode, staged: { lists: lists.length, tasks: tasks.length } };
+    }
+    const outcome = { created: 0, updated: 0, trashed: 0, unchanged: 0 };
+    this.tx(() => {
+      const listMap = {}; for (const l of lists) listMap[l.id] = this.listForGoogle(l.id, l.title, now);
+      // parents first so children can find them
+      const sorted = [...tasks].sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));
+      for (const g of sorted) { const lid = listMap[g.list_id] || this.listForGoogle(g.list_id, g.list_title || 'List', now); const r = this.applyGoogleTask(g, lid, now, true); outcome[r] = (outcome[r] || 0) + 1; }
+      // R17: a full listing records which ids it saw; two consecutive full listings missing a task => deleted
+      if (body.full && body.list_id) this.trackFullListing(body.list_id, tasks, now);
+    });
+    this.bset('last_good_run', now); this.logSync('push', true, outcome);
+    return { ok: true, mode, outcome };
+  }
+  trackFullListing(listGid, tasks, now) {
+    const seen = new Set(tasks.map(t => t.id)), key = 'miss:' + listGid;
+    const appTasks = this.q("SELECT id, google_task_id FROM tasks WHERE google_task_id IS NOT NULL AND trashed_at IS NULL AND list_id = (SELECT id FROM lists WHERE google_list_id = ?)", listGid);
+    let prev = {}; try { prev = JSON.parse(this.bget(key) || '{}'); } catch (e) { prev = {}; }   // silent-ok: no previous listing yet
+    const nowMissing = {};
+    for (const t of appTasks) { if (!seen.has(t.google_task_id)) { nowMissing[t.id] = 1; if (prev[t.id]) this.setTrash('tasks', t.id, true, 'google', now); } }
+    this.bset(key, JSON.stringify(nowMissing));
+  }
+  importCounts() {
+    const lists = this.q("SELECT gid, payload FROM staged_google WHERE kind = 'list'").map(r => JSON.parse(r.payload));
+    const tasks = this.q("SELECT list_gid, payload FROM staged_google WHERE kind = 'task'").map(r => ({ list_gid: r.list_gid, ...JSON.parse(r.payload) }));
+    const per = {}; for (const l of lists) per[l.id] = { list: l.title, open: 0, completed: 0, with_children: 0 };
+    for (const t of tasks) { const p = per[t.list_gid] || (per[t.list_gid] = { list: t.list_gid, open: 0, completed: 0, with_children: 0 }); if (t.status === 'completed') p.completed++; else p.open++; }
+    const parents = new Set(tasks.filter(t => t.parent).map(t => t.parent));
+    for (const t of tasks) if (parents.has(t.id)) (per[t.list_gid] || {}).with_children++;
+    return { lists: Object.values(per), totals: { lists: lists.length, tasks: tasks.length, open: tasks.filter(t => t.status !== 'completed').length, completed: tasks.filter(t => t.status === 'completed').length } };
+  }
+  applyImport() {
+    const now = Date.now();
+    if (this.mode() !== 'import') return { ok: false, error: 'bridge is not in import mode' };
+    const before = this.importCounts();
+    if (before.totals.lists === 0 && before.totals.tasks === 0) return { ok: false, error: 'nothing is staged yet: wait for the next Google sync (about 5 minutes), then check the counts and try again' };
+    this.tx(() => {
+      const listMap = {};
+      for (const r of this.q("SELECT payload FROM staged_google WHERE kind = 'list'")) { const l = JSON.parse(r.payload); listMap[l.id] = this.listForGoogle(l.id, l.title, now); }
+      const tasks = this.q("SELECT list_gid, payload FROM staged_google WHERE kind = 'task'").map(r => ({ list_gid: r.list_gid, ...JSON.parse(r.payload) })).sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));
+      for (const g of tasks) this.applyGoogleTask(g, listMap[g.list_gid] || this.listForGoogle(g.list_gid, 'List', now), now, true);
+      this.run('DELETE FROM staged_google');
+    });
+    const after = { tasks: this.one('SELECT COUNT(*) AS n FROM tasks WHERE google_task_id IS NOT NULL').n, open: this.one('SELECT COUNT(*) AS n FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE t.google_task_id IS NOT NULL AND s.is_done = 0').n };
+    const match = after.tasks === before.totals.tasks && after.open === before.totals.open;
+    if (match) { this.setMode('on'); this.bset('last_good_run', now); }
+    this.logSync('apply-import', match, { before: before.totals, after });
+    return { ok: true, match, before: before.totals, after, mode: this.mode() };
+  }
+  nextStepFor(p) {
+    if (p.pinned_next_task_id) { const t = this.one('SELECT t.*, s.is_done FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE t.id = ? AND t.trashed_at IS NULL', p.pinned_next_task_id); if (t && !t.is_done) return t; }
+    return this.one('SELECT t.* FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE t.project_id = ? AND t.trashed_at IS NULL AND s.is_done = 0 ORDER BY t.sort, t.created LIMIT 1', p.id);
+  }
+  googleOps(since) {
+    const ops = [], now = Date.now();
+    const gl = (lid) => { const l = this.one('SELECT * FROM lists WHERE id = ?', lid); return l; };
+    const mapTask = (t, extra) => {
+      const waiting = t.status_id && t.status_id === this.waitingStatusId();
+      const st = this.one('SELECT is_done FROM statuses WHERE id = ?', t.status_id);
+      return { task_id: t.id, google_task_id: t.google_task_id || null, title: (waiting && !(st && st.is_done) ? '⏳ ' : '') + t.title, notes: t.notes || '', due: dateToGoogleDue(t.due), completed: !!(st && st.is_done), ...extra };
+    };
+    // 1. changed tasks that belong in Google (plain list tasks; project tasks only via next-step lines)
+    for (const t of this.q("SELECT * FROM tasks WHERE seq > ? AND (origin IS NULL OR origin != 'google') ORDER BY seq LIMIT 400", since)) {
+      if (t.project_id) continue;
+      const l = t.list_id ? gl(t.list_id) : null;
+      if (t.trashed_at) { if (t.google_task_id) ops.push({ op: 'delete', task_id: t.id, google_task_id: t.google_task_id, list_gid: l && l.google_list_id, seq: t.seq }); continue; }
+      if (!l || !l.show_google) continue;
+      ops.push({ op: t.google_task_id ? 'update' : 'create', list_gid: l.google_list_id, list_name: l.name, seq: t.seq, ...mapTask(t) });
+    }
+    // 2. project next-step lines: reconcile every project whose next step differs from what Google has
+    for (const p of this.q('SELECT * FROM projects WHERE trashed_at IS NULL AND archived_at IS NULL')) {
+      const nt = this.nextStepFor(p); const prevId = p.google_next_task_id || null;
+      const listName = (p.list_id && gl(p.list_id) && gl(p.list_id).name) || this.setting('google_projects_list') || 'Projects';
+      const changedSince = nt && Number(nt.seq) > since;
+      if (prevId && (!nt || nt.id !== prevId)) { const old = this.one('SELECT * FROM tasks WHERE id = ?', prevId); if (old && old.google_task_id) ops.push({ op: 'next_done', project_id: p.id, task_id: old.id, google_task_id: old.google_task_id, list_name: listName, seq: this.maxSeq() }); }
+      if (nt && !nt.removed_from_google && (nt.id !== prevId || changedSince)) {
+        const base = mapTask(nt, { project_id: p.id });
+        ops.push({ op: nt.google_task_id ? 'update' : 'create', kind: 'next_step', list_name: listName, seq: Math.max(Number(nt.seq) || 0, 1), ...base, notes: withMarker(nt.notes || '', p.id, nt.id) });
+      }
+    }
+    return ops;
+  }
+  applyReport(rep) {
+    const now = Date.now();
+    this.tx(() => {
+      for (const a of (rep.applied || [])) {
+        if (!a.task_id) continue;
+        this.run('UPDATE tasks SET google_task_id = COALESCE(?, google_task_id), google_updated = COALESCE(?, google_updated) WHERE id = ?', a.google_task_id || null, a.google_updated || null, a.task_id);
+        if (a.project_id) this.run('UPDATE projects SET google_next_task_id = ? WHERE id = ?', a.task_id, a.project_id);
+        if (a.removed) this.run('UPDATE tasks SET removed_from_google = 1 WHERE id = ?', a.task_id);
+        if (a.list_gid && a.list_name) this.ensureListGid(a.list_name, a.list_gid, now);
+      }
+    });
+    const ok = !(rep.errors && rep.errors.length);
+    if (ok) this.bset('last_good_run', now);
+    if (rep.cursor !== undefined) this.bset('google_cursor', rep.cursor);
+    this.bset('last_run', now); this.bset('pending', rep.pending || 0); this.bset('last_errors', JSON.stringify((rep.errors || []).slice(0, 10)));
+    this.logSync('report', ok, { applied: (rep.applied || []).length, errors: (rep.errors || []).length });
+    return { ok: true };
+  }
+  ensureListGid(name, gid, now) {
+    const l = this.one('SELECT * FROM lists WHERE name = ? AND (google_list_id IS NULL OR google_list_id = ?)', name, gid);
+    if (l && !l.google_list_id) this.run('UPDATE lists SET google_list_id = ? WHERE id = ?', gid, l.id);
+    else if (!l && !this.one('SELECT id FROM lists WHERE google_list_id = ?', gid)) this.insertRaw('lists', { id: ulid(now), name, google_list_id: gid, sort: 99, show_google: 1, archived: 0 }, 'system', now);
+  }
+
+  // ── Keep import (agent) ──
+  importKeep(body) {
+    const now = Date.now(), items = Array.isArray(body.notes) ? body.notes : [], rep = { imported: 0, skipped: 0, duplicates: 0, attachments_not_imported: 0, reasons: [] };
+    this.tx(() => {
+      for (const n of items) {
+        const key = String(n.file || '') + '|' + String(n.created || '');
+        if (!n.file) { rep.skipped++; rep.reasons.push('note without a file name'); continue; }
+        if (this.one('SELECT id FROM notes WHERE keep_key = ?', key)) { rep.duplicates++; continue; }
+        const tags = (n.labels || []).map(l => this.freeTagId(l, now)).filter(Boolean);
+        const hadAtt = Number(n.attachments || 0) > 0; if (hadAtt) { rep.attachments_not_imported += Number(n.attachments); tags.push(this.freeTagId('had-attachment', now)); }
+        let body2 = String(n.text || '');
+        if (Array.isArray(n.checklist) && n.checklist.length) body2 += (body2 ? '\n' : '') + n.checklist.map(c => (c.done ? '[x] ' : '[ ] ') + c.text).join('\n');
+        const id = ulid(now);
+        this.insertRaw('notes', { id, title: n.title || '', body: body2, pinned: n.pinned ? 1 : 0, color: n.color || null, archived_at: n.archived ? now : null, tag_ids: JSON.stringify(tags), source: 'keep', keep_key: key }, 'agent:import-keep', now);
+        if (n.created) this.run('UPDATE notes SET created = ?, updated = ? WHERE id = ?', Number(n.created) || now, Number(n.edited || n.created) || now, id);
+        rep.imported++;
+      }
+    });
+    this.logSync('import-keep', true, rep); return rep;
+  }
+  freeTagId(name, now) {
+    let facet = this.one("SELECT id FROM facets WHERE name = 'Free tags'");
+    if (!facet) { const fid = ulid(now); this.insertRaw('facets', { id: fid, name: 'Free tags', single: 0, sort: 99, hidden: 0 }, 'system', now); facet = { id: fid }; }
+    const clean = String(name).trim().replace(/^#/, ''); if (!clean) return null;
+    let t = this.one('SELECT id FROM tags WHERE facet_id = ? AND name = ?', facet.id, clean);
+    if (!t) { const id = ulid(now); this.insertRaw('tags', { id, facet_id: facet.id, name: clean, sort: 99, hidden: 0 }, 'system', now); t = { id }; }
+    return t.id;
+  }
+
+  // ── nightly (tasks_daily): archive, sweep, purge, reconcile counts ──
+  daily() {
+    const now = Date.now(), rep = { archived: 0, purged: 0, tombstones_dropped: 0 };
+    const archiveMs = this.settingNum('archive_days') * 86400000, trashMs = this.settingNum('trash_days') * 86400000, tombMs = this.settingNum('purge_tombstone_days') * 86400000;
+    this.tx(() => {
+      for (const t of this.q('SELECT t.id FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE s.is_done = 1 AND t.archived_at IS NULL AND t.trashed_at IS NULL AND t.completed_at IS NOT NULL AND t.completed_at < ?', now - archiveMs)) {
+        const seq = this.nextSeq(); this.run("UPDATE tasks SET archived_at = ?, seq = ?, origin = 'system', updated = ? WHERE id = ?", now, seq, now, t.id); this.afterWrite('tasks', t.id); rep.archived++;
+      }
+      for (const tbl of ['tasks', 'notes', 'projects']) for (const r of this.q(`SELECT id FROM ${tbl} WHERE trashed_at IS NOT NULL AND trashed_at < ?`, now - trashMs)) { this.purge(tbl, r.id, now); rep.purged++; }
+      const d = this.one('SELECT COUNT(*) AS n FROM purged WHERE at < ?', now - tombMs); rep.tombstones_dropped = d.n; this.run('DELETE FROM purged WHERE at < ?', now - tombMs);
+      this.run('DELETE FROM applied WHERE at < ?', now - 30 * 86400000);
+      this.run('DELETE FROM sync_log WHERE at < ?', now - 30 * 86400000);
+    });
+    const staleMs = this.settingNum('stale_days') * 86400000;
+    rep.stale = this.one('SELECT COUNT(*) AS n FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE s.is_done = 0 AND s.is_active = 1 AND t.trashed_at IS NULL AND t.archived_at IS NULL AND COALESCE(t.last_touched, t.updated) < ?', now - staleMs).n;
+    rep.mirror_ready = true;
+    this.bset('last_daily', now); this.logSync('daily', true, rep);
+    return rep;
+  }
+  // Called by the 15-minute watch job: has the Google bridge been silent for 60 minutes while it is on?
+  watch() {
+    const now = Date.now(), mode = this.mode();
+    if (mode !== 'on') return { alarm: false, mode };
+    const last = Number(this.bget('last_good_run') || 0);
+    const silent = now - last > 60 * 60000;
+    const already = Number(this.bget('alarm_at') || 0);
+    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); return { alarm: true, mode, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) }; }
+    return { alarm: false, mode, silent };
+  }
+  mirror() {
+    const rows = this.q("SELECT t.id, t.title, t.notes, s.name AS status, l.name AS list, t.due, t.completed_at, t.archived_at, t.project_id, t.tag_ids, t.updated FROM tasks t LEFT JOIN statuses s ON s.id = t.status_id LEFT JOIN lists l ON l.id = t.list_id WHERE t.trashed_at IS NULL ORDER BY t.updated DESC LIMIT 5000");
+    const proj = this.q('SELECT id, title FROM projects WHERE trashed_at IS NULL').reduce((a, p) => { a[p.id] = p.title; return a; }, {});
+    return { header: ['ID', 'Title', 'Status', 'List', 'Project', 'Due', 'Tags', 'Archived', 'Notes', 'Updated'], rows: rows.map(r => [r.id, r.title, r.status || '', r.list || '', proj[r.project_id] || '', r.due || '', this.tagNames(r.tag_ids).replace(/#\S+ /g, ''), r.archived_at ? 'yes' : '', String(r.notes || '').slice(0, 2000), new Date(r.updated).toISOString()]) };
+  }
+
+  health() {
+    const day = new Date().toISOString().slice(0, 10);
+    const pending = this.one("SELECT COUNT(*) AS n FROM tasks WHERE seq > ? AND (origin IS NULL OR origin != 'google')", Number(this.bget('google_cursor') || 0)).n;
+    return { store: true, fts: this.ftsOk ? 'fts5' : 'like-fallback', password_set: this.hasPassword(), mode: this.mode(), last_good_run: Number(this.bget('last_good_run') || 0) || null, last_run: Number(this.bget('last_run') || 0) || null, pending_to_google: pending, last_errors: JSON.parse(this.bget('last_errors') || '[]'), counts: { tasks: this.one('SELECT COUNT(*) AS n FROM tasks WHERE trashed_at IS NULL').n, notes: this.one('SELECT COUNT(*) AS n FROM notes WHERE trashed_at IS NULL').n, projects: this.one('SELECT COUNT(*) AS n FROM projects WHERE trashed_at IS NULL').n }, requests_today: this.pullsToday.day === day ? this.pullsToday.n : 0, next_step_not_in_google: this.q('SELECT p.id FROM projects p WHERE p.trashed_at IS NULL AND p.archived_at IS NULL').filter(p => { const pr = this.one('SELECT * FROM projects WHERE id = ?', p.id); const nt = this.nextStepFor(pr); return nt && !nt.removed_from_google && pr.google_next_task_id !== nt.id; }).length, last_daily: Number(this.bget('last_daily') || 0) || null };
+  }
+
+  // ── router ──
+  async fetch(request) {
+    try { this.init(); } catch (e) { return J({ error: 'store init failed: ' + String((e && e.message) || e).slice(0, 200), store: false }, 500); }
+    const url = new URL(request.url), path = url.pathname, method = request.method, now = Date.now();
+    const ip = request.headers.get('X-Tasks-IP') || 'unknown', mode = request.headers.get('X-Tasks-Mode') || 'human';
+    const day = new Date(now).toISOString().slice(0, 10); if (this.pullsToday.day !== day) this.pullsToday = { day, n: 0 }; this.pullsToday.n++;
+    let body = {}; if (method === 'POST') { try { body = JSON.parse((await request.text()) || '{}'); } catch (e) { body = {}; } }   // silent-ok: an empty or bad body is treated as no fields and each route validates what it needs
+    const bad = (m, s = 400) => J({ ok: false, error: m }, s);
+    try {
+      if (path === '/tasks/health') { const h = this.health(); return J(h); }
+      if (path.startsWith('/tasks/_int/')) {      // scheduler entry points: only the Worker (which sets X-Tasks-Mode: internal after a server-side check) reaches these
+        if (mode !== 'internal') return bad('unauthorized', 401);
+        return J({ ok: true, ...(await this.internal(path.slice('/tasks/_int/'.length))) });
+      }
+
+      // ---- agent routes (token already checked by the Worker, which set X-Tasks-Mode: agent) ----
+      if (path.startsWith('/tasks/agent/')) {
+        if (mode !== 'agent') return bad('unauthorized', 401);
+        const name = (request.headers.get('X-Tasks-Agent') || 'claude').slice(0, 40), origin = 'agent:' + name;
+        if (path === '/tasks/agent/search' && method === 'GET') return J({ ok: true, ...this.search(url.searchParams.get('q'), url.searchParams.get('archived') !== '0') });
+        if (path === '/tasks/agent/import-status' && method === 'GET') return J({ ok: true, mode: this.mode(), ...this.importCounts(), health: this.health() });
+        if (path === '/tasks/agent/add' && method === 'POST') {
+          const title = String(body.title || '').trim(); if (!title) return bad('title required');
+          const id = ulid(now); let tagIds = [];
+          for (const t of (body.tags || [])) { const tid = this.tagByName(t) || this.freeTagId(t, now); if (tid) tagIds.push(tid); }
+          let listId = null; if (body.list) { const l = this.one('SELECT id FROM lists WHERE lower(name) = lower(?) AND trashed_at IS NULL', String(body.list)); listId = l && l.id; if (!l) return bad('no list named ' + body.list); }
+          let projectId = null; if (body.project) { const p = this.one('SELECT id FROM projects WHERE (id = ? OR lower(title) = lower(?)) AND trashed_at IS NULL', String(body.project), String(body.project)); projectId = p && p.id; if (!p) return bad('no project named ' + body.project); }
+          const r = this.tx(() => this.upsertFields('tasks', id, { title, notes: body.notes || '', list_id: listId, project_id: projectId, due: body.due || null, status_id: this.defaultStatus(), source: origin, tag_ids: JSON.stringify(tagIds), sort: now / 1e6 }, origin, now, now));
+          return J({ ok: true, id, row: this.publicRow('tasks', this.one('SELECT * FROM tasks WHERE id = ?', id)) });
+        }
+        if (path === '/tasks/agent/update' && method === 'POST') {
+          if (!body.id || !ULID_RE.test(body.id)) return bad('id required');
+          const f = {}; if (body.status) { const s = this.one('SELECT id FROM statuses WHERE lower(name) = lower(?) AND hidden = 0', String(body.status)); if (!s) return bad('no status named ' + body.status); f.status_id = s.id; }
+          if (body.notes !== undefined) f.notes = String(body.notes);
+          if (!Object.keys(f).length) return bad('nothing to update');
+          if (!this.one('SELECT id FROM tasks WHERE id = ?', body.id)) return bad('not found', 404);
+          if (f.status_id) this.statusSideEffects(body.id, f, now);
+          this.tx(() => this.upsertFields('tasks', body.id, f, origin, now, now));
+          return J({ ok: true, row: this.publicRow('tasks', this.one('SELECT * FROM tasks WHERE id = ?', body.id)) });
+        }
+        if (path === '/tasks/agent/import-keep' && method === 'POST') return J({ ok: true, ...this.importKeep(body) });
+        if (path === '/tasks/agent/import-google-status' && method === 'POST') { if (body.apply === true) return J(this.applyImport()); return J({ ok: true, mode: this.mode(), ...this.importCounts() }); }
+        return bad('not found', 404);
+      }
+
+      // ---- bridge routes (Apps Script) ----
+      if (path === '/tasks/bridge/claim' && method === 'POST') {
+        const code = String(body.code || ''); const row = this.one('SELECT v FROM bridge WHERE k = ?', 'connect_code');
+        const exp = Number(this.bget('connect_expires') || 0);
+        if (!row || now > exp || !ctEq(await sha256Hex(code), row.v)) return bad('code invalid or expired', 401);
+        this.run('DELETE FROM bridge WHERE k IN (?, ?)', 'connect_code', 'connect_expires');
+        const key = randHex(32); this.bset('key_hash', await sha256Hex(key)); this.bset('connected_at', now);
+        if (this.mode() === 'off') this.setMode('import');
+        this.logSync('connect', true, {}); return J({ ok: true, key, mode: this.mode() });
+      }
+      if (path.startsWith('/tasks/sync/google') || path === '/tasks/mirror' || path === '/tasks/bridge/state') {
+        if (!(await this.bridgeOk(request))) return bad('unauthorized', 401);
+        if (path === '/tasks/sync/google' && method === 'POST') return J(await this.ingestGoogle(body));
+        if (path === '/tasks/sync/google' && method === 'GET') { const since = Number(url.searchParams.get('since') || 0); if (this.mode() !== 'on') return J({ ok: true, mode: this.mode(), ops: [], cursor: since }); const ops = this.googleOps(since); return J({ ok: true, mode: 'on', ops, cursor: this.maxSeq() }); }
+        if (path === '/tasks/sync/google/report' && method === 'POST') return J(this.applyReport(body));
+        if (path === '/tasks/bridge/state') return J({ ok: true, mode: this.mode(), cursor: Number(this.bget('google_cursor') || 0) });
+        if (path === '/tasks/mirror' && method === 'GET') return J({ ok: true, ...this.mirror() });
+        return bad('not found', 404);
+      }
+
+      // ---- human routes ----
+      if (path === '/tasks/auth/status' && method === 'GET') return J({ ok: true, password_set: this.hasPassword() });
+      if (path === '/tasks/auth/setup-code' && method === 'POST') {
+        if (this.hasPassword()) return bad('a password already exists', 409);
+        const code = await this.mintCode('setup', now); if (!code) return bad('too many codes requested; try again in an hour', 429);
+        return J({ ok: true, mail: { code, purpose: 'setup' } });
+      }
+      if (path === '/tasks/auth/setup' && method === 'POST') {
+        if (this.hasPassword()) return bad('a password already exists', 409);
+        if (String(body.password || '').length < 10) return bad('password must be at least 10 characters');
+        if (!(await this.checkCode('setup', body.code, now))) return bad('code wrong or expired', 401);
+        await this.setPassword(String(body.password)); const s = await this.newSession(body.device, now);
+        return J({ ok: true, session: s.token, session_id: s.id, days: SESSION_DAYS });
+      }
+      if (path === '/tasks/auth/login' && method === 'POST') {
+        if (!this.hasPassword()) return bad('no password yet', 409);
+        const lockUntil = this.lockState('ip:' + ip, now); if (lockUntil) return J({ ok: false, error: 'too many tries; locked', locked_until: lockUntil }, 429);
+        const needCode = this.lockState('acct', now) > 0;
+        if (needCode && !(await this.checkCode('login', body.code, now))) return J({ ok: false, error: 'too many tries on this account; enter the code from your email', need_code: true }, 401);
+        const salt = this.one('SELECT v FROM auth WHERE k = ?', 'pw_salt').v, want = this.one('SELECT v FROM auth WHERE k = ?', 'pw_hash').v;
+        if (!ctEq(await pbkdf2(String(body.password || ''), salt), want)) {
+          const a = this.bump('ip:' + ip, now, 5, 15 * 60000, 15 * 60000), b = this.bump('acct', now, 20, 3600000, 3600000);
+          return J({ ok: false, error: a.locked ? 'too many tries; locked for 15 minutes' : 'wrong password', locked: a.locked, need_code: b.locked }, 401);
+        }
+        this.clearBumps('ip:' + ip); const s = await this.newSession(body.device, now);
+        return J({ ok: true, session: s.token, session_id: s.id, days: SESSION_DAYS });
+      }
+      if (path === '/tasks/auth/forgot' && method === 'POST') {
+        const code = await this.mintCode(this.hasPassword() ? 'reset' : 'setup', now); if (!code) return bad('too many codes requested; try again in an hour', 429);
+        return J({ ok: true, mail: { code, purpose: this.hasPassword() ? 'reset' : 'setup' } });
+      }
+      if (path === '/tasks/auth/login-code' && method === 'POST') { const code = await this.mintCode('login', now); if (!code) return bad('too many codes requested', 429); return J({ ok: true, mail: { code, purpose: 'login' } }); }
+      if (path === '/tasks/auth/reset' && method === 'POST') {
+        if (String(body.password || '').length < 10) return bad('password must be at least 10 characters');
+        if (!(await this.checkCode('reset', body.code, now))) return bad('code wrong or expired', 401);
+        await this.setPassword(String(body.password)); this.run('UPDATE sessions SET revoked = 1'); this.clearBumps('acct');
+        const s = await this.newSession(body.device, now); return J({ ok: true, session: s.token, session_id: s.id, days: SESSION_DAYS, note: 'all other devices were signed out' });
+      }
+
+      const sess = await this.sessionFrom(request, now);
+      if (!sess) return bad('sign in required', 401);
+      if (path === '/tasks/auth/logout' && method === 'POST') { this.run('UPDATE sessions SET revoked = 1 WHERE hash = ?', sess.hash); return J({ ok: true }); }
+      if (path === '/tasks/auth/sessions' && method === 'GET') return J({ ok: true, current: sess.id, sessions: this.q('SELECT id, device, created, last_seen, expires FROM sessions WHERE revoked = 0 AND expires > ? ORDER BY last_seen DESC', now) });
+      if (path === '/tasks/auth/revoke' && method === 'POST') { this.run('UPDATE sessions SET revoked = 1 WHERE id = ?', String(body.id || '')); return J({ ok: true }); }
+      if (path === '/tasks/auth/change-password' && method === 'POST') {
+        const salt = this.one('SELECT v FROM auth WHERE k = ?', 'pw_salt').v, want = this.one('SELECT v FROM auth WHERE k = ?', 'pw_hash').v;
+        if (!ctEq(await pbkdf2(String(body.old_password || ''), salt), want)) return bad('current password is wrong', 401);
+        if (String(body.password || '').length < 10) return bad('password must be at least 10 characters');
+        await this.setPassword(String(body.password)); return J({ ok: true });
+      }
+      const origin = 'app:' + String(request.headers.get('X-Tasks-Device') || sess.id).slice(0, 40);
+      if (path === '/tasks/pull' && method === 'GET') return J({ ok: true, ...this.pull(Number(url.searchParams.get('since') || 0), origin) });
+      if (path === '/tasks/push' && method === 'POST') return J({ ok: true, ...(await this.push(body, origin)) });
+      if (path === '/tasks/search' && method === 'GET') return J({ ok: true, ...this.search(url.searchParams.get('q'), url.searchParams.get('archived') === '1') });
+      if (path === '/tasks/conflicts' && method === 'GET') return J({ ok: true, conflicts: this.q('SELECT * FROM conflict_log WHERE restored = 0 ORDER BY id DESC LIMIT 100') });
+      if (path === '/tasks/conflicts/restore' && method === 'POST') {
+        const c = this.one('SELECT * FROM conflict_log WHERE id = ?', Number(body.id)); if (!c || c.restored) return bad('not found', 404);
+        this.tx(() => { this.upsertFields(c.tbl, c.row_id, { [c.field]: c.lost_value }, origin, now, now); this.run('UPDATE conflict_log SET restored = 1 WHERE id = ?', c.id); });
+        return J({ ok: true });
+      }
+      if (path === '/tasks/settings/sync-health' && method === 'GET') return J({ ok: true, health: this.health(), log: this.q('SELECT * FROM sync_log ORDER BY id DESC LIMIT 30'), mode: this.mode(), import: this.mode() === 'import' ? this.importCounts() : null });
+      if (path === '/tasks/settings/connect' && method === 'POST') {
+        const code = randHex(16); this.bset('connect_code', await sha256Hex(code)); this.bset('connect_expires', now + 5 * 60000);
+        return J({ ok: true, code, expires_in: 300 });
+      }
+      if (path === '/tasks/settings/disconnect' && method === 'POST') { this.run('DELETE FROM bridge WHERE k IN (?,?)', 'key_hash', 'connected_at'); this.setMode('off'); return J({ ok: true }); }
+      if (path === '/tasks/settings/apply-import' && method === 'POST') return J(this.applyImport());
+      if (path === '/tasks/cleanup' && method === 'GET') return J({ ok: true, suggestions: this.q('SELECT * FROM cleanup_suggestions WHERE decided IS NULL ORDER BY created LIMIT 500') });
+      return bad('not found', 404);
+    } catch (e) { return J({ ok: false, error: 'store error: ' + String((e && e.message) || e).slice(0, 300) }, 500); }
+  }
+  tagByName(name) { const r = this.one('SELECT id FROM tags WHERE lower(name) = lower(?) AND hidden = 0', String(name).replace(/^#/, '')); return r && r.id; }
+
+  // Scheduler / internal entry points (called by the Worker, never by the network).
+  async internal(action) {
+    this.init();
+    if (action === 'daily') { const last = Number(this.bget('last_daily') || 0); if (Date.now() - last < 20 * 3600000) return { skipped: true, last_daily: last }; return this.daily(); }
+    if (action === 'watch') return this.watch();
+    return { error: 'unknown action' };
+  }
+}
+
+return { TasksStore };
+})();
+export class TasksStore extends __TasksStoreImpl {}
+// ===== END tasks-store.js =====
