@@ -462,7 +462,7 @@
     if (S.storeDown) { var f = $('full'); f.hidden = false; f.innerHTML = '<div><h2>Tasks is not available</h2><p>The Tasks store is not connected on the server. The problem was reported automatically. Your changes are safe on this device.</p><button class="btn" onclick="location.reload()">Try again</button></div>'; return; }
     if (!S.session) return;
     $('full').hidden = true; var nav = $('nav'); nav.hidden = false;
-    nav.innerHTML = NAV.map(function (n) { return '<button data-r="' + n[0] + '" class="' + (S.route === n[0] ? 'on' : '') + '">' + n[1] + '</button>'; }).join('');
+    nav.innerHTML = NAV.map(function (n) { return '<button data-r="' + n[0] + '" class="' + (S.route === n[0] ? 'on' : '') + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n[0]] + '</svg><span>' + n[1] + '</span></button>'; }).join('');
     nav.querySelectorAll('button').forEach(function (b) { b.onclick = function () { S.route = b.getAttribute('data-r'); S.projectId = null; location.hash = S.route; render(); }; });
     var focusQ = document.activeElement && document.activeElement.id === 'qa' ? $('qa').value : null;
     var body = { today: viewToday, lists: viewLists, projects: viewProjects, notes: viewNotes, search: viewSearch, settings: viewSettings }[S.route]();
