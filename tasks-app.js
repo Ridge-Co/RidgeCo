@@ -188,7 +188,7 @@
     scope.querySelectorAll('.row[data-id]').forEach(function (row) {
       var id = row.getAttribute('data-id');
       row.querySelector('[data-act=tick]').onclick = function () { var t = S.rows.tasks[id], st = statusMap()[t.status_id] || {}; var tgt = st.is_done ? (S.rows.statuses[t.prev_status_id] ? t.prev_status_id : todoStatus().id) : doneStatus().id; mutate('upsert', 'tasks', id, { status_id: tgt, completed_at: st.is_done ? null : Date.now(), prev_status_id: st.is_done ? t.prev_status_id : t.status_id }); render(); };
-      row.querySelector('[data-act=edit]').onclick = function () { var t = S.rows.tasks[id], v = prompt('Edit task', t.title); if (v != null && v.trim()) { mutate('upsert', 'tasks', id, { title: v.trim() }); render(); } };
+      row.querySelector('[data-act=edit]').onclick = function () { taskMenu(id); };
       row.querySelector('[data-act=menu]').onclick = function () { taskMenu(id); };
       row.ondragstart = function (e) { e.dataTransfer.setData('text/plain', id); };
       row.ondragover = function (e) { e.preventDefault(); };
