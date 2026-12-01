@@ -1194,6 +1194,7 @@ const _hubWorkerCore = {
         if (path === '/receipt-recon/scan')       return await receiptReconScan(env, body);
         if (path === '/receipt-recon/import-statement') return await receiptReconImportStatement(env, body);
         if (path === '/receipt-recon/confirm')    return await receiptReconConfirm(env, body);
+        if (path === '/receipt-recon/split')      return await receiptReconSplit(env, body);
         if (path === '/receipt/attach-only')      return await receiptAttachOnly(env, body);
         if (path === '/receipt-recon/confirm-duplicate') return await receiptReconConfirmDuplicate(env, body);
         if (path === '/receipt-recon/reassign')            return await receiptReconReassign(env, body);
