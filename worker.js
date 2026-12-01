@@ -22,7 +22,7 @@
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Auth-Token',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Auth-Token, X-Tasks-Session, X-Tasks-Device',
 };
 const PIN_MAX_ATTEMPTS = 4;
 const PIN_LOCKOUT_MIN  = 5;
