@@ -184,6 +184,7 @@ const push = (s, session, mutations, headers) => call(s, 'POST', '/tasks/push', 
     { id: 'G3', list_id: 'GL2', title: 'Winterize cabin', status: 'needsAction', updated: '2026-11-02T10:00:00Z' },
     { id: 'G4', list_id: 'GL2', title: 'Drain lines', parent: 'G3', status: 'needsAction', updated: '2026-11-02T10:00:00Z' },
   ];
+  const empty = await call(s, 'POST', '/tasks/settings/apply-import', { session }); t('apply import refuses when nothing is staged and stays in import mode', empty.j.ok === false && s.mode() === 'import');
   const st = await call(s, 'POST', '/tasks/sync/google', { headers: bh(key), body: { lists, tasks } });
   t('import mode stages only', st.j.staged.tasks === 4 && s.one('SELECT COUNT(*) n FROM tasks').n === 0);
   const counts = (await call(s, 'GET', '/tasks/agent/import-status', { mode: 'agent' })).j.totals; t('dry-run counts match what was pushed', counts.tasks === 4 && counts.open === 3 && counts.completed === 1);
