@@ -21036,6 +21036,30 @@ function schedEtParts(date) {
   return { date: `${p.year}-${p.month}-${p.day}`, minutes: (+p.hour) * 60 + (+p.minute), dow };
 }
 function schedAtMinutes(at) { const m = /^(\d{1,2}):(\d{2})$/.exec(String(at)); return m ? (+m[1]) * 60 + (+m[2]) : NaN; }
+// QUIET WINDOW (queue #173). `quiet: '23:00-06:00'` = an every-N-minutes job does not run between those Eastern wall-clock times (may cross midnight).
+// Start is inside the window, end is outside it (23:00 is paused, 06:00 runs). Pure. Returns { start, end, text } (minutes since midnight ET) or null when not valid.
+function schedQuietParse(q) {
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(q || ''));
+  if (!m) return null;
+  const start = (+m[1]) * 60 + (+m[2]), end = (+m[3]) * 60 + (+m[4]);
+  if (start === end) return null;
+  const f = (x) => String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0');
+  return { start, end, text: f(start) + '-' + f(end), start_text: f(start), end_text: f(end) };
+}
+// Pure. Is `nowDate` inside this job's quiet window (ET wall clock, DST-correct via schedEtParts)? -> { end_text, since_end_min } or null.
+function schedQuietNow(job, nowDate) {
+  const w = job && job.quiet ? schedQuietParse(job.quiet) : null;
+  if (!w) return null;
+  const mm = schedEtParts(nowDate).minutes;
+  const inside = w.start < w.end ? (mm >= w.start && mm < w.end) : (mm >= w.start || mm < w.end);
+  return inside ? { end_text: w.end_text, window: w.text } : null;
+}
+// Pure. Minutes since the most recent quiet-window END (ET wall clock), for judging "overdue" from the end of the window. null when the job has no window or is inside one.
+function schedQuietMinutesSinceEnd(job, nowDate) {
+  const w = job && job.quiet ? schedQuietParse(job.quiet) : null;
+  if (!w || schedQuietNow(job, nowDate)) return null;
+  return (schedEtParts(nowDate).minutes - w.end + 1440) % 1440;
+}
 
 // ── The registry. Priority = daily/weekly jobs first, then interval jobs, each group in array order. Add a job here; never add a cron. ──────────────────────────
 // kind 'interval': due when >= every_min since its last START. 'daily'/'weekly': due once per ET calendar day
