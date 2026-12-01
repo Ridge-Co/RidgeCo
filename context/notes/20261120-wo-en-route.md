@@ -36,3 +36,8 @@ None yet.
 3. **Stamp first, re-read, then text.** A failed stamp write means no text.
 4. **Vendor identity comes from the session** (`/wo/en-route` is in `VENDOR_WO_WRITE_PATHS`, so `vendorWriteScopeDenied` sets `vendor_id` and refuses other vendors).
 Tests: `test/wo-en-route.test.mjs` (14 checks); `test/vendor-write-scope.test.mjs` extended.
+
+## Dec 1 2026 re-cut onto main
+- Merged main in (kept both sides: `/wo/en-route` AND `/wo/after-photo-skip` in the vendor write list, the role scope and the vendor-id / role stamps; the owner "scheduled" text is skipped when EITHER `skip_owner` is sent OR the pop-up's `owner_scheduled` is unticked).
+- The Hub's "On my way" no longer uses a browser confirm box (design-check ratchet): it shows the shared who-gets-what pop-up with the exact text, one item; unticking it sends nothing.
+- Verified: full unit suite (518 pass), `ui-check --require-detector index.html vendor.html` PASS. NOT looked at on a phone.
