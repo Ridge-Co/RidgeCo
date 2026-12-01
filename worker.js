@@ -21237,6 +21237,12 @@ function schedApplyOverrides(jobs, raw) {
         if (job.kind !== 'weekly') errors.push(`${name}: only weekly jobs have a day of the week`);
         else if (!Number.isInteger(v) || v < 0 || v > 6) errors.push(`${name}: dow must be 0 (Sunday) to 6 (Saturday)`);
         else norm.dow = v;
+      } else if (k === 'quiet') {
+        const w = typeof v === 'string' ? schedQuietParse(v) : null;
+        if (job.critical) errors.push(`${name}: it is a critical job and must keep running all night - remove "quiet"`);
+        else if (job.kind !== 'interval') errors.push(`${name}: only every-N-minutes jobs can have a quiet window; a ${job.kind} job runs once a day at its own time`);
+        else if (!w) errors.push(`${name}: quiet must look like "23:00-06:00" (24-hour Eastern time, start and end different)`);
+        else norm.quiet = w.text;
       }
     }
     if (Object.keys(norm).length) applied[name] = norm;
