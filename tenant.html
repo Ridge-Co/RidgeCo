@@ -3,11 +3,15 @@
 <head>
 <script src="test-login.js"></script>
 <script src="failure-reporter.js"></script>
+<script src="admin-view.js"></script>
 <script src="wo-status.js"></script>
+<script src="photo-markup.js"></script>
+<script src="tenant-i18n.js"></script>
 <script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Ridge Co — Tenant Portal</title>
+<!-- uptime probe looks for this text in this page: "Tenant Portal" (apps-script/hub-scheduler PROBES). Change both together. -->
 <style>
 :root{
   --bg:#eceef1;--surface:#ffffff;--surface2:#f3f5f8;--border:#dce0e6;
@@ -166,6 +170,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
       <svg width="48" height="48" viewBox="0 0 48 48" fill="none" style="display:block;margin:0 auto 12px"><rect x="2" y="2" width="44" height="44" rx="8" fill="#f3f5f8" stroke="#1d4ed8" stroke-width="2"/><polygon points="24,8 40,38 8,38" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round"/><polygon points="24,18 33,38 15,38" fill="#1d4ed8" fill-opacity="0.4"/></svg>
       <div class="logo">RIDGE CO</div>
       <div class="logo-sub">TENANT PORTAL</div>
+      <div class="tenant-lang-toggle" style="display:flex;justify-content:center;margin:6px 0 12px"></div>
       <div style="margin-bottom:14px">
         <label>FIRST NAME <span style="font-weight:normal;color:var(--muted)">(e.g. Janice, Troy)</span></label>
         <input type="text" id="nameInput" placeholder="Your first name" style="margin-bottom:10px;width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:var(--font);font-size:13px;padding:9px 12px;border-radius:6px" autocorrect="off" spellcheck="false">
@@ -188,6 +193,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
     </div>
     <span id="rc-bell-slot" style="display:contents"></span>
     <button class="btn btn-sm btn-muted" onclick="openModal('modalFeedback')" id="feedbackFloatBtn" style="display:none">💬 Feedback</button>
+    <span class="tenant-lang-toggle" style="display:inline-flex"></span>
     <button class="btn btn-sm btn-muted" onclick="doLogout()">LOG OUT</button>
   </div>
 
@@ -247,6 +253,12 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
       <label style="display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">Describe the Issue</label>
       <textarea id="srDesc" placeholder="What's happening? When did it start? Is it getting worse?" style="min-height:90px"></textarea>
     </div>
+    <div class="emergency-guide" id="emergencyGuide" data-notranslate style="background:#fdecea;border:1px solid var(--danger);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;line-height:1.5;color:var(--text)">
+        <strong style="font-size:15px">Is this an emergency? / &iquest;Es una emergencia?</strong>
+        <p style="margin:6px 0 0"><b>Call 911 first</b> for fire, smoke, a gas smell, a carbon monoxide alarm, or anyone in danger. / <b>Llame al 911 primero</b> si hay fuego, humo, olor a gas, alarma de mon&oacute;xido de carbono o alguien en peligro.</p>
+        <p style="margin:6px 0 0"><b>Choose &ldquo;Urgent&rdquo;</b> for: an active leak or flooding, no heat in freezing weather, no power in the whole unit, a sewage backup, or a door or lock you cannot secure. Everything else (a dripping faucet, a slow drain, one light or outlet, an appliance) is &ldquo;Normal&rdquo; or &ldquo;Low&rdquo;. / <b>Elija &ldquo;Urgent&rdquo;</b> si hay: una fuga activa o inundaci&oacute;n, sin calefacci&oacute;n con helada, sin electricidad en toda la unidad, aguas negras, o una puerta o cerradura que no se puede asegurar. Lo dem&aacute;s (un grifo que gotea, un desag&uuml;e lento, una luz o enchufe, un electrodom&eacute;stico) es &ldquo;Normal&rdquo; o &ldquo;Low&rdquo;.</p>
+        <p style="margin:6px 0 0"><b>While you wait:</b> water leak: close the valve under the sink or toilet, or the main shutoff, and move belongings away from the water. Sparks or a burning smell: turn off that breaker and stay back. Gas smell: leave the building, then call 911 from outside. Do not use switches or flames. / <b>Mientras espera:</b> fuga de agua: cierre la llave bajo el lavabo o inodoro, o la llave principal, y aparte sus cosas del agua. Chispas u olor a quemado: apague ese interruptor (breaker) y al&eacute;jese. Olor a gas: salga del edificio y llame al 911 desde afuera. No use interruptores ni llamas.</p>
+      </div>
     <div style="margin-bottom:12px">
       <label style="display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">How Urgent Is This?</label>
       <select id="srPriority" style="width:100%">
@@ -260,8 +272,9 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
       <input type="file" id="srFiles" accept="image/*,video/*" multiple onchange="srHandleFiles(this.files)">
       <div id="srPreview" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>
     </div>
+    <div id="srDupPanel" style="display:none"></div>
     <div id="srMsg"></div>
-    <div class="modal-actions">
+    <div class="modal-actions" id="srActions">
       <button class="btn btn-sm btn-muted" onclick="closeModal('modalSubmitRequest')">Cancel</button>
       <button class="btn btn-sm btn-green" id="srSubmitBtn" onclick="submitNewRequest()">SUBMIT</button>
     </div>
@@ -291,6 +304,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
 var WORKER = 'https://maintenance-hub.brett-2f8.workers.dev';
 var SECRET = '';                 // session token from PIN login — NO hardcoded admin secret (SEC-1)
 var SESS_KEY = 'mh_tenant_sess'; // persisted so a reload / auto-refresh stays logged in
+if (window.RC_ADMIN_VIEW) SESS_KEY = window.RCAdminView.shadowKey;   // Nov 24 2026 admin "Open as": never touch this person's real saved login on this device
 var session = null;
 var allWOs = [];
 var activeNoteWOId = null;
@@ -298,23 +312,11 @@ var activeNoteWOId = null;
 var OPEN_STATUSES = WOStatus.sets.TENANT_OPEN;
 // Sep 17 2026 (Brett): tenants don't need or want billing-lifecycle stages exposed — Completed
 // is the last stage a tenant should ever see. STATUS_TIMELINE stops there (kept only for the
-// STATUS_LABELS lookup below; the per-WO detail view computes its own steps in buildDetail).
+// tenantStatusLabel (WOStatus.label) below; the per-WO detail view computes its own steps in buildDetail).
 // Pending Invoice/Invoiced/Paid all fold into a plain "Completed" label rather than surfacing
 // "Invoice submitted" / "Closed" / billing jargon a tenant has no reason to parse.
 var STATUS_TIMELINE = WOStatus.sets.TENANT_TIMELINE;
-var STATUS_LABELS = {
-  'New':'Request received',
-  'Assigned':'Technician assigned',
-  'Accepted':'Technician confirmed',
-  'In Progress':'Work in progress',
-  'On Hold':'On hold',
-  'Complete':'Completed',
-  'Pending Invoice':'Completed',
-  'Invoiced':'Completed',
-  'Paid':'Completed',
-  'Declined':'Request declined',
-  'Cancelled':'Cancelled',
-};
+function tenantStatusLabel(s) { return WOStatus.label(s, 'tenant'); }
 
 function api(path, opts) {
   // Accept hub-style calls too: api('GET'|'POST', path, body). The photo code below (attachments list,
@@ -450,6 +452,7 @@ function onLoginSuccess(data, persist){
   if (persist && data.token) { try { localStorage.setItem(SESS_KEY, JSON.stringify(data)); } catch(e){} }
 }
 (function restoreTenantSession(){
+  if (window.RC_ADMIN_VIEW) { window.RCAdminView.bar(); try { onLoginSuccess(window.RC_ADMIN_VIEW, false); } catch (e) { if (window.hubReportFailure) window.hubReportFailure('admin_view_open', 'Open-as view failed to draw: ' + ((e && e.message) || e)); } return; }
   try { var raw=localStorage.getItem(SESS_KEY); if(raw){ var d=JSON.parse(raw); if(d&&d.token) onLoginSuccess(d,false); } } catch(e){}
 })();
 
@@ -457,6 +460,7 @@ function doLogout() {
   session = null; allWOs = [];
   demoBanner(false);
   SECRET = ''; try { localStorage.removeItem(SESS_KEY); } catch(e){}
+  if (window.RCAdminView && window.RCAdminView.end()) setTimeout(function(){ showLoginMsg('Admin view ended. Open it again from the Hub.', 'error'); }, 0);   // admin view ended (Exit, sign out, or its 4 hours ran out)
   document.getElementById('pinInput').value = '';
   var ni = document.getElementById('nameInput'); if(ni) ni.value = '';
   document.getElementById('pinInput').disabled = false;
@@ -587,7 +591,7 @@ function renderWOs() {
     var pri = (wo.Priority||'normal').toLowerCase();
     var isHeld = wo.Managed_By === 'Owner';
     var sc = 'badge-' + (wo.Status||'new').toLowerCase().replace(/\s+/g,'');
-    var statusLabel = STATUS_LABELS[wo.Status] || wo.Status;
+    var statusLabel = tenantStatusLabel(wo.Status);
     var descPrev = (wo.Description||'').split('\n')[0].substring(0, 65);
     return '<div class="wo-card ' + pri + (isHeld ? ' owner-managed' : '') + '" id="tc-' + idx + '">' +
       '<div class="wo-head" onclick="toggleCard(' + idx + ')">' +
@@ -762,13 +766,19 @@ function noteRemoveFile(i) { noteFiles.splice(i, 1); renderNotePreview(); }
 
 // Upload one tenant photo to the Worker. Resolves true only when the Worker confirms it saved; never rejects.
 function uploadTenantPhoto(file, woId, fileType) {
+  return uploadTenantPhotoEx(file, woId, fileType, '').then(function(res){ return res.ok; });
+}
+// Same upload, but also hands back the Drive file id (needed to pair a marked-up copy, queue #163) and takes an optional markedFrom.
+// Resolves {ok, fileId}; never rejects. ok is true only when the Worker confirms it saved.
+function uploadTenantPhotoEx(file, woId, fileType, markedFrom) {
   var fd = new FormData();
   fd.append('file', file);
   fd.append('wo_id', woId);
   if (fileType) fd.append('file_type', fileType);
+  if (markedFrom) fd.append('marked_from', markedFrom);
   return fetch(WORKER + '/upload-photo', { method:'POST', headers:{'X-Auth-Token':SECRET}, body: fd })
-    .then(function(r){ return r.json().then(function(j){ return !!(r.ok && j && j.success); }, function(){ return false; }); })
-    .catch(function(){ return false; });
+    .then(function(r){ return r.json().then(function(j){ var ok = !!(r.ok && j && j.success); return { ok: ok, fileId: ok && j.fileId ? String(j.fileId) : '' }; }, function(){ return { ok:false, fileId:'' }; }); })
+    .catch(function(){ return { ok:false, fileId:'' }; });
 }
 
 function submitNote() {
@@ -814,6 +824,7 @@ function submitNote() {
 // Gated by can_submit_wo (set at login from the existing owner/property toggle hierarchy);
 // POST /workorder re-checks the same thing server-side.
 var srFiles = [];
+var srMarks = [];   // parallel to srFiles: a marked-up JPEG Blob (queue #163) or null. The original File in srFiles is never changed.
 function openSubmitRequest() {
   document.getElementById('srTrade').value = '';
   document.getElementById('srDesc').value = '';
@@ -822,24 +833,42 @@ function openSubmitRequest() {
   document.getElementById('srPreview').innerHTML = '';
   document.getElementById('srMsg').innerHTML = '';
   document.getElementById('srSubmitBtn').disabled = false;
-  srFiles = [];
+  document.getElementById('srDupPanel').style.display = 'none'; document.getElementById('srDupPanel').innerHTML = ''; document.getElementById('srActions').style.display = '';
+  srFiles = []; srMarks = [];
   openModal('modalSubmitRequest');
 }
 function srHandleFiles(fileList) {
-  Array.from(fileList).forEach(function(f) { if (srFiles.length < 6) srFiles.push(f); });
+  Array.from(fileList).forEach(function(f) { if (srFiles.length < 6) { srFiles.push(f); srMarks.push(null); } });
   renderSrPreview();
 }
 function renderSrPreview() {
   document.getElementById('srPreview').innerHTML = srFiles.map(function(f, i) {
-    var url = URL.createObjectURL(f);
     var isVideo = f.type.startsWith('video/');
-    return '<div style="position:relative;width:56px;height:56px;border-radius:4px;overflow:hidden;background:var(--surface2)">' +
+    var url = URL.createObjectURL(srMarks[i] || f);
+    var isImg = f.type.startsWith('image/');
+    return '<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">' +
+      '<div style="position:relative;width:56px;height:56px;border-radius:4px;overflow:hidden;background:var(--surface2)">' +
       (isVideo ? '<video src="' + url + '" muted style="width:100%;height:100%;object-fit:cover"></video>' : '<img src="' + url + '" style="width:100%;height:100%;object-fit:cover">') +
-      '<button onclick="srRemoveFile(' + i + ')" style="position:absolute;top:1px;right:1px;background:rgba(0,0,0,.8);color:#fff;border:none;border-radius:50%;width:16px;height:16px;font-size:9px;cursor:pointer">&#x2715;</button>' +
+      '<button onclick="srRemoveFile(' + i + ')" aria-label="Remove" style="position:absolute;top:1px;right:1px;background:rgba(0,0,0,.8);color:#fff;border:none;border-radius:50%;width:16px;height:16px;font-size:9px;cursor:pointer">&#x2715;</button>' +
+      '</div>' +
+      (isImg ? '<button type="button" onclick="srMarkUp(' + i + ')" style="min-height:44px;min-width:56px;padding:0 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:13px;cursor:pointer">' + (srMarks[i] ? '&#x270E; Marked' : '&#x270E; Mark up') + '</button>' : '') +
+      (srMarks[i] ? '<button type="button" onclick="srResetMark(' + i + ')" style="min-height:44px;padding:0 8px;border-radius:6px;border:none;background:none;color:var(--muted);font-size:13px;cursor:pointer;text-decoration:underline">Use original</button>' : '') +
       '</div>';
   }).join('');
 }
-function srRemoveFile(i) { srFiles.splice(i, 1); renderSrPreview(); }
+function srRemoveFile(i) { srFiles.splice(i, 1); srMarks.splice(i, 1); renderSrPreview(); }
+function srResetMark(i) { srMarks[i] = null; renderSrPreview(); }
+function srMarkUp(i) {
+  var msgEl = document.getElementById('srMsg');
+  if (typeof rcMarkup === 'undefined') { msgEl.innerHTML = '<div class="msg error">The photo markup tool did not load. Reload the page. If this stays, tell Brett.</div>'; return; }
+  msgEl.innerHTML = '';
+  // Always starts from the ORIGINAL file, so marking twice never stacks drawings on a drawing.
+  rcMarkup.open(srFiles[i], {
+    lang: (typeof TLANG !== 'undefined' && TLANG === 'es') ? 'es' : 'en',
+    onDone: function(blob) { srMarks[i] = blob; renderSrPreview(); },
+    onError: function(m) { msgEl.innerHTML = '<div class="msg error">' + esc(m) + '</div>'; }
+  });
+}
 
 function submitNewRequest() {
   var trade = document.getElementById('srTrade').value;
@@ -848,22 +877,115 @@ function submitNewRequest() {
   msgEl.innerHTML = '';
   if (!trade) { msgEl.innerHTML = '<div class="msg error">Please select the type of issue.</div>'; return; }
   if (!desc)  { msgEl.innerHTML = '<div class="msg error">Please describe the issue.</div>'; return; }
+  var subBtn = document.getElementById('srSubmitBtn');
+  subBtn.disabled = true; subBtn.textContent = SR_T.checking;   // disabled before the first await, so a double tap cannot file two things
+  srSimilarCheck(trade, desc).then(function(matches) {
+    subBtn.textContent = 'SUBMIT';
+    if (matches.length) { srShowDup(matches, trade, desc); return; }
+    srCreateRequest(trade, desc, '');
+  });
+}
+
+// ── Possible-duplicate warning (queue #63, Nov 22 2026) ───────────────────────────────────────
+// Ships OFF: the Worker answers enabled:false until Config wo_similar_enabled is TRUE, and then this is skipped silently (nothing to see).
+// FAIL OPEN on purpose: if the check errors or takes over 3 seconds the request is filed exactly as before and the miss is reported.
+var SR_T = (navigator.language || '').toLowerCase().indexOf('es') === 0 ? {
+  checking: 'Revisando...', head: 'Esto se parece a una solicitud que ya tiene abierta', ask: '¿Es el mismo problema?', add: 'Agregar a esta solicitud',
+  diff: 'No, es un problema diferente', opened: 'Abierta el ', added: 'Agregado a su solicitud abierta ', added2: '. Nosotros nos encargamos.',
+  addFail: 'No pudimos agregarlo. Intente de nuevo, o toque "No, es un problema diferente" para enviarlo como solicitud nueva.' } : {
+  checking: 'Checking...', head: 'This looks like a request you already have open', ask: 'Is this the same problem?', add: 'Add to this request',
+  diff: 'No, this is a different problem', opened: 'Opened ', added: 'Added to your open request ', added2: ". We'll take it from here.",
+  addFail: "We could not add that. Try again, or tap 'No, this is a different problem' to send it as a new request." };
+function srSimilarCheck(trade, desc) {
+  var timedOut = false;
+  var timer = new Promise(function(resolve) { setTimeout(function() { timedOut = true; resolve({ __timeout: true }); }, 3000); });
+  var call = api('/workorder/similar-check', { method:'POST', body: { trade: trade, description: desc } });
+  return Promise.race([call, timer]).then(function(res) {
+    if (res && res.__timeout) { srReportMiss('check took over 3 seconds'); return []; }
+    if (!res || res.error) { srReportMiss((res && res.error) || 'no answer'); return []; }
+    return (res.enabled && res.matches) ? res.matches : [];
+  }).catch(function(e) { srReportMiss(String((e && e.message) || e)); return []; });
+}
+function srReportMiss(why) {
+  if (typeof window.hubReportFailure === 'function') window.hubReportFailure('wo_similar_check', 'duplicate check did not run, request filed anyway: ' + why);
+  else console.error('wo_similar_check did not run: ' + why);
+}
+function srShowDup(matches, trade, desc) {
+  var panel = document.getElementById('srDupPanel');
+  var cards = matches.map(function(m) {
+    return '<div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;background:var(--surface2)">' +
+      '<div style="font-weight:bold;font-size:14px">' + esc(m.id) + ' &middot; ' + esc(m.trade) + ' &middot; ' + esc(m.status_label) + '</div>' +
+      '<div style="color:var(--muted);font-size:13px;margin:4px 0">' + SR_T.opened + esc(m.created) + '</div>' +
+      '<div style="font-size:14px;margin-bottom:10px">' + esc(m.snippet) + '</div>' +
+      '<button type="button" class="btn btn-green btn-full" data-wo="' + esc(m.id) + '" onclick="srAddToExisting(this.getAttribute(\'data-wo\'))">' + SR_T.add + '</button></div>';
+  }).join('');
+  panel.innerHTML = '<div style="font-weight:bold;font-size:15px;margin-bottom:4px">' + SR_T.head + '</div>' +
+    '<div style="color:var(--muted);font-size:14px;margin-bottom:10px">' + SR_T.ask + '</div>' + cards +
+    '<button type="button" class="btn btn-muted btn-full" id="srDupDiff" data-wo="' + esc(matches[0].id) + '" style="margin-bottom:12px">' + SR_T.diff + '</button>';
+  document.getElementById('srDupDiff').onclick = function() { srDupGo(function() { srCreateRequest(trade, desc, matches[0].id); }); };
+  panel.style.display = 'block';
+  document.getElementById('srActions').style.display = 'none';
+  panel._pending = { trade: trade, desc: desc };
+}
+function srDupGo(fn) {
+  var panel = document.getElementById('srDupPanel');
+  Array.prototype.forEach.call(panel.querySelectorAll('button'), function(b) { b.disabled = true; });
+  fn();
+}
+// A failed create after the warning: put the form back so the tenant can fix it and try again (the check runs again).
+function srBackToForm() { var p = document.getElementById('srDupPanel'); p.style.display = 'none'; p.innerHTML = ''; document.getElementById('srActions').style.display = ''; }
+function srDupRestore(msg) {
+  var panel = document.getElementById('srDupPanel');
+  Array.prototype.forEach.call(panel.querySelectorAll('button'), function(b) { b.disabled = false; });
+  if (msg) document.getElementById('srMsg').innerHTML = '<div class="msg error">' + esc(msg) + '</div>';
+}
+// "Add to this request": the text goes on the existing WO as an attributed note (Brett gets the existing tenant-note text), photos go to that WO, NO new WO is created.
+function srAddToExisting(woId) {
+  var panel = document.getElementById('srDupPanel'), pend = panel._pending || {}, msgEl = document.getElementById('srMsg');
+  msgEl.innerHTML = '';
+  srDupGo(function() {
+    var note = (pend.trade ? '[' + pend.trade + '] ' : '') + pend.desc;
+    api('/wo/add-note', { method:'POST', body: { wo_id: woId, note: note, author: session.tenant_name, author_role: 'tenant' } }).then(function(res) {
+      if (!res || !res.success) { srDupRestore(SR_T.addFail); return; }
+      var failed = 0, total = srFiles.length;
+      var next = function(i) {
+        if (i >= srFiles.length) {
+          loadWOs();
+          if (failed) { msgEl.innerHTML = '<div class="msg error">' + esc(SR_T.added + woId + SR_T.added2) + ' ' + failed + ' of ' + total + ' photo' + (total===1?'':'s') + ' did not upload. Close this window, open ' + esc(woId) + ', and add ' + (failed===1?'it':'them') + ' under REPORT ISSUE.</div>'; return; }
+          msgEl.innerHTML = '<div class="msg success">' + esc(SR_T.added + woId + SR_T.added2) + '</div>';
+          setTimeout(function() { closeModal('modalSubmitRequest'); }, 1800);
+          return;
+        }
+        uploadTenantPhoto(srFiles[i], woId).then(function(ok) { if (!ok) failed++; next(i + 1); });
+      };
+      next(0);
+    }).catch(function() { srDupRestore(SR_T.addFail); });
+  });
+}
+
+function srCreateRequest(trade, desc, dupOf) {
+  var msgEl = document.getElementById('srMsg');
   document.getElementById('srSubmitBtn').disabled = true;
   api('/workorder', { method:'POST', body: {
     property_id: session.property_id, unit_id: session.unit_id, tenant_id: session.tenant_id,
     trade: trade, priority: document.getElementById('srPriority').value, description: desc,
-    type: 'tenant', created_by: session.tenant_name,
+    type: 'tenant', created_by: session.tenant_name, possible_dup_of: dupOf || '',
   }}).then(function(res) {
     if (!res.id) {
-      document.getElementById('srSubmitBtn').disabled = false;
+      document.getElementById('srSubmitBtn').disabled = false; srBackToForm();
       msgEl.innerHTML = '<div class="msg error">' + esc(res.error || 'Error submitting request') + '</div>';
       return;
     }
     var woId = res.id;
-    var failedUploads = 0, totalUploads = srFiles.length;
+    var failedUploads = 0, totalUploads = srFiles.length, failedMarked = 0;
+    var marksToSend = srMarks.slice();
     var uploadNext = function(i) {
       if (i >= srFiles.length) {
         loadWOs();
+        if (!failedUploads && failedMarked) {
+          msgEl.innerHTML = '<div class="msg error">Your request was submitted with its photos, but ' + failedMarked + ' marked-up cop' + (failedMarked===1?'y':'ies') + ' did not upload. The original photo' + (failedMarked===1?' is':'s are') + ' on the request. Close this window.</div>';
+          return;
+        }
         if (failedUploads) {
           // The request itself was created. Keep Submit disabled so it cannot be filed twice.
           msgEl.innerHTML = '<div class="msg error">Your request was submitted, but ' + failedUploads + ' of ' + totalUploads + ' photo' + (totalUploads===1?'':'s') + ' did not upload. Close this window, open your new request, and add ' + (failedUploads===1?'it':'them') + ' under REPORT ISSUE.</div>';
@@ -873,10 +995,16 @@ function submitNewRequest() {
         closeModal('modalSubmitRequest');
         return;
       }
-      uploadTenantPhoto(srFiles[i], woId).then(function(ok){ if (!ok) failedUploads++; uploadNext(i + 1); });
+      // The ORIGINAL always uploads first and unchanged; the marked copy follows, paired to it by the original's Drive id.
+      uploadTenantPhotoEx(srFiles[i], woId, '', '').then(function(res){
+        if (!res.ok) { failedUploads++; uploadNext(i + 1); return; }
+        if (!marksToSend[i]) { uploadNext(i + 1); return; }
+        var mf = new File([marksToSend[i]], (typeof rcMarkup !== 'undefined' ? rcMarkup.markedName(srFiles[i].name) : 'marked-photo.jpg'), { type: 'image/jpeg' });
+        uploadTenantPhotoEx(mf, woId, '', res.fileId).then(function(m){ if (!m.ok) failedMarked++; uploadNext(i + 1); });
+      });
     };
     uploadNext(0);
-  }).catch(function(){ document.getElementById('srSubmitBtn').disabled = false; msgEl.innerHTML = '<div class="msg error">Connection error.</div>'; });
+  }).catch(function(){ document.getElementById('srSubmitBtn').disabled = false; srBackToForm(); msgEl.innerHTML = '<div class="msg error">Connection error.</div>'; });
 }
 
 // ── Feedback ──────────────────────────────────────────────────
@@ -965,7 +1093,7 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo) {
       return api('POST', '/log-attachment', {
         wo_id: woId, file_id: fileData.id, file_url: fileData.webViewLink || '',
         file_name: file.name, file_type: fileType || 'photo',
-        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url,
+        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url, drive_name: res.drive_name || '',
       }).then(function(lr){ return !!(lr && !lr.error); }, function(){ return false; }).then(function(logged){
       var isVideo = file.type.startsWith('video/');
       var icon = fileType === 'after' ? '\u2705' : fileType === 'before' ? '📷' :

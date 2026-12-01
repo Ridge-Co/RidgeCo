@@ -36,6 +36,7 @@ window.addEventListener('pageshow', function(e){
 });
 </script>
 <title>Ridge Co — Vendor Portal</title>
+<!-- uptime probe looks for this text in this page: "Vendor Portal" (apps-script/hub-scheduler PROBES). Change both together. -->
 <style>
 :root {
   --bg:#eceef1;--surface:#ffffff;--surface2:#f3f5f8;--border:#dce0e6;
@@ -215,6 +216,12 @@ body{font-size:15px}
 .logo-sub,label,.btn-sm,.msg,.header-left .role,.badge,.tab,.wo-count,.wo-fold>summary,.paid-quick button,.wo-paid-date,.wo-id,.wo-trade,.wo-desc,.detail-label,.detail-val,.lb-loc,.action-title,.status-btn,.file-label,.toggle-closed,.sched-today-btn,.sched-notify-row,.sched-urgent-banner,[style*="size:11px"],[style*="size:11.5px"],[style*="size:12px"],[style*="size:12.5px"]{font-size:13px !important}
 label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font-size:13px}
 @media (hover:hover){textarea{font-size:13px !important}}
+/* Nov 24 2026 (Brett: label and value columns pressed together, looked bad): long text (Issue, Notes) stacks under its label,
+   left-aligned, full width, keeping line breaks. Short rows keep label-left / value-right but with real breathing room. */
+.detail-row{gap:16px}
+.detail-row .detail-val{min-width:0}
+.detail-row.stack{flex-direction:column;align-items:stretch;gap:4px;margin-bottom:12px}
+.detail-row.stack .detail-val{text-align:left !important;width:100%;line-height:1.5;white-space:pre-line}
 </style>
 <style id="vh-style">
 /* New vendor home list (vendor-home.js, Nov 18 2026). Only used when the new layout is switched on. Tokens only; 13/15/17px; 44px targets. */
@@ -345,6 +352,47 @@ if (WORKER.indexOf('staging') !== -1) {
 }
 var SECRET = '';                 // session token, set on PIN login — NO hardcoded admin secret (SEC-1)
 var SESS_KEY = 'mh_vendor_sess'; // persisted {…, token} so a reload / auto-refresh stays logged in
+// Admin "Open as vendor" (Nov 24 2026). The Hub opens vendor.html#av=<session> after minting a 4-hour vendor session
+// (POST /admin/vendor-view-session). That session lives ONLY in this tab (sessionStorage), is never written to the
+// vendor's normal saved login key, and the hash is wiped from the address bar straight away. The Worker treats it
+// exactly like the vendor's own login (same allow-list, same money stripping), except it never counts as the vendor
+// having used the portal.
+var AV_KEY = 'mh_vendor_admin_view';
+var ADMIN_VIEW = null;
+(function(){
+  try {
+    var m = /[#&]av=([^&]+)/.exec(location.hash || '');
+    if (m) {
+      var s = decodeURIComponent(m[1]).replace(/-/g, '+').replace(/_/g, '/');
+      while (s.length % 4) s += '=';
+      var d = JSON.parse(decodeURIComponent(escape(atob(s))));
+      if (d && d.token && d.admin_view) sessionStorage.setItem(AV_KEY, JSON.stringify(d));
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+    var raw = sessionStorage.getItem(AV_KEY);
+    if (raw) { var a = JSON.parse(raw); if (a && a.token) ADMIN_VIEW = a; }
+  } catch (e) { if (window.hubReportFailure) window.hubReportFailure('vendor_admin_view_handoff', 'Open-as-vendor link could not be read: ' + ((e && e.message) || e)); }
+  if (ADMIN_VIEW) SESS_KEY = 'mh_vendor_admin_view_shadow';   // never touch the vendor's real saved login on this device
+})();
+function exitAdminView() {
+  try { sessionStorage.removeItem(AV_KEY); localStorage.removeItem('mh_vendor_admin_view_shadow'); } catch (e) {} // silent-ok: storage blocked, the 4-hour session expires on its own
+  window.close();
+  setTimeout(function(){ location.href = location.pathname; }, 150);
+}
+function showAdminViewBar() {
+  if (!ADMIN_VIEW || document.getElementById('adminViewBar')) return;
+  var b = document.createElement('div');
+  b.id = 'adminViewBar';
+  b.style.cssText = 'position:sticky;top:0;left:0;right:0;z-index:99998;background:#b45309;color:#fff;font:600 13px/1.35 system-ui,sans-serif;padding:8px 10px;display:flex;gap:10px;align-items:center;justify-content:space-between';
+  var t = document.createElement('span');
+  t.textContent = 'ADMIN VIEW: you are seeing ' + (ADMIN_VIEW.vendor_name || 'this vendor') + '’s portal exactly as they do. Anything you save here is saved as them.';
+  var x = document.createElement('button');
+  x.textContent = 'Exit';
+  x.style.cssText = 'background:#fff;color:#b45309;border:0;border-radius:6px;padding:6px 12px;font-weight:700;cursor:pointer';
+  x.onclick = exitAdminView;
+  b.appendChild(t); b.appendChild(x);
+  document.body.insertBefore(b, document.body.firstChild);
+}
 var session = null;
 var currentTab = 'open';
 var paidRange = 0;                       // PAID tab quick filter: 0 = all, else paid within the last N days
@@ -583,6 +631,11 @@ function doLogout() {
   show('screenDash', false);
   show('screenLogin', true);
   SECRET = ''; try { localStorage.removeItem(SESS_KEY); } catch(e){}
+  if (ADMIN_VIEW) {   // admin view ended (Exit, sign out, or its 4 hours ran out): drop it and say so, never fall into the vendor's own login
+    ADMIN_VIEW = null; try { sessionStorage.removeItem(AV_KEY); } catch(e){} // silent-ok: storage blocked, the session expires on its own
+    var _avb = document.getElementById('adminViewBar'); if (_avb) _avb.remove();
+    showLoginMsg('Admin view ended. Open it again from the Vendors page in the Hub.', 'error');
+  }
 }
 
 // Vendor Task Requests (CAP-036 #12, Sep 24 2026) -- "Needs Your Attention". A dedicated,
@@ -593,9 +646,15 @@ function doLogout() {
 var VTR_TYPE_LABELS_VENDOR = { photos: 'Upload photos', description: 'Update / clarify your description', other: 'Request' };
 function loadVendorTaskAlerts() {
   if (!session) return;
-  api('/vendor-task-requests?status=open').then(function(rows) {
-    renderVendorTaskAlerts(rows || []);
-  }).catch(function(e) { console.error('[loadVendorTaskAlerts]', e); });
+  // Queue #112: apiList() signs the vendor out on 401 and throws on any non-array reply, so a failed read can never look like
+  // an empty list (a blank banner told a vendor with an open request from Brett that they had none).
+  apiList('/vendor-task-requests?status=open').then(function(rows) {
+    renderVendorTaskAlerts(rows);
+  }).catch(function(e) {
+    console.error('[loadVendorTaskAlerts]', e);
+    if (!session) return;   // 401 already signed the vendor out
+    showLoadFailed('vtrBanner', 'your requests from Ridge Co', (e && e.message) || e, loadVendorTaskAlerts, 'vendor_task_requests');
+  });
 }
 function renderVendorTaskAlerts(rows) {
   var el = document.getElementById('vtrBanner');
@@ -1056,11 +1115,20 @@ function awSubmit() {
 // every add-on of the signed-in vendor, each row carrying parent_wo_id; rows are distributed to the cards here.
 function loadVendorAddons() {
   return api('GET', '/wo/additional-work').then(function(res) {
-    var all = (res && res.success && res.items) || [];
+    // Queue #112: a failed read must not look like an empty list (the vendor could send the same extra work twice).
+    if (res && res.error === 'Unauthorized') { sessionExpired(); return; }
+    if (!res || !res.success || !Array.isArray(res.items)) throw new Error((res && res.error) || 'Unexpected response');
+    var all = res.items;
     window._addons = {};
     all.forEach(function(a) { var p = a.parent_wo_id; if (p) (window._addons[p] = window._addons[p] || []).push(a); });
     (window._wos || []).forEach(function(wo, idx) { if (awEligible(wo)) renderVendorAddons(wo.ID, idx); });
-  }).catch(function() { /* non-critical: leave empty */ });
+  }).catch(function(e) {
+    console.error('[loadVendorAddons]', e);
+    window._addons = null;
+    (window._wos || []).forEach(function(wo, idx) {
+      if (awEligible(wo)) showLoadFailed('addon-wrap-' + idx, 'extra-work status', (e && e.message) || e, loadVendorAddons, 'wo_additional_work');
+    });
+  });
 }
 function awStatusInfo(a) {
   var s = String(a.estimate_status || '').toLowerCase();
@@ -1190,6 +1258,7 @@ function submitOneOffJob() {
 // applyTranslations -- has already run. Fix: defer the restore itself until DOMContentLoaded,
 // by which point the whole document (every <script> tag) has executed.
 function restoreVendorSession(){
+  if (ADMIN_VIEW) { showAdminViewBar(); try { onLoginSuccess(ADMIN_VIEW, false); } catch (e) { if (window.hubReportFailure) window.hubReportFailure('vendor_admin_view_open', 'Open-as-vendor view failed to draw: ' + ((e && e.message) || e)); } return; }
   try { var raw = localStorage.getItem(SESS_KEY);
     if (raw) { var d = JSON.parse(raw); if (d && d.token) onLoginSuccess(d, false); }
   } catch(e){}
@@ -1500,10 +1569,10 @@ function renderWOs(wos, opts) {
         '<div class="detail-row"><span class="detail-label">Address</span><span class="detail-val">' + esc(wo.property_address) + (wo.unit_label ? ' ' + esc(t('Unit')) + ' ' + esc(wo.unit_label) : '') + '</span></div>' +
         (wo.Room ? '<div class="detail-row"><span class="detail-label">Room / Area</span><span class="detail-val" style="color:var(--info);font-weight:bold">' + esc(wo.Room) + '</span></div>' : '') +
         (wo.Owner_WO_Ref ? '<div class="detail-row"><span class="detail-label">Owner Ref #</span><span class="detail-val" style="color:var(--info);font-weight:bold">' + esc(wo.Owner_WO_Ref) + '</span></div>' : '') +
-        '<div class="detail-row"><span class="detail-label">Issue</span><span class="detail-val" style="text-align:justify;font-size:13px">' + esc(wo.Description || '—') + (wo.Description_EN && wo.Description_EN !== wo.Description ? '<div style="margin-top:6px;font-size:11px;color:var(--muted)">EN: ' + esc(wo.Description_EN) + '</div>' : '') + '</span></div>' +
+        '<div class="detail-row stack"><span class="detail-label">Issue</span><span class="detail-val" style="font-size:13px">' + esc(wo.Description || '—') + (wo.Description_EN && wo.Description_EN !== wo.Description ? '<div style="margin-top:6px;font-size:11px;color:var(--muted)">EN: ' + esc(wo.Description_EN) + '</div>' : '') + '</span></div>' +
         woMaxBanner(wo) +
         '<div class="detail-row"><span class="detail-label">Tenant</span><span class="detail-val">' + tenantHtml + '</span></div>' +
-        (wo.Notes ? '<div class="detail-row"><span class="detail-label">Notes</span><span class="detail-val">' + esc(wo.Notes) + '</span></div>' : '') +
+        (wo.Notes ? '<div class="detail-row stack"><span class="detail-label">Notes</span><span class="detail-val">' + esc(wo.Notes) + '</span></div>' : '') +
         (wo.Scheduled_Date ? '<div class="detail-row"><span class="detail-label">Scheduled</span><span class="detail-val">' + esc(wo.Scheduled_Date) + '</span></div>' : '') +
         (wo.master_key ? '<div style="background:#e8f0fb;border:1px solid var(--info);border-radius:6px;padding:8px 12px;margin-bottom:10px;display:flex;align-items:center;gap:8px">' + '<span style="font-size:1.1rem">🔑</span>' + '<div><div style="color:var(--info);font-weight:bold;font-size:11px;letter-spacing:.06em">MASTER KEY REQUIRED</div>' + '<div style="color:var(--text);font-size:12px">' + esc(wo.master_key) + '</div></div></div>' : '') +
         (wo.vendor_has_access === false ? '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:10px;display:flex;align-items:center;gap:8px">' +
@@ -2501,7 +2570,7 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo, attemp
       var logBody = {
         wo_id: woId, file_id: fileData.id, file_url: fileData.webViewLink || '',
         file_name: file.name, file_type: fileType || 'photo',
-        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url,
+        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url, drive_name: res.drive_name || '',
       };
       // Additional-work photos carry the item they belong to; every other upload is unchanged.
       if (opts && opts.addonItem !== undefined && opts.addonItem !== null) logBody.addon_item = opts.addonItem;
