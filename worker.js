@@ -53282,7 +53282,7 @@ const TABLES = {
   notes: { fields: ['title', 'body', 'pinned', 'color', 'project_id', 'task_id', 'archived_at', 'tag_ids', 'source', 'keep_key'] },
   statuses: { fields: ['name', 'color', 'sort', 'is_done', 'is_active', 'hidden'] },
   facets: { fields: ['name', 'single', 'sort', 'hidden'] },
-  tags: { fields: ['facet_id', 'name', 'sort', 'hidden'] },
+  tags: { fields: ['facet_id', 'name', 'sort', 'hidden', 'color'] },
   people: { fields: ['name', 'phone', 'note'] },
   shares: { fields: ['person_id', 'list_id', 'project_id'] },
   settings: { fields: ['value'] },
@@ -53303,7 +53303,7 @@ const SERVER_COLS = {
   notes: [],
 };
 const SEED_STATUSES = [
-  ['To do', '#6b7280', 1, 0, 1], ['Doing', '#2563eb', 2, 0, 1], ['Waiting on someone', '#d97706', 3, 0, 1], ['Done', '#16a34a', 4, 1, 0], ['Someday', '#9ca3af', 5, 0, 0],
+  ['To do', '#6b7280', 1, 0, 1], ['Doing', '#2563eb', 2, 0, 1], ['Waiting on someone', '#f97316', 3, 0, 1], ['Blocked', '#dc2626', 4, 0, 1], ['Done', '#16a34a', 5, 1, 0], ['Someday', '#9ca3af', 6, 0, 0],
 ];
 const SEED_FACETS = [
   ['Area', 0, ['Ridge Co', 'Timbercloth & Iron', 'Cabin', 'Handyman', 'Winchester Hauling', 'Personal/Admin', 'Ideas']],
@@ -53365,7 +53365,8 @@ class TasksStore {
     t('notes', 'title TEXT, body TEXT, pinned INTEGER DEFAULT 0, color TEXT, project_id TEXT, task_id TEXT, archived_at INTEGER, tag_ids TEXT, source TEXT, keep_key TEXT');
     t('statuses', 'name TEXT, color TEXT, sort INTEGER, is_done INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1, hidden INTEGER DEFAULT 0');
     t('facets', 'name TEXT, single INTEGER DEFAULT 0, sort INTEGER, hidden INTEGER DEFAULT 0');
-    t('tags', 'facet_id TEXT, name TEXT, sort INTEGER, hidden INTEGER DEFAULT 0');
+    t('tags', 'facet_id TEXT, name TEXT, sort INTEGER, hidden INTEGER DEFAULT 0, color TEXT');
+    try { this.run('ALTER TABLE tags ADD COLUMN color TEXT'); } catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; }   // tags made before Dec 1 2026 have no colour column; any other error must surface
     t('people', 'name TEXT, phone TEXT, note TEXT');
     t('shares', 'person_id TEXT, list_id TEXT, project_id TEXT');
     t('settings', 'value TEXT');
@@ -53391,6 +53392,7 @@ class TasksStore {
       this.run('CREATE TABLE IF NOT EXISTS fts_fb (kind TEXT, id TEXT, title TEXT, body TEXT, tags TEXT, norm TEXT, PRIMARY KEY(kind, id))');
     }
     if (!this.one('SELECT v FROM auth WHERE k = ?', 'seeded')) this.seed();
+    else if (!this.one('SELECT v FROM auth WHERE k = ?', 'mig_status_colours_1')) this.migrateStatusColours();
     this.ready = true;
   }
   seed() {
@@ -53403,6 +53405,22 @@ class TasksStore {
       });
       Object.entries(DEFAULT_SETTINGS).forEach(([k, v]) => this.insertRaw('settings', { id: k, value: v }, 'system', now));
       this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'seeded', '1');
+    });
+  }
+  // Dec 1 2026 (Brett): Waiting on someone is orange, and there is a red Blocked status. Runs once on a store seeded before that date. It only recolours Waiting
+  // while it still has the old seed colour (so a colour Brett picked himself is kept), only adds Blocked if no status of that name exists, and slots it before Done.
+  migrateStatusColours() {
+    const now = Date.now();
+    this.tx(() => {
+      const waiting = this.one("SELECT id, color FROM statuses WHERE name LIKE 'Waiting%' AND trashed_at IS NULL ORDER BY sort LIMIT 1");
+      if (waiting && waiting.color === '#d97706') this.upsertFields('statuses', waiting.id, { color: '#f97316' }, 'system', now, now);
+      if (!this.one("SELECT id FROM statuses WHERE lower(name) = 'blocked' AND trashed_at IS NULL")) {
+        const done = this.one('SELECT sort FROM statuses WHERE is_done = 1 AND trashed_at IS NULL ORDER BY sort LIMIT 1');
+        const at = done ? Number(done.sort) || 4 : 4;
+        this.q('SELECT id, sort FROM statuses WHERE sort >= ? AND trashed_at IS NULL', at).forEach(r => this.upsertFields('statuses', r.id, { sort: Number(r.sort) + 1 }, 'system', now, now));
+        this.insertRaw('statuses', { id: ulid(), name: 'Blocked', color: '#dc2626', sort: at, is_done: 0, is_active: 1, hidden: 0 }, 'system', now);
+      }
+      this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'mig_status_colours_1', '1');
     });
   }
   nextSeq() { this.run('INSERT INTO counters (k, n) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1', 'seq'); return this.one('SELECT n FROM counters WHERE k = ?', 'seq').n; }
@@ -53476,6 +53494,7 @@ class TasksStore {
   }
   coerce(tbl, k, v) {
     if (v === undefined) return null;
+    if (k === 'color' && (tbl === 'statuses' || tbl === 'tags')) return v != null && /^#[0-9a-fA-F]{6}$/.test(String(v)) ? String(v).toLowerCase() : null;   // only a #rrggbb colour is ever stored
     if (Array.isArray(v) || (v && typeof v === 'object')) return JSON.stringify(v);
     const ty = (COLTYPES[tbl] || {})[k];
     if (ty === 'INTEGER' || ty === 'REAL') { if (v === null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; }

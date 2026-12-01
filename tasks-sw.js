@@ -1,7 +1,7 @@
 // Tasks app service worker (Nov 30 2026). Caches ONLY the static app shell so the page opens offline. It NEVER touches an API call: anything cross-origin
 // (the Worker) or under /tasks/ goes straight to the network untouched, so a stale answer can never be served for data (R25). Data lives in IndexedDB.
-var SHELL = 'tasks-shell-v1';
-var FILES = ['tasks.html', 'tasks.css', 'tasks-app.js', 'rc-ui.css', 'failure-reporter.js', 'icon.svg', 'manifest-tasks.webmanifest'];
+var SHELL = 'tasks-shell-v2';
+var FILES = ['tasks.html', 'tasks.css', 'tasks-app.js', 'tasks-theme.js', 'rc-ui.css', 'failure-reporter.js', 'icon.svg', 'manifest-tasks.webmanifest'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(SHELL).then(function (c) { return Promise.all(FILES.map(function (f) { return c.add(f).catch(function () { return null; }); })); }).then(function () { return self.skipWaiting(); })); });   // silent-ok: one missing static file must not block install
 self.addEventListener('activate', function (e) { e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== SHELL && k.indexOf('tasks-shell') === 0; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); })); });
 self.addEventListener('fetch', function (e) {
