@@ -53086,6 +53086,7 @@ class TasksStore {
       this.run('CREATE TABLE IF NOT EXISTS fts_fb (kind TEXT, id TEXT, title TEXT, body TEXT, tags TEXT, norm TEXT, PRIMARY KEY(kind, id))');
     }
     if (!this.one('SELECT v FROM auth WHERE k = ?', 'seeded')) this.seed();
+    else if (!this.one('SELECT v FROM auth WHERE k = ?', 'mig_status_colours_1')) this.migrateStatusColours();
     this.ready = true;
   }
   seed() {
