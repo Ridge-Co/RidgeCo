@@ -123,7 +123,7 @@ t('the three routes are wired once each, and appear in no ROLE_SCOPES list (admi
 t('the staging test token may start a run (hubTestWriteAllowed) and nothing else new', /path === '\/workflow-trial\/start'\) return true/.test(W) && !/hubTestWriteAllowed[\s\S]{0,600}workflow-trial\/report/.test(W.slice(W.indexOf('async function hubTestWriteAllowed'), W.indexOf('async function hubTestWriteAllowed') + 600)));
 
 // ---- the real handlers, cut out of worker.js and run with fakes ----
-const a = W.indexOf('function workflowTrialStagingOnly'), b = W.indexOf('// Thin wrapper (Sep 29 2026)');
+const a = W.indexOf('function workflowTrialStagingOnly'), b = W.indexOf('// ── ACTIVITY LOG, Phase 1');
 const logged = [];
 const mk = new Function('json', 'logTelemetry', 'schedErrText', 'console', W.slice(a, b) + '\nreturn { workflowTrialStart, workflowTrialStatus, workflowTrialReport };');
 const jsonFn = (d, s = 200) => ({ status: s, body: d });
