@@ -25717,7 +25717,7 @@ function ownerSummaryBuildDraft(owner, properties, workorders, month, todayISO) 
   for (const k of ['completed', 'open', 'scheduled']) data[k] = data[k].map(r => ownerSummaryScrub(r.job + ' ' + r.where).ok ? r : Object.assign({}, r, { job: r.trade + ' job' }));
   const payload = { ownerName: name, monthLabel: ownerSummaryMonthLabel(month), completed: data.completed, open: data.open, scheduled: data.scheduled, portalUrl: OWNER_SUMMARY_PORTAL_URL };
   const html = ownerSummaryHtml(payload);
-  return { html, counts: data.counts, empty: !data.counts.completed && !data.counts.open && !data.counts.scheduled, scrub: ownerSummaryScrub(html), subject: `Your ${ownerSummaryMonthLabel(month)} property update from Ridge Co` };
+  return { html, counts: data.counts, empty: !data.counts.completed && !data.counts.scheduled, scrub: ownerSummaryScrub(html), subject: `Your ${ownerSummaryMonthLabel(month)} property update from Ridge Co` };
 }
 function ownerSummaryOn(owner) { return String((owner && owner.Monthly_Summary) || '').trim().toUpperCase() === 'TRUE' && String(owner.Active || '').toUpperCase() !== 'FALSE'; }
 
