@@ -153,6 +153,22 @@ export class TasksStore {
       this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'seeded', '1');
     });
   }
+  // Dec 1 2026 (Brett): Waiting on someone is orange, and there is a red Blocked status. Runs once on a store seeded before that date. It only recolours Waiting
+  // while it still has the old seed colour (so a colour Brett picked himself is kept), only adds Blocked if no status of that name exists, and slots it before Done.
+  migrateStatusColours() {
+    const now = Date.now();
+    this.tx(() => {
+      const waiting = this.one("SELECT id, color FROM statuses WHERE name LIKE 'Waiting%' AND trashed_at IS NULL ORDER BY sort LIMIT 1");
+      if (waiting && waiting.color === '#d97706') this.upsertFields('statuses', waiting.id, { color: '#f97316' }, 'system', now, now);
+      if (!this.one("SELECT id FROM statuses WHERE lower(name) = 'blocked' AND trashed_at IS NULL")) {
+        const done = this.one('SELECT sort FROM statuses WHERE is_done = 1 AND trashed_at IS NULL ORDER BY sort LIMIT 1');
+        const at = done ? Number(done.sort) || 4 : 4;
+        this.q('SELECT id, sort FROM statuses WHERE sort >= ? AND trashed_at IS NULL', at).forEach(r => this.upsertFields('statuses', r.id, { sort: Number(r.sort) + 1 }, 'system', now, now));
+        this.insertRaw('statuses', { id: ulid(), name: 'Blocked', color: '#dc2626', sort: at, is_done: 0, is_active: 1, hidden: 0 }, 'system', now);
+      }
+      this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'mig_status_colours_1', '1');
+    });
+  }
   nextSeq() { this.run('INSERT INTO counters (k, n) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1', 'seq'); return this.one('SELECT n FROM counters WHERE k = ?', 'seq').n; }
   setting(k) { const r = this.one('SELECT value FROM settings WHERE id = ?', k); return r ? r.value : (DEFAULT_SETTINGS[k] ?? null); }
   settingNum(k) { return Number(this.setting(k)) || Number(DEFAULT_SETTINGS[k]) || 0; }
