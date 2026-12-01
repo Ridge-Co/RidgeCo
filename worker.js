@@ -53188,6 +53188,7 @@ class TasksStore {
   }
   coerce(tbl, k, v) {
     if (v === undefined) return null;
+    if (k === 'color' && (tbl === 'statuses' || tbl === 'tags')) return v != null && /^#[0-9a-fA-F]{6}$/.test(String(v)) ? String(v).toLowerCase() : null;   // only a #rrggbb colour is ever stored
     if (Array.isArray(v) || (v && typeof v === 'object')) return JSON.stringify(v);
     const ty = (COLTYPES[tbl] || {})[k];
     if (ty === 'INTEGER' || ty === 'REAL') { if (v === null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; }
