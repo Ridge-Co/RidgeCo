@@ -176,7 +176,7 @@
     var f = all('facets').filter(function (x) { return x.name === 'Free tags'; })[0]; if (!f) { f = { id: ulid() }; mutate('upsert', 'facets', f.id, { name: 'Free tags', single: 0, sort: 99 }); }
     var id = ulid(); mutate('upsert', 'tags', id, { facet_id: f.id, name: clean, sort: 99 }); return id;
   }
-  function tagPills(r) { return tagIdsOf(r).map(function (id) { return '<span class="tag">' + esc(tagName(id)) + '</span>'; }).join(''); }
+  function tagPills(r) { return tagIdsOf(r).filter(function (id) { var t = S.rows.tags[id]; return t && !t.hidden && !t.trashed_at; }).map(function (id) { var c = safeColor(S.rows.tags[id].color); return '<span class="tag' + (c ? ' colored' : '') + '"' + (c ? ' style="' + chipStyle(c) + '"' : '') + '>' + esc(tagName(id)) + '</span>'; }).join(''); }
   function taskRow(t) {
     var st = statusMap()[t.status_id] || {}, done = !!st.is_done, flag = t._pending ? '' : '';
     var chips = (st.name && !done && st.name !== 'To do' ? '<span class="tag">' + esc(st.name) + '</span>' : '') + (t.due ? '<span class="tag">' + esc(t.due) + '</span>' : '') + (t.wo_ids ? '<span class="tag">' + esc(t.wo_ids) + '</span>' : '') + tagPills(t);
