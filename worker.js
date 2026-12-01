@@ -21306,6 +21306,8 @@ async function schedRunSweepChecks(env) {
   // A selftest FINDING is delivered by selftestRun itself (its own digest + telemetry); only a run that cannot execute is a job failure.
   detail.selftest = await schedStep('selftest', async () => { const r = await maybeRunDailySelftest(env); return (r && r.total !== undefined) ? { ok: r.ok, total: r.total, passed: r.passed, selftest_failed: r.failed, errors: r.errors || [] } : r; }, errors);
   detail.dead_man_switch = await schedStep('dead_man_switch', () => checkDeadManSwitch(env), errors);
+  detail.tasks_watch = await schedStep('tasks_watch', () => tasksWatchStep(env), errors);   // Nov 30 2026 Tasks app: no new job, rides this 14-minute check like demo_sweep; alarms if the Google bridge had no good run for 60 minutes (only while the bridge is on)
+  detail.tasks_daily = await schedStep('tasks_daily', () => tasksDailyStep(env), errors);   // Nov 30 2026 Tasks app: the store runs its archive / Trash purge / stale count at most once per 20 hours, so this is a no-op on every other tick
   detail.demo_sweep = await schedStep('demo_sweep', () => demoSweep(env), errors);   // Nov 11 2026: clears demo prospects whose time is up (no new job, no cron: rides the existing 14-minute check)
   // Last on purpose: folds this tick's telemetry failures into the ledger and texts Brett (no-silent-failures A1).
   detail.failure_ledger = await schedStep('failure_ledger', () => failRollupRun(env), errors);
