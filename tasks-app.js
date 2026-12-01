@@ -423,6 +423,7 @@
       c.querySelector('.nt').oninput = save; c.querySelector('.nb').oninput = save;
       c.querySelectorAll('[data-n]').forEach(function (b) { b.onclick = function () { var a = b.getAttribute('data-n'), n = S.rows.notes[id];
         if (a === 'copy') { var txt = (n.title ? n.title + '\n' : '') + n.body; (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { toast('Copied'); }, function () { var ta = c.querySelector('.nb'); ta.select(); document.execCommand('copy'); toast('Copied'); }); }
+        else if (a === 'tags') tagSheet('notes', id);
         else if (a === 'pin') { mutate('upsert', 'notes', id, { pinned: n.pinned ? 0 : 1 }); render(); }
         else if (a === 'task') { var t0 = todoStatus(); mutate('upsert', 'tasks', ulid(), { title: (n.title || n.body.split('\n')[0]).slice(0, 200), notes: n.body, status_id: t0 && t0.id, tag_ids: n.tag_ids, source: 'note:' + id }); mutate('trash', 'notes', id); render(); toast('Converted to a task'); }
         else if (a === 'del') trash('notes', id, 'Note'); }; });
