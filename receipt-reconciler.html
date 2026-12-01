@@ -1914,7 +1914,7 @@ async function undoConfirmation(id, btn){
     const res = await post('/receipt-recon/undo', { id });
     if (res.error) throw new Error(res.error);
     if (res.qb_delete_needed) qbbShowDeleteNeeded(res.qb_delete_needed);
-    if (statusEl) statusEl.innerHTML = '<span class="ok">✓ Undone — back in Pending, invoice and attachment reversed.'+(res.qb_delete_needed?' Delete it in QuickBooks by hand (see the red box).':'')+'</span>';
+    if (statusEl) statusEl.innerHTML = '<span class="ok">✓ Undone — back in Pending, '+(res.split?'every part of the split, its invoice amounts and attachments reversed.':'invoice and attachment reversed.')+(res.qb_delete_needed?' Delete '+(res.qb_delete_needed_count > 1 ? 'those '+res.qb_delete_needed_count+' entries' : 'it')+' in QuickBooks by hand (see the red box and the list below).':'')+'</span>';
     finishCard(id);
   } catch(e){ if (statusEl) statusEl.innerHTML = '<span class="err">❌ '+esc(e.message)+'</span>'; if (btn) btn.disabled = false; }
 }
