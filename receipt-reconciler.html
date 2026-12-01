@@ -1046,6 +1046,19 @@ function checkManualWo(id){
     : '<span class="err">✗ No work order with that ID exists.</span>';
   updatePostingLine(id);
   updateWoDetail(id);
+  syncCompanyButtons(id);
+}
+
+// Nov 30 2026 (Brett): a card the scanner suggested as a business expense (BMORE / 1864) behaves like every other card the moment a work order is chosen: the one main button
+// becomes the normal "Confirm" (bills that work order). With no work order chosen it stays "Confirm as business expense". Called from checkManualWo, which fires on every WO change.
+function syncCompanyButtons(id){
+  const idAttr = 'rc'+id;
+  const biz = document.getElementById(idAttr+'-bizbtn'), bill = document.getElementById(idAttr+'-billbtn');
+  if (!biz || !bill) return;
+  const woSel = document.getElementById(idAttr+'-wo'), manual = document.getElementById(idAttr+'-wo-manual');
+  const woId = (manual && manual.value.trim()) || (woSel ? woSel.value : '');
+  biz.style.display = woId ? 'none' : '';
+  bill.style.display = woId ? '' : 'none';
 }
 
 // Part 5: the "Selected WO" detail panel under the picker — a clickable link to the WO's own
