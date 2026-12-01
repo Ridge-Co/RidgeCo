@@ -21205,8 +21205,8 @@ function schedGrace(job, js, nowMs, ticking) {
 // whole map (400 + telemetry), so a typo in the table is an email, not a job that quietly keeps its old time.
 // `every_min` is the HUMAN cadence ("every 15 minutes"); the Hub subtracts 1 minute of jitter allowance (the ticks are never
 // exactly 15:00 apart), which is why the registry stores 14 for a 15-minute job.
-// RESERVED, deliberately NOT implemented: `quiet` (an overnight pause window). It is rejected with a plain message until built.
-const SCHED_OVERRIDE_FIELDS = ['enabled', 'every_min', 'at', 'dow'];
+// `quiet` (queue #173): an overnight pause window for every-N-minutes jobs, '23:00-06:00' Eastern. Refused on a `critical` job and on daily / weekly jobs.
+const SCHED_OVERRIDE_FIELDS = ['enabled', 'every_min', 'at', 'dow', 'quiet'];
 const SCHED_EVERY_MIN_MAX = 24 * 60;
 function schedHumanEvery(job) { return job.every_human || (job.every_min + 1); }
 function schedOverdueLimitMin(job) { return Math.max(SCHED_OVERDUE_INTERVAL_MIN, 3 * schedHumanEvery(job)); }
