@@ -196,17 +196,67 @@
     });
   }
   function reorder(fromId, beforeId) { var b = S.rows.tasks[beforeId], prev = live('tasks').filter(function (t) { return t.list_id === b.list_id && t.id !== fromId && (t.sort || 0) < (b.sort || 0); }).sort(function (x, y) { return y.sort - x.sort; })[0]; mutate('upsert', 'tasks', fromId, { sort: ((prev ? prev.sort : (b.sort || 0) - 1) + (b.sort || 0)) / 2 }); render(); }
+  /* ---------- sheet (bottom panel): task menu, status editor, tag editor ---------- */
+  function openSheet(html, bind) { var sh = $('sheet'); sh.innerHTML = '<div class="sheet-bg" data-close="1"></div><div class="sheet-body" role="dialog">' + html + '</div>'; sh.hidden = false; sh.querySelectorAll('[data-close]').forEach(function (b) { b.onclick = closeSheet; }); if (bind) bind(sh); }
+  function closeSheet() { var sh = $('sheet'); sh.hidden = true; sh.innerHTML = ''; render(); }
+  function sortedStatuses() { return all('statuses').filter(function (s) { return !s.hidden && !s.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; }); }
+  function pickChip(label, color, on, attrs) { var c = safeColor(color); return '<button class="pick' + (on ? ' on' : '') + '" ' + attrs + ' style="' + chipStyle(c) + '">' + esc(label) + '</button>'; }
+  /** The tag toggles for one item (task, note or project): every visible tag grouped by facet; tap to add or remove. A single-pick facet (Device) swaps. */
+  function tagToggles(table, id) {
+    var r = S.rows[table][id], cur = tagIdsOf(r);
+    return all('facets').filter(function (f) { return !f.hidden && !f.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; }).map(function (f) {
+      var ts = all('tags').filter(function (t) { return t.facet_id === f.id && !t.hidden && !t.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; });
+      if (!ts.length) return '';
+      return '<div class="muted" style="margin-top:6px">' + esc(f.name) + (f.single ? ' (pick one)' : '') + '</div>' + ts.map(function (t) { return pickChip(t.name, t.color, cur.indexOf(t.id) >= 0, 'data-tg="' + t.id + '"'); }).join('');
+    }).join('') || '<p class="muted">No tags yet. Add some under Settings.</p>';
+  }
+  function bindTagToggles(root, table, id, redraw) {
+    root.querySelectorAll('[data-tg]').forEach(function (b) { b.onclick = function () {
+      var tid = b.getAttribute('data-tg'), r = S.rows[table][id], ids = tagIdsOf(r), i = ids.indexOf(tid);
+      if (i >= 0) ids.splice(i, 1);
+      else { var f = S.rows.facets[(S.rows.tags[tid] || {}).facet_id]; if (f && f.single) ids = ids.filter(function (x) { return (S.rows.tags[x] || {}).facet_id !== f.id; }); ids.push(tid); }
+      mutate('upsert', table, id, { tag_ids: ids }); redraw();
+    }; });
+  }
+  function tagSheet(table, id) {
+    var title = (S.rows[table][id].title || S.rows[table][id].body || 'Item').slice(0, 60);
+    var draw = function () { openSheet('<h3>Tags</h3><div class="muted">' + esc(title) + '</div><div class="sheet-sec">' + tagToggles(table, id) + '</div><div class="sheet-actions"><button class="btn pri" data-close="1">Done</button></div>', function (sh) { bindTagToggles(sh, table, id, draw); }); };
+    draw();
+  }
   function taskMenu(id) {
-    var t = S.rows.tasks[id], opts = ['1 Status', '2 Due date', '3 Tags', '4 Move to list/project', '5 Move up', '6 Move down', '7 WO numbers', '8 Delete'];
-    var c = prompt(esc2(t.title) + '\n' + opts.join('\n'), '1'); if (!c) return; c = c.trim()[0];
-    if (c === '1') { var names = all('statuses').filter(function (s) { return !s.hidden; }).sort(function (a, b) { return a.sort - b.sort; }); var n = prompt(names.map(function (s, i) { return (i + 1) + ' ' + s.name; }).join('\n')); var s = names[Number(n) - 1]; if (s) { var f = { status_id: s.id, completed_at: s.is_done ? Date.now() : null }; if (/^waiting/i.test(s.name)) f.resurface_at = addDays(etToday(), Number(setting('resurface_days', 3))); mutate('upsert', 'tasks', id, f); } }
-    else if (c === '2') { var d = prompt('Due date (YYYY-MM-DD, empty clears)', t.due || ''); if (d != null) mutate('upsert', 'tasks', id, { due: d.trim() || null }); }
-    else if (c === '3') { var tg = prompt('Add tags (names, comma separated; # = new free tag)'); if (tg) { var ids = tagIdsOf(t); tg.split(',').forEach(function (x) { x = x.trim(); if (x) { var tid = freeTag(x); if (ids.indexOf(tid) < 0) ids.push(tid); } }); mutate('upsert', 'tasks', id, { tag_ids: ids }); } }
-    else if (c === '4') { var ls = live('lists'), ps = live('projects'); var pick = prompt(ls.map(function (l, i) { return 'L' + (i + 1) + ' ' + l.name; }).concat(ps.map(function (p, i) { return 'P' + (i + 1) + ' ' + p.title; })).join('\n'), ''); if (pick) { var k = pick.trim().toUpperCase(), i = Number(k.slice(1)) - 1; if (k[0] === 'L' && ls[i]) mutate('upsert', 'tasks', id, { list_id: ls[i].id, project_id: null }); if (k[0] === 'P' && ps[i]) mutate('upsert', 'tasks', id, { project_id: ps[i].id, list_id: ps[i].list_id }); } }
-    else if (c === '5' || c === '6') { var sib = live('tasks').filter(function (x) { return x.list_id === t.list_id && x.project_id === t.project_id; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); }); var ix = sib.findIndex(function (x) { return x.id === id; }), o = sib[ix + (c === '5' ? -1 : 1)]; if (o) mutate('upsert', 'tasks', id, { sort: ((o.sort || 0) + (sib[ix + (c === '5' ? -2 : 2)] ? sib[ix + (c === '5' ? -2 : 2)].sort : (o.sort + (c === '5' ? -1 : 1)))) / 2 }); }
-    else if (c === '7') { var w = prompt('WO numbers (e.g. WO-1130, WO-1131)', t.wo_ids || ''); if (w != null) mutate('upsert', 'tasks', id, { wo_ids: w.trim() }); }
-    else if (c === '8') { trash('tasks', id, 'Task'); return; }
-    render();
+    var draw = function () {
+      var t = S.rows.tasks[id], sm = statusMap();
+      var lists = live('lists'), projs = live('projects');
+      var moveOpts = '<option value="">(no list)</option>' + '<optgroup label="Lists">' + lists.map(function (l) { return '<option value="L:' + l.id + '"' + (t.list_id === l.id && !t.project_id ? ' selected' : '') + '>' + esc(l.name) + '</option>'; }).join('') + '</optgroup><optgroup label="Projects">' + projs.map(function (p) { return '<option value="P:' + p.id + '"' + (t.project_id === p.id ? ' selected' : '') + '>' + esc(p.title) + '</option>'; }).join('') + '</optgroup>';
+      var html = '<h3>' + esc(t.title) + '</h3>' +
+        '<div class="sheet-sec"><b>Title</b><input type="text" id="sh-title" value="' + esc(t.title) + '"></div>' +
+        '<div class="sheet-sec"><b>Status</b>' + sortedStatuses().map(function (s) { return pickChip(s.name, s.color, s.id === t.status_id, 'data-st="' + s.id + '"'); }).join('') + '</div>' +
+        '<div class="sheet-sec"><b>Due date</b><div style="display:flex;gap:8px"><input type="date" id="sh-due" value="' + esc(t.due || '') + '"><button class="btn" id="sh-nodue">Clear</button></div></div>' +
+        '<div class="sheet-sec"><b>Tags</b>' + tagToggles('tasks', id) + '</div>' +
+        '<div class="sheet-sec"><b>Move to</b><select id="sh-move">' + moveOpts + '</select></div>' +
+        '<div class="sheet-sec"><b>Work order numbers</b><input type="text" id="sh-wo" placeholder="WO-1130, WO-1131" value="' + esc(t.wo_ids || '') + '"></div>' +
+        '<div class="sheet-sec"><button class="menu-btn" id="sh-up">Move up <span>↑</span></button><button class="menu-btn" id="sh-down">Move down <span>↓</span></button><button class="menu-btn" id="sh-del" style="color:var(--t-red);border-color:var(--t-red)">Move to Trash <span>🗑</span></button></div>' +
+        '<div class="sheet-actions"><button class="btn pri" data-close="1">Done</button></div>';
+      openSheet(html, function (sh) {
+        sh.querySelector('#sh-title').onchange = function () { var v = this.value.trim(); if (v) mutate('upsert', 'tasks', id, { title: v }); };
+        sh.querySelectorAll('[data-st]').forEach(function (b) { b.onclick = function () { var s = sm[b.getAttribute('data-st')], f = { status_id: s.id, completed_at: s.is_done ? Date.now() : null }; if (/^waiting/i.test(s.name)) f.resurface_at = addDays(etToday(), Number(setting('resurface_days', 3))); mutate('upsert', 'tasks', id, f); draw(); }; });
+        sh.querySelector('#sh-due').onchange = function () { mutate('upsert', 'tasks', id, { due: this.value || null }); };
+        sh.querySelector('#sh-nodue').onclick = function () { mutate('upsert', 'tasks', id, { due: null }); draw(); };
+        bindTagToggles(sh, 'tasks', id, draw);
+        sh.querySelector('#sh-move').onchange = function () { var v = this.value; if (!v) mutate('upsert', 'tasks', id, { list_id: null, project_id: null }); else if (v[0] === 'L') mutate('upsert', 'tasks', id, { list_id: v.slice(2), project_id: null }); else { var p = S.rows.projects[v.slice(2)]; mutate('upsert', 'tasks', id, { project_id: p.id, list_id: p.list_id }); } };
+        sh.querySelector('#sh-wo').onchange = function () { mutate('upsert', 'tasks', id, { wo_ids: this.value.trim() }); };
+        sh.querySelector('#sh-up').onclick = function () { moveTask(id, -1); draw(); };
+        sh.querySelector('#sh-down').onclick = function () { moveTask(id, 1); draw(); };
+        sh.querySelector('#sh-del').onclick = function () { $('sheet').hidden = true; $('sheet').innerHTML = ''; trash('tasks', id, 'Task'); };
+      });
+    };
+    draw();
+  }
+  function moveTask(id, dir) {
+    var t = S.rows.tasks[id], sib = live('tasks').filter(function (x) { return x.list_id === t.list_id && x.project_id === t.project_id; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
+    var ix = sib.findIndex(function (x) { return x.id === id; }), o = sib[ix + dir]; if (!o) return;
+    var o2 = sib[ix + 2 * dir];   // the one beyond the neighbour (or a step past it at the end) so the item lands between them
+    mutate('upsert', 'tasks', id, { sort: ((o.sort || 0) + (o2 ? (o2.sort || 0) : (o.sort || 0) + dir)) / 2 });
   }
   function esc2(s) { return String(s).replace(/\n/g, ' '); }
 
