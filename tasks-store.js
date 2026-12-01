@@ -496,6 +496,7 @@ export class TasksStore {
     const now = Date.now();
     if (this.mode() !== 'import') return { ok: false, error: 'bridge is not in import mode' };
     const before = this.importCounts();
+    if (before.totals.lists === 0 && before.totals.tasks === 0) return { ok: false, error: 'nothing is staged yet: wait for the next Google sync (about 5 minutes), then check the counts and try again' };
     this.tx(() => {
       const listMap = {};
       for (const r of this.q("SELECT payload FROM staged_google WHERE kind = 'list'")) { const l = JSON.parse(r.payload); listMap[l.id] = this.listForGoogle(l.id, l.title, now); }
