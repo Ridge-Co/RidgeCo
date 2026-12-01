@@ -369,3 +369,11 @@ Helpers: `ensureTrashTabs` (create tabs+headers via `:batchUpdate` addSheet + en
 Tabs (both **ID at column 0**, unlike Work_Orders):
 - **Trash_Properties**: ID, Label, QBO_Customer_ID, Customer_Name, QBO_Item_ID, Item_Name, Flat_Rate, Visits_Per_Week, Nudge_Day, Grace_Days, Active, Created_Date
 - **Trash_Visits**: ID, Property_ID, Label, Visit_Date, Week_Key, Photo_Folder_ID, Photo_Folder_URL, Photo_File_IDs, Base_Rate, Extra_Amount, Extra_Reason, QB_Invoice_ID, QB_Invoice_Number, Invoice_Status, Created_Date, Active
+
+## Tasks app (Nov 30 2026) — tasks.html, tasks-app.js, tasks-store.js
+Worker hook: `if (path.startsWith('/tasks/')) return await tasksRoute(...)` in worker.js (before the Hub auth gate). Durable Object `TasksStore` (binding `TASKS_STORE`, `idFromName('tasks-v1')`, migration v2). Source of truth is `tasks-store.js`; worker.js carries an inlined copy between BEGIN/END TASKS_STORE markers (`node scripts/inline-tasks-store.mjs` regenerates, `--check` is the drift test).
+- Human routes (`X-Tasks-Session`): `/tasks/auth/{status,setup-code,setup,login,forgot,reset,logout,sessions,revoke,change-password}`, `/tasks/pull`, `/tasks/push`, `/tasks/search`, `/tasks/conflicts[/restore]`, `/tasks/settings/{sync-health,connect,disconnect,apply-import}`, `/tasks/cleanup`
+- Bridge (`X-Tasks-Bridge`, Apps Script `TasksApp.js`): `/tasks/sync/google*`, `/tasks/mirror`
+- Agent (broker tokens via `X-Auth-Token`): `/tasks/agent/*` (write paths in HUB_PROD_WRITE_PATHS)
+- Scheduler: `tasksDailyStep` / `tasksWatchStep` run inside `sweep_checks` (no cron)
+- Tests: test/tasks-store, tasks-worker, tasks-inline; browser: `python3 test/e2e/tasks-e2e.py`
