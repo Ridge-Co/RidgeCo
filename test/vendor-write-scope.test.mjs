@@ -96,7 +96,7 @@ const mint = (role, id) => { const now = Math.floor(Date.now() / 1000); const bo
 const tab = (name, headers, rows) => store.tabs.set(name, [headers, ...rows.map(r => headers.map(h => r[h] ?? ''))]);
 
 const WOH = ['ID', 'Property_ID', 'Unit_ID', 'Vendor_ID', 'Tenant_ID', 'Status', 'Voided', 'Tenant_Visible', 'Tenant_Notify_Updates', 'Type', 'Created_Date', 'Trade', 'Description', 'Notes', 'Priority', 'Parent_WO_ID', 'Duplicated_From', 'Bid_Group_ID', 'Bid_Winner', 'Addon_Status',
-  'Checklist', 'Scheduled_Date', 'Scheduled_Window', 'Completed_Date', 'Hold_Reason', 'Approval_Stage', 'Estimate_Revised', 'Drive_Folder_URL', 'Drive_Folder_ID', 'Max_Price', 'Vendor_Nudge_Clock', 'Managed_By'];
+  'Checklist', 'Scheduled_Date', 'Scheduled_Window', 'Completed_Date', 'Hold_Reason', 'Approval_Stage', 'Estimate_Revised', 'Drive_Folder_URL', 'Drive_Folder_ID', 'Max_Price', 'Vendor_Nudge_Clock', 'Managed_By', 'After_Photo_Skip', 'After_Photo_Skip_Reason', 'After_Photo_Skip_At'];
 tab('Work_Orders', WOH, [
   { ID: 'WO-1', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Assigned', Created_Date: '2026-10-01', Trade: 'Plumbing', Description: 'mine', Tenant_Notify_Updates: 'FALSE' },
   { ID: 'WO-2', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V2', Status: 'Assigned', Created_Date: '2026-10-02', Trade: 'HVAC', Description: 'someone else\'s', Tenant_Notify_Updates: 'FALSE' },
@@ -141,11 +141,12 @@ const BODIES = {
   '/time-entry/add': (wo) => ({ wo_id: wo, entered_by: 'Vee One', entered_by_id: 'V1', role: 'vendor', entry_type: 'Labor', duration_minutes_raw: '45', notes: 'TEST', billable: 'TRUE', hourly_rate: '50' }),
   '/receipt/add': (wo) => ({ wo_id: wo, amount: 12.5, description: 'TEST part', store: 'TEST store', date: '2026-11-16', added_by: 'Vee One', added_by_id: 'V1', role: 'vendor', payment_source: 'company_card' }),
   '/vendor-bill/add': (wo) => ({ WO_ID: wo, Vendor_ID: 'V1', Vendor_Name: 'Vee One', Bill_Type: 'flat', Hours: '0', Rate: '0', Labor_Total: '0.00', Receipts_JSON: '[]', Receipts_Total: '0.00', Flat_Rate: '200.00', Total: '200.00', Status: 'submitted', Created_Date: '2026-11-16', Notes: 'TEST', Active: 'TRUE', lang: 'en' }),
+  '/wo/after-photo-skip': (wo) => ({ wo_id: wo, skip: true, reason: 'Phone or camera problem', updated_by: 'Vee One', updated_by_role: 'vendor' }),
   '/create-upload-session': (wo) => ({ wo_id: wo, property: '1 Main', file_name: 'TEST.jpg', file_type: 'before', mime_type: 'image/jpeg' }),
   '/log-attachment': (wo) => ({ wo_id: wo, file_id: 'F-TEST', file_url: 'https://d/F-TEST', file_name: 'TEST.jpg', file_type: 'before', mime_type: 'image/jpeg' }),
   '/vendor-bill/reconcile-receipts': (wo) => ({ wo_id: wo, image_b64: 'AAAA', mime: 'image/jpeg' }),
 };
-const REQUIRED = ['/estimate', '/status', '/wo/checklist', '/schedule', '/time-entry/add', '/receipt/add', '/vendor-bill/add'];
+const REQUIRED = ['/estimate', '/status', '/wo/checklist', '/schedule', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/wo/after-photo-skip'];
 const OPTIONAL = ['/create-upload-session', '/log-attachment', '/vendor-bill/reconcile-receipts'];
 const upload = async (token, woId) => {
   skew += 10000;
@@ -224,6 +225,15 @@ for (const [target, why] of [['WO-2', 'assigned to another vendor'], ['WO-3', 'a
   const bl = await call('POST', '/vendor-bill/add', VEN1, BODIES['/vendor-bill/add']('WO-1'));
   const blRow = rowsOf('Vendor_Bills').find(x => x.WO_ID === 'WO-1');
   t('allowed: bill on my own job is saved under my id', bl.status === 200 && (bl.json.success === true || bl.json.id) && blRow && blRow.Vendor_ID === 'V1', { bl, blRow });
+  const sk0 = await call('POST', '/wo/after-photo-skip', VEN1, Object.assign(BODIES['/wo/after-photo-skip']('WO-1'), { reason: '' }));
+  t('after-photo skip: a vendor with no reason is refused (400), nothing set', sk0.status === 400 && woRow('WO-1').After_Photo_Skip === '', sk0);
+  const sk = await call('POST', '/wo/after-photo-skip', VEN1, Object.assign(BODIES['/wo/after-photo-skip']('WO-1'), { updated_by_role: 'admin' }));
+  const skAu = rowsOf('WO_Audit').filter(a => a.WO_ID === 'WO-1' && a.Field === 'After_Photo_Skip').pop();
+  t('after-photo skip: a vendor with a reason on their own job is saved as a VENDOR skip, audited, whatever role the body claimed', sk.status === 200 && sk.json.success === true && woRow('WO-1').After_Photo_Skip === 'vendor' && /Phone or camera/.test(woRow('WO-1').After_Photo_Skip_Reason) && skAu && skAu.Changed_By_Role === 'vendor', { sk, skAu });
+  const skAdmin = await call('POST', '/wo/after-photo-skip', SECRET, { wo_id: 'WO-1', skip: true, updated_by: 'Brett', updated_by_role: 'admin' });
+  t('after-photo skip: Brett can set it with no reason (it becomes his skip)', skAdmin.status === 200 && skAdmin.json.success === true && woRow('WO-1').After_Photo_Skip === 'admin', skAdmin);
+  const skUndo = await call('POST', '/wo/after-photo-skip', VEN1, Object.assign(BODIES['/wo/after-photo-skip']('WO-1'), { skip: false }));
+  t('after-photo skip: a vendor cannot clear a skip Brett set (403), it stays', skUndo.status === 403 && woRow('WO-1').After_Photo_Skip === 'admin', skUndo);
   const la = await call('POST', '/log-attachment', VEN1, BODIES['/log-attachment']('WO-1'));
   t('allowed: photo logged on my own job', la.status === 200 && la.json.success === true && rowsOf('Attachments').some(x => x.WO_ID === 'WO-1' && x.Drive_File_ID === 'F-TEST'), la);
   const ld = await call('POST', '/log-attachment', VEN1, Object.assign(BODIES['/log-attachment']('WO-4'), { file_id: 'F-DRAFT' }));

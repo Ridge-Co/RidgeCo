@@ -3,11 +3,14 @@
 <head>
 <script src="test-login.js"></script>
 <script src="failure-reporter.js"></script>
+<script src="admin-view.js"></script>
 <script src="wo-status.js"></script>
+<script src="tenant-i18n.js"></script>
 <script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Ridge Co — Tenant Portal</title>
+<!-- uptime probe looks for this text in this page: "Tenant Portal" (apps-script/hub-scheduler PROBES). Change both together. -->
 <style>
 :root{
   --bg:#eceef1;--surface:#ffffff;--surface2:#f3f5f8;--border:#dce0e6;
@@ -166,6 +169,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
       <svg width="48" height="48" viewBox="0 0 48 48" fill="none" style="display:block;margin:0 auto 12px"><rect x="2" y="2" width="44" height="44" rx="8" fill="#f3f5f8" stroke="#1d4ed8" stroke-width="2"/><polygon points="24,8 40,38 8,38" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round"/><polygon points="24,18 33,38 15,38" fill="#1d4ed8" fill-opacity="0.4"/></svg>
       <div class="logo">RIDGE CO</div>
       <div class="logo-sub">TENANT PORTAL</div>
+      <div class="tenant-lang-toggle" style="display:flex;justify-content:center;margin:6px 0 12px"></div>
       <div style="margin-bottom:14px">
         <label>FIRST NAME <span style="font-weight:normal;color:var(--muted)">(e.g. Janice, Troy)</span></label>
         <input type="text" id="nameInput" placeholder="Your first name" style="margin-bottom:10px;width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:var(--font);font-size:13px;padding:9px 12px;border-radius:6px" autocorrect="off" spellcheck="false">
@@ -188,6 +192,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
     </div>
     <span id="rc-bell-slot" style="display:contents"></span>
     <button class="btn btn-sm btn-muted" onclick="openModal('modalFeedback')" id="feedbackFloatBtn" style="display:none">💬 Feedback</button>
+    <span class="tenant-lang-toggle" style="display:inline-flex"></span>
     <button class="btn btn-sm btn-muted" onclick="doLogout()">LOG OUT</button>
   </div>
 
@@ -247,6 +252,12 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
       <label style="display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">Describe the Issue</label>
       <textarea id="srDesc" placeholder="What's happening? When did it start? Is it getting worse?" style="min-height:90px"></textarea>
     </div>
+    <div class="emergency-guide" id="emergencyGuide" data-notranslate style="background:var(--surface2);border-left:3px solid var(--danger);border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:13px;line-height:1.5;color:var(--text)">
+        <strong style="font-size:15px">Is this an emergency? / &iquest;Es una emergencia?</strong>
+        <p style="margin:6px 0 0"><b>Call 911 first</b> for fire, smoke, a gas smell, a carbon monoxide alarm, or anyone in danger. / <b>Llame al 911 primero</b> si hay fuego, humo, olor a gas, alarma de mon&oacute;xido de carbono o alguien en peligro.</p>
+        <p style="margin:6px 0 0"><b>Choose &ldquo;Urgent&rdquo;</b> for: an active leak or flooding, no heat in freezing weather, no power in the whole unit, a sewage backup, or a door or lock you cannot secure. Everything else (a dripping faucet, a slow drain, one light or outlet, an appliance) is &ldquo;Normal&rdquo; or &ldquo;Low&rdquo;. / <b>Elija &ldquo;Urgent&rdquo;</b> si hay: una fuga activa o inundaci&oacute;n, sin calefacci&oacute;n con helada, sin electricidad en toda la unidad, aguas negras, o una puerta o cerradura que no se puede asegurar. Lo dem&aacute;s (un grifo que gotea, un desag&uuml;e lento, una luz o enchufe, un electrodom&eacute;stico) es &ldquo;Normal&rdquo; o &ldquo;Low&rdquo;.</p>
+        <p style="margin:6px 0 0"><b>While you wait:</b> water leak: close the valve under the sink or toilet, or the main shutoff, and move belongings away from the water. Sparks or a burning smell: turn off that breaker and stay back. Gas smell: leave the building, then call 911 from outside. Do not use switches or flames. / <b>Mientras espera:</b> fuga de agua: cierre la llave bajo el lavabo o inodoro, o la llave principal, y aparte sus cosas del agua. Chispas u olor a quemado: apague ese interruptor (breaker) y al&eacute;jese. Olor a gas: salga del edificio y llame al 911 desde afuera. No use interruptores ni llamas.</p>
+      </div>
     <div style="margin-bottom:12px">
       <label style="display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">How Urgent Is This?</label>
       <select id="srPriority" style="width:100%">
@@ -291,6 +302,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
 var WORKER = 'https://maintenance-hub.brett-2f8.workers.dev';
 var SECRET = '';                 // session token from PIN login — NO hardcoded admin secret (SEC-1)
 var SESS_KEY = 'mh_tenant_sess'; // persisted so a reload / auto-refresh stays logged in
+if (window.RC_ADMIN_VIEW) SESS_KEY = window.RCAdminView.shadowKey;   // Nov 24 2026 admin "Open as": never touch this person's real saved login on this device
 var session = null;
 var allWOs = [];
 var activeNoteWOId = null;
@@ -298,23 +310,11 @@ var activeNoteWOId = null;
 var OPEN_STATUSES = WOStatus.sets.TENANT_OPEN;
 // Sep 17 2026 (Brett): tenants don't need or want billing-lifecycle stages exposed — Completed
 // is the last stage a tenant should ever see. STATUS_TIMELINE stops there (kept only for the
-// STATUS_LABELS lookup below; the per-WO detail view computes its own steps in buildDetail).
+// tenantStatusLabel (WOStatus.label) below; the per-WO detail view computes its own steps in buildDetail).
 // Pending Invoice/Invoiced/Paid all fold into a plain "Completed" label rather than surfacing
 // "Invoice submitted" / "Closed" / billing jargon a tenant has no reason to parse.
 var STATUS_TIMELINE = WOStatus.sets.TENANT_TIMELINE;
-var STATUS_LABELS = {
-  'New':'Request received',
-  'Assigned':'Technician assigned',
-  'Accepted':'Technician confirmed',
-  'In Progress':'Work in progress',
-  'On Hold':'On hold',
-  'Complete':'Completed',
-  'Pending Invoice':'Completed',
-  'Invoiced':'Completed',
-  'Paid':'Completed',
-  'Declined':'Request declined',
-  'Cancelled':'Cancelled',
-};
+function tenantStatusLabel(s) { return WOStatus.label(s, 'tenant'); }
 
 function api(path, opts) {
   // Accept hub-style calls too: api('GET'|'POST', path, body). The photo code below (attachments list,
@@ -450,6 +450,7 @@ function onLoginSuccess(data, persist){
   if (persist && data.token) { try { localStorage.setItem(SESS_KEY, JSON.stringify(data)); } catch(e){} }
 }
 (function restoreTenantSession(){
+  if (window.RC_ADMIN_VIEW) { window.RCAdminView.bar(); try { onLoginSuccess(window.RC_ADMIN_VIEW, false); } catch (e) { if (window.hubReportFailure) window.hubReportFailure('admin_view_open', 'Open-as view failed to draw: ' + ((e && e.message) || e)); } return; }
   try { var raw=localStorage.getItem(SESS_KEY); if(raw){ var d=JSON.parse(raw); if(d&&d.token) onLoginSuccess(d,false); } } catch(e){}
 })();
 
@@ -457,6 +458,7 @@ function doLogout() {
   session = null; allWOs = [];
   demoBanner(false);
   SECRET = ''; try { localStorage.removeItem(SESS_KEY); } catch(e){}
+  if (window.RCAdminView && window.RCAdminView.end()) setTimeout(function(){ showLoginMsg('Admin view ended. Open it again from the Hub.', 'error'); }, 0);   // admin view ended (Exit, sign out, or its 4 hours ran out)
   document.getElementById('pinInput').value = '';
   var ni = document.getElementById('nameInput'); if(ni) ni.value = '';
   document.getElementById('pinInput').disabled = false;
@@ -587,7 +589,7 @@ function renderWOs() {
     var pri = (wo.Priority||'normal').toLowerCase();
     var isHeld = wo.Managed_By === 'Owner';
     var sc = 'badge-' + (wo.Status||'new').toLowerCase().replace(/\s+/g,'');
-    var statusLabel = STATUS_LABELS[wo.Status] || wo.Status;
+    var statusLabel = tenantStatusLabel(wo.Status);
     var descPrev = (wo.Description||'').split('\n')[0].substring(0, 65);
     return '<div class="wo-card ' + pri + (isHeld ? ' owner-managed' : '') + '" id="tc-' + idx + '">' +
       '<div class="wo-head" onclick="toggleCard(' + idx + ')">' +
@@ -965,7 +967,7 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo) {
       return api('POST', '/log-attachment', {
         wo_id: woId, file_id: fileData.id, file_url: fileData.webViewLink || '',
         file_name: file.name, file_type: fileType || 'photo',
-        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url,
+        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url, drive_name: res.drive_name || '',
       }).then(function(lr){ return !!(lr && !lr.error); }, function(){ return false; }).then(function(logged){
       var isVideo = file.type.startsWith('video/');
       var icon = fileType === 'after' ? '\u2705' : fileType === 'before' ? '📷' :
