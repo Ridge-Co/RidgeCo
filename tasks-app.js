@@ -348,7 +348,7 @@
     var sm = statusMap(), notes = live('notes').filter(function (n) { return n.project_id === p.id; });
     var prompt2 = st.total && st.done === st.total ? '<div class="card">All steps are done. <button class="btn" id="closeproj">Close project</button> <span class="muted">or add more below.</span></div>' : '';
     return '<p><button class="btn noprint" id="back">← Projects</button></p><h2 id="ptitle" data-edit>' + esc(p.title) + '</h2><div class="meter">' + meterHtml(m) + '</div>' + prompt2 +
-      '<textarea id="pnotes" placeholder="Project notes" style="width:100%;min-height:80px;font-size:16px">' + esc(p.notes || '') + '</textarea>' +
+      '<div>' + tagPills(p) + ' <button class="chip noprint" data-tagsfor="projects:' + p.id + '">Tags</button></div><textarea id="pnotes" placeholder="Project notes" style="width:100%;min-height:80px;font-size:16px">' + esc(p.notes || '') + '</textarea>' +
       '<h2>Steps</h2><div id="rows">' + subs.map(taskRow).join('') + '</div><div class="bar noprint"><input id="newstep" placeholder="Add a step, then Enter"></div>' +
       '<h2>Notes</h2>' + (notes.length ? notes.map(function (n) { return '<div class="card">' + esc(n.body) + '</div>'; }).join('') : '<p class="muted">Linked notes show here.</p>') + '<p><button class="btn noprint" id="delproj">Move project to Trash</button></p>';
   }
