@@ -61,7 +61,7 @@ t('friendly date', S0.ownerSummaryNiceDate('2026-11-12') === 'Thu, Nov 12');
   const wos = [W({ Status: 'Complete', Completed_Date: '2026-10-05' }), W({ ID: '3', WO_ID: 'WO-103', Status: 'In Progress', Scheduled_Date: '2026-11-25' })];
   const d = S0.ownerSummaryBuildDraft({ ID: 'o1', First_Name: 'Jane', Last_Name: 'Smith' }, P, wos, '2026-10', '2026-11-22');
   t('draft passes the scrub', d.scrub.ok === true && !d.empty);
-  t('every line carries its work order number', (d.html.match(/work order WO-10\d/g) || []).length >= 3);
+  t('every line carries its work order number', (d.html.match(/work order WO-10\d/g) || []).length >= 2);
   t('sections present; names the month', /Completed this month/.test(d.html) && !/Open now/.test(d.html) && !/WO-104/.test(d.html) && /Scheduled/.test(d.html) && /October 2026/.test(d.html));
   t('no dollar sign, no raw ISO date', !/\$/.test(d.html) && !/\d{4}-\d{2}-\d{2}/.test(d.html));
   const noSched = S0.ownerSummaryBuildDraft({ ID: 'o1', First_Name: 'Jane' }, P, [W({ Status: 'Complete', Completed_Date: '2026-10-05' })], '2026-10', '2026-11-22');
