@@ -24,7 +24,8 @@ const push = (s, session, mutations, headers) => call(s, 'POST', '/tasks/push', 
   const s = mk(); const h = (await call(s, 'GET', '/tasks/health')).j;
   t('health: store true, no password yet', h.store === true && h.password_set === false && h.mode === 'off');
   const st = s.q('SELECT name FROM statuses ORDER BY sort').map(r => r.name);
-  t('statuses seeded', JSON.stringify(st) === JSON.stringify(['To do', 'Doing', 'Waiting on someone', 'Done', 'Someday']));
+  t('statuses seeded', JSON.stringify(st) === JSON.stringify(['To do', 'Doing', 'Waiting on someone', 'Blocked', 'Done', 'Someday']));
+  t('Waiting is orange, Blocked is red', s.one("SELECT color c FROM statuses WHERE name LIKE 'Waiting%'").c === '#f97316' && s.one("SELECT color c FROM statuses WHERE name='Blocked'").c === '#dc2626');
   t('4 facets seeded, Device single', s.q('SELECT name, single FROM facets').length === 4 && s.one("SELECT single FROM facets WHERE name='Device'").single === 1);
   t('human routes need a session', (await call(s, 'GET', '/tasks/pull')).status === 401);
   const bad = await call(s, 'POST', '/tasks/auth/setup', { body: { password: 'correct horse battery', code: '000000' } });
