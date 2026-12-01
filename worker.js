@@ -4783,7 +4783,10 @@ async function receiptReconConfirm(env, body) {
   // amount is force-negated no matter what was typed/pre-filled, so a refund can never reach
   // addReceipt as a positive charge from this path.
   const isRefundRow = (suggestion && suggestion.category === 'refund') || Number(row.Total) < 0;
-  const category = noWo ? (isRefundRow ? 'refund' : 'company') : ((suggestion && suggestion.category) || 'billable');
+  // Nov 30 2026 (Brett): a 'company' suggestion (PO says BMORE / 1864) is only a hint. When Brett picks a work order himself on that card ("Bill to this work order") the receipt is
+  // billable like any other job receipt; it must not be written as a 'company' row that carries a work order. A refund suggestion keeps its category.
+  const sugCat = (suggestion && suggestion.category) || '';
+  const category = noWo ? (isRefundRow ? 'refund' : 'company') : ((sugCat === 'company' || !sugCat) ? 'billable' : sugCat);
   const finalAmount = (noWo && isRefundRow) ? -Math.abs(Number(amount) || 0) : amount;
   const addResp = await addReceipt(env, {
     wo_id: wo_id || '', property_id, amount: finalAmount, description, store, date,
