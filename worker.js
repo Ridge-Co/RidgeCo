@@ -52997,7 +52997,7 @@ const SERVER_COLS = {
   notes: [],
 };
 const SEED_STATUSES = [
-  ['To do', '#6b7280', 1, 0, 1], ['Doing', '#2563eb', 2, 0, 1], ['Waiting on someone', '#d97706', 3, 0, 1], ['Done', '#16a34a', 4, 1, 0], ['Someday', '#9ca3af', 5, 0, 0],
+  ['To do', '#6b7280', 1, 0, 1], ['Doing', '#2563eb', 2, 0, 1], ['Waiting on someone', '#f97316', 3, 0, 1], ['Blocked', '#dc2626', 4, 0, 1], ['Done', '#16a34a', 5, 1, 0], ['Someday', '#9ca3af', 6, 0, 0],
 ];
 const SEED_FACETS = [
   ['Area', 0, ['Ridge Co', 'Timbercloth & Iron', 'Cabin', 'Handyman', 'Winchester Hauling', 'Personal/Admin', 'Ideas']],
