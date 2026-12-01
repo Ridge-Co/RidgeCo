@@ -1491,7 +1491,7 @@ function rowCard(r){
     // the row back to a plain Pending — no refund flag. Confirms before firing since it reverses
     // real money/attachments.
     if (['confirmed','attached_only'].includes(r.Status)) html += '<button class="btn secondary small" onclick="undoConfirmation(\''+r.ID+'\', this)">↩️ Undo confirmation</button>';
-    html += '<span class="pill '+(r.Status==='confirmed'?'suggest':'muted')+'">'+esc(r.Status)+(r.Confirmed_WO_ID?(' → '+esc(r.Confirmed_WO_ID)):'')+(r.Duplicate_Confirmed_Date?(' · purges '+esc(purgeDateLabel(r.Duplicate_Confirmed_Date))):'')+'</span>';
+    html += '<span class="pill '+(r.Status==='confirmed'?'suggest':'muted')+'">'+esc(r.Status)+(String(r.Confirmed_Receipt_ID||'').indexOf(',')>=0?(' ✂ split in '+String(r.Confirmed_Receipt_ID).split(',').length):'')+(r.Confirmed_WO_ID?(' → '+esc(String(r.Confirmed_WO_ID).split(',').join(', '))):'')+(r.Duplicate_Confirmed_Date?(' · purges '+esc(purgeDateLabel(r.Duplicate_Confirmed_Date))):'')+'</span>';
   }
   html += '</div></div>';
   html += '<div id="'+idAttr+'-reassign"></div>';
