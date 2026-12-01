@@ -42,7 +42,16 @@
     });
     return b;
   }
-  var pure = { ulid: ulid, etToday: etToday, addDays: addDays, meterState: meterState, meterHtml: meterHtml, parseQuick: parseQuick, todayBuckets: todayBuckets };
+  /** Colours (Dec 1 2026): only #rrggbb is ever used; text colour is whichever of black or white reads best on it (WCAG relative luminance). */
+  function safeColor(c) { return /^#[0-9a-f]{6}$/i.test(c || '') ? String(c).toLowerCase() : ''; }
+  function textOn(c) {
+    var n = parseInt(c.slice(1), 16), ch = [n >> 16 & 255, n >> 8 & 255, n & 255].map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    var L = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    return (L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? '#111827' : '#ffffff';   // contrast with black vs with white
+  }
+  function chipStyle(c) { c = safeColor(c); return c ? 'background:' + c + ';color:' + textOn(c) + ';' : ''; }
+  var SWATCHES = ['#6b7280', '#2563eb', '#0891b2', '#16a34a', '#ca8a04', '#f97316', '#dc2626', '#db2777', '#7c3aed', '#92400e'];
+  var pure = { safeColor: safeColor, textOn: textOn, chipStyle: chipStyle, ulid: ulid, etToday: etToday, addDays: addDays, meterState: meterState, meterHtml: meterHtml, parseQuick: parseQuick, todayBuckets: todayBuckets };
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; return; }
   root.TasksPure = pure;
 
