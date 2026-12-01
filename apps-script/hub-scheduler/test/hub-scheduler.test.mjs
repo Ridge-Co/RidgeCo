@@ -493,7 +493,29 @@ const noLeak = (w, msg, extraSecrets) => ok(![...SECRETS, ...(extraSecrets || []
   bad({ run: 'cron' }, /"run" must be one of/, 'unknown run type');
   bad({ name: 'Door Watchdog' }, /lowercase letters/, 'bad name');
   bad({ what: null }, /"what" sentence/, 'missing what');
-  bad({ quiet: '22:00-06:00' }, /"quiet".*NOT active yet/, 'quiet window is reserved and rejected');
+  { // quiet window (queue #173): patch a named row, not row 0 (the door watchdog)
+    const qrow = (name, patch) => {
+      const w = world({ allJobs: true });
+      vm.runInContext('(function(){ var j = JOBS.filter(function(r){ return r.name === ' + JSON.stringify(name) + '; })[0]; var p = ' + JSON.stringify(patch) + '; Object.keys(p).forEach(function(k){ if (p[k]===null) delete j[k]; else j[k]=p[k]; }); })()', w.ctx);
+      return { w, c: vm.runInContext('checkJobs_()', w.ctx) };
+    };
+    const good = qrow('sweep', { quiet: '23:00-06:00' });
+    ok(good.c.ok === true, 'quiet: a valid window on an every_min Hub row is accepted', good.c.problems);
+    ok(vm.runInContext('hubSchedule_()', good.w.ctx).sweep.quiet === '23:00-06:00' && vm.runInContext('hubSchedule_()', good.w.ctx).sweep_work.quiet === undefined, 'quiet: hubSchedule_ passes the window for that row only');
+    ok(vm.runInContext('(function(){ var s = JSON.stringify(hubSchedule_()); return JSON.parse(s).sweep.every_min === 15; })()', good.w.ctx), 'quiet: the row keeps its every_min next to the window');
+    ok(vm.runInContext('hubSchedule_()', qrow('sweep', { quiet: '9:00-17:30' }).w.ctx).sweep.quiet === '09:00-17:30', 'quiet: sent to the Hub zero-padded');
+    ok(/paused 11:00 PM-6:00 AM Eastern/.test(vm.runInContext('describe_(JOBS.filter(function(r){return r.name==="sweep";})[0])', good.w.ctx)), 'quiet: the schedule readout says "paused 11:00 PM-6:00 AM Eastern"');
+    const noq = world({ allJobs: true });
+    ok(JSON.stringify(vm.runInContext('hubSchedule_()', noq.ctx)).indexOf('quiet') < 0 && vm.runInContext('checkJobs_().ok', noq.ctx) === true, 'quiet: the shipped table has no quiet anywhere, so deploying changes nothing');
+    const badq = (name, patch, re, label) => { const r = qrow(name, patch); ok(r.c.ok === false && re.test(r.c.problems.join(' | ')), 'quiet refused: ' + label, r.c.problems); };
+    badq('sweep', { quiet: '25:00-06:00' }, /quiet must look like/, 'bad hour');
+    badq('sweep', { quiet: '22:00' }, /quiet must look like/, 'no end');
+    badq('sweep', { quiet: '22:00-22:00' }, /quiet must look like/, 'start equals end');
+    badq('sweep', { quiet: 'overnight' }, /quiet must look like/, 'words');
+    badq('door_watchdog', { quiet: '22:00-06:00' }, /must keep running all night/, 'the door watchdog');
+    badq('daily_digest', { quiet: '22:00-06:00' }, /only goes with every_min/, 'a daily job');
+    badq('ci_drift_check', { quiet: '22:00-06:00' }, /only works on rows that run inside the Hub/, 'a non-Hub row');
+  }
   bad({ repo: 'x/y' }, /only belong on a github row/, 'github fields on a hub row');
   bad({ name: 'sweep' }, /used twice/, 'duplicate name');
   { // github row problems
