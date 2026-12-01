@@ -460,6 +460,15 @@ function hubSchedule_() {
   });
   return out;
 }
+// '23:00-06:00' -> { text:'23:00-06:00', start:'23:00', end:'06:00' } or null. Same rule as the Hub (schedQuietParse in worker.js).
+function parseQuiet_(q) {
+  var m = /^([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(q === undefined || q === null ? '' : q));
+  if (!m) return null;
+  var a = (+m[1]) * 60 + (+m[2]), b = (+m[3]) * 60 + (+m[4]);
+  if (a === b) return null;
+  var f = function (x) { var h = Math.floor(x / 60), mm = x % 60; return (h < 10 ? '0' : '') + h + ':' + (mm < 10 ? '0' : '') + mm; };
+  return { text: f(a) + '-' + f(b), start: f(a), end: f(b) };
+}
 function fmtTime_(at) { var m = atMinutes_(at), h = Math.floor(m / 60), mm = m % 60; return (h % 12 === 0 ? 12 : h % 12) + ':' + (mm < 10 ? '0' : '') + mm + (h < 12 ? ' AM' : ' PM'); }
 function describe_(j) {
   if (j.every_min !== undefined) {
