@@ -454,7 +454,7 @@ function hubSchedule_() {
   JOBS.forEach(function (j) {
     if (j.run !== 'hub') return;
     var o = { enabled: !!j.enabled };
-    if (j.every_min !== undefined) o.every_min = j.every_min;
+    if (j.every_min !== undefined) { o.every_min = j.every_min; if (j.quiet !== undefined) o.quiet = parseQuiet_(j.quiet).text; }
     else { o.at = j.at; if (j.day) o.dow = DAYS[j.day]; }
     out[j.name] = o;
   });
