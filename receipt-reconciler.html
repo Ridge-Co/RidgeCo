@@ -1039,7 +1039,7 @@ function checkManualWo(id){
   const checkEl = document.getElementById(idAttr+'-wo-check');
   if (!manual || !checkEl) return;
   const v = manual.value.trim();
-  if (!v){ checkEl.innerHTML = ''; updatePostingLine(id); updateWoDetail(id); return; }
+  if (!v){ checkEl.innerHTML = ''; updatePostingLine(id); updateWoDetail(id); syncCompanyButtons(id); return; }
   const hit = allWOs.find(w => String(w.ID) === v);
   checkEl.innerHTML = hit
     ? '<span class="ok">✓ '+esc(v)+' — '+esc((hit.Description||'').slice(0,60))+' ('+esc(hit.Status)+')</span>'
