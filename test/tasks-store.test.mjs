@@ -234,5 +234,38 @@ const push = (s, session, mutations, headers) => call(s, 'POST', '/tasks/push', 
   t('internal daily with the Worker mode', (await call(s, 'POST', '/tasks/_int/daily', { mode: 'internal' })).j.ok === true);
   t('health reports hit counts', typeof (await call(s, 'GET', '/tasks/health')).j.requests_today === 'number');
 }
+
+// Dec 1 2026: colour on tags, the Blocked status, and the one-time update of a store seeded before that date
+{
+  const st = makeState(); const s = new TasksStore(st, {}); s.init();
+  // put the store back the way it was on Nov 30: old Waiting colour, no Blocked, old sort numbers, no migration flag, tags table without a colour column
+  s.run("DELETE FROM statuses WHERE name='Blocked'"); s.run("UPDATE statuses SET color='#d97706' WHERE name LIKE 'Waiting%'");
+  s.run("UPDATE statuses SET sort=4 WHERE name='Done'"); s.run("UPDATE statuses SET sort=5 WHERE name='Someday'"); s.run("DELETE FROM auth WHERE k='mig_status_colours_1'");
+  s.run('ALTER TABLE tags DROP COLUMN color');
+  const s2 = new TasksStore(st, {}); s2.init();
+  const names = () => s2.q('SELECT name FROM statuses WHERE trashed_at IS NULL ORDER BY sort').map(r => r.name);
+  t('old store: Blocked added before Done', JSON.stringify(names()) === JSON.stringify(['To do', 'Doing', 'Waiting on someone', 'Blocked', 'Done', 'Someday']));
+  t('old store: Waiting recoloured orange', s2.one("SELECT color c FROM statuses WHERE name LIKE 'Waiting%'").c === '#f97316');
+  t('old store: Blocked is red, active, not done', JSON.stringify(s2.one("SELECT color c, is_done d, is_active a FROM statuses WHERE name='Blocked'")) === JSON.stringify({ c: '#dc2626', d: 0, a: 1 }));
+  t('old store: tags table gained the colour column', (() => { try { s2.q('SELECT color FROM tags LIMIT 1'); return true; } catch (e) { return false; } })());
+  const seqBefore = s2.one('SELECT MAX(seq) m FROM statuses').m;
+  const s3 = new TasksStore(st, {}); s3.init();
+  t('migration runs once (no second Blocked, no new changes)', names().length === 6 && s3.one('SELECT MAX(seq) m FROM statuses').m === seqBefore);
+  // a colour Brett picked himself is not overwritten, and an existing Blocked is not duplicated
+  s3.run("UPDATE statuses SET color='#123456' WHERE name LIKE 'Waiting%'"); s3.run("DELETE FROM auth WHERE k='mig_status_colours_1'");
+  const s4 = new TasksStore(st, {}); s4.init();
+  t('own colour kept, no duplicate Blocked', s4.one("SELECT color c FROM statuses WHERE name LIKE 'Waiting%'").c === '#123456' && s4.q("SELECT id FROM statuses WHERE lower(name)='blocked'").length === 1);
+  // tags take a colour through the normal push path; only #rrggbb is stored
+  const session = await loggedIn(s4);
+  const fid = ulid(), tid = ulid(), tid2 = ulid();
+  const r = await push(s4, session, [{ client_id: 'c1', op: 'upsert', table: 'facets', id: fid, fields: { name: 'Season', single: 0, sort: 9 } }, { client_id: 'c2', op: 'upsert', table: 'tags', id: tid, fields: { facet_id: fid, name: 'Winter', sort: 1, color: '#2563EB' } }, { client_id: 'c3', op: 'upsert', table: 'tags', id: tid2, fields: { facet_id: fid, name: 'Summer', sort: 2, color: 'red;background:url(x)' } }]);
+  t('tag colour pushes ok', r.j.results.every(x => x.ok));
+  t('tag colour stored lower-case #rrggbb', s4.one('SELECT color c FROM tags WHERE id=?', tid).c === '#2563eb');
+  t('a non-hex colour is dropped, not stored', s4.one('SELECT color c FROM tags WHERE id=?', tid2).c === null);
+  const r2 = await push(s4, session, [{ client_id: 'c4', op: 'upsert', table: 'tags', id: tid, fields: { name: 'Winter 2', color: null } }]);
+  t('renaming a tag keeps its id and clears its colour on request', r2.j.results[0].ok && s4.one('SELECT name n, color c FROM tags WHERE id=?', tid).n === 'Winter 2' && s4.one('SELECT color c FROM tags WHERE id=?', tid).c === null);
+  const pulled = (await call(s4, 'GET', '/tasks/pull?since=0', { session })).j;
+  t('pull carries tag colour', JSON.stringify(pulled).includes('"color"'));
+}
 console.log(`tasks-store: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
