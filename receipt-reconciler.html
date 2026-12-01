@@ -1715,13 +1715,7 @@ async function submitReassign(id, btn){
 }
 
 // ── Nov 17 2026 accuracy build: customer-card mark, card owner one-tap, bill-instead toggle ──────
-function toggleBillCustomer(id){
-  const idAttr = 'rc'+id, on = document.getElementById(idAttr+'-bill').checked;
-  document.getElementById(idAttr+'-billbox').style.display = on ? '' : 'none';
-  document.getElementById(idAttr+'-bizbtn').style.display = on ? 'none' : '';
-  document.getElementById(idAttr+'-billbtn').style.display = on ? '' : 'none';
-  if (on) refreshWoSelect(id);
-}
+// toggleBillCustomer removed Nov 30 2026: the unit/work-order pickers on a business-expense card are always visible now.
 async function markCustomerCard(id, flag, btn){
   const last4 = '';   // remembering a card is done by the one-tap buttons that only appear for a card on neither list
   if (btn) btn.disabled = true;
