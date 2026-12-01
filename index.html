@@ -57,7 +57,7 @@ window.addEventListener('pageshow', function(e){
      (cancel/void/delete/turn-off), authorize/success = GREEN and reserved for
      important triggers only (authorizations, skip-a-step) — never decoration.
      All colored backgrounds carry WHITE text for contrast. */
-  .btn { background: var(--accent); color: #fff; border: none; padding: 10px 16px; border-radius: var(--radius); font-family: var(--font); font-size: 13px; font-weight: bold; cursor: pointer; letter-spacing: 0.05em; transition: opacity 0.15s; }
+  .btn { background: var(--accent); color: #fff; border: none; padding: 10px 16px; border-radius: var(--radius); font-family: var(--font); font-size: 13px; font-weight: bold; cursor: pointer; letter-spacing: 0.04em; transition: opacity 0.15s; }
   .btn:hover { opacity: 0.85; }
   .btn.secondary, .btn-muted { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
   .btn.danger { background: var(--danger); color: #fff; }
@@ -9252,9 +9252,15 @@ function pmEnrollHtml() {
       (e.Attention ? '<div role="alert" style="color:var(--danger);font-size:13px;margin-top:6px">' + esc(e.Attention) + '</div>' : '') +
       '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">' +
       (st === 'Active' ? '<button class="btn secondary" data-pm-write style="min-height:44px" onclick="pmSetStatus(\'' + id + '\',\'Paused\')">Pause</button>' : '<button class="btn secondary" data-pm-write style="min-height:44px" onclick="pmSetStatus(\'' + id + '\',\'Active\')">' + (st === 'Ended' ? 'Restore' : 'Resume') + '</button>') +
-      (st !== 'Ended' ? '<button class="btn danger" data-pm-write style="min-height:44px" onclick="if(confirm(\'End this plan for this property? You can restore it later.\')) pmSetStatus(\'' + id + '\',\'Ended\')">End</button>' : '') +
+      (st !== 'Ended' ? '<button class="btn danger" data-pm-write style="min-height:44px" onclick="pmEndTap(this,\'' + id + '\')">End</button>' : '') +
       '</div></div>';
   }).join('');
+}
+// Two taps instead of a browser confirm box (design check: no new native dialogs). The first tap arms the button for 4 seconds; the second ends the plan. Ending is reversible (Restore).
+function pmEndTap(btn, id) {
+  if (btn.getAttribute('data-armed') === '1') { btn.removeAttribute('data-armed'); btn.disabled = true; pmSetStatus(id, 'Ended'); return; }
+  btn.setAttribute('data-armed', '1'); btn.textContent = 'Tap again to end';
+  setTimeout(function() { if (btn.isConnected && btn.getAttribute('data-armed') === '1') { btn.removeAttribute('data-armed'); btn.textContent = 'End'; } }, 4000);
 }
 function pmSetStatus(id, status) { pmWrite('POST', '/pm/enroll/status', { id: id, status: status }, 'Enrollment is now ' + status); }
 function pmOpenEnroll() { _pm.form = { kind: 'enroll', plan_id: '', property_id: '', unit_id: '' }; _pm.preview = null; pmRender(); }
