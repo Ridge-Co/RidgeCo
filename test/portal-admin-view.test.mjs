@@ -23,7 +23,7 @@ const TABS = {
   Owners: [{ ID: 'O1', First_Name: 'Jamuna', Last_Name: 'Y', Company: '', Phone: '+1', Active: 'TRUE', PIN: '7777' }, { ID: 'O2', First_Name: 'X', Active: 'FALSE' }],
 };
 const minted = [];
-const factory = new Function('fetchTab', 'fetchTabs', 'makeSessionToken', 'json', 'safeJson', 'resolveTenantWOAccess', 'demoTrue', 'demoTokenClaim',
+const factory = new Function('fetchTab', 'fetchTabs', 'makeSessionToken', 'json', 'safeJson', 'resolveTenantWOAccess', 'demoTrue', 'demoTokenClaim', 'fetchConfig', 'intakeOn',
   'const ADMIN_VIEW_TTL_S = 4 * 60 * 60;\n' + grab('async function tenantSessionFields(') + '\n' + grab('function ownerSessionFields(') + '\n' +
   grab('async function adminPortalViewSession(') + '\nreturn adminPortalViewSession;');
 const demoTrue = v => String(v == null ? '' : v).trim().toUpperCase() === 'TRUE';
@@ -32,7 +32,8 @@ const view = factory(
   async (p, s, ttl) => { minted.push({ p, ttl }); return 'tok.' + p.role + '.' + p.id; },
   (o, s) => ({ status: s || 200, body: o }),
   async r => { try { return { ok: true, body: await r.json() }; } catch (e) { return { ok: false, body: {} }; } },
-  () => false, demoTrue, row => (row && demoTrue(row.Is_Demo)) ? { demo: String(row.Demo_Slot || '1') } : {});
+  () => false, demoTrue, row => (row && demoTrue(row.Is_Demo)) ? { demo: String(row.Demo_Slot || '1') } : {},
+  async () => ({}), () => false);   // queue #116: guided-request config (flow off)
 const env = { WORKER_SECRET: 'admin-secret' };
 const req = (tok, body) => ({ headers: { get: k => (k === 'X-Auth-Token' ? tok : null) }, json: async () => body });
 const last = () => minted[minted.length - 1];

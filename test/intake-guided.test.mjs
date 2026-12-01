@@ -142,7 +142,7 @@ await run();
   ok((scopes.match(/'\/intake\/deflected'/g) || []).length === 1 && !scopes.includes('/intake/ack'), '/intake/deflected is open to the tenant role only; /intake/ack is admin only');
   ok(w.includes("detail.intake_recheck = await schedStep('intake_recheck'"), 'the recheck rides the existing 14-minute work sweep (no new job, no cron)');
   ok(!/crons\s*=\s*\[\s*"/.test(fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8')), 'no cron trigger was added');
-  const tbp = grab('async function tenantByPin(');
+  const tbp = grab('async function tenantSessionFields(');   // tenant-by-pin and the admin Open-as-tenant view share these fields
   ok(tbp.includes('intake_guided:') && tbp.includes('emergency_phone:'), 'tenant-by-pin tells the page whether the flow is on and which number to call');
 }
 {

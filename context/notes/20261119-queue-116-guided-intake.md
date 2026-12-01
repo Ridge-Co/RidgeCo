@@ -52,3 +52,10 @@ None yet.
 5. **Switch off = today.** `createWorkOrder` ignores `intake` unless `intake_guided_enabled` is TRUE; both pages keep the old form if the flag is off, `intake-flow.js` is missing, or mounting throws (reported through `hubReportFailure`).
 6. **`INTAKE_COLS` already exists** for the Buildium intake tab; this feature's list is `GUIDED_INTAKE_COLS`. Do not reuse the short name.
 Tests: `test/intake-guided.test.mjs`, `test/intake-flow-i18n.test.mjs`.
+
+## Dec 1 2026 re-cut onto main
+- Merged main in (kept both sides everywhere). Where they overlapped: `tenantSessionFields` (shared by tenant-by-pin and the admin "Open as tenant" view since Nov 24) now also carries `intake_guided`, `emergency_phone`, `language`; `/intake/deflected` added to the tenant scope next to `/workorder/similar-check`; `createWorkOrder` reads the guided-intake block, then the duplicate label and Silent mode; the Work_Orders row carries all of the Intake_* columns plus Possible_Dup_Of and Notify_Mode; the Hub card shows the intake chip before the Silent badge; both tenant forms keep the emergency guide (from #633) above the urgency field, which now has the ids the guided flow needs (`f-pri`, `srPriField`).
+- DECISION FOR BRETT: the guided flow's own emergency catch and #633's static emergency guide now both exist on the request form. The flow ships OFF (Config `intake_guided_enabled`), so today tenants only see the static guide. When the flow is turned on, check whether you want both on screen.
+- The submit.html emergency guide got the same full-border restyle as tenant.html (design check).
+- Tests: `test/intake-guided.test.mjs` and `test/portal-admin-view.test.mjs` updated for the moved `tenantSessionFields`; full unit suite passes; `ui-check` PASS on index, submit, tenant.
+- NOT verified: the guided form with the switch ON (no staging run in this re-cut); the form was not looked at past the login screen.
