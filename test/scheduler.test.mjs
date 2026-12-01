@@ -1025,7 +1025,7 @@ store.setCfg('admin_phone', '+15555550100');
   t('overrides: the defaults array itself is never mutated', SJ.find(j => j.name === 'sweep').every_min === 14 && !SJ.some(j => j.disabled) && SJ.find(j => j.name === 'daily_digest').at === '07:00');
   t('overrides: only fields that were sent are remembered (applied)', JSON.stringify(ok.applied.daily_digest) === '{"at":"06:45"}' && JSON.stringify(ok.applied.insp_guard) === '{"every_min":60,"enabled":false}' || JSON.stringify(ok.applied.insp_guard) === '{"enabled":false,"every_min":60}', ok.applied);
   const bads = [
-    [{ nope: { enabled: true } }, /unknown job "nope"/], [{ sweep: { color: 'red' } }, /unknown field "color"/], [{ sweep: { quiet: '22:00-06:00' } }, /not active yet/],
+    [{ nope: { enabled: true } }, /unknown job "nope"/], [{ sweep: { color: 'red' } }, /unknown field "color"/], [{ sweep: { quiet: 'soon' } }, /quiet must look like/],
     [{ daily_digest: { every_min: 15 } }, /daily job/], [{ sweep: { at: '07:00' } }, /every-N-minutes/], [{ daily_digest: { dow: 1 } }, /only weekly/], [{ sweep: { dow: 1 } }, /only weekly/],
     [{ sweep: { every_min: 0 } }, /whole number/], [{ sweep: { every_min: 1.5 } }, /whole number/], [{ sweep: { every_min: 1441 } }, /whole number/], [{ sweep: { every_min: '15' } }, /whole number/],
     [{ daily_digest: { at: '25:00' } }, /look like/], [{ daily_digest: { at: '7am' } }, /look like/], [{ daily_digest: { at: '07:60' } }, /look like/], [{ review_mon: { dow: 7 } }, /0 \(Sunday\)/],
