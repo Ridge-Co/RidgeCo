@@ -439,6 +439,14 @@
     if ($('applyimp')) $('applyimp').onclick = function () { if (!confirm('Apply the import? Check the counts under Sync health first.')) return; api('POST', '/tasks/settings/apply-import').then(function (r) { toast(r.j && r.j.ok ? (r.j.match ? 'Import applied. Bridge is on.' : 'Imported, but the counts do not match. Check Sync health.') : 'Failed: ' + (r.j && r.j.error)); pull(); }); };
     if ($('logout')) $('logout').onclick = function () { api('POST', '/tasks/auth/logout').then(function () { S.session = ''; persist(); showLogin(); }); };
     if ($('chpw')) $('chpw').onclick = function () { var o = prompt('Current password'); if (!o) return; var n = prompt('New password (10+ characters)'); if (!n) return; api('POST', '/tasks/auth/change-password', { old_password: o, password: n }).then(function (r) { toast(r.j && r.j.ok ? 'Password changed' : 'Failed: ' + (r.j && r.j.error)); }); };
+    if ($('addstatus')) $('addstatus').onclick = function () { statusSheet(null); };
+    m.querySelectorAll('[data-edit-status]').forEach(function (b) { b.onclick = function () { statusSheet(b.getAttribute('data-edit-status')); }; });
+    if ($('addfacet')) $('addfacet').onclick = function () { facetSheet(null); };
+    m.querySelectorAll('[data-edit-facet]').forEach(function (b) { b.onclick = function () { facetSheet(b.getAttribute('data-edit-facet')); }; });
+    m.querySelectorAll('[data-addtag]').forEach(function (b) { b.onclick = function () { tagEditSheet(null, b.getAttribute('data-addtag')); }; });
+    m.querySelectorAll('[data-edit-tag]').forEach(function (b) { b.onclick = function () { tagEditSheet(b.getAttribute('data-edit-tag')); }; });
+    m.querySelectorAll('[data-theme]').forEach(function (b) { b.onclick = function () { TasksTheme.set(b.getAttribute('data-theme')); render(); }; });
+    m.querySelectorAll('[data-tagsfor]').forEach(function (b) { b.onclick = function () { var x = b.getAttribute('data-tagsfor').split(':'); tagSheet(x[0], x[1]); }; });
     if (S.route === 'settings') loadSettingsExtras();
     bindQuick();
   }
