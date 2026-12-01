@@ -68,7 +68,7 @@ for (const vp of [{ n: '412', w: 412, h: 915, mobile: true }, { n: '1366', w: 13
   ok(await page.locator('#rc2-bizbtn').isVisible() && await page.locator('#rc2-billbtn').isHidden(), 'clearing the work order brings "Confirm as business expense" back');
   await page.locator('#rc2-wo').selectOption('1001');
   await page.locator('#rc2-billbtn').click(); await page.waitForTimeout(400);
-  ok(calls.some(c => c.path === '/receipt-recon/confirm' && c.body.id === '2' && c.body.wo_id === '1001' && !c.body.no_wo), 'Bill to this work order posts the picked work order (not a no-WO business expense)');
+  ok(calls.some(c => c.path === '/receipt-recon/confirm' && c.body.id === '2' && c.body.wo_id === '1001' && !c.body.no_wo), 'Confirm with a work order posts that work order (not a no-WO business expense)');
   ok(await page.locator('#rc3 button:has-text("Not a customer-card purchase")').count() === 1, 'a manual customer-card mark has an undo button');
   ok(/Could be: 1220 Anywhere St/.test(await txt('#rc4')) && /po number is ambiguous/i.test(await txt('#rc4')), 'ambiguous PO lists the candidates and never picks one');
   const banner = await txt('.rc-banner');
