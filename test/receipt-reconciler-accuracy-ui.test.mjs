@@ -58,7 +58,7 @@ for (const vp of [{ n: '412', w: 412, h: 915, mobile: true }, { n: '1366', w: 13
   ok(woOpts.some(g => /last year:.*1002/.test(g)) && !woOpts.some(g => /1003/.test(g)), 'work order closed 10 days ago is offered; one closed 400 days ago is not (until "show older")');
   // business card: a BMORE/1864 hint is only a suggestion, so the unit/work-order pickers and the bill button are always visible (Nov 30 2026)
   ok(await page.locator('#rc2-billbox').isVisible() && await page.locator('#rc2-unit').isVisible() && await page.locator('#rc2-wo').isVisible(), 'business card shows the unit and work-order pickers without any toggle');
-  ok(await page.locator('#rc2-billbtn').isVisible() && await page.locator('#rc2-bizbtn').isVisible() && await page.locator('#rc2-bill').count() === 0, 'business card offers both "Confirm as business expense" and "Bill to this work order"');
+  ok(await page.locator('#rc2-bizbtn').isVisible() && await page.locator('#rc2-billbtn').isHidden() && await page.locator('#rc2-bill').count() === 0, 'business card with no work order chosen shows only "Confirm as business expense"');
   await page.locator('#rc2-prop').selectOption('11');
   const woVals = await page.locator('#rc2-wo option').evaluateAll(os => os.map(o => o.value));
   ok(woVals.includes('1001') && (await page.locator('#rc2-unit option').count()) >= 1, 'picking a property on a business card fills its work-order list (open work order 1001 offered)');
