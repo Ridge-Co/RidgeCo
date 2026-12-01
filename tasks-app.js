@@ -258,6 +258,65 @@
     var o2 = sib[ix + 2 * dir];   // the one beyond the neighbour (or a step past it at the end) so the item lands between them
     mutate('upsert', 'tasks', id, { sort: ((o.sort || 0) + (o2 ? (o2.sort || 0) : (o.sort || 0) + dir)) / 2 });
   }
+  /** Colour picker block used by the status and tag editors: quick swatches plus any colour (the round button opens the phone's colour picker). */
+  function colorBlock(cur, allowNone) {
+    var c = safeColor(cur);
+    return '<div class="colorrow">' + SWATCHES.map(function (x) { return '<button class="swatch' + (x === c ? ' on' : '') + '" data-sw="' + x + '" style="background:' + x + '" aria-label="Colour ' + x + '"></button>'; }).join('') + '<input type="color" id="ed-color" value="' + (c || '#6b7280') + '" aria-label="Pick any colour">' + (allowNone ? '<button class="btn" id="ed-nocolor">No colour</button>' : '') + '</div>';
+  }
+  function bindColorBlock(sh, st, onChange) {
+    var set = function (c) { st.color = c; var inp = sh.querySelector('#ed-color'); if (c && inp) inp.value = c; sh.querySelectorAll('[data-sw]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-sw') === c); }); onChange(); };
+    sh.querySelectorAll('[data-sw]').forEach(function (b) { b.onclick = function () { set(b.getAttribute('data-sw')); }; });
+    sh.querySelector('#ed-color').oninput = function () { set(this.value.toLowerCase()); };
+    var no = sh.querySelector('#ed-nocolor'); if (no) no.onclick = function () { set(''); };
+  }
+  function statusSheet(id) {
+    var cur = id ? S.rows.statuses[id] : null, st = { color: safeColor(cur && cur.color) || '#6b7280' };
+    openSheet('<h3>' + (cur ? 'Edit status' : 'New status') + '</h3><div class="sheet-sec"><b>Name</b><input type="text" id="ed-name" value="' + esc(cur ? cur.name : '') + '" maxlength="40" placeholder="e.g. Blocked"></div><div class="sheet-sec"><b>Colour</b>' + colorBlock(st.color, false) + '<div style="margin-top:8px"><span class="tag colored" id="ed-prev" style="font-size:14px">Preview</span></div></div>' +
+      '<div class="sheet-sec"><label><input type="checkbox" id="ed-done"' + (cur && cur.is_done ? ' checked' : '') + ' style="width:22px;height:22px;vertical-align:middle"> This status means DONE</label></div>' +
+      '<div class="sheet-actions"><button class="btn pri" id="ed-save">Save</button>' + (cur ? '<button class="btn danger" id="ed-remove">Remove</button>' : '') + '<button class="btn" data-close="1">Cancel</button></div><div class="err" id="ed-err"></div>', function (sh) {
+      var prev = function () { var p = sh.querySelector('#ed-prev'); p.textContent = sh.querySelector('#ed-name').value.trim() || 'Preview'; p.setAttribute('style', 'font-size:14px;' + chipStyle(st.color)); };
+      bindColorBlock(sh, st, prev); sh.querySelector('#ed-name').oninput = prev; prev();
+      sh.querySelector('#ed-save').onclick = function () {
+        var name = sh.querySelector('#ed-name').value.trim(), done = sh.querySelector('#ed-done').checked ? 1 : 0;
+        if (!name) { sh.querySelector('#ed-err').textContent = 'Give the status a name.'; return; }
+        if (all('statuses').some(function (x) { return !x.hidden && x.id !== id && x.name.toLowerCase() === name.toLowerCase(); })) { sh.querySelector('#ed-err').textContent = 'A status with that name already exists.'; return; }
+        if (cur) mutate('upsert', 'statuses', id, { name: name, color: st.color, is_done: done, is_active: done ? 0 : 1 });
+        else { var first = sortedStatuses().filter(function (x) { return x.is_done; })[0], last = sortedStatuses().slice(-1)[0]; mutate('upsert', 'statuses', ulid(), { name: name, color: st.color, sort: done ? (last ? last.sort + 1 : 1) : (first ? first.sort - 0.5 : (last ? last.sort + 1 : 1)), is_done: done, is_active: done ? 0 : 1 }); }
+        closeSheet();
+      };
+      var rm = sh.querySelector('#ed-remove'); if (rm) rm.onclick = function () {
+        var used = live('tasks').filter(function (t) { return t.status_id === id; }), others = sortedStatuses().filter(function (x) { return x.id !== id; });
+        if (!used.length) { mutate('upsert', 'statuses', id, { hidden: 1 }); closeSheet(); return; }
+        sh.querySelector('#ed-err').innerHTML = '';
+        var box = document.createElement('div'); box.className = 'sheet-sec';
+        box.innerHTML = '<b>' + used.length + ' task' + (used.length === 1 ? '' : 's') + ' use this status. Move them to:</b>' + others.map(function (x) { return pickChip(x.name, x.color, false, 'data-to="' + x.id + '"'); }).join('');
+        sh.querySelector('.sheet-body').appendChild(box);
+        box.querySelectorAll('[data-to]').forEach(function (b) { b.onclick = function () { used.forEach(function (t) { mutate('upsert', 'tasks', t.id, { status_id: b.getAttribute('data-to') }); }); mutate('upsert', 'statuses', id, { hidden: 1 }); closeSheet(); }; });
+      };
+    });
+  }
+  function facetSheet(id) {
+    var cur = id ? S.rows.facets[id] : null;
+    openSheet('<h3>' + (cur ? 'Edit facet' : 'New facet') + '</h3><div class="muted">A facet is a group of tags, like Area or Where.</div><div class="sheet-sec"><b>Name</b><input type="text" id="ed-name" value="' + esc(cur ? cur.name : '') + '" maxlength="40" placeholder="e.g. Season"></div><div class="sheet-sec"><label><input type="checkbox" id="ed-single"' + (cur && cur.single ? ' checked' : '') + ' style="width:22px;height:22px;vertical-align:middle"> Pick only ONE tag per item</label></div><div class="sheet-actions"><button class="btn pri" id="ed-save">Save</button><button class="btn" data-close="1">Cancel</button></div><div class="err" id="ed-err"></div>', function (sh) {
+      sh.querySelector('#ed-save').onclick = function () { var name = sh.querySelector('#ed-name').value.trim(); if (!name) { sh.querySelector('#ed-err').textContent = 'Give the facet a name.'; return; } var f = { name: name, single: sh.querySelector('#ed-single').checked ? 1 : 0 }; if (!cur) f.sort = 30; mutate('upsert', 'facets', id || ulid(), f); closeSheet(); };
+    });
+  }
+  function tagEditSheet(id, facetId) {
+    var cur = id ? S.rows.tags[id] : null, st = { color: safeColor(cur && cur.color) };
+    openSheet('<h3>' + (cur ? 'Edit tag' : 'New tag') + '</h3><div class="sheet-sec"><b>Name</b><input type="text" id="ed-name" value="' + esc(cur ? cur.name : '') + '" maxlength="40" placeholder="e.g. Winter"></div><div class="sheet-sec"><b>Colour (optional)</b>' + colorBlock(st.color, true) + '<div style="margin-top:8px"><span class="tag" id="ed-prev" style="font-size:14px">Preview</span></div></div>' +
+      '<div class="sheet-actions"><button class="btn pri" id="ed-save">Save</button>' + (cur ? '<button class="btn danger" id="ed-remove">Remove</button>' : '') + '<button class="btn" data-close="1">Cancel</button></div><div class="muted" style="margin-top:8px">' + (cur ? 'Renaming keeps this tag on everything that has it. Remove hides the tag from the pickers and the pills; you can undo right after.' : '') + '</div><div class="err" id="ed-err"></div>', function (sh) {
+      var prev = function () { var p = sh.querySelector('#ed-prev'); p.textContent = sh.querySelector('#ed-name').value.trim() || 'Preview'; p.className = 'tag' + (st.color ? ' colored' : ''); p.setAttribute('style', 'font-size:14px;' + chipStyle(st.color)); };
+      bindColorBlock(sh, st, prev); sh.querySelector('#ed-name').oninput = prev; prev();
+      sh.querySelector('#ed-save').onclick = function () {
+        var name = sh.querySelector('#ed-name').value.trim(); if (!name) { sh.querySelector('#ed-err').textContent = 'Give the tag a name.'; return; }
+        var fid = cur ? cur.facet_id : facetId;
+        if (all('tags').some(function (x) { return !x.hidden && x.id !== id && x.facet_id === fid && x.name.toLowerCase() === name.toLowerCase(); })) { sh.querySelector('#ed-err').textContent = 'That facet already has a tag with this name.'; return; }
+        var f = { name: name, color: st.color || null }; if (!cur) { f.facet_id = facetId; f.sort = 50; f.hidden = 0; }
+        mutate('upsert', 'tags', id || ulid(), f); closeSheet();
+      };
+      var rm = sh.querySelector('#ed-remove'); if (rm) rm.onclick = function () { mutate('upsert', 'tags', id, { hidden: 1 }); $('sheet').hidden = true; $('sheet').innerHTML = ''; render(); toast('Tag "' + cur.name + '" removed', function () { mutate('upsert', 'tags', id, { hidden: 0 }); render(); }); };
+    });
+  }
   function esc2(s) { return String(s).replace(/\n/g, ' '); }
 
   function viewLists() {
