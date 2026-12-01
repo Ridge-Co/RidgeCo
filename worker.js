@@ -4974,6 +4974,146 @@ async function receiptAttachOnly(env, body) {
   return json({ ok: true, wo_id, property_id, attached_only: true, customer_card: customerCard, fixed_price: fixedPrice, qb_email: qbEmail, receipt_number: String(row.Invoice_Number || '').trim(), ...addJson });
 }
 
+// ── RECEIPT SPLIT (Nov 30 2026, Brett: "split between as many work orders as I want ... reconcile against the total on the receipt ... by dollar amount or percentage") ──
+// One receipt shared across several work orders / properties / business expense. v1 = even, dollar amount or percent. By-item with recalculated tax, and splitting a receipt that is
+// ALREADY confirmed, are later builds (his call). Every part is written as an ordinary Receipts row with the same Source_File_ID, so invoices, the daily QuickBooks batch, markup
+// rules and the work-order gallery behave exactly as for a single receipt. Parts share Split_Group and carry Split_Part ("1/2"). All-or-nothing: a failed part pulls the earlier parts back out.
+// Safety cap on rows per request (each part is several Sheets writes); Brett asked for no limit, so this is a technical ceiling and the error says so.
+const RECEIPT_SPLIT_MAX_ROWS = 12;
+// PURE. total = receipt total in dollars; mode = 'even' | 'amount' | 'percent'; rows = [{ amount?, percent?, wo_id?, no_wo?, property_id? }].
+// Returns { ok:true, cents:[...] } (always adds up to the total to the cent) or { ok:false, error } in plain words.
+function receiptSplitPlan(total, mode, rows) {
+  const T = Math.round(Number(total) * 100);
+  if (!isFinite(T) || T <= 0) return { ok: false, error: 'The receipt total must be more than $0.00 to split it.' };
+  if (!Array.isArray(rows) || rows.length < 2) return { ok: false, error: 'A split needs at least two rows.' };
+  if (rows.length > RECEIPT_SPLIT_MAX_ROWS) return { ok: false, error: 'A split can have at most ' + RECEIPT_SPLIT_MAX_ROWS + ' rows right now (a technical safety limit, not a rule). Split it in two passes or ask for the limit to be raised.' };
+  const n = rows.length, m = String(mode || '');
+  const fmt = c => '$' + (c / 100).toFixed(2);
+  let cents;
+  if (m === 'even') {
+    const base = Math.floor(T / n), rem = T - base * n;
+    cents = rows.map((_, i) => base + (i < rem ? 1 : 0));   // spare cents go to the first rows, so it always adds up exactly
+  } else if (m === 'amount') {
+    cents = rows.map(r => Math.round(Number(r && r.amount) * 100));
+    if (cents.some(c => !isFinite(c) || c <= 0)) return { ok: false, error: 'Every row needs an amount greater than $0.00.' };
+    const sum = cents.reduce((a, b) => a + b, 0);
+    if (sum !== T) return { ok: false, error: 'The rows add up to ' + fmt(sum) + ' but the receipt is ' + fmt(T) + ' (' + (sum > T ? 'over' : 'short') + ' by ' + fmt(Math.abs(sum - T)) + ').' };
+  } else if (m === 'percent') {
+    const pcts = rows.map(r => Number(r && r.percent));
+    if (pcts.some(p => !isFinite(p) || p <= 0)) return { ok: false, error: 'Every row needs a percent greater than 0.' };
+    const psum = pcts.reduce((a, b) => a + b, 0);
+    if (Math.abs(psum - 100) > 0.005) return { ok: false, error: 'The percents add up to ' + (+psum.toFixed(2)) + '%, not 100%.' };
+    cents = pcts.map(p => Math.round(T * p / 100));
+    cents[n - 1] = T - cents.slice(0, n - 1).reduce((a, b) => a + b, 0);   // the last row takes the rounding cent
+    if (cents[n - 1] <= 0) return { ok: false, error: 'The percents leave nothing for the last row.' };
+  } else {
+    return { ok: false, error: 'Pick how to split it: evenly, by dollar amount, or by percent.' };
+  }
+  const seen = new Map();
+  for (let i = 0; i < n; i++) {
+    const r = rows[i] || {};
+    let key;
+    if (r.no_wo) key = 'X:' + String(r.property_id || '');
+    else { if (!r.wo_id) return { ok: false, error: 'Row ' + (i + 1) + ' needs a work order (or mark it as a business expense).' }; key = 'W:' + String(r.wo_id); }
+    if (seen.has(key)) return { ok: false, error: 'Rows ' + seen.get(key) + ' and ' + (i + 1) + ' go to the same place. Combine them into one row.' };
+    seen.set(key, i + 1);
+  }
+  return { ok: true, cents };
+}
+
+// POST /receipt-recon/split { id, mode, amount?, store?, date?, description?, payment_source?, parts:[{ wo_id? | no_wo:true + property_id?, amount?, percent?, description? }] }
+// Nothing is written unless every part is valid. Nothing reaches QuickBooks here (the parts wait in the daily batch like any receipt); money path, so GATED: Brett merges.
+async function receiptReconSplit(env, body) {
+  const id = body && body.id; if (!id) return json({ error: 'id required' }, 400);
+  const queue = await fetchTab(env, 'Receipt_Recon_Queue');
+  const row = queue.find(r => String(r.ID) === String(id));
+  if (!row) return json({ error: 'queue row not found' }, 404);
+  if (row.Status === 'confirmed') return json({ error: 'already confirmed', id }, 409);
+  if (receiptRowIsCustomerCard(row)) return json({ error: 'This receipt was paid on a customer\'s card, so it cannot be split into billable or expense receipts. Attach it to a work order as a reference instead.', code: 'customer_card_no_split', id }, 409);
+  let suggestion = null; try { suggestion = JSON.parse(row.Suggestion || 'null'); } catch (e) { await softFail(env, 'receiptReconSplit:suggestion', e, { severity: 'P2', ref: String(row.ID || ''), source: 'parse', context: 'the saved scanner suggestion on this receipt is unreadable, so the refund check used the total only' }); }
+  if ((suggestion && suggestion.category === 'refund') || Number(row.Total) < 0) return json({ error: 'A refund cannot be split yet. Post it on its own.', code: 'refund_no_split', id }, 409);
+  const parts = (Array.isArray(body.parts) ? body.parts : []).map(p => ({
+    wo_id: String((p && p.wo_id) || '').trim(), property_id: String((p && p.property_id) || '').trim(),
+    no_wo: !!p && (p.no_wo === true || String(p.no_wo).toUpperCase() === 'TRUE'),
+    amount: p && p.amount, percent: p && p.percent, description: String((p && p.description) || '').trim(),
+  }));
+  const total = (body.amount !== undefined && body.amount !== null && body.amount !== '') ? body.amount : row.Total;
+  const plan = receiptSplitPlan(total, body.mode, parts.map(p => ({ amount: p.amount, percent: p.percent, wo_id: p.no_wo ? '' : p.wo_id, no_wo: p.no_wo, property_id: p.property_id })));
+  if (!plan.ok) return json({ error: plan.error, code: 'split_plan', id }, 400);
+  // Every work order must really exist BEFORE anything is written (same guard as a single confirm: a typo must never post against a wrong job).
+  const woById = new Map();
+  if (parts.some(p => !p.no_wo)) {
+    const workorders = await fetchTab(env, 'Work_Orders');
+    workorders.forEach(w => woById.set(String(w.ID), w));
+    for (const p of parts) if (!p.no_wo && !woById.has(p.wo_id)) return json({ error: 'No work order with ID "' + p.wo_id + '" exists — check the number and try again.', id }, 400);
+  }
+  try { await ensureColumns(env, 'Receipts', ['Split_Group', 'Split_Part']); }
+  catch (e) { await softFail(env, 'receiptReconSplit:columns', e, { severity: 'P1', ref: String(id), source: 'write', context: 'the split columns could not be added to Receipts, so nothing was split' }); return json({ error: 'Could not prepare the Receipts sheet for a split, so nothing was posted: ' + String(e && e.message || e), id }, 500); }
+
+  const n = parts.length, today = new Date().toISOString().slice(0, 10);
+  const group = 'SPL-' + id + '-' + Date.now().toString(36);
+  const store = body.store || row.Vendor || '', date = body.date || row.Receipt_Date || '';
+  const baseDesc = body.description || row.PO_Reference || row.Vendor || '';
+  const written = [];
+  const rollback = async (why) => {
+    const stuck = [];
+    for (const w of written) {
+      try {
+        await updateRow(env, 'Receipts', w.id, { Active: 'FALSE', Description: w.description + ' [split rolled back ' + today + ' — ' + why + ']' });
+        if (w.wo_id) { const u = await removeReceiptFromInvoiceReview(env, { receipt_id: w.id, amount: w.amount }); if (u && u.error) stuck.push(w.id); }
+        await voidAttachmentForReceipt(env, w.id);
+      } catch (e) { stuck.push(w.id); await softFail(env, 'receiptReconSplit:rollback', e, { severity: 'P0', ref: String(w.id), source: 'write', context: 'a split part could not be pulled back after the split failed, so it may still be on a work order' }); }
+    }
+    return stuck;
+  };
+  const fail = async (msg, why) => {
+    const stuck = await rollback(why);
+    return json({ error: msg + (written.length ? (stuck.length ? ' Part of it was already saved and could NOT be pulled back automatically: receipt row(s) #' + stuck.join(', #') + '. Check the Receipts sheet.' : ' Nothing was kept: the parts already saved were pulled back out.') : ' Nothing was posted.'), code: 'split_failed', id, stuck }, 500);
+  };
+  const results = [];
+  for (let i = 0; i < n; i++) {
+    const p = parts[i], amt = (plan.cents[i] / 100).toFixed(2);
+    const wo = p.no_wo ? null : woById.get(p.wo_id);
+    const property_id = p.no_wo ? p.property_id : (p.property_id || (wo && wo.Property_ID) || '');
+    const description = p.description || baseDesc;
+    let addJson = {};
+    try {
+      const addResp = await addReceipt(env, {
+        wo_id: p.no_wo ? '' : p.wo_id, property_id, amount: amt, description, store, date,
+        added_by: 'Receipt Reconciler', added_by_id: 'receipt-recon', role: 'hub', category: p.no_wo ? 'company' : 'billable',
+        source_file_id: row.Source_File_ID || '', source_file_url: row.Source_File_URL || '',
+        payment_source: body.payment_source, receipt_number: row.Invoice_Number || '',
+      });
+      addJson = await addResp.json();
+    } catch (e) { await softFail(env, 'receiptReconSplit:add', e, { severity: 'P1', ref: String(id), source: 'write', context: 'a split part could not be saved' }); return await fail('Part ' + (i + 1) + ' of ' + n + ' could not be saved (' + String(e && e.message || e) + ').', 'part ' + (i + 1) + ' failed'); }
+    if (!addJson || !addJson.success || addJson.duplicate || !addJson.id) {
+      const why = addJson && addJson.duplicate ? 'An identical receipt was just saved (a double tap?). Check the work order before trying again.' : String((addJson && addJson.error) || 'unknown problem');
+      return await fail('Part ' + (i + 1) + ' of ' + n + ' was not saved: ' + why, 'part ' + (i + 1) + ' failed');
+    }
+    written.push({ id: String(addJson.id), wo_id: p.no_wo ? '' : p.wo_id, amount: amt, description });
+    try { await updateRow(env, 'Receipts', addJson.id, { Split_Group: group, Split_Part: (i + 1) + '/' + n }); }
+    catch (e) { await softFail(env, 'receiptReconSplit:tag', e, { severity: 'P1', ref: String(addJson.id), source: 'write', context: 'a split part saved but could not be tagged as part of the split' }); return await fail('Part ' + (i + 1) + ' of ' + n + ' could not be linked to the split.', 'part ' + (i + 1) + ' not linked'); }
+    let invoiceLink = null;
+    if (!p.no_wo) {
+      let covered = null, coverErr = null;
+      try { covered = await scopeCoveringSignatureForWO(env, p.wo_id); } catch (e) { coverErr = e; }
+      if (covered) invoiceLink = { linked: false, reason: 'covered_by_signed_proposal', scope_id: covered.scope_id };
+      else if (coverErr) invoiceLink = { linked: false, reason: 'scope_check_failed', error: String(coverErr && coverErr.message || coverErr) };
+      else invoiceLink = await appendReceiptToInvoiceReview(env, { wo_id: p.wo_id, receipt_id: addJson.id, amount: amt });
+    }
+    results.push({ part: i + 1, receipt_id: String(addJson.id), wo_id: p.no_wo ? '' : p.wo_id, property_id, amount: amt, invoice_link: invoiceLink });
+  }
+  try {
+    const woIds = [...new Set(results.map(r => r.wo_id).filter(Boolean))];
+    await updateRow(env, 'Receipt_Recon_Queue', id, {
+      Status: 'confirmed', Confirmed_WO_ID: woIds.join(','), Confirmed_Amount: String(total), Confirmed_Description: baseDesc,
+      Confirmed_Receipt_ID: results.map(r => r.receipt_id).join(','),
+      Notes: 'Split into ' + n + ' parts on ' + today + ': ' + results.map(r => '$' + r.amount + (r.wo_id ? ' → WO ' + r.wo_id : ' → business expense')).join('; ') + '.',
+    });
+  } catch (e) { await softFail(env, 'receiptReconSplit:queue', e, { severity: 'P1', ref: String(id), source: 'write', context: 'the split parts saved but the receipt could not be marked confirmed' }); return await fail('The parts saved but the receipt could not be marked as done.', 'queue update failed'); }
+  return json({ ok: true, split: true, id, group, total: (plan.cents.reduce((a, b) => a + b, 0) / 100).toFixed(2), parts: results, qb_email: qbBatchQueuedNote() });
+}
+
 // Receipt-date cutoff (Brett, Sep 22 2026: "exclude items that go back to 2025 and 2023").
 // Old receipts reach the queue when paper receipts get scanned into the folder (e.g. a Jun 2025
 // Surplus City receipt scanned Aug 26 2026) — the email pull never goes before Jul 1. Anything
