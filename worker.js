@@ -629,6 +629,8 @@ const _hubWorkerCore = {
         if (path === '/workorders')             return await getWorkOrdersList(env, url);
         if (path === '/wo-tenants')             return await listWOTenants(env, url);
         if (path === '/intake-queue')           return await intakeQueueList(env);
+        if (path === '/sms-intake')             return await smsIntakeList(env);   // queue #109: admin only (in no portal scope, no narrow-token list)
+        if (path === '/sms-intake/media')       return await smsIntakeMediaProxy(env, url);
         if (path === '/time-entries')           return await listTimeEntries(env, url);
         if (path === '/receipts')               return await listReceipts(env, url);
         if (path === '/receipts-billed')        return await listBilledReceipts(env, url);
@@ -956,6 +958,12 @@ const _hubWorkerCore = {
         }
         if (path === '/intake/email')             return await intakeEmail(env, body);
         if (path === '/intake/retry')             return await intakeRetry(env, body);
+        if (path === '/sms-intake/confirm')       return await smsIntakeConfirm(env, body);
+        if (path === '/sms-intake/add-to-wo')     return await smsIntakeAddToWO(env, body);
+        if (path === '/sms-intake/dismiss')       return await smsIntakeDismiss(env, body);
+        if (path === '/sms-intake/restore')       return await smsIntakeRestore(env, body);
+        if (path === '/sms-intake/link')          return await smsIntakeLink(env, body);
+        if (path === '/sms-intake/retry-photos')  return await smsIntakeRetryPhotos(env, body);
         if (path === '/intake/delivery-email')    return await deliveryEmailIntake(env, _idEmail ? Object.assign({}, body, { mailbox: _idEmail, mailbox_claimed: String(body && body.mailbox || '').slice(0, 120) }) : body);   // a verified identity replaces whatever mailbox the body claims   // Oct 23 2026: store delivery emails (INTAKE_TOKEN or WORKER_SECRET)
         if (path === '/workorder/update')         return await updateRow(env, 'Work_Orders', body.id, body.fields);
         if (path === '/wo/max-price')             return await setWoMaxPrice(env, body);   // ADMIN-ONLY (not in ROLE_SCOPES): set / clear the vendor max price
@@ -10135,7 +10143,7 @@ async function createWorkOrder(env, body) {
 // 500 (the poller keeps retrying + emails Brett), and an SMS that did not go out is recorded and
 // returned as sms_sent:false (the poller emails Brett on that too).
 const INTAKE_TAB = 'Intake_Queue';
-const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At'];
+const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At','Tenant_ID','From_Last4','Media_JSON','Suggested_Trade','Reviewed_By','Reviewed_At','Possible_Dup_Of'];   // the last seven: queue #109 (tenant texts), added additively by ensureColumns
 let _intakeTabReady = false;
 const INTAKE_MAX_BODY = 60000;   // a real Buildium email is ~3-8KB; anything bigger is parked, never run through the parsers
 
@@ -10499,7 +10507,385 @@ async function intakeQueueList(env) {
   let all;
   try { all = await fetchTab(env, INTAKE_TAB); }
   catch (e) { if (isMissingTabError(e)) return json([]); throw e; }   // GET never creates the tab
-  return json(all.map(({ Raw_Body, Parsed_JSON, ...rest }) => rest).reverse());
+  return json(all.map(({ Raw_Body, Parsed_JSON, Media_JSON, ...rest }) => rest).reverse());
+}
+
+// ── TENANT TEXT -> DRAFT WORK ORDER IN A REVIEW LIST (queue #109, Nov 28 2026) ───────────────────────────────────────
+// A known tenant texts the Ridge Co number; the Hub keeps the words (and photo links) as a DRAFT row in Intake_Queue (Source "Tenant SMS")
+// and texts Brett a link to intake.html. Brett's tap on "Create work order" makes the WO. Nothing is dispatched, nothing is dropped.
+// Everything is OFF until Config sms_intake_enabled = TRUE (blank = the old behaviour for everyone). Phase 1 of the brief only.
+// Rules this block keeps: one sender (the tenant acknowledgement goes through smsGatedSend, never a direct webhook reply); a write is
+// read back before anything downstream fires; every failure is an Error row / failure-ledger entry; no full phone number is stored
+// in a log, a ledger row or Intake_Queue (only the last 4 digits); the review routes are admin-only (not in any portal scope).
+const SMS_INTAKE_SOURCE = 'Tenant SMS';
+const SMS_INTAKE_MAX_MEDIA = 10;
+const SMS_INTAKE_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
+const SMS_INTAKE_MAX_TEXT = 1500;
+const SMS_INTAKE_NEW_COLS = ['Tenant_ID', 'From_Last4', 'Media_JSON', 'Suggested_Trade', 'Reviewed_By', 'Reviewed_At', 'Possible_Dup_Of'];
+const SMS_INTAKE_DISMISS_REASONS = ['spam', 'wrong number', 'not maintenance', 'handled by phone'];
+const SMS_INTAKE_TRADE_WORDS = [
+  ['Plumbing', /\b(leak\w*|drip\w*|faucet|sink|toilet|clog\w*|clogged|drain\w*|pipe\w*|plumb\w*|water heater|hot water|shower|bathtub|tub|sewer|sewage|flood\w*|overflow\w*)\b/i],
+  ['Electrical', /\b(outlet\w*|electric\w*|breaker\w*|power out|no power|sparks?|sparking|light switch|wiring|gfci)\b/i],
+  ['HVAC', /\b(hvac|furnace|heat|heater|heating|a\/c|ac unit|air condition\w*|thermostat|no cool\w*|boiler|radiator)\b/i],
+  ['Appliance', /\b(fridge|refrigerator|freezer|stove|oven|range|dishwasher|washer|dryer|microwave|disposal)\b/i],
+  ['Locks', /\b(locked out|lockout|deadbolt|door lock|lock|key|keys)\b/i],
+  ['Pest Control', /\b(roach\w*|mice|mouse|rats?|rodent\w*|bed ?bugs?|ants|pests?|termite\w*|wasps?|bees)\b/i],
+  ['Roofing', /\b(roof|shingle\w*|gutter\w*)\b/i],
+  ['Windows', /\b(window\w*|screen door|glass)\b/i],
+];
+// PURE. One trade only when the words point at exactly one; unclear or mixed = '' (never guessed into the WO).
+function smsIntakeGuessTrade(text) {
+  const s = String(text == null ? '' : text);
+  const hits = SMS_INTAKE_TRADE_WORDS.filter(([, re]) => re.test(s)).map(([t]) => t);
+  return hits.length === 1 ? hits[0] : '';
+}
+// PURE. 'stop' | 'start' | 'help' | '' - the carrier keywords (English and Spanish). Never turned into a draft.
+function smsIntakeKeyword(body) {
+  const w = String(body == null ? '' : body).trim().toUpperCase().replace(/[^A-ZÑ]/g, '');
+  if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'ALTO'].includes(w)) return 'stop';
+  if (['START', 'UNSTOP', 'YESSTART'].includes(w)) return 'start';
+  if (['HELP', 'INFO', 'AYUDA'].includes(w)) return 'help';
+  return '';
+}
+// PURE. [{ url, type }] from Twilio's NumMedia / MediaUrl<i> / MediaContentType<i> (only twilio.com links are kept).
+function smsIntakeMedia(params) {
+  const n = Math.min(parseInt(params.get('NumMedia') || '0', 10) || 0, SMS_INTAKE_MAX_MEDIA), out = [];
+  for (let i = 0; i < n; i++) {
+    const url = String(params.get('MediaUrl' + i) || '').trim();
+    if (/^https:\/\/([a-z0-9-]+\.)*twilio\.com\//i.test(url)) out.push({ url, type: String(params.get('MediaContentType' + i) || '').slice(0, 60) });
+  }
+  return out;
+}
+// PURE. Basic auth for Twilio's media links (API key pair), UTF-8 safe encoder (no new btoa: test/bug-class-tripwires.test.mjs).
+function smsIntakeBasicAuth(env) { return 'Basic ' + bytesToB64(new TextEncoder().encode(`${env.TWILIO_API_SID}:${env.TWILIO_API_KEY}`)); }
+function smsIntakeJson(s, fallback) { try { const v = JSON.parse(String(s || '')); return v == null ? fallback : v; } catch (_) { return fallback; } }
+function smsIntakeEmptyReply() { return new Response('<?xml version="1.0" encoding="UTF-8"?><Response></Response>', { headers: { 'Content-Type': 'text/xml' } }); }
+const smsIntakeOn = (v) => String(v == null ? '' : v).trim().toUpperCase() === 'TRUE';
+const smsIntakeLast4 = (p) => String(p || '').replace(/\D/g, '').slice(-4);
+const smsIntakeFirstName = (t) => String((t && t.First_Name) || '').trim() || 'Tenant';
+// PURE. The text of the alert to Brett (plain ASCII, kept to one piece where the words allow).
+function smsIntakeAlertText(o) {
+  const n = o.media || 0;
+  return smsSanitizeText(`New text request: ${o.first}, ${o.where}: "${smsShort(o.text, 90)}"${n ? ' ' + n + ' photo' + (n === 1 ? '' : 's') : ''}. Review: ${PORTAL_BASE}/intake.html`);
+}
+
+async function smsIntakeFail(env, where, message, ctx, severity) {
+  const r = await reportFailure(env, { system: 'hub', source: 'sms-inbound', where, ref: '/sms-inbound', severity: severity || 'P1', message: smsMaskPhones(message), context: ctx || {} });
+  if (!r || !r.ok) console.error('[sms-intake] could not file failure ' + where + ': ' + message);
+  return r;
+}
+
+// Entry from handleInboundSMS (intake switched ON, sender is not "a vendor saying YES/NO"). Returns a Response, or null = carry on with the vendor code.
+async function smsIntakeRoute(env, c) {
+  const { params, from, bodyRaw, vendor, tenants } = c;
+  const sid = String(params.get('MessageSid') || params.get('SmsMessageSid') || '').trim();
+  const kw = smsIntakeKeyword(bodyRaw);
+  if (kw) return vendor ? null : smsIntakeEmptyReply();            // recorded in SMS_Logs by the caller; Twilio answers STOP/HELP itself
+  const media = smsIntakeMedia(params);
+  if (!bodyRaw && !media.length) return vendor ? null : smsIntakeEmptyReply();
+  const matches = from ? tenants.filter(t => normalizePhone(t.Phone) === from) : [];
+  const current = matches.filter(isTenantCurrent);
+  if (current.length === 1 && !vendor) return await smsIntakeGuard(env, c, sid, () => smsIntakeDraft(env, { ...c, sid, media, tenant: current[0] }));
+  if (current.length > 1 || (current.length >= 1 && vendor)) return await smsIntakeGuard(env, c, sid, () => smsIntakePark(env, { ...c, sid, media, reason: 'phone matches more than one person', tenant: null }));
+  if (!vendor) return await smsIntakeGuard(env, c, sid, () => smsIntakePark(env, { ...c, sid, media, reason: matches.length ? 'number belongs to a tenant who is no longer active' : 'unknown number', tenant: null }));
+  return null;                                                      // a vendor's free-text reply: the existing relay
+}
+
+// Any throw becomes ONE Error row per MessageSid + a ledger entry + one text to Brett, and Twilio still gets an empty answer (so it does not retry forever).
+async function smsIntakeGuard(env, c, sid, fn) {
+  try { return await fn(); }
+  catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await smsIntakeFail(env, 'sms_intake', 'A tenant text could not be turned into a draft: ' + msg, { message_sid: sid, from_last4: smsIntakeLast4(c.from) }, 'P1');
+    try {
+      await intakeEnsureTab(env);
+      const prior = (await fetchTab(env, INTAKE_TAB)).filter(q => q.Message_ID === sid && q.Status === 'Error');
+      if (!prior.length) {
+        const sms = await intakeSmsAdmin(env, `Tenant text NOT saved (ends ${smsIntakeLast4(c.from)}): ${msg}`.slice(0, 300), '', null);
+        await intakeAppendRow(env, { Received_At: new Date().toISOString(), Source: SMS_INTAKE_SOURCE, Message_ID: sid, Subject: 'Text', Status: 'Error', Reason: msg.slice(0, 400), SMS_Status: sms, From_Last4: smsIntakeLast4(c.from), Raw_Body: String(c.bodyRaw || '').slice(0, 45000), Processed_At: new Date().toISOString() });
+      }
+    } catch (e2) { await smsIntakeFail(env, 'sms_intake_error_row', 'Could not even save the Error row for a tenant text: ' + String((e2 && e2.message) || e2).slice(0, 200), { message_sid: sid }, 'P1'); }
+    return smsIntakeEmptyReply();
+  }
+}
+
+// A row Brett has to look at but nothing can be guessed for (unknown number, two people on one number).
+async function smsIntakePark(env, c) {
+  await intakeEnsureTab(env);
+  const queue = await fetchTab(env, INTAKE_TAB);
+  if (queue.find(q => q.Source === SMS_INTAKE_SOURCE && (q.Message_ID === c.sid || String(q.Parsed_JSON || '').includes('"' + c.sid + '"')))) return smsIntakeEmptyReply();   // Twilio re-delivery
+  const l4 = smsIntakeLast4(c.from);
+  // one row per number per 24 h for unknown numbers: later texts join it instead of making a pile
+  const day = queue.find(q => q.Source === SMS_INTAKE_SOURCE && q.Status === 'Parked' && q.From_Last4 === l4 && q.Reason === c.reason && Date.now() - Date.parse(q.Received_At || '') < 24 * 3600000);
+  if (day) {
+    const p = smsIntakeJson(day.Parsed_JSON, { sids: [], texts: [] }); p.sids = (p.sids || []).concat([c.sid]); p.texts = (p.texts || []).concat([{ at: new Date().toISOString(), body: c.bodyRaw }]);
+    const media = smsIntakeJson(day.Media_JSON, []).concat(c.media).slice(0, SMS_INTAKE_MAX_MEDIA);
+    await updateRow(env, INTAKE_TAB, day.ID, { Raw_Body: (String(day.Raw_Body || '') + '\n' + c.bodyRaw).trim().slice(0, 45000), Parsed_JSON: JSON.stringify(p).slice(0, 45000), Media_JSON: JSON.stringify(media), Processed_At: new Date().toISOString() });
+    const back = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(day.ID));
+    if (!back || !String(back.Parsed_JSON || '').includes('"' + c.sid + '"')) throw new Error('Intake_Queue row ' + day.ID + ' did not keep the added text');
+    return smsIntakeEmptyReply();
+  }
+  const rowId = await intakeAppendRow(env, { Received_At: new Date().toISOString(), Source: SMS_INTAKE_SOURCE, Message_ID: c.sid, Subject: 'Text from number ending ' + l4, Status: 'Parked', Reason: c.reason, Title: smsShort(c.bodyRaw, 80), SMS_Status: '', From_Last4: l4,
+    Parsed_JSON: JSON.stringify({ sids: [c.sid], texts: [{ at: new Date().toISOString(), body: c.bodyRaw }] }), Raw_Body: String(c.bodyRaw || '').slice(0, 45000), Media_JSON: JSON.stringify(c.media), Suggested_Trade: smsIntakeGuessTrade(c.bodyRaw), Processed_At: new Date().toISOString() });
+  // Brett is texted about a parked row only when he asked for it (Config sms_intake_unknown_text_brett), and "two people" rows always (they are rare and need a decision).
+  if (smsIntakeOn(c.cfg.sms_intake_unknown_text_brett) || c.reason === 'phone matches more than one person') {
+    const sms = await intakeSmsAdmin(env, smsSanitizeText(`Text from a number the Hub cannot place (ends ${l4}, ${c.reason}): "${smsShort(c.bodyRaw, 80)}". Review: ${PORTAL_BASE}/intake.html`), '', null);
+    await updateRow(env, INTAKE_TAB, rowId, { SMS_Status: sms });
+    if (sms !== 'sent') await smsIntakeFail(env, 'sms_intake_alert', 'The alert text to Brett for a parked tenant text did not send (' + sms + '). The row is on the review page.', { queue_id: rowId }, 'P2');
+  }
+  return smsIntakeEmptyReply();
+}
+
+async function smsIntakeDraft(env, c) {
+  const tenant = c.tenant, now = new Date().toISOString();
+  await intakeEnsureTab(env);
+  const queue = await fetchTab(env, INTAKE_TAB);
+  const mine = queue.filter(q => q.Source === SMS_INTAKE_SOURCE);
+  if (mine.find(q => q.Message_ID === c.sid || String(q.Parsed_JSON || '').includes('"' + c.sid + '"'))) return smsIntakeEmptyReply();   // Twilio re-delivery: first outcome stands, nothing written
+  const minutes = Math.max(1, parseInt(c.cfg.sms_intake_merge_minutes, 10) || 15);
+  const open = mine.filter(q => q.Status === 'Draft' && String(q.Tenant_ID) === String(tenant.ID) && Date.now() - Date.parse(q.Processed_At || q.Received_At || '') < minutes * 60000)
+    .sort((a, b) => Date.parse(b.Processed_At || b.Received_At || '') - Date.parse(a.Processed_At || a.Received_At || ''))[0];
+  if (open) {
+    const p = smsIntakeJson(open.Parsed_JSON, { sids: [open.Message_ID], texts: [] }); p.sids = (p.sids || []).concat([c.sid]); p.texts = (p.texts || []).concat([{ at: now, body: c.bodyRaw }]);
+    const media = smsIntakeJson(open.Media_JSON, []).concat(c.media).slice(0, SMS_INTAKE_MAX_MEDIA);
+    const joined = (String(open.Raw_Body || '') + (c.bodyRaw ? '\n' + c.bodyRaw : '')).trim().slice(0, 45000);
+    const u = await updateRow(env, INTAKE_TAB, open.ID, { Raw_Body: joined, Parsed_JSON: JSON.stringify(p).slice(0, 45000), Media_JSON: JSON.stringify(media), Suggested_Trade: open.Suggested_Trade || smsIntakeGuessTrade(joined), Processed_At: now });
+    const back = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(open.ID));
+    if (!u || u.status !== 200 || !back || !String(back.Parsed_JSON || '').includes('"' + c.sid + '"')) throw new Error('Intake_Queue draft ' + open.ID + ' did not keep the added text');
+    return smsIntakeEmptyReply();
+  }
+  const [properties, units] = await fetchTabs(env, ['Properties', 'Units']);
+  const property = properties.find(p => String(p.ID) === String(tenant.Property_ID)) || null;
+  const unit = tenant.Unit_ID ? units.find(u => String(u.ID) === String(tenant.Unit_ID)) : null;
+  const where = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : '(no property on file)';
+  let reason = '';
+  if (!property) reason = 'tenant has no property on file';
+  else if (!(await resolveTenantSubmitAccess(env, String(property.ID), tenant.Unit_ID || ''))) reason = 'tenant requests are switched off for this unit';
+  const rowId = await intakeAppendRow(env, { Received_At: now, Source: SMS_INTAKE_SOURCE, Message_ID: c.sid, Subject: 'Text from ' + smsIntakeFirstName(tenant), Status: 'Draft', Reason: reason, Property_ID: property ? property.ID : '', Unit_ID: tenant.Unit_ID || '', Address_Raw: where,
+    Title: smsShort(c.bodyRaw, 80) || '(photo only)', SMS_Status: 'pending', Parsed_JSON: JSON.stringify({ sids: [c.sid], texts: [{ at: now, body: c.bodyRaw }] }), Raw_Body: String(c.bodyRaw || '').slice(0, 45000),
+    Tenant_ID: tenant.ID, From_Last4: smsIntakeLast4(c.from), Media_JSON: JSON.stringify(c.media), Suggested_Trade: smsIntakeGuessTrade(c.bodyRaw), Processed_At: now });
+  // The row is on the page now. Only then: the alert to Brett, then (switch, default OFF) the tenant acknowledgement.
+  const sms = await intakeSmsAdmin(env, smsIntakeAlertText({ first: smsIntakeFirstName(tenant), where, text: c.bodyRaw || '(photo only)', media: c.media.length }), '', property);
+  await updateRow(env, INTAKE_TAB, rowId, { SMS_Status: sms });
+  if (sms !== 'sent') await smsIntakeFail(env, 'sms_intake_alert', 'The alert text to Brett for a new tenant text did not send (' + sms + '). The draft is on the review page.', { queue_id: rowId }, 'P2');
+  if (smsIntakeOn(c.cfg.sms_intake_ack_enabled) && !reason) {
+    try {
+      const es = String(tenant.Language || '').toLowerCase() === 'es';
+      const msg = SMS_MSG.tenantIntakeAck({ address: where, phone: c.cfg.emergency_phone || c.cfg.office_phone || '', es });
+      const r = await smsGatedSend(env, { wo_id: '', message_type: 'tenant_intake_ack', recipient_type: 'tenant', tenant, property, message_body: msg });
+      if (!r || !r.sent) await smsIntakeFail(env, 'sms_intake_ack', 'The acknowledgement text to a tenant was not sent (' + ((r && r.gate_snapshot) || 'unknown') + ').', { queue_id: rowId }, 'P3');
+    } catch (e) { await smsIntakeFail(env, 'sms_intake_ack', 'The acknowledgement text to a tenant failed: ' + String((e && e.message) || e).slice(0, 200), { queue_id: rowId }, 'P2'); }
+  }
+  return smsIntakeEmptyReply();
+}
+
+// ── The review routes (admin only) ──
+const smsIntakeIsOurs = (q) => q && q.Source === SMS_INTAKE_SOURCE;
+function smsIntakeCard(q, ctx) {
+  const media = smsIntakeJson(q.Media_JSON, []);
+  const tenant = ctx.tenants.find(t => String(t.ID) === String(q.Tenant_ID)) || null;
+  const first = tenant ? smsIntakeFirstName(tenant) : '';
+  const out = { id: String(q.ID), status: q.Status, reason: q.Reason || '', received_at: q.Received_At, last_at: q.Processed_At || q.Received_At, text: q.Raw_Body || '', title: q.Title || '', tenant_id: q.Tenant_ID || '', tenant_name: tenant ? (first + ' ' + String(tenant.Last_Name || '')).trim() : '', from_last4: q.From_Last4 || '',
+    property_id: q.Property_ID || '', unit_id: q.Unit_ID || '', address: q.Address_Raw || '', suggested_trade: q.Suggested_Trade || '', photo_count: media.length, photos_saved: smsIntakeJson(q.Parsed_JSON, {}).photos_saved || 0, wo_id: q.WO_ID || '', possible_dup_of: q.Possible_Dup_Of || '', sms_status: q.SMS_Status || '', reviewed_at: q.Reviewed_At || '' };
+  if (tenant && String(tenant.Language || '').toLowerCase() === 'es') out.language = 'es';
+  if (q.Status === 'Draft' || q.Status === 'Parked') {
+    out.open_wos = ctx.wos.filter(w => String(w.Voided || '').toUpperCase() !== 'TRUE' && !DIGEST_CLOSED.includes(w.Status) && (q.Unit_ID ? String(w.Unit_ID) === String(q.Unit_ID) : (q.Property_ID && String(w.Property_ID) === String(q.Property_ID)))).slice(-5).map(w => ({ id: w.ID, trade: w.Trade || '', status: w.Status || '', description: smsShort(w.Description, 70) }));
+    out.notify = smsIntakeNotifyReadout(ctx, q, tenant);
+  }
+  return out;
+}
+// Who would be texted if Brett creates this as a normal tenant request (read-only; same gate as the real sender).
+function smsIntakeNotifyReadout(ctx, q, tenant) {
+  const property = ctx.properties.find(p => String(p.ID) === String(q.Property_ID)) || null;
+  if (!property) return { tenant: 'No property on file: link the tenant first.', owner: '' };
+  const owner = ctx.owners.find(o => String(o.ID) === String(property.Owner_ID)) || null;
+  const t = tenant ? smsGatePreview({ cfg: ctx.cfg, kind: 'tenant', property, owner, tenant, now: new Date() }) : null;
+  const o = owner ? smsGatePreview({ cfg: ctx.cfg, kind: 'owner', property, owner, now: new Date() }) : null;
+  const ownerPrefers = owner && (owner.Notify_Method || 'sms') !== 'none';
+  return {
+    tenant: !tenant ? 'Tenant: not known.' : (t.will_send || t.will_send_later) ? 'Tenant: will be texted ("request received").' : 'Tenant: not texted (' + (t.reasons[0] ? t.reasons[0].text.replace(/\.$/, '') : t.outcome) + ').',
+    owner: !owner ? 'Owner: none on file.' : (!ownerPrefers ? 'Owner: not texted (owner texts are off for this owner).' : (o.will_send || o.will_send_later) ? 'Owner: may be texted, depending on their notification level.' : 'Owner: not texted (' + (o.reasons[0] ? o.reasons[0].text.replace(/\.$/, '') : o.outcome) + ').'),
+  };
+}
+// GET /sms-intake - drafts + parks + recent done, newest last-activity first. A failed read is an error, never an empty list.
+async function smsIntakeList(env) {
+  let all;
+  try { all = await fetchTab(env, INTAKE_TAB); }
+  catch (e) { if (isMissingTabError(e)) all = []; else throw e; }       // GET never creates the tab
+  const mine = all.filter(smsIntakeIsOurs);
+  const [cfg, tenants, properties, owners, wos] = await Promise.all([fetchConfig(env), fetchTab(env, 'Tenants'), fetchTab(env, 'Properties'), fetchTab(env, 'Owners'), fetchTab(env, 'Work_Orders')]);
+  const ctx = { cfg, tenants, properties, owners, wos };
+  const done = new Set(['Created', 'Added', 'Dismissed']);
+  const rows = mine.map(q => smsIntakeCard(q, ctx)).sort((a, b) => Date.parse(a.received_at || '') - Date.parse(b.received_at || ''));
+  return json({ ok: true, enabled: smsIntakeOn(cfg.sms_intake_enabled), ack_enabled: smsIntakeOn(cfg.sms_intake_ack_enabled), waiting: rows.filter(r => r.status === 'Draft'), parked: rows.filter(r => r.status === 'Parked' || r.status === 'Error'), done: rows.filter(r => done.has(r.status)).reverse().slice(0, 50) });
+}
+async function smsIntakeRowFor(env, id) {
+  await intakeEnsureTab(env);
+  const row = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(id));
+  if (!row || !smsIntakeIsOurs(row)) return null;
+  return row;
+}
+async function smsIntakeMark(env, row, fields) {
+  const u = await updateRow(env, INTAKE_TAB, row.ID, Object.assign({ Reviewed_By: 'admin', Reviewed_At: new Date().toISOString() }, fields));
+  const back = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(row.ID));
+  const want = fields.Status;
+  if (!u || u.status !== 200 || !back || (want && back.Status !== want)) throw new Error('Intake_Queue row ' + row.ID + ' did not save status ' + want);
+  return back;
+}
+// POST /sms-intake/confirm {id, trade?, priority?, description?, quiet?}
+async function smsIntakeConfirm(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status === 'Created' && row.WO_ID) return json({ success: true, duplicate: true, wo_id: row.WO_ID });
+  if (row.Status === 'Creating') return json({ error: 'this request is already being created - wait a moment and refresh' }, 409);
+  if (row.Status !== 'Draft') return json({ error: 'only a waiting request can be created (this one is ' + row.Status + (row.Status === 'Parked' ? '; link it to a tenant first' : '') + ')' }, 409);
+  if (!row.Property_ID) return json({ error: 'no property on file for this tenant - link the tenant first' }, 422);
+  const description = String(body.description != null ? body.description : row.Raw_Body || '').trim().slice(0, SMS_INTAKE_MAX_TEXT);
+  if (!description) return json({ error: 'description required' }, 400);
+  const priority = ['urgent', 'normal', 'low'].includes(String(body.priority || '').toLowerCase()) ? String(body.priority).toLowerCase() : 'normal';
+  const trade = String(body.trade != null ? body.trade : row.Suggested_Trade || '').trim().slice(0, 40);
+  const quiet = body.quiet === true || body.quiet === 'true';
+  await smsIntakeMark(env, row, { Status: 'Creating' });             // claim: a second tap sees "Creating" and does not make a second WO
+  let woId = '';
+  try {
+    const woBody = { property_id: row.Property_ID, unit_id: row.Unit_ID || '', tenant_id: row.Tenant_ID || '', type: quiet ? 'manual' : 'tenant', trade, priority, description, created_by: 'tenant-sms',
+      notes: 'Source: tenant text (ends ' + (row.From_Last4 || '----') + ') ' + String(row.Received_At || '').slice(0, 16).replace('T', ' ') + ' UTC' };
+    if (quiet) { woBody.tenant_notify_created = false; woBody.tenant_notify_updates = false; }
+    const cr = await createWorkOrder(env, woBody);
+    const cj = await cr.json();
+    if (cr.status !== 200 || !cj || cj.success !== true || !cj.id) throw new Error('createWorkOrder failed: ' + JSON.stringify(cj).slice(0, 200));
+    woId = cj.id;
+    await ensureColumns(env, 'Work_Orders', ['Source', 'Intake_Message_ID']);
+    await updateWOFields(env, woId, { Source: SMS_INTAKE_SOURCE, Intake_Message_ID: row.Message_ID });
+    const wo = (await fetchTab(env, 'Work_Orders')).find(w => String(w.ID) === String(woId));
+    if (!wo || wo.Source !== SMS_INTAKE_SOURCE || String(wo.Intake_Message_ID) !== String(row.Message_ID)) throw new Error(woId + ' did not read back with Source "Tenant SMS"');
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await smsIntakeFail(env, 'sms_intake_confirm', 'Create work order from a tenant text failed: ' + msg, { queue_id: String(row.ID), wo_id: woId }, 'P1');
+    try { await updateRow(env, INTAKE_TAB, row.ID, woId ? { Status: 'Created', WO_ID: woId, Reason: 'WO made but not verified: ' + msg.slice(0, 200) } : { Status: 'Draft', Reason: 'create failed: ' + msg.slice(0, 250) }); }
+    catch (e2) { await smsIntakeFail(env, 'sms_intake_confirm', 'Could not put the request row back after a failed create (row ' + row.ID + ' may be stuck on Creating).', { queue_id: String(row.ID) }, 'P1'); }
+    return json({ success: false, error: msg, wo_id: woId }, 500);
+  }
+  await smsIntakeMark(env, row, { Status: 'Created', WO_ID: woId, Reason: '' });
+  const photos = await smsIntakeCopyPhotos(env, row, woId);
+  return json({ success: true, wo_id: woId, quiet, photos });
+}
+// Copy the texted photos into the WO's Drive folder and log them in Attachments. A failure is reported on the row and can be retried; it never undoes the WO.
+async function smsIntakeCopyPhotos(env, rowIn, woId) {
+  const row = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(rowIn.ID)) || rowIn;
+  const media = smsIntakeJson(row.Media_JSON, []);
+  const parsed = smsIntakeJson(row.Parsed_JSON, {});
+  const doneUrls = new Set(parsed.photos_done || []);
+  const todo = media.filter(m => !doneUrls.has(m.url));
+  if (!todo.length) return { total: media.length, saved: media.length - todo.length, failed: 0 };
+  const errors = [];
+  let saved = 0;
+  try {
+    if (!env.TWILIO_API_SID || !env.TWILIO_API_KEY) throw new Error('Twilio API key not configured: cannot download the texted photos');
+    const propsRoot = env.DRIVE_PROPERTIES_ROOT; if (!propsRoot) throw new Error('DRIVE_PROPERTIES_ROOT not set');
+    const token = await getAccessToken(env); if (!token) throw new Error('no Google access token');
+    const prop = (await fetchTab(env, 'Properties')).find(p => String(p.ID) === String(row.Property_ID));
+    const propFolder = await findOrCreateFolder(token, (prop && prop.Address) || 'Unknown Property', propsRoot, propsRoot);
+    if (!propFolder || !propFolder.id) throw new Error('could not find or create the property folder');
+    const woFolder = await findOrCreateFolder(token, woId, propFolder.id);
+    if (!woFolder || !woFolder.id) throw new Error('could not find or create the WO folder');
+    const auth = smsIntakeBasicAuth(env);
+    let idx = (parsed.photos_done || []).length;
+    for (const m of todo) {
+      idx++;
+      try {
+        const r = await fetch(m.url, { headers: { Authorization: auth }, redirect: 'follow' });
+        if (!r.ok) throw new Error('Twilio answered ' + r.status);
+        const buf = await r.arrayBuffer();
+        if (buf.byteLength > SMS_INTAKE_MEDIA_MAX_BYTES) throw new Error('photo is over 5 MB (' + Math.round(buf.byteLength / 1048576) + ' MB)');
+        const mime = String(m.type || r.headers.get('content-type') || 'image/jpeg').split(';')[0];
+        const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'jpg';
+        const name = `tenant-text-${woId}-${idx}.${ext}`;
+        const up = await uploadFileToDrive(token, buf, name, mime, woFolder.id, propsRoot);
+        if (!up || !up.id) throw new Error('Drive upload failed');
+        await driveShareAnyone(token, up.id);
+        const ar = await addRow(env, 'Attachments', { WO_ID: woId, File_Name: name, File_Type: 'photo', Drive_File_ID: up.id, Drive_URL: up.webViewLink || up.id, Mime_Type: mime, Created_Date: new Date().toISOString().split('T')[0], Active: 'TRUE' });
+        if (!ar || ar.status !== 200) throw new Error('Attachments row did not save');
+        parsed.photos_done = (parsed.photos_done || []).concat([m.url]); saved++;
+      } catch (e) { errors.push('photo ' + idx + ': ' + String((e && e.message) || e).slice(0, 120)); }
+    }
+    if (woFolder.webViewLink) { await updateWOField(env, woId, 'Drive_Folder_URL', woFolder.webViewLink); await updateWOField(env, woId, 'Drive_Folder_ID', woFolder.id); }
+  } catch (e) { errors.push(String((e && e.message) || e).slice(0, 200)); }
+  const total = media.length, done = (parsed.photos_done || []).length;
+  parsed.photos_saved = done;
+  const reason = errors.length ? `${done} of ${total} photos saved (${errors.join('; ').slice(0, 300)})` : '';
+  try { await updateRow(env, INTAKE_TAB, row.ID, { Parsed_JSON: JSON.stringify(parsed).slice(0, 45000), Reason: reason }); }
+  catch (e) { errors.push('row note not saved: ' + String((e && e.message) || e).slice(0, 100)); }
+  if (errors.length) await smsIntakeFail(env, 'sms_intake_photos', `${done} of ${total} texted photos were saved to ${woId}: ${errors.join('; ').slice(0, 300)}`, { queue_id: String(row.ID), wo_id: woId }, 'P2');
+  return { total, saved: done, failed: total - done, errors };
+}
+// POST /sms-intake/retry-photos {id}
+async function smsIntakeRetryPhotos(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (!row.WO_ID || !['Created', 'Added'].includes(row.Status)) return json({ error: 'no work order yet' }, 409);
+  return json({ success: true, wo_id: row.WO_ID, photos: await smsIntakeCopyPhotos(env, row, row.WO_ID) });
+}
+// POST /sms-intake/add-to-wo {id, wo_id}
+async function smsIntakeAddToWO(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status === 'Added' && row.WO_ID === String(body.wo_id)) return json({ success: true, duplicate: true, wo_id: row.WO_ID });
+  if (row.Status !== 'Draft') return json({ error: 'only a waiting request can be added to a work order (this one is ' + row.Status + ')' }, 409);
+  const wo = (await fetchTab(env, 'Work_Orders')).find(w => String(w.ID) === String(body.wo_id));
+  if (!wo) return json({ error: 'work order not found: ' + body.wo_id }, 404);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(row.Tenant_ID));
+  const who = tenant ? (smsIntakeFirstName(tenant) + ' ' + String(tenant.Last_Name || '')).trim() : 'tenant';
+  const nr = await addWONote(env, { wo_id: wo.ID, note: String(row.Raw_Body || '(photo only)').slice(0, SMS_INTAKE_MAX_TEXT), author: who + ' (by text)', author_role: 'tenant-text' });
+  const nj = await nr.json();
+  if (nr.status !== 200 || (nj && nj.error)) { await smsIntakeFail(env, 'sms_intake_add_note', 'Could not add a tenant text to ' + wo.ID + ': ' + JSON.stringify(nj).slice(0, 200), { queue_id: String(row.ID) }, 'P1'); return json({ success: false, error: (nj && nj.error) || 'note not added' }, 500); }
+  await smsIntakeMark(env, row, { Status: 'Added', WO_ID: wo.ID });
+  return json({ success: true, wo_id: wo.ID, photos: await smsIntakeCopyPhotos(env, Object.assign({}, row, { Status: 'Added' }), wo.ID) });
+}
+// POST /sms-intake/dismiss {id, reason}  /  POST /sms-intake/restore {id}  - nothing is ever deleted
+async function smsIntakeDismiss(env, body) {
+  const reason = String((body && body.reason) || '').trim().toLowerCase();
+  if (!SMS_INTAKE_DISMISS_REASONS.includes(reason)) return json({ error: 'reason required: ' + SMS_INTAKE_DISMISS_REASONS.join(', ') }, 400);
+  const row = await smsIntakeRowFor(env, body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status === 'Dismissed') return json({ success: true, duplicate: true });
+  if (!['Draft', 'Parked', 'Error'].includes(row.Status)) return json({ error: 'this request is ' + row.Status }, 409);
+  await smsIntakeMark(env, row, { Status: 'Dismissed', Reason: 'dismissed: ' + reason + (row.Status === 'Parked' ? ' (was parked: ' + row.Reason + ')' : '') });
+  return json({ success: true });
+}
+async function smsIntakeRestore(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status !== 'Dismissed') return json({ error: 'only a dismissed request can be restored' }, 409);
+  await smsIntakeMark(env, row, { Status: row.Tenant_ID ? 'Draft' : 'Parked', Reason: row.Tenant_ID ? '' : 'restored: unknown number' });
+  return json({ success: true });
+}
+// POST /sms-intake/link {id, tenant_id} - a parked row (unknown number) becomes a normal draft for that tenant.
+async function smsIntakeLink(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status !== 'Parked') return json({ error: 'only a parked request can be linked' }, 409);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(body.tenant_id));
+  if (!tenant) return json({ error: 'tenant not found' }, 404);
+  const [properties, units] = await fetchTabs(env, ['Properties', 'Units']);
+  const property = properties.find(p => String(p.ID) === String(tenant.Property_ID));
+  const unit = tenant.Unit_ID ? units.find(u => String(u.ID) === String(tenant.Unit_ID)) : null;
+  await smsIntakeMark(env, row, { Status: 'Draft', Reason: '', Tenant_ID: tenant.ID, Property_ID: property ? property.ID : '', Unit_ID: tenant.Unit_ID || '', Address_Raw: property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : '' });
+  return json({ success: true });
+}
+// GET /sms-intake/media?id=&n= - admin-only proxy for one texted photo (never a public link). Only photos listed on the row can be fetched.
+async function smsIntakeMediaProxy(env, url) {
+  const row = await smsIntakeRowFor(env, url.searchParams.get('id'));
+  if (!row) return json({ error: 'request not found' }, 404);
+  const media = smsIntakeJson(row.Media_JSON, []);
+  const m = media[parseInt(url.searchParams.get('n') || '0', 10)];
+  if (!m) return json({ error: 'no such photo on this request' }, 404);
+  if (!env.TWILIO_API_SID || !env.TWILIO_API_KEY) return json({ error: 'Twilio API key not configured' }, 503);
+  const r = await fetch(m.url, { headers: { Authorization: smsIntakeBasicAuth(env) }, redirect: 'follow' });
+  if (!r.ok) return json({ error: 'Twilio answered ' + r.status + ' (photos expire after a while)' }, 502);
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength > SMS_INTAKE_MEDIA_MAX_BYTES) return json({ error: 'photo is over 5 MB' }, 413);
+  return new Response(buf, { headers: { 'Content-Type': String(m.type || r.headers.get('content-type') || 'image/jpeg').split(';')[0], 'Cache-Control': 'private, no-store' } });
 }
 
 // POST /workorder/self-serve { vendor_id, property_id, trade?, description, approval_source,
@@ -18348,8 +18734,18 @@ async function smsInboundSignatureGate(env, request, params) {
 async function handleInboundSMS(env, request) {
   const params=new URLSearchParams(await request.text());
   { const _sigDenied = await smsInboundSignatureGate(env, request, params); if (_sigDenied) return _sigDenied; }   // Nov 16 2026: Twilio signature check (log-only until Config SMS_INBOUND_SIGNATURE_MODE = enforce)
-  const from=params.get('From')||'', body=(params.get('Body')||'').trim().toUpperCase();
+  const from=params.get('From')||'', bodyRaw=(params.get('Body')||'').trim(), body=bodyRaw.toUpperCase();   // body = upper-cased copy for YES/NO only; bodyRaw is what gets stored and shown (queue #109)
   const vendors=await fetchTab(env,'Vendors'); const vendor=vendors.find(v=>v.Phone&&normalizePhone(v.Phone)===normalizePhone(from));
+  // queue #109: every accepted inbound text leaves one SMS_Logs row (last 4 digits + MessageSid only). A failed log write is reported by smsLogRecord.
+  await smsLogRecord(env, { WO_ID: '', Recipient_Type: 'inbound', Phone: '***' + smsIntakeLast4(from), Message: 'inbound text sid=' + String(params.get('MessageSid') || '') + (smsIntakeKeyword(bodyRaw) ? ' keyword=' + smsIntakeKeyword(bodyRaw) : ''), Status: 'received', Log_Source: 'sms-inbound', Message_Type: 'inbound' });
+  // queue #109: tenant texts become drafts in a review list, only when Config sms_intake_enabled = TRUE (blank = exactly the old behaviour below).
+  if (!(vendor && ['YES','Y','NO','N'].includes(body))) {
+    const _cfg = await fetchConfig(env);
+    if (smsIntakeOn(_cfg.sms_intake_enabled)) {
+      const _out = await smsIntakeRoute(env, { params, from: normalizePhone(from), bodyRaw, vendor, tenants: await fetchTab(env, 'Tenants'), cfg: _cfg });
+      if (_out) return _out;
+    }
+  }
   if(!vendor) return twilioResponse('Sorry, we could not find your vendor record. Please contact your coordinator.');
   const workorders=await fetchTab(env,'Work_Orders');
   const recentWO=workorders.filter(w=>w.Vendor_ID===vendor.ID&&w.Status==='Assigned').sort((a,b)=>new Date(b.Created_Date)-new Date(a.Created_Date))[0];
@@ -18369,8 +18765,8 @@ async function handleInboundSMS(env, request) {
     if(config.admin_phone) await sendSMS(env,config.admin_phone,`❌ ${vendorName} declined ${recentWO.ID}. Needs reassignment.`);
     return twilioResponse(vendor.Language==='es'?`Entendido. Su coordinador ha sido notificado.`:`Understood. Your coordinator has been notified.`);
   }
-  await logSMS(env,recentWO.ID,'vendor_reply',vendor.ID,from,body);
-  if(config.admin_phone) await sendSMS(env,config.admin_phone,`💬 ${vendorName} replied to ${recentWO.ID}: "${body}"`);
+  await logSMS(env,recentWO.ID,'vendor_reply',vendor.ID,from,bodyRaw);
+  if(config.admin_phone) await sendSMS(env,config.admin_phone,`💬 ${vendorName} replied to ${recentWO.ID}: "${bodyRaw}"`);
   return twilioResponse(`Message received. Your coordinator will follow up.`);
 }
 
@@ -43463,6 +43859,8 @@ function formatPhoneDisplay(phone) {
 // ONE place for the wording of the texts the demo "send me a test" button can send. The real handlers and the test button both build their text here,
 // so a test text is always the real copy and a wording change cannot drift between the two. Pure: every value arrives as a plain argument.
 const SMS_MSG = {
+  // queue #109: the optional acknowledgement to a tenant whose text became a draft (Config sms_intake_ack_enabled, default OFF). Deliberately does not say a work order exists yet.
+  tenantIntakeAck: (o) => o.es ? `Ridge Co: recibimos su mensaje sobre ${o.address}. Lo revisaremos y le daremos seguimiento.${o.phone ? ' Para una emergencia llame al ' + o.phone + '.' : ''}` : `Ridge Co: we got your message about ${o.address}. We will review it and follow up.${o.phone ? ' For an emergency call ' + o.phone + '.' : ''}`,
   ownerJobReceived: (o) => `Hi ${o.first}, new ${o.trade || 'General'} request from your tenant at ${o.where}: ${smsShort(o.description, 80) || '(no description)'}. We'll update you once it's scheduled. Ref: ${o.woId}.`,   // D-16: shortened, description cut to 80
   tenantJobReceived: (o) => `Hi ${o.first}, we've received your ${o.trade || 'General'} request at ${o.address} and it's pending assignment and scheduling. We'll be in touch. Ref: ${o.woId}. ${TENANT_STOP_NOTE}`,
   tenantJobAssigned: (o) => `Hi ${o.first}, your ${o.label} has been assigned to ${o.vendorName || 'a technician'}${o.vendorPhone ? ' (' + o.vendorPhone + ')' : ''}. They will contact you to schedule. Ref: ${o.woId}.`,
