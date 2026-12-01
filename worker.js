@@ -21105,6 +21105,7 @@ function schedJobDue(job, js, nowDate, aiPausedAt) {
   if (job.disabled) return null;                                  // turned off in the Apps Script JOBS table (enabled:false)
   if (job.gate === 'ai_paused' && !aiPausedAt) return null;       // gated job: costs nothing and writes nothing unless AI is paused
   if (job.kind === 'interval') {
+    if (schedQuietNow(job, nowDate)) return null;                  // queue #173: inside its quiet window - not due; no claim, no state write, no Sheets read
     const last = Date.parse(js.last_start || '');
     if (!isNaN(last) && last <= nowMs + 5 * 60000 && nowMs - last < job.every_min * 60000) return null;
     return { key: 'interval' };
