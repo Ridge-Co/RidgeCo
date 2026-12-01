@@ -5382,6 +5382,8 @@ async function receiptReconRefundReverse(env, body) {
 // stored Confirmed_Receipt_ID (every confirm/reassign from this build forward sets it); falls
 // back to signature matching (amount/store/date) for rows confirmed before that column existed.
 async function findReceiptForQueueRow(env, row) {
+  // Nov 30 2026: a split receipt wrote several Receipts rows (comma list); it has no single row to find, and the amount/store/date fallback below must never pick an unrelated one.
+  if (String(row.Confirmed_Receipt_ID || '').indexOf(',') >= 0) return null;
   const receipts = await fetchTab(env, 'Receipts');
   if (row.Confirmed_Receipt_ID) {
     const hit = receipts.find(rc => String(rc.ID) === String(row.Confirmed_Receipt_ID));
