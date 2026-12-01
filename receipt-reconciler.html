@@ -1374,8 +1374,10 @@ function rowCard(r){
   if (isCompany && isPendingLike) {
     html += '<div class="rc-fields">'
       + '<div class="full"><label>Property (optional — leave blank for general Ridge Co overhead)</label><select id="'+idAttr+'-prop" onchange="refreshUnitSelect(\''+r.ID+'\')">'+propertyOptions(propId)+'</select></div>'
-      + '<div class="full"><label class="rc-closed-toggle" style="display:inline-flex;min-height:44px"><input type="checkbox" id="'+idAttr+'-bill" onchange="toggleBillCustomer(\''+r.ID+'\')"> Bill this to a customer instead (pick a unit and work order)</label></div>'
-      + '<div class="full rc-fields" id="'+idAttr+'-billbox" style="display:none">'
+      // Nov 30 2026 (Brett): "business expense" is only a suggestion (a BMORE/1864 hint on the receipt), not a decision. The unit and work-order pickers are ALWAYS shown, so any
+      // receipt can be billed to a property/unit/work order without first finding a hidden checkbox. Two buttons below: business expense (no work order) or bill to the picked work order.
+      + '<div class="full rc-sub">Suggested as a business expense. Not confirmed. To bill a customer instead, pick the property, a unit (optional) and a work order, then use "Bill to this work order".</div>'
+      + '<div class="full rc-fields" id="'+idAttr+'-billbox">'
       + '<div><label>Unit (optional)</label><select id="'+idAttr+'-unit" onchange="refreshWoSelect(\''+r.ID+'\')">'+unitOptions(propId, '')+'</select></div>'
       + '<div><label>Work order</label><select id="'+idAttr+'-wo" onchange="document.getElementById(\''+idAttr+'-wo-manual\').value=\'\';checkManualWo(\''+r.ID+'\')"></select></div>'
       + '<div class="full"><label class="rc-closed-toggle" style="display:inline-flex"><input type="checkbox" id="'+idAttr+'-showclosed" onchange="refreshWoSelect(\''+r.ID+'\')"> Also show older closed work orders</label></div>'
