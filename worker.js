@@ -5514,6 +5514,7 @@ async function receiptReconReassign(env, body) {
   const row = rows.find(r => String(r.ID) === String(id));
   if (!row) return json({ error: 'queue row not found' }, 404);
   if (row.Status !== 'confirmed') return json({ error: `only a confirmed row can be reassigned (this one is ${row.Status || 'pending'})` }, 409);
+  if (String(row.Confirmed_Receipt_ID || '').indexOf(',') >= 0) return json({ error: 'This receipt was split across several places, so it cannot be reassigned as one. Use "Undo confirmation" first, then handle it as one receipt.', code: 'split_no_reassign' }, 409);
 
   if (wo_id) {
     const workorders = await fetchTab(env, 'Work_Orders');
