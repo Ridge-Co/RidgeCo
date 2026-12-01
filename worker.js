@@ -28078,7 +28078,7 @@ async function qbBatchList(env) {
   try { [receipts, queue] = await Promise.all([fetchTab(env, 'Receipts'), fetchTab(env, 'Receipt_Recon_Queue')]); }
   catch (e) { return json({ ok: false, error: 'Could not read Receipts: ' + String(e && e.message || e) }, 500); }
   const [properties, workorders] = await Promise.all([fetchTabSoft(env, 'Properties', { where: 'qbBatchList:Properties', severity: 'P2' }).then(r => r.rows), fetchTabSoft(env, 'Work_Orders', { where: 'qbBatchList:Work_Orders', severity: 'P2' }).then(r => r.rows)]);   // a failed read is reported; the list still shows with blank WO/property text
-  const qByReceipt = new Map(); for (const q of queue) { if (q.Confirmed_Receipt_ID && ['confirmed', 'attached_only'].includes(q.Status)) qByReceipt.set(String(q.Confirmed_Receipt_ID), q); }
+  const qByReceipt = new Map(); for (const q of queue) { if (q.Confirmed_Receipt_ID && ['confirmed', 'attached_only'].includes(q.Status)) String(q.Confirmed_Receipt_ID).split(',').map(x => x.trim()).filter(Boolean).forEach(rid => qByReceipt.set(rid, q)); }   // a split receipt lists several ids (comma list); each part links back to the one queue row
   const propById = new Map(properties.map(p => [String(p.ID), p])), woById = new Map(workorders.map(w => [String(w.ID), w]));
   const items = receipts.filter(r => qbBatchWaiting(r))
     .map(r => qbBatchListItem(r, qByReceipt.get(String(r.ID)) || null, r.WO_ID ? woById.get(String(r.WO_ID)) : null, r.Property_ID ? propById.get(String(r.Property_ID)) : null))
