@@ -427,6 +427,12 @@ function checkJobs_() {
       if (!validAt_(j.at)) problems.push(label + ': at must look like \'07:00\' (24-hour, Eastern time).');
       if (hasDay && DAYS[j.day] === undefined) problems.push(label + ': day must be one of Sun Mon Tue Wed Thu Fri Sat.');
     }
+    if (j.quiet !== undefined) {
+      if (j.run !== 'hub') problems.push(label + ': "quiet" only works on rows that run inside the Hub (run: \'hub\').');
+      else if (!hasEvery) problems.push(label + ': "quiet" only goes with every_min (a daily or weekly job runs once at its own time).');
+      else if (j.name === 'door_watchdog') problems.push(label + ': the door-code watchdog must keep running all night. Remove "quiet".');
+      else if (!parseQuiet_(j.quiet)) problems.push(label + ': quiet must look like \'23:00-06:00\' (24-hour Eastern time, start and end different).');
+    }
     if (j.weekdays !== undefined) {
       if (j.weekdays !== true) problems.push(label + ': weekdays must be true (Monday to Friday) or left out.');
       if (hasDay) problems.push(label + ': use EITHER day OR weekdays, not both.');
