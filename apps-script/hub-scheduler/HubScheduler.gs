@@ -160,7 +160,7 @@ var GH_NO_RUN_MIN     = 20;                // a dispatched workflow that shows n
 var GH_STUCK_MIN      = 90;                // a run still not finished after this long is reported
 var DAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 var DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-var JOB_FIELDS = ['name', 'run', 'what', 'enabled', 'every_min', 'at', 'day', 'weekdays', 'repo', 'workflow', 'ref', 'inputs'];
+var JOB_FIELDS = ['name', 'run', 'what', 'enabled', 'every_min', 'at', 'day', 'weekdays', 'repo', 'workflow', 'ref', 'inputs', 'quiet'];
 
 function props_() { return PropertiesService.getScriptProperties(); }
 
