@@ -21256,6 +21256,7 @@ function schedApplyOverrides(jobs, raw) {
     if (o.every_min !== undefined) { j.every_min = o.every_min <= 1 ? 1 : o.every_min - 1; j.every_human = o.every_min; }
     if (o.at !== undefined) j.at = o.at;
     if (o.dow !== undefined) j.dow = o.dow;
+    if (o.quiet !== undefined) j.quiet = o.quiet;
     return j;
   });
   return { jobs: out, applied, errors };
