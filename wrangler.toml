@@ -51,6 +51,19 @@ class_name = "ReadMeterStore"
 tag = "v1"
 new_sqlite_classes = ["ReadMeterStore"]
 
+# ── Tasks app store (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0) ──
+# One SQLite Durable Object (class TasksStore, exported from worker.js) holds the Tasks app's lists, projects, tasks, notes, login and Google bridge state.
+# Staging and production are separate Workers, so each gets its own copy (idFromName "tasks-v1"). Only PRODUCTION is ever connected to Google.
+# !! ROLLBACK WARNING: migration v2 creates the class. The class must stay exported from worker.js FOREVER; rolling back to code from before v2 is not allowed
+# (Cloudflare would refuse the deploy, and the stored tasks would be unreachable).
+[[durable_objects.bindings]]
+name = "TASKS_STORE"
+class_name = "TasksStore"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["TasksStore"]
+
 # Git auto-deploy connected via Cloudflare Workers Builds (July 19, 2026).
 
 # ── Environment variables & secrets (managed in the Cloudflare dashboard) ──
