@@ -21268,7 +21268,7 @@ function schedEffective(state) {
 }
 function schedExpected(job) {
   if (job.disabled) return 'DISABLED (enabled:false in the JOBS table)';
-  if (job.kind === 'interval') return job.every_human ? `every ${job.every_human} min` : `every ${job.every_min}+ min`;
+  if (job.kind === 'interval') return (job.every_human ? `every ${job.every_human} min` : `every ${job.every_min}+ min`) + (job.quiet ? `, paused ${job.quiet} ET` : '');
   if (job.kind === 'daily') return `daily after ${job.at} ET`;
   return `${SCHED_DOW_NAMES[job.dow]} after ${job.at} ET`;
 }
