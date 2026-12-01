@@ -1,0 +1,375 @@
+/* Tasks app client (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0). Offline-first: the whole local copy lives in IndexedDB, every change goes to an outbox
+ * that is pushed at once and retried; the Worker (/tasks/*) is the source of truth. No framework, no CDN, no build step. */
+(function (root) {
+  'use strict';
+  /* ---------- pure helpers (also unit-tested in node: test/tasks-client.test.mjs) ---------- */
+  var B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  function ulid() { var t = '', n = Date.now(), i; for (i = 0; i < 10; i++) { t = B32[n % 32] + t; n = Math.floor(n / 32); } var r = new Uint8Array(16); (root.crypto || require('crypto').webcrypto).getRandomValues(r); var s = ''; for (i = 0; i < 16; i++) s += B32[r[i] % 32]; return t + s; }
+  function etToday(d) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d || new Date()); }
+  function addDays(date, n) { var d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  /** Battery meter state. pct = done/total. Amber: no activity for stuckDays or a subtask overdue. Red: the project itself is overdue. Grey: Someday. */
+  function meterState(p) {
+    var total = p.total || 0, done = p.done || 0, filled = total ? Math.round(done / total * 10) : 0, cls = 'ok', icon = '';
+    if (p.someday) cls = 'grey';
+    else if (p.projectOverdue) { cls = 'red'; icon = '⚠'; }
+    else if (p.subtaskOverdue || (p.idleDays != null && p.idleDays >= (p.stuckDays || 7))) { cls = 'amber'; icon = '⚠'; }
+    return { filled: filled, total: total, done: done, cls: cls, icon: icon, label: done + '/' + total };
+  }
+  function meterHtml(m) {
+    var segs = ''; for (var i = 0; i < 10; i++) segs += '<span class="seg' + (i < m.filled ? ' f' : '') + '"></span>';
+    return '<span class="batt ' + m.cls + '" role="meter" aria-valuemin="0" aria-valuemax="' + m.total + '" aria-valuenow="' + m.done + '" aria-label="' + m.label + ' done"><span class="body">' + segs + '</span><span class="cap"></span></span> <span>' + m.label + '</span>' + (m.icon ? ' <span title="' + (m.cls === 'red' ? 'overdue' : 'stuck or has an overdue step') + '">' + m.icon + '</span>' : '');
+  }
+  /** Quick add parsing: #tag and @list inline; a due word or @list in a note flips it to a task (R24). */
+  function parseQuick(text, mode) {
+    var tags = [], list = null, out = String(text || '');
+    out = out.replace(/(^|\s)#([\w\-]+)/g, function (m, sp, t) { tags.push(t); return sp; });
+    out = out.replace(/(^|\s)@([\w\-]+)/g, function (m, sp, l) { list = l; return sp; });
+    var due = null, today = etToday(), dm = /(^|\s)(today|tomorrow|\d{4}-\d{2}-\d{2})(?=\s|$)/i.exec(out);
+    if (dm) { var w = dm[2].toLowerCase(); due = w === 'today' ? today : w === 'tomorrow' ? addDays(today, 1) : w; out = out.replace(dm[0], dm[1]); }
+    out = out.replace(/\s+/g, ' ').trim();
+    return { title: out, tags: tags, list: list, due: due, mode: (list || due) ? 'task' : mode };
+  }
+  /** Today buckets from plain task rows. Waiting items resurface on resurface_at. */
+  function todayBuckets(tasks, statusById, today, filters) {
+    var b = { overdue: [], due: [], followups: [], pinned: [], claude: [] };
+    tasks.forEach(function (t) {
+      if (t.trashed_at || t.archived_at) return; var st = statusById[t.status_id] || {}; if (st.is_done) return;
+      if (filters && filters.tagIds && filters.tagIds.length && !filters.tagIds.every(function (id) { return (t._tags || []).indexOf(id) >= 0; })) return;
+      if (t.due && t.due < today) b.overdue.push(t); else if (t.due === today) b.due.push(t);
+      if (/^waiting/i.test(st.name || '') && t.resurface_at && t.resurface_at <= today) b.followups.push(t);
+      if (t.pinned || t.priority === 1) b.pinned.push(t);
+      if (String(t.source || '').indexOf('agent:') === 0 && !t.opened_at) b.claude.push(t);
+    });
+    return b;
+  }
+  var pure = { ulid: ulid, etToday: etToday, addDays: addDays, meterState: meterState, meterHtml: meterHtml, parseQuick: parseQuick, todayBuckets: todayBuckets };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = pure; return; }
+  root.TasksPure = pure;
+
+  /* ---------- app ---------- */
+  var PARAMS = new URLSearchParams(location.search), STAGING = PARAMS.has('staging');
+  var API = PARAMS.get('api') || (STAGING ? 'https://maintenance-hub-staging.brett-2f8.workers.dev' : 'https://maintenance-hub.brett-2f8.workers.dev');
+  var CONNECT_URL = 'https://script.google.com/a/macros/bmoremanagement.com/s/AKfycbzltTOJzjv_rkHUGeWpzcVLIoB2qnUEcFuPIun-Iw12FC-71jL0vIREmElTIKKk6PBu2w/exec';
+  var TABLES = ['lists', 'projects', 'tasks', 'notes', 'statuses', 'facets', 'tags', 'people', 'shares', 'settings'];
+  var S = { rows: {}, cursor: 0, outbox: [], session: '', device: '', route: 'today', listId: null, projectId: null, quickMode: 'note', archived: true, q: '', filters: { tagIds: [] }, openGroups: {}, lastSync: 0, syncState: 'ok', failures: 0, lastError: '', storeDown: false, lastInteract: Date.now() };
+  TABLES.forEach(function (t) { S.rows[t] = {}; });
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var report = function (where, msg) { try { if (window.hubReportFailure) window.hubReportFailure('tasks:' + where, String(msg).slice(0, 300)); } catch (e) { console.error('tasks report failed', e); } };   // silent-ok: the failure reporter itself failing has nowhere else to go
+
+  /* IndexedDB: one key/value store; whole local copy is loaded into memory at start */
+  var idb = null;
+  function idbOpen() { return new Promise(function (res, rej) { var r = indexedDB.open('tasks-app', 1); r.onupgradeneeded = function () { r.result.createObjectStore('kv'); }; r.onsuccess = function () { idb = r.result; res(); }; r.onerror = function () { rej(r.error); }; }); }
+  function kvGet(k) { return new Promise(function (res) { var q = idb.transaction('kv').objectStore('kv').get(k); q.onsuccess = function () { res(q.result); }; q.onerror = function () { res(undefined); }; }); }
+  function kvSet(k, v) { return new Promise(function (res) { var tx = idb.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = res; tx.onerror = res; }); }
+  var saveTimer = null;
+  function persist() { clearTimeout(saveTimer); saveTimer = setTimeout(function () { kvSet('rows', S.rows); kvSet('cursor', S.cursor); kvSet('outbox', S.outbox); kvSet('session', S.session); kvSet('device', S.device); }, 150); }
+  function persistNow() { kvSet('outbox', S.outbox); kvSet('rows', S.rows); }
+
+  /* ---------- local reads ---------- */
+  function all(t) { return Object.keys(S.rows[t]).map(function (k) { return S.rows[t][k]; }); }
+  function live(t) { return all(t).filter(function (r) { return !r.trashed_at; }); }
+  function tagIdsOf(r) { try { return JSON.parse(r.tag_ids || '[]'); } catch (e) { return []; } }   // silent-ok: a malformed tag list reads as no tags
+  function statusMap() { var m = {}; all('statuses').forEach(function (s) { m[s.id] = s; }); return m; }
+  function statusByName(n) { return all('statuses').filter(function (s) { return s.name.toLowerCase().indexOf(n.toLowerCase()) === 0 && !s.hidden; })[0]; }
+  function doneStatus() { return all('statuses').filter(function (s) { return s.is_done && !s.hidden; }).sort(function (a, b) { return a.sort - b.sort; })[0]; }
+  function todoStatus() { return all('statuses').filter(function (s) { return !s.is_done && s.is_active && !s.hidden; }).sort(function (a, b) { return a.sort - b.sort; })[0]; }
+  function setting(k, d) { var r = S.rows.settings[k]; return r && r.value != null ? r.value : d; }
+  function tagName(id) { var t = S.rows.tags[id]; return t ? t.name : ''; }
+
+  /* ---------- mutations: apply locally at once, queue for the server ---------- */
+  function mutate(op, table, id, fields) {
+    var now = Date.now(), m = { client_id: 'c' + ulid(), op: op, table: table, id: id, fields: fields || {}, edited_at: now };
+    var row = S.rows[table][id];
+    if (op === 'upsert') { row = row || { id: id, created: now }; Object.keys(m.fields).forEach(function (k) { row[k] = (m.fields[k] && typeof m.fields[k] === 'object') ? JSON.stringify(m.fields[k]) : m.fields[k]; }); row.updated = now; row._pending = true; S.rows[table][id] = row; }
+    else if (row) { row.trashed_at = op === 'trash' ? now : null; row._pending = true; }
+    S.outbox.push(m); persistNow(); schedulePush(); return m;
+  }
+  function toast(msg, undo) { var t = $('toast'); t.innerHTML = '<span>' + esc(msg) + '</span>' + (undo ? '<button id="undo">Undo</button>' : ''); t.hidden = false; if (undo) $('undo').onclick = function () { undo(); t.hidden = true; }; clearTimeout(toast.t); toast.t = setTimeout(function () { t.hidden = true; }, 6000); }
+  function trash(table, id, label) { mutate('trash', table, id); render(); toast((label || 'Item') + ' moved to Trash', function () { mutate('restore', table, id); render(); }); }
+
+  /* ---------- sync ---------- */
+  var pushing = false, pushTimer = null, pullTimer = null;
+  function api(method, path, body) {
+    var h = { 'Content-Type': 'application/json', 'X-Tasks-Device': S.device };
+    if (S.session) h['X-Tasks-Session'] = S.session;
+    return fetch(API + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' }).then(function (r) { return r.text().then(function (t) { var j = null; try { j = JSON.parse(t); } catch (e) { j = null; } return { status: r.status, j: j }; }); });
+  }
+  function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 120); banner(); }
+  function push() {
+    if (pushing || !S.outbox.length || !S.session) return Promise.resolve();
+    if (!navigator.onLine) { banner(); return Promise.resolve(); }
+    pushing = true; var batch = S.outbox.slice(0, 100);
+    return api('POST', '/tasks/push', { mutations: batch }).then(function (r) {
+      pushing = false;
+      if (r.status === 401) { S.session = ''; persist(); showLogin(); return; }   // outbox is kept; pushes after login (R26)
+      if (r.status === 503 && r.j && r.j.store === false) { S.storeDown = true; render(); return; }
+      if (r.status >= 400 || !r.j || !r.j.results) throw new Error('push HTTP ' + r.status);
+      var byId = {}; r.j.results.forEach(function (x) { byId[x.client_id] = x; });
+      S.outbox = S.outbox.filter(function (m) { var x = byId[m.client_id]; if (!x) return true; if (x.ok) { if (x.row && S.rows[m.table]) { var row = x.row; S.rows[m.table][row.id] = row; } return false; } m.error = x.error; m.tries = (m.tries || 0) + 1; return m.tries < 5; });   // a refused mutation is dropped after 5 tries and reported, never retried forever
+      r.j.results.forEach(function (x) { if (!x.ok) report('push_refused', x.error); });
+      S.failures = 0; S.syncState = 'ok'; S.lastSync = Date.now(); persistNow(); persist(); banner(); render(); if (S.outbox.length) schedulePush();
+    }).catch(function (e) { pushing = false; S.failures++; S.syncState = 'bad'; S.lastError = String(e.message || e); banner(); if (S.failures === 3) report('push_failing', S.lastError); setTimeout(push, Math.min(60000, 2000 * Math.pow(2, S.failures))); });
+  }
+  function pull() {
+    if (!S.session || !navigator.onLine) return Promise.resolve();
+    return api('GET', '/tasks/pull?since=' + S.cursor).then(function (r) {
+      if (r.status === 401) { S.session = ''; persist(); showLogin(); return; }
+      if (r.status === 503 && r.j && r.j.store === false) { S.storeDown = true; render(); return; }
+      if (!r.j || !r.j.tables) throw new Error('pull HTTP ' + r.status);
+      var pendingIds = {}; S.outbox.forEach(function (m) { pendingIds[m.table + ':' + m.id] = 1; });
+      TABLES.forEach(function (t) { (r.j.tables[t] || []).forEach(function (row) { if (!pendingIds[t + ':' + row.id]) S.rows[t][row.id] = row; }); });
+      (r.j.purged || []).forEach(function (p) { if (S.rows[p.table]) delete S.rows[p.table][p.id]; });
+      S.cursor = r.j.cursor; S.lastSync = Date.now(); S.syncState = 'ok'; S.failures = 0; persist(); banner(); render(); if (r.j.more) return pull();
+    }).catch(function (e) { S.syncState = 'bad'; S.lastError = String(e.message || e); banner(); });
+  }
+  function pullLoop() {   // R27: 8 s while visible and active, 60 s while visible but idle, never while hidden
+    clearTimeout(pullTimer);
+    var wait = (Date.now() - S.lastInteract < 120000) ? 8000 : 60000;
+    pullTimer = setTimeout(function () { if (!document.hidden) pull().then(pullLoop, pullLoop); else pullLoop(); }, wait);
+  }
+  function banner() {
+    var b = $('banner'), n = S.outbox.length, txt = '', cls = 'banner';
+    if (!navigator.onLine) { txt = 'Offline – ' + n + ' change' + (n === 1 ? '' : 's') + ' waiting'; cls += ' off'; }
+    else if (S.syncState === 'bad') { txt = 'Sync failed – retrying (tap for details)'; cls += ' bad'; }
+    else if (n) txt = 'Syncing ' + n + ' change' + (n === 1 ? '' : 's') + '…';
+    else if (S.lastSync) txt = 'Synced ' + Math.max(0, Math.round((Date.now() - S.lastSync) / 1000)) + 's ago';
+    b.hidden = !txt || (!n && S.syncState === 'ok' && navigator.onLine && Date.now() - S.lastSync > 20000); b.className = cls; b.textContent = txt;
+    b.onclick = function () { if (S.syncState === 'bad') alert('Last error: ' + S.lastError + '\nWaiting changes: ' + n + ' (kept safe on this device).'); };
+  }
+  setInterval(banner, 5000);
+
+  /* ---------- screens ---------- */
+  function quickBar() {
+    return '<div class="bar noprint"><input id="qa" placeholder="Quick add: type or paste…  #tag @list" autocomplete="off" enterkeyhint="done"><button id="qm" class="chip ' + (S.quickMode === 'task' ? 'on' : '') + '">' + (S.quickMode === 'task' ? 'Task' : 'Note') + '</button><button id="mic" title="Dictate">🎤</button><button class="btn pri" id="qgo">+</button></div>';
+  }
+  function bindQuick() {
+    var qa = $('qa'); if (!qa) return;
+    var mode = function () { var p = parseQuick(qa.value, S.quickMode); var chip = $('qm'); chip.className = 'chip ' + (p.mode === 'task' ? 'on' : ''); chip.textContent = p.mode === 'task' ? 'Task' : 'Note'; return p; };
+    qa.oninput = mode; qa.onkeydown = function (e) { if (e.key === 'Enter') go(); };
+    $('qm').onclick = function () { S.quickMode = S.quickMode === 'task' ? 'note' : 'task'; mode(); };
+    $('qgo').onclick = go;
+    $('mic').onclick = function () { var SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) { toast('Dictation is not available in this browser. Use the keyboard mic.'); return; } var r = new SR(); r.lang = 'en-US'; r.onresult = function (e) { qa.value += (qa.value ? ' ' : '') + e.results[0][0].transcript; mode(); }; r.onerror = function (e) { toast('Dictation failed: ' + e.error); }; r.start(); };
+    function go() {
+      var raw = qa.value; if (!raw.trim()) return; var p = parseQuick(raw, S.quickMode); var tagIds = [];
+      p.tags.forEach(function (name) { var f = freeTag(name); if (f) tagIds.push(f); });
+      var list = p.list ? live('lists').filter(function (l) { return l.name.toLowerCase().replace(/\s+/g, '-').indexOf(p.list.toLowerCase()) === 0; })[0] : null;
+      if (p.mode === 'task') {
+        var t0 = todoStatus(); var dupe = live('tasks').some(function (t) { return t.title === p.title && t.list_id === (list ? list.id : S.listId) && Date.now() - (t.created || 0) < 60000; });
+        if (dupe && !confirm('You just added "' + p.title + '". Add it again?')) return;   // B17
+        mutate('upsert', 'tasks', ulid(), { title: p.title || raw, list_id: list ? list.id : (S.route === 'lists' ? S.listId : null), project_id: S.route === 'projects' ? S.projectId : null, status_id: t0 && t0.id, due: p.due, tag_ids: tagIds, sort: Date.now() / 1e6, source: 'app' });
+      } else mutate('upsert', 'notes', ulid(), { title: '', body: p.title || raw, tag_ids: tagIds, source: 'app' });
+      qa.value = ''; mode(); render(); qa.focus();
+    }
+  }
+  function freeTag(name) {
+    var clean = name.replace(/^#/, ''), ex = all('tags').filter(function (t) { return t.name.toLowerCase() === clean.toLowerCase(); })[0]; if (ex) return ex.id;
+    var f = all('facets').filter(function (x) { return x.name === 'Free tags'; })[0]; if (!f) { f = { id: ulid() }; mutate('upsert', 'facets', f.id, { name: 'Free tags', single: 0, sort: 99 }); }
+    var id = ulid(); mutate('upsert', 'tags', id, { facet_id: f.id, name: clean, sort: 99 }); return id;
+  }
+  function tagPills(r) { return tagIdsOf(r).map(function (id) { return '<span class="tag">' + esc(tagName(id)) + '</span>'; }).join(''); }
+  function taskRow(t) {
+    var st = statusMap()[t.status_id] || {}, done = !!st.is_done, flag = t._pending ? '' : '';
+    var chips = (st.name && !done && st.name !== 'To do' ? '<span class="tag">' + esc(st.name) + '</span>' : '') + (t.due ? '<span class="tag">' + esc(t.due) + '</span>' : '') + (t.wo_ids ? '<span class="tag">' + esc(t.wo_ids) + '</span>' : '') + tagPills(t);
+    var err = S.outbox.some(function (m) { return m.id === t.id && m.tries >= 3; }) ? '<span class="dot" title="Not saved to the server yet"></span>' : '';
+    return '<div class="row" data-id="' + t.id + '" draggable="true"><button class="cb ' + (done ? 'on' : '') + '" data-act="tick" aria-label="Done"><i></i></button><div class="tt ' + (done ? 'done' : '') + '" data-act="edit">' + esc(t.title) + '<div>' + chips + '</div></div>' + err + '<button data-act="menu" aria-label="More">⋯</button></div>';
+  }
+  function bindRows(scope) {
+    scope.querySelectorAll('.row[data-id]').forEach(function (row) {
+      var id = row.getAttribute('data-id');
+      row.querySelector('[data-act=tick]').onclick = function () { var t = S.rows.tasks[id], st = statusMap()[t.status_id] || {}; var tgt = st.is_done ? (S.rows.statuses[t.prev_status_id] ? t.prev_status_id : todoStatus().id) : doneStatus().id; mutate('upsert', 'tasks', id, { status_id: tgt, completed_at: st.is_done ? null : Date.now(), prev_status_id: st.is_done ? t.prev_status_id : t.status_id }); render(); };
+      row.querySelector('[data-act=edit]').onclick = function () { var t = S.rows.tasks[id], v = prompt('Edit task', t.title); if (v != null && v.trim()) { mutate('upsert', 'tasks', id, { title: v.trim() }); render(); } };
+      row.querySelector('[data-act=menu]').onclick = function () { taskMenu(id); };
+      row.ondragstart = function (e) { e.dataTransfer.setData('text/plain', id); };
+      row.ondragover = function (e) { e.preventDefault(); };
+      row.ondrop = function (e) { e.preventDefault(); var from = e.dataTransfer.getData('text/plain'); if (from && from !== id) reorder(from, id); };
+    });
+  }
+  function reorder(fromId, beforeId) { var b = S.rows.tasks[beforeId], prev = live('tasks').filter(function (t) { return t.list_id === b.list_id && t.id !== fromId && (t.sort || 0) < (b.sort || 0); }).sort(function (x, y) { return y.sort - x.sort; })[0]; mutate('upsert', 'tasks', fromId, { sort: ((prev ? prev.sort : (b.sort || 0) - 1) + (b.sort || 0)) / 2 }); render(); }
+  function taskMenu(id) {
+    var t = S.rows.tasks[id], opts = ['1 Status', '2 Due date', '3 Tags', '4 Move to list/project', '5 Move up', '6 Move down', '7 WO numbers', '8 Delete'];
+    var c = prompt(esc2(t.title) + '\n' + opts.join('\n'), '1'); if (!c) return; c = c.trim()[0];
+    if (c === '1') { var names = all('statuses').filter(function (s) { return !s.hidden; }).sort(function (a, b) { return a.sort - b.sort; }); var n = prompt(names.map(function (s, i) { return (i + 1) + ' ' + s.name; }).join('\n')); var s = names[Number(n) - 1]; if (s) { var f = { status_id: s.id, completed_at: s.is_done ? Date.now() : null }; if (/^waiting/i.test(s.name)) f.resurface_at = addDays(etToday(), Number(setting('resurface_days', 3))); mutate('upsert', 'tasks', id, f); } }
+    else if (c === '2') { var d = prompt('Due date (YYYY-MM-DD, empty clears)', t.due || ''); if (d != null) mutate('upsert', 'tasks', id, { due: d.trim() || null }); }
+    else if (c === '3') { var tg = prompt('Add tags (names, comma separated; # = new free tag)'); if (tg) { var ids = tagIdsOf(t); tg.split(',').forEach(function (x) { x = x.trim(); if (x) { var tid = freeTag(x); if (ids.indexOf(tid) < 0) ids.push(tid); } }); mutate('upsert', 'tasks', id, { tag_ids: ids }); } }
+    else if (c === '4') { var ls = live('lists'), ps = live('projects'); var pick = prompt(ls.map(function (l, i) { return 'L' + (i + 1) + ' ' + l.name; }).concat(ps.map(function (p, i) { return 'P' + (i + 1) + ' ' + p.title; })).join('\n'), ''); if (pick) { var k = pick.trim().toUpperCase(), i = Number(k.slice(1)) - 1; if (k[0] === 'L' && ls[i]) mutate('upsert', 'tasks', id, { list_id: ls[i].id, project_id: null }); if (k[0] === 'P' && ps[i]) mutate('upsert', 'tasks', id, { project_id: ps[i].id, list_id: ps[i].list_id }); } }
+    else if (c === '5' || c === '6') { var sib = live('tasks').filter(function (x) { return x.list_id === t.list_id && x.project_id === t.project_id; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); }); var ix = sib.findIndex(function (x) { return x.id === id; }), o = sib[ix + (c === '5' ? -1 : 1)]; if (o) mutate('upsert', 'tasks', id, { sort: ((o.sort || 0) + (sib[ix + (c === '5' ? -2 : 2)] ? sib[ix + (c === '5' ? -2 : 2)].sort : (o.sort + (c === '5' ? -1 : 1)))) / 2 }); }
+    else if (c === '7') { var w = prompt('WO numbers (e.g. WO-1130, WO-1131)', t.wo_ids || ''); if (w != null) mutate('upsert', 'tasks', id, { wo_ids: w.trim() }); }
+    else if (c === '8') { trash('tasks', id, 'Task'); return; }
+    render();
+  }
+  function esc2(s) { return String(s).replace(/\n/g, ' '); }
+
+  function viewLists() {
+    var ls = live('lists').filter(function (l) { return !l.archived; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0) || a.name.localeCompare(b.name); });
+    if (!S.listId || !S.rows.lists[S.listId]) S.listId = ls[0] && ls[0].id;
+    var sm = statusMap(), tasks = live('tasks').filter(function (t) { return t.list_id === S.listId && !t.project_id && !t.archived_at; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
+    var open = tasks.filter(function (t) { return !(sm[t.status_id] || {}).is_done; }), done = tasks.filter(function (t) { return (sm[t.status_id] || {}).is_done; });
+    var h = '<div class="noprint">' + ls.map(function (l) { return '<button class="chip ' + (l.id === S.listId ? 'on' : '') + '" data-list="' + l.id + '">' + esc(l.name) + '</button>'; }).join('') + '<button class="chip" id="newlist">+ List</button></div>';
+    h += '<div id="rows">' + (open.length ? open.map(taskRow).join('') : '<p class="muted">Nothing here. Type above and switch the chip to Task.</p>') + '</div>';
+    if (done.length) h += '<h2><button class="chip" id="donetog">' + (S.openGroups.done ? '▾' : '▸') + ' Done (' + done.length + ')</button></h2>' + (S.openGroups.done ? done.map(taskRow).join('') : '');
+    return h;
+  }
+  function projectStats(p) {
+    var sm = statusMap(), subs = live('tasks').filter(function (t) { return t.project_id === p.id && !t.archived_at || (t.project_id === p.id && sm[t.status_id] && sm[t.status_id].is_done); }), today = etToday();
+    var done = subs.filter(function (t) { return (sm[t.status_id] || {}).is_done; }).length, last = Math.max.apply(null, [p.updated || 0].concat(subs.map(function (t) { return t.last_touched || t.updated || 0; })));
+    var next = subs.filter(function (t) { return !(sm[t.status_id] || {}).is_done; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); })[0];
+    var pinned = p.pinned_next_task_id && S.rows.tasks[p.pinned_next_task_id]; if (pinned && !(sm[pinned.status_id] || {}).is_done) next = pinned;
+    return { total: subs.length, done: done, next: next, idleDays: Math.floor((Date.now() - last) / 86400000), subtaskOverdue: subs.some(function (t) { return t.due && t.due < today && !(sm[t.status_id] || {}).is_done; }), projectOverdue: !!(p.due && p.due < today), someday: /someday/i.test((sm[p.status_id] || {}).name || ''), stuckDays: Number(setting('stuck_days', 7)) };
+  }
+  function viewProjects() {
+    if (S.projectId && S.rows.projects[S.projectId]) return viewProject(S.rows.projects[S.projectId]);
+    var ps = live('projects').filter(function (p) { return !p.archived_at; }), sm = statusMap();
+    var h = '<h2>Projects <button class="btn noprint" id="newproj">+ New</button></h2>';
+    if (!ps.length) return h + '<p class="muted">No projects yet. A project is a task with steps. Tap + New.</p>';
+    return h + '<div class="grid">' + ps.map(function (p) { var st = projectStats(p), m = meterState(st); return '<div class="card" data-proj="' + p.id + '"><h3>' + esc(p.title) + '</h3><div class="meter">' + meterHtml(m) + '</div><div class="muted">Next: ' + (st.next ? esc(st.next.title) : '—') + '</div><div class="muted">' + esc((sm[p.status_id] || {}).name || '') + ' · updated ' + (st.idleDays <= 0 ? 'today' : st.idleDays + 'd ago') + '</div><div>' + tagPills(p) + '</div></div>'; }).join('') + '</div>';
+  }
+  function viewProject(p) {
+    var st = projectStats(p), m = meterState(st), subs = live('tasks').filter(function (t) { return t.project_id === p.id; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
+    var sm = statusMap(), notes = live('notes').filter(function (n) { return n.project_id === p.id; });
+    var prompt2 = st.total && st.done === st.total ? '<div class="card">All steps are done. <button class="btn" id="closeproj">Close project</button> <span class="muted">or add more below.</span></div>' : '';
+    return '<p><button class="btn noprint" id="back">← Projects</button></p><h2 id="ptitle" data-edit>' + esc(p.title) + '</h2><div class="meter">' + meterHtml(m) + '</div>' + prompt2 +
+      '<textarea id="pnotes" placeholder="Project notes" style="width:100%;min-height:80px;font-size:16px">' + esc(p.notes || '') + '</textarea>' +
+      '<h2>Steps</h2><div id="rows">' + subs.map(taskRow).join('') + '</div><div class="bar noprint"><input id="newstep" placeholder="Add a step, then Enter"></div>' +
+      '<h2>Notes</h2>' + (notes.length ? notes.map(function (n) { return '<div class="card">' + esc(n.body) + '</div>'; }).join('') : '<p class="muted">Linked notes show here.</p>') + '<p><button class="btn noprint" id="delproj">Move project to Trash</button></p>';
+  }
+  function viewNotes() {
+    var ns = live('notes').filter(function (n) { return !n.archived_at; }).sort(function (a, b) { return (b.pinned || 0) - (a.pinned || 0) || (b.updated || 0) - (a.updated || 0); });
+    return '<h2>Notes</h2>' + (ns.length ? '<div class="grid">' + ns.map(function (n) { return '<div class="card" data-note="' + n.id + '" style="' + (n.color ? 'background:' + esc(n.color) : '') + '"><input class="nt" value="' + esc(n.title || '') + '" placeholder="Title" style="width:100%;border:0;font-weight:700;font-size:16px;background:none"><textarea class="nb">' + esc(n.body || '') + '</textarea><div>' + tagPills(n) + '</div><div class="row noprint" style="border:0"><button data-n="copy">Copy</button><button data-n="pin">' + (n.pinned ? 'Unpin' : 'Pin') + '</button><button data-n="task">→ Task</button><button data-n="del">Delete</button></div></div>'; }).join('') + '</div>' : '<p class="muted">No notes yet. Paste anything in the bar above and press Enter.</p>');
+  }
+  function searchLocal(q, archived) {
+    var toks = q.toLowerCase().split(/\s+/).filter(Boolean), sm = statusMap();
+    var hit = function (r, fields) { var txt = (fields.map(function (f) { return r[f] || ''; }).join(' ') + ' ' + tagIdsOf(r).map(tagName).join(' ')).toLowerCase(), norm = txt.replace(/[^a-z0-9\s]+/g, ''); return toks.every(function (t) { return txt.indexOf(t) >= 0 || norm.indexOf(t.replace(/[^a-z0-9]+/g, '')) >= 0; }); };
+    var ok = function (r) { return !r.trashed_at && (archived || !r.archived_at); };
+    return { tasks: all('tasks').filter(function (r) { return ok(r) && hit(r, ['title', 'notes', 'wo_ids']); }), notes: all('notes').filter(function (r) { return ok(r) && hit(r, ['title', 'body']); }), projects: all('projects').filter(function (r) { return ok(r) && hit(r, ['title', 'notes']); }), sm: sm };
+  }
+  function viewSearch() {
+    var res = S.q ? searchLocal(S.q, S.archived) : null;
+    var h = '<div class="bar"><input id="sq" value="' + esc(S.q) + '" placeholder="Search tasks, notes, projects…"><button class="chip ' + (S.archived ? 'on' : '') + '" id="arch">Include archived</button></div>';
+    if (!res) return h + '<p class="muted">Search covers everything, including finished and archived items.</p>';
+    h += '<h2>Tasks (' + res.tasks.length + ')</h2>' + res.tasks.map(function (t) { return '<div class="row"><div class="tt ' + ((res.sm[t.status_id] || {}).is_done ? 'done' : '') + '">' + esc(t.title) + (t.archived_at ? ' <span class="tag">archived</span>' : '') + '<div class="muted">' + esc((t.notes || '').slice(0, 100)) + '</div></div></div>'; }).join('');
+    h += '<h2>Notes (' + res.notes.length + ')</h2>' + res.notes.map(function (n) { return '<div class="card">' + esc(n.title) + ' ' + esc((n.body || '').slice(0, 200)) + '</div>'; }).join('');
+    h += '<h2>Projects (' + res.projects.length + ')</h2>' + res.projects.map(function (p) { return '<div class="card">' + esc(p.title) + '</div>'; }).join('');
+    return h + '<p class="muted noprint"><button class="btn" id="srv">Search the server too</button></p><div id="srvres"></div>';
+  }
+  function viewToday() {
+    var tasks = live('tasks').map(function (t) { t._tags = tagIdsOf(t); return t; }), b = todayBuckets(tasks, statusMap(), etToday(), S.filters);
+    var chips = ['Where', 'Device'].map(function (fn) { var f = all('facets').filter(function (x) { return x.name === fn; })[0]; return f ? all('tags').filter(function (t) { return t.facet_id === f.id && !t.hidden; }).map(function (t) { return '<button class="chip ' + (S.filters.tagIds.indexOf(t.id) >= 0 ? 'on' : '') + '" data-ftag="' + t.id + '">' + esc(t.name) + '</button>'; }).join('') : ''; }).join(' ');
+    var sec = function (title, arr, extra) { return arr.length ? '<h2>' + title + ' (' + arr.length + ')</h2>' + arr.map(function (t) { return taskRow(t) + (extra ? extra(t) : ''); }).join('') : ''; };
+    var h = '<h2 class="noprint">Today <button class="btn" onclick="window.print()">Print</button></h2><div class="noprint">' + chips + '</div>';
+    h += sec('Added by Claude', b.claude, function (t) { return '<div class="muted"><button data-open="' + t.id + '">Got it</button></div>'; });
+    h += sec('Overdue', b.overdue) + sec('Due today', b.due);
+    h += sec('Follow up?', b.followups, function (t) { return '<div class="noprint" data-fu="' + t.id + '"><button>Done</button> <button>Snooze 3d</button> <button>Still waiting</button></div>'; });
+    h += sec('Pinned / P1', b.pinned);
+    var top5 = live('projects').filter(function (p) { return !p.archived_at; }).map(function (p) { return { p: p, st: projectStats(p) }; }).sort(function (a, b2) { return b2.st.total - a.st.total; }).slice(0, 5);
+    if (top5.length) h += '<h2>Projects</h2>' + top5.map(function (x) { return '<div class="row"><div class="tt">' + esc(x.p.title) + '</div><div>' + meterHtml(meterState(x.st)) + '</div></div>'; }).join('');
+    if (!b.claude.length && !b.overdue.length && !b.due.length && !b.followups.length && !b.pinned.length) h += '<p class="muted">Nothing due. Add a due date to a task, or pin one, and it shows here.</p>';
+    return h;
+  }
+  function viewSettings() {
+    var sts = all('statuses').filter(function (s) { return !s.hidden; }).sort(function (a, b) { return a.sort - b.sort; });
+    var h = '<h2>Settings</h2><h2>Statuses</h2>' + sts.map(function (s) { return '<div class="row"><span class="tag" style="background:' + esc(s.color) + ';color:#fff">' + esc(s.name) + '</span><span class="muted">' + (s.is_done ? 'counts as done' : '') + '</span><span style="flex:1"></span><button data-hide-status="' + s.id + '">Remove</button></div>'; }).join('') + '<p><button class="btn" id="addstatus">+ Add status</button></p>';
+    h += '<h2>Facets & tags</h2>' + all('facets').filter(function (f) { return !f.hidden; }).sort(function (a, b) { return a.sort - b.sort; }).map(function (f) { return '<div class="card"><b>' + esc(f.name) + '</b>' + (f.single ? ' <span class="muted">(pick one)</span>' : '') + '<div>' + all('tags').filter(function (t) { return t.facet_id === f.id && !t.hidden; }).map(function (t) { return '<span class="tag">' + esc(t.name) + '</span>'; }).join('') + '</div><button data-addtag="' + f.id + '">+ Tag</button></div>'; }).join('') + '<p><button class="btn" id="addfacet">+ Add facet</button></p>';
+    h += '<h2>Lists</h2>' + live('lists').map(function (l) { return '<div class="row"><div class="tt">' + esc(l.name) + '</div><label class="muted"><input type="checkbox" data-gl="' + l.id + '" ' + (l.show_google ? 'checked' : '') + '> Show in Google Tasks</label></div>'; }).join('') + '<p><button class="btn" id="newlist2">+ List</button></p>';
+    h += '<h2>Automation numbers</h2>' + [['resurface_days', 'Follow-up after (days) when Waiting'], ['stale_days', 'Sweep: untouched for (days)'], ['archive_days', 'Archive Done after (days)'], ['stuck_days', 'Project is stuck after (days)']].map(function (x) { return '<div class="row"><div class="tt">' + x[1] + '</div><input type="number" data-set="' + x[0] + '" value="' + esc(setting(x[0], '')) + '" style="width:80px;min-height:44px;font-size:16px"></div>'; }).join('');
+    h += '<h2>Sync health</h2><div id="health" class="card muted">Loading…</div><p><button class="btn" id="connect">Connect Google Tasks</button> <button class="btn" id="applyimp">Apply import</button></p>';
+    h += '<h2>Signed-in devices</h2><div id="devices" class="muted">Loading…</div><h2>Password</h2><p><button class="btn" id="chpw">Change password</button> <button class="btn" id="logout">Sign out</button></p>';
+    return h;
+  }
+  function loadSettingsExtras() {
+    api('GET', '/tasks/settings/sync-health').then(function (r) {
+      var el = $('health'); if (!el) return; if (!r.j || !r.j.health) { el.textContent = 'Could not load (HTTP ' + r.status + ')'; return; }
+      var x = r.j.health, mins = x.last_good_run ? Math.round((Date.now() - x.last_good_run) / 60000) : null;
+      el.innerHTML = 'Bridge: <b>' + esc(r.j.mode) + '</b> · last good run: ' + (mins == null ? 'never' : mins + ' min ago') + ' · waiting to send to Google: ' + x.pending_to_google + ' · projects whose next step is not in Google: ' + x.next_step_not_in_google + ' · search: ' + esc(x.fts) + ' · requests today: ' + x.requests_today + (x.last_errors && x.last_errors.length ? '<br><span style="color:#b42318">Errors: ' + esc(JSON.stringify(x.last_errors)) + '</span>' : '') + (r.j.import ? '<br><b>Import ready:</b> ' + r.j.import.totals.tasks + ' tasks in ' + r.j.import.totals.lists + ' lists (' + r.j.import.totals.open + ' open, ' + r.j.import.totals.completed + ' completed). Check these, then tap Apply import.' : '');
+    }).catch(function (e) { var el = $('health'); if (el) el.textContent = 'Could not load: ' + e.message; });
+    api('GET', '/tasks/auth/sessions').then(function (r) { var el = $('devices'); if (!el || !r.j) return; el.innerHTML = (r.j.sessions || []).map(function (s) { return '<div class="row"><div class="tt">' + esc(s.device) + (s.id === r.j.current ? ' (this device)' : '') + '<div class="muted">last used ' + new Date(s.last_seen).toLocaleString() + '</div></div>' + (s.id === r.j.current ? '' : '<button data-revoke="' + s.id + '">Sign out</button>') + '</div>'; }).join(''); el.querySelectorAll('[data-revoke]').forEach(function (b) { b.onclick = function () { api('POST', '/tasks/auth/revoke', { id: b.getAttribute('data-revoke') }).then(loadSettingsExtras); }; }); });
+  }
+
+  function bindView() {
+    var m = $('main');
+    m.querySelectorAll('[data-list]').forEach(function (b) { b.onclick = function () { S.listId = b.getAttribute('data-list'); render(); }; });
+    var nl = $('newlist') || $('newlist2'); if (nl) nl.onclick = function () { var n = prompt('List name'); if (n && n.trim()) { var id = ulid(); mutate('upsert', 'lists', id, { name: n.trim(), sort: 50, show_google: 0 }); S.listId = id; render(); } };
+    if ($('donetog')) $('donetog').onclick = function () { S.openGroups.done = !S.openGroups.done; render(); };
+    bindRows(m);
+    m.querySelectorAll('[data-proj]').forEach(function (c) { c.onclick = function () { S.projectId = c.getAttribute('data-proj'); render(); }; });
+    if ($('newproj')) $('newproj').onclick = function () { var n = prompt('Project name'); if (n && n.trim()) { var id = ulid(), t0 = todoStatus(); mutate('upsert', 'projects', id, { title: n.trim(), status_id: t0 && t0.id }); S.projectId = id; render(); } };
+    if ($('back')) $('back').onclick = function () { S.projectId = null; render(); };
+    if ($('closeproj')) $('closeproj').onclick = function () { mutate('upsert', 'projects', S.projectId, { archived_at: Date.now() }); S.projectId = null; render(); };
+    if ($('delproj')) $('delproj').onclick = function () { var id = S.projectId; S.projectId = null; trash('projects', id, 'Project'); };
+    if ($('ptitle')) $('ptitle').onclick = function () { var v = prompt('Project name', S.rows.projects[S.projectId].title); if (v && v.trim()) { mutate('upsert', 'projects', S.projectId, { title: v.trim() }); render(); } };
+    if ($('pnotes')) $('pnotes').onchange = function () { mutate('upsert', 'projects', S.projectId, { notes: this.value }); };
+    if ($('newstep')) $('newstep').onkeydown = function (e) { if (e.key === 'Enter' && this.value.trim()) { var t0 = todoStatus(), p = S.rows.projects[S.projectId]; mutate('upsert', 'tasks', ulid(), { title: this.value.trim(), project_id: S.projectId, list_id: p.list_id, status_id: t0 && t0.id, sort: Date.now() / 1e6, source: 'app' }); render(); var n = $('newstep'); if (n) n.focus(); } };
+    m.querySelectorAll('[data-note]').forEach(function (c) {
+      var id = c.getAttribute('data-note'), tmr = null, save = function () { clearTimeout(tmr); tmr = setTimeout(function () { mutate('upsert', 'notes', id, { title: c.querySelector('.nt').value, body: c.querySelector('.nb').value }); }, 600); };
+      c.querySelector('.nt').oninput = save; c.querySelector('.nb').oninput = save;
+      c.querySelectorAll('[data-n]').forEach(function (b) { b.onclick = function () { var a = b.getAttribute('data-n'), n = S.rows.notes[id];
+        if (a === 'copy') { var txt = (n.title ? n.title + '\n' : '') + n.body; (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { toast('Copied'); }, function () { var ta = c.querySelector('.nb'); ta.select(); document.execCommand('copy'); toast('Copied'); }); }
+        else if (a === 'pin') { mutate('upsert', 'notes', id, { pinned: n.pinned ? 0 : 1 }); render(); }
+        else if (a === 'task') { var t0 = todoStatus(); mutate('upsert', 'tasks', ulid(), { title: (n.title || n.body.split('\n')[0]).slice(0, 200), notes: n.body, status_id: t0 && t0.id, tag_ids: n.tag_ids, source: 'note:' + id }); mutate('trash', 'notes', id); render(); toast('Converted to a task'); }
+        else if (a === 'del') trash('notes', id, 'Note'); }; });
+    });
+    if ($('sq')) { $('sq').oninput = function () { S.q = this.value; var pos = this.selectionStart; render(); var s = $('sq'); if (s) { s.focus(); s.setSelectionRange(pos, pos); } }; $('arch').onclick = function () { S.archived = !S.archived; render(); }; if ($('srv')) $('srv').onclick = function () { api('GET', '/tasks/search?q=' + encodeURIComponent(S.q) + '&archived=' + (S.archived ? 1 : 0)).then(function (r) { $('srvres').innerHTML = r.j ? '<h2>On the server</h2>' + ['tasks', 'notes', 'projects'].map(function (k) { return (r.j[k] || []).map(function (x) { return '<div class="card">' + esc(x.title || x.body) + '</div>'; }).join(''); }).join('') : 'Search failed'; }); }; }
+    m.querySelectorAll('[data-ftag]').forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-ftag'), i = S.filters.tagIds.indexOf(id); if (i >= 0) S.filters.tagIds.splice(i, 1); else S.filters.tagIds.push(id); render(); }; });
+    m.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { mutate('upsert', 'tasks', b.getAttribute('data-open'), { opened_at: Date.now() }); render(); }; });
+    m.querySelectorAll('[data-fu]').forEach(function (d) { var id = d.getAttribute('data-fu'), bs = d.querySelectorAll('button'); bs[0].onclick = function () { mutate('upsert', 'tasks', id, { status_id: doneStatus().id, completed_at: Date.now() }); render(); }; bs[1].onclick = function () { mutate('upsert', 'tasks', id, { resurface_at: addDays(etToday(), 3) }); render(); }; bs[2].onclick = function () { mutate('upsert', 'tasks', id, { resurface_at: addDays(etToday(), Number(setting('resurface_days', 3))) }); render(); }; });
+    if ($('addstatus')) $('addstatus').onclick = function () { var n = prompt('Status name'); if (n && n.trim()) { var d = confirm('Does this status mean DONE? (OK = yes, Cancel = no)'); mutate('upsert', 'statuses', ulid(), { name: n.trim(), color: '#6b7280', sort: 20, is_done: d ? 1 : 0, is_active: d ? 0 : 1 }); render(); } };
+    m.querySelectorAll('[data-hide-status]').forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-hide-status'), used = live('tasks').filter(function (t) { return t.status_id === id; }).length, others = all('statuses').filter(function (s) { return s.id !== id && !s.hidden; }); if (used) { var to = prompt(used + ' tasks use this status. Move them to which?\n' + others.map(function (s, i) { return (i + 1) + ' ' + s.name; }).join('\n')); var s2 = others[Number(to) - 1]; if (!s2) return; live('tasks').filter(function (t) { return t.status_id === id; }).forEach(function (t) { mutate('upsert', 'tasks', t.id, { status_id: s2.id }); }); } mutate('upsert', 'statuses', id, { hidden: 1 }); render(); }; });
+    if ($('addfacet')) $('addfacet').onclick = function () { var n = prompt('Facet name (e.g. Season)'); if (n && n.trim()) { mutate('upsert', 'facets', ulid(), { name: n.trim(), single: confirm('Pick only ONE tag per item in this facet? (OK = yes)') ? 1 : 0, sort: 30 }); render(); } };
+    m.querySelectorAll('[data-addtag]').forEach(function (b) { b.onclick = function () { var n = prompt('Tag name'); if (n && n.trim()) { mutate('upsert', 'tags', ulid(), { facet_id: b.getAttribute('data-addtag'), name: n.trim(), sort: 50 }); render(); } }; });
+    m.querySelectorAll('[data-gl]').forEach(function (c) { c.onchange = function () { mutate('upsert', 'lists', c.getAttribute('data-gl'), { show_google: c.checked ? 1 : 0 }); }; });
+    m.querySelectorAll('[data-set]').forEach(function (i) { i.onchange = function () { mutate('upsert', 'settings', i.getAttribute('data-set'), { value: i.value }); }; });
+    if ($('connect')) $('connect').onclick = function () { api('POST', '/tasks/settings/connect').then(function (r) { if (r.j && r.j.code) window.open(CONNECT_URL + '?connect=' + r.j.code, '_blank'); else toast('Could not start connect: ' + (r.j && r.j.error)); }); };
+    if ($('applyimp')) $('applyimp').onclick = function () { if (!confirm('Apply the import? Check the counts under Sync health first.')) return; api('POST', '/tasks/settings/apply-import').then(function (r) { toast(r.j && r.j.ok ? (r.j.match ? 'Import applied. Bridge is on.' : 'Imported, but the counts do not match. Check Sync health.') : 'Failed: ' + (r.j && r.j.error)); pull(); }); };
+    if ($('logout')) $('logout').onclick = function () { api('POST', '/tasks/auth/logout').then(function () { S.session = ''; persist(); showLogin(); }); };
+    if ($('chpw')) $('chpw').onclick = function () { var o = prompt('Current password'); if (!o) return; var n = prompt('New password (10+ characters)'); if (!n) return; api('POST', '/tasks/auth/change-password', { old_password: o, password: n }).then(function (r) { toast(r.j && r.j.ok ? 'Password changed' : 'Failed: ' + (r.j && r.j.error)); }); };
+    if (S.route === 'settings') loadSettingsExtras();
+    bindQuick();
+  }
+  var NAV = [['today', 'Today'], ['lists', 'Lists'], ['projects', 'Projects'], ['notes', 'Notes'], ['search', 'Search'], ['settings', 'Settings']];
+  function render() {
+    if (S.storeDown) { var f = $('full'); f.hidden = false; f.innerHTML = '<div><h2>Tasks is not available</h2><p>The Tasks store is not connected on the server. The problem was reported automatically. Your changes are safe on this device.</p><button class="btn" onclick="location.reload()">Try again</button></div>'; return; }
+    if (!S.session) return;
+    $('full').hidden = true; var nav = $('nav'); nav.hidden = false;
+    nav.innerHTML = NAV.map(function (n) { return '<button data-r="' + n[0] + '" class="' + (S.route === n[0] ? 'on' : '') + '">' + n[1] + '</button>'; }).join('');
+    nav.querySelectorAll('button').forEach(function (b) { b.onclick = function () { S.route = b.getAttribute('data-r'); S.projectId = null; location.hash = S.route; render(); }; });
+    var focusQ = document.activeElement && document.activeElement.id === 'qa' ? $('qa').value : null;
+    var body = { today: viewToday, lists: viewLists, projects: viewProjects, notes: viewNotes, search: viewSearch, settings: viewSettings }[S.route]();
+    $('main').innerHTML = (S.route === 'search' ? '' : quickBar()) + body; bindView();
+    if (focusQ != null && $('qa')) { $('qa').value = focusQ; $('qa').focus(); }
+  }
+  /* ---------- login ---------- */
+  function showLogin(mode) {
+    $('nav').hidden = true; $('banner').hidden = true; var m = $('main');
+    api('GET', '/tasks/auth/status').then(function (r) {
+      var set = r.j && r.j.password_set, md = mode || (set ? 'login' : 'setup');
+      if (r.status === 503) { S.storeDown = true; render(); return; }
+      var h = '<div class="login"><h2>' + ({ login: 'Tasks', setup: 'Create your Tasks password', reset: 'Reset password' }[md]) + '</h2><div class="err" id="err"></div>';
+      if (md === 'login') h += '<input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button class="btn pri" id="go" style="width:100%">Sign in</button><p><button class="btn" id="fg" style="width:100%">Forgot password</button></p>';
+      else h += '<p class="muted">We will email a 6-digit code to you.</p><button class="btn" id="sendcode" style="width:100%">Email me a code</button><input id="code" placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code"><input id="pw" type="password" placeholder="New password (10+ characters)" autocomplete="new-password"><button class="btn pri" id="go" style="width:100%">' + (md === 'setup' ? 'Create password' : 'Reset password') + '</button>';
+      m.innerHTML = h; var err = function (t) { $('err').textContent = t; };
+      var done = function (r2) { if (r2.j && r2.j.session) { S.session = r2.j.session; persist(); kvSet('session', S.session); err(''); if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); start(); } else err((r2.j && r2.j.error) || 'Something went wrong (HTTP ' + r2.status + ')'); };
+      if (md === 'login') { $('go').onclick = function () { api('POST', '/tasks/auth/login', { password: $('pw').value, device: S.device }).then(done); }; $('pw').onkeydown = function (e) { if (e.key === 'Enter') $('go').click(); }; $('fg').onclick = function () { api('POST', '/tasks/auth/forgot').then(function (r2) { if (r2.j && r2.j.ok) showLogin('reset'); else err((r2.j && r2.j.error) || 'Could not send the code'); }); }; }
+      else { $('sendcode').onclick = function () { api('POST', md === 'setup' ? '/tasks/auth/setup-code' : '/tasks/auth/forgot').then(function (r2) { err(r2.j && r2.j.ok ? 'Code sent. Check your email.' : (r2.j && r2.j.error) || 'Could not send'); }); }; $('go').onclick = function () { api('POST', md === 'setup' ? '/tasks/auth/setup' : '/tasks/auth/reset', { code: $('code').value.trim(), password: $('pw').value, device: S.device }).then(done); }; }
+    }).catch(function () { m.innerHTML = '<div class="login"><h2>Offline</h2><p>Connect to the internet to sign in.</p></div>'; });
+  }
+  function start() {
+    if (S.outbox.length) push();
+    pull().then(function () { if (!all('statuses').length) pull(); render(); pullLoop(); });
+    render();
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { pull(); push(); } });
+  window.addEventListener('online', function () { banner(); push(); pull(); });
+  window.addEventListener('offline', banner);
+  window.addEventListener('focus', function () { pull(); });
+  ['click', 'keydown', 'touchstart'].forEach(function (e) { document.addEventListener(e, function () { S.lastInteract = Date.now(); }, { passive: true }); });
+  window.addEventListener('hashchange', function () { var r = location.hash.replace('#', '').split('&')[0]; if (NAV.some(function (n) { return n[0] === r; })) { S.route = r; render(); } });
+  (function deepLink() { var h = location.hash.replace('#', ''); var m = /p=([0-9A-Z]{26})(?:&t=([0-9A-Z]{26}))?/.exec(h); if (m) { S.route = 'projects'; S.projectId = m[1]; } else if (NAV.some(function (n) { return n[0] === h; })) S.route = h; })();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('tasks-sw.js', { scope: './tasks' }).catch(function (e) { report('sw_register', e.message); });
+  idbOpen().then(function () { return Promise.all([kvGet('rows'), kvGet('cursor'), kvGet('outbox'), kvGet('session'), kvGet('device')]); }).then(function (v) {
+    if (v[0]) TABLES.forEach(function (t) { S.rows[t] = v[0][t] || {}; });
+    S.cursor = v[1] || 0; S.outbox = v[2] || []; S.session = v[3] || ''; S.device = v[4] || ('D' + ulid().slice(-8));
+    kvSet('device', S.device);
+    if (S.session) start(); else showLogin();
+  }).catch(function (e) { $('main').innerHTML = '<p>Tasks could not open its local storage: ' + esc(e && e.message) + '. Private browsing blocks it.</p>'; report('idb_open', e && e.message); });
+  window.__tasks = S;   // for tests and support
+})(typeof window !== 'undefined' ? window : globalThis);

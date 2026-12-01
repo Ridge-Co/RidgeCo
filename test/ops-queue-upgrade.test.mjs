@@ -53,12 +53,12 @@ const helpers = {
     Object.assign(r, f); return json({ success: true });
   },
 };
-const names = ['QUEUE_STOPWORDS', 'QUEUE_STANDING_RULES', 'QUEUE_REPO',
+const names = ['QUEUE_STOPWORDS', 'QUEUE_STANDING_RULES', 'QUEUE_REPO', '_ghTok', 'GH_TOKEN_SKIP_MS',   // _ghTok / GH_TOKEN_SKIP_MS: Nov 19 2026, ghPublicJson drops a rejected (401) token
   // Queue v2 (Nov 16 2026): opsApprove / opsQueueSync now lean on the lifecycle + risk helpers
   'QUEUE_STAGES', 'QUEUE_SHIPPED_STAGES', 'QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS', 'QUEUE_DEPLOY_GRACE_MS', 'QUEUE_DEPLOY_MARK', 'QUEUE_STAGE_LOG_MAX', 'QUEUE_RISK_RULES'];
 const code = names.map(grabConst).join('\n') + '\n' + [
   'queueTokens', 'queueDice', 'queueSimilarity', 'findQueueMatch', 'isSnoozed', 'snoozeUntilFromDays',
-  'buildShippedIndex', 'findShippedMatch', 'prStateToBuildState', 'matchPrToItem', 'cleanPrNumber', 'ghPublicJson',
+  'buildShippedIndex', 'findShippedMatch', 'prStateToBuildState', 'matchPrToItem', 'cleanPrNumber', 'githubTokenShape', 'ghErrText', 'ghTokenRejected', 'ghPublicJson',
   'opsApprove', 'opsQueueUpdate', 'opsQueueStatus', 'validateQueueStatusReport', 'opsQueueSync', 'updateQueueRowOrThrow',
   'validateScoutSubmitItems', 'buildScoutQueueRow', 'opsQueueScoutSubmit', 'buildStartBuildRoutineText',
   'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queueLogAppend', 'queueRiskGuardText', 'queueRowText', 'queueResolveRisk',
@@ -267,9 +267,11 @@ ok(STATUSES.length === 7 && STATUSES.includes('proposed'), 'statuses unchanged (
   eq([SHEET[0].Build_State, SHEET[0].Status], ['live', 'done'], 'supplied merged PR → live');
   eq(SHEET[1].Build_State, 'pr_closed', 'supplied closed PR → flagged');
   eq([SHEET[2].PR_Number, SHEET[2].Build_State], ['52', 'pr_open'], 'supplied PR matched by body');
-  eq(r.body.errors.length, 1, 'PR missing from the supplied list falls back to GitHub and reports its failure');
-  eq(r.body.errors[0].id, '43', 'which row');
-  ok(/rate-limits/.test(r.body.errors[0].error), 'error explains the rate limit');
+  // Nov 17 2026: a GitHub 403/429 is a rate limit in every mode now (it used to be a loud error outside the 15-minute tick).
+  eq(r.body.errors.length, 0, 'a GitHub rate limit is not an error any more');
+  eq(r.body.rate_limited.length, 1, 'PR missing from the supplied list falls back to GitHub and reports the refusal as rate_limited');
+  eq(r.body.rate_limited[0].id, '43', 'which row');
+  ok(/rate-limits/.test(r.body.rate_limited[0].error), 'the refusal explains the rate limit');
   eq(calls, 1, 'GitHub only called for the one PR not supplied');
 }
 
@@ -285,10 +287,11 @@ ok(STATUSES.length === 7 && STATUSES.includes('proposed'), 'statuses unchanged (
   globalThis.fetch = async () => ({ ok: false, status: 403, json: async () => ({}) });
   const r = await L.opsQueueSync(env, { prs: [{ number: 77, state: 'closed', merged_at: 'x' }] }, { ignoreSuppliedPrs: true });
   eq(SHEET[0].Build_State, 'pr_open', 'PR data from the narrow build-session token is ignored (cannot mark an item live)');
-  eq(r.body.errors.length, 1, 'and the Worker-side GitHub failure is reported');
+  eq(r.body.rate_limited.length, 1, 'and the Worker-side GitHub refusal is reported as rate_limited');
+  ok((globalThis.__failures || []).some(f => f.where === 'queue_sync_github_blocked' && f.severity === 'P2'), 'GitHub refusing every lookup files one P2 failure row');
   resetSheet([{ ID: '62', Title: 'x', Status: 'done', PR_Number: '77', Build_State: 'pr_open' }]);
   const r2 = await L.opsQueueSync(env, {});
-  ok(r2.body.errors.length === 1, 'missing-row / GitHub failures are reported');
+  ok(r2.body.rate_limited.length === 1, 'GitHub refusals are reported');
   ok(/_its\.every\(i => !findQueueMatch\(/.test(src), 'staging-token /ops-approve refuses TEST- titles that fuzzy-match a real row');
 }
 

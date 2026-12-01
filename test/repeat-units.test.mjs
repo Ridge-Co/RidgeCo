@@ -128,7 +128,7 @@ const R = (wos, o) => W.repeatFailureUnits(wos, Object.assign({ nowMs: NOW }, o 
   const blockRe = /  if \(\(d\.repeatUnits && d\.repeatUnits\.length\) \|\| d\.repeatUnitsError\) \{[\s\S]*?\n  \}\n(?=  L\.push\('▶ NEEDS YOU TODAY'\);)/;
   t('the added digest section is one self-contained block', blockRe.test(newFmt));
   const oldFmt = newFmt.replace(blockRe, '');
-  const mk = (s) => new Function(s + '\nreturn formatDigestText;')();
+  const mk = (s) => new Function(grab('quotaDigestLine') + '\n' + s + '\nreturn formatDigestText;')();
   const fNew = mk(newFmt), fOld = mk(oldFmt);
   const d = { stamp: 'Mon, Nov 16, 2026', healthAlerts: [], stuckReceipts: [], followups: ['one fix check'], followupsError: '', overdue: ['WO-1 · x'], dueToday: [], onHold: [], urgent: [], pendingBills: [], billsTotal: 0, wins: [], pulse: { properties: 1, tenants: 2, vendors: 3, open_wos: 4 } };
   t('nothing flagged: digest text is byte-identical to today (field absent)', fNew(d) === fOld(d));
@@ -148,6 +148,7 @@ const R = (wos, o) => W.repeatFailureUnits(wos, Object.assign({ nowMs: NOW }, o 
     const demoHide = x => x, activeRows = r => r;
     const computeTelemetryMetrics = () => ({ byJob: {} }), readTelemetryRows = async () => [], fetchConfig = async () => ({});
     const fuDigestLines = async () => ({ lines: [], error: '' });
+    const reportFailure = async () => ({ ok: true }), softFlush = async () => {}, softFail = async () => ({ error: 'x' }), fetchTabSoft = async () => ({ rows: [], error: null }), __meterDaily = async () => ({ ok: true, complete: true, reads: 0, refusals: 0, busy_minutes: 0, peak_minute: null, top_sources: [], top_tabs: [], no_data: true });
     ${grab('buildDigest', true)}
     return buildDigest;
   `)(h, repeatImpl, async () => []);

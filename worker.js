@@ -22,7 +22,7 @@
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Auth-Token',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Auth-Token, X-Tasks-Session, X-Tasks-Device',
 };
 const PIN_MAX_ATTEMPTS = 4;
 const PIN_LOCKOUT_MIN  = 5;
@@ -94,6 +94,23 @@ function __makeWOStatus() {
   Object.freeze(sets);
 
   var known = ORDER.concat(SIDE, LEGACY, RESERVED);
+
+  // Queue #140 slice (Nov 27 2026): role-aware label, chip colour and advisory transitions. Additive: no existing
+  // group above changed and no existing call site moved to these except the tenant label and the WO-page chip colour,
+  // whose output is pinned by test/wo-status-helpers.test.mjs. Keep these as OBJECTS keyed by status, never arrays
+  // (test/wo-status-ssot.test.mjs fails on any hand-written array of 2+ status names outside this block).
+  var LABEL_TENANT = {'New': 'Request received', 'Assigned': 'Technician assigned', 'Accepted': 'Technician confirmed',
+    'In Progress': 'Work in progress', 'On Hold': 'On hold', 'Complete': 'Completed', 'Pending Invoice': 'Completed',
+    'Invoiced': 'Completed', 'Paid': 'Completed', 'Declined': 'Request declined', 'Cancelled': 'Cancelled'};
+  var COLOR = {'New': '#6b7280', 'Assigned': '#1d4ed8', 'Accepted': '#1d4ed8', 'In Progress': '#b45309',
+    'On Hold': '#b42318', 'Complete': '#1d4ed8', 'Pending Invoice': '#1d4ed8', 'Invoiced': '#1d4ed8',
+    'Paid': '#1d4ed8', 'Cancelled': '#6b7280', 'Declined': '#b42318'};
+  // ADVISORY ONLY (HUB_UX section 4): nothing enforces this, so no write path changes behaviour.
+  var NEXT = {'New': 'Estimate Requested,Assigned,Cancelled,Declined', 'Estimate Requested': 'Assigned,Cancelled,Declined',
+    'Assigned': 'Accepted,In Progress,On Hold,Cancelled,Declined', 'Accepted': 'In Progress,On Hold,Complete,Cancelled',
+    'In Progress': 'On Hold,Complete,Cancelled', 'On Hold': 'In Progress,Complete,Cancelled',
+    'Complete': 'Pending Invoice,Invoiced,Cancelled', 'Pending Invoice': 'Invoiced,Cancelled', 'Invoiced': 'Paid', 'Paid': ''};
+
   return Object.freeze({
     statuses: Object.freeze(ORDER.concat(SIDE)),
     legacy: Object.freeze(LEGACY.slice()),
@@ -105,6 +122,22 @@ function __makeWOStatus() {
     inSet: function (name, s) {
       if (!sets[name]) throw new Error('WOStatus: no such status group "' + name + '"');
       return sets[name].indexOf(s) >= 0;
+    },
+    // Open = field work not finished (FIELD_OPEN). 'Estimate Requested' counts as open for lists via OPEN_WORK (#175), not here.
+    isOpen: function (s) { return sets.FIELD_OPEN.indexOf(s) >= 0; },
+    isActive: function (s) { return sets.ACTIVE.indexOf(s) >= 0; },
+    isClosed: function (s) { return sets.CLOSED_TERMINAL.indexOf(s) >= 0; },
+    // Text for a role. Tenant: never billing words. Owner: Pending Invoice shows as Complete. Anyone else: unchanged.
+    // An unknown status comes back unchanged (what the old `LABELS[s] || s` did).
+    label: function (s, role) {
+      if (role === 'tenant') return LABEL_TENANT[s] || s;
+      if (role === 'owner' && s === 'Pending Invoice') return 'Complete';
+      return s;
+    },
+    color: function (s) { return COLOR[s] || '#6b7280'; },
+    canTransition: function (from, to) {
+      var n = NEXT[from];
+      return typeof n === 'string' && n !== '' && (',' + n + ',').indexOf(',' + to + ',') >= 0;
     }
   });
 }
@@ -193,6 +226,7 @@ const _hubWorkerCore = {
     env = __meterReqEnv(env, request, path);   // Oct 19 2026: child env carrying this request's label for the read meter
     env.__STAGING__ = isStaging(env, url);
     env.__SELF_ORIGIN__ = url.origin;   // the host this request came in on (used to build tenant short links on the right Worker: prod or staging)
+    if (path.startsWith('/tasks/')) return await tasksRoute(request, env, ctx, url);   // Tasks app (Nov 30 2026): own login + own checks, handled BEFORE the Hub auth gate; a Hub admin token or portal token never opens it (TASK_MANAGER_BUILD_BRIEF R2/R3)
     if (request.method === 'GET' && path.startsWith('/r/') && path.length > 3 && path.indexOf('/', 3) < 0) return await deliveryShortRedirect(env, path.slice(3), request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown');   // PUBLIC tenant short link (stateless, signed); see deliveryShortRedirect
     // Staging talks to the Intuit SANDBOX, where production's hardcoded QB_TRADE_MAP ids do not exist.
     // On staging, re-point the map at the sandbox's own items/accounts (created by /qb/setup-trades).
@@ -213,6 +247,7 @@ const _hubWorkerCore = {
     // own signed session instead, so a valid tenant session can't submit a WO tagged to a
     // different property/unit/tenant than their own.
     let callerSessionId = null;
+    let callerAdminView = false;   // Nov 24 2026: session minted by POST /admin/vendor-view-session (Brett looking, not the vendor)
     let callerDemoSlot = '';
     // Set true only when this request was authenticated via HUB_TEST_TOKEN (test-infrastructure
     // build, Sep 19 2026) — the narrow, staging-only token that lets a Cowork session run real
@@ -291,7 +326,7 @@ const _hubWorkerCore = {
       // replacement) so it can't carry a custom header — accept the same session token as a
       // ?t= query param for this one path, same convention already used by the WO share link
       // (wo.html?wo=...&t=...). Every other endpoint still requires the header.
-      const _tok = request.headers.get('X-Auth-Token') || ((path === '/vendor-file/view' || path === '/owner-file/view') ? (url.searchParams.get('t') || '') : '');
+      const _tok = request.headers.get('X-Auth-Token') || ((path === '/vendor-file/view' || path === '/owner-file/view' || path === '/tenant/insurance-cert') ? (url.searchParams.get('t') || '') : '');
       if (_tok !== env.WORKER_SECRET) {
         // Dedicated contacts-sync token (Google Contacts sync). Accepted ONLY for:
         //   • GET on the list endpoints the sync reads, and
@@ -518,7 +553,7 @@ const _hubWorkerCore = {
           // Fully inert unless env.HUB_PROD_WRITE_TOKEN is set, so deploying this has zero effect
           // until the secret is set on both production maintenance-hub AND the gh-broker Worker
           // (Brett only — no session can set a Cloudflare secret).
-          const HUB_PROD_WRITE_PATHS = ['/admin/backfill-scope-wo-vendor', '/admin/ensure-receipts-payment-source', '/admin/gemini-context-update', '/admin/set-alert-flags', '/agent-write', '/admin/backfill-receipt-attachments', '/admin/backfill-approval-stage', '/portal-access/backfill', '/admin/fi-premier-repair', '/admin/fi-originals-bridge', '/admin/backfill-premier-wo', '/failure/update', '/ops-queue-stage', '/ops-queue/risk-check'];
+          const HUB_PROD_WRITE_PATHS = ['/admin/backfill-scope-wo-vendor', '/admin/ensure-receipts-payment-source', '/admin/gemini-context-update', '/admin/set-alert-flags', '/agent-write', '/admin/backfill-receipt-attachments', '/admin/backfill-approval-stage', '/portal-access/backfill', '/admin/fi-premier-repair', '/admin/fi-originals-bridge', '/admin/backfill-premier-wo', '/failure/update', '/ops-queue-stage', '/ops-queue/risk-check', '/receipt-recon/scan', '/tasks/agent/add', '/tasks/agent/update', '/tasks/agent/import-keep', '/tasks/agent/import-google-status'];
           const _prodWriteOk = !!env.HUB_PROD_WRITE_TOKEN && _tok === env.HUB_PROD_WRITE_TOKEN && request.method === 'POST' && HUB_PROD_WRITE_PATHS.includes(path);
           // Narrow QUICKBOOKS-QUERY-ONLY token (Sep 23 2026) — separate from HUB_PROD_WRITE_TOKEN
           // above on purpose: HUB_PROD_WRITE_TOKEN's own allow-list is explicitly barred from ever
@@ -551,6 +586,7 @@ const _hubWorkerCore = {
           if (_session.stg && !isStaging(env, url)) return json({ error: 'Unauthorized' }, 401);
           callerRole = _session.role;
           callerSessionId = _session.id;
+          callerAdminView = _session.av === 1;
           if (_session.demo) { callerDemoSlot = String(_session.demo); const _dd = await demoSessionDenied(env, _session); if (_dd) return _dd; }   // a demo session dies the moment its slot is cleared or expires
         }
       }
@@ -560,7 +596,7 @@ const _hubWorkerCore = {
       if (callerRole) {
         const _mm = sessionIdentityMismatch(callerRole, callerSessionId, url, null);
         if (_mm) return await denySessionIdentity(env, path, callerRole, callerSessionId, _mm);
-        { const _act = stampPortalActivity(env, callerRole, callerSessionId, path); if (ctx && ctx.waitUntil) ctx.waitUntil(_act); }   // Oct 23 2026: doing anything in the portal = proof of use (never blocks, never throws)
+        if (!callerAdminView) { const _act = stampPortalActivity(env, callerRole, callerSessionId, path); if (ctx && ctx.waitUntil) ctx.waitUntil(_act); }   // admin "Open as vendor" never counts as the vendor using the portal   // Oct 23 2026: doing anything in the portal = proof of use (never blocks, never throws)
         if (request.method === 'GET') {
           url.searchParams.set(SESSION_IDENTITY_PARAM[callerRole], String(callerSessionId));
           if (WO_KEYED_READ_PATHS.includes(path)) {
@@ -580,6 +616,7 @@ const _hubWorkerCore = {
         if (path === '/version')                return buildVersionJson(env, ctx);
         if (path === '/watchdog/door-system')   return await doorWatchdogStatus(env);
         if (path === '/sheets-identities')      return await sheetsIdentitiesReport(env);   // Nov 2 2026: admin-only check of the main and second Sheets accounts (no secrets shown)
+        if (path === '/read-meter/daily')       return json(await __meterDaily(env, url));   // queue #233: one day's tally from the shared store (zero Sheets reads)
         if (path === '/read-meter')             return json(await __meterSnapshotAll(env, url)); // Oct 19 2026: who/what is spending the Sheets read quota (in-memory, zero Sheets reads)
         if (path === '/model-registry')         return json(modelRegistryInfo()); // B-127: routing table shape only, never key values
         if (path === '/hub-bootstrap')          return await hubBootstrap(env);
@@ -592,6 +629,8 @@ const _hubWorkerCore = {
         if (path === '/workorders')             return await getWorkOrdersList(env, url);
         if (path === '/wo-tenants')             return await listWOTenants(env, url);
         if (path === '/intake-queue')           return await intakeQueueList(env);
+        if (path === '/sms-intake')             return await smsIntakeList(env);   // queue #109: admin only (in no portal scope, no narrow-token list)
+        if (path === '/sms-intake/media')       return await smsIntakeMediaProxy(env, url);
         if (path === '/time-entries')           return await listTimeEntries(env, url);
         if (path === '/receipts')               return await listReceipts(env, url);
         if (path === '/receipts-billed')        return await listBilledReceipts(env, url);
@@ -630,6 +669,7 @@ const _hubWorkerCore = {
         if (path === '/keys-by-unit')           return await keysByUnit(env, url);
         if (path === '/attachments')            return await getAttachments(env, url, callerRole, callerSessionId);
         if (path === '/vendor-file/view')       return await viewInternalFile(env, url, callerRole, callerSessionId);
+        if (path === '/tenant/insurance-cert')  return await tenantInsuranceCertView(env, url, callerRole);   // queue #136, ADMIN-ONLY
         if (path === '/owner-file/view')        return await viewOwnerReceiptFile(env, url, callerRole, callerSessionId);
         if (path === '/selftest/vendor-file-view') return await selfTestVendorFileView(env, url);
         if (path === '/wo-audit')               return await getWOAudit(env, url, callerRole);
@@ -652,8 +692,9 @@ const _hubWorkerCore = {
         if (path === '/owner-onboard/info')     return await ownerOnboardInfo(env, url);
         if (path === '/owner-onboard/invites')  return await ownerOnboardInvites(env);
         if (path === '/vendor-by-pin')          return await vendorByPin(env, url);
-        if (path === '/owner-properties')       return await ownerProperties(env, url);
+        if (path === '/owner-properties')       return await ownerProperties(env, url, callerRole);
         if (path === '/owner/tenant-roster')    return await ownerRosterList(env, callerRole, callerSessionId, url);   // owner session (own id) or admin ?owner_id=
+        if (path === '/owner/approvals')        return await ownerApprovals(env, callerRole, callerSessionId, url);   // queue #138: owner session (own id) or admin ?owner_id=; behind Config owner_approvals_enabled
         if (path === '/vendor-workorders')      return await vendorWorkorders(env, url, callerRole, callerSessionId);
         if (path === '/tenant-workorders')      return await tenantWorkorders(env, url, callerRole, callerSessionId);
         if (path === '/owner-workorders')       return await ownerWorkorders(env, url, callerRole, callerSessionId);
@@ -679,7 +720,7 @@ const _hubWorkerCore = {
         if (path === '/wo-snippets')            return await listWOSnippets(env);
         if (path === '/materials')              return await listMaterials(env, url);
         if (path === '/returns')                return await getSheet(env, 'Returns');
-        if (path === '/vendor-bills')           return await listVendorBills(env, url);
+        if (path === '/vendor-bills')           return await listVendorBills(env, url, callerRole);
         if (path === '/vendor-loan')            return await vendorLoanGet(env, url);
         if (path === '/vendor-fee-credit')      return await vendorFeeCreditGet(env, url);
         if (path === '/vendor-bills/truck-stock') return await vendorBillsTruckStock(env);
@@ -689,6 +730,7 @@ const _hubWorkerCore = {
         if (path === '/nearby-wos')             return await listNearbyWOs(env, url);
         if (path === '/stale-wos')              return await staleWos(env, url);
         if (path === '/repeat-units')           return await repeatUnitsResponse(env, url);   // #250 admin only (not in ROLE_SCOPES), read-only
+        if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
         if (path === '/qb/test')                return await qbTest(env);
         if (path === '/gmail/test')             return await gmailTest(env, url);
@@ -705,6 +747,7 @@ const _hubWorkerCore = {
         if (path === '/qb/repairable')          return await qbRepairable(env, url);
         if (path === '/qb/repairable-scope')    return await qbRepairableScope(env, url);
         if (path === '/qb/payables')            return await qbPayables(env, url);
+        if (path === '/qb/pay-run')             return await payRunGet(env, url);   // queue #53 phase 1: read-only weekly pay run, admin only
         if (path === '/qb/proposal-billing-sweep') return await proposalBillingSweep(env);
         if (path === '/daily-digest')           return await digestResponse(env, url);
         if (path === '/ops-telemetry')          return await opsTelemetryRead(env, url);
@@ -715,13 +758,18 @@ const _hubWorkerCore = {
         if (path === '/ar/report/opt-in')       return await arReportOptInRead(env, url);
         if (path === '/ar-report/view')         return await arReportView(env, url);
         if (path === '/vendor-performance')     return await vendorPerformance(env, url);
+        if (path === '/vendor-suggest')         return await vendorSuggest(env, url);
         if (path === '/brettos-tasks-summary') return await brettosTasksSummary(env, url);
         if (path === '/vendor-onboarding-status') return await vendorOnboardingStatus(env, url);
         if (path === '/vendor-onboarding-gaps') return await vendorOnboardingGaps(env);
         if (path === '/ops-queue')              return await opsQueueRead(env, url);
+        if (path === '/owner-summary/list')     return await ownerSummaryList(env, url);   // queue #122: admin only
         if (path === '/receipt-queue')          return await listReceiptQueue(env, url);
         if (path === '/receipt-recon/queue')    return await listReceiptReconQueue(env, url);
         if (path === '/receipt-recon/search')   return await receiptReconSearch(env, url);
+        if (path === '/receipts/qb-batch')      return await qbBatchList(env);
+        if (path === '/receipt-recon/cards')    return await receiptReconCardsList(env);
+        if (path === '/receipt-recon/rules')    return await receiptReconRulesList(env);
         if (path === '/admin/receipt-duplicate-audit/flags') return await receiptDuplicateAuditFlags(env, url);
         if (path === '/trash/properties')       return await trashListProperties(env);
         if (path === '/trash/week')             return await trashWeek(env, url);
@@ -745,6 +793,7 @@ const _hubWorkerCore = {
         if (path === '/fi/list')                return await fiRoute(env, 'list', () => fiList(env));
         if (path === '/fi/inspection')          return await fiRoute(env, 'inspection', () => fiGetInspection(env, url));
         if (path === '/fi/photo-sizes')         return await fiRoute(env, 'photo-sizes', () => fiPhotoSizes(env, url));
+        if (path === '/fi/compare')             return await fiRoute(env, 'compare', () => fiCompare(env, url));   // queue #117 phase 1, admin only, read-only
         if (path === '/fi/report')              return await fiRoute(env, 'report', () => fiReport(env, request, url));
         if (path === '/fi/photo/view')          return await fiRoute(env, 'photo-view', () => fiPhotoView(env, url));
         if (path === '/fi/issue-types')         return await fiRoute(env, 'issue-types', () => fiTypesList(env));
@@ -775,6 +824,9 @@ const _hubWorkerCore = {
         if (path === '/tenant-wo-settings')     return await tenantWOSettingsSummary(env);
       }
       if (request.method === 'POST') {
+        if (path === '/admin/vendor-view-session') return await adminVendorViewSession(env, request, callerRole, _viaHubTestToken, isStaging(env, url));
+        if (path === '/admin/tenant-view-session') return await adminPortalViewSession(env, request, callerRole, _viaHubTestToken, isStaging(env, url), 'tenant');
+        if (path === '/admin/owner-view-session')  return await adminPortalViewSession(env, request, callerRole, _viaHubTestToken, isStaging(env, url), 'owner');
         if (path === '/upload-photo') {
           // Runs before the body-level guard below (multipart), so the test-token guard is applied here:
           // a HUB_TEST_TOKEN / ui-test-window upload may only target a TEST- work order.
@@ -782,6 +834,14 @@ const _hubWorkerCore = {
             let _upOk = false;
             try { const _fd = await request.clone().formData(); _upOk = await isTestWO(env, String(_fd.get('wo_id') || '').trim()); } catch (e) { _upOk = false; }
             if (!_upOk) return json({ error: 'HUB_TEST_TOKEN: upload must target a TEST- work order, refusing' }, 403);
+          }
+          // Vendor WRITE scope (Nov 16 2026): this route is multipart, so it never reaches the JSON-body gate below. Same rule, applied here.
+          if (callerRole === 'vendor') {
+            let _vUpWo = '';
+            try { _vUpWo = String((await request.clone().formData()).get('wo_id') || '').trim(); }
+            catch (e) { return await vendorWriteDeny(env, path, callerSessionId, 400, 'Could not read this upload. Please try again.', 'unreadable upload form: ' + String((e && e.message) || e).slice(0, 120)); }
+            const _vUpDenied = await vendorWriteScopeDenied(env, path, { wo_id: _vUpWo }, callerSessionId);
+            if (_vUpDenied) return _vUpDenied;
           }
           return await handlePhotoUploadClean(env, request);
         }
@@ -806,6 +866,8 @@ const _hubWorkerCore = {
         try { body = await request.json(); } catch (e) { body = {}; }
         // Max price (Nov 5 2026): only the admin can set or change it. A tenant / owner / vendor session can never create or edit it, whatever they put in the body.
         if (callerRole && body && typeof body === 'object') { delete body.max_price; delete body.Max_Price; if (body.fields && typeof body.fields === 'object') delete body.fields.Max_Price; }
+        // Silent work orders (Nov 30 2026): the same rule - a tenant / owner / vendor session can never make a job Silent or skip a message, whatever they put in the body.
+        if (callerRole && body && typeof body === 'object') { delete body.notify_mode; delete body.Notify_Mode; delete body.notify_skip; if (body.fields && typeof body.fields === 'object') delete body.fields.Notify_Mode; }
         if (callerRole) {
           const _mmb = sessionIdentityMismatch(callerRole, callerSessionId, null, body);
           if (_mmb) return await denySessionIdentity(env, path, callerRole, callerSessionId, _mmb);
@@ -813,6 +875,11 @@ const _hubWorkerCore = {
           if (callerRole === 'owner') {
             const _owd = await ownerWriteScopeDenied(env, path, body, callerSessionId);
             if (_owd) return _owd;
+          }
+          // Vendor WRITE scope (Nov 16 2026): a vendor session may only write to a work order assigned to it, and only as itself.
+          if (callerRole === 'vendor') {
+            const _vwd = await vendorWriteScopeDenied(env, path, body, callerSessionId);
+            if (_vwd) return _vwd;
           }
           if (callerRole === 'tenant' && callerDemoSlot) {   // a demo tenant may write only inside its own demo slot
             const _dtw = await demoTenantWriteDenied(env, path, body, callerSessionId, callerDemoSlot);
@@ -889,10 +956,17 @@ const _hubWorkerCore = {
             const _allowed = await resolveTenantSubmitAccess(env, body.property_id, body.unit_id);
             if (!_allowed) return json({ error: 'Work order submission is currently turned off for your unit. Please contact your property manager.', tenant_wo_disabled: true }, 403);
           }
+          body.__triage = TRIAGE_INTAKE_TYPES.includes(String(body.type || 'manual'));   // set here, never trusted from the client
           return await callWithFailureAlert(env, 'wo_create', '/workorder', () => createWorkOrder(env, body));
         }
         if (path === '/intake/email')             return await intakeEmail(env, body);
         if (path === '/intake/retry')             return await intakeRetry(env, body);
+        if (path === '/sms-intake/confirm')       return await smsIntakeConfirm(env, body);
+        if (path === '/sms-intake/add-to-wo')     return await smsIntakeAddToWO(env, body);
+        if (path === '/sms-intake/dismiss')       return await smsIntakeDismiss(env, body);
+        if (path === '/sms-intake/restore')       return await smsIntakeRestore(env, body);
+        if (path === '/sms-intake/link')          return await smsIntakeLink(env, body);
+        if (path === '/sms-intake/retry-photos')  return await smsIntakeRetryPhotos(env, body);
         if (path === '/intake/delivery-email')    return await deliveryEmailIntake(env, _idEmail ? Object.assign({}, body, { mailbox: _idEmail, mailbox_claimed: String(body && body.mailbox || '').slice(0, 120) }) : body);   // a verified identity replaces whatever mailbox the body claims   // Oct 23 2026: store delivery emails (INTAKE_TOKEN or WORKER_SECRET)
         if (path === '/workorder/update')         return await updateRow(env, 'Work_Orders', body.id, body.fields);
         if (path === '/wo/max-price')             return await setWoMaxPrice(env, body);   // ADMIN-ONLY (not in ROLE_SCOPES): set / clear the vendor max price
@@ -908,7 +982,9 @@ const _hubWorkerCore = {
         if (path === '/tenant/move-out')          return await processMoveOut(env, body);
         if (path === '/owner/tenant-roster/preview') return await ownerRosterPreview(env, callerRole, callerSessionId, body);
         if (path === '/owner/tenant-roster/apply')   return await ownerRosterApply(env, callerRole, callerSessionId, body);
+        if (path === '/owner/approval/respond')      return await ownerApprovalRespond(env, callerRole, callerSessionId, body);   // queue #138: decline / question; saved + read back before Brett is texted
         if (path === '/assign')                   return await assignVendor(env, body);
+        if (path === '/status/preview')           return await woStatusPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would this status change send? (sends nothing)
         if (path === '/status')                   return await callWithFailureAlert(env, 'wo_status', '/status', () => updateStatus(env, body));
         if (path === '/wo/checklist')             return await saveChecklist(env, body);
         if (path === '/wo/tenant-update-manual')  return await tenantManualUpdate(env, body);
@@ -930,9 +1006,10 @@ const _hubWorkerCore = {
         if (path === '/unit/update')              return await updateRow(env, 'Units', body.id, body.fields);
         if (path === '/tenant/add')               return await tenantAddGuarded(env, body);
         if (path === '/tenant/update')            return await tenantUpdateGuarded(env, body);
+        if (path === '/tenant/insurance-cert')    return await tenantInsuranceCert(env, body);   // queue #136, ADMIN-ONLY (in no ROLE_SCOPES list)
         // Billing_* already exist on the live sheet; ensureColumns keeps a fresh/staging sheet from silently dropping them (addRow/updateRow map by existing header only).
-        if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS); return await addOwnerWithQBSync(env, body); }
-        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS); return await updateRow(env, 'Owners', body.id, body.fields); }
+        if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await addOwnerWithQBSync(env, body); }
+        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await updateRow(env, 'Owners', body.id, body.fields); }
         if (path === '/owner/tenant-wo-toggle')   return await setOwnerTenantWOToggle(env, body);
         if (path === '/demo/add')                 return await demoAddProspect(env, body);      // demo portals: admin only (in no role scope)
         if (path === '/demo/reset')               return await demoResetEndpoint(env, body);
@@ -995,10 +1072,17 @@ const _hubWorkerCore = {
         if (path === '/wo/set-tenant-visibility') return await setTenantVisibility(env, body);
         if (path === '/wo/void')                  return await woVoid(env, body);
         if (path === '/wo/unvoid')                return await woUnvoid(env, body);
+        if (path === '/wo/notify-mode')           return await woSetNotifyMode(env, body);          // ADMIN-ONLY (Nov 30 2026): make a job Silent / back to normal
+        if (path === '/workorder/notify-preview') return await woNotifyPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would creating this job send? (sends nothing)
+        if (path === '/wo/after-photo-skip')      return await woAfterPhotoSkip(env, body);
         if (path === '/wo/bulk-void')             return await woBulkVoid(env, body);
         if (path === '/wo/combine')               return await woCombine(env, body);
         if (path === '/wo/split')                 return await woSplit(env, body);
         if (path === '/wo/duplicate')             return await woDuplicate(env, body);
+        if (path === '/wo/triage-set')            return await woTriageSet(env, body);       // queue #142, admin only (in no ROLE_SCOPES list)
+        if (path === '/wo/triage-preview')        return await woTriagePreview(env, body);   // queue #142, admin only, writes nothing
+        if (path === '/invoice/draft-summary')    return await invoiceDraftSummary(env, body);      // queue #266, admin only (in no ROLE_SCOPES list), writes nothing
+        if (path === '/invoice/draft-summary/use') return await invoiceDraftSummaryUse(env, body);  // queue #266, admin only, saves Invoice_Description after a tap
         if (path === '/wo/bid-group/unlink')      return await woBidGroupUnlink(env, body);
         if (path === '/wo/bid-group/cancel')      return await woBidGroupCancel(env, body);
         if (path === '/turnover/start')           return await startTurnoverManual(env, body);
@@ -1030,6 +1114,7 @@ const _hubWorkerCore = {
         if (path === '/admin/test-drive')         return await testDriveAccess(env);
         if (path === '/admin/drive-file-check')   return await adminDriveFileCheck(env, body);
         if (path === '/admin/items-summarize-test') return await adminItemsSummarizeTest(env, body);
+        if (path === '/admin/ai-cache-test') return await aiCacheTest(env, body);
         // Oct 16 2026 (AI-credit pause). ADMIN ONLY by construction: neither path is in ROLE_SCOPES, PUBLIC_PATHS or HUB_PROD_WRITE_PATHS, so only
         // WORKER_SECRET (the Hub admin login) reaches them - plus HUB_TEST_TOKEN on STAGING (hubTestWriteAllowed). Tenant/vendor/owner sessions get 401.
         if (path === '/admin/ai-credit-resume')   return await aiCreditResumeHandler(env);
@@ -1085,6 +1170,7 @@ const _hubWorkerCore = {
         if (path === '/wo-template/update')       { await ensureColumns(env, 'WO_Templates', RECUR_TEMPLATE_COLS); return await updateRow(env, 'WO_Templates', body.id, recurSanitizeTemplateFields(body.fields)); }
         if (path === '/wo-template/post-now')     return await recurPostNow(env, body);
         if (path === '/wo-template/copy')         return await recurCopyTemplate(env, body);
+        if (path === '/wo-template/seed-seasonal') return await recurSeedSeasonalPack(env, body);   // queue #108: ADMIN-ONLY (not in PUBLIC_PATHS, not in HUB_PROD_WRITE_PATHS); dry run by default
         if (path === '/wo-template/link')         return await recurLinkTemplate(env, body);
         if (path === '/wo-template/preview')      return await recurPreview(env, body);
         if (path === '/wo-snippet/add')           { await ensureTab(env, WO_SNIPPETS_TAB, WO_SNIPPETS_COLS); return await addRow(env, WO_SNIPPETS_TAB, body); }
@@ -1118,6 +1204,11 @@ const _hubWorkerCore = {
         if (path === '/ar-report/pay-link')       return await arReportPayLink(env, body);
         if (path === '/ops-approve')              return await opsApprove(env, body);
         if (path === '/ops-queue-update')         return await opsQueueUpdate(env, body);
+        if (path === '/owner-summary/build')      return await ownerSummaryBuild(env, body);   // queue #122: admin only; nothing is sent without Send on a draft
+        if (path === '/owner-summary/save')       return await ownerSummarySave(env, body);
+        if (path === '/owner-summary/send')       return await ownerSummarySend(env, body);
+        if (path === '/owner-summary/skip')       return await ownerSummarySkip(env, body);
+        if (path === '/owner-summary/test-send')  return await ownerSummaryTestSend(env, body);
         if (path === '/agent-write')              return await agentWrite(env, body);
         if (path === '/ops-queue-prepare')        return await opsQueuePrepare(env, body);
         if (path === '/ops-queue-status')         return await opsQueueStatus(env, body);
@@ -1166,6 +1257,10 @@ const _hubWorkerCore = {
         if (path === '/receipt-recon/confirm-duplicate') return await receiptReconConfirmDuplicate(env, body);
         if (path === '/receipt-recon/reassign')            return await receiptReconReassign(env, body);
         if (path === '/receipt-recon/mark-refund')          return await receiptReconMarkRefund(env, body);
+        if (path === '/receipt-recon/mark-customer-card')   return await receiptReconMarkCustomerCard(env, body);
+        if (path === '/receipt-recon/cards')                return await receiptReconCards(env, body);
+        if (path === '/receipt-recon/rules')                return await receiptReconRuleSave(env, body);
+        if (path === '/receipt-recon/rules/deactivate')     return await receiptReconRuleDeactivate(env, body);
         if (path === '/receipt-recon/mark-refund-confirmed') return await receiptReconMarkRefundConfirmed(env, body);
         if (path === '/receipt-recon/undo')                 return await receiptReconUndo(env, body);
         if (path === '/receipt-recon/bulk-action')       return await receiptReconBulkAction(env, body);
@@ -1180,7 +1275,10 @@ const _hubWorkerCore = {
         if (path === '/receipt-recon/unskip')     return await receiptReconUnskip(env, body);
         if (path === '/receipt-recon/skip-before-cutoff') return await receiptReconSkipBeforeCutoff(env, body);
         if (path === '/receipt-recon/purge-duplicates')  return await purgeConfirmedDuplicateReceipts(env);
-        if (path === '/receipts/send-to-qb-email') return await sendReceiptsToQBEmail(env, body);
+        if (path === '/receipts/send-to-qb-email') return await sendReceiptsToQBEmail(env, Object.assign({}, body, { release: true, manual: true }));   // explicit tap/backfill = a real send; everything else only queues (Nov 17 2026)
+        if (path === '/receipts/qb-batch/send-now') return await sendReceiptsToQBEmail(env, { limit: body && body.limit, ids: body && body.ids, release: true, manual: true });   // "Send batch now" (the page calls it until remaining is 0)
+        if (path === '/receipts/qb-batch/action') return await qbBatchAction(env, body);
+        if (path === '/receipts/qb-batch/delete-done') return await qbBatchDeleteDone(env, body);
         if (path === '/receipt-recon/backfill-items-summary') return await backfillItemsSummary(env, body);
         if (path === '/trash/property/add')       return await trashAddProperty(env, body);
         if (path === '/trash/property/update')    return await updateRow(env, 'Trash_Properties', body.id, body.fields);
@@ -1231,6 +1329,8 @@ const _hubWorkerCore = {
         if (path === '/fi/route')                 return await fiRoute(env, 'route', () => fiRouteNotes(env, body));
         if (path === '/fi/brand/scrape')          return await fiRoute(env, 'brand-scrape', () => fiBrandScrape(env, body));
         if (path === '/fi/read-label')            return await fiRoute(env, 'read-label', () => fiReadLabel(env, body));
+        if (path === '/assets/read-nameplate')    return await assetRoute(env, 'read-nameplate', () => assetReadNameplate(env, body));   // #145 admin only, proposes, writes nothing
+        if (path === '/assets/save')              return await assetRoute(env, 'save', () => assetSave(env, body));   // #145 admin only, writes one row + read-back
         if (path === '/fi/transcribe/json')       return await fiRoute(env, 'transcribe-json', () => fiTranscribeJson(env, body));
         if (path === '/fi/issue-types/save')      return await fiRoute(env, 'issue-types-save', () => fiTypesSave(env, body));
         if (path === '/fi/issue-types/touch')     return await fiRoute(env, 'issue-types-touch', () => fiTypesTouch(env, body));
@@ -1287,6 +1387,7 @@ const _hubWorkerCore = {
         if (path === '/str/admin/offer-now')       return await strAdminOfferNow(env, body);
         if (path === '/str/admin/alert/ack')       return await strAdminAlertAck(env, body);
         if (path === '/str/admin/cancel-decision') return await strAdminCancelDecision(env, body);
+        if (path === '/str/admin/move-date')       return await strAdminMoveDate(env, body);
         if (path === '/str/admin/run')             return await strAdminRun(env, body);
         if (path === '/str/admin/digest-run')      { try { const r = await strRunDigest(env, { dry: !!(body && body.dry) }); return json(Object.assign({ ok: r.ok }, r)); } catch (e) { return await strHandleErr(env, e, 'digest'); } }
         if (path === '/insp-book/slots')           return await inspBookSlots(env, body);
@@ -1362,8 +1463,16 @@ export class ReadMeterStore {
         const rec = await request.json();
         if (!rec || typeof rec.id !== 'string' || !rec.id || typeof rec.tag !== 'string' || !rec.tag || !rec.payload || typeof rec.payload !== 'object') return new Response('bad record', { status: 400 });
         await st.put('i:' + rec.tag + ':' + rec.id, { id: rec.id, tag: rec.tag, t: now, build: String(rec.build || '').slice(0, 80), payload: rec.payload });
+        let folded = 'ok';
+        try { await this._fold(rec, now); } catch (fe) { folded = 'fold error: ' + String((fe && fe.message) || fe).slice(0, 160); }   // the instance record is saved either way; the daily tally problem is reported to the caller
         await this._prune(now);
-        return new Response('ok');
+        return new Response(folded);
+      }
+      if (request.method === 'GET' && url.pathname === '/daily') {
+        const tag = url.searchParams.get('tag') || 'prd', date = String(url.searchParams.get('date') || '');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return new Response('bad date', { status: 400 });
+        const rec = await st.get('d:' + tag + ':' + date);
+        return new Response(JSON.stringify({ date, tag, record: rec || null }), { headers: { 'content-type': 'application/json' } });
       }
       if (request.method === 'GET' && url.pathname === '/list') {
         const tag = url.searchParams.get('tag') || 'prd', exclude = url.searchParams.get('exclude') || '';
@@ -1375,20 +1484,124 @@ export class ReadMeterStore {
       return new Response('not found', { status: 404 });
     } catch (e) { return new Response('store error: ' + String((e && e.message) || e).slice(0, 200), { status: 500 }); }
   }
+  // Per-day tally (queue #233, Nov 22 2026). Each instance saves its last 60 minutes every time, so the same minute arrives many times:
+  // 'f:<tag>:<id>' remembers the newest minute already counted for that instance, and the minute still in progress is never counted.
+  // Day record 'd:<tag>:<Eastern date>' = { date, reads, x (refusals), mins: {minuteIndex: [reads, refusals]}, src: {label: reads}, tab: {label: reads} }; kept METER_DAILY_KEEP_DAYS days.
+  async _fold(rec, now) {
+    const st = this.state.storage, mins = Array.isArray(rec.payload && rec.payload.mins) ? rec.payload.mins : [];
+    const fk = 'f:' + rec.tag + ':' + rec.id, prev = await st.get(fk), last = prev && typeof prev.last === 'number' ? prev.last : 0;
+    const cutoff = Math.floor(now / 60000) * 60000;
+    const fresh = mins.filter(m => m && typeof m.t === 'number' && m.t > last && m.t < cutoff);
+    if (!fresh.length) return;
+    const days = new Map(), etDate = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    for (const m of fresh) { const d = etDate(m.t); if (!days.has(d)) days.set(d, []); days.get(d).push(m); }
+    for (const [d, ms] of days) {
+      const dk = 'd:' + rec.tag + ':' + d;
+      const day = (await st.get(dk)) || { date: d, reads: 0, x: 0, mins: {}, src: {}, tab: {} };
+      for (const m of ms) {
+        const r = +m.r || 0, x = +m.x || 0, mi = String(Math.floor(m.t / 60000));
+        day.reads += r; day.x += x;
+        const cur = day.mins[mi] || [0, 0]; cur[0] += r; cur[1] += x; day.mins[mi] = cur;
+        for (const e of (Array.isArray(m.s) ? m.s : [])) if (Array.isArray(e) && e[0] !== '(other)') day.src[String(e[0])] = (day.src[String(e[0])] || 0) + (+e[1] || 0);
+        for (const e of (Array.isArray(m.a) ? m.a : [])) if (Array.isArray(e) && e[0] !== '(other)') day.tab[String(e[0])] = (day.tab[String(e[0])] || 0) + (+e[1] || 0);
+      }
+      for (const key of ['src', 'tab']) {
+        const ent = Object.entries(day[key]);
+        if (ent.length > 100) { ent.sort((a, b) => b[1] - a[1]); const keep = ent.slice(0, 60), rest = ent.slice(60).reduce((s2, e) => s2 + e[1], 0); day[key] = Object.fromEntries(keep); day[key]['(other)'] = (day[key]['(other)'] || 0) + rest; }
+      }
+      await st.put(dk, day);
+    }
+    await st.put(fk, { last: Math.max(last, ...fresh.map(m => m.t)), seen: now });
+  }
   async _prune(now) {                                 // at most once a minute: drop records not saved for METER_STORE_TTL_S
     if (now - this.lastPrune < 60000) return;
     this.lastPrune = now;
     const dead = [];
+    const oldest = new Date(now - METER_DAILY_KEEP_DAYS * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    for (const [k, v] of await this.state.storage.list({ prefix: 'd:' })) { if (!v || typeof v.date !== 'string' || v.date < oldest) dead.push(k); }
+    for (const [k, v] of await this.state.storage.list({ prefix: 'f:' })) { if (!v || typeof v.seen !== 'number' || now - v.seen > METER_DAILY_KEEP_DAYS * 86400000) dead.push(k); }
     for (const [k, v] of await this.state.storage.list({ prefix: 'i:' })) if (!v || typeof v.t !== 'number' || now - v.t > METER_STORE_TTL_S * 1000) dead.push(k);
     for (let i = 0; i < dead.length; i += 128) await this.state.storage.delete(dead.slice(i, i + 128));
   }
+}
+
+// ── Tasks app (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0) ─────────────────────────────────────────────────────────────────────────────
+// /tasks/* is answered here, BEFORE the Hub auth gate. The store (class TasksStore, a SQLite Durable Object, TASKS_STORE binding) checks the human
+// session (X-Tasks-Session) or the Google bridge key (X-Tasks-Bridge) itself. This function only: (1) strips every X-Tasks-* header the caller sent
+// (so nobody can claim to be the agent or the scheduler), (2) lets /tasks/agent/* in ONLY for the broker's two narrow tokens (never WORKER_SECRET,
+// Hub sessions or portal tokens), (3) emails one-time codes (the store hands the code back; it is never returned to the browser), and
+// (4) files a failure-ledger row if the store cannot be reached. No secret is added anywhere.
+const TASKS_AGENT_RO = ['/tasks/agent/search', '/tasks/agent/import-status'];
+const TASKS_AGENT_WRITE = ['/tasks/agent/add', '/tasks/agent/update', '/tasks/agent/import-keep', '/tasks/agent/import-google-status'];
+function tasksJson(o, status) { return new Response(JSON.stringify(o), { status: status || 200, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } }); }
+function tasksStub(env) { try { const ns = env && env.TASKS_STORE; return ns && typeof ns.idFromName === 'function' ? ns.get(ns.idFromName('tasks-v1')) : null; } catch (e) { return null; } }   // silent-ok: a missing binding is reported by every caller
+async function tasksCall(env, path, init, extraHeaders) {   // used by the scheduler: the Worker itself, never a client
+  const stub = tasksStub(env); if (!stub) throw new Error('TASKS_STORE binding is missing on this Worker');
+  const h = new Headers(extraHeaders || {}); h.set('X-Tasks-Mode', 'internal');
+  const r = await stub.fetch('https://tasks.internal' + path, { method: 'POST', headers: h, body: '{}' });
+  let j = {}; try { j = await r.json(); } catch (e) { throw new Error('tasks store ' + path + ' answered with something that is not JSON (HTTP ' + r.status + ')'); }
+  if (!r.ok || j.ok === false) throw new Error('tasks store ' + path + ' -> HTTP ' + r.status + ' ' + String(j.error || '').slice(0, 160));
+  return j;
+}
+async function tasksRoute(request, env, ctx, url) {
+  const path = url.pathname, method = request.method;
+  const stub = tasksStub(env);
+  if (!stub) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_store_binding_missing', ref: 'TASKS_STORE', severity: 'P1', message: 'The Tasks app store (Durable Object binding TASKS_STORE) is not connected to this Worker, so /tasks/* cannot work. Check that wrangler.toml migration v2 deployed.' }); } catch (e) { console.error('[tasks] ledger write failed:', String((e && e.message) || e).slice(0, 200)); }
+    return tasksJson({ ok: false, store: false, error: 'The Tasks store is not connected to this Worker.' }, 503);
+  }
+  const h = new Headers();
+  for (const [k, v] of request.headers) { if (!/^x-tasks-/i.test(k) || /^x-tasks-(session|bridge|device)$/i.test(k)) h.set(k, v); }
+  h.set('X-Tasks-IP', request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown');
+  if (path.startsWith('/tasks/agent/')) {
+    const tok = request.headers.get('X-Auth-Token') || '';
+    const ro = method === 'GET' && TASKS_AGENT_RO.includes(path) && !!env.HUB_PROD_RO_TOKEN && tok === env.HUB_PROD_RO_TOKEN;
+    const wr = method === 'POST' && TASKS_AGENT_WRITE.includes(path) && !!env.HUB_PROD_WRITE_TOKEN && tok === env.HUB_PROD_WRITE_TOKEN;
+    if (!ro && !wr) return tasksJson({ ok: false, error: 'unauthorized' }, 401);
+    h.set('X-Tasks-Mode', 'agent'); h.set('X-Tasks-Agent', 'claude'); h.delete('X-Tasks-Session'); h.delete('X-Tasks-Bridge');
+  }
+  let res;
+  try {
+    const init = { method, headers: h }; if (method === 'POST') init.body = await request.text();
+    res = await stub.fetch('https://tasks.internal' + path + url.search, init);
+  } catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_store_unreachable', ref: path, severity: 'P1', message: 'The Tasks store did not answer ' + method + ' ' + path + ': ' + String((e && e.message) || e).slice(0, 200) }); } catch (e2) { console.error('[tasks] ledger write failed:', String((e2 && e2.message) || e2).slice(0, 200)); }
+    return tasksJson({ ok: false, error: 'The Tasks store did not answer.' }, 502);
+  }
+  const text = await res.text(); let j = null; try { j = JSON.parse(text); } catch (e) { j = null; }   // silent-ok: a non-JSON store answer is passed on as is below
+  if (res.status >= 500 && !(env.__STAGING__)) { try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_store_error', ref: path, severity: 'P2', message: 'Tasks store error on ' + method + ' ' + path + ': ' + String((j && j.error) || text).slice(0, 200) }); } catch (e) { console.error('[tasks] ledger write failed:', String((e && e.message) || e).slice(0, 200)); } }
+  if (j && j.mail && j.mail.code) {                         // a one-time code: email it, never return it
+    const purposeText = { setup: 'set up your Tasks password', reset: 'reset your Tasks password', login: 'sign in to Tasks' }[j.mail.purpose] || 'continue';
+    let sent = null;
+    try { sent = await gmailSendEmail(env, { to: SMS_DC_DEFAULT_TO, subject: 'Your Tasks code: ' + j.mail.code, html: '<p>Use this code to ' + purposeText + ':</p><p style="font-size:28px;letter-spacing:4px"><b>' + j.mail.code + '</b></p><p>It works for 15 minutes. If you did not ask for it, ignore this email.</p>' }); }
+    catch (e) { sent = { sent: false, error: String((e && e.message) || e).slice(0, 200) }; }
+    if (!sent || !(sent.sent || sent.staged)) {
+      try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_code_email_failed', ref: j.mail.purpose, severity: 'P1', message: 'The Tasks sign-in code email could not be sent: ' + String((sent && (sent.error || sent.reason)) || 'no result').slice(0, 200) }); } catch (e) { console.error('[tasks] ledger write failed:', String((e && e.message) || e).slice(0, 200)); }
+      return tasksJson({ ok: false, error: 'The code email could not be sent. Try again in a minute.' }, 502);
+    }
+    return tasksJson({ ok: true, emailed: true, staged: !!sent.staged });
+  }
+  return new Response(text, { status: res.status, headers: { ...CORS, 'content-type': 'application/json', 'cache-control': 'no-store' } });
+}
+async function tasksDailyStep(env) {
+  if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
+  return await tasksCall(env, '/tasks/_int/daily');
+}
+async function tasksWatchStep(env) {
+  if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
+  const d = await tasksCall(env, '/tasks/_int/watch');
+  if (d && d.alarm) {
+    const r = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_google_bridge_silent', ref: 'tasks_bridge', severity: 'P1', message: 'The Tasks app has had no good Google Tasks sync for ' + d.minutes_silent + ' minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No text is sent (standing rule R-1).' });
+    if (r && r.ok === false) throw new Error('could not write the Tasks bridge failure row: ' + String(r.error || '').slice(0, 160));
+  }
+  return d;
 }
 
 // Thin wrapper (Sep 29 2026): every response to the read-only PRODUCTION token is scrubbed of
 // login PINs / named Config secrets (see scrubResponseForProdReadToken). Everything else passes through.
 export default {
   async fetch(request, env, ctx) {
-    const res = await scrubResponseForProdReadToken(request, env, await _hubWorkerCore.fetch(request, env, ctx));
+    const res = await firewallPortalMoney(request, env, ctx, await scrubResponseForProdReadToken(request, env, await _hubWorkerCore.fetch(request, env, ctx)));   // Nov 24 2026: no portal response ever carries markup / price / vendor cost
     if (ctx && ctx.waitUntil) { if (__meter.pending) ctx.waitUntil(__meterFlushAlarm(env)); if (__meter.dirty) ctx.waitUntil(__meterPersist(env)); }   // quota-pressure evidence -> failure ledger (never blocks the response)
     return res;
   },
@@ -1457,7 +1670,7 @@ async function checkPinLockout(env, pin) {
     if (lockedUntil && lockedUntil > new Date())
       return { locked: true, minutes_remaining: Math.ceil((lockedUntil - Date.now()) / 60000), fail_count: failCount };
     return { locked: false, fail_count: failCount };
-  } catch(e) { return { locked: false, fail_count: 0 }; }
+  } catch(e) { await softFail(env, 'checkPinLockout', e, { severity: 'P0', ref: '', source: 'read', context: 'the PIN lockout sheet could not be read, so this sign-in was let through without a lockout check' }); return { locked: false, fail_count: 0 }; }
 }
 
 async function recordPinFailure(env, pin) {
@@ -1482,7 +1695,7 @@ async function recordPinFailure(env, pin) {
       await sheetsRequest(env, 'POST', `/values/PIN_Lockout:append?valueInputOption=RAW`, { values: [newRow] });
     }
     return { fail_count: newCount, locked: newCount >= PIN_MAX_ATTEMPTS };
-  } catch(e) { return { fail_count: 0, locked: false }; }
+  } catch(e) { await softFail(env, 'recordPinFailure', e, { severity: 'P0', ref: '', source: 'write', context: 'a wrong PIN could not be counted toward the lockout, so repeated guesses are not being limited' }); return { fail_count: 0, locked: false }; }
 }
 
 async function clearPinLockout(env, pin) {
@@ -1499,7 +1712,7 @@ async function clearPinLockout(env, pin) {
       { range: `PIN_Lockout!${col(iF)}${sr}`, values: [['0']] },
       { range: `PIN_Lockout!${col(iL)}${sr}`, values: [['']] },
     ]});
-  } catch(e) { /* non-fatal */ }
+  } catch(e) { await softFail(env, 'clearPinLockout', e, { severity: 'P1', ref: '', source: 'write', context: 'a correct sign-in could not reset its failed-PIN count, so old failures may lock this person out later' }); }
 }
 
 // ── Portal access tracking (Oct 22 2026, Brett) ──────────────────────────────────────────────────
@@ -2369,11 +2582,20 @@ async function tenantByPin(env, url) {
     if (tFirst !== name && !tFirst.startsWith(name)) return null;
     { const _dg = await demoLoginGate(env, 'Tenants', tenant); if (_dg) return _dg; }   // demo login: refuses after the 10 days, starts the clock on the first login
     _m.login = { tab: 'Tenants', id: tenant.ID, row: tenant };
+    return json({
+      ...(await tenantSessionFields(env, tenant)),
+      token:            await makeSessionToken({ role: 'tenant', id: tenant.ID, ...demoTokenClaim(tenant) }, env.WORKER_SECRET),
+      ...(demoTrue(tenant.Is_Demo) ? { demo: true } : {}),   // the tenant page shows its DEMO banner from this
+    });
+  });
+}
+// The tenant portal's session fields. Shared by the PIN login and the admin "Open as tenant" view (Nov 24 2026) so the two never drift.
+async function tenantSessionFields(env, tenant) {
     const [props, units, owners] = await fetchTabs(env, ['Properties','Units','Owners']);
     const unit = units.find(u => u.ID === tenant.Unit_ID) || {};
     const prop = props.find(pr => pr.ID === (tenant.Property_ID || unit.Property_ID)) || {};
     const owner = prop.Owner_ID ? owners.find(o => o.ID === prop.Owner_ID) : null;
-    return json({
+    return {
       tenant_id:        tenant.ID,
       tenant_name:      `${tenant.First_Name} ${tenant.Last_Name||''}`.trim(),
       property_id:      prop.ID||'',
@@ -2386,10 +2608,7 @@ async function tenantByPin(env, url) {
       // the request form; POST /workorder re-checks this same resolver server-side so the
       // gate can't be bypassed by skipping the UI.
       can_submit_wo:    resolveTenantWOAccess(prop, owner, tenant.Unit_ID||''),
-      token:            await makeSessionToken({ role: 'tenant', id: tenant.ID, ...demoTokenClaim(tenant) }, env.WORKER_SECRET),
-      ...(demoTrue(tenant.Is_Demo) ? { demo: true } : {}),   // the tenant page shows its DEMO banner from this
-    });
-  });
+    };
 }
 
 // Lightweight re-derive of the tenant-by-pin payload for an ALREADY-logged-in tenant, off the
@@ -2452,13 +2671,64 @@ async function ownerByPin(env, url) {
     { const _dg = await demoLoginGate(env, 'Owners', owner); if (_dg) return _dg; }   // demo login: refuses after the 10 days, starts the clock on the first login
     _m.login = { tab: 'Owners', id: owner.ID, row: owner };
     return json({
-      owner_id: owner.ID, owner_name: `${owner.First_Name} ${owner.Last_Name||''}`.trim(),
-      owner_company: owner.Company||'', owner_phone: owner.Phone||'',
-      user_name: `${owner.First_Name} ${owner.Last_Name||''}`.trim(), is_sub_user: false,
+      ...ownerSessionFields(owner),
       token: await makeSessionToken({ role: 'owner', id: owner.ID, ...demoTokenClaim(owner) }, env.WORKER_SECRET),
       ...(demoTrue(owner.Is_Demo) ? { demo: true } : {}),   // the owner page shows its DEMO banner from this
     });
   });
+}
+// The owner portal's session fields for a main owner login. Shared by the PIN login and the admin "Open as owner" view.
+function ownerSessionFields(owner) {
+  return {
+    owner_id: owner.ID, owner_name: `${owner.First_Name||''} ${owner.Last_Name||''}`.trim(),
+    owner_company: owner.Company||'', owner_phone: owner.Phone||'',
+    user_name: `${owner.First_Name||''} ${owner.Last_Name||''}`.trim(), is_sub_user: false,
+  };
+}
+// Admin "Open as tenant" / "Open as owner" (Nov 24 2026, Brett: "anytime I'm trying to demonstrate something to tenants or
+// owners ... I can go straight to their specific page"). Same rules as adminVendorViewSession: admin secret only (staging
+// test token on staging), an ordinary role session marked av:1 with a 4-hour life, no PIN read or returned, no lockout row,
+// never counts as that person using the portal, never starts a demo login's 10-day clock. Same allow-lists and money
+// firewall as their own login, so Brett sees exactly what they see.
+async function adminPortalViewSession(env, request, callerRole, viaHubTestToken, staging, role) {
+  if (callerRole) return json({ error: 'Unauthorized' }, 401);
+  const tok = request.headers.get('X-Auth-Token') || '';
+  const isAdmin = !!env.WORKER_SECRET && tok === env.WORKER_SECRET;
+  if (!isAdmin && !(staging && viaHubTestToken)) return json({ error: 'Only the Hub admin can open a portal as someone else' }, 403);
+  const parsed = await safeJson(request);
+  if (!parsed.ok) return json({ error: 'Send JSON with the id' }, 400);
+  const body = parsed.body || {};
+  if (role === 'tenant') {
+    const tid = String(body.tenant_id || '').trim();
+    if (!tid) return json({ error: 'tenant_id is required' }, 400);
+    const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === tid);
+    if (!tenant) return json({ error: 'No tenant with ID ' + tid }, 404);
+    const tname = `${tenant.First_Name||''} ${tenant.Last_Name||''}`.trim() || 'This tenant';
+    if (tenant.Active === 'FALSE') return json({ error: tname + ' is deactivated, so their portal is closed.' }, 409);
+    if (tenant.Move_Out_Date && new Date(tenant.Move_Out_Date + 'T23:59:59') < new Date()) return json({ error: tname + ' moved out on ' + tenant.Move_Out_Date + ', so their portal is closed.' }, 409);
+    return json({
+      ...(await tenantSessionFields(env, tenant)),
+      ...(demoTrue(tenant.Is_Demo) ? { demo: true } : {}),
+      admin_view: true, admin_view_role: 'tenant', admin_view_name: tname, expires_in_s: ADMIN_VIEW_TTL_S,
+      token: await makeSessionToken({ role: 'tenant', id: tenant.ID, av: 1, ...demoTokenClaim(tenant) }, env.WORKER_SECRET, ADMIN_VIEW_TTL_S),
+    });
+  }
+  if (role === 'owner') {
+    const oid = String(body.owner_id || '').trim();
+    if (!oid) return json({ error: 'owner_id is required' }, 400);
+    const owner = (await fetchTab(env, 'Owners')).find(o => String(o.ID) === oid);
+    if (!owner) return json({ error: 'No owner with ID ' + oid }, 404);
+    const f = ownerSessionFields(owner);
+    const oname = f.owner_name || owner.Company || 'This owner';
+    if (owner.Active === 'FALSE') return json({ error: oname + ' is deactivated, so their portal is closed.' }, 409);
+    return json({
+      ...f,
+      ...(demoTrue(owner.Is_Demo) ? { demo: true } : {}),
+      admin_view: true, admin_view_role: 'owner', admin_view_name: oname, expires_in_s: ADMIN_VIEW_TTL_S,
+      token: await makeSessionToken({ role: 'owner', id: owner.ID, av: 1, ...demoTokenClaim(owner) }, env.WORKER_SECRET, ADMIN_VIEW_TTL_S),
+    });
+  }
+  return json({ error: 'Unknown portal' }, 400);
 }
 
 async function getOwnerUsers(env, url) {
@@ -2543,7 +2813,13 @@ async function vendorByPin(env, url) {
     const loginName = ((vendor.First_Name||'').trim() || (vendor.Name||'').split(' ')[0]).toLowerCase();
     if (loginName !== name && !loginName.startsWith(name)) return null;
     _m.login = { tab: 'Vendors', id: vendor.ID, row: vendor };
-    return json({
+    return json({ ...vendorSessionFields(vendor), token: await makeSessionToken({ role: 'vendor', id: vendor.ID }, env.WORKER_SECRET) });
+  });
+}
+// Fields the vendor portal keeps on its session (display only; every write is re-checked server-side against the live
+// Vendors row). Shared by the PIN login and the admin "Open as vendor" view so the two can never drift apart.
+function vendorSessionFields(vendor) {
+    return {
       vendor_id: vendor.ID, vendor_name: vendor.Name || `${vendor.First_Name||''} ${vendor.Last_Name||''}`.trim(),
       vendor_phone: vendor.Phone||'', vendor_trade: vendor.Trade||'',
       vendor_trades: vendor.Trades||vendor.Trade||'', vendor_rate: vendor.Hourly_Rate||'', language: vendor.Language||'en',
@@ -2556,8 +2832,38 @@ async function vendorByPin(env, url) {
       can_bill_no_wo: String(vendor.Can_Bill_No_WO || '').toUpperCase() === 'TRUE',
       can_create_own_wo: String(vendor.Can_Create_Own_WO || '').toUpperCase() === 'TRUE',
       billing_property_access: vendor.Billing_Property_Access || '',
-      token: await makeSessionToken({ role: 'vendor', id: vendor.ID }, env.WORKER_SECRET),
-    });
+    };
+}
+// Admin "Open as vendor" (Nov 24 2026, Brett: "log into any vendor's portal ... as if I was them" so he can show a
+// vendor exactly where things go). Mints a normal vendor-role session for one vendor, so the portal shows exactly what
+// that vendor sees: same role, same path allow-list, same money stripping (stripExternalMoney) as a real PIN login.
+// Differences, all deliberate:
+//   - av:1 on the token: the Worker never stamps First_Login / Login_Evidence for it, so Brett looking does not count
+//     as the vendor having used the portal.
+//   - 4-hour expiry instead of 90 days.
+//   - Never goes through pinLookup, so no PIN is read, shown, sent or counted, and no lockout row is written.
+// Only the real admin secret may call it (or the staging test token on staging). A portal session is refused even
+// though the path allow-list would already refuse it.
+const ADMIN_VIEW_TTL_S = 4 * 60 * 60;
+async function adminVendorViewSession(env, request, callerRole, viaHubTestToken, staging) {
+  if (callerRole) return json({ error: 'Unauthorized' }, 401);
+  const tok = request.headers.get('X-Auth-Token') || '';
+  const isAdmin = !!env.WORKER_SECRET && tok === env.WORKER_SECRET;
+  if (!isAdmin && !(staging && viaHubTestToken)) return json({ error: 'Only the Hub admin can open a vendor portal as the vendor' }, 403);
+  const parsed = await safeJson(request);
+  if (!parsed.ok) return json({ error: 'Send JSON: {"vendor_id":"4"}' }, 400);
+  const body = parsed.body;
+  const vid = String((body && body.vendor_id) || '').trim();
+  if (!vid) return json({ error: 'vendor_id is required' }, 400);
+  const vendors = await fetchTab(env, 'Vendors');
+  const vendor = vendors.find(v => String(v.ID) === vid);
+  if (!vendor) return json({ error: 'No vendor with ID ' + vid }, 404);
+  if (String(vendor.Active || '').toUpperCase() === 'FALSE') return json({ error: (vendor.Name || 'This vendor') + ' is deactivated, so their portal is closed. Reactivate them first.' }, 409);
+  return json({
+    ...vendorSessionFields(vendor),
+    admin_view: true,
+    expires_in_s: ADMIN_VIEW_TTL_S,
+    token: await makeSessionToken({ role: 'vendor', id: vendor.ID, av: 1 }, env.WORKER_SECRET, ADMIN_VIEW_TTL_S),
   });
 }
 // ── KEYS ─────────────────────────────────────────────────────
@@ -2809,7 +3115,7 @@ async function woKeyedReadDenied(env, path, url, role, sessionId) {
 //   - author_role was self-declared, so a note could be posted "as a tenant" (which texts Brett).
 //   - /wishlist/add is Brett's internal dev wishlist, not an owner feature.
 // One gate, OWNER sessions only (admin secret and internal tokens never reach it). Every denial is a 4xx plus a FAILED
-// Ops_Telemetry row (`owner_write_scope_denied`) - never silent. Tenant and vendor write scopes are separate (BACKLOG).
+// Ops_Telemetry row (`owner_write_scope_denied`) - never silent. The vendor write scope is vendorWriteScopeDenied below (Nov 16 2026); the tenant one is still BACKLOG.
 const OWNER_WO_WRITE_PATHS = ['/wo/add-note', '/wo/append-description', '/wo/owner-update', '/wo/set-tenant-visibility', '/log-attachment', '/create-upload-session'];
 const OWNER_WO_CREATE_FIELDS = ['property_id', 'unit_id', 'trade', 'priority', 'description', 'type', 'owner_wo_ref', 'tenant_visible', 'tenant_notify_created', 'tenant_notify_updates', 'created_by', 'notes', 'room'];
 async function ownerWriteScopeDenied(env, path, body, ownerId) {
@@ -2846,6 +3152,70 @@ async function ownerWriteScopeDenied(env, path, body, ownerId) {
   return null;
 }
 
+// ── VENDOR WRITE SCOPE (Nov 16 2026, access fix 2 of 3; the "vendor write scope" BACKLOG item named above) ─────────────
+// What was wrong: the Oct 14 identity binding stops a vendor session NAMING another vendor's id, and GETs that name a work
+// order are checked (woKeyedReadDenied). Nothing checked WRITES. A signed-in vendor could post an estimate, a status change, a
+// checklist, a schedule, photos / files, a bill, hours or a receipt against ANY work order id, and could delete any time entry
+// or receipt by its row id. Several of those handlers also trusted the body for WHO was acting (Vendor_ID on a bill,
+// updated_by_role on a status change).
+// One gate, VENDOR sessions only (admin secret, internal tokens and the shared work-order link never reach it):
+//   - the work order named in the body must be assigned to this vendor (Work_Orders.Vendor_ID = the session's id). That one
+//     rule also covers bid groups (each vendor in a bid group has their OWN copy of the job, with their id on it) and
+//     additional-work drafts (the draft child is created assigned to the vendor). Same rule as attachmentScopeAllows('vendor').
+//   - routes that create a money / status record need a work order; upload routes may have none (bill-with-no-job photos) or
+//     the vendor's own onboarding id (VENDOR-<their id>).
+//   - deleting a time entry / receipt: the row must be the vendor's own.
+//   - who is acting comes from the session, never the body.
+// Every refusal is a 4xx with a plain reason (English / Spanish, the portal shows it as is) plus a FAILED Ops_Telemetry row
+// (`vendor_write_scope_denied`) - never silent. Routes that check the vendor themselves are left alone: additional work,
+// /vendor-task-request/mark-done, /vendor/update-contact, bill-with-no-job, self-serve work orders, property-access requests.
+const VENDOR_WO_WRITE_PATHS = ['/estimate', '/status', '/wo/checklist', '/schedule', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/wo/after-photo-skip'];   // a work order is REQUIRED
+const VENDOR_WO_OPTIONAL_PATHS = ['/upload-photo', '/create-upload-session', '/log-attachment', '/vendor-bill/reconcile-receipts'];          // checked when a work order is named
+const VENDOR_OWN_ROW_DELETE_PATHS = { '/time-entry/delete': { tab: 'Time_Entries', by: 'Entered_By_ID', what: 'time entry' }, '/receipt/delete': { tab: 'Receipts', by: 'Added_By_ID', what: 'receipt' } };
+const VENDOR_NOT_YOURS_MSG = 'This work order is not assigned to you, so nothing was saved. Contact Ridge Co if this is a mistake. / Esta orden de trabajo no está asignada a usted, así que no se guardó nada. Comuníquese con Ridge Co si es un error.';
+// PURE. May this vendor write to this work order row?
+function vendorOwnsWO(wo, vendorId) {
+  const sid = String(vendorId || '');
+  return !!wo && sid !== '' && String(wo.Vendor_ID || '') === sid;
+}
+async function vendorWriteDeny(env, path, vendorId, status, error, why) {
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_write_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `vendor=${String(vendorId || '')} ${why}`.slice(0, 480) });
+  return json({ error, code: 'vendor_write_scope_denied' }, status);
+}
+// Returns a Response when the vendor session may NOT make this write, otherwise null (and the body now carries the session's identity).
+async function vendorWriteScopeDenied(env, path, body, vendorId) {
+  const delRule = VENDOR_OWN_ROW_DELETE_PATHS[path];
+  const required = VENDOR_WO_WRITE_PATHS.includes(path), optional = VENDOR_WO_OPTIONAL_PATHS.includes(path);
+  if (!delRule && !required && !optional) return null;
+  const sid = String(vendorId || '');
+  const b = (body && typeof body === 'object') ? body : null;
+  if (!sid || !b) return await vendorWriteDeny(env, path, sid, 403, 'Forbidden', 'no vendor id or no body');
+  if (delRule) {
+    const id = String(b.id == null ? '' : b.id).trim();
+    if (!id) return await vendorWriteDeny(env, path, sid, 400, 'id required', 'no row id');
+    const row = (await fetchTab(env, delRule.tab)).find(r => String(r.ID) === id);
+    if (!row || String(row.Role || '') !== 'vendor' || String(row[delRule.by] || '') !== sid) {
+      return await vendorWriteDeny(env, path, sid, 403, `This ${delRule.what} is not yours, so it was not removed. / Este registro no es suyo, así que no se eliminó.`, `${delRule.tab} id=${id.slice(0, 40)} ${row ? 'belongs to ' + String(row.Role || '?') + ':' + String(row[delRule.by] || '?').slice(0, 40) : 'not found'}`);
+    }
+    return null;
+  }
+  const woId = String(b.wo_id || b.WO_ID || b.wo || '').trim();
+  if (!woId) {
+    if (required) return await vendorWriteDeny(env, path, sid, 400, 'wo_id required', 'no work order named');
+    return null;                                              // an upload with no job (bill-with-no-job photos): nothing of anyone else's is touched
+  }
+  if (optional && woId === 'VENDOR-' + sid) return null;      // the vendor's own onboarding documents
+  if (!vendorOwnsWO(findWO(await fetchTab(env, 'Work_Orders'), woId), sid)) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, `wo=${woId.slice(0, 40)}`);
+  // The identity is the session's, never the client's: no bill "from" another vendor, no status change "as admin".
+  if (b.Vendor_ID !== undefined && b.Vendor_ID !== null && b.Vendor_ID !== '' && String(b.Vendor_ID) !== sid) return await vendorWriteDeny(env, path, sid, 403, 'Forbidden', `sent Vendor_ID=${String(b.Vendor_ID).slice(0, 40)}`);
+  if (path === '/vendor-bill/add') { b.Vendor_ID = sid; if (String(b.Entered_By || '').toLowerCase() === 'hub') delete b.Entered_By; }   // 'hub' is how the Hub marks its own bills (it skips the vendor checklist gate); a vendor session cannot claim it
+  if (path === '/estimate' || path === '/status' || path === '/schedule') b.vendor_id = sid;
+  if (path === '/status' || path === '/schedule' || path === '/wo/checklist' || path === '/wo/after-photo-skip') b.updated_by_role = 'vendor';
+  if (path === '/time-entry/add') { b.role = 'vendor'; b.entered_by_id = sid; }
+  if (path === '/receipt/add') { b.role = 'vendor'; b.added_by_id = sid; }
+  return null;
+}
+
 async function getAttachments(env, url, callerRole, callerSessionId) {
   const woId = url.searchParams.get('wo_id') || '';
   const invoiceId = url.searchParams.get('invoice_id') || '';
@@ -2866,7 +3236,9 @@ async function getAttachments(env, url, callerRole, callerSessionId) {
   }
   let visible = rows.filter(a => woAllowed(a.WO_ID));
   if (callerRole === 'tenant') visible = visible.filter(a => !ATTACHMENT_COST_DOC_TYPES.includes(String(a.File_Type || '').toLowerCase()));
-  return json(visible);
+  // Owner allow-list (Nov 16 2026): photos and receipts only, and only the named columns. Vendor bill / invoice file rows never reach an owner.
+  if (callerRole === 'owner') visible = visible.filter(a => OWNER_ATTACHMENT_TYPES.includes(String(a.File_Type || 'photo').toLowerCase())).map(a => ownerPick(a, OWNER_ATTACHMENT_FIELDS));
+  return json(scrubPortalMoney(visible, callerRole).data);   // Nov 24 2026: Invoice_ID (the customer invoice) never reaches a vendor or tenant; fixed at the source after the money firewall's P1
 }
 
 // Stream the bytes of a receipt/bill/invoice file (the INTERNAL_TYPES that are deliberately
@@ -3303,6 +3675,8 @@ async function listReceipts(env, url) {
     const rows = await fetchTab(env, 'Receipts');
     let results = rows.filter(r => r.WO_ID === woId && r.Active !== 'FALSE');
     if (vendorId) results = results.filter(r => r.Role === 'vendor' && r.Added_By_ID === vendorId);
+    // Nov 17 2026: pages never re-derive "is this billable" themselves — Non_Billing is computed here by receiptIsNonBilling.
+    results = results.map(r => Object.assign({}, r, { Non_Billing: receiptIsNonBilling(r) ? 'TRUE' : 'FALSE' }));
     return json(results.sort((a,b) => new Date(a.Created_Date)-new Date(b.Created_Date)));
   } catch(e) { return json([]); }
 }
@@ -3318,8 +3692,26 @@ async function listReceipts(env, url) {
 // otherwise. payment_source is 'company_card' (default) or 'vendor_reimburse' (the vendor
 // paid out of pocket and needs it added to what they're owed) — never silently inferred from
 // role, since Brett himself sometimes logs an entry on a vendor's behalf.
+// PURE — Nov 17 2026 (Brett: a customer-card receipt is attached to a work order as a reference for the customer, never billed).
+// True for a Receipts row that must NEVER reach customer billing: materials totals, markup, invoice picker/approval, scope actuals.
+// Non_Billable=TRUE is the explicit flag written by the customer-card attach; Category customer_paid / attached_only are the same
+// intent written by older paths ("image on file, deliberately never billed"), so every consumer treats them identically.
+function receiptIsNonBilling(rc) {
+  if (!rc) return false;
+  if (String(rc.Non_Billable || '').trim().toUpperCase() === 'TRUE') return true;
+  const c = String(rc.Category || '').trim().toLowerCase();
+  return c === 'customer_paid' || c === 'attached_only';
+}
+// Backstop for the invoice-approval endpoints: which of these receipt IDs are non-billing. Throws if the Receipts tab cannot be read
+// (the caller refuses the approval rather than guess). `rows` lets the bulk approval read the tab once.
+async function nonBillingReceiptIdsAmong(env, ids, rows) {
+  const want = new Set((ids || []).map(x => String(x)));
+  if (!want.size) return [];
+  const all = rows || await fetchTab(env, 'Receipts');
+  return all.filter(r => want.has(String(r.ID)) && receiptIsNonBilling(r)).map(r => String(r.ID));
+}
 async function addReceipt(env, body) {
-  const { wo_id, property_id, amount, description, store, date, added_by, added_by_id, role, category, source_file_id, source_file_url, payment_source, allow_negative } = body;
+  const { wo_id, property_id, amount, description, store, date, added_by, added_by_id, role, category, source_file_id, source_file_url, payment_source, allow_negative, non_billable, receipt_number, non_billable_reason } = body;
   if (!amount && amount !== 0) return json({ error: 'amount required' }, 400);
   const amt = parseFloat(amount);
   if (isNaN(amt) || amt === 0) return json({ error: 'amount must be non-zero' }, 400);
@@ -3347,18 +3739,20 @@ async function addReceipt(env, body) {
   // (see its own comment) — this used to swallow that same failure with zero trace anywhere,
   // which is exactly how Payment_Source went unnoticed for weeks. No swallow needed here
   // anymore; the shared function's own logging covers it.
-  try { await ensureColumns(env, 'Receipts', ['Property_ID', 'Category', 'Source_File_ID', 'Source_File_URL', 'QB_Email_Sent', 'QB_Email_Sent_Date', 'Payment_Source']); }
-  catch (e) { /* logged centrally by ensureColumns; the write below still proceeds with whatever columns exist */ }
+  try { await ensureColumns(env, 'Receipts', ['Property_ID', 'Category', 'Source_File_ID', 'Source_File_URL', 'QB_Email_Sent', 'QB_Email_Sent_Date', 'Payment_Source', 'Non_Billable', 'Non_Billable_Reason', 'Receipt_Number']); }
+  catch (e) {   // silent-ok: ensureColumns reports its own failure to the failure ledger (rule 174); the write below still proceeds with whatever columns exist. If Non_Billable could not be added, Category (customer_paid / attached_only) still marks the row non-billing via receiptIsNonBilling.
+  }
 
   const addResp = await addRow(env, 'Receipts', {
     WO_ID: wo_id || '', Property_ID: property_id || '', Amount: amt.toFixed(2), Description: description||'', Store: store||'',
     Date: date||new Date().toISOString().split('T')[0], Added_By: added_by||'', Added_By_ID: String(added_by_id||''),
     Role: role||'hub', Category: category || (wo_id ? 'billable' : 'company'), Payment_Source: paymentSource,
+    Non_Billable: non_billable ? 'TRUE' : '', Non_Billable_Reason: non_billable ? String(non_billable_reason || '') : '', Receipt_Number: String(receipt_number || '').trim(),
     Source_File_ID: source_file_id || '', Source_File_URL: source_file_url || '',
     QB_Email_Sent: 'FALSE', QB_Email_Sent_Date: '',
     Created_Date: new Date().toISOString(), Active: 'TRUE',
   });
-  let newId = ''; try { const j = await addResp.clone().json(); newId = j && j.id || ''; } catch (e) {}
+  let newId = ''; try { const j = await addResp.clone().json(); newId = j && j.id || ''; } catch (e) { await softFail(env, 'addReceipt:newId', e, { severity: 'P1', ref: String(wo_id || ''), source: 'parse', context: 'the receipt was saved but its new id could not be read back, so no photo gallery row was linked to it' }); }
 
   // Sep 28 2026 fix (Brett — WO-1229/Amanda's garbage disposal): a receipt confirmed through the
   // Receipt Reconciler correctly writes Source_File_ID/Source_File_URL onto this new Receipts
@@ -3385,7 +3779,7 @@ async function addReceipt(env, body) {
         Mime_Type: '', Receipt_ID: String(newId),
         Created_Date: new Date().toISOString().split('T')[0], Active: 'TRUE',
       });
-    } catch (e) { try { await logTelemetry(env, { Source: 'worker', Job_Type: 'receipt_attachment_gallery_write', Skill_Or_Endpoint: '/receipt/add', Success: 'FALSE', Notes: `receipt_id=${newId} wo_id=${wo_id} err=${String(e && e.message || e)}` }); } catch (_) {} }
+    } catch (e) { await softFail(env, 'addReceipt:galleryWrite', e, { severity: 'P2', ref: String(newId || ''), source: 'write', context: 'the receipt saved but its photo gallery row was not' }); try { await logTelemetry(env, { Source: 'worker', Job_Type: 'receipt_attachment_gallery_write', Skill_Or_Endpoint: '/receipt/add', Success: 'FALSE', Notes: `receipt_id=${newId} wo_id=${wo_id} err=${String(e && e.message || e)}` }); } catch (_) { /* silent-ok: the gallery failure is already in the failure ledger */ } }
   }
 
   return json({ success: true, amount: amt.toFixed(2), id: newId, payment_source: paymentSource });
@@ -3409,17 +3803,124 @@ function _rcNorm(s){ return String(s==null?'':s).toLowerCase().replace(/['‘’
 // PURE — resolve the property a receipt's PO/handwritten note points to, by token overlap on the
 // street address. A matched house-number is weighted double (it disambiguates same-street units).
 // Returns null below a confidence floor so an unmatched receipt is flagged, never mis-filed.
-function matchReceiptProperty(po, properties) {
-  const n = _rcNorm(po); if (!n) return null;
-  const nt = n.split(' ');
-  let best = null, bestScore = 0;
+// Nov 17 2026 (RECEIPT_RECONCILER_ACCURACY_BUILD_BRIEF 4a): inactive properties are never returned, and on a
+// score tie the property that really has units / work orders wins (then the lowest ID) instead of whichever row
+// came first. Root cause of the 928 N Calvert St twin (inactive ID 2 with no units beat active ID 11).
+function _rcPropActive(p) { return String(p && p.Active != null ? p.Active : '').toUpperCase() !== 'FALSE'; }
+// PURE — top 3 {property, score} for ALL the receipt's address-bearing text (PO, handwritten note, ship-to, job name).
+// Each text is scored on its own and the best score counts, so the PO keeps its old weight.
+function matchReceiptCandidates(texts, properties, units, workorders) {
+  const list = (Array.isArray(texts) ? texts : [texts]).map(_rcNorm).filter(Boolean);
+  if (!list.length) return [];
+  const kids = {};
+  for (const u of (units || [])) if (u && u.Property_ID != null && String(u.Property_ID) !== '') kids[String(u.Property_ID)] = true;
+  for (const w of (workorders || [])) if (w && w.Property_ID != null && String(w.Property_ID) !== '') kids[String(w.Property_ID)] = true;
+  const useKids = !!((units && units.length) || (workorders && workorders.length));
+  const out = [];
   for (const p of (properties || [])) {
+    if (!_rcPropActive(p)) continue;
     const a = _rcNorm(p.Address); if (!a) continue;
     const at = new Set(a.split(' '));
-    let sc = 0; for (const t of nt) { if (t.length > 1 && at.has(t)) sc += /^\d+$/.test(t) ? 2 : 1; }
-    if (sc > bestScore) { bestScore = sc; best = p; }
+    let best = 0;
+    for (const n of list) { let sc = 0; for (const t of n.split(' ')) { if (t.length > 1 && at.has(t)) sc += /^\d+$/.test(t) ? 2 : 1; } if (sc > best) best = sc; }
+    if (best >= 2) out.push({ property: p, score: best, kids: kids[String(p.ID)] ? 1 : 0 });
   }
-  return bestScore >= 2 ? { property: best, score: bestScore } : null;
+  out.sort((x, y) => (y.score - x.score) || (useKids ? (y.kids - x.kids) : 0) || ((Number(x.property.ID) || 0) - (Number(y.property.ID) || 0)));
+  return out.slice(0, 3).map(o => ({ property: o.property, score: o.score }));
+}
+function matchReceiptProperty(po, properties, units, workorders) {
+  const c = matchReceiptCandidates([po], properties, units, workorders);
+  return c.length ? c[0] : null;
+}
+
+// PURE — unit label -> comparison key ("Apt 2R" / "unit 2r" / "#2R" all become "2r"; Bsmt = basement).
+function _rcUnitKey(s) {
+  let k = _rcNorm(s).replace(/^(apartment|apt|unit|suite|ste|no|number)\s+/, '');
+  if (k === 'bsmt') k = 'basement';
+  return k;
+}
+// PURE — which unit of an already-resolved property do the receipt's texts point to? Returns
+// { id, label, source } or null. Sources: marker (apt/unit/ste N), hash (#N), word (basement, carriage house),
+// after_address (a bare token right after the street address). Never guesses: no hit means null.
+function receiptUnitHint(texts, property, units) {
+  if (!property) return null;
+  const mine = (units || []).filter(u => u && String(u.Property_ID) === String(property.ID) && String(u.Active != null ? u.Active : '').toUpperCase() !== 'FALSE');
+  if (!mine.length) return null;
+  const keyed = mine.map(u => ({ u, k: _rcUnitKey(u.Unit_Label || u.Label || u.Unit || u.Name || '') })).filter(x => x.k);
+  const blob = (Array.isArray(texts) ? texts : [texts]).map(t => String(t == null ? '' : t)).join(' | ').toLowerCase();
+  const cands = [];
+  for (const m of blob.matchAll(/\b(?:apt|apartment|unit|ste|suite)\.?\s*#?\s*([a-z0-9]{1,4})\b/g)) cands.push({ tok: _rcUnitKey(m[1]), source: 'marker' });
+  for (const m of blob.matchAll(/#\s*([a-z0-9]{1,4})\b/g)) cands.push({ tok: _rcUnitKey(m[1]), source: 'hash' });
+  if (/\b(?:bsmt|basement)\b/.test(blob)) cands.push({ tok: 'basement', source: 'word' });
+  if (/\bcarriage\s*house\b/.test(blob)) cands.push({ tok: 'carriage house', source: 'word' });
+  const addr = new Set(_rcNorm(property.Address).split(' '));
+  for (const text of String(blob).split('|')) {
+    const toks = _rcNorm(text).split(' ');
+    let last = -1; toks.forEach((t, i) => { if (addr.has(t) && t.length > 1) last = i; });
+    if (last >= 0 && toks[last + 1]) cands.push({ tok: _rcUnitKey(toks[last + 1]), source: 'after_address' });
+  }
+  for (const c of cands) {
+    const hit = keyed.find(x => x.k === c.tok);
+    if (hit) return { id: String(hit.u.ID), label: String(hit.u.Unit_Label || hit.u.Label || hit.u.Unit || hit.u.Name || ''), source: c.source };
+  }
+  return null;
+}
+
+// PURE — read a work order reference out of the receipt text. "WO-1220" / "WO 1220" / "work order 1220" is explicit and
+// beats any address match. A bare 4-digit number that is BOTH an existing work order number AND the house number of an
+// active property is ambiguous ("po 1220" = WO-1220 or 1220 Anywhere St): both candidates come back, nothing is picked.
+// Each candidate says whether the WO was open on the receipt date, which is a hint for the person, never a decision.
+function _rcWoNum(id) { return String(id == null ? '' : id).replace(/\D/g, ''); }
+function _rcWoOpenOn(w, date) {
+  const d = Date.parse(String(date || '') + 'T00:00:00Z'); if (isNaN(d)) return null;
+  const made = Date.parse(String(w.Created_Date || w.Created || '').slice(0, 10) + 'T00:00:00Z');
+  const done = Date.parse(String(w.Completed_Date || w.Completed_At || '').slice(0, 10) + 'T00:00:00Z');
+  if (!isNaN(made) && d < made) return false;
+  if (!isNaN(done) && d > done) return false;
+  return true;
+}
+function receiptWORef(texts, properties, workorders, receiptDate) {
+  const blob = (Array.isArray(texts) ? texts : [texts]).map(t => String(t == null ? '' : t)).join(' | ');
+  const wos = workorders || [];
+  const byNum = n => wos.find(w => _rcWoNum(w.ID) === n);
+  const ex = blob.match(/\b(?:wo|work\s*order)\s*[#:\-]?\s*(\d{3,5})\b/i);
+  if (ex) {
+    const w = byNum(ex[1]);
+    return w ? { confidence: 'explicit', wo: w, candidates: [] } : { confidence: 'explicit_unknown', number: ex[1], candidates: [] };
+  }
+  const nums = Array.from(new Set(blob.match(/\b\d{4}\b/g) || []));
+  const cands = []; let ambiguous = false; let bare = null;
+  for (const t of nums) {
+    const n = Number(t); if (n < 1000 || n > 9999) continue;
+    const w = byNum(t);
+    const props = (properties || []).filter(p => { if (!_rcPropActive(p)) return false; const m = String(p.Address || '').trim().match(/^(\d+)/); return !!m && m[1] === t; });
+    if (w && props.length) {
+      ambiguous = true;
+      cands.push({ type: 'wo', wo_id: String(w.ID), property_id: String(w.Property_ID || ''), unit_id: String(w.Unit_ID || ''), status: w.Status, open_on_receipt_date: _rcWoOpenOn(w, receiptDate) });
+      for (const p of props) cands.push({ type: 'property', property_id: String(p.ID), address: String(p.Address || '') });
+    } else if (w && !bare) { bare = w; }
+  }
+  if (ambiguous) return { confidence: 'ambiguous', candidates: cands };
+  if (bare) return { confidence: 'bare', wo: bare, candidates: [] };
+  return null;
+}
+
+// PURE — everything the receipt text says about WHERE it belongs: ranked property guesses, a unit, a WO reference.
+// Computed BEFORE the company / customer-card early returns so a business-expense card still carries the candidates.
+function receiptPropertyHint(texts, properties, units, workorders, receiptDate) {
+  const ref = receiptWORef(texts, properties, workorders, receiptDate);
+  let cands = matchReceiptCandidates(texts, properties, units, workorders);
+  let property = cands.length ? cands[0].property : null;
+  let unit = null, wo = null;
+  const ambiguous = !!(ref && ref.confidence === 'ambiguous');
+  if (ref && ref.wo && (ref.confidence === 'explicit' || ref.confidence === 'bare')) {
+    wo = ref.wo;
+    const wp = (properties || []).find(p => String(p.ID) === String(ref.wo.Property_ID));
+    if (wp && _rcPropActive(wp) && ref.confidence === 'explicit') { property = wp; if (!cands.some(c => String(c.property.ID) === String(wp.ID))) cands = [{ property: wp, score: 99 }].concat(cands).slice(0, 3); }
+    if (ref.wo.Unit_ID) { const u = (units || []).find(x => String(x.ID) === String(ref.wo.Unit_ID)); if (u && ref.confidence === 'explicit') unit = { id: String(u.ID), label: String(u.Unit_Label || u.Label || u.Unit || u.Name || ''), source: 'wo' }; }
+  }
+  if (!unit && property && !ambiguous) unit = receiptUnitHint(texts, property, units);
+  return { property: ambiguous ? null : property, candidates: cands, unit, wo_ref: ref, po_ambiguous: ambiguous };
 }
 
 const RECEIPT_OPEN_STATUSES = WOStatus.sets.ACTIVE;
@@ -3428,19 +3929,115 @@ const RECEIPT_STOP = new Set(['the','and','for','with','apt','ste','unit','stree
 // PURE — rank a property's work orders by keyword overlap between the receipt (items + PO) and each
 // WO's description/trade. Only OPEN work orders are returned (a receipt can only be billed onto work
 // that hasn't been invoiced yet); each carries its status so the caller can flag Invoiced/Paid.
-function rankReceiptWOs(receipt, wos) {
+// Nov 17 2026 (brief 4a / Q9): when opts.receiptDate is given, work orders that CLOSED (Complete..Paid, never
+// Cancelled/Declined) within 30 days of the receipt date are returned too, tagged closed_recent, ranked below every
+// open one. A closed WO with no completed date is left out (it cannot be shown to be recent).
+const RECEIPT_CLOSED_WINDOW_DAYS = 30;
+function rankReceiptWOs(receipt, wos, opts) {
   // Rank on the ITEM keywords only — NOT the PO/address. The property is already resolved, so
   // letting address tokens ("3014","calvert") score would wrongly favor whichever WO's description
   // repeats the address over the WO that actually matches the materials (caught in live testing).
   const blob = _rcNorm(Array.isArray(receipt.items) ? receipt.items.join(' ') : (receipt.items||''));
   const kw = Array.from(new Set(blob.split(' ').filter(w => w.length >= 3 && !RECEIPT_STOP.has(w))));
+  const rd = Date.parse(String((opts && opts.receiptDate) || '').slice(0, 10) + 'T00:00:00Z');
+  const closedRecent = w => {
+    if (isNaN(rd) || RECEIPT_OPEN_STATUSES.includes(w.Status) || !WOStatus.sets.COMPLETE_OR_LATER.includes(w.Status)) return false;
+    const done = Date.parse(String(w.Completed_Date || w.Completed_At || '').slice(0, 10) + 'T00:00:00Z');
+    return !isNaN(done) && Math.abs(rd - done) / 86400000 <= RECEIPT_CLOSED_WINDOW_DAYS;
+  };
   return (wos || []).map(w => {
     const desc = _rcNorm((w.Description||'') + ' ' + (w.Trade||''));
     let score = 0; for (const k of kw) if (desc.indexOf(k) >= 0) score++;
+    const open = RECEIPT_OPEN_STATUSES.includes(w.Status);
     return { id: String(w.ID), status: w.Status, trade: w.Trade||'', unit: String(w.Unit_ID||''),
              desc: String(w.Description||'').replace(/\s+/g,' ').slice(0, 70), score,
-             open: RECEIPT_OPEN_STATUSES.includes(w.Status) };
-  }).filter(w => w.open).sort((a,b) => b.score - a.score || String(a.id).localeCompare(String(b.id)));
+             open, closed_recent: !open && closedRecent(w) };
+  }).filter(w => w.open || w.closed_recent).sort((a,b) => (b.open - a.open) || b.score - a.score || String(a.id).localeCompare(String(b.id)));
+}
+
+// PURE — card status for one receipt: 'mine' | 'customer' | 'unknown' | 'not_read' (fewer than 4 digits were read).
+// A last-4 on neither list is UNKNOWN, never guessed (brief 4b). Customer wins if a number is on both lists.
+function receiptCardStatus(card, myCards, custCards) {
+  const c = String(card == null ? '' : card).replace(/\D/g, '');
+  if (c.length < 4) return 'not_read';
+  const l4 = c.slice(-4);
+  if ((custCards || []).includes(l4)) return 'customer';
+  if ((myCards || []).includes(l4)) return 'mine';
+  return 'unknown';
+}
+// PURE — a card number is stored only as exactly four digits. Returns the 4 digits, or '' when the input is anything else.
+function receiptCardLast4Strict(v) { const s = String(v == null ? '' : v).trim(); return /^\d{4}$/.test(s) ? s : ''; }
+
+// PURE — vendor-invoice name list (brief 4d). Returns the list entry that matched (normalized contains-match on whole
+// words), or null. These vendors send INVOICES, which belong in Who To Pay, never in the receipt queue.
+const RECEIPT_VENDOR_INVOICE_NAMES_DEFAULT = ['alex busey', 'k&c cleaning', 'kayla', 'regina saville'];
+function receiptIsVendorInvoice(vendor, names) {
+  const v = ' ' + _rcNorm(vendor) + ' '; if (v.trim() === '') return null;
+  for (const n of (names || [])) { const k = _rcNorm(n); if (k && v.indexOf(' ' + k + ' ') >= 0) return n; }
+  return null;
+}
+
+// PURE — duplicate signals (brief 4c). A candidate {total, date, store, invoice} is compared with Receipts AND with every
+// Receipt_Recon_Queue row except itself (any status, pending included). A signal fires when:
+//   (a) same amount to the cent AND the dates are within 3 days AND the stores match after noise words are dropped, or
+//   (b) the same non-empty vendor receipt/invoice number AND the same amount.
+// Flags only: the caller never skips or deletes on a signal. Refunds (zero or negative) are never compared.
+function _rcStoreKey(s) {
+  const n = _rcNorm(s);
+  const k = n.replace(/\b(?:the|inc|llc|co|corp|stores?|number|no)\b/g, ' ').replace(/\b\d+\b/g, ' ').replace(/\s+/g, ' ').trim();
+  return k || n;
+}
+function _rcInvKey(s) { const k = String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, ''); return k.length >= 4 ? k : ''; }
+function receiptDupSignals(cand, receipts, queueRows, opts) {
+  opts = opts || {};
+  const amt = (Number(cand && cand.total) || 0).toFixed(2);
+  if (!(Number(amt) > 0)) return [];
+  const date = Date.parse(String((cand && cand.date) || '').slice(0, 10) + 'T00:00:00Z');
+  const st = _rcStoreKey(cand && cand.store), inv = _rcInvKey(cand && cand.invoice);
+  const near = d => { const t = Date.parse(String(d || '').slice(0, 10) + 'T00:00:00Z'); return !isNaN(date) && !isNaN(t) && Math.abs(date - t) / 86400000 <= 3; };
+  const out = [];
+  const consider = (kind, id, status, a, d, store, invoice, extra) => {
+    if ((Number(a) || 0).toFixed(2) !== amt) return;
+    const byInv = !!inv && _rcInvKey(invoice) === inv;
+    const byFuzzy = near(d) && !!st && _rcStoreKey(store) === st;
+    if (!byInv && !byFuzzy) return;
+    const label = kind === 'receipt' ? `receipt #${id}${extra.wo_id ? ' (WO ' + extra.wo_id + ')' : ''}` : `queue entry #${id} (${String(status || 'pending').replace(/_/g, ' ')})`;
+    out.push(Object.assign({ type: kind === 'receipt' ? 'receipts' : (status && status !== 'pending' ? 'queue_dispositioned' : 'other_queue_row'),
+      by: byInv ? 'invoice_number' : 'amount_date_store', date: d, amount: a, store, status: status || '',
+      reason: `Possible duplicate of ${label}: $${(Number(a) || 0).toFixed(2)} at ${store || 'that store'} on ${d || 'an unknown date'}${byInv ? ' (same invoice/receipt number)' : ''}.` }, extra));
+  };
+  for (const r of (receipts || [])) { if (r && r.Active !== 'FALSE') consider('receipt', r.ID, '', r.Amount, r.Date, r.Store, '', { receipt_id: r.ID, wo_id: r.WO_ID || '' }); }
+  for (const r of (queueRows || [])) {
+    if (!r || String(r.Active || '').toUpperCase() === 'FALSE') continue;
+    if (opts.selfQueueId != null && String(r.ID) === String(opts.selfQueueId)) continue;
+    consider('queue', r.ID, r.Status || 'pending', r.Total, r.Receipt_Date, r.Vendor, r.Invoice_Number, { queue_id: r.ID });
+  }
+  return out;
+}
+
+// PURE — "Always" rules (brief 4e). Rules: [{ID, Match_Vendor, Min_Amount, Max_Amount, Action: business|property, Property_ID,
+// Unit_ID, Description, Auto, Active}]. The first ACTIVE rule whose vendor words match and whose amount range holds wins.
+// `auto` is true only when the rule is Auto=TRUE and none of the safety guards trips (customer card, refund, a duplicate
+// flag, receipt before the cutoff, a vendor invoice). A blocked rule still comes back, so the card can pre-select it.
+function receiptRuleDecision(row, rules) {
+  const v = ' ' + _rcNorm(row && row.vendor) + ' ';
+  const amt = Number(row && row.total) || 0;
+  for (const r of (rules || [])) {
+    if (!r || String(r.Active == null ? 'TRUE' : r.Active).toUpperCase() === 'FALSE') continue;
+    const k = _rcNorm(r.Match_Vendor); if (!k || v.indexOf(' ' + k + ' ') < 0) continue;
+    const lo = r.Min_Amount === '' || r.Min_Amount == null ? null : Number(r.Min_Amount);
+    const hi = r.Max_Amount === '' || r.Max_Amount == null ? null : Number(r.Max_Amount);
+    if ((lo != null && isFinite(lo) && amt < lo) || (hi != null && isFinite(hi) && amt > hi)) continue;
+    const blocked = [];
+    if (row.card_status === 'customer' || row.category === 'customer_paid') blocked.push('customer_card');
+    if (row.category === 'refund' || amt <= 0) blocked.push('refund');
+    if (row.duplicate) blocked.push('duplicate_flag');
+    if (row.too_old) blocked.push('before_cutoff');
+    if (row.category === 'vendor_invoice') blocked.push('vendor_invoice');
+    const auto = String(r.Auto || '').toUpperCase() === 'TRUE' && !blocked.length;
+    return { rule: r, auto, blocked };
+  }
+  return null;
 }
 
 // PURE — a receipt is a DUPLICATE if the same WO already carries an active receipt with the same
@@ -3553,7 +4150,11 @@ function qbInvoiceCandidatesByDate(invoices, date, windowDays) {
 // already-fetched tabs, decides category/action. Factored out of receiptSuggest() so the SAME
 // logic drives both the interactive POST /receipt/suggest endpoint and the bulk cron scan
 // (receiptReconScan) below — one source of truth, and fully unit-testable with no live Sheets.
-function receiptSuggestCore(input, properties, workorders, receipts, custCards) {
+// Nov 17 2026 (brief 4a-4d): optional 6th argument ctx = { units, myCards, vendorInvoiceNames }. Without it the function
+// behaves as before (no card-status flags, no vendor-invoice exclusion); with it a business-expense or customer-card
+// result still carries `property_hint` so the card can offer property / unit / WO pickers.
+function receiptSuggestCore(input, properties, workorders, receipts, custCards, ctx) {
+  ctx = ctx || {};
   const po = String(input.po || '').trim();
   let total = Number(input.total) || 0;
   const date = String(input.date || '').trim();
@@ -3577,26 +4178,54 @@ function receiptSuggestCore(input, properties, workorders, receipts, custCards) 
       po, total, store, date, items,
     };
   }
-  if (/\bbmore\b/i.test(po) || /\bbmore\b/i.test(String(input.customer_name||''))) return { ok: true, category: 'company', action: 'exclude', reason: 'PO "bmore" = company expense, not customer-billable.', po, total };
-  if (card && cc.includes(card)) return { ok: true, category: 'customer_paid', action: 'exclude', reason: `Paid on a customer card (…${card}).`, po, total };
+  // Vendor invoices (Alex Busey, K&C Cleaning...) are invoices, not receipts: out of the queue, restorable (brief 4d).
+  const vInv = receiptIsVendorInvoice(store, ctx.vendorInvoiceNames);
+  if (vInv) return { ok: true, category: 'vendor_invoice', action: 'exclude', reason: 'Vendor invoice (' + vInv + '): belongs in Who To Pay, not receipts.', po, total, store, date, vendor_match: vInv };
 
-  const m = matchReceiptProperty(po, properties);
-  if (!m) return { ok: true, category: 'billable', action: 'need_property', reason: 'Could not resolve a property from the PO — assign manually.', po, total, store, date };
+  // Everything the text says about where this belongs, computed BEFORE the early returns below (brief 4a).
+  const texts = [po, input.handwritten_note, input.ship_to_address, input.job_name].filter(t => String(t || '').trim());
+  const hint = receiptPropertyHint(texts, properties, ctx.units, workorders, date);
+  const slimHint = {
+    property: hint.property ? { id: String(hint.property.ID), address: hint.property.Address } : null,
+    candidates: hint.candidates.map(c => ({ id: String(c.property.ID), address: c.property.Address, score: c.score })),
+    unit: hint.unit, wo_ref: hint.wo_ref ? { confidence: hint.wo_ref.confidence, wo_id: hint.wo_ref.wo ? String(hint.wo_ref.wo.ID) : (hint.wo_ref.number ? 'WO-' + hint.wo_ref.number : ''), candidates: hint.wo_ref.candidates || [] } : null,
+  };
+  const cflags = [];
+  let card_status;
+  if (ctx.myCards !== undefined) {
+    card_status = receiptCardStatus(card, ctx.myCards, cc);
+    if (card_status === 'unknown') cflags.push('card_unknown');
+    if (card_status === 'not_read') cflags.push('card_not_read');
+  }
+  if (hint.po_ambiguous) cflags.push('po_ambiguous');
+  const isBmore = /\bbmore\b/i.test(po) || /\bbmore\b/i.test(String(input.customer_name||''));
+  if (isBmore) return { ok: true, category: 'company', action: 'exclude', reason: 'PO "bmore" = company expense, not customer-billable.', po, total, store, date, property_hint: slimHint, card_status, flags: cflags.concat(card && cc.includes(card) ? ['card_conflict'] : []) };
+  if (card && cc.includes(card)) return { ok: true, category: 'customer_paid', action: 'exclude', reason: `Paid on a customer card (…${card}).`, po, total, store, date, property_hint: slimHint, card_status: card_status || 'customer', flags: cflags };
+
+  // An ambiguous bare number ("po 1220": WO-1220 or 1220 Anywhere St) is never picked silently.
+  if (hint.po_ambiguous) return { ok: true, category: 'billable', action: 'need_property', reason: 'The PO number could be a work order or a house number: pick one.', po, total, store, date, property_hint: slimHint, card_status, flags: cflags };
+
+  const m = hint.property ? { property: hint.property, score: (hint.candidates[0] && hint.candidates[0].score) || 0 } : null;
+  if (!m) return { ok: true, category: 'billable', action: 'need_property', reason: 'Could not resolve a property from the PO — assign manually.', po, total, store, date, property_hint: slimHint, card_status, flags: cflags };
   const pid = String(m.property.ID);
   const propWos = (workorders || []).filter(w => String(w.Property_ID) === pid);
-  const ranked = rankReceiptWOs({ items, po }, propWos);
-  const top = ranked[0] || null;
-  const flags = [];
+  const ranked = rankReceiptWOs({ items, po }, propWos, { receiptDate: date });
+  const openRanked = ranked.filter(w => w.open);
+  const explicit = hint.wo_ref && hint.wo_ref.wo && hint.wo_ref.confidence === 'explicit' ? ranked.find(w => w.id === String(hint.wo_ref.wo.ID)) : null;
+  const top = explicit || openRanked[0] || null;
+  const flags = cflags.slice();
   if (top && receiptIsDuplicate(receipts, top.id, total, date, store)) flags.push('duplicate_on_wo');
   if (top && WOStatus.sets.INVOICED_OR_PAYMENT.includes(top.status)) flags.push('wo_already_invoiced');
-  if (!ranked.length) flags.push('no_open_wo');
+  if (!openRanked.length) flags.push('no_open_wo');
   return {
     ok: true, category: 'billable',
     action: flags.includes('duplicate_on_wo') ? 'skip_duplicate' : (top ? 'suggest' : 'need_wo'),
     po, total, store, date,
     property: { id: pid, address: m.property.Address, match_score: m.score },
+    unit: hint.unit,
     suggested_wo: top ? { id: top.id, status: top.status, trade: top.trade, desc: top.desc, keyword_score: top.score } : null,
-    alternates: ranked.slice(1, 4),
+    alternates: ranked.filter(w => !top || w.id !== top.id).slice(0, 4),
+    property_hint: slimHint, card_status,
     flags,
   };
 }
@@ -3605,8 +4234,35 @@ function receiptSuggestCore(input, properties, workorders, receipts, custCards) 
 // never has to touch the Cloudflare dashboard, a Config sheet row 'receipt_customer_cards' —
 // either works, comma-separated last-4s.
 async function receiptCustomerCards(env) {
-  const cfg = await fetchConfig(env).catch(() => ({}));
+  const cfg = await fetchConfig(env).catch(() => ({}));   // silent-ok: fetchConfig never throws, this is a spare fallback
   return String(env.RECEIPT_CUSTOMER_CARDS || cfg.receipt_customer_cards || '').split(',').map(s => s.replace(/\D/g,'').slice(-4)).filter(Boolean);
+}
+
+// Nov 17 2026 (RECEIPT_RECONCILER_ACCURACY_BUILD_BRIEF 4b / 4d / 4e) — the lists the accuracy functions need, read ONCE per
+// request. Cards (mine / customer / labels) and the vendor-invoice name list live in Config and are never in the public repo.
+// Fail CLOSED: a list that cannot be read comes back empty and is named in `errors`, so card status shows as unknown
+// (never "mine") and the rules path never auto-confirms; the page shows the errors instead of hiding them.
+function receiptCardListFromCfg(v) { return Array.from(new Set(String(v || '').split(',').map(s => s.replace(/\D/g, '').slice(-4)).filter(s => s.length === 4))); }
+function receiptCardLabelsFromCfg(v, env) { const o = parseJsonCell(v, {}, { env, where: 'receiptCardLabelsFromCfg', ref: 'receipt_card_labels', severity: 'P2' }); return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {}; }
+async function receiptAccuracyCtx(env, cfgIn, opts) {
+  opts = opts || {};
+  const ctx = { units: [], myCards: [], custCards: [], labels: {}, vendorInvoiceNames: RECEIPT_VENDOR_INVOICE_NAMES_DEFAULT, errors: [] };
+  let cfg = cfgIn;
+  if (!cfg) { try { cfg = await fetchConfig(env); } catch (e) { cfg = {}; ctx.errors.push('Config: ' + schedErrText(e)); } }
+  ctx.myCards = receiptCardListFromCfg(cfg.receipt_my_cards);
+  ctx.custCards = String(env.RECEIPT_CUSTOMER_CARDS || cfg.receipt_customer_cards || '').split(',').map(s => s.replace(/\D/g, '').slice(-4)).filter(Boolean);
+  ctx.labels = receiptCardLabelsFromCfg(cfg.receipt_card_labels, env);
+  const names = String(cfg.receipt_vendor_invoice_names || '').split(/[,;\n]/).map(s => s.trim()).filter(Boolean);
+  if (names.length) ctx.vendorInvoiceNames = names;
+  if (!opts.noUnits) { try { ctx.units = await fetchTab(env, 'Units'); } catch (e) { ctx.errors.push('Units: ' + schedErrText(e)); } }
+  return ctx;
+}
+// The rules list. A missing tab is created (new tab only); an unreadable one returns no rules plus an error, so nothing auto-confirms.
+// opts.readOnly (the GET route): never creates the tab, because a GET must not write (the read-only production token reaches GETs).
+async function receiptLoadRules(env, opts) {
+  const readOnly = !!(opts && opts.readOnly);
+  try { if (!readOnly) await ensureTab(env, 'Receipt_Rules', RECEIPT_RULES_HEADERS); return { rules: await fetchTab(env, 'Receipt_Rules'), error: '' }; }
+  catch (e) { if (readOnly && isMissingTabError(e)) return { rules: [], error: '' }; return { rules: [], error: 'Receipt_Rules: ' + schedErrText(e) }; }
 }
 
 // POST /receipt/suggest { po, total, date, store, items, card } — READ-ONLY. Returns the
@@ -3614,13 +4270,15 @@ async function receiptCustomerCards(env) {
 async function receiptSuggest(env, body) {
   body = body || {};
   try {
-    const custCards = await receiptCustomerCards(env);
+    const actx = await receiptAccuracyCtx(env);
     const [properties, workorders, receipts] = await fetchTabs(env, ['Properties', 'Work_Orders', 'Receipts']);
     const result = receiptSuggestCore({
       po: body.po || body.po_or_property || '', total: body.total, date: body.date,
       store: body.store || body.vendor || '', items: body.items,
       card: body.card || body.payment_card_last4 || '', customer_name: body.customer_name,
-    }, properties, workorders, receipts, custCards);
+      handwritten_note: body.handwritten_note || '', ship_to_address: body.ship_to_address || '', job_name: body.job_name || '',
+    }, properties, workorders, receipts, actx.custCards, { units: actx.units, myCards: actx.myCards, vendorInvoiceNames: actx.vendorInvoiceNames });
+    if (actx.errors.length) result.list_errors = actx.errors;
     return json(result);
   } catch (e) { return json({ ok: false, error: String(e && e.message || e) }, 500); }
 }
@@ -3633,7 +4291,9 @@ async function receiptSuggest(env, body) {
 // Confirm (POST /receipt-recon/confirm, which calls the same addReceipt() the vendor portal and
 // every manual entry this session used) or Skip. A pending row costs one OCR call and zero other
 // AI tokens; the daily sweep of an empty folder costs nothing at all.
-const RECEIPT_RECON_QUEUE_HEADERS = ['ID','Source_File_ID','Source_File_URL','File_Name','Received_Date','Vendor','Receipt_Date','Total','PO_Reference','Items','Items_Summary','Card_Last4','Invoice_Number','Suggestion','Status','Confirmed_WO_ID','Confirmed_Amount','Confirmed_Description','Notes','Active','Duplicate_Confirmed_Date','Duplicate_Evidence_JSON','Duplicate_Checked_Date','Gmail_Message_ID','Entry_Source','Rescan_Match_JSON','Confirmed_Receipt_ID','Manual_Refund'];
+const RECEIPT_RECON_QUEUE_HEADERS = ['ID','Source_File_ID','Source_File_URL','File_Name','Received_Date','Vendor','Receipt_Date','Total','PO_Reference','Items','Items_Summary','Card_Last4','Invoice_Number','Suggestion','Status','Confirmed_WO_ID','Confirmed_Amount','Confirmed_Description','Notes','Active','Duplicate_Confirmed_Date','Duplicate_Evidence_JSON','Duplicate_Checked_Date','Gmail_Message_ID','Entry_Source','Rescan_Match_JSON','Confirmed_Receipt_ID','Manual_Refund','Manual_Customer_Card'];
+// Nov 17 2026 (brief 4e): the "Always" rules tab. Created on first use with ensureTab (NEW tab only); later columns go through ensureColumns.
+const RECEIPT_RULES_HEADERS = ['ID','Match_Vendor','Min_Amount','Max_Amount','Action','Property_ID','Unit_ID','Description','Auto','Active','Created_Date','Hits','Last_Hit_Date'];
 // "Receipts and Invoices" under PAYABLES Inbox (Drive) — the folder Brett has been dropping
 // scans into all session. Overridable without a redeploy via Config key 'receipt_recon_folder_id'.
 const RECEIPT_RECON_FOLDER_ID_DEFAULT = '1-sf6pQN2DD3qj5cPZavy1k0DOfH4U20n';
@@ -3666,15 +4326,12 @@ function receiptReconEntrySource(desc) {
 
 // PURE — cross-checks one about-to-be-queued receipt against (a) an exact re-add of the same
 // source email (Gmail message ID, cheapest/highest-confidence, layer 1), (b) already-confirmed
-// Receipts rows with the same store+amount+date, and (c) Receipt_Recon_Queue rows Brett already
-// dispositioned (skipped / confirmed / duplicate_confirmed — NOT still pending) with the same
-// store+amount+date. Returns a flat array of match objects, each with a ready-to-show `reason`
+// Receipts rows, and (c) EVERY Receipt_Recon_Queue row, pending ones included (Nov 17 2026: it used to
+// skip pending rows and need an exact date). (b) and (c) use receiptDupSignals: same amount, date
+// within 3 days, fuzzy store, or the same invoice number. Returns a flat array of match objects, each with a ready-to-show `reason`
 // string (same shape as receiptCheckDuplicatesOne's evidence array below). Never decides
 // anything — the caller always still queues the row as 'pending'; this only adds the flag.
 function receiptReconFindRescanMatches(candidate, existingReceipts, existingQueueRows) {
-  const amt = (Number(candidate.total) || 0).toFixed(2);
-  const st = _rcNorm(candidate.store);
-  const date = String(candidate.date || '').trim();
   const matches = [];
 
   if (candidate.gmailMessageId) {
@@ -3689,29 +4346,14 @@ function receiptReconFindRescanMatches(candidate, existingReceipts, existingQueu
     }
   }
 
-  if (date && st && Number(amt) > 0) {
-    for (const r of (existingReceipts || [])) {
-      if (r.Active === 'FALSE') continue;
-      if ((Number(r.Amount) || 0).toFixed(2) !== amt) continue;
-      if (String(r.Date || '') !== date) continue;
-      if (_rcNorm(r.Store) !== st) continue;
-      matches.push({
-        type: 'receipts', receipt_id: r.ID, wo_id: r.WO_ID || '', date: r.Date, amount: r.Amount, store: r.Store,
-        reason: `Possible re-scan — matches an already-processed receipt from ${r.Date} ($${(Number(r.Amount) || 0).toFixed(2)} at ${r.Store || 'that store'}${r.WO_ID ? ', WO ' + r.WO_ID : ''}).`,
-      });
-    }
-    for (const r of (existingQueueRows || [])) {
-      const status = r.Status || 'pending';
-      if (status === 'pending') continue;
-      if (String(r.Active || '').toUpperCase() === 'FALSE') continue;
-      if ((Number(r.Total) || 0).toFixed(2) !== amt) continue;
-      if (String(r.Receipt_Date || '') !== date) continue;
-      if (_rcNorm(r.Vendor) !== st) continue;
-      matches.push({
-        type: 'queue_dispositioned', queue_id: r.ID, status, date: r.Receipt_Date, amount: r.Total, store: r.Vendor,
-        reason: `Possible re-scan — matches a previously ${status.replace(/_/g, ' ')} queue entry from ${r.Receipt_Date} ($${(Number(r.Total) || 0).toFixed(2)} at ${r.Vendor || 'that store'}).`,
-      });
-    }
+  // Nov 17 2026 (RECEIPT_RECONCILER_ACCURACY_BUILD_BRIEF 4c): the same amount to the cent, a date within 3 days and a
+  // fuzzy-equal store, OR the same vendor receipt/invoice number at the same amount. Compared with Receipts AND with every
+  // queue row, pending ones included (before this a pending twin was invisible and the date had to match exactly).
+  // Flags only: the caller still queues the row as pending.
+  const seenQueue = new Set(matches.map(m => String(m.queue_id)));
+  for (const sig of receiptDupSignals({ total: candidate.total, date: candidate.date, store: candidate.store, invoice: candidate.invoice }, existingReceipts, existingQueueRows)) {
+    if (sig.queue_id != null && seenQueue.has(String(sig.queue_id))) continue;
+    matches.push(sig);
   }
   return matches;
 }
@@ -3857,7 +4499,7 @@ function statementWindowCount(line, receipts, queueRows) {
 async function receiptReconScan(env, body) {
   // Oct 16 2026: AI credit paused -> touch nothing (no Drive listing, no OCR call, no attempt counted); files wait in the folder.
   { const st = await aiCreditCheck(env); if (st.paused) return aiCreditPausedJson({ message: AI_SCAN_PAUSED_MSG, scanned: 0, remaining: 0, paused_since: st.at || null, reason: 'paused: AI credit - receipts stay in the Drive folder and are scanned automatically after AI resumes' }); }
-  const cfg = await fetchConfig(env).catch(() => ({}));
+  const cfg = await fetchConfig(env).catch(async (e) => { await softFail(env, 'receiptReconScan:config', e, { severity: 'P2', source: 'read', context: 'settings could not be read, so the scan used its default per-run limit' }); return {}; });
   // Per-call cap on NEW files (Sep 22 2026). Each file costs ~4 subrequests (Drive download, OCR,
   // Sheets append); uncapped, a big drop (e.g. an email backfill) blew Cloudflare's per-invocation
   // subrequest limit partway through — same failure rule 155a hit at 25 for QB email forwarding.
@@ -3878,7 +4520,7 @@ async function receiptReconScan(env, body) {
   if (data.error) return json({ ok: false, error: 'Drive list failed: ' + (data.error.message || JSON.stringify(data.error)) }, 500);
   const files = (data.files || []).filter(f => /image|pdf/i.test(f.mimeType || ''));
 
-  let existing = []; try { existing = await fetchTab(env, 'Receipt_Recon_Queue'); } catch (e) {}
+  let existing = []; try { existing = await fetchTab(env, 'Receipt_Recon_Queue'); } catch (e) { await softFail(env, 'receiptReconScan:queueRead', e, { severity: 'P1', source: 'read', context: 'the receipt queue could not be read, so the scan stopped instead of re-adding every file as a duplicate row' }); return json({ ok: false, error: 'The receipt queue could not be read, so nothing was scanned. Try again in a minute.' }, 500); }
   const seen = new Set(existing.map(r => r.Source_File_ID).filter(Boolean));
   // A file the OCR can't read (Sep 22 2026: recon_smoke_test.png, "Could not process image")
   // was never written to the queue, so every scan retried it forever — one wasted AI call per
@@ -3899,9 +4541,16 @@ async function receiptReconScan(env, body) {
   if (!allNew.length) return json({ ok: true, folder_id: folder, scanned: 0, remaining: 0, already_queued: files.length, stuck });
   const newFiles = allNew.slice(0, cap);
 
-  const custCards = await receiptCustomerCards(env);
+  // Nov 17 2026 (accuracy build): card lists, units, vendor-invoice names and the "Always" rules are read once per scan.
+  // A list that cannot be read fails closed (card status unknown, no auto-confirm) and is reported in `list_errors`.
+  const actx = await receiptAccuracyCtx(env, cfg);
+  const custCards = actx.custCards;
+  const rulesLoad = await receiptLoadRules(env);
+  const listErrors = actx.errors.concat(rulesLoad.error ? [rulesLoad.error] : []);
   const [properties, workorders, receipts] = await fetchTabs(env, ['Properties', 'Work_Orders', 'Receipts']);
   let n = 0; const errs = []; let failuresChanged = false; let skippedOld = 0; let flaggedRescan = 0; let configError = ''; let pausedMid = false;
+  let vendorInvoiceSkipped = 0, autoHandled = 0, autoFailed = 0;
+  const errorFiles = [];   // Nov 17 2026: each file that errored THIS scan, by name + Drive id + reason (the page used to show only a count)
   const cutoff = receiptReconCutoff(cfg);
   for (const f of newFiles) {
     try {
@@ -3910,34 +4559,78 @@ async function receiptReconScan(env, body) {
       const po = ex.po_reference || ex.handwritten_note || '';
       const items = Array.isArray(ex.items) ? ex.items : [];
       const itemsSummary = Array.isArray(ex.items_summary) ? ex.items_summary : [];
-      const suggestion = receiptSuggestCore({ po, total: ex.total, date: ex.date, store: ex.vendor, items, card: ex.card_last4 || '', refund: ex.refund === true }, properties, workorders, receipts, custCards);
+      const suggestion = receiptSuggestCore({ po, total: ex.total, date: ex.date, store: ex.vendor, items, card: ex.card_last4 || '', refund: ex.refund === true,
+        handwritten_note: ex.handwritten_note || '', ship_to_address: ex.ship_to_address || '', job_name: ex.job_name || '' }, properties, workorders, receipts, custCards,
+        { units: actx.units, myCards: actx.myCards, vendorInvoiceNames: actx.vendorInvoiceNames });
       const tooOld = receiptBeforeCutoff(ex.date, cutoff);
       if (tooOld) skippedOld++;
+      const isVendorInvoice = suggestion.category === 'vendor_invoice';
       // Part 0 (Sep 22 2026 incident) — cross-check BEFORE this lands as a fresh Pending row.
       // Never auto-skips on a match (a false positive could hide a real second purchase) — only
       // flags the row so Brett sees it the instant he looks at the card, not by memory.
       const gmailId = receiptReconGmailIdFromDescription(f.description);
       const entrySource = receiptReconEntrySource(f.description);
-      const rescanMatches = receiptReconFindRescanMatches({ total: ex.total, store: ex.vendor, date: ex.date, gmailMessageId: gmailId }, receipts, existing);
+      // A vendor invoice never reads as a duplicate of a receipt, and is not compared.
+      const rescanMatches = isVendorInvoice ? [] : receiptReconFindRescanMatches({ total: ex.total, store: ex.vendor, date: ex.date, gmailMessageId: gmailId, invoice: ex.invoice_number || '' }, receipts, existing);
       if (rescanMatches.length) flaggedRescan++;
       // Part 3 (Sep 22 2026 brief) — surface the refund detection in Notes too, not just the
       // Suggestion JSON the card's badge reads, so it's visible even before the UI renders.
       const refundNote = (!tooOld && ex.refund) ? ('🔄 Refund/return detected — ' + (ex.refund_reason || 'review the suggested match or post as a negative expense.')) : '';
-      const notes = tooOld ? receiptCutoffNote(ex.date, cutoff) : [rescanMatches.length ? rescanMatches.map(m => '⚠️ ' + m.reason).join(' ') : '', refundNote].filter(Boolean).join(' ');
-      await addRow(env, 'Receipt_Recon_Queue', {
+      // "Always" rules (brief 4e). The first matching active rule is pre-selected on the card; it auto-confirms only when the rule is
+      // Auto=TRUE and no guard trips (customer card, refund, a duplicate flag, before the cutoff, vendor invoice) and, in addition,
+      // the card is not an UNKNOWN last-4 (it could be a customer's). A receipt with no card digits at all (a subscription invoice) is fine.
+      let ruleDec = null;
+      if (!isVendorInvoice && !tooOld) {
+        ruleDec = receiptRuleDecision({ vendor: ex.vendor, total: ex.total, card_status: suggestion.card_status, category: suggestion.category, duplicate: rescanMatches.length > 0, too_old: tooOld }, rulesLoad.rules);
+        if (ruleDec && suggestion.card_status === 'unknown') { ruleDec.auto = false; ruleDec.blocked.push('card_unknown'); }
+        if (ruleDec) suggestion.rule = { id: String(ruleDec.rule.ID), action: ruleDec.rule.Action, property_id: String(ruleDec.rule.Property_ID || ''), unit_id: String(ruleDec.rule.Unit_ID || ''), description: String(ruleDec.rule.Description || ''), auto: ruleDec.auto, blocked: ruleDec.blocked };
+      }
+      const vendorInvoiceNote = isVendorInvoice ? 'Vendor invoice: belongs in Who To Pay, not receipts. Tap "Move back to Pending" if this is wrong.' : '';
+      const notes = tooOld ? receiptCutoffNote(ex.date, cutoff) : (vendorInvoiceNote || [rescanMatches.length ? rescanMatches.map(m => '⚠️ ' + m.reason).join(' ') : '', refundNote].filter(Boolean).join(' '));
+      const queueRow = {
         Source_File_ID: f.id, Source_File_URL: f.webViewLink || '', File_Name: f.name || '',
         Received_Date: new Date().toISOString(), Vendor: ex.vendor || '', Receipt_Date: ex.date || '',
         Total: (ex.total === null || ex.total === undefined) ? '' : String(ex.total),
         PO_Reference: po, Items: JSON.stringify(items), Items_Summary: JSON.stringify(itemsSummary), Card_Last4: ex.card_last4 || '', Invoice_Number: ex.invoice_number || '',
-        Suggestion: JSON.stringify(suggestion).slice(0, 4000), Status: tooOld ? 'skipped' : 'pending',
+        Suggestion: JSON.stringify(suggestion).slice(0, 4000), Status: (tooOld || isVendorInvoice) ? 'skipped' : 'pending',
         Confirmed_WO_ID: '', Confirmed_Amount: '', Confirmed_Description: '', Notes: notes, Active: 'TRUE',
         Gmail_Message_ID: gmailId, Entry_Source: entrySource, Rescan_Match_JSON: JSON.stringify(rescanMatches).slice(0, 4000),
-      });
+      };
+      const addedJson = await (await addRow(env, 'Receipt_Recon_Queue', queueRow)).json().catch(e => receiptJsonFail(env, 'receipt.queue.add', e));
+      if (isVendorInvoice) vendorInvoiceSkipped++;
+      // Same-scan twins: a row added earlier in this loop must be visible to the next file's duplicate check (brief 4c).
+      existing.push(Object.assign({ ID: addedJson && addedJson.id != null ? String(addedJson.id) : '' }, queueRow));
+      // Auto-confirm (brief Q6). Capped per scan: each one costs several subrequests (confirm, Receipts write, QuickBooks email).
+      // Over the cap the row simply stays pending with the rule pre-selected; the next scan or a tap handles it.
+      if (ruleDec && ruleDec.auto && addedJson && addedJson.id != null) {
+        if (autoHandled + autoFailed >= RECEIPT_AUTO_MAX_PER_SCAN) {
+          await updateRow(env, 'Receipt_Recon_Queue', addedJson.id, { Notes: `Rule #${ruleDec.rule.ID} matches (${ruleDec.rule.Action}) but this scan already auto-handled ${RECEIPT_AUTO_MAX_PER_SCAN}; confirm it with one tap.` }).catch(e => errs.push('rule note failed: ' + schedErrText(e)));
+        } else {
+          try {
+            const cr = await receiptReconConfirm(env, { id: addedJson.id, no_wo: true, property_id: ruleDec.rule.Action === 'property' ? String(ruleDec.rule.Property_ID || '') : '', description: ruleDec.rule.Description || undefined });
+            const cj = await cr.json().catch(e => receiptJsonFail(env, 'receipt.auto.confirm', e));
+            if (cj && !cj.error && cj.success && !cj.duplicate) {
+              autoHandled++;
+              await updateRow(env, 'Receipt_Recon_Queue', addedJson.id, { Notes: `🤖 Auto-handled by rule #${ruleDec.rule.ID} (${ruleDec.rule.Action === 'property' ? 'always this property' : 'always a business expense'}).` });
+              await updateRow(env, 'Receipt_Rules', ruleDec.rule.ID, { Hits: String((Number(ruleDec.rule.Hits) || 0) + 1), Last_Hit_Date: new Date().toISOString() }).catch(e => errs.push('rule hit count not saved: ' + schedErrText(e)));
+            } else {
+              autoFailed++;
+              const why = (cj && cj.error) || (cj && cj.duplicate ? 'an identical receipt already exists' : 'confirm did not complete');
+              errs.push(`rule #${ruleDec.rule.ID} could not auto-confirm queue #${addedJson.id}: ${why}`);
+              await updateRow(env, 'Receipt_Recon_Queue', addedJson.id, { Notes: `Rule #${ruleDec.rule.ID} matched but auto-confirm did not complete (${String(why).slice(0, 120)}). Left for you.` }).catch(e2 => errs.push('note on queue #' + addedJson.id + ' not saved: ' + schedErrText(e2)));
+            }
+          } catch (e) {
+            autoFailed++;
+            errs.push(`rule #${ruleDec.rule.ID} auto-confirm threw on queue #${addedJson.id}: ${schedErrText(e)}`);
+          }
+        }
+      }
       n++;
       if (failures[f.id]) { delete failures[f.id]; failuresChanged = true; }
     } catch (e) {
       if (aiCreditIsPausedError(e)) { pausedMid = true; break; }   // credit ran out mid-scan: stop, no attempt counted, nothing retried
       errs.push((f.name || f.id) + ': ' + (e.message || 'err'));
+      errorFiles.push({ id: f.id, name: f.name || f.id, error: String((e && e.message) || 'err').slice(0, 200), attempts: ((failures[f.id] && failures[f.id].attempts) || 0) + 1 });
       if (receiptReconIsConfigError(e && e.message)) { configError = String(e.message).slice(0, 200); break; }
       const prior = failures[f.id];
       failures[f.id] = { name: f.name || f.id, error: String(e && e.message || 'err').slice(0, 200), attempts: (prior ? prior.attempts : 0) + 1, last_tried: new Date().toISOString() };
@@ -3946,9 +4639,18 @@ async function receiptReconScan(env, body) {
   }
   if (failuresChanged) { try { await setConfigKey(env, { key: 'receipt_recon_failures', value: JSON.stringify(failures) }); } catch (e) { errs.push('could not save the attempt tracker: ' + schedErrText(e)); console.error('receiptReconScan: tracker write failed:', schedErrText(e)); } }
   const stuckNow = Object.values(failures).filter(x => x.attempts >= 3).map(x => x.name);
-  if (pausedMid) return aiCreditPausedJson({ message: AI_SCAN_PAUSED_MSG, scanned: n, remaining: allNew.length - n, errors: errs, stuck: stuckNow, reason: 'paused: AI credit - the scan stopped when Anthropic credit ran out; remaining receipts wait in Drive' });
-  return json({ ok: true, folder_id: folder, scanned: n, skipped_before_cutoff: skippedOld, flagged_rescan: flaggedRescan, cutoff, remaining: allNew.length - newFiles.length, errors: errs, stuck: stuckNow, config_error: configError || undefined });
+  const stuckFiles = Object.keys(failures).filter(id => failures[id].attempts >= 3).map(id => ({ id, name: failures[id].name, error: failures[id].error, attempts: failures[id].attempts }));
+  // Nov 17 2026 (no-silent-failures): an errored file is named in Needs Attention, not just counted on the page. reportFailure never throws.
+  // P1 when a file is now stuck (3 failed tries, it is skipped from here on); P2 for a first or second failure that the next scan will retry.
+  if (errorFiles.length) {
+    await reportFailure(env, { system: 'hub', source: 'receipt', where: 'receipt_recon_scan_files', ref: '', severity: stuckFiles.length ? 'P1' : 'P2',
+      message: failTrim(errorFiles.length + ' file(s) errored in the Receipt Reconciler scan: ' + errorFiles.slice(0, 5).map(x => x.name + ' (' + x.id + '): ' + x.error).join('; ') + (errorFiles.length > 5 ? ' (+' + (errorFiles.length - 5) + ' more)' : ''), 280) });
+  }
+  if (pausedMid) return aiCreditPausedJson({ message: AI_SCAN_PAUSED_MSG, scanned: n, auto_handled: autoHandled, remaining: allNew.length - n, errors: errs, stuck: stuckNow, reason: 'paused: AI credit - the scan stopped when Anthropic credit ran out; remaining receipts wait in Drive' });
+  return json({ ok: true, folder_id: folder, scanned: n, skipped_before_cutoff: skippedOld, flagged_rescan: flaggedRescan, vendor_invoice_skipped: vendorInvoiceSkipped, auto_handled: autoHandled, auto_failed: autoFailed, list_errors: listErrors, cutoff, remaining: allNew.length - newFiles.length, more_waiting: allNew.length - newFiles.length, errors: errs, error_files: errorFiles, stuck: stuckNow, stuck_files: stuckFiles, config_error: configError || undefined });
 }
+// Most rule auto-confirms one scan will run (each costs several subrequests); the rest stay pending with the rule pre-selected.
+const RECEIPT_AUTO_MAX_PER_SCAN = 4;
 
 // A Worker-side configuration problem (missing/rotated API key), as opposed to a problem with one
 // specific file. Used so a key outage never counts against a file's 3-attempt limit.
@@ -4112,13 +4814,18 @@ async function receiptReconImportStatement(env, body) {
 async function listReceiptReconQueue(env, url) {
   let rows = []; try { rows = await fetchTab(env, 'Receipt_Recon_Queue'); } catch (e) { return json([]); }
   const status = url.searchParams.get('status') || 'pending';
+  // Nov 17 2026 (brief 4c): each PENDING row is compared with Receipts and with every other queue row, so both twins show
+  // "Possible duplicate of #N". If Receipts cannot be read the check still runs against the queue, and the page is told.
+  let receiptsForDup = [], dupReadError = '';
+  try { receiptsForDup = await fetchTab(env, 'Receipts'); } catch (e) { dupReadError = 'Receipts could not be read for the duplicate check: ' + schedErrText(e); }
   return json(rows.filter(r => String(r.Active || '').toUpperCase() !== 'FALSE' && (status === 'all' || (r.Status || 'pending') === status))
     .map(r => {
-      let suggestion = null; try { suggestion = JSON.parse(r.Suggestion || 'null'); } catch (e) {}
-      let items = []; try { items = JSON.parse(r.Items || '[]'); } catch (e) {}
-      let items_summary = []; try { items_summary = JSON.parse(r.Items_Summary || '[]'); } catch (e) {}
-      let duplicate_evidence = []; try { duplicate_evidence = JSON.parse(r.Duplicate_Evidence_JSON || '[]'); } catch (e) {}
-      let rescan_matches = []; try { rescan_matches = JSON.parse(r.Rescan_Match_JSON || '[]'); } catch (e) {}
+      const dupSignals = (r.Status || 'pending') === 'pending' ? receiptDupSignals({ total: r.Total, date: r.Receipt_Date, store: r.Vendor, invoice: r.Invoice_Number }, receiptsForDup, rows, { selfQueueId: r.ID }).slice(0, 5) : [];
+      let suggestion = parseJsonCell(r.Suggestion, null, { env, where: 'listReceiptReconQueue:Suggestion', ref: String(r.ID || ''), severity: 'P2' });
+      let items = parseJsonCell(r.Items, [], { env, where: 'listReceiptReconQueue:Items', ref: String(r.ID || ''), severity: 'P2' });
+      let items_summary = parseJsonCell(r.Items_Summary, [], { env, where: 'listReceiptReconQueue:Items_Summary', ref: String(r.ID || ''), severity: 'P2' });
+      let duplicate_evidence = parseJsonCell(r.Duplicate_Evidence_JSON, [], { env, where: 'listReceiptReconQueue:Duplicate_Evidence_JSON', ref: String(r.ID || ''), severity: 'P2' });
+      let rescan_matches = parseJsonCell(r.Rescan_Match_JSON, [], { env, where: 'listReceiptReconQueue:Rescan_Match_JSON', ref: String(r.ID || ''), severity: 'P2' });
       // Sep 23 2026 build: Brett's manual "mark as refund" override for a row the automatic
       // refund detection (receiptExtract's refund_signal_text / negative-total check) missed.
       // Only ever flips the category the frontend reads to decide which card to render — never
@@ -4127,7 +4834,17 @@ async function listReceiptReconQueue(env, url) {
       if (String(r.Manual_Refund || '').toUpperCase() === 'TRUE') {
         suggestion = Object.assign({}, suggestion || {}, { category: 'refund', manual_refund: true });
       }
-      return { ...r, suggestion, items, items_summary, duplicate_evidence, rescan_matches };
+      // A vendor invoice moved back to Pending is Brett saying "this IS a receipt": it becomes an ordinary manual card.
+      if (suggestion && suggestion.category === 'vendor_invoice' && (r.Status || 'pending') === 'pending') {
+        suggestion = Object.assign({}, suggestion, { category: 'billable', action: 'need_property', reason: 'Restored from vendor invoice: pick the property and work order.', vendor_invoice_restored: true });
+      }
+      // Nov 17 2026: Brett's manual "this was on a customer's card" for a receipt the scanner missed. Same pattern as
+      // Manual_Refund: only the category the page reads changes (excluded, not billable); the stored Suggestion is untouched,
+      // and "Not a customer-card purchase" restores exactly what the scanner decided. A refund mark wins if both are set.
+      if (String(r.Manual_Customer_Card || '').toUpperCase() === 'TRUE' && !(suggestion && suggestion.manual_refund)) {
+        suggestion = Object.assign({}, suggestion || {}, { category: 'customer_paid', action: 'exclude', manual_customer_card: true, card_status: 'customer' });
+      }
+      return { ...r, suggestion, items, items_summary, duplicate_evidence, rescan_matches, dup_signals: dupSignals, dup_read_error: dupReadError || undefined, auto_handled: /^🤖 Auto-handled by rule/.test(String(r.Notes || '')) };
     }));
 }
 
@@ -4190,6 +4907,13 @@ async function appendReceiptToInvoiceReview(env, { wo_id, receipt_id, amount }) 
 // receiptSuggestCore's category logic) has no work order at all — pass no_wo:true for that
 // path; property_id is then optional too (Ridge Co overhead has no property; a receipt for
 // Milam Ridge, which has no owner to bill, would carry property_id but still no wo_id).
+// PURE. Is this queue row a receipt paid on a CUSTOMER's card (Brett's manual mark, or the scanner's customer_paid / customer card status)? A manual refund mark wins, same as the queue read.
+function receiptRowIsCustomerCard(row) {
+  if (!row) return false;
+  let sug = null; try { sug = JSON.parse(row.Suggestion || 'null'); } catch (e) { sug = null; }
+  if (sug && sug.manual_refund) return false;
+  return String(row.Manual_Customer_Card || '').toUpperCase() === 'TRUE' || !!(sug && (sug.category === 'customer_paid' || sug.card_status === 'customer'));
+}
 async function receiptReconConfirm(env, body) {
   const id = body.id; if (!id) return json({ error: 'id required' }, 400);
   const rows = await fetchTab(env, 'Receipt_Recon_Queue');
@@ -4200,6 +4924,13 @@ async function receiptReconConfirm(env, body) {
   const wo_id = body.wo_id || '';
   const property_id = body.property_id || '';
   if (!noWo && !wo_id) return json({ error: 'wo_id required (or pass no_wo:true for a business expense)' }, 400);
+  // Nov 17 2026 (Brett): a receipt paid on a customer's card is the CUSTOMER's money. It can never be booked as a Ridge Co / property expense (no_wo) or confirmed with no job:
+  // it needs a work order, and it is attached there as a reference (Attach to work order). Refused here for every caller (page, bulk, auto rule) with a plain message, never silently.
+  // Review fix (Nov 17): ALSO refused WITH a work order. A confirm writes a billable / expense Receipts row (invoice fold, QuickBooks email); a customer-card receipt may only ever be
+  // attached to the work order as a non-billed reference (receiptAttachOnly, customer_card), so the only way through is the Attach button.
+  if (receiptRowIsCustomerCard(row)) {
+    return json({ error: 'This receipt was paid on a customer\'s card, so it cannot be confirmed as a billable or Ridge Co expense receipt' + ((noWo || !wo_id) ? ' (and not without a work order)' : '') + '. Pick the work order and use "Attach to work order (reference only, not billed)".', code: (noWo || !wo_id) ? 'customer_card_needs_wo' : 'customer_card_attach_only', id }, 409);
+  }
   // Validate the WO actually exists BEFORE writing anything. The manual "type a WO number to
   // override" field on the reconciler UI has no way to know if what was typed is real — a typo
   // (1054 vs 1045) would otherwise post a real Receipts row against a nonexistent or wrong job
@@ -4215,7 +4946,7 @@ async function receiptReconConfirm(env, body) {
   const description = body.description || row.PO_Reference || row.Vendor || '';
   const store = body.store || row.Vendor || '';
   const date = body.date || row.Receipt_Date || '';
-  let suggestion = null; try { suggestion = JSON.parse(row.Suggestion || 'null'); } catch (e) {}
+  let suggestion = null; try { suggestion = JSON.parse(row.Suggestion || 'null'); } catch (e) { await softFail(env, 'receiptReconConfirm:suggestion', e, { severity: 'P2', ref: String(row.ID || ''), source: 'parse', context: 'the saved scanner suggestion on this receipt is unreadable, so the category was worked out without it' }); }
   // Brett, Sep 22 2026: "attach receipts to Ridge Co and 1864 Kerns School Rd as an expense
   // rather than selecting a work order". A no-WO confirm is ALWAYS an expense record, even when
   // the scanner suggested 'billable' (a Home Depot receipt with a job address on it) — otherwise
@@ -4226,15 +4957,19 @@ async function receiptReconConfirm(env, body) {
   // amount is force-negated no matter what was typed/pre-filled, so a refund can never reach
   // addReceipt as a positive charge from this path.
   const isRefundRow = (suggestion && suggestion.category === 'refund') || Number(row.Total) < 0;
-  const category = noWo ? (isRefundRow ? 'refund' : 'company') : ((suggestion && suggestion.category) || 'billable');
+  // Nov 30 2026 (Brett): a 'company' suggestion (PO says BMORE / 1864) is only a hint. When Brett picks a work order himself on that card ("Bill to this work order") the receipt is
+  // billable like any other job receipt; it must not be written as a 'company' row that carries a work order. A refund suggestion keeps its category.
+  const sugCat = (suggestion && suggestion.category) || '';
+  const category = noWo ? (isRefundRow ? 'refund' : 'company') : ((sugCat === 'company' || !sugCat) ? 'billable' : sugCat);
   const finalAmount = (noWo && isRefundRow) ? -Math.abs(Number(amount) || 0) : amount;
   const addResp = await addReceipt(env, {
     wo_id: wo_id || '', property_id, amount: finalAmount, description, store, date,
     added_by: 'Receipt Reconciler', added_by_id: 'receipt-recon', role: 'hub', category,
     source_file_id: row.Source_File_ID || '', source_file_url: row.Source_File_URL || '',
     payment_source: body.payment_source, allow_negative: (noWo && isRefundRow),
+    receipt_number: row.Invoice_Number || '',   // Nov 17 2026: the OCR'd receipt/order number persists on the WO side (blank stays blank)
   });
-  const addJson = await addResp.json().catch(() => ({}));
+  const addJson = await addResp.json().catch(async (e) => { await softFail(env, 'receiptReconConfirm:addAnswer', e, { severity: 'P1', ref: String(row.ID || ''), source: 'parse', context: 'the receipt add answer was unreadable, so it may have saved even though this shows as failed' }); return {}; });
   let invoiceLink = null;
   if (addJson && addJson.success && !addJson.duplicate && wo_id && addJson.id) {
     // A signed scope proposal's WO is billed through its payment milestones — folding this
@@ -4258,18 +4993,10 @@ async function receiptReconConfirm(env, body) {
       Notes: addJson.duplicate ? 'Auto-skipped — an identical receipt already exists on that WO.' : '',
     });
   }
-  // Expense receipts go to QuickBooks' receipts inbox right away rather than waiting for the
-  // 7am sweep (which only takes 8 a day) — Brett is clearing a backlog and wants each one done
-  // when he taps it. Work-order receipts keep going through the normal daily sweep.
-  let qbEmail = null;
-  if (noWo && addJson && addJson.success && !addJson.duplicate && addJson.id) {
-    try {
-      const r = await sendReceiptsToQBEmail(env, { ids: [String(addJson.id)], limit: 1 });
-      const j = await r.json().catch(() => ({}));
-      qbEmail = { sent: (j.sent || 0) > 0, error: j.error || (j.failed && j.failed[0] && j.failed[0].error) || null };
-    } catch (e) { qbEmail = { sent: false, error: String(e && e.message || e) }; }
-  }
-  return json({ ok: true, wo_id, property_id, ...addJson, invoice_link: invoiceLink, qb_email: qbEmail });
+  // Nov 17 2026 (Brett): NOTHING is emailed to QuickBooks at confirm any more. The receipt waits in the daily batch (blank/'ready' in QB_Batch_Status) and
+  // can be held or reversed from "Waiting to send to QuickBooks" before it goes. qb_email says so, so the page never reports a send that did not happen.
+  const qbEmail = (addJson && addJson.success && !addJson.duplicate && addJson.id) ? qbBatchQueuedNote() : null;
+  return json({ ok: true, wo_id, property_id, receipt_number: String(row.Invoice_Number || '').trim(), ...addJson, invoice_link: invoiceLink, qb_email: qbEmail });
 }
 
 // POST /receipt/attach-only { id, wo_id, property_id?, amount?, description?, store?, date? } —
@@ -4311,10 +5038,26 @@ async function receiptAttachOnly(env, body) {
   const description = body.description || row.PO_Reference || row.Vendor || '';
   const store = body.store || row.Vendor || '';
   const date = body.date || row.Receipt_Date || '';
+  // Nov 17 2026 (Brett): a receipt paid on a CUSTOMER's card still gets a work order picked so the customer can see it on that job, but it is
+  // a reference only. customer_card:true is accepted only for a row that really is marked customer-card (Manual_Customer_Card, or the scanner's
+  // customer_paid category), and writes Category 'customer_paid' + Non_Billable 'TRUE'. Nothing else changes: still addReceipt only, never
+  // the invoice-review fold or the QuickBooks receipt email (the QB sweep also skips Non_Billable rows). Every billing path ignores the row via receiptIsNonBilling.
+  // Nov 17 2026 (Brett, fixed-price jobs): non_billing_reason 'fixed_price' = a cost we paid on a job whose price already covers it. SAME non-billing flag
+  // (Non_Billable TRUE, never in the invoice / materials / markup), but it IS our expense: Category 'company' with the WO and property on it, and it goes to
+  // the QuickBooks receipts inbox like any expense. 'customer_card' (or the older customer_card:true) = the customer's money, never our expense.
+  const fixedPrice = String(body.non_billing_reason || '') === 'fixed_price';
+  const customerCard = !fixedPrice && (body.customer_card === true || String(body.customer_card).toUpperCase() === 'TRUE' || String(body.non_billing_reason || '') === 'customer_card');
+  const isCcRow = receiptRowIsCustomerCard(row);
+  if (customerCard && !isCcRow) return json({ error: 'This receipt is not marked as paid on a customer\'s card, so it cannot be attached as a customer-card reference.', code: 'not_customer_card' }, 409);
+  // Review fix (Nov 17): a customer-card row may ONLY be attached as the customer-card reference. Fixed-price or plain attach-only would book the customer's money as a Ridge Co expense (and email it to QuickBooks).
+  if (isCcRow && !customerCard) return json({ error: 'This receipt was paid on a customer\'s card, so it can only be attached as a customer-card reference (not billed, not a Ridge Co expense, not a fixed-price cost).', code: 'customer_card_reference_only', id }, 409);
   const addResp = await addReceipt(env, {
     wo_id, property_id, amount, description, store, date,
-    added_by: 'Receipt Reconciler (attach only)', added_by_id: 'receipt-recon-attach-only', role: 'hub',
+    added_by: customerCard ? 'Receipt Reconciler (customer card, reference only)' : fixedPrice ? 'Receipt Reconciler (fixed-price job cost, not billed)' : 'Receipt Reconciler (attach only)', added_by_id: 'receipt-recon-attach-only', role: 'hub',
     category: 'attached_only',
+    ...(customerCard ? { category: 'customer_paid', non_billable: true, non_billable_reason: 'customer_card' } : {}),
+    ...(fixedPrice ? { category: 'company', non_billable: true, non_billable_reason: 'fixed_price' } : {}),   // customer-card reference: existing customer_paid category + explicit Non_Billable flag
+    receipt_number: row.Invoice_Number || '',
     source_file_id: row.Source_File_ID || '', source_file_url: row.Source_File_URL || '',
     payment_source: body.payment_source,
   });
@@ -4322,10 +5065,14 @@ async function receiptAttachOnly(env, body) {
   if (addJson && addJson.success) {
     await updateRow(env, 'Receipt_Recon_Queue', id, {
       Status: 'attached_only', Confirmed_WO_ID: wo_id, Confirmed_Amount: String(amount), Confirmed_Description: description,
-      Notes: addJson.duplicate ? 'Image already attached to that WO — not re-attached.' : 'Image attached only — not billed, no invoice line added.',
+      Confirmed_Receipt_ID: addJson.duplicate ? '' : String(addJson.id || ''),
+      Notes: addJson.duplicate ? 'Image already attached to that WO — not re-attached.'
+        : (fixedPrice ? 'Fixed-price job cost recorded on WO ' + wo_id + ' — not billed to the customer, no invoice line added.' : customerCard ? 'Customer-card receipt attached to WO ' + wo_id + ' as a reference — not billed, not expensed, no invoice line added.' : 'Image attached only — not billed, no invoice line added.'),
     });
   }
-  return json({ ok: true, wo_id, property_id, attached_only: true, ...addJson });
+  // Fixed-price cost is OUR expense. Nov 17 2026 (Brett): it is NOT emailed now; it waits in the daily QuickBooks batch like every other receipt (hold / reverse in "Waiting to send to QuickBooks").
+  const qbEmail = (fixedPrice && addJson && addJson.success && !addJson.duplicate && addJson.id) ? qbBatchQueuedNote() : null;
+  return json({ ok: true, wo_id, property_id, attached_only: true, customer_card: customerCard, fixed_price: fixedPrice, qb_email: qbEmail, receipt_number: String(row.Invoice_Number || '').trim(), ...addJson });
 }
 
 // Receipt-date cutoff (Brett, Sep 22 2026: "exclude items that go back to 2025 and 2023").
@@ -4351,7 +5098,7 @@ function receiptCutoffNote(receiptDate, cutoff) {
 // predate the cutoff (they were queued before the cutoff existed). Skips only; writes nothing
 // else, and every row it touches can be moved back with /receipt-recon/unskip.
 async function receiptReconSkipBeforeCutoff(env, body) {
-  const cfg = await fetchConfig(env).catch(() => ({}));
+  const cfg = await fetchConfig(env).catch(() => ({}));   // silent-ok: fetchConfig never throws, this is a spare fallback
   const cutoff = receiptReconCutoff(cfg);
   const rows = await fetchTab(env, 'Receipt_Recon_Queue');
   const hits = rows.filter(r => String(r.Active || '').toUpperCase() !== 'FALSE' && (r.Status || 'pending') === 'pending' && receiptBeforeCutoff(r.Receipt_Date, cutoff));
@@ -4369,7 +5116,10 @@ async function receiptReconUnskip(env, body) {
   const row = rows.find(r => String(r.ID) === String(id));
   if (!row) return json({ error: 'queue row not found' }, 404);
   if (row.Status !== 'skipped') return json({ error: `Only a skipped receipt can be moved back (this one is "${row.Status || 'pending'}").` }, 409);
-  await updateRow(env, 'Receipt_Recon_Queue', id, { Status: 'pending', Notes: '' });
+  const back = { Status: 'pending', Notes: '' };
+  // "Move back to Pending" restores what the scanner decided: a manual customer-card mark does not survive it (Nov 17 2026).
+  if (String(row.Manual_Customer_Card || '').toUpperCase() === 'TRUE') back.Manual_Customer_Card = 'FALSE';
+  await updateRow(env, 'Receipt_Recon_Queue', id, back);
   return json({ ok: true, id });
 }
 
@@ -4481,8 +5231,8 @@ async function receiptReconRefundCandidates(env, body) {
   const rows = await fetchTab(env, 'Receipt_Recon_Queue');
   const row = rows.find(r => String(r.ID) === String(id));
   if (!row) return json({ error: 'queue row not found' }, 404);
-  let suggestion = null; try { suggestion = JSON.parse(row.Suggestion || 'null'); } catch (e) {}
-  let items = []; try { items = JSON.parse(row.Items || '[]'); } catch (e) {}
+  let suggestion = null; try { suggestion = JSON.parse(row.Suggestion || 'null'); } catch (e) { await softFail(env, 'receiptReconRefundCandidates:suggestion', e, { severity: 'P2', ref: String(id), source: 'parse', context: 'the saved scanner suggestion on this refund is unreadable' }); }
+  let items = []; try { items = JSON.parse(row.Items || '[]'); } catch (e) { await softFail(env, 'receiptReconRefundCandidates:items', e, { severity: 'P2', ref: String(id), source: 'parse', context: 'the saved item list on this refund is unreadable, so matching candidates may be incomplete' }); }
   const receipts = await fetchTab(env, 'Receipts');
   const candidates = receiptRefundFindMatches({ store: row.Vendor, amount: row.Total, date: row.Receipt_Date, items }, receipts);
   return json({ ok: true, id, refund: { store: row.Vendor || '', amount: row.Total || '', date: row.Receipt_Date || '', items }, candidates });
@@ -4520,7 +5270,7 @@ async function receiptReconRefundReverse(env, body) {
   const row = rows.find(r => String(r.ID) === String(id));
   if (!row) return json({ error: 'queue row not found' }, 404);
   if (['confirmed', 'attached_only', 'refund_reversed'].includes(row.Status)) return json({ error: `already ${row.Status}`, id }, 409);
-  let suggestion = null; try { suggestion = JSON.parse(row.Suggestion || 'null'); } catch (e) {}
+  let suggestion = null; try { suggestion = JSON.parse(row.Suggestion || 'null'); } catch (e) { await softFail(env, 'receiptReconRefundReverse:suggestion', e, { severity: 'P2', ref: String(id), source: 'parse', context: 'the saved scanner suggestion on this refund is unreadable' }); }
   const isRefundRow = (suggestion && suggestion.category === 'refund') || Number(row.Total) < 0;
   if (!isRefundRow) return json({ error: 'This queue row is not flagged as a refund.' }, 400);
 
@@ -4547,7 +5297,7 @@ async function receiptReconRefundReverse(env, body) {
     category: 'refund', source_file_id: row.Source_File_ID || '', source_file_url: row.Source_File_URL || '',
     payment_source: body.payment_source, allow_negative: true,
   });
-  const addJson = await addResp.json().catch(() => ({}));
+  const addJson = await addResp.json().catch(async (e) => { await softFail(env, 'receiptReconRefundReverse:addAnswer', e, { severity: 'P1', ref: String(id), source: 'parse', context: 'the refund add answer was unreadable, so it may have saved even though this shows as failed' }); return {}; });
   let invoiceLink = null;
   if (addJson && addJson.success && !addJson.duplicate && addJson.id) {
     // Same signed-scope-proposal carve-out receiptReconConfirm uses: a job billed through
@@ -4668,16 +5418,21 @@ async function voidConfirmedReceiptForQueueRow(env, row, noteTag) {
   await ensureColumns(env, 'Receipt_Recon_Queue', ['Confirmed_Receipt_ID', 'Manual_Refund']);
   const original = await findReceiptForQueueRow(env, row);
   if (!original) return { error: 'Could not find the original Receipts row for this confirmation — nothing was changed. Check the Receipts tab directly.', status: 404 };
-  if (String(original.QB_Email_Sent || '').toUpperCase() === 'TRUE') {
-    return { error: `This receipt was already emailed to QuickBooks on ${String(original.QB_Email_Sent_Date || '').slice(0, 10)} — fix it in QuickBooks directly rather than here (${noteTag === 'undone' ? 'undoing' : 'reversing'} it here would leave QuickBooks out of sync).`, status: 409 };
+  // Nov 17 2026 (Brett): a receipt already emailed to QuickBooks can be reversed. The Hub side is voided exactly as before; QuickBooks has no delete-by-API here, so the
+  // caller gets qb_delete_needed (what to delete by hand). QB_Email_Sent history is kept, QB_Reversed_Date records it, and the voided row never blocks a resend
+  // because a corrected re-confirm writes a NEW Receipts row. Only a receipt claimed by a sender right now is refused (its email may be in flight).
+  if (qbBatchStatus(original) === 'sending') {
+    return { error: 'That receipt is being emailed to QuickBooks right now (or a send was interrupted). Open "Waiting to send to QuickBooks", release it or mark it sent, then try again.', status: 409 };
   }
-  await updateRow(env, 'Receipts', original.ID, {
+  const wasSent = String(original.QB_Email_Sent || '').toUpperCase() === 'TRUE';
+  if (wasSent) await ensureColumns(env, 'Receipts', QB_BATCH_COLS);
+  await updateRow(env, 'Receipts', original.ID, Object.assign({
     Active: 'FALSE',
-    Description: (original.Description || '') + ` [${noteTag} ${new Date().toISOString().slice(0, 10)} — pulled back into Receipt Reconciler for reversal]`,
-  });
+    Description: (original.Description || '') + ` [${noteTag} ${new Date().toISOString().slice(0, 10)} — pulled back into Receipt Reconciler for reversal` + (wasSent ? '; it was already emailed to QuickBooks, delete that entry by hand' : '') + ']',
+  }, wasSent ? { QB_Reversed_Date: new Date().toISOString(), QB_Delete_Confirmed: 'FALSE' } : {}));
   const invoiceUnlink = await removeReceiptFromInvoiceReview(env, { receipt_id: original.ID, amount: Number(original.Amount || row.Confirmed_Amount || 0) });
   const attachmentVoid = await voidAttachmentForReceipt(env, original.ID);
-  return { voidedId: original.ID, invoiceUnlink, attachmentVoid };
+  return { voidedId: original.ID, invoiceUnlink, attachmentVoid, qbDeleteNeeded: wasSent ? qbDeleteNeeded(original, row.ID) : null };
 }
 
 // POST /receipt-recon/reassign { id, wo_id?, property_id, amount?, description?, store?, date? }
@@ -4709,9 +5464,11 @@ async function receiptReconReassign(env, body) {
   await ensureColumns(env, 'Receipt_Recon_Queue', ['Confirmed_Receipt_ID', 'Manual_Refund']);
   const original = await findReceiptForQueueRow(env, row);
   if (!original) return json({ error: 'Could not find the original Receipts row for this confirmation — nothing was changed. Check the Receipts tab directly.' }, 404);
-  if (String(original.QB_Email_Sent || '').toUpperCase() === 'TRUE') {
-    return json({ error: `This receipt was already emailed to QuickBooks on ${String(original.QB_Email_Sent_Date || '').slice(0, 10)} — fix it in QuickBooks directly rather than here (reassigning would double it up).` }, 409);
-  }
+  // Nov 17 2026: an already-emailed receipt CAN be reassigned now. The old row is voided and the response carries qb_delete_needed (the QuickBooks entry to delete by hand);
+  // the corrected row is a NEW Receipts row that goes out in the next batch. Only a receipt that is being sent this very moment is refused.
+  if (qbBatchStatus(original) === 'sending') return json({ error: 'That receipt is being emailed to QuickBooks right now (or a send was interrupted). Open "Waiting to send to QuickBooks", release or mark it sent, then try again.' }, 409);
+  const wasSentToQB = String(original.QB_Email_Sent || '').toUpperCase() === 'TRUE';
+  const qbDeleteNeededFor = wasSentToQB ? qbDeleteNeeded(original, id) : null;
 
   const amount = (body.amount !== undefined && body.amount !== null && body.amount !== '') ? body.amount : (row.Confirmed_Amount || row.Total);
   const description = body.description || row.Confirmed_Description || row.PO_Reference || row.Vendor || '';
@@ -4720,10 +5477,11 @@ async function receiptReconReassign(env, body) {
 
   // Void the original expense row — same soft-delete pattern used everywhere else (Active:
   // 'FALSE'), never a hard delete, so it stays visible/auditable on the Receipts tab.
-  await updateRow(env, 'Receipts', original.ID, {
+  if (wasSentToQB) await ensureColumns(env, 'Receipts', QB_BATCH_COLS);
+  await updateRow(env, 'Receipts', original.ID, Object.assign({
     Active: 'FALSE',
-    Description: (original.Description || '') + ` [reassigned ${new Date().toISOString().slice(0, 10)} — replaced by a new Receipts row on ` + (wo_id ? `WO ${wo_id}` : `Property ${property_id}`) + ']',
-  });
+    Description: (original.Description || '') + ` [reassigned ${new Date().toISOString().slice(0, 10)} — replaced by a new Receipts row on ` + (wo_id ? `WO ${wo_id}` : `Property ${property_id}`) + (wasSentToQB ? '; it was already emailed to QuickBooks, delete that entry by hand' : '') + ']',
+  }, wasSentToQB ? { QB_Reversed_Date: new Date().toISOString(), QB_Delete_Confirmed: 'FALSE' } : {}));
 
   const category = wo_id ? 'billable' : 'company';
   const addResp = await addReceipt(env, {
@@ -4732,7 +5490,7 @@ async function receiptReconReassign(env, body) {
     source_file_id: row.Source_File_ID || '', source_file_url: row.Source_File_URL || '',
     payment_source: original.Payment_Source,
   });
-  const addJson = await addResp.json().catch(() => ({}));
+  const addJson = await addResp.json().catch(async (e) => { await softFail(env, 'receiptReconReassign:addAnswer', e, { severity: 'P1', ref: String(row.ID || ''), source: 'parse', context: 'the receipt add answer was unreadable, so it may have saved even though this shows as failed' }); return {}; });
 
   let invoiceLink = null;
   if (addJson && addJson.success && !addJson.duplicate && wo_id && addJson.id) {
@@ -4743,16 +5501,8 @@ async function receiptReconReassign(env, body) {
     else invoiceLink = await appendReceiptToInvoiceReview(env, { wo_id, receipt_id: addJson.id, amount });
   }
 
-  // Same "expense goes to QuickBooks right away" behavior receiptReconConfirm already uses for a
-  // no-WO receipt (Sep 22 2026) — a WO-bound reassign follows the normal daily sweep instead.
-  let qbEmail = null;
-  if (!wo_id && addJson && addJson.success && !addJson.duplicate && addJson.id) {
-    try {
-      const r = await sendReceiptsToQBEmail(env, { ids: [String(addJson.id)], limit: 1 });
-      const j = await r.json().catch(() => ({}));
-      qbEmail = { sent: (j.sent || 0) > 0, error: j.error || (j.failed && j.failed[0] && j.failed[0].error) || null };
-    } catch (e) { qbEmail = { sent: false, error: String(e && e.message || e) }; }
-  }
+  // Nov 17 2026: the replacement row waits in the daily QuickBooks batch like every other confirmed receipt (no immediate send).
+  const qbEmail = (addJson && addJson.success && !addJson.duplicate && addJson.id) ? qbBatchQueuedNote() : null;
 
   if (addJson && addJson.success) {
     await updateRow(env, 'Receipt_Recon_Queue', id, {
@@ -4762,7 +5512,7 @@ async function receiptReconReassign(env, body) {
     });
   }
 
-  return json({ ok: true, wo_id, property_id, voided_receipt_id: original.ID, ...addJson, invoice_link: invoiceLink, qb_email: qbEmail });
+  return json({ ok: true, wo_id, property_id, voided_receipt_id: original.ID, ...addJson, invoice_link: invoiceLink, qb_email: qbEmail, qb_delete_needed: qbDeleteNeededFor });
 }
 
 // POST /receipt-recon/mark-refund { id, refund } — manual override for a PENDING receipt the
@@ -4780,6 +5530,141 @@ async function receiptReconMarkRefund(env, body) {
   await ensureColumns(env, 'Receipt_Recon_Queue', ['Manual_Refund']);
   await updateRow(env, 'Receipt_Recon_Queue', id, { Manual_Refund: refund ? 'TRUE' : 'FALSE' });
   return json({ ok: true, id, manual_refund: refund });
+}
+
+// POST /receipt-recon/mark-customer-card { id, customer_card, last4?, label? } — Nov 17 2026, Brett: a manual way to say "this
+// was bought on a customer's card" when the scanner missed it. Same shape as mark-refund: it never touches Receipts (a pending row
+// has billed nothing), only sets the flag GET /receipt-recon/queue reads to show the excluded customer_paid card. customer_card:false
+// undoes it. Optionally remembers the last-4 on the customer-card list (exactly four digits, validated BEFORE anything is written).
+async function receiptReconMarkCustomerCard(env, body) {
+  body = body || {};
+  const id = body.id; if (!id) return json({ error: 'id required' }, 400);
+  const flag = body.customer_card !== false;
+  const hasLast4 = flag && body.last4 !== undefined && body.last4 !== null && String(body.last4).trim() !== '';
+  if (hasLast4 && !receiptCardLast4Strict(String(body.last4).trim())) return json({ error: 'last4 must be exactly 4 digits' }, 400);
+  const rows = await fetchTab(env, 'Receipt_Recon_Queue');
+  const row = rows.find(r => String(r.ID) === String(id));
+  if (!row) return json({ error: 'queue row not found' }, 404);
+  if ((row.Status || 'pending') !== 'pending') return json({ error: `only a pending row can be toggled this way (this one is ${row.Status})` }, 409);
+  await ensureColumns(env, 'Receipt_Recon_Queue', ['Manual_Customer_Card']);
+  await updateRow(env, 'Receipt_Recon_Queue', id, { Manual_Customer_Card: flag ? 'TRUE' : 'FALSE' });
+  const out = { ok: true, id, manual_customer_card: flag };
+  if (hasLast4) {
+    const r = await receiptCardsChange(env, { last4: String(body.last4).trim(), owner: 'customer', label: body.label });
+    if (r.error) { out.card_saved = false; out.card_error = r.error; } else out.card_saved = true;
+  }
+  return json(out);
+}
+
+// ── Card lists (brief 4b): Config keys receipt_my_cards / receipt_customer_cards (comma last-4s) and receipt_card_labels (JSON).
+// Only the last four digits are ever stored, and never in the repo. Change one card: owner 'mine' | 'customer' | 'remove'.
+async function receiptCardsChange(env, body) {
+  const l4 = receiptCardLast4Strict(String(body && body.last4 != null ? body.last4 : '').trim());
+  if (!l4) return { error: 'last4 must be exactly 4 digits', status: 400 };
+  const owner = String(body.owner || '');
+  if (!['mine', 'customer', 'remove'].includes(owner)) return { error: "owner must be 'mine', 'customer' or 'remove'", status: 400 };
+  const secretCust = String(env.RECEIPT_CUSTOMER_CARDS || '').split(',').map(s => s.replace(/\D/g, '').slice(-4)).filter(s => s.length === 4);
+  if (env.RECEIPT_CUSTOMER_CARDS && (owner === 'customer' ? !secretCust.includes(l4) : secretCust.includes(l4))) {
+    return { error: 'The customer-card list is fixed by the RECEIPT_CUSTOMER_CARDS Cloudflare secret, which wins over the Config list, so this change would have no effect. Change it there.', status: 409 };
+  }
+  const cfg = await fetchConfig(env);
+  const mineOld = receiptCardListFromCfg(cfg.receipt_my_cards), custOld = receiptCardListFromCfg(cfg.receipt_customer_cards);
+  // A card already on its target list keeps its place (so "set it to what it already is" writes nothing); otherwise it is removed
+  // from both lists and added to the target at the end.
+  const mine = (owner === 'mine' && mineOld.includes(l4)) ? mineOld.slice() : mineOld.filter(x => x !== l4);
+  const cust = (owner === 'customer' && custOld.includes(l4)) ? custOld.slice() : custOld.filter(x => x !== l4);
+  if (owner === 'mine' && !mine.includes(l4)) mine.push(l4);
+  if (owner === 'customer' && !cust.includes(l4)) cust.push(l4);
+  const labels = receiptCardLabelsFromCfg(cfg.receipt_card_labels, env);
+  if (owner === 'remove') delete labels[l4];
+  else if (body.label !== undefined) { const lab = String(body.label || '').trim().slice(0, 40); if (lab) labels[l4] = lab; else delete labels[l4]; }
+  const writes = [];
+  if (mine.join(',') !== mineOld.join(',')) writes.push(['receipt_my_cards', mine.join(',')]);
+  if (cust.join(',') !== custOld.join(',')) writes.push(['receipt_customer_cards', cust.join(',')]);
+  const labOld = JSON.stringify(receiptCardLabelsFromCfg(cfg.receipt_card_labels, env)), labNew = JSON.stringify(labels);
+  if (labOld !== labNew) writes.push(['receipt_card_labels', labNew]);
+  for (const [key, value] of writes) {
+    const r = await setConfigKey(env, { key, value });
+    const j = await r.json().catch(e => receiptJsonFail(env, 'receipt.cards.save', e));
+    if (j && j.error) return { error: 'could not save ' + key + ': ' + j.error, status: 500 };
+  }
+  return { ok: true, last4: l4, owner, changed: writes.map(w => w[0]) };
+}
+async function receiptReconCards(env, body) {
+  const r = await receiptCardsChange(env, body || {});
+  if (r.error) return json({ error: r.error }, r.status || 400);
+  return json(r);
+}
+// GET /receipt-recon/cards — read-only.
+async function receiptReconCardsList(env) {
+  const ctx = await receiptAccuracyCtx(env, null, { noUnits: true });
+  const rows = list => list.map(l => ({ last4: l, label: ctx.labels[l] || '' }));
+  return json({ ok: true, mine: rows(ctx.myCards), customer: rows(ctx.custCards), customer_from_secret: !!env.RECEIPT_CUSTOMER_CARDS, errors: ctx.errors });
+}
+
+// ── "Always" rules (brief 4e). Tab Receipt_Rules. A rule is "always a business expense" or "always this property" for a vendor.
+// No hard delete: a rule is deactivated. Vendors Brett buys billable job materials from can never auto-confirm: a rule for one of them
+// is saved with Auto off (it still pre-selects the card) and the response says so.
+const RECEIPT_RULE_NO_AUTO_VENDORS = ['home depot', 'lowes', 'ace hardware', 'menards', 'sherwin williams'];
+async function receiptReconRulesList(env) {
+  const r = await receiptLoadRules(env, { readOnly: true });
+  if (r.error) return json({ ok: false, error: r.error, rules: [] }, 500);
+  const isOff = x => String(x.Active == null ? 'TRUE' : x.Active).toUpperCase() === 'FALSE';
+  return json({ ok: true, rules: r.rules.filter(x => !isOff(x)).concat(r.rules.filter(isOff)) });
+}
+async function receiptReconRuleSave(env, body) {
+  body = body || {};
+  const vendor = String(body.match_vendor || '').trim();
+  const key = _rcNorm(vendor);
+  if (key.length < 3) return json({ error: 'match_vendor needs at least 3 letters or digits, so one rule cannot swallow every receipt' }, 400);
+  const action = String(body.action || '');
+  if (!['business', 'property'].includes(action)) return json({ error: "action must be 'business' or 'property'" }, 400);
+  const num = v => (v === undefined || v === null || String(v).trim() === '') ? '' : Number(v);
+  const lo = num(body.min_amount), hi = num(body.max_amount);
+  if ((lo !== '' && !isFinite(lo)) || (hi !== '' && !isFinite(hi))) return json({ error: 'min_amount and max_amount must be numbers or blank' }, 400);
+  if (lo !== '' && hi !== '' && lo > hi) return json({ error: 'min_amount cannot be more than max_amount' }, 400);
+  let propertyId = '';
+  if (action === 'property') {
+    propertyId = String(body.property_id || '').trim();
+    if (!propertyId) return json({ error: 'property_id required for an always-this-property rule' }, 400);
+    const props = await fetchTab(env, 'Properties');
+    const p = props.find(x => String(x.ID) === propertyId);
+    if (!p) return json({ error: `No property with ID "${propertyId}"` }, 400);
+    if (!_rcPropActive(p)) return json({ error: 'That property is inactive' }, 400);
+  }
+  const loaded = await receiptLoadRules(env);
+  if (loaded.error) return json({ error: loaded.error }, 500);
+  const warnings = [];
+  let auto = body.auto === false || String(body.auto).toUpperCase() === 'FALSE' ? 'FALSE' : 'TRUE';
+  if (RECEIPT_RULE_NO_AUTO_VENDORS.some(v => (' ' + key + ' ').indexOf(' ' + v + ' ') >= 0)) {
+    if (auto === 'TRUE') warnings.push(`"${vendor}" is a store you buy billable job materials from, so this rule will pre-select the card but not auto-confirm.`);
+    auto = 'FALSE';
+  }
+  const fields = { Match_Vendor: vendor, Min_Amount: lo === '' ? '' : String(lo), Max_Amount: hi === '' ? '' : String(hi), Action: action, Property_ID: propertyId, Unit_ID: String(body.unit_id || ''), Description: String(body.description || '').slice(0, 200), Auto: auto, Active: 'TRUE' };
+  if (body.id) {
+    const existing = loaded.rules.find(r => String(r.ID) === String(body.id));
+    if (!existing) return json({ error: 'rule not found' }, 404);
+    await updateRow(env, 'Receipt_Rules', body.id, fields);
+    return json({ ok: true, id: String(body.id), updated: true, warnings });
+  }
+  const twin = loaded.rules.find(r => String(r.Active == null ? 'TRUE' : r.Active).toUpperCase() !== 'FALSE' && _rcNorm(r.Match_Vendor) === key && String(r.Action) === action && String(r.Property_ID || '') === propertyId);
+  if (twin) return json({ error: `An active rule for "${vendor}" already exists (#${twin.ID}). Edit that one.`, existing_id: String(twin.ID) }, 409);
+  const added = await (await addRow(env, 'Receipt_Rules', Object.assign({ Created_Date: new Date().toISOString(), Hits: '0', Last_Hit_Date: '' }, fields))).json().catch(e => receiptJsonFail(env, 'receipt.rule.add', e));
+  if (!added || added.error || added.id == null) return json({ error: (added && added.error) || 'the rule could not be saved' }, 500);
+  return json({ ok: true, id: String(added.id), created: true, auto: auto === 'TRUE', warnings });
+}
+// A receipt-reconciler response that did not come back as JSON. Reported (P1, one row per call), then the caller carries on with {} exactly as before.
+async function receiptJsonFail(env, where, err) {
+  await reportFailure(env, { system: 'hub', source: 'receipt', where, ref: '', err, severity: 'P1' });
+  return {};
+}
+async function receiptReconRuleDeactivate(env, body) {
+  const id = body && body.id; if (!id) return json({ error: 'id required' }, 400);
+  const loaded = await receiptLoadRules(env);
+  if (loaded.error) return json({ error: loaded.error }, 500);
+  if (!loaded.rules.find(r => String(r.ID) === String(id))) return json({ error: 'rule not found' }, 404);
+  await updateRow(env, 'Receipt_Rules', id, { Active: 'FALSE' });
+  return json({ ok: true, id: String(id), active: false });
 }
 
 // POST /receipt-recon/mark-refund-confirmed { id } — undo a receipt that was wrongly confirmed
@@ -4808,7 +5693,7 @@ async function receiptReconMarkRefundConfirmed(env, body) {
     Confirmed_WO_ID: '', Confirmed_Amount: '', Confirmed_Description: '', Confirmed_Receipt_ID: '',
     Notes: `Marked as a refund ${new Date().toISOString().slice(0, 10)} — was ${row.Status}.`,
   });
-  return json({ ok: true, id, voided_receipt_id: result.voidedId, invoice_unlink: result.invoiceUnlink, attachment_void: result.attachmentVoid });
+  return json({ ok: true, id, voided_receipt_id: result.voidedId, invoice_unlink: result.invoiceUnlink, attachment_void: result.attachmentVoid, qb_delete_needed: result.qbDeleteNeeded });
 }
 
 // POST /receipt-recon/undo { id } — Sep 28 2026, Brett: "need to make it reversible... need to be
@@ -4839,7 +5724,7 @@ async function receiptReconUndo(env, body) {
     Confirmed_WO_ID: '', Confirmed_Amount: '', Confirmed_Description: '', Confirmed_Receipt_ID: '',
     Notes: `Undone ${new Date().toISOString().slice(0, 10)} — was ${row.Status}. Re-confirm it correctly, or use "Confirm duplicate" if it turns out to be one.`,
   });
-  return json({ ok: true, id, voided_receipt_id: result.voidedId, invoice_unlink: result.invoiceUnlink, attachment_void: result.attachmentVoid });
+  return json({ ok: true, id, voided_receipt_id: result.voidedId, invoice_unlink: result.invoiceUnlink, attachment_void: result.attachmentVoid, qb_delete_needed: result.qbDeleteNeeded });
 }
 
 // GET /receipt-recon/search?q=<amount|store|description text>&date=<yyyy-mm-dd> — Brett, Sep 23
@@ -4861,8 +5746,8 @@ async function receiptReconSearch(env, url) {
   const hasAmount = qRaw.replace(/[^0-9.]/g, '').length > 0 && !isNaN(qAmount);
 
   let properties = [], workorders = [];
-  try { properties = await fetchTab(env, 'Properties'); } catch (e) {}
-  try { workorders = await fetchTab(env, 'Work_Orders'); } catch (e) {}
+  try { properties = await fetchTab(env, 'Properties'); } catch (e) { await softFail(env, 'receiptReconSearch:properties', e, { severity: 'P2', ref: '', source: 'read', context: 'the properties list could not be read, so search results may be missing property names' }); }
+  try { workorders = await fetchTab(env, 'Work_Orders'); } catch (e) { await softFail(env, 'receiptReconSearch:workorders', e, { severity: 'P2', ref: '', source: 'read', context: 'the work orders list could not be read, so search results may be missing jobs' }); }
   const propById = new Map(properties.map(p => [String(p.ID), p]));
   const woById = new Map(workorders.map(w => [String(w.ID), w]));
 
@@ -4870,7 +5755,7 @@ async function receiptReconSearch(env, url) {
     if (dateParam && String(r.Date || '').slice(0, 10) !== dateParam) return false;
     if (!qRaw) return true;
     if (hasAmount && Math.abs(Number(r.Amount) - qAmount) < 0.01) return true;
-    const blob = _rcNorm([r.Store, r.Description, r.WO_ID, r.Property_ID].filter(Boolean).join(' '));
+    const blob = _rcNorm([r.Store, r.Description, r.WO_ID, r.Property_ID, r.Receipt_Number].filter(Boolean).join(' '));
     return !!(qNorm && blob.indexOf(qNorm) >= 0);
   }).map(r => {
     const prop = r.Property_ID ? propById.get(String(r.Property_ID)) : null;
@@ -4878,6 +5763,7 @@ async function receiptReconSearch(env, url) {
     return {
       id: r.ID, amount: r.Amount, store: r.Store, description: r.Description, date: r.Date,
       category: r.Category, active: String(r.Active || '').toUpperCase() !== 'FALSE',
+      receipt_number: r.Receipt_Number || '', non_billing: receiptIsNonBilling(r), non_billable_reason: r.Non_Billable_Reason || '',
       wo_id: r.WO_ID || '', wo_description: wo ? (wo.Description || '') : '',
       property_id: r.Property_ID || '', property_address: prop ? (prop.Address || '') : '',
       qb_email_sent: String(r.QB_Email_Sent || '').toUpperCase() === 'TRUE',
@@ -4990,7 +5876,7 @@ const SCOPES_HEADERS = ['ID','Property_ID','Unit_ID','Room','Title','Status','Ra
 const SCOPE_SCAN_FOLDER_DEFAULT = '1iXjjwsnPKF_GtlR8gesxS9uJppO4xntZ';
 
 async function scopesTab(env) { await ensureTab(env, 'Scopes', SCOPES_HEADERS); }
-function scopeParseItems(s) { try { const a = JSON.parse((s && s.Line_Items) || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } }
+function scopeParseItems(s, env) { const a = parseJsonCell(s && s.Line_Items, [], { env, where: 'scopeParseItems', ref: String((s && s.ID) || ''), severity: 'P1' }); return Array.isArray(a) ? a : []; }
 // Normalizes an item's pricing into a `variants` array — 1 entry = single fixed vendor cost,
 // 2+ entries = a customer CHOICE (e.g. "Repair Roof" vs "Replace Roof"; Brett, Aug 19 2026:
 // "options within scope such as repair or replace roof... may be options where other items
@@ -5092,7 +5978,7 @@ async function scopeClaude(env, prompt, media, maxTokens) {
   const { data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: maxTokens || 1200, messages: [{ role: 'user', content }] }, { source: 'scopeClaude' });   // Oct 16 2026: guarded call (credit pause); throws AiCreditPausedError
   return (data.content && data.content[0] && data.content[0].text || '').trim();
 }
-function scopeParseJSON(txt) { try { return JSON.parse(String(txt).replace(/^```json?/i, '').replace(/```$/, '').trim()); } catch (_) { return null; } }
+function scopeParseJSON(txt) { try { return JSON.parse(String(txt).replace(/^```json?/i, '').replace(/```$/, '').trim()); } catch (_) { return null; } }   // silent-ok: callers treat null as an unreadable model answer and tell the user or keep the original wording
 
 // OCR an uploaded/drive image or PDF of hand-written notes → verbatim transcription text.
 async function scopeOcr(env, bytes, mime) {
@@ -5159,7 +6045,7 @@ async function scopeList(env, url) {
     return r.Status;
   }
 
-  return json(rows.map(r => ({ id: r.ID, property_id: r.Property_ID, unit_id: r.Unit_ID, room: r.Room, title: r.Title, status: displayStatus(r), wo_id: r.WO_ID, approval_stage: r.Approval_Stage || '', parent_scope_id: r.Parent_Scope_ID, item_count: scopeParseItems(r).length, estimate_amount: r.Estimate_Amount, has_proposal: !!(r.Proposal_Text || '').trim(), created_date: r.Created_Date, updated_date: r.Updated_Date })));
+  return json(rows.map(r => ({ id: r.ID, property_id: r.Property_ID, unit_id: r.Unit_ID, room: r.Room, title: r.Title, status: displayStatus(r), wo_id: r.WO_ID, approval_stage: r.Approval_Stage || '', parent_scope_id: r.Parent_Scope_ID, item_count: scopeParseItems(r, env).length, estimate_amount: r.Estimate_Amount, has_proposal: !!(r.Proposal_Text || '').trim(), created_date: r.Created_Date, updated_date: r.Updated_Date })));
 }
 
 // Builds a customer-facing "<Address> Unit <Label>" string for a scope — looks up the real
@@ -5193,13 +6079,13 @@ async function scopeGet(env, url) {
   const id = url.searchParams.get('id'); if (!id) return json({ error: 'id required' }, 400);
   await scopesTab(env);
   const s = await scopeFind(env, id); if (!s) return json({ error: 'Scope not found' }, 404);
-  let srcs = []; try { srcs = JSON.parse(s.Source_Refs || '[]'); } catch (_) {}
-  return json(Object.assign({}, s, { line_items: scopeParseItems(s), source_refs: srcs }));
+  let srcs = parseJsonCell(s.Source_Refs, [], { env, where: 'scopeGet:Source_Refs', ref: String(s.ID || ''), severity: 'P2' }); if (!Array.isArray(srcs)) srcs = [];
+  return json(Object.assign({}, s, { line_items: scopeParseItems(s, env), source_refs: srcs }));
 }
 
 // GET /scope/drive-list?folder= — list image/pdf files in the handwriting scan folder to pick from.
 async function scopeDriveList(env, url) {
-  const cfg = await fetchConfig(env).catch(() => ({}));
+  const cfg = await fetchConfig(env).catch(() => ({}));   // silent-ok: fetchConfig never throws, this is a spare fallback
   const folder = (url && url.searchParams.get('folder')) || cfg.scope_scan_folder_id || env.SCOPE_SCAN_FOLDER_ID || SCOPE_SCAN_FOLDER_DEFAULT;
   try {
     const tok = await getAccessToken(env);
@@ -5228,7 +6114,7 @@ async function scopeIngest(env, body) {
     return json({ error: 'ingest failed: ' + (e.message || e) }, 500);
   }
   const raw = s.Raw_Input ? (s.Raw_Input + '\n\n' + added) : added;
-  let srcs = []; try { srcs = JSON.parse(s.Source_Refs || '[]'); } catch (_) {}
+  let srcs = parseJsonCell(s.Source_Refs, [], { env, where: 'scopeIngest:Source_Refs', ref: String(s.ID || ''), severity: 'P2' }); if (!Array.isArray(srcs)) srcs = [];
   srcs.push({ type, label, ts: new Date().toISOString(), chars: added.length });
   await updateRow(env, 'Scopes', id, { Raw_Input: raw, Source_Refs: JSON.stringify(srcs).slice(0, 8000), Updated_Date: new Date().toISOString() });
   return json({ success: true, extracted: added, raw_input: raw });
@@ -5256,7 +6142,7 @@ async function scopeCommand(env, body) {
   if (!id || !command) return json({ error: 'scope_id and command required' }, 400);
   await scopesTab(env);
   const s = await scopeFind(env, id); if (!s) return json({ error: 'Scope not found' }, 404);
-  const items = scopeParseItems(s);
+  const items = scopeParseItems(s, env);
   const prompt = `You are editing a property-maintenance scope of work. Current line items as JSON:\n${JSON.stringify(items)}\n\nApply this instruction from the contractor:\n"""${command}"""\n\nReturn ONLY strict minified JSON: {"items":[...],"summary":"<one short sentence describing exactly what changed>"}. Each item keeps the shape {"id","area","trade","description","qty","note"}. Preserve the id of any item you keep; assign a fresh id (continue the li# numbering) to any new item. Remove items the instruction says to remove. Never add prices. JSON only.`;
   const txt = await scopeClaude(env, prompt, null, 2000);
   const parsed = scopeParseJSON(txt);
@@ -5361,7 +6247,7 @@ async function scopeSplit(env, body) {
   if (!id || !ids.length) return json({ error: 'scope_id and line_item_ids required' }, 400);
   await scopesTab(env);
   const s = await scopeFind(env, id); if (!s) return json({ error: 'Scope not found' }, 404);
-  const items = scopeParseItems(s);
+  const items = scopeParseItems(s, env);
   const picked = items.filter(it => ids.includes(it.id));
   if (!picked.length) return json({ error: 'None of the selected items were found' }, 400);
   const now = new Date().toISOString();
@@ -5385,7 +6271,7 @@ async function scopeApprove(env, body) {
   const id = body.scope_id || body.id; if (!id) return json({ error: 'scope_id required' }, 400);
   await scopesTab(env);
   const s = await scopeFind(env, id); if (!s) return json({ error: 'Scope not found' }, 404);
-  if (!scopeParseItems(s).length) return json({ error: 'Scope has no line items to approve' }, 400);
+  if (!scopeParseItems(s, env).length) return json({ error: 'Scope has no line items to approve' }, 400);
   await updateRow(env, 'Scopes', id, { Status: 'approved', Updated_Date: new Date().toISOString() });
   return json({ success: true });
 }
@@ -5397,7 +6283,7 @@ async function scopeToWO(env, body) {
   const id = body.scope_id || body.id; if (!id) return json({ error: 'scope_id required' }, 400);
   await scopesTab(env);
   const s = await scopeFind(env, id); if (!s) return json({ error: 'Scope not found' }, 404);
-  const items = scopeParseItems(s); if (!items.length) return json({ error: 'Scope has no line items' }, 400);
+  const items = scopeParseItems(s, env); if (!items.length) return json({ error: 'Scope has no line items' }, 400);
   if (s.WO_ID) return json({ error: 'Scope already has a work order: ' + s.WO_ID, wo_id: s.WO_ID }, 409);
   const trades = [...new Set(items.map(it => (it.trade || '').trim()).filter(Boolean))];
   const trade = trades.length === 1 ? trades[0] : '';
@@ -5449,7 +6335,7 @@ async function woPushToScope(env, body) {
   const apply = !!body && (body.apply === true || String(body.apply).toUpperCase() === 'TRUE');
 
   await scopesTab(env);
-  try { await ensureColumns(env, 'Work_Orders', ['Scope_ID']); } catch (_) {}
+  try { await ensureColumns(env, 'Work_Orders', ['Scope_ID']); } catch (_) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
   const workorders = await fetchTab(env, 'Work_Orders');
   const wo = findWO(workorders, woId);
   if (!wo) return json({ error: `No work order ${woId} found` }, 404);
@@ -5507,7 +6393,7 @@ async function woPushToScope(env, body) {
     return json({ error: `Estimate ${estimate.ID} (v${estimate.Version}) is not the approved estimate on this WO — the approved one is ${approved[0].ID} (v${approved[0].Version}).` }, 400);
   }
 
-  let lineItems = []; try { lineItems = JSON.parse(estimate.Line_Items || '[]'); } catch (_) {}
+  let lineItems = []; try { lineItems = JSON.parse(estimate.Line_Items || '[]'); } catch (e) { await softFail(env, 'woPushToScope:lineItems', e, { severity: 'P1', ref: String(estimate.ID), source: 'parse', context: 'the approved estimate lines are unreadable, so nothing could be converted to a Scope' }); }
   if (!Array.isArray(lineItems) || !lineItems.length) return json({ error: `Estimate ${estimate.ID} has no line items to convert.` }, 400);
   // Older estimates (pre desc_en) written in Spanish: translate the lines that lack an English copy
   // in memory only, so the proposal is English regardless. A translation miss keeps the original.
@@ -5516,7 +6402,7 @@ async function woPushToScope(env, body) {
       const need = lineItems.map((li, i) => (li && li.desc && !li.desc_en && plausiblyNonEnglish(li.desc)) ? i : -1).filter(i => i >= 0);
       const tr = await translateBatchToEnglish(env, need.map(i => lineItems[i].desc));
       if (tr.ok) need.forEach((i, k) => { if (String(tr.out[k]).trim().toLowerCase() !== String(lineItems[i].desc).trim().toLowerCase()) lineItems[i] = Object.assign({}, lineItems[i], { desc_en: tr.out[k] }); });
-    } catch (_) {}
+    } catch (e) { await softFail(env, 'woPushToScope:translate', e, { severity: 'P2', ref: String(estimate.ID), source: 'translate', context: 'estimate lines were converted without English descriptions' }); }
   }
 
   // ---- Resolve target scope: reuse Work_Orders.Scope_ID if already set, else preview a new one.
@@ -5529,7 +6415,7 @@ async function woPushToScope(env, body) {
     willCreate = true;
   }
 
-  const existingItems = targetScope ? scopeParseItems(targetScope) : [];
+  const existingItems = targetScope ? scopeParseItems(targetScope, env) : [];
   const mappedItems = scopeItemsFromEstimate(lineItems, existingItems);
   if (!mappedItems.length) return json({ error: `Estimate ${estimate.ID}'s line items all have blank descriptions — nothing to convert.` }, 400);
 
@@ -5565,7 +6451,7 @@ async function woPushToScope(env, body) {
       WO_ID: woId, Vendor_ID: wo.Vendor_ID || '', Estimate_Number: '', Estimate_Amount: '', Estimate_Notes: '',
       Proposal_Text: '', Created_By: (body && body.created_by) || 'admin', Created_Date: now, Updated_Date: now, Notes: '', Active: 'TRUE',
     });
-    const createJson = await createResp.clone().json().catch(() => ({}));
+    const createJson = await createResp.clone().json().catch(() => ({}));   // silent-ok: an unreadable answer leaves no id, which the next line turns into a 500
     scopeId = createJson.id;
     if (!scopeId) return json({ error: 'Failed to create the new Scope for this WO', detail: createJson }, 500);
     try { await updateWOFields(env, woId, { Scope_ID: scopeId }); }
@@ -5578,7 +6464,7 @@ async function woPushToScope(env, body) {
   }
 
   const finalItems = existingItems.concat(mappedItems);
-  let srcs = []; try { srcs = JSON.parse((targetScope && targetScope.Source_Refs) || '[]'); } catch (_) {}
+  let srcs = []; try { srcs = JSON.parse((targetScope && targetScope.Source_Refs) || '[]'); } catch (e) { await softFail(env, 'woPushToScope:sourceRefs', e, { severity: 'P2', ref: String(scopeId), source: 'parse', context: 'the Scope history of pushed estimates was unreadable and restarts from this push' }); }
   srcs.push({ type: 'estimate', estimate_id: estimate.ID, version: estimate.Version, wo_id: woId, ts: new Date().toISOString() });
   try {
     await updateRow(env, 'Scopes', scopeId, {
@@ -5601,10 +6487,10 @@ async function woPushToScope(env, body) {
     await ensureColumns(env, 'Estimates', ['Converted_Scope_ID', 'Converted_Date']);
     await updateRow(env, 'Estimates', estimate.ID, { Status: 'Converted', Converted_Scope_ID: scopeId, Converted_Date: new Date().toISOString() });
     convertedMarked = true;
-  } catch (e) {}
+  } catch (e) { await softFail(env, 'woPushToScope:markConverted', e, { severity: 'P1', ref: String(estimate.ID), source: 'write', context: 'the items went onto the Scope but the estimate was not marked Converted, so it can be pushed a second time and duplicate the items' }); }
 
   await setApprovalStage(env, { woId, scopeId, stage: 'Proposed' });
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_push_to_scope', Skill_Or_Endpoint: '/wo/push-to-scope', Success: 'TRUE', Notes: `wo=${woId} estimate=${estimate.ID} scope=${scopeId} created=${willCreate}` }); } catch (_) {}
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_push_to_scope', Skill_Or_Endpoint: '/wo/push-to-scope', Success: 'TRUE', Notes: `wo=${woId} estimate=${estimate.ID} scope=${scopeId} created=${willCreate}` }); } catch (_) { /* silent-ok: telemetry is best effort, the push result is returned to the page */ }
 
   return json({
     success: true, applied: true, wo_id: woId, scope_id: scopeId, created_new_scope: willCreate,
@@ -5690,8 +6576,8 @@ async function adminGeminiContextUpdate(env, body) {
 
 async function backfillScopeWOVendor(env) {
   const [scopes, workorders] = await Promise.all([
-    fetchTab(env, 'Scopes').catch(() => []),
-    fetchTab(env, 'Work_Orders').catch(() => []),
+    fetchTab(env, 'Scopes').catch(e => softFail(env, 'backfillScopeWOVendor:Scopes', e, { severity: 'P2', source: 'read' }).then(() => [])),
+    fetchTab(env, 'Work_Orders').catch(e => softFail(env, 'backfillScopeWOVendor:Work_Orders', e, { severity: 'P2', source: 'read' }).then(() => [])),
   ]);
   const woById = new Map(workorders.map(w => [String(w.ID), w]));
   let scopesChecked = 0, updated = 0; const details = [];
@@ -5722,8 +6608,8 @@ async function backfillScopeWOVendor(env) {
 async function backfillReceiptAttachments(env, body) {
   const apply = !!(body && body.apply === true);
   const [receipts, attachments] = await Promise.all([
-    fetchTab(env, 'Receipts').catch(() => []),
-    fetchTab(env, 'Attachments').catch(() => []),
+    fetchTab(env, 'Receipts').catch(e => softFail(env, 'backfillReceiptAttachments:Receipts', e, { severity: 'P2', source: 'read' }).then(() => [])),
+    fetchTab(env, 'Attachments').catch(e => softFail(env, 'backfillReceiptAttachments:Attachments', e, { severity: 'P1', source: 'read', context: 'the already-linked list is empty, so a backfill run could add duplicate gallery rows' }).then(() => [])),
   ]);
   const alreadyLinked = new Set(
     attachments.filter(a => String(a.File_Type || '').toLowerCase() === 'receipt' && a.Receipt_ID)
@@ -5885,7 +6771,7 @@ async function scopeProposal(env, body) {
   const id = body.scope_id || body.id; if (!id) return json({ error: 'scope_id required' }, 400);
   await scopesTab(env);
   const s = await scopeFind(env, id); if (!s) return json({ error: 'Scope not found' }, 404);
-  const items = scopeParseItems(s); if (!items.length) return json({ error: 'Scope has no line items' }, 400);
+  const items = scopeParseItems(s, env); if (!items.length) return json({ error: 'Scope has no line items' }, 400);
   // An item is priced once ANY option carries a vendor cost OR a Ridge Co materials cost — a
   // materials-only item (Ridge Co buys it, no vendor labor) is legitimately $0 vendor cost
   // (Sep 22 2026; before this, Brett had to type a fake $1 vendor cost, which then got paid to
@@ -5907,7 +6793,7 @@ async function scopeProposal(env, body) {
   const materialsPricing = scopeParseMaterialsPricing(s);
   const priced = scopeItemsPricing(items, _pc, materialsPricing); // markup applied here, server-side, per item
   const maxUpfront = await scopeMaxUpfrontPct(env);
-  const rawSchedule = scopeParsePaymentSchedule(s);
+  const rawSchedule = scopeParsePaymentSchedule(s, env);
   const scheduleCheck = scopeValidatePaymentSchedule(rawSchedule, maxUpfront);
   // rawSchedule was already validated when it was saved (scopeSetPaymentSchedule) or is the
   // built-in default, so scheduleCheck.error should never fire here — but if a schedule was
@@ -5996,7 +6882,7 @@ async function scopeProposal(env, body) {
 // that) — this just gets a real, working, sendable link live for today.
 const SCOPE_PROPOSAL_LINK_TTL = 60 * 60 * 24 * 90; // 90 days — revoke any time via the rev bump
 async function scopeProposalLinkToken(env, scopeId) {
-  try { await ensureColumns(env, 'Scopes', ['Link_Rev']); } catch (e) {}
+  try { await ensureColumns(env, 'Scopes', ['Link_Rev']); } catch (e) {}   // silent-ok: ensureColumns reports its own failure to the failure ledger
   const s = await scopeFind(env, scopeId);
   if (!s) return null;
   const rev = String(s.Link_Rev || '0');
@@ -6099,7 +6985,8 @@ async function proposalStampSms(env, scopeId, status) {
     const r = await updateRow(env, 'Scopes', scopeId, { Owner_SMS_Status: status, Owner_SMS_Time: new Date().toISOString() });
     if (r && r.status >= 400) throw new Error('Scopes update HTTP ' + r.status);
   } catch (e) {
-    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_sms_stamp_failed', Skill_Or_Endpoint: 'proposalStampSms', Success: 'FALSE', Notes: 'scope=' + scopeId + ' status=' + status + ' err=' + String((e && e.message) || e).slice(0, 160) }); } catch (_) {}
+    await softFail(env, 'proposalStampSms', e, { severity: 'P2', ref: String(scopeId), source: 'write', context: 'the owner text outcome (' + status + ') was not saved on the Scope, so the Scope Creator will not show it' });
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_sms_stamp_failed', Skill_Or_Endpoint: 'proposalStampSms', Success: 'FALSE', Notes: 'scope=' + scopeId + ' status=' + status + ' err=' + String((e && e.message) || e).slice(0, 160) }); } catch (_) { /* silent-ok: telemetry is best effort, the stamp failure is already in the failure ledger */ }
   }
 }
 // Text the owner "your estimate was emailed". Gated like every owner SMS (global / property / owner toggles, test mode).
@@ -6126,7 +7013,7 @@ async function proposalOwnerSms(env, { scopeId, prop, owner, addr, ownerName, ov
   } catch (e) { out = { status: 'failed', note: String((e && e.message) || e).slice(0, 200) }; }
   await proposalStampSms(env, scopeId, out.status);
   if (out.status !== 'sent' && out.status !== 'held') {
-    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_owner_sms', Skill_Or_Endpoint: '/scope/proposal/send', Success: 'FALSE', Notes: 'scope=' + scopeId + ' ' + out.status + ': ' + (out.note || '') }); } catch (_) {}
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_owner_sms', Skill_Or_Endpoint: '/scope/proposal/send', Success: 'FALSE', Notes: 'scope=' + scopeId + ' ' + out.status + ': ' + (out.note || '') }); } catch (_) { /* silent-ok: telemetry is best effort, the failed text is returned in out.status to the caller */ }
   }
   return out;
 }
@@ -6183,15 +7070,23 @@ async function scopeProposalSend(env, body) {
     try {
       await ensureTab(env, PROPOSAL_SEND_LOG_TAB, PROPOSAL_SEND_LOG_COLS);
       await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'FAILED: ' + String((e && e.message) || e).slice(0, 200) });
-    } catch (_) { /* audit log best-effort */ }
+    } catch (_) { /* silent-ok: the failed send is returned to the page as a 500; this audit row is best effort */ }
+    await softFail(env, 'scopeProposalSend:email', e, { severity: 'P0', ref: String(id), source: 'send', context: 'estimate email to the owner did not go out' });
     return json({ error: 'Send failed: ' + e.message }, 500);
   }
 
+  const warnings = [];
   try {
     await ensureColumns(env, 'Scopes', ['Sent_Date', 'Sent_To', 'Send_Count']);
     const nextCount = String((parseInt(s.Send_Count || '0', 10) || 0) + 1);
-    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount });
-  } catch (_) { /* the email already sent successfully; a failure to stamp the Scopes row shouldn't be reported as a send failure */ }
+    // A resend puts the card back to "waiting" (queue #138): the owner's earlier decline/question is cleared; the history stays in Ops_Telemetry.
+    const _clearResp = String(s.Owner_Response || '') ? { Owner_Response: '', Owner_Response_At: '', Owner_Response_By: '', Owner_Response_Text: '', Owner_Response_Alerted: '' } : {};
+    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount, ..._clearResp });
+  } catch (e) {
+    // the email already went out, so this is not reported as a send failure; but without Sent_Date the double-send guard cannot see it, so the page is told.
+    warnings.push('The estimate email went out, but the "sent" date could not be saved on the Scope. Check before sending it again.');
+    await softFail(env, 'scopeProposalSend:stamp', e, { severity: 'P1', ref: String(id), source: 'write', context: 'estimate email sent; Scopes.Sent_Date not saved, so the 90-second double-send guard will not catch a second tap' });
+  }
 
   // Owner heads-up text (Oct 14 2026): on the FIRST send only (a resend would just nag), unless sms_again:true.
   // Email already went; the text is held/skipped/blocked on its own rules and its outcome is always reported.
@@ -6204,9 +7099,9 @@ async function scopeProposalSend(env, body) {
     await ensureTab(env, PROPOSAL_SEND_LOG_TAB, PROPOSAL_SEND_LOG_COLS);
     await ensureColumns(env, PROPOSAL_SEND_LOG_TAB, PROPOSAL_SEND_LOG_COLS);
     await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'sent', SMS_Result: sms.status + (sms.note ? ' - ' + sms.note : '') });
-  } catch (_) { /* audit log best-effort; the send already happened */ }
+  } catch (e) { await softFail(env, 'scopeProposalSend:sendLog', e, { severity: 'P2', ref: String(id), source: 'write', context: 'the send happened; its Proposal_Send_Log row was not saved' }); }   // the send already happened, so the response still says success
 
-  return json({ success: true, sent_to: email, sent_at: new Date().toISOString(), url, sms });
+  return json({ success: true, sent_to: email, sent_at: new Date().toISOString(), url, sms, warnings });
 }
 
 // PUBLIC (link-token gated): the customer-safe payload scope-proposal.html renders. Serves the
@@ -6237,7 +7132,7 @@ async function scopeProposalPhotos(env, s) {
         return { fileId: a.Drive_File_ID || '', url: a.Drive_URL || '', name: a.File_Name || 'photo', isVideo, isViewable: isVideo || isImage };
       })
       .filter(p => p.isViewable && p.fileId);
-  } catch (_) { return []; }
+  } catch (e) { await softFail(env, 'scopeProposalPhotos:Attachments', e, { severity: 'P2', source: 'read', ref: String((s && s.ID) || ''), context: 'the proposal page shows no photos' }); return []; }
 }
 
 // structured per-item/variant view built by scopeProposal() (Proposal_Items_JSON) — HARD RULE:
@@ -6261,7 +7156,7 @@ async function scopeProposalView(env, url, ua, ctx) {
   // Awaited (short) so a failed log is never lost; append &preview=1 to the link to look without counting.
   if (url.searchParams.get('preview') !== '1') await proposalRecordHit(env, s, 'page', ua);
   let addr = await scopeAddr(env, s);
-  let rawItems = []; try { rawItems = JSON.parse(s.Proposal_Items_JSON || '[]'); } catch (_) {}
+  let rawItems = parseJsonCell(s.Proposal_Items_JSON, [], { env, where: 'scopeProposalView:Proposal_Items_JSON', ref: String(s.ID || ''), severity: 'P1' });
   const items = rawItems.map(it => ({
     id: it.id, area: it.area, trade: it.trade, description: it.description,
     // no vendor_cost, no rc_materials_cost (Ridge Co's own materials cost) — only the customer's
@@ -6275,7 +7170,7 @@ async function scopeProposalView(env, url, ua, ctx) {
   const photos = await scopeProposalPhotos(env, s);
   const subtotal = +(items.reduce((sum, it) => { if (it.optional) return sum; const sel = (it.variants || []).find(v => v.key === it.selected_key) || it.variants[0]; return sum + (sel ? sel.price : 0); }, 0)).toFixed(2);
   const deposit = +(subtotal / 2).toFixed(2);
-  const rawSchedule = scopeParsePaymentSchedule(s);
+  const rawSchedule = scopeParsePaymentSchedule(s, env);
   const scheduleValidation = scopeValidatePaymentSchedule(rawSchedule, await scopeMaxUpfrontPct(env));
   const schedule = scopeComputeMilestoneAmounts(scheduleValidation.schedule || scopeDefaultPaymentSchedule(), subtotal, 0)
     .map(m => ({ label: m.label, percent: m.percent, trigger: m.trigger, customer_amount: m.customer_amount, calc_mode: m.calc_mode, flat_customer_amount: m.flat_customer_amount })); // never vendor_amount — customer-facing boundary
@@ -6285,7 +7180,7 @@ async function scopeProposalView(env, url, ua, ctx) {
     const sigs = await fetchTab(env, 'Scope_Signatures');
     const row = sigs.find(r => r.Scope_ID === String(s.ID) && String(r.Active || '').toUpperCase() !== 'FALSE');
     if (row) {
-      let sel = {}; try { sel = JSON.parse(row.Selections_JSON || '{}'); } catch (_) {}
+      let sel = parseJsonCell(row.Selections_JSON, {}, { env, where: 'scopeProposalView:Selections_JSON', ref: String(s.ID || ''), severity: 'P1' });
       let signedSchedule = schedule; // fallback: unsigned live schedule, shown against the locked subtotal below
       try {
         await paymentMilestonesTab(env);
@@ -6454,8 +7349,8 @@ function scopeVendorPayableSchedule(milestones) {
   if (carry > 0 && out.length) out[out.length - 1].vendor_payable = +(out[out.length - 1].vendor_payable + carry).toFixed(2);
   return out;
 }
-function scopeParsePaymentSchedule(s) {
-  try { const arr = JSON.parse((s && s.Payment_Schedule_JSON) || 'null'); if (Array.isArray(arr) && arr.length) return arr; } catch (_) {}
+function scopeParsePaymentSchedule(s, env) {
+  { const arr = parseJsonCell(s && s.Payment_Schedule_JSON, null, { env, where: 'scopeParsePaymentSchedule', ref: String((s && s.ID) || ''), severity: 'P1' }); if (Array.isArray(arr) && arr.length) return arr; }   // an unreadable schedule falls back to the default split and is reported
   return scopeDefaultPaymentSchedule();
 }
 
@@ -6498,7 +7393,7 @@ async function scopeProposalSign(env, body, ip, ua) {
   const dup = existing.find(r => r.Scope_ID === String(s.ID) && String(r.Active || '').toUpperCase() !== 'FALSE');
   if (dup) return json({ ok: true, id: dup.ID, duplicate: true, subtotal: +dup.Subtotal || 0, deposit: +dup.Deposit_Amount || 0 });
 
-  let items = []; try { items = JSON.parse(s.Proposal_Items_JSON || '[]'); } catch (_) {}
+  let items = []; try { items = JSON.parse(s.Proposal_Items_JSON || '[]'); } catch (e) { await softFail(env, 'scopeProposalSign:items', e, { severity: 'P1', ref: String(s.ID || ''), source: 'parse', context: 'the proposal items are unreadable, so signing was refused as not ready' }); }
   if (!items.length) return json({ error: 'Proposal not ready to sign yet.' }, 400);
   const selections = (body && body.selections && typeof body.selections === 'object') ? body.selections : {};
   let subtotal = 0;
@@ -6518,7 +7413,7 @@ async function scopeProposalSign(env, body, ip, ua) {
   // Vendor cost is looked up from Line_Items (the private source of truth), never from the
   // customer-facing Proposal_Items_JSON/selections payload, and never returned to the client.
   let vendorCostTotal = 0;
-  for (const it of scopeParseItems(s)) {
+  for (const it of scopeParseItems(s, env)) {
     const key = finalSelections[it.id];
     if (key === undefined) continue; // declined optional add-on — not signed, so no vendor cost
     const v = (it.variants || []).find(x => x.key === key) || (it.variants || [])[0];
@@ -6528,7 +7423,7 @@ async function scopeProposalSign(env, body, ip, ua) {
   // vendorCostTotal (so never on a vendor bill); recorded as the budget Signed Proposals tracks
   // matched receipts against. Cost from private Line_Items, customer price from Proposal_Items_JSON.
   let rcMaterialsCost = 0, rcMaterialsPrice = 0;
-  for (const it of scopeParseItems(s)) {
+  for (const it of scopeParseItems(s, env)) {
     const key = finalSelections[it.id];
     if (key === undefined) continue; // declined optional add-on
     const v = (it.variants || []).find(x => x.key === key) || (it.variants || [])[0];
@@ -6546,7 +7441,7 @@ async function scopeProposalSign(env, body, ip, ua) {
   if (items.some(it => it.optional)) {
     // A schedule that can't absorb the signed total (all rows flat, or fixed $ exceed the total) must
     // never be signed — refuse BEFORE any write, tell Brett (telemetry), show the customer a plain message.
-    const sv = scopeValidatePaymentSchedule(scopeParsePaymentSchedule(s), await scopeMaxUpfrontPct(env));
+    const sv = scopeValidatePaymentSchedule(scopeParsePaymentSchedule(s, env), await scopeMaxUpfrontPct(env));
     const addonProblem = scopeScheduleAddonProblem(sv.schedule || scopeDefaultPaymentSchedule(), subtotal);
     if (addonProblem) {
       let telemetryError = '';
@@ -6556,7 +7451,7 @@ async function scopeProposalSign(env, body, ip, ua) {
   }
   const now = new Date();
   if (rcMaterialsCost > 0 || rcMaterialsPrice > 0) {
-    try { await ensureColumns(env, 'Scope_Signatures', ['RC_Materials_Cost', 'RC_Materials_Price']); } catch (_) { /* logged centrally by ensureColumns */ }
+    try { await ensureColumns(env, 'Scope_Signatures', ['RC_Materials_Cost', 'RC_Materials_Price']); } catch (_) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
   }
   const sigResp = await addRow(env, 'Scope_Signatures', {
     RC_Materials_Cost: rcMaterialsCost ? String(rcMaterialsCost) : '', RC_Materials_Price: rcMaterialsPrice ? String(rcMaterialsPrice) : '',
@@ -6568,7 +7463,7 @@ async function scopeProposalSign(env, body, ip, ua) {
     IP: String(ip || '').slice(0, 60), User_Agent: String(ua || '').slice(0, 300),
     Status: 'Signed', Created_Date: now.toISOString(), Active: 'TRUE',
   });
-  const sigJson = await sigResp.json().catch(() => ({}));
+  const sigJson = await sigResp.json().catch(async (e) => { await softFail(env, 'scopeProposalSign:sigAnswer', e, { severity: 'P1', ref: String(s.ID || ''), source: 'parse', context: 'the signature saved but its id could not be read back, so milestone rows are not linked to it' }); return {}; });
   const signatureId = sigJson.id;
 
   // Expand the scope's payment schedule (whatever Brett configured on scope-creator.html, or the
@@ -6581,12 +7476,12 @@ async function scopeProposalSign(env, body, ip, ua) {
   if (signatureId) {
     try {
       const maxUpfront = await scopeMaxUpfrontPct(env);
-      const rawSchedule = scopeParsePaymentSchedule(s);
+      const rawSchedule = scopeParsePaymentSchedule(s, env);
       const { schedule } = scopeValidatePaymentSchedule(rawSchedule, maxUpfront);
       const clean = schedule || scopeDefaultPaymentSchedule();
       const amounts = scopeComputeMilestoneAmounts(clean, subtotal, vendorCostTotal);
       await paymentMilestonesTab(env);
-      try { await ensureColumns(env, 'Payment_Milestones', ['Vendor_Paid_At_This_Milestone', 'Calc_Mode', 'Flat_Customer_Amount']); } catch (_) {}
+      try { await ensureColumns(env, 'Payment_Milestones', ['Vendor_Paid_At_This_Milestone', 'Calc_Mode', 'Flat_Customer_Amount']); } catch (_) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
       for (let i = 0; i < amounts.length; i++) {
         const m = amounts[i];
         const mResp = await addRow(env, 'Payment_Milestones', {
@@ -6597,7 +7492,7 @@ async function scopeProposalSign(env, body, ip, ua) {
           Calc_Mode: m.calc_mode === 'flat' ? 'flat' : 'percent',
           Flat_Customer_Amount: (m.flat_customer_amount != null ? String(m.flat_customer_amount) : ''),
         });
-        const mJson = await mResp.json().catch(() => ({}));
+        const mJson = await mResp.json().catch(async (e) => { await softFail(env, 'scopeProposalSign:milestoneAnswer', e, { severity: 'P1', ref: String(s.ID || ''), source: 'parse', context: 'a payment milestone saved but its id could not be read back' }); return {}; });
         milestones.push(Object.assign({ id: mJson.id }, m));
       }
     } catch (e) {
@@ -6616,7 +7511,7 @@ async function scopeProposalSign(env, body, ip, ua) {
     const job = s.WO_ID ? ('work order ' + s.WO_ID) : ('proposal #' + s.ID);
     await sendTemplatedSms(env, { type: 'admin_proposal_signed', kind: 'admin', wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { Signer: signer, Job: job, Address: c.address } });
     if (c.vendor && c.vendor.Phone) await sendTemplatedSms(env, { type: 'vendor_proposal_signed', kind: 'vendor', vendor: c.vendor, wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { FirstName: vendorFirstName(c.vendor), Job: job } });
-  } catch (_) {}
+  } catch (e) { await softFail(env, 'scopeProposalSign:texts', e, { severity: 'P0', ref: String(s.ID || ''), source: 'sms', context: 'the proposal was signed but the admin or vendor text was not sent' }); }
   return json({ ok: true, subtotal, deposit, schedule: milestones });
 }
 
@@ -6675,24 +7570,24 @@ function scopeSigFinalBillGap(row, inHouseFallback) {
 async function scopeProposalSignedList(env, url) {
   await scopeSigTab(env);
   const rows = await fetchTab(env, 'Scope_Signatures');
-  const scopes = await fetchTab(env, 'Scopes').catch(() => []);
-  const props = await fetchTab(env, 'Properties').catch(() => []);
+  const scopes = (await fetchTabSoft(env, 'Scopes', { where: 'scopeProposalSignedList:Scopes', severity: 'P1' })).rows;
+  const props = (await fetchTabSoft(env, 'Properties', { where: 'scopeProposalSignedList:Properties', severity: 'P2' })).rows;
   // Vendors is read only to re-derive the in-house case for legacy rows (see scopeSigBillGap).
-  const vendors = await fetchTab(env, 'Vendors').catch(() => []);
+  const vendors = (await fetchTabSoft(env, 'Vendors', { where: 'scopeProposalSignedList:Vendors', severity: 'P2' })).rows;
   // Payment_Milestones (Sep 14 2026): rows signed under the new milestone system carry these;
   // rows signed before it shipped have none and keep rendering the old deposit/final UI
   // (signed-proposals.html branches on milestones.length).
   let allMilestones = [];
-  try { await paymentMilestonesTab(env); allMilestones = await fetchTab(env, 'Payment_Milestones'); } catch (_) {}
+  try { await paymentMilestonesTab(env); allMilestones = await fetchTab(env, 'Payment_Milestones'); } catch (e) { await softFail(env, 'scopeProposalSignedList:milestones', e, { severity: 'P1', ref: '', source: 'read', context: 'milestones could not be read, so signed proposals show the old deposit and final layout' }); }
   // Receipts on each signed scope's work order = the ACTUAL side of Ridge Co materials budget
   // vs actual (Sep 22 2026). null (not []) on a read failure so the page says "couldn't check"
   // instead of a confident $0.
   let allReceipts = null;
-  try { allReceipts = await fetchTab(env, 'Receipts'); } catch (_) {}
+  try { allReceipts = await fetchTab(env, 'Receipts'); } catch (e) { await softFail(env, 'scopeProposalSignedList:receipts', e, { severity: 'P2', ref: '', source: 'read', context: 'receipts could not be read, so the page says it could not check' }); }
   const out = rows.filter(r => String(r.Active || '').toUpperCase() !== 'FALSE').map(r => {
     const sc = scopes.find(x => x.ID === r.Scope_ID) || {};
     const p = props.find(x => x.ID === sc.Property_ID) || {};
-    let sel = {}; try { sel = JSON.parse(r.Selections_JSON || '{}'); } catch (_) {}
+    let sel = parseJsonCell(r.Selections_JSON, {}, { env, where: 'scopeProposalSignedList:selections', ref: String(r.ID || ''), severity: 'P2' });
     const subtotal = +r.Subtotal || 0, deposit = +r.Deposit_Amount || 0, vendorCostTotal = +r.Vendor_Cost_Total || 0;
     // The Hub's "Bill vendor (deposit share)" figure must be the amount book() will ACTUALLY
     // bill — Vendor_Cost_Total × deposit/subtotal — not the vendor's full job cost. Showing the
@@ -6742,7 +7637,7 @@ function scopeMaterialsBudgetSummary(budgetCost, budgetPrice, woId, receipts) {
   if (receipts === null) return { budget_cost: budgetCost, budget_price: budgetPrice, actual: null, receipt_count: null, variance: null, state: 'unknown' };
   // Vendor-logged receipts (Role 'vendor') are the vendor's own purchases, inside their cost — not
   // Ridge Co spending — so they never count toward "actual" here.
-  const mine = woId ? (receipts || []).filter(rc => String(rc.WO_ID) === String(woId) && String(rc.Active || '').toUpperCase() !== 'FALSE' && (parseFloat(rc.Amount) || 0) > 0 && String(rc.Role || '').toLowerCase() !== 'vendor') : [];
+  const mine = woId ? (receipts || []).filter(rc => String(rc.WO_ID) === String(woId) && String(rc.Active || '').toUpperCase() !== 'FALSE' && !(receiptIsNonBilling(rc) && String(rc.Non_Billable_Reason || '') !== 'fixed_price') && (parseFloat(rc.Amount) || 0) > 0 && String(rc.Role || '').toLowerCase() !== 'vendor') : [];
   const actual = +mine.reduce((sum, rc) => sum + (parseFloat(rc.Amount) || 0), 0).toFixed(2);
   const variance = +(budgetCost - actual).toFixed(2); // + = under budget, - = over
   // No materials budget → 'none': those receipts aren't part of the proposal and keep billing
@@ -6868,8 +7763,8 @@ function computeStandaloneBillTotals(lineItems) {
 }
 
 async function scopeSigResolveParties(env, s, row) {
-  let selections = {}; try { selections = JSON.parse(row.Selections_JSON || '{}'); } catch (_) {}
-  const items = scopeParseItems(s);
+  let selections = parseJsonCell(row.Selections_JSON, {}, { env, where: 'scopeSigResolveParties:Selections_JSON', ref: String(s.ID || ''), severity: 'P1' });
+  const items = scopeParseItems(s, env);
   const tradeName = scopeSigTrade(items, selections);
   const trade = QB_TRADE_MAP[tradeName] || QB_TRADE_MAP.General;
 
@@ -7213,7 +8108,10 @@ async function scopeProposalBillMilestones(env, body) {
           ? ('vendor paid $' + vendTotal.toFixed(2) + ' this round' + (depCredit ? ' (less the $' + depCredit.amount.toFixed(2) + ' deposit already paid)' : '') + (adj.fee > 0 ? ' (send $' + adj.bill_total.toFixed(2) + ' after the $' + adj.fee.toFixed(2) + ' instant-pay fee)' : ''))
           : ('vendor not paid this round' + (billSkipReason ? (' — ' + billSkipReason) : ''));
         const noteLine = '[' + ts + '] Scope Proposal billed — ' + labelList + ' — $' + custTotal.toFixed(2) + ' invoiced (' + (invoiceNumber || invoiceId) + '); ' + vendorNote + '.';
-        const fields = { Customer_Charge: String(newCharge), Notes: woRow.Notes ? (woRow.Notes + '\n' + noteLine) : noteLine };
+        // Nov 24 2026: the billing line goes to Billing_Log (Hub-only), NEVER to Notes. Notes are read by vendors, tenants and
+        // owners; this line carries the invoiced amount, invoice number, vendor pay and instant-pay fee (the WO-1253 leak).
+        await ensureColumns(env, 'Work_Orders', ['Billing_Log']);
+        const fields = { Customer_Charge: String(newCharge), Billing_Log: woRow.Billing_Log ? (woRow.Billing_Log + '\n' + noteLine) : noteLine };
         if (stillPending) fields.Status = 'Invoiced';
         await updateWOFields(env, s.WO_ID, fields);
       }
@@ -8167,6 +9065,151 @@ function rosterOwnerId(callerRole, callerSessionId, body, url) {
   return String((body && body.owner_id) || (url && url.searchParams && url.searchParams.get('owner_id')) || '');
 }
 
+// ── OWNER APPROVALS (Nov 17 2026, queue #138 Phase 1 of 4) ───────────────────────────────────────────────────────
+// The owner portal's "Approvals" tab: every estimate (scope proposal) Brett has sent this owner, still waiting on them or answered in the
+// last 90 days, with a one-tap way to open the existing sign page, plus Decline and Ask a question. Nothing here sends anything to a vendor or
+// a tenant; a decline or a question is saved first (and read back), and only then is Brett texted. The whole feature is behind Config
+// owner_approvals_enabled (blank = OFF): off, GET answers {enabled:false} and POST answers 404 not_available, and the emailed sign link keeps
+// working exactly as before. Owner identity is the SESSION's (rosterOwnerId), never the body's. No sums across jobs anywhere (Brett: owners
+// never see spend totals); the only amount is each proposal's own customer price, the same one its sign page shows.
+const OWNER_APPROVAL_RESPONSE_COLS = ['Owner_Response', 'Owner_Response_At', 'Owner_Response_By', 'Owner_Response_Text', 'Owner_Response_Alerted'];
+const OWNER_APPROVAL_WINDOW_DAYS = 90;
+const OWNER_APPROVAL_DOUBLE_TAP_MS = 2 * 60 * 1000;
+function ownerApprovalsEnabled(cfg) { return String((cfg && cfg.owner_approvals_enabled) || '').trim().toUpperCase() === 'TRUE'; }
+// PURE. The customer price of one proposal from its stored Proposal_Items_JSON: the SAME arithmetic scopeProposalView uses for `subtotal`
+// (selected option of every non-optional item). null when there is nothing to total (the card then says "Open to see price").
+function ownerApprovalTotal(itemsJson, env) {
+  const items = parseJsonCell(itemsJson, [], { env, where: 'ownerApprovalTotal', ref: 'Proposal_Items_JSON', severity: 'P1' });
+  if (!Array.isArray(items) || !items.length) return null;
+  let sum = 0;
+  for (const it of items) {
+    if (it && it.optional) continue;
+    const variants = (it && it.variants) || [];
+    const sel = variants.find(v => v.key === it.selected_key) || variants[0];
+    sum += sel ? (+sel.price || 0) : 0;
+  }
+  return +sum.toFixed(2);
+}
+// PURE. The cards one owner sees. `scopes` = Scopes rows, `props`/`units` = Properties/Units rows, `sigs` = Scope_Signatures rows.
+// A proposal shows once it has been SENT (Sent_Date) and carries its customer items. State: approved (an active signature exists),
+// declined / question (the owner's saved response, only while no signature exists), else waiting. Answered cards older than 90 days drop off.
+function ownerApprovalCards(scopes, props, units, sigs, ownerId, nowMs, env) {
+  const mine = new Set((props || []).filter(p => String(p.Owner_ID || '') === String(ownerId) && String(p.Active || '').toUpperCase() !== 'FALSE').map(p => String(p.ID)));
+  const cutoff = nowMs - OWNER_APPROVAL_WINDOW_DAYS * 86400000;
+  const out = [];
+  for (const s of (scopes || [])) {
+    if (!s || !mine.has(String(s.Property_ID || ''))) continue;
+    if (String(s.Active || '').toUpperCase() === 'FALSE') continue;
+    if (!String(s.Sent_Date || '').trim() || !String(s.Proposal_Items_JSON || '').trim()) continue;
+    const sig = (sigs || []).find(r => String(r.Scope_ID) === String(s.ID) && String(r.Active || '').toUpperCase() !== 'FALSE');
+    const resp = String(s.Owner_Response || '');
+    let state = 'waiting', answeredAt = '';
+    if (sig) { state = 'approved'; answeredAt = sig.Signed_TS || sig.Signed_Date || ''; }
+    else if (resp === 'declined') { state = 'declined'; answeredAt = s.Owner_Response_At || ''; }
+    if (state !== 'waiting') { const t = Date.parse(answeredAt); if (t && t < cutoff) continue; }
+    const prop = (props || []).find(p => String(p.ID) === String(s.Property_ID)) || {};
+    const unit = s.Unit_ID ? ((units || []).find(u => String(u.ID) === String(s.Unit_ID)) || null) : null;
+    out.push({
+      scope_id: String(s.ID), title: String(s.Title || ''),
+      property: String(prop.Address || ('Property ' + s.Property_ID)), unit: unit && unit.Unit_Label ? String(unit.Unit_Label) : '',
+      total: ownerApprovalTotal(s.Proposal_Items_JSON, env),
+      state, question_asked: state === 'waiting' && resp === 'question',
+      sent_at: String(s.Sent_Date || ''), opened_at: String(s.Page_First_Viewed || ''), answered_at: answeredAt,
+      response_text: state === 'declined' ? String(s.Owner_Response_Text || '') : '',
+    });
+  }
+  out.sort((a, b) => (a.state === 'waiting' ? 0 : 1) - (b.state === 'waiting' ? 0 : 1) || String(b.sent_at).localeCompare(String(a.sent_at)));
+  return out;
+}
+// GET /owner/approvals  (owner session, or admin ?owner_id= to look on an owner's behalf)
+async function ownerApprovals(env, callerRole, callerSessionId, url) {
+  const ownerId = rosterOwnerId(callerRole, callerSessionId, null, url);
+  if (!ownerId) return json({ error: 'owner_id required' }, 400);
+  const cfg = await fetchConfig(env);
+  if (!ownerApprovalsEnabled(cfg)) return json({ ok: true, enabled: false, message: 'not available', cards: [] });
+  await scopesTab(env); await scopeSigTab(env);
+  const [scopes, props, units, sigs] = await fetchTabs(env, ['Scopes', 'Properties', 'Units', 'Scope_Signatures']);
+  const cards = ownerApprovalCards(scopes, props, units, sigs, ownerId, Date.now(), env);
+  for (const c of cards) {
+    if (c.state !== 'waiting') continue;
+    const row = scopes.find(s => String(s.ID) === c.scope_id);
+    // the same link the emailed proposal carries (same token shape and revision as scopeProposalLinkToken, no second read)
+    const tok = await makeSessionToken({ scope: 'scope-proposal', id: c.scope_id, rev: String((row && row.Link_Rev) || '0') }, env.WORKER_SECRET, SCOPE_PROPOSAL_LINK_TTL);
+    c.link = `${PORTAL_BASE}/scope-proposal.html?t=${encodeURIComponent(tok)}`;
+  }
+  return json({ ok: true, enabled: true, cards, waiting: cards.filter(c => c.state === 'waiting').length });
+}
+// PURE. One plain-ASCII, single-piece text for Brett.
+function ownerApprovalAlertText(action, addr, title, text) {
+  const clean = (v, n) => String(v || '').replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+  const head = action === 'decline' ? 'Owner DECLINED estimate' : 'Owner has a QUESTION on estimate';
+  let msg = `Ridge Co: ${head} - ${clean(addr, 38)}, ${clean(title, 28)}. "${clean(text, 50)}" Open the Hub.`;
+  if (msg.length > 160) msg = msg.slice(0, 157) + '...';
+  return msg;
+}
+// POST /owner/approval/respond {scope_id, action:'decline'|'question', text, name}
+async function ownerApprovalRespond(env, callerRole, callerSessionId, body) {
+  const ownerId = rosterOwnerId(callerRole, callerSessionId, body, null);
+  if (!ownerId) return json({ error: 'owner_id required' }, 400);
+  const cfg = await fetchConfig(env);
+  if (!ownerApprovalsEnabled(cfg)) return json({ error: 'not_available' }, 404);
+  const b = body || {};
+  const scopeId = String(b.scope_id || '').trim();
+  const action = String(b.action || '').trim();
+  const text = String(b.text || '').trim().slice(0, 500);
+  const name = String(b.name || '').trim().slice(0, 120);
+  if (!scopeId || (action !== 'decline' && action !== 'question')) return json({ error: 'scope_id and action (decline or question) required' }, 400);
+  if (text.length < 2) return json({ error: action === 'decline' ? 'Please tell us why (a few words).' : 'Please type your question.' }, 400);
+  if (name.length < 2) return json({ error: 'Please type your name.' }, 400);
+  await scopesTab(env); await scopeSigTab(env);
+  const [scopes, props, units, sigs] = await fetchTabs(env, ['Scopes', 'Properties', 'Units', 'Scope_Signatures']);
+  const s = scopes.find(r => String(r.ID) === scopeId);
+  const prop = s ? props.find(p => String(p.ID) === String(s.Property_ID)) : null;
+  const deny = async (status, error, why) => {
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_approval_denied', Skill_Or_Endpoint: '/owner/approval/respond', Success: 'FALSE', Notes: `owner=${ownerId} scope=${scopeId.slice(0, 40)} ${why}`.slice(0, 480) }); } catch (e) { console.error('owner_approval_denied telemetry failed:', schedErrText(e)); }   // silent-ok: the caller already returns the 403, this is only the audit trail
+    return json({ error }, status);
+  };
+  if (!s || !prop || String(prop.Owner_ID || '') !== String(ownerId) || String(s.Active || '').toUpperCase() === 'FALSE' || !String(s.Sent_Date || '').trim()) return await deny(403, 'Forbidden', 'not this owner\'s sent proposal');
+  if (sigs.some(r => String(r.Scope_ID) === scopeId && String(r.Active || '').toUpperCase() !== 'FALSE')) return json({ error: 'already_signed', message: 'This estimate is already approved, so it can no longer be declined.' }, 409);
+  const wanted = action === 'decline' ? 'declined' : 'question';
+  // double-tap guard: the same answer within 2 minutes returns the first result and does nothing else (no second text)
+  const prevAt = Date.parse(s.Owner_Response_At || '');
+  const isDup = !!(String(s.Owner_Response || '') === wanted && String(s.Owner_Response_Text || '') === text && prevAt && Date.now() - prevAt >= 0 && Date.now() - prevAt < OWNER_APPROVAL_DOUBLE_TAP_MS);
+  if (isDup && String(s.Owner_Response_Alerted || '').trim()) {
+    return json({ ok: true, saved: true, duplicate: true, state: wanted === 'declined' ? 'declined' : 'waiting' });
+  }
+  // isDup with no Owner_Response_Alerted: the answer is already saved but Brett was never texted (for example the read-back was
+  // quota-blocked and the owner was told "try again"). Do not save it again; go straight to the text below (gate D2, Nov 17 2026).
+  const nowIso = new Date(Date.now()).toISOString();   // the same clock the double-tap guard above reads
+  if (!isDup) try {
+    await ensureColumns(env, 'Scopes', OWNER_APPROVAL_RESPONSE_COLS);
+    await updateRowVerified(env, 'Scopes', scopeId, { Owner_Response: wanted, Owner_Response_At: nowIso, Owner_Response_By: name, Owner_Response_Text: text, Owner_Response_Alerted: '' });
+  } catch (e) {
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_approval_save_failed', Skill_Or_Endpoint: '/owner/approval/respond', Success: 'FALSE', Notes: `owner=${ownerId} scope=${scopeId} ${schedErrText(e)}`.slice(0, 480) }); } catch (te) { console.error('owner_approval_save_failed telemetry failed:', schedErrText(te)); }   // silent-ok: the owner is already told it was not saved, this is only the audit trail
+    return json({ error: 'Not saved, try again.', saved: false }, 500);   // no text is sent for an answer that was not saved
+  }
+  // history row (the owner's answer, who typed it, when)
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_approval_' + wanted, Skill_Or_Endpoint: '/owner/approval/respond', Success: 'TRUE', Notes: `owner=${ownerId} scope=${scopeId} by=${name}`.slice(0, 480) }); } catch (e) { console.error('owner_approval history telemetry failed:', schedErrText(e)); }   // silent-ok: history row only, the answer itself was saved and read back above
+  // Now, and only now, tell Brett. The saved response is the flag the Hub shows; it does not depend on this text.
+  let alert;
+  try {
+    const admin = await getAdminSmsRecipient(env);
+    const unit = s.Unit_ID ? (units.find(u => String(u.ID) === String(s.Unit_ID)) || null) : null;
+    const r = await smsGatedSend(env, { wo_id: s.WO_ID || '', message_type: action === 'decline' ? 'admin_proposal_declined' : 'admin_proposal_question', recipient_type: 'admin', admin, message_body: ownerApprovalAlertText(action, fuAddress(prop, unit), s.Title, text) });
+    const sent = !!(r && (r.sent || r.held_for_quiet_hours || ((env.__STAGING__ ?? false) && r.send_ok)));
+    alert = sent ? { sent: true, held: !!(r && r.held_for_quiet_hours) } : { sent: false, reason: (r && !r.send_ok) ? `blocked: ${r.gate_snapshot}` : 'the text did not go through' };
+  } catch (e) { alert = { sent: false, reason: schedErrText(e).slice(0, 200) }; }
+  if (alert.sent) { try { await updateRow(env, 'Scopes', scopeId, { Owner_Response_Alerted: new Date(Date.now()).toISOString() }); } catch (e) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'owner_approval_alert_mark', ref: 'Scope ' + scopeId, severity: 'P2', message: 'Brett was texted about the owner answer on scope ' + scopeId + ' but the text-sent mark did not save, so a retry could text him again: ' + schedErrText(e) });
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_approval_alert_mark_failed', Skill_Or_Endpoint: '/owner/approval/respond', Success: 'FALSE', Notes: `scope=${scopeId} ${schedErrText(e)}`.slice(0, 480) }); } catch (_) { console.error('owner_approval_alert_mark_failed telemetry failed:', schedErrText(e)); }   // silent-ok: already reported to the failure ledger just above
+  } }
+  if (!alert.sent) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'owner_approval_alert', ref: 'Scope ' + scopeId, severity: 'P2', message: 'An owner answered an estimate (scope ' + scopeId + ') and it saved, but Brett was not texted: ' + String(alert.reason || 'unknown').slice(0, 200) });
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_approval_alert_failed', Skill_Or_Endpoint: '/owner/approval/respond', Success: 'FALSE', Notes: `scope=${scopeId} ${alert.reason}`.slice(0, 480) }); } catch (e) { console.error('owner_approval_alert_failed telemetry failed:', schedErrText(e)); }   // silent-ok: already reported to the failure ledger just above
+  }
+  return json({ ok: true, saved: true, state: wanted === 'declined' ? 'declined' : 'waiting', alerted: !!alert.sent });
+}
+
 // GET /owner/tenant-roster - what the manual form and the CSV check need. No PINs, no SMS/consent state (owners are not shown those rules).
 async function ownerRosterList(env, callerRole, callerSessionId, url) {
   const ownerId = rosterOwnerId(callerRole, callerSessionId, null, url);
@@ -8378,6 +9421,62 @@ async function tenantAddGuarded(env, body) {
   if (String(body.Move_Out_Date || '').trim()) body.Move_Out_Date = rosterNormDate(body.Move_Out_Date);
   return await addRow(env, 'Tenants', body);
 }
+// ── Renters-insurance record (queue #136, Nov 26 2026) ───────────────────────
+// A keeper only: carrier, expiry, optional policy ref and a certificate file on each tenant. NO requirement, NO reminders,
+// nothing is texted or emailed. Admin-only: /tenant/update, /tenant/insurance-cert and the viewer are in no ROLE_SCOPES list
+// and not in PUBLIC_PATHS, and enrichWO / tenantSessionFields / ownerRosterList copy named fields, so these columns never reach a
+// vendor, tenant or owner. Config keys Renters_Ins_Required and Renters_Ins_Reminders_Enabled are RESERVED and read by nothing.
+const TENANT_INSURANCE_COLS = ['Renters_Ins_Carrier', 'Renters_Ins_Expiry', 'Renters_Ins_Policy_Ref', 'Renters_Ins_Cert_File_ID', 'Renters_Ins_Updated_At', 'Renters_Ins_Updated_By'];
+const TENANT_INSURANCE_EDITABLE = ['Renters_Ins_Carrier', 'Renters_Ins_Expiry', 'Renters_Ins_Policy_Ref'];   // the rest are stamped by the server
+const TENANT_INSURANCE_MIME = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'application/pdf'];
+const TENANT_INSURANCE_MAX_BYTES = 10 * 1024 * 1024;
+// Pure. 'none' (nothing on file: no tag), 'on_file' (a carrier or certificate, expiry blank or in the future), 'expired' (expiry before today).
+function tenantInsuranceStatus(t, todayIso) {
+  t = t || {};
+  const carrier = String(t.Renters_Ins_Carrier || '').trim(), file = String(t.Renters_Ins_Cert_File_ID || '').trim(), exp = String(t.Renters_Ins_Expiry || '').trim();
+  if (!carrier && !file && !exp) return { state: 'none', expiry: '' };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(exp) && exp < String(todayIso || '')) return { state: 'expired', expiry: exp };
+  return { state: 'on_file', expiry: exp };
+}
+// Pure. Returns { fields, error }. Only the three editable fields pass; the server-stamped ones are refused from a caller.
+function tenantInsurancePlan(input, actor, nowIso) {
+  const f = {}; const inp = input || {};
+  for (const k of Object.keys(inp)) {
+    if (!k.startsWith('Renters_Ins_')) continue;
+    if (!TENANT_INSURANCE_EDITABLE.includes(k)) return { error: k + ' is set by the server and cannot be edited directly.' };
+  }
+  if (Object.prototype.hasOwnProperty.call(inp, 'Renters_Ins_Carrier')) {
+    const c = String(inp.Renters_Ins_Carrier == null ? '' : inp.Renters_Ins_Carrier).trim();
+    if (c.length > 120) return { error: 'Carrier name is too long (120 characters max).' };
+    f.Renters_Ins_Carrier = c;
+  }
+  if (Object.prototype.hasOwnProperty.call(inp, 'Renters_Ins_Policy_Ref')) {
+    const r = String(inp.Renters_Ins_Policy_Ref == null ? '' : inp.Renters_Ins_Policy_Ref).trim();
+    if (r.length > 80) return { error: 'Policy reference is too long (80 characters max).' };
+    f.Renters_Ins_Policy_Ref = r;
+  }
+  if (Object.prototype.hasOwnProperty.call(inp, 'Renters_Ins_Expiry')) {
+    const e = String(inp.Renters_Ins_Expiry == null ? '' : inp.Renters_Ins_Expiry).trim();
+    if (e) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(e); const d = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+      if (!m || d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return { error: 'Insurance expiry "' + e + '" is not a real date (use YYYY-MM-DD).' };
+    }
+    f.Renters_Ins_Expiry = e;
+  }
+  if (Object.keys(f).length) { f.Renters_Ins_Updated_At = nowIso; f.Renters_Ins_Updated_By = actor || 'admin'; }
+  return { fields: f };
+}
+// Pure. One line for the change history. Never carries the policy reference itself.
+function tenantInsuranceChangeNote(tenantId, before, after) {
+  const bits = [];
+  for (const k of ['Renters_Ins_Carrier', 'Renters_Ins_Expiry']) if (Object.prototype.hasOwnProperty.call(after, k) && String(before[k] || '') !== String(after[k] || '')) bits.push(k.replace('Renters_Ins_', '') + ': "' + String(before[k] || '') + '" -> "' + String(after[k] || '') + '"');
+  if (Object.prototype.hasOwnProperty.call(after, 'Renters_Ins_Policy_Ref') && String(before.Renters_Ins_Policy_Ref || '') !== String(after.Renters_Ins_Policy_Ref || '')) bits.push('policy ref changed');
+  if (Object.prototype.hasOwnProperty.call(after, 'Renters_Ins_Cert_File_ID') && String(before.Renters_Ins_Cert_File_ID || '') !== String(after.Renters_Ins_Cert_File_ID || '')) bits.push(after.Renters_Ins_Cert_File_ID ? 'certificate added' : 'certificate removed');
+  return ('tenant=' + tenantId + ' ' + bits.join('; ')).slice(0, 480);
+}
+async function tenantInsuranceLog(env, tenantId, before, after, ok, extra) {
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'tenant_insurance_change', Skill_Or_Endpoint: '/tenant/update', Success: ok ? 'TRUE' : 'FALSE', Notes: (tenantInsuranceChangeNote(tenantId, before, after) + (extra ? ' ' + extra : '')).slice(0, 480) });
+}
 // /tenant/update must not be a back door: it can change a date but never blank the move-in of a tenant.
 async function tenantUpdateGuarded(env, body) {
   const f = body && body.fields;
@@ -8387,7 +9486,92 @@ async function tenantUpdateGuarded(env, body) {
     if (!mi) return json({ error: 'The move-in date cannot be cleared. Without it the tenant would see the previous tenant\'s work orders.', code: 'tenant_dates_required' }, 400);
     f.Move_In_Date = mi;
   }
+  if (f && Object.keys(f).some(k => k.startsWith('Renters_Ins_'))) return await tenantInsuranceUpdate(env, body);
   return await updateRow(env, 'Tenants', body && body.id, f);
+}
+// The insurance fields travel with any other tenant fields in the same save: validate, ensureColumns, write once, read back, log the change.
+async function tenantInsuranceUpdate(env, body) {
+  const id = body && body.id, f = Object.assign({}, body.fields);
+  const plan = tenantInsurancePlan(f, 'admin', new Date().toISOString());
+  if (plan.error) return json({ error: plan.error, code: 'tenant_insurance_invalid' }, 400);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(id));
+  if (!tenant) return json({ error: 'Tenant ' + id + ' not found', code: 'tenant_not_found' }, 404);
+  for (const k of Object.keys(f)) if (k.startsWith('Renters_Ins_')) delete f[k];
+  await ensureColumns(env, 'Tenants', TENANT_INSURANCE_COLS);
+  invalidateTabCache('Tenants');
+  const changed = Object.keys(plan.fields).some(k => !/_Updated_/.test(k) && String(tenant[k] || '') !== String(plan.fields[k] || ''));
+  const toWrite = Object.assign({}, f, changed ? plan.fields : {});
+  if (!Object.keys(toWrite).length) return json({ success: true, message: 'No change' });
+  try { await updateRowVerified(env, 'Tenants', id, toWrite); }
+  catch (e) {
+    try { await tenantInsuranceLog(env, id, tenant, plan.fields, false, String((e && e.message) || e).slice(0, 120)); } catch (le) { await softFail(env, 'tenantInsurance:log', le, { severity: 'P2', ref: String(id), source: 'write', context: 'the insurance change could not be written to telemetry' }); }
+    return json({ error: 'Insurance details were not saved: ' + String((e && e.message) || e), code: 'tenant_insurance_write_failed' }, 500);
+  }
+  if (changed) await tenantInsuranceLog(env, id, tenant, plan.fields, true, '');
+  return json({ success: true });
+}
+// POST /tenant/insurance-cert  { tenant_id, file_name, mime_type, data_base64 }  or  { tenant_id, remove: true }   (admin only)
+async function tenantInsuranceCert(env, body) {
+  body = body || {}; const id = body.tenant_id;
+  if (!id) return json({ error: 'tenant_id required' }, 400);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(id));
+  if (!tenant) return json({ error: 'Tenant ' + id + ' not found', code: 'tenant_not_found' }, 404);
+  await ensureColumns(env, 'Tenants', TENANT_INSURANCE_COLS);
+  invalidateTabCache('Tenants');
+  const now = new Date().toISOString();
+  if (body.remove === true) {
+    // "Remove" keeps the Drive file and only clears the link, so it can be restored by hand.
+    const fields = { Renters_Ins_Cert_File_ID: '', Renters_Ins_Updated_At: now, Renters_Ins_Updated_By: 'admin' };
+    try { await updateRowVerified(env, 'Tenants', id, fields); }
+    catch (e) { try { await tenantInsuranceLog(env, id, tenant, { Renters_Ins_Cert_File_ID: '' }, false, 'remove'); } catch (le) { await softFail(env, 'tenantInsurance:log', le, { severity: 'P2', ref: String(id), source: 'write', context: 'the insurance change could not be written to telemetry' }); } return json({ error: 'Certificate was not removed: ' + String((e && e.message) || e), code: 'tenant_insurance_write_failed' }, 500); }
+    await tenantInsuranceLog(env, id, tenant, { Renters_Ins_Cert_File_ID: '' }, true, '');
+    return json({ success: true, removed: true, kept_file_id: tenant.Renters_Ins_Cert_File_ID || '' });
+  }
+  const mime = String(body.mime_type || '').toLowerCase();
+  if (!TENANT_INSURANCE_MIME.includes(mime)) return json({ error: 'Add a photo (JPG, PNG, HEIC, WebP) or a PDF.', code: 'tenant_insurance_bad_type' }, 400);
+  const b64 = String(body.data_base64 || '');
+  if (!b64) return json({ error: 'No file data', code: 'tenant_insurance_no_file' }, 400);
+  if (b64.length > Math.ceil(TENANT_INSURANCE_MAX_BYTES * 4 / 3) + 8) return json({ error: 'That file is over 10 MB. Use a smaller photo or PDF.', code: 'tenant_insurance_too_big' }, 413);
+  let bytes;
+  try { const bin = atob(b64); bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); }
+  catch (e) { return json({ error: 'The file data was not valid.', code: 'tenant_insurance_bad_data' }, 400); }
+  if (bytes.length > TENANT_INSURANCE_MAX_BYTES) return json({ error: 'That file is over 10 MB. Use a smaller photo or PDF.', code: 'tenant_insurance_too_big' }, 413);
+  const propsRoot = env.DRIVE_PROPERTIES_ROOT;
+  if (!propsRoot) return json({ error: 'DRIVE_PROPERTIES_ROOT env var not set', code: 'drive_not_configured' }, 500);
+  const token = await getAccessToken(env);
+  if (!token) return json({ error: 'Failed to get Google access token', code: 'drive_token' }, 500);
+  // A private folder, never shared anyone-with-link (same rule as vendor bills, FEATURE_LOG rule 13).
+  const folder = await findOrCreateFolder(token, '_Internal — Tenant Insurance', propsRoot, propsRoot);
+  if (!folder || !folder.id) return json({ error: 'Could not find/create the private insurance folder', code: 'drive_folder' }, 500);
+  const ext = mime === 'application/pdf' ? 'pdf' : (mime.split('/')[1] || 'bin').replace('jpeg', 'jpg');
+  const name = ('tenant-' + id + '-renters-insurance-' + now.slice(0, 10) + '.' + ext).replace(/[^\w.\-]/g, '_');
+  const up = await uploadFileToDrive(token, bytes.buffer, name, mime, folder.id, propsRoot);
+  if (!up || !up.id) { try { await tenantInsuranceLog(env, id, tenant, {}, false, 'drive upload failed'); } catch (le) { await softFail(env, 'tenantInsurance:log', le, { severity: 'P2', ref: String(id), source: 'write', context: 'the insurance change could not be written to telemetry' }); } return json({ error: 'The certificate did not upload to Drive. Nothing was saved.', code: 'drive_upload' }, 502); }
+  const fields = { Renters_Ins_Cert_File_ID: up.id, Renters_Ins_Updated_At: now, Renters_Ins_Updated_By: 'admin' };
+  try { await updateRowVerified(env, 'Tenants', id, fields); }
+  catch (e) { try { await tenantInsuranceLog(env, id, tenant, fields, false, 'orphan drive file ' + up.id); } catch (le) { await softFail(env, 'tenantInsurance:log', le, { severity: 'P2', ref: String(id), source: 'write', context: 'the insurance change could not be written to telemetry' }); } return json({ error: 'The file uploaded but could not be linked to the tenant: ' + String((e && e.message) || e) + ' (Drive file ' + up.id + ')', code: 'tenant_insurance_write_failed' }, 500); }
+  await tenantInsuranceLog(env, id, tenant, fields, true, '');
+  return json({ success: true, file_id: up.id });
+}
+// GET /tenant/insurance-cert?tenant_id=  (admin only; streams the private file, never shares it)
+async function tenantInsuranceCertView(env, url, callerRole) {
+  if (callerRole) return json({ error: 'Not found' }, 404);   // a vendor / tenant / owner session can never reach this
+  const id = url.searchParams.get('tenant_id') || '';
+  if (!id) return json({ error: 'tenant_id required' }, 400);
+  try {
+    const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(id));
+    const fileId = tenant && String(tenant.Renters_Ins_Cert_File_ID || '').trim();
+    if (!fileId) return json({ error: 'No certificate on file for this tenant' }, 404);
+    const token = await getAccessToken(env);
+    const meta = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?fields=mimeType&supportsAllDrives=true', { headers: { Authorization: 'Bearer ' + token } });
+    const driveRes = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(fileId) + '?alt=media&supportsAllDrives=true', { headers: { Authorization: 'Bearer ' + token } });
+    if (!driveRes.ok || !driveRes.body) { await logTelemetry(env, { Source: 'worker', Job_Type: 'tenant_insurance_view_failed', Skill_Or_Endpoint: '/tenant/insurance-cert', Success: 'FALSE', Notes: ('tenant=' + id + ' drive_status=' + driveRes.status).slice(0, 200) }); return json({ error: 'Could not load the certificate from Drive' }, 502); }
+    let mime = 'application/octet-stream'; try { if (meta.ok) mime = (await meta.json()).mimeType || mime; } catch (_) { /* generic type is fine for a viewer */ mime = mime; }   // silent-ok: generic type is fine for a viewer
+    return new Response(driveRes.body, { status: 200, headers: { ...CORS, 'Content-Type': mime, 'Cache-Control': 'private, no-store', 'Content-Disposition': 'inline; filename="renters-insurance-' + String(id).replace(/[^\w.\-]/g, '_') + '"' } });
+  } catch (e) {
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'tenant_insurance_view_failed', Skill_Or_Endpoint: '/tenant/insurance-cert', Success: 'FALSE', Notes: ('tenant=' + id + ' ' + String((e && e.message) || e)).slice(0, 200) });
+    return json({ error: 'Could not load the certificate' }, 502);
+  }
 }
 
 // ── Tenant work-order-submission toggle (Aug 20, 2026) ──────────────────────
@@ -8511,6 +9695,272 @@ function claimWOSignature(sig) {
   return true;
 }
 
+// ── SEVERITY TRIAGE (Nov 17 2026, queue #142 Phase 1 of 3: keyword rules, stamp, sort; no alert text, no AI) ─────────────
+// Every NEW request that comes in through intake (tenant portal, owner portal, Buildium email, the Hub's New Work Order form) gets a tier:
+// Emergency / Urgent / Routine / Low, a target response time, and the words that caused it, so Emergencies rise to the top of the Hub.
+// Rules, in order of importance:
+//  - Config Triage_Enabled blank = OFF: nothing is read, written or shown. Triage never changes Status, vendor or schedule.
+//  - It never LOWERS a Priority a person picked. An Emergency raises Priority to urgent (audit-logged, with the matched words).
+//  - Internal work orders (scope, add-on, recurring, turnover, delivery, split, duplicate) are never triaged: only createWorkOrder callers that set
+//    body.__triage (the /workorder route for tenant / owner / email / manual types, and the Buildium email intake) reach it.
+//  - FAIL OPEN and LOUD: a triage problem never fails or delays creating the work order; it is logged as a failed Ops_Telemetry row + a failure-ledger
+//    row and the work order simply shows "Not triaged" in the Hub. A tier set by hand (/wo/triage-set) is never overwritten.
+//  - Triage_* fields never leave the server for tenants, vendors or owners (enrichWO strips them).
+const TRIAGE_TIERS = ['Emergency', 'Urgent', 'Routine', 'Low'];
+const TRIAGE_SLA_DEFAULT = { Emergency: 1, Urgent: 4, Routine: 120, Low: 240 };   // hours; editable in Config Triage_SLA_Hours (JSON)
+const TRIAGE_COLS = ['Triage_Tier', 'Triage_Emergency', 'Triage_Trade', 'Triage_Summary', 'Triage_Source', 'Triage_Matched', 'Triage_Due_At', 'Triage_At', 'Triage_Set_By'];
+const TRIAGE_INTAKE_TYPES = ['tenant', 'owner', 'email', 'manual'];
+// [label, pattern] on text that has been lower-cased with accents removed (so "inundación" is matched as "inundacion").
+const TRIAGE_BUILTIN = {
+  emergency: [
+    ['flooding', /\b(flood(ed|ing|s)?|inundacion|inundado|inundando)\b/],
+    ['burst pipe', /\b(burst|bursting|broken)\s+(water\s+)?pipe|\bpipe\s+(has\s+|just\s+)?(burst|bursted|broke)|\btuberia\s+(rota|reventada)|reviento\s+(una\s+|la\s+)?tuberia/],
+    ['water pouring', /\bwater\s+(is\s+)?(pouring|gushing|spraying|shooting)|\bpouring\s+(out\s+)?water|water\s+(is\s+)?coming\s+(in\s+)?(through|from)\s+(the\s+)?(ceiling|roof|light|walls?)|se\s+sale\s+el\s+agua|agua\s+cayendo\s+del\s+techo/],
+    ['gas smell', /\bgas\s+(smell|odor|odour|leak|leaking)|\b(smell|smells|smelled|smelling)\s+(of\s+|like\s+)?(natural\s+)?gas\b|\bleaking\s+gas|olor\s+a\s+gas|fuga\s+de\s+gas|huele\s+a\s+gas/],
+    ['smoke', /\b(smoke|humo)\b/],
+    ['fire', /\b(on\s+fire|caught\s+fire|fire|fuego|incendio)\b(?!\s*(place|wood|door|extinguisher|alarm|code|escape|inspection|marshal|department|drill|sprinkler|panel|safety|resistant))/],
+    ['sparks', /\b(sparks?|sparking|sparked|chispas?|chispeando)\b/],
+    ['burning smell', /\bburning\s+(smell|odor|odour|plastic|rubber)|\bsmell(s|ed|ing)?\s+(like\s+|of\s+)?(burn(ing|t)|smoke)\b|\bsmells?\s+burnt|olor\s+a\s+(quemado|humo)/],
+    ['carbon monoxide', /\bcarbon\s+monoxide\b|\bco\s+(alarm|detector|reading)\b|monoxido\s+de\s+carbono/],
+    ['sewage backup', /\bsewage\b|\bsewer\s+(back|backup|backing|backed|overflow)|\braw\s+sewage|aguas?\s+negras?/],
+  ],
+  urgent: [
+    ['no hot water', /\bno\s+hot\s+water|without\s+hot\s+water|hot\s+water\s+(is\s+)?(not\s+working|out|gone|isn'?t\s+working|stopped)|water\s+heater\s+(is\s+)?(not\s+working|out|broken|dead|leaking)|sin\s+agua\s+caliente/],
+    ['alarm sounding', /\b(smoke|fire|co)\s+(detector|alarm)s?.{0,25}(going\s+off|goes\s+off|blaring|won'?t\s+stop|keeps\s+going\s+off)/],
+    ['fridge not cooling', /\b(fridge|refrigerator|refrigerador|freezer|nevera)\b.{0,40}(not\s+(cool|cold|working|freez|holding)|isn'?t\s+(cool|cold|working)|warm|stopped|died|dead|broke|no\s+enfria|no\s+funciona)/],
+    ['leak', /\b(leak(s|ed|ing|y)?|goteo|gotera|fuga|gotea)\b/],
+    ['no power', /\b(no|lost|without)\s+(power|electricity|electric)\b|\bpower\s+(is\s+)?(out|off|gone)\b|sin\s+luz|sin\s+electricidad/],
+    ['outlets or breaker', /\b(outlets?|plugs?|breaker)\b.{0,30}(not\s+working|dead|no\s+power|keeps?\s+(tripping|popping))/],
+    ['door or lock will not secure', /\b(door|lock|deadbolt|latch)\b.{0,40}(won'?t|will\s+not|can'?t|cannot|doesn'?t|does\s+not)\s+(lock|latch|close|secure|shut)|\bbroken\s+(lock|deadbolt|latch)|\block\s+(is\s+)?broken|\bdoor\s+(is\s+)?(broken|off\s+(its\s+)?hinges)|cerradura\s+rota|puerta\s+no\s+cierra|no\s+cierra\s+la\s+puerta/],
+  ],
+  low: [
+    ['cosmetic', /\b(paint(ing)?|repaint|touch[- ]?up|squeak(y|ing|s)?|rattl(e|es|ing)|loose\s+(knob|handle|pull|towel\s+bar|screw|cabinet\s+(door|knob|handle))|caulk(ing)?|cosmetic|scuff(s|ed)?|scratch(es|ed)?|pintura|pintar|rechina)\b/],
+  ],
+};
+const TRIAGE_NEGATION = /\bno\s+longer\b|\bnot\s+(\w+\s+)?anymore\b|\b(stopped|ceased)\s+(leaking|flooding|dripping|smoking|sparking|pouring|smelling|overflowing)\b|\bused\s+to\s+(leak|flood|smell)|\bfixed\s+itself\b|\b(not|isn'?t|wasn'?t)\s+(an?\s+|really\s+an?\s+)?emergenc|\bnot\s+urgent\b|\bya\s+no\b|\bno\s+es\s+(una\s+)?emergencia\b/;
+const TRIAGE_NO_HEAT = /\b(no|without|lost|losing)\s+(any\s+)?heat\b|\bheat(er|ing)?\s+(is\s+|has\s+|are\s+)?(not\s+working|isn'?t\s+working|out|broken|stopped|off|died|dead|went\s+out)|\bfurnace\s+(is\s+)?(not\s+working|out|broken|dead|died|won'?t\s+(start|turn|come))|\bboiler\s+(is\s+)?(not\s+working|out|broken|dead)|sin\s+calefaccion|no\s+hay\s+calefaccion|no\s+tenemos\s+calefaccion|calefaccion\s+no\s+funciona/;
+const TRIAGE_COLD_WORDS = /\bfreez(e|es|ing)|below\s+(zero|freezing)|\bsub[- ]?zero|\bsnow|\bice\b|congel|helada/;
+const TRIAGE_LOCKED_OUT = /\blocked\s+out|lock(ed)?\s+(myself|ourselves|us|him|her|them)\s+out|\bcan'?t\s+get\s+(in|into)\b|me\s+quede\s+afuera|encerrad/;
+const TRIAGE_VULNERABLE = /\b(child|children|kid|kids|baby|babies|toddler|infant|newborn|elderly|senior|grandma|grandmother|grandpa|grandfather|disabled|wheelchair|nino|nina|bebe|anciano|anciana|abuela|abuelo)\b/;
+const TRIAGE_HEAT_WAVE = /heat\s*wave|extreme\s+heat|sweltering|\b(9\d|10\d)\s*(degrees|°)|ola\s+de\s+calor|\b(elderly|baby|infant|newborn)\b/;
+const TRIAGE_NO_AC = /\b(no|without)\s+(a\/?c|ac|air\s*conditioning|cooling|cool\s+air)\b|\b(a\/?c|air\s*conditioner|air\s*conditioning)\s+(is\s+)?(not\s+working|out|broken|dead|died|won'?t)|sin\s+aire\s+acondicionado/;
+const TRIAGE_TOILET = /\btoilet\b.{0,40}(not\s+flush|won'?t\s+flush|will\s+not\s+flush|clog|overflow|backed|stuck|not\s+working|no\s+flush)|\bno\s+working\s+toilet|\binodoro\s+(tapado|no\s+funciona)/;
+const TRIAGE_ONLY_TOILET = /\b(only|sole|single)\s+(working\s+)?(toilet|bathroom)|\bone\s+(toilet|bathroom)\b|unico\s+(bano|inodoro)/;
+const TRIAGE_TRADE_WORDS = [
+  ['HVAC', /\b(heat|heater|heating|furnace|boiler|a\/?c|air\s*cond\w*|thermostat|calefaccion|aire\s+acondicionado)\b/],
+  ['Electrical', /\b(spark\w*|outlets?|plugs?|power|breaker|electric\w*|wiring|luz|chispa\w*)\b/],
+  ['Appliance', /\b(fridge|refrigerator|refrigerador|freezer|nevera|stove|oven|dishwasher|washer|dryer|microwave)\b/],
+  ['Plumbing', /\b(leak\w*|flood\w*|pipe|toilet|faucet|sink|drain|sewage|sewer|water|gas|tuberia|inodoro|agua|fuga)\b/],
+  ['Painting', /\b(paint\w*|pintura|pintar|touch[- ]?up)\b/],
+  ['Carpentry', /\b(door|cabinet|knob|handle|hinge|squeak\w*|rattl\w*|caulk\w*|puerta)\b/],
+];
+// PURE. text = what the person wrote, trade = the trade on the request (may be ''), now = Date, override = result of triageParseKeywords (or null).
+// Returns { tier, emergency, matched[], suggested_trade }. matched says WHY (shown to Brett); it never contains the tenant's own sentence.
+function triageByRules(text, trade, now, override) {
+  const raw = String(text || '');
+  let t = raw.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ' ').replace(/[\u0000-\u001f]+/g, ' ');
+  // A chirping / low-battery detector is a nuisance, not smoke: take those phrases out before looking for "smoke" or "co alarm".
+  t = t.replace(/\b(smoke|fire|co|carbon\s+monoxide)\s+(detector|alarm|alert)s?\s+(is\s+|are\s+)?(just\s+)?(chirping|beeping|low\s+battery|needs?\s+(a\s+)?(new\s+)?batter(y|ies)|battery)/g, ' detector-nuisance ');
+  const lists = {
+    emergency: (override && override.emergency) || TRIAGE_BUILTIN.emergency,
+    urgent: (override && override.urgent) || TRIAGE_BUILTIN.urgent,
+    low: (override && override.low) || TRIAGE_BUILTIN.low,
+  };
+  const hit = (list) => list.filter(([, re]) => re.test(t)).map(([label]) => label);
+  const em = hit(lists.emergency), ur = hit(lists.urgent), lo = hit(lists.low);
+  const month = (now instanceof Date ? now : new Date()).getMonth();   // 0 = Jan
+  if (TRIAGE_NO_HEAT.test(t)) { if ([10, 11, 0, 1, 2].includes(month) || TRIAGE_COLD_WORDS.test(t)) em.push('no heat in cold weather'); else ur.push('no heat'); }
+  if (TRIAGE_LOCKED_OUT.test(t) && TRIAGE_VULNERABLE.test(t)) em.push('locked out with a child or older adult');
+  if (TRIAGE_NO_AC.test(t) && TRIAGE_HEAT_WAVE.test(t)) ur.push('no A/C in a heat wave');
+  if (TRIAGE_TOILET.test(t) && TRIAGE_ONLY_TOILET.test(t)) ur.push('only toilet not flushing');
+  let tier = em.length ? 'Emergency' : ur.length ? 'Urgent' : lo.length ? 'Low' : 'Routine';
+  const matched = em.length ? em : ur.length ? ur : lo;
+  // "no longer leaking", "not an emergency": one step down (never below Routine).
+  if (TRIAGE_NEGATION.test(t) && (tier === 'Emergency' || tier === 'Urgent')) { tier = tier === 'Emergency' ? 'Urgent' : 'Routine'; matched.push('(wording says it eased: lowered one step)'); }
+  let suggested = String(trade || '').trim();
+  if (!suggested) { const g = TRIAGE_TRADE_WORDS.find(([, re]) => re.test(t)); suggested = g ? g[0] : ''; }
+  return { tier, emergency: tier === 'Emergency', matched, suggested_trade: suggested };
+}
+// PURE. Config Triage_Keywords = JSON like {"Emergency":["gas smell","flood"],"Urgent":["no hot water"],"Low":["paint"]}. A tier that is listed
+// REPLACES that tier's built-in word list (the special rules - no heat, locked out, A/C, toilet - stay on). Bad JSON returns { error }.
+function triageParseKeywords(s) {
+  const str = String(s || '').trim(); if (!str) return null;
+  let j; try { j = JSON.parse(str); } catch (e) { return { error: 'Triage_Keywords is not valid JSON: ' + String(e.message || e).slice(0, 80) }; }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return { error: 'Triage_Keywords must be a JSON object like {"Emergency":["flood"]}' };
+  const out = {};
+  for (const [tier, key] of [['Emergency', 'emergency'], ['Urgent', 'urgent'], ['Low', 'low']]) {
+    const words = j[tier]; if (words === undefined) continue;
+    if (!Array.isArray(words)) return { error: 'Triage_Keywords.' + tier + ' must be a list of words' };
+    out[key] = words.map(w => String(w || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')).filter(Boolean)
+      .map(w => [w, new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b')]);
+  }
+  return out;
+}
+function triageCfgGet(cfg, key) { return String((cfg && (cfg[key] !== undefined ? cfg[key] : cfg[key.toLowerCase()])) || '').trim(); }
+function triageEnabled(cfg) { return triageCfgGet(cfg, 'Triage_Enabled').toUpperCase() === 'TRUE'; }
+function triageSla(cfg, env) {
+  const out = { ...TRIAGE_SLA_DEFAULT }; const s = triageCfgGet(cfg, 'Triage_SLA_Hours'); if (!s) return out;
+  { const j = parseJsonCell(s, null, { env, where: 'triageSla:Triage_SLA_Hours', ref: 'Triage_SLA_Hours', severity: 'P2' }); if (j && typeof j === 'object') for (const k of TRIAGE_TIERS) { const v = parseFloat(j[k]); if (isFinite(v) && v > 0) out[k] = v; } }   // a bad value keeps the defaults and is now reported
+  return out;
+}
+// Stamps one NEW work order. Called only from createWorkOrder when body.__triage is set; the caller wraps it so a failure here never fails the work order.
+async function triageWorkOrder(env, woId, wo, source) {
+  const cfg = await fetchConfig(env);
+  if (!triageEnabled(cfg)) return { skipped: 'off' };
+  const kw = triageParseKeywords(triageCfgGet(cfg, 'Triage_Keywords'));
+  if (kw && kw.error) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'triage_config_bad', ref: 'Config Triage_Keywords', severity: 'P2', message: 'The Triage_Keywords setting could not be read, so the built-in urgent and cosmetic words were used: ' + String(kw.error).slice(0, 200) });
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'triage_config_bad', Skill_Or_Endpoint: 'triageWorkOrder', Success: 'FALSE', Notes: kw.error.slice(0, 300) }); } catch (te) { console.error('triage_config_bad telemetry failed:', schedErrText(te)); }   // silent-ok: already reported to the failure ledger just above
+  }
+  const sla = triageSla(cfg, env);
+  const nowMs = Date.now();
+  const r = triageByRules(wo.description, wo.trade, new Date(nowMs), (kw && !kw.error) ? kw : null);
+  const priority = String(wo.priority || 'normal').toLowerCase();
+  const raise = r.emergency && priority !== 'urgent';
+  const fields = {
+    Triage_Tier: r.tier, Triage_Emergency: r.emergency ? 'TRUE' : 'FALSE', Triage_Trade: r.suggested_trade,
+    Triage_Summary: r.tier + (r.matched.length ? ': ' + r.matched.join(', ') : ': no urgent or cosmetic words found'),
+    Triage_Source: source || 'rules', Triage_Matched: r.matched.join('; '),
+    Triage_Due_At: new Date(nowMs + sla[r.tier] * 3600000).toISOString(), Triage_At: new Date(nowMs).toISOString(), Triage_Set_By: 'rules',
+  };
+  if (raise) fields.Priority = 'urgent';   // never lowered; only an Emergency raises it
+  await ensureColumns(env, 'Work_Orders', TRIAGE_COLS);
+  await updateRowVerified(env, 'Work_Orders', woId, fields);   // writes, re-reads, and throws if the row did not keep it
+  if (raise) { try { await logWOAudit(env, woId, 'triage', 'system', 'Priority', priority, 'urgent', 'Raised by triage (matched: ' + r.matched.join(', ') + ')'); } catch (e) { try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_triage_audit', ref: 'WO ' + woId, severity: 'P2', message: 'Triage raised Priority to urgent on ' + woId + ' but the audit row did not save: ' + schedErrText(e) }); } catch (_) { console.error('triage audit failed:', schedErrText(e)); } } }   // silent-ok: the failure ledger report is the primary path, console is its last resort
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'triage', Skill_Or_Endpoint: 'triageWorkOrder', Success: 'TRUE', Notes: `wo=${woId} tier=${r.tier} source=${fields.Triage_Source} matched=${r.matched.length}${raise ? ' priority_raised' : ''}`.slice(0, 300) }); } catch (te) { console.error('triage telemetry failed:', schedErrText(te)); }   // silent-ok: success row only, the stamp itself was saved and read back
+  return { tier: r.tier, raised: raise, matched: r.matched };
+}
+// What createWorkOrder calls: fail-open, and every failure is visible (failed telemetry row + failure ledger + "Not triaged" in the Hub).
+async function triageIntakeSafe(env, woId, wo) {
+  try { return await triageWorkOrder(env, woId, wo, 'rules'); }
+  catch (e) {
+    const why = schedErrText(e).slice(0, 300);
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'triage', Skill_Or_Endpoint: 'triageWorkOrder', Success: 'FALSE', Notes: `wo=${woId} could not triage: ${why}`.slice(0, 480) }); } catch (te) { console.error('triage failure telemetry failed:', schedErrText(te)); }   // silent-ok: reported to the failure ledger on the next line
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_triage', ref: 'WO ' + woId, severity: 'P2', message: 'Work order ' + woId + ' was created but could not be triaged: ' + why }); } catch (re) { console.error('triage reportFailure failed:', schedErrText(re)); }   // silent-ok: the reporter itself failed, console is the last resort
+    return { failed: why };
+  }
+}
+// POST /wo/triage-set {wo_id, tier, reason} (ADMIN ONLY: in no ROLE_SCOPES list). Brett's correction; a manual tier is never overwritten by rules.
+async function woTriageSet(env, body) {
+  const woId = String((body && body.wo_id) || '').trim(), tier = String((body && body.tier) || '').trim(), reason = String((body && body.reason) || '').trim().slice(0, 160);
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  if (!TRIAGE_TIERS.includes(tier)) return json({ error: 'tier must be one of ' + TRIAGE_TIERS.join(', ') }, 400);
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'Work order not found' }, 404);
+  const cfg = await fetchConfig(env), sla = triageSla(cfg, env);
+  const base = Date.parse(wo.Created_Date || '') || Date.now();
+  const nowIso = new Date(Date.now()).toISOString();
+  const fields = { Triage_Tier: tier, Triage_Emergency: tier === 'Emergency' ? 'TRUE' : 'FALSE', Triage_Source: 'manual', Triage_Set_By: 'admin', Triage_At: nowIso,
+    Triage_Due_At: new Date(base + sla[tier] * 3600000).toISOString(), Triage_Summary: 'Set by hand: ' + tier + (reason ? ' (' + reason + ')' : '') };
+  const raise = tier === 'Emergency' && String(wo.Priority || 'normal').toLowerCase() !== 'urgent';
+  if (raise) fields.Priority = 'urgent';
+  await ensureColumns(env, 'Work_Orders', TRIAGE_COLS);
+  await updateRowVerified(env, 'Work_Orders', woId, fields);
+  try { await logWOAudit(env, woId, 'admin', 'admin', 'Triage_Tier', String(wo.Triage_Tier || ''), tier, 'Tier set by hand' + (reason ? ': ' + reason : '') + (raise ? ' (Priority raised to urgent)' : '')); } catch (e) { try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_triage_audit', ref: 'WO ' + woId, severity: 'P2', message: 'Tier set by hand on ' + woId + ' but the audit row did not save: ' + schedErrText(e) }); } catch (_) { console.error('triage-set audit failed:', schedErrText(e)); } }   // silent-ok: the failure ledger report is the primary path, console is its last resort
+  return json({ success: true, tier, priority_raised: raise });
+}
+// POST /wo/triage-preview {text, trade} (ADMIN ONLY): shows what the rules would say. Writes nothing.
+async function woTriagePreview(env, body) {
+  const cfg = await fetchConfig(env), kw = triageParseKeywords(triageCfgGet(cfg, 'Triage_Keywords'));
+  const r = triageByRules(body && body.text, body && body.trade, new Date(), (kw && !kw.error) ? kw : null);
+  return json({ success: true, ...r, due_in_hours: triageSla(cfg, env)[r.tier], enabled: triageEnabled(cfg), keywords_error: kw && kw.error ? kw.error : '' });
+}
+// ── END SEVERITY TRIAGE ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+// ── Creation pop-up (Nov 30 2026, Brett) ─────────────────────────────────────────────────────────────────────
+// POST /workorder/notify-preview {same fields the New Work Order form sends + vendor_id, notify_vendor, sched_date, sched_window} -> the messages creating this
+// job (and the assign + schedule taps the form chains right after) WOULD send: [{ id, recipient_type, name, channel, message_type, when, text }], all of them real
+// ones - a text a switch would block (global / property / customer / tenant / opt-out), a person with no phone, a Silent job all leave the list EMPTY and the Hub
+// shows no pop-up. Brett unticks some; the unticked ids come back as notify_skip on POST /workorder, /assign and /schedule, which skip exactly those.
+// It asks the SAME questions as the real sends (smsGateEvalFor, tenantsForDispatch, isTenantNotifiable, shouldNotifyOwner, the same SMS_MSG builders);
+// test/wo-silent-mode.test.mjs creates the job for real and checks the preview named every text that was queued or sent.
+async function woCreateNotifyPlan(env, body) {
+  body = body || {};
+  if (String(body.notify_mode || '').trim().toLowerCase() === 'silent') return { silent: true, items: [] };
+  const [units, properties, owners, tenants, vendors] = await fetchTabs(env, ['Units', 'Properties', 'Owners', 'Tenants', 'Vendors']);
+  const cfg = await fetchConfig(env);
+  const global = String(cfg.TWILIO_ENABLED || '').toUpperCase() === 'TRUE';
+  const unit = units.find(u => u.ID === body.unit_id), property = properties.find(p => p.ID === body.property_id);
+  const owner = property ? owners.find(o => o.ID === property.Owner_ID) : null;
+  const noFalse = (v) => v !== false && v !== 'FALSE';
+  const woRef = 'WO-new';   // the real number is only known once the job exists
+  const woLike = { ID: woRef, Unit_ID: body.unit_id || '', Property_ID: body.property_id || '', Tenant_ID: body.tenant_id || '', Trade: body.trade || '', Description: body.description || '', Created_Date: new Date().toISOString() };
+  const woRow = Object.assign({}, woLike, { Tenant_Notify_Created: noFalse(body.tenant_notify_created) ? 'TRUE' : 'FALSE', Tenant_Notify_Updates: noFalse(body.tenant_notify_updates) ? 'TRUE' : 'FALSE', Vendor_ID: String(body.vendor_id || ''), Status: body.vendor_id ? 'Assigned' : 'New' });
+  const open = (kind, rec) => smsGateEvalFor({ property, owner, tenant: kind === 'tenant' ? rec : undefined, vendor: kind === 'vendor' ? rec : undefined, message_type: '' }, kind, global, property).sendOk;
+  const personName = (r) => r ? (r.Name || `${r.First_Name || ''} ${r.Last_Name || ''}`.trim() || r.Company || '') : '';
+  const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
+  const dispatch = tenantsForDispatch(tenants, unit, woLike);
+  const tenantNotifyCreated = noFalse(body.tenant_notify_created);
+  const items = [];
+  // 1. Owner "received" - only a tenant-submitted job, immediately (createWorkOrder)
+  if ((body.type || '') === 'tenant' && owner && owner.Phone && property && open('owner', owner) && await shouldNotifyOwner(env, woLike, 'Received')) {
+    items.push({ id: 'owner_received', recipient_type: 'owner', name: personName(owner), channel: 'text', message_type: 'owner_job_received', when: 'now',
+      text: SMS_MSG.ownerJobReceived({ first: owner.First_Name, trade: woLike.Trade, where: propUnitText(property, unit), description: woLike.Description, woId: woRef }) });
+  }
+  // 2. Tenant "received" - queued an hour; a job assigned before then supersedes it (processPendingNotifications), so it is listed only when no vendor is chosen
+  if (tenantNotifyCreated && !woRow.Vendor_ID) for (const t of dispatch) {
+    if (!t.Phone || !isTenantNotifiable(t, woLike) || !open('tenant', t)) continue;
+    items.push({ id: 'tenant_received:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_received', when: 'in 1 hour',
+      text: SMS_MSG.tenantJobReceived({ first: t.First_Name, trade: woLike.Trade, address, woId: woRef }) });
+  }
+  // 3 + 4. Assigning a vendor from the form (the "Notify vendor + tenant now" tick): the vendor's text + email, and each tenant's "assigned" text
+  const vendor = woRow.Vendor_ID ? vendors.find(v => v.ID === woRow.Vendor_ID) : null;
+  if (vendor && body.notify_vendor !== false) {
+    const chans = [];
+    if (vendor.Phone && open('vendor', vendor)) chans.push('text');
+    try { const ep = vendorAssignEmailPlan({ cfg, vendor, property }); if (ep && ep.send) chans.push('email'); } catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_notify_preview_email', severity: 'P2', message: 'the creation pop-up could not tell whether the vendor email would send: ' + String((e && e.message) || e).slice(0, 160) }); }
+    if (chans.length) items.push({ id: 'vendor_assigned', recipient_type: 'vendor', name: personName(vendor), channel: chans.join(' + '), kind_of_text: 'vendor_job_assigned', when: 'now',
+      text: 'New ' + (woLike.Trade || 'work order') + ' job at ' + address + ' - a text' + (chans.includes('email') ? ' and an email' : '') + ' with the link to the vendor portal.' });
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, woRow) || !open('tenant', t)) continue;
+      items.push({ id: 'tenant_assigned:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_assigned', when: 'now',
+        text: SMS_MSG.tenantJobAssigned({ first: t.First_Name, label: woJobLabel(woRow), vendorName: vendor.Name, vendorPhone: formatPhoneDisplay(vendor.Phone), woId: woRef }) });
+    }
+  }
+  // 5. Scheduling from the form: each tenant's "scheduled" text (when the tenant switch is on) and the owner's
+  const schedDate = String(body.sched_date || '').trim(), schedWin = String(body.sched_window || '').trim();
+  if (schedDate && schedWin) {
+    const today = new Date().toISOString().split('T')[0], withinHour = schedWin === 'Within 1 hour';
+    const when = (schedDate === today || withinHour) ? 'now' : 'later (held to a sensible hour)';
+    if (tenantNotifyCreated && woRow.Tenant_Notify_Updates !== 'FALSE') for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, woRow) || !open('tenant', t)) continue;
+      const dateStr = new Date(schedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+      items.push({ id: 'tenant_scheduled:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', message_type: 'tenant_job_scheduled', when,
+        text: SMS_MSG.tenantJobScheduled({ first: t.First_Name, label: woJobLabel(woRow), address, dateStr, window: schedWin, woId: woRef, withinHour }) });
+    }
+    if (property && owner && owner.Phone && open('owner', owner) && await shouldNotifyOwner(env, woRow, 'Scheduled')) {
+      const dateStr = new Date(schedDate + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      items.push({ id: 'owner_scheduled', recipient_type: 'owner', name: personName(owner), channel: 'text', message_type: 'owner_job_scheduled', when: 'now',
+        text: SMS_MSG.ownerJobScheduled({ first: owner.First_Name, woId: woRef, label: woJobLabel(woRow), where: propUnitText(property, unit), dateStr, window: schedWin }) });
+    }
+  }
+  return { silent: false, items };
+}
+async function woNotifyPreview(env, body) {
+  try {
+    const plan = await woCreateNotifyPlan(env, body || {});
+    return json({ success: true, silent: plan.silent, count: plan.items.length, items: plan.items });
+  } catch (e) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_notify_preview', severity: 'P2', message: 'the creation pop-up list could not be built: ' + String((e && e.message) || e).slice(0, 200) });
+    return json({ error: 'Could not work out which messages this would send: ' + String((e && e.message) || e).slice(0, 160) }, 500);   // the Hub shows this on screen and asks Brett before creating
+  }
+}
+// POST /wo/notify-mode {wo_id, mode: 'silent' | 'normal'} (admin only): flip a job to or from Silent. Audited.
+async function woSetNotifyMode(env, body) {
+  const woId = String((body && body.wo_id) || '').trim();
+  if (!woId) return json({ error: 'Missing wo_id' }, 400);
+  const mode = String((body && body.mode) || '').trim().toLowerCase();
+  if (mode !== 'silent' && mode !== 'normal') return json({ error: "mode must be 'silent' or 'normal'" }, 400);
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'WO not found' }, 404);
+  const next = mode === 'silent' ? 'silent' : '', old = woIsSilent(wo) ? 'silent' : '';
+  if (next === old) return json({ success: true, notify_mode: next, unchanged: true });
+  await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS);
+  await updateWOFields(env, woId, { Notify_Mode: next });
+  await logWOAudit(env, woId, body.updated_by || 'admin', 'admin', 'Notify_Mode', old, next, next ? 'Made Silent: no text or email goes to the tenant, owner or vendor' : 'Back to normal: messages go out as usual');
+  return json({ success: true, notify_mode: next });
+}
+
 async function createWorkOrder(env, body) {
   const _t0 = Date.now();
   // Same property/unit/tenant, same trade/description, seconds apart = a double-tap on
@@ -8575,12 +10025,21 @@ async function createWorkOrder(env, body) {
 
   // If a checklist was defined at creation, make sure the column exists BEFORE we read the
   // header row — otherwise the field maps to a non-existent header and is silently dropped.
-  if (body.checklist) { try { await ensureColumns(env, 'Work_Orders', ['Checklist']); } catch(_){} }
+  if (body.checklist) { try { await ensureColumns(env, 'Work_Orders', ['Checklist']); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
   // Max price (Nov 5 2026): admin-only field (the router strips it from portal sessions); the column is added only when a max is actually set.
   // (parsed inline, not via maxPriceNum, so this function stays self-contained for the tests that run it on its own)
   const _mpRaw = parseFloat(String(body.max_price == null ? '' : body.max_price).replace(/[$,\s]/g, ''));
   const _maxPrice = Number.isFinite(_mpRaw) && _mpRaw > 0 ? Math.round(_mpRaw * 100) / 100 : 0;
-  if (_maxPrice) { try { await ensureColumns(env, 'Work_Orders', ['Max_Price']); } catch(_){} }
+  if (_maxPrice) { try { await ensureColumns(env, 'Work_Orders', ['Max_Price']); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+  // Silent work orders (Nov 30 2026): notify_mode 'silent' = an after-the-fact job that tells nobody. A child made from a Silent job (additional work, a split)
+  // stays Silent unless the caller says otherwise; the column is added only when a Silent job is actually created.
+  let _notifyMode = String(body.notify_mode || '').trim().toLowerCase() === 'silent' ? 'silent' : '';
+  if (body.notify_mode === undefined && body.parent_wo_id) {
+    try { if (woIsSilent(findWO(await fetchTab(env, 'Work_Orders'), body.parent_wo_id))) _notifyMode = 'silent'; }
+    catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_parent_lookup', ref: 'WO ' + body.parent_wo_id, severity: 'P1', message: 'could not check whether the parent work order ' + body.parent_wo_id + ' is Silent, so its new child was NOT made Silent: ' + String((e && e.message) || e).slice(0, 160) }); }
+  }
+  if (_notifyMode) { try { await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+  const _notifySkip = new Set((Array.isArray(body.notify_skip) ? body.notify_skip : []).map(String));   // ids from POST /workorder/notify-preview that Brett unticked
   const data = await sheetsRequest(env, 'GET', `/values/Work_Orders`);
   const rows = data.values || [];
   if (!rows.length) throw new Error('Work_Orders tab has no headers');
@@ -8607,7 +10066,8 @@ async function createWorkOrder(env, body) {
     // Vendor Additional Work (Sep 30 2026) — only /wo/additional-work/start sends this, after ensureColumns.
     Parent_WO_ID: body.parent_wo_id||'',
     // Max price (Nov 5 2026) — vendor-facing ceiling, never printed on a description or invoice.
-    Max_Price: _maxPrice ? _maxPrice.toFixed(2) : ''
+    Max_Price: _maxPrice ? _maxPrice.toFixed(2) : '',
+    Notify_Mode: _notifyMode
   }[h] ?? ''));
   const _woAppend = await sheetsRequest(env, 'POST', `/values/Work_Orders:append?valueInputOption=RAW`, { values: [newRow] });
   // Oct 16 2026: if another request took the same WO number in the gap, give THIS row the next free number (and say so in telemetry).
@@ -8635,7 +10095,11 @@ async function createWorkOrder(env, body) {
     // already knows about it; a tenant-submitted request is the one case the owner genuinely
     // wasn't already aware of). Fires immediately — unlike the tenant-side message below,
     // there's no "might get bumped by Assigned soon" concern on the owner side.
-    if ((body.type || '') === 'tenant' && owner?.Phone && property) {
+    if (_notifyMode === 'silent') {
+      // Nothing below is sent or queued for a Silent job. One audit row records that, so the quiet is visible on the work order, not a mystery.
+      await logWOAudit(env, woId, body.created_by || 'admin', 'admin', 'Notify_Mode', '', 'silent', 'Created as a Silent work order: no text or email goes to the tenant, owner or vendor');
+    }
+    if (_notifyMode !== 'silent' && (body.type || '') === 'tenant' && owner?.Phone && property && !_notifySkip.has('owner_received')) {
       const notify = await shouldNotifyOwner(env, woLike, 'Received');
       if (notify) {
         const msg = SMS_MSG.ownerJobReceived({ first: owner.First_Name, trade: woLike.Trade, where: propUnitText(property, unit), description: woLike.Description, woId });
@@ -8651,15 +10115,17 @@ async function createWorkOrder(env, body) {
     // instead of the tenant getting "we got it" immediately followed by "you're assigned".
     // CAP-036 #21: every active tenant in the unit, not just one.
     const tenantNotifyCreated = body.tenant_notify_created !== false && body.tenant_notify_created !== 'FALSE';
-    if (tenantNotifyCreated) for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
+    if (tenantNotifyCreated && _notifyMode !== 'silent') for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
       if (!isTenantNotifiable(tenant, woLike)) continue;
+      if (_notifySkip.has('tenant_received:' + tenant.ID)) continue;   // Brett unticked this one in the creation pop-up
       const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
       const msg = SMS_MSG.tenantJobReceived({ first: tenant.First_Name, trade: woLike.Trade, address, woId });
       const sendAfter = new Date(Date.now() + 1*3600000).toISOString();
       await queueNotification(env, woId, 'tenant_received', tenant.Phone, msg, sendAfter, { message_type: 'tenant_job_received', recipient_type: 'tenant', recipient_id: tenant.ID, property_id: property ? property.ID : '' });
     }
   } catch (e) { /* non-fatal */ }
-  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_create', Skill_Or_Endpoint:'/workorder', Success:'TRUE', Latency_ms: Date.now()-_t0, Notes:`trade=${body.trade||''} type=${body.type||'manual'}` }); } catch(_){}
+  if (body.__triage === true) await triageIntakeSafe(env, woId, { description: body.description, trade: body.trade, priority: body.priority });   // queue #142: fail-open, never throws
+  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_create', Skill_Or_Endpoint:'/workorder', Success:'TRUE', Latency_ms: Date.now()-_t0, Notes:`trade=${body.trade||''} type=${body.type||'manual'}` }); } catch(_){} // silent-ok: telemetry is best effort, a logging miss must not fail the request
   return json({ success: true, id: woId });
 }
 
@@ -8683,7 +10149,7 @@ async function createWorkOrder(env, body) {
 // 500 (the poller keeps retrying + emails Brett), and an SMS that did not go out is recorded and
 // returned as sms_sent:false (the poller emails Brett on that too).
 const INTAKE_TAB = 'Intake_Queue';
-const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At'];
+const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At','Tenant_ID','From_Last4','Media_JSON','Suggested_Trade','Reviewed_By','Reviewed_At','Possible_Dup_Of'];   // the last seven: queue #109 (tenant texts), added additively by ensureColumns
 let _intakeTabReady = false;
 const INTAKE_MAX_BODY = 60000;   // a real Buildium email is ~3-8KB; anything bigger is parked, never run through the parsers
 
@@ -8980,7 +10446,7 @@ async function intakeEmail(env, body, retryRow) {
         property_id: a.property.ID, unit_id: a.unit_id || '', tenant_id: a.tenant_id || '', type: 'manual', trade: '', priority: 'normal',
         description: (p.title + (p.description ? ' - ' + p.description : '')).slice(0, 1500),
         owner_wo_ref: refTag, wo_contact_name: c0.name || '', wo_contact_phone: c0.phones && c0.phones[0] ? normalizePhone(c0.phones[0]) : '',
-        tenant_notify_created: false, tenant_notify_updates: false, created_by: 'buildium-email', notes,
+        tenant_notify_created: false, tenant_notify_updates: false, created_by: 'buildium-email', notes, __triage: true,
       };
       const cr = await createWorkOrder(env, woBody);
       const cj = await cr.json();
@@ -9047,7 +10513,385 @@ async function intakeQueueList(env) {
   let all;
   try { all = await fetchTab(env, INTAKE_TAB); }
   catch (e) { if (isMissingTabError(e)) return json([]); throw e; }   // GET never creates the tab
-  return json(all.map(({ Raw_Body, Parsed_JSON, ...rest }) => rest).reverse());
+  return json(all.map(({ Raw_Body, Parsed_JSON, Media_JSON, ...rest }) => rest).reverse());
+}
+
+// ── TENANT TEXT -> DRAFT WORK ORDER IN A REVIEW LIST (queue #109, Nov 28 2026) ───────────────────────────────────────
+// A known tenant texts the Ridge Co number; the Hub keeps the words (and photo links) as a DRAFT row in Intake_Queue (Source "Tenant SMS")
+// and texts Brett a link to intake.html. Brett's tap on "Create work order" makes the WO. Nothing is dispatched, nothing is dropped.
+// Everything is OFF until Config sms_intake_enabled = TRUE (blank = the old behaviour for everyone). Phase 1 of the brief only.
+// Rules this block keeps: one sender (the tenant acknowledgement goes through smsGatedSend, never a direct webhook reply); a write is
+// read back before anything downstream fires; every failure is an Error row / failure-ledger entry; no full phone number is stored
+// in a log, a ledger row or Intake_Queue (only the last 4 digits); the review routes are admin-only (not in any portal scope).
+const SMS_INTAKE_SOURCE = 'Tenant SMS';
+const SMS_INTAKE_MAX_MEDIA = 10;
+const SMS_INTAKE_MEDIA_MAX_BYTES = 5 * 1024 * 1024;
+const SMS_INTAKE_MAX_TEXT = 1500;
+const SMS_INTAKE_NEW_COLS = ['Tenant_ID', 'From_Last4', 'Media_JSON', 'Suggested_Trade', 'Reviewed_By', 'Reviewed_At', 'Possible_Dup_Of'];
+const SMS_INTAKE_DISMISS_REASONS = ['spam', 'wrong number', 'not maintenance', 'handled by phone'];
+const SMS_INTAKE_TRADE_WORDS = [
+  ['Plumbing', /\b(leak\w*|drip\w*|faucet|sink|toilet|clog\w*|clogged|drain\w*|pipe\w*|plumb\w*|water heater|hot water|shower|bathtub|tub|sewer|sewage|flood\w*|overflow\w*)\b/i],
+  ['Electrical', /\b(outlet\w*|electric\w*|breaker\w*|power out|no power|sparks?|sparking|light switch|wiring|gfci)\b/i],
+  ['HVAC', /\b(hvac|furnace|heat|heater|heating|a\/c|ac unit|air condition\w*|thermostat|no cool\w*|boiler|radiator)\b/i],
+  ['Appliance', /\b(fridge|refrigerator|freezer|stove|oven|range|dishwasher|washer|dryer|microwave|disposal)\b/i],
+  ['Locks', /\b(locked out|lockout|deadbolt|door lock|lock|key|keys)\b/i],
+  ['Pest Control', /\b(roach\w*|mice|mouse|rats?|rodent\w*|bed ?bugs?|ants|pests?|termite\w*|wasps?|bees)\b/i],
+  ['Roofing', /\b(roof|shingle\w*|gutter\w*)\b/i],
+  ['Windows', /\b(window\w*|screen door|glass)\b/i],
+];
+// PURE. One trade only when the words point at exactly one; unclear or mixed = '' (never guessed into the WO).
+function smsIntakeGuessTrade(text) {
+  const s = String(text == null ? '' : text);
+  const hits = SMS_INTAKE_TRADE_WORDS.filter(([, re]) => re.test(s)).map(([t]) => t);
+  return hits.length === 1 ? hits[0] : '';
+}
+// PURE. 'stop' | 'start' | 'help' | '' - the carrier keywords (English and Spanish). Never turned into a draft.
+function smsIntakeKeyword(body) {
+  const w = String(body == null ? '' : body).trim().toUpperCase().replace(/[^A-ZÑ]/g, '');
+  if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'ALTO'].includes(w)) return 'stop';
+  if (['START', 'UNSTOP', 'YESSTART'].includes(w)) return 'start';
+  if (['HELP', 'INFO', 'AYUDA'].includes(w)) return 'help';
+  return '';
+}
+// PURE. [{ url, type }] from Twilio's NumMedia / MediaUrl<i> / MediaContentType<i> (only twilio.com links are kept).
+function smsIntakeMedia(params) {
+  const n = Math.min(parseInt(params.get('NumMedia') || '0', 10) || 0, SMS_INTAKE_MAX_MEDIA), out = [];
+  for (let i = 0; i < n; i++) {
+    const url = String(params.get('MediaUrl' + i) || '').trim();
+    if (/^https:\/\/([a-z0-9-]+\.)*twilio\.com\//i.test(url)) out.push({ url, type: String(params.get('MediaContentType' + i) || '').slice(0, 60) });
+  }
+  return out;
+}
+// PURE. Basic auth for Twilio's media links (API key pair), UTF-8 safe encoder (no new btoa: test/bug-class-tripwires.test.mjs).
+function smsIntakeBasicAuth(env) { return 'Basic ' + bytesToB64(new TextEncoder().encode(`${env.TWILIO_API_SID}:${env.TWILIO_API_KEY}`)); }
+function smsIntakeJson(s, fallback) { try { const v = JSON.parse(String(s || '')); return v == null ? fallback : v; } catch (_) { return fallback; } }
+function smsIntakeEmptyReply() { return new Response('<?xml version="1.0" encoding="UTF-8"?><Response></Response>', { headers: { 'Content-Type': 'text/xml' } }); }
+const smsIntakeOn = (v) => String(v == null ? '' : v).trim().toUpperCase() === 'TRUE';
+const smsIntakeLast4 = (p) => String(p || '').replace(/\D/g, '').slice(-4);
+const smsIntakeFirstName = (t) => String((t && t.First_Name) || '').trim() || 'Tenant';
+// PURE. The text of the alert to Brett (plain ASCII, kept to one piece where the words allow).
+function smsIntakeAlertText(o) {
+  const n = o.media || 0;
+  return smsSanitizeText(`New text request: ${o.first}, ${o.where}: "${smsShort(o.text, 90)}"${n ? ' ' + n + ' photo' + (n === 1 ? '' : 's') : ''}. Review: ${PORTAL_BASE}/intake.html`);
+}
+
+async function smsIntakeFail(env, where, message, ctx, severity) {
+  const r = await reportFailure(env, { system: 'hub', source: 'sms-inbound', where, ref: '/sms-inbound', severity: severity || 'P1', message: smsMaskPhones(message), context: ctx || {} });
+  if (!r || !r.ok) console.error('[sms-intake] could not file failure ' + where + ': ' + message);
+  return r;
+}
+
+// Entry from handleInboundSMS (intake switched ON, sender is not "a vendor saying YES/NO"). Returns a Response, or null = carry on with the vendor code.
+async function smsIntakeRoute(env, c) {
+  const { params, from, bodyRaw, vendor, tenants } = c;
+  const sid = String(params.get('MessageSid') || params.get('SmsMessageSid') || '').trim();
+  const kw = smsIntakeKeyword(bodyRaw);
+  if (kw) return vendor ? null : smsIntakeEmptyReply();            // recorded in SMS_Logs by the caller; Twilio answers STOP/HELP itself
+  const media = smsIntakeMedia(params);
+  if (!bodyRaw && !media.length) return vendor ? null : smsIntakeEmptyReply();
+  const matches = from ? tenants.filter(t => normalizePhone(t.Phone) === from) : [];
+  const current = matches.filter(isTenantCurrent);
+  if (current.length === 1 && !vendor) return await smsIntakeGuard(env, c, sid, () => smsIntakeDraft(env, { ...c, sid, media, tenant: current[0] }));
+  if (current.length > 1 || (current.length >= 1 && vendor)) return await smsIntakeGuard(env, c, sid, () => smsIntakePark(env, { ...c, sid, media, reason: 'phone matches more than one person', tenant: null }));
+  if (!vendor) return await smsIntakeGuard(env, c, sid, () => smsIntakePark(env, { ...c, sid, media, reason: matches.length ? 'number belongs to a tenant who is no longer active' : 'unknown number', tenant: null }));
+  return null;                                                      // a vendor's free-text reply: the existing relay
+}
+
+// Any throw becomes ONE Error row per MessageSid + a ledger entry + one text to Brett, and Twilio still gets an empty answer (so it does not retry forever).
+async function smsIntakeGuard(env, c, sid, fn) {
+  try { return await fn(); }
+  catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await smsIntakeFail(env, 'sms_intake', 'A tenant text could not be turned into a draft: ' + msg, { message_sid: sid, from_last4: smsIntakeLast4(c.from) }, 'P1');
+    try {
+      await intakeEnsureTab(env);
+      const prior = (await fetchTab(env, INTAKE_TAB)).filter(q => q.Message_ID === sid && q.Status === 'Error');
+      if (!prior.length) {
+        const sms = await intakeSmsAdmin(env, `Tenant text NOT saved (ends ${smsIntakeLast4(c.from)}): ${msg}`.slice(0, 300), '', null);
+        await intakeAppendRow(env, { Received_At: new Date().toISOString(), Source: SMS_INTAKE_SOURCE, Message_ID: sid, Subject: 'Text', Status: 'Error', Reason: msg.slice(0, 400), SMS_Status: sms, From_Last4: smsIntakeLast4(c.from), Raw_Body: String(c.bodyRaw || '').slice(0, 45000), Processed_At: new Date().toISOString() });
+      }
+    } catch (e2) { await smsIntakeFail(env, 'sms_intake_error_row', 'Could not even save the Error row for a tenant text: ' + String((e2 && e2.message) || e2).slice(0, 200), { message_sid: sid }, 'P1'); }
+    return smsIntakeEmptyReply();
+  }
+}
+
+// A row Brett has to look at but nothing can be guessed for (unknown number, two people on one number).
+async function smsIntakePark(env, c) {
+  await intakeEnsureTab(env);
+  const queue = await fetchTab(env, INTAKE_TAB);
+  if (queue.find(q => q.Source === SMS_INTAKE_SOURCE && (q.Message_ID === c.sid || String(q.Parsed_JSON || '').includes('"' + c.sid + '"')))) return smsIntakeEmptyReply();   // Twilio re-delivery
+  const l4 = smsIntakeLast4(c.from);
+  // one row per number per 24 h for unknown numbers: later texts join it instead of making a pile
+  const day = queue.find(q => q.Source === SMS_INTAKE_SOURCE && q.Status === 'Parked' && q.From_Last4 === l4 && q.Reason === c.reason && Date.now() - Date.parse(q.Received_At || '') < 24 * 3600000);
+  if (day) {
+    const p = smsIntakeJson(day.Parsed_JSON, { sids: [], texts: [] }); p.sids = (p.sids || []).concat([c.sid]); p.texts = (p.texts || []).concat([{ at: new Date().toISOString(), body: c.bodyRaw }]);
+    const media = smsIntakeJson(day.Media_JSON, []).concat(c.media).slice(0, SMS_INTAKE_MAX_MEDIA);
+    await updateRow(env, INTAKE_TAB, day.ID, { Raw_Body: (String(day.Raw_Body || '') + '\n' + c.bodyRaw).trim().slice(0, 45000), Parsed_JSON: JSON.stringify(p).slice(0, 45000), Media_JSON: JSON.stringify(media), Processed_At: new Date().toISOString() });
+    const back = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(day.ID));
+    if (!back || !String(back.Parsed_JSON || '').includes('"' + c.sid + '"')) throw new Error('Intake_Queue row ' + day.ID + ' did not keep the added text');
+    return smsIntakeEmptyReply();
+  }
+  const rowId = await intakeAppendRow(env, { Received_At: new Date().toISOString(), Source: SMS_INTAKE_SOURCE, Message_ID: c.sid, Subject: 'Text from number ending ' + l4, Status: 'Parked', Reason: c.reason, Title: smsShort(c.bodyRaw, 80), SMS_Status: '', From_Last4: l4,
+    Parsed_JSON: JSON.stringify({ sids: [c.sid], texts: [{ at: new Date().toISOString(), body: c.bodyRaw }] }), Raw_Body: String(c.bodyRaw || '').slice(0, 45000), Media_JSON: JSON.stringify(c.media), Suggested_Trade: smsIntakeGuessTrade(c.bodyRaw), Processed_At: new Date().toISOString() });
+  // Brett is texted about a parked row only when he asked for it (Config sms_intake_unknown_text_brett), and "two people" rows always (they are rare and need a decision).
+  if (smsIntakeOn(c.cfg.sms_intake_unknown_text_brett) || c.reason === 'phone matches more than one person') {
+    const sms = await intakeSmsAdmin(env, smsSanitizeText(`Text from a number the Hub cannot place (ends ${l4}, ${c.reason}): "${smsShort(c.bodyRaw, 80)}". Review: ${PORTAL_BASE}/intake.html`), '', null);
+    await updateRow(env, INTAKE_TAB, rowId, { SMS_Status: sms });
+    if (sms !== 'sent') await smsIntakeFail(env, 'sms_intake_alert', 'The alert text to Brett for a parked tenant text did not send (' + sms + '). The row is on the review page.', { queue_id: rowId }, 'P2');
+  }
+  return smsIntakeEmptyReply();
+}
+
+async function smsIntakeDraft(env, c) {
+  const tenant = c.tenant, now = new Date().toISOString();
+  await intakeEnsureTab(env);
+  const queue = await fetchTab(env, INTAKE_TAB);
+  const mine = queue.filter(q => q.Source === SMS_INTAKE_SOURCE);
+  if (mine.find(q => q.Message_ID === c.sid || String(q.Parsed_JSON || '').includes('"' + c.sid + '"'))) return smsIntakeEmptyReply();   // Twilio re-delivery: first outcome stands, nothing written
+  const minutes = Math.max(1, parseInt(c.cfg.sms_intake_merge_minutes, 10) || 15);
+  const open = mine.filter(q => q.Status === 'Draft' && String(q.Tenant_ID) === String(tenant.ID) && Date.now() - Date.parse(q.Processed_At || q.Received_At || '') < minutes * 60000)
+    .sort((a, b) => Date.parse(b.Processed_At || b.Received_At || '') - Date.parse(a.Processed_At || a.Received_At || ''))[0];
+  if (open) {
+    const p = smsIntakeJson(open.Parsed_JSON, { sids: [open.Message_ID], texts: [] }); p.sids = (p.sids || []).concat([c.sid]); p.texts = (p.texts || []).concat([{ at: now, body: c.bodyRaw }]);
+    const media = smsIntakeJson(open.Media_JSON, []).concat(c.media).slice(0, SMS_INTAKE_MAX_MEDIA);
+    const joined = (String(open.Raw_Body || '') + (c.bodyRaw ? '\n' + c.bodyRaw : '')).trim().slice(0, 45000);
+    const u = await updateRow(env, INTAKE_TAB, open.ID, { Raw_Body: joined, Parsed_JSON: JSON.stringify(p).slice(0, 45000), Media_JSON: JSON.stringify(media), Suggested_Trade: open.Suggested_Trade || smsIntakeGuessTrade(joined), Processed_At: now });
+    const back = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(open.ID));
+    if (!u || u.status !== 200 || !back || !String(back.Parsed_JSON || '').includes('"' + c.sid + '"')) throw new Error('Intake_Queue draft ' + open.ID + ' did not keep the added text');
+    return smsIntakeEmptyReply();
+  }
+  const [properties, units] = await fetchTabs(env, ['Properties', 'Units']);
+  const property = properties.find(p => String(p.ID) === String(tenant.Property_ID)) || null;
+  const unit = tenant.Unit_ID ? units.find(u => String(u.ID) === String(tenant.Unit_ID)) : null;
+  const where = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : '(no property on file)';
+  let reason = '';
+  if (!property) reason = 'tenant has no property on file';
+  else if (!(await resolveTenantSubmitAccess(env, String(property.ID), tenant.Unit_ID || ''))) reason = 'tenant requests are switched off for this unit';
+  const rowId = await intakeAppendRow(env, { Received_At: now, Source: SMS_INTAKE_SOURCE, Message_ID: c.sid, Subject: 'Text from ' + smsIntakeFirstName(tenant), Status: 'Draft', Reason: reason, Property_ID: property ? property.ID : '', Unit_ID: tenant.Unit_ID || '', Address_Raw: where,
+    Title: smsShort(c.bodyRaw, 80) || '(photo only)', SMS_Status: 'pending', Parsed_JSON: JSON.stringify({ sids: [c.sid], texts: [{ at: now, body: c.bodyRaw }] }), Raw_Body: String(c.bodyRaw || '').slice(0, 45000),
+    Tenant_ID: tenant.ID, From_Last4: smsIntakeLast4(c.from), Media_JSON: JSON.stringify(c.media), Suggested_Trade: smsIntakeGuessTrade(c.bodyRaw), Processed_At: now });
+  // The row is on the page now. Only then: the alert to Brett, then (switch, default OFF) the tenant acknowledgement.
+  const sms = await intakeSmsAdmin(env, smsIntakeAlertText({ first: smsIntakeFirstName(tenant), where, text: c.bodyRaw || '(photo only)', media: c.media.length }), '', property);
+  await updateRow(env, INTAKE_TAB, rowId, { SMS_Status: sms });
+  if (sms !== 'sent') await smsIntakeFail(env, 'sms_intake_alert', 'The alert text to Brett for a new tenant text did not send (' + sms + '). The draft is on the review page.', { queue_id: rowId }, 'P2');
+  if (smsIntakeOn(c.cfg.sms_intake_ack_enabled) && !reason) {
+    try {
+      const es = String(tenant.Language || '').toLowerCase() === 'es';
+      const msg = SMS_MSG.tenantIntakeAck({ address: where, phone: c.cfg.emergency_phone || c.cfg.office_phone || '', es });
+      const r = await smsGatedSend(env, { wo_id: '', message_type: 'tenant_intake_ack', recipient_type: 'tenant', tenant, property, message_body: msg });
+      if (!r || !r.sent) await smsIntakeFail(env, 'sms_intake_ack', 'The acknowledgement text to a tenant was not sent (' + ((r && r.gate_snapshot) || 'unknown') + ').', { queue_id: rowId }, 'P3');
+    } catch (e) { await smsIntakeFail(env, 'sms_intake_ack', 'The acknowledgement text to a tenant failed: ' + String((e && e.message) || e).slice(0, 200), { queue_id: rowId }, 'P2'); }
+  }
+  return smsIntakeEmptyReply();
+}
+
+// ── The review routes (admin only) ──
+const smsIntakeIsOurs = (q) => q && q.Source === SMS_INTAKE_SOURCE;
+function smsIntakeCard(q, ctx) {
+  const media = smsIntakeJson(q.Media_JSON, []);
+  const tenant = ctx.tenants.find(t => String(t.ID) === String(q.Tenant_ID)) || null;
+  const first = tenant ? smsIntakeFirstName(tenant) : '';
+  const out = { id: String(q.ID), status: q.Status, reason: q.Reason || '', received_at: q.Received_At, last_at: q.Processed_At || q.Received_At, text: q.Raw_Body || '', title: q.Title || '', tenant_id: q.Tenant_ID || '', tenant_name: tenant ? (first + ' ' + String(tenant.Last_Name || '')).trim() : '', from_last4: q.From_Last4 || '',
+    property_id: q.Property_ID || '', unit_id: q.Unit_ID || '', address: q.Address_Raw || '', suggested_trade: q.Suggested_Trade || '', photo_count: media.length, photos_saved: smsIntakeJson(q.Parsed_JSON, {}).photos_saved || 0, wo_id: q.WO_ID || '', possible_dup_of: q.Possible_Dup_Of || '', sms_status: q.SMS_Status || '', reviewed_at: q.Reviewed_At || '' };
+  if (tenant && String(tenant.Language || '').toLowerCase() === 'es') out.language = 'es';
+  if (q.Status === 'Draft' || q.Status === 'Parked') {
+    out.open_wos = ctx.wos.filter(w => String(w.Voided || '').toUpperCase() !== 'TRUE' && !DIGEST_CLOSED.includes(w.Status) && (q.Unit_ID ? String(w.Unit_ID) === String(q.Unit_ID) : (q.Property_ID && String(w.Property_ID) === String(q.Property_ID)))).slice(-5).map(w => ({ id: w.ID, trade: w.Trade || '', status: w.Status || '', description: smsShort(w.Description, 70) }));
+    out.notify = smsIntakeNotifyReadout(ctx, q, tenant);
+  }
+  return out;
+}
+// Who would be texted if Brett creates this as a normal tenant request (read-only; same gate as the real sender).
+function smsIntakeNotifyReadout(ctx, q, tenant) {
+  const property = ctx.properties.find(p => String(p.ID) === String(q.Property_ID)) || null;
+  if (!property) return { tenant: 'No property on file: link the tenant first.', owner: '' };
+  const owner = ctx.owners.find(o => String(o.ID) === String(property.Owner_ID)) || null;
+  const t = tenant ? smsGatePreview({ cfg: ctx.cfg, kind: 'tenant', property, owner, tenant, now: new Date() }) : null;
+  const o = owner ? smsGatePreview({ cfg: ctx.cfg, kind: 'owner', property, owner, now: new Date() }) : null;
+  const ownerPrefers = owner && (owner.Notify_Method || 'sms') !== 'none';
+  return {
+    tenant: !tenant ? 'Tenant: not known.' : (t.will_send || t.will_send_later) ? 'Tenant: will be texted ("request received").' : 'Tenant: not texted (' + (t.reasons[0] ? t.reasons[0].text.replace(/\.$/, '') : t.outcome) + ').',
+    owner: !owner ? 'Owner: none on file.' : (!ownerPrefers ? 'Owner: not texted (owner texts are off for this owner).' : (o.will_send || o.will_send_later) ? 'Owner: may be texted, depending on their notification level.' : 'Owner: not texted (' + (o.reasons[0] ? o.reasons[0].text.replace(/\.$/, '') : o.outcome) + ').'),
+  };
+}
+// GET /sms-intake - drafts + parks + recent done, newest last-activity first. A failed read is an error, never an empty list.
+async function smsIntakeList(env) {
+  let all;
+  try { all = await fetchTab(env, INTAKE_TAB); }
+  catch (e) { if (isMissingTabError(e)) all = []; else throw e; }       // GET never creates the tab
+  const mine = all.filter(smsIntakeIsOurs);
+  const [cfg, tenants, properties, owners, wos] = await Promise.all([fetchConfig(env), fetchTab(env, 'Tenants'), fetchTab(env, 'Properties'), fetchTab(env, 'Owners'), fetchTab(env, 'Work_Orders')]);
+  const ctx = { cfg, tenants, properties, owners, wos };
+  const done = new Set(['Created', 'Added', 'Dismissed']);
+  const rows = mine.map(q => smsIntakeCard(q, ctx)).sort((a, b) => Date.parse(a.received_at || '') - Date.parse(b.received_at || ''));
+  return json({ ok: true, enabled: smsIntakeOn(cfg.sms_intake_enabled), ack_enabled: smsIntakeOn(cfg.sms_intake_ack_enabled), waiting: rows.filter(r => r.status === 'Draft'), parked: rows.filter(r => r.status === 'Parked' || r.status === 'Error'), done: rows.filter(r => done.has(r.status)).reverse().slice(0, 50) });
+}
+async function smsIntakeRowFor(env, id) {
+  await intakeEnsureTab(env);
+  const row = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(id));
+  if (!row || !smsIntakeIsOurs(row)) return null;
+  return row;
+}
+async function smsIntakeMark(env, row, fields) {
+  const u = await updateRow(env, INTAKE_TAB, row.ID, Object.assign({ Reviewed_By: 'admin', Reviewed_At: new Date().toISOString() }, fields));
+  const back = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(row.ID));
+  const want = fields.Status;
+  if (!u || u.status !== 200 || !back || (want && back.Status !== want)) throw new Error('Intake_Queue row ' + row.ID + ' did not save status ' + want);
+  return back;
+}
+// POST /sms-intake/confirm {id, trade?, priority?, description?, quiet?}
+async function smsIntakeConfirm(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status === 'Created' && row.WO_ID) return json({ success: true, duplicate: true, wo_id: row.WO_ID });
+  if (row.Status === 'Creating') return json({ error: 'this request is already being created - wait a moment and refresh' }, 409);
+  if (row.Status !== 'Draft') return json({ error: 'only a waiting request can be created (this one is ' + row.Status + (row.Status === 'Parked' ? '; link it to a tenant first' : '') + ')' }, 409);
+  if (!row.Property_ID) return json({ error: 'no property on file for this tenant - link the tenant first' }, 422);
+  const description = String(body.description != null ? body.description : row.Raw_Body || '').trim().slice(0, SMS_INTAKE_MAX_TEXT);
+  if (!description) return json({ error: 'description required' }, 400);
+  const priority = ['urgent', 'normal', 'low'].includes(String(body.priority || '').toLowerCase()) ? String(body.priority).toLowerCase() : 'normal';
+  const trade = String(body.trade != null ? body.trade : row.Suggested_Trade || '').trim().slice(0, 40);
+  const quiet = body.quiet === true || body.quiet === 'true';
+  await smsIntakeMark(env, row, { Status: 'Creating' });             // claim: a second tap sees "Creating" and does not make a second WO
+  let woId = '';
+  try {
+    const woBody = { property_id: row.Property_ID, unit_id: row.Unit_ID || '', tenant_id: row.Tenant_ID || '', type: quiet ? 'manual' : 'tenant', trade, priority, description, created_by: 'tenant-sms',
+      notes: 'Source: tenant text (ends ' + (row.From_Last4 || '----') + ') ' + String(row.Received_At || '').slice(0, 16).replace('T', ' ') + ' UTC' };
+    if (quiet) { woBody.tenant_notify_created = false; woBody.tenant_notify_updates = false; }
+    const cr = await createWorkOrder(env, woBody);
+    const cj = await cr.json();
+    if (cr.status !== 200 || !cj || cj.success !== true || !cj.id) throw new Error('createWorkOrder failed: ' + JSON.stringify(cj).slice(0, 200));
+    woId = cj.id;
+    await ensureColumns(env, 'Work_Orders', ['Source', 'Intake_Message_ID']);
+    await updateWOFields(env, woId, { Source: SMS_INTAKE_SOURCE, Intake_Message_ID: row.Message_ID });
+    const wo = (await fetchTab(env, 'Work_Orders')).find(w => String(w.ID) === String(woId));
+    if (!wo || wo.Source !== SMS_INTAKE_SOURCE || String(wo.Intake_Message_ID) !== String(row.Message_ID)) throw new Error(woId + ' did not read back with Source "Tenant SMS"');
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await smsIntakeFail(env, 'sms_intake_confirm', 'Create work order from a tenant text failed: ' + msg, { queue_id: String(row.ID), wo_id: woId }, 'P1');
+    try { await updateRow(env, INTAKE_TAB, row.ID, woId ? { Status: 'Created', WO_ID: woId, Reason: 'WO made but not verified: ' + msg.slice(0, 200) } : { Status: 'Draft', Reason: 'create failed: ' + msg.slice(0, 250) }); }
+    catch (e2) { await smsIntakeFail(env, 'sms_intake_confirm', 'Could not put the request row back after a failed create (row ' + row.ID + ' may be stuck on Creating).', { queue_id: String(row.ID) }, 'P1'); }
+    return json({ success: false, error: msg, wo_id: woId }, 500);
+  }
+  await smsIntakeMark(env, row, { Status: 'Created', WO_ID: woId, Reason: '' });
+  const photos = await smsIntakeCopyPhotos(env, row, woId);
+  return json({ success: true, wo_id: woId, quiet, photos });
+}
+// Copy the texted photos into the WO's Drive folder and log them in Attachments. A failure is reported on the row and can be retried; it never undoes the WO.
+async function smsIntakeCopyPhotos(env, rowIn, woId) {
+  const row = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(rowIn.ID)) || rowIn;
+  const media = smsIntakeJson(row.Media_JSON, []);
+  const parsed = smsIntakeJson(row.Parsed_JSON, {});
+  const doneUrls = new Set(parsed.photos_done || []);
+  const todo = media.filter(m => !doneUrls.has(m.url));
+  if (!todo.length) return { total: media.length, saved: media.length - todo.length, failed: 0 };
+  const errors = [];
+  let saved = 0;
+  try {
+    if (!env.TWILIO_API_SID || !env.TWILIO_API_KEY) throw new Error('Twilio API key not configured: cannot download the texted photos');
+    const propsRoot = env.DRIVE_PROPERTIES_ROOT; if (!propsRoot) throw new Error('DRIVE_PROPERTIES_ROOT not set');
+    const token = await getAccessToken(env); if (!token) throw new Error('no Google access token');
+    const prop = (await fetchTab(env, 'Properties')).find(p => String(p.ID) === String(row.Property_ID));
+    const propFolder = await findOrCreateFolder(token, (prop && prop.Address) || 'Unknown Property', propsRoot, propsRoot);
+    if (!propFolder || !propFolder.id) throw new Error('could not find or create the property folder');
+    const woFolder = await findOrCreateFolder(token, woId, propFolder.id);
+    if (!woFolder || !woFolder.id) throw new Error('could not find or create the WO folder');
+    const auth = smsIntakeBasicAuth(env);
+    let idx = (parsed.photos_done || []).length;
+    for (const m of todo) {
+      idx++;
+      try {
+        const r = await fetch(m.url, { headers: { Authorization: auth }, redirect: 'follow' });
+        if (!r.ok) throw new Error('Twilio answered ' + r.status);
+        const buf = await r.arrayBuffer();
+        if (buf.byteLength > SMS_INTAKE_MEDIA_MAX_BYTES) throw new Error('photo is over 5 MB (' + Math.round(buf.byteLength / 1048576) + ' MB)');
+        const mime = String(m.type || r.headers.get('content-type') || 'image/jpeg').split(';')[0];
+        const ext = (mime.split('/')[1] || 'jpg').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'jpg';
+        const name = `tenant-text-${woId}-${idx}.${ext}`;
+        const up = await uploadFileToDrive(token, buf, name, mime, woFolder.id, propsRoot);
+        if (!up || !up.id) throw new Error('Drive upload failed');
+        await driveShareAnyone(token, up.id);
+        const ar = await addRow(env, 'Attachments', { WO_ID: woId, File_Name: name, File_Type: 'photo', Drive_File_ID: up.id, Drive_URL: up.webViewLink || up.id, Mime_Type: mime, Created_Date: new Date().toISOString().split('T')[0], Active: 'TRUE' });
+        if (!ar || ar.status !== 200) throw new Error('Attachments row did not save');
+        parsed.photos_done = (parsed.photos_done || []).concat([m.url]); saved++;
+      } catch (e) { errors.push('photo ' + idx + ': ' + String((e && e.message) || e).slice(0, 120)); }
+    }
+    if (woFolder.webViewLink) { await updateWOField(env, woId, 'Drive_Folder_URL', woFolder.webViewLink); await updateWOField(env, woId, 'Drive_Folder_ID', woFolder.id); }
+  } catch (e) { errors.push(String((e && e.message) || e).slice(0, 200)); }
+  const total = media.length, done = (parsed.photos_done || []).length;
+  parsed.photos_saved = done;
+  const reason = errors.length ? `${done} of ${total} photos saved (${errors.join('; ').slice(0, 300)})` : '';
+  try { await updateRow(env, INTAKE_TAB, row.ID, { Parsed_JSON: JSON.stringify(parsed).slice(0, 45000), Reason: reason }); }
+  catch (e) { errors.push('row note not saved: ' + String((e && e.message) || e).slice(0, 100)); }
+  if (errors.length) await smsIntakeFail(env, 'sms_intake_photos', `${done} of ${total} texted photos were saved to ${woId}: ${errors.join('; ').slice(0, 300)}`, { queue_id: String(row.ID), wo_id: woId }, 'P2');
+  return { total, saved: done, failed: total - done, errors };
+}
+// POST /sms-intake/retry-photos {id}
+async function smsIntakeRetryPhotos(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (!row.WO_ID || !['Created', 'Added'].includes(row.Status)) return json({ error: 'no work order yet' }, 409);
+  return json({ success: true, wo_id: row.WO_ID, photos: await smsIntakeCopyPhotos(env, row, row.WO_ID) });
+}
+// POST /sms-intake/add-to-wo {id, wo_id}
+async function smsIntakeAddToWO(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status === 'Added' && row.WO_ID === String(body.wo_id)) return json({ success: true, duplicate: true, wo_id: row.WO_ID });
+  if (row.Status !== 'Draft') return json({ error: 'only a waiting request can be added to a work order (this one is ' + row.Status + ')' }, 409);
+  const wo = (await fetchTab(env, 'Work_Orders')).find(w => String(w.ID) === String(body.wo_id));
+  if (!wo) return json({ error: 'work order not found: ' + body.wo_id }, 404);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(row.Tenant_ID));
+  const who = tenant ? (smsIntakeFirstName(tenant) + ' ' + String(tenant.Last_Name || '')).trim() : 'tenant';
+  const nr = await addWONote(env, { wo_id: wo.ID, note: String(row.Raw_Body || '(photo only)').slice(0, SMS_INTAKE_MAX_TEXT), author: who + ' (by text)', author_role: 'tenant-text' });
+  const nj = await nr.json();
+  if (nr.status !== 200 || (nj && nj.error)) { await smsIntakeFail(env, 'sms_intake_add_note', 'Could not add a tenant text to ' + wo.ID + ': ' + JSON.stringify(nj).slice(0, 200), { queue_id: String(row.ID) }, 'P1'); return json({ success: false, error: (nj && nj.error) || 'note not added' }, 500); }
+  await smsIntakeMark(env, row, { Status: 'Added', WO_ID: wo.ID });
+  return json({ success: true, wo_id: wo.ID, photos: await smsIntakeCopyPhotos(env, Object.assign({}, row, { Status: 'Added' }), wo.ID) });
+}
+// POST /sms-intake/dismiss {id, reason}  /  POST /sms-intake/restore {id}  - nothing is ever deleted
+async function smsIntakeDismiss(env, body) {
+  const reason = String((body && body.reason) || '').trim().toLowerCase();
+  if (!SMS_INTAKE_DISMISS_REASONS.includes(reason)) return json({ error: 'reason required: ' + SMS_INTAKE_DISMISS_REASONS.join(', ') }, 400);
+  const row = await smsIntakeRowFor(env, body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status === 'Dismissed') return json({ success: true, duplicate: true });
+  if (!['Draft', 'Parked', 'Error'].includes(row.Status)) return json({ error: 'this request is ' + row.Status }, 409);
+  await smsIntakeMark(env, row, { Status: 'Dismissed', Reason: 'dismissed: ' + reason + (row.Status === 'Parked' ? ' (was parked: ' + row.Reason + ')' : '') });
+  return json({ success: true });
+}
+async function smsIntakeRestore(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status !== 'Dismissed') return json({ error: 'only a dismissed request can be restored' }, 409);
+  await smsIntakeMark(env, row, { Status: row.Tenant_ID ? 'Draft' : 'Parked', Reason: row.Tenant_ID ? '' : 'restored: unknown number' });
+  return json({ success: true });
+}
+// POST /sms-intake/link {id, tenant_id} - a parked row (unknown number) becomes a normal draft for that tenant.
+async function smsIntakeLink(env, body) {
+  const row = await smsIntakeRowFor(env, body && body.id);
+  if (!row) return json({ error: 'request not found' }, 404);
+  if (row.Status !== 'Parked') return json({ error: 'only a parked request can be linked' }, 409);
+  const tenant = (await fetchTab(env, 'Tenants')).find(t => String(t.ID) === String(body.tenant_id));
+  if (!tenant) return json({ error: 'tenant not found' }, 404);
+  const [properties, units] = await fetchTabs(env, ['Properties', 'Units']);
+  const property = properties.find(p => String(p.ID) === String(tenant.Property_ID));
+  const unit = tenant.Unit_ID ? units.find(u => String(u.ID) === String(tenant.Unit_ID)) : null;
+  await smsIntakeMark(env, row, { Status: 'Draft', Reason: '', Tenant_ID: tenant.ID, Property_ID: property ? property.ID : '', Unit_ID: tenant.Unit_ID || '', Address_Raw: property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : '' });
+  return json({ success: true });
+}
+// GET /sms-intake/media?id=&n= - admin-only proxy for one texted photo (never a public link). Only photos listed on the row can be fetched.
+async function smsIntakeMediaProxy(env, url) {
+  const row = await smsIntakeRowFor(env, url.searchParams.get('id'));
+  if (!row) return json({ error: 'request not found' }, 404);
+  const media = smsIntakeJson(row.Media_JSON, []);
+  const m = media[parseInt(url.searchParams.get('n') || '0', 10)];
+  if (!m) return json({ error: 'no such photo on this request' }, 404);
+  if (!env.TWILIO_API_SID || !env.TWILIO_API_KEY) return json({ error: 'Twilio API key not configured' }, 503);
+  const r = await fetch(m.url, { headers: { Authorization: smsIntakeBasicAuth(env) }, redirect: 'follow' });
+  if (!r.ok) return json({ error: 'Twilio answered ' + r.status + ' (photos expire after a while)' }, 502);
+  const buf = await r.arrayBuffer();
+  if (buf.byteLength > SMS_INTAKE_MEDIA_MAX_BYTES) return json({ error: 'photo is over 5 MB' }, 413);
+  return new Response(buf, { headers: { 'Content-Type': String(m.type || r.headers.get('content-type') || 'image/jpeg').split(';')[0], 'Cache-Control': 'private, no-store' } });
 }
 
 // POST /workorder/self-serve { vendor_id, property_id, trade?, description, approval_source,
@@ -9161,7 +11005,7 @@ function addonMissingPhotoItems(items, photoRows) {
   return (Array.isArray(items) ? items : []).map(it => it.index).filter(ix => !have.has(String(ix)));
 }
 
-function addonParseItems(child) { try { const a = JSON.parse(child.Addon_Items_JSON || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } }
+function addonParseItems(child, env) { const a = parseJsonCell(child.Addon_Items_JSON, [], { env, where: 'addonParseItems', ref: String((child && child.ID) || ''), severity: 'P1' }); return Array.isArray(a) ? a : []; }
 function addonLatestEstimate(estimates, woId) {
   const v = (estimates || []).filter(e => e.WO_ID === woId && e.Active !== 'FALSE');
   return v.length ? v.reduce((a, b) => (parseInt(a.Version) || 0) > (parseInt(b.Version) || 0) ? a : b) : null;
@@ -9199,7 +11043,7 @@ async function addonStart(env, body, callerRole, callerSessionId) {
   if (created.duplicate) {
     // double-tap: hand back the child that already exists
     const existing = findWO(await fetchTab(env, 'Work_Orders'), childId);
-    const stored = existing ? addonParseItems(existing) : [];
+    const stored = existing ? addonParseItems(existing, env) : [];
     return json({ success: true, duplicate: true, child_wo_id: childId, items: (stored.length ? stored : v.items).map(it => ({ index: it.index, desc: it.desc })) });
   }
   try { await assignVendor(env, { wo_id: childId, vendor_id: vendorId, notify: false }); } catch (e) { /* surfaced by the field check below */ }
@@ -9230,7 +11074,7 @@ async function addonSubmit(env, body, callerRole, callerSessionId) {
   if (status === 'Withdrawn') return json({ error: 'This additional work was withdrawn' }, 400);
   if (status !== 'Draft' && status !== 'Submitted') return json({ error: 'This job is not an additional-work draft' }, 400);
 
-  const items = addonParseItems(child);
+  const items = addonParseItems(child, env);
   if (!items.length) return json({ error: 'Draft has no items' }, 400);
   const missing = addonMissingPhotoItems(items, attachments.filter(a => a.WO_ID === childId));
   if (missing.length) return json({ error: 'Every item needs at least one photo', missing_items: missing }, 400);
@@ -9270,7 +11114,7 @@ async function addonWithdraw(env, body, callerRole, callerSessionId) {
     const es = String((est && est.Status) || 'Pending');
     if (!['Pending', 'Needs Info', ''].includes(es)) return json({ error: 'Too late to withdraw — this was already ' + es }, 400);
   } else if (status !== 'Draft') return json({ error: 'This job is not additional work' }, 400);
-  try { await ensureColumns(env, 'Work_Orders', WO_VOID_COLUMNS); } catch (_) {}
+  try { await ensureColumns(env, 'Work_Orders', WO_VOID_COLUMNS); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   const now = new Date().toISOString();
   await updateWOFields(env, childId, {
     Voided: 'TRUE', Void_Reason: 'Other', Void_Reason_Detail: 'Additional work withdrawn by vendor', Voided_By: 'vendor:' + vendorId, Voided_Date: now,
@@ -9317,8 +11161,8 @@ async function addonList(env, url, callerRole, callerSessionId) {
   const out = children.map(c => {
     const est = addonLatestEstimate(estimates, c.ID);
     const photos = addonPhotosByItem(attachments, c.ID);
-    let lines = []; try { lines = JSON.parse((est && est.Line_Items) || '[]'); } catch (_) {}
-    const items = addonParseItems(c).map(it => {
+    let lines = parseJsonCell(est && est.Line_Items, [], { env, where: 'addonList:Line_Items', ref: String(c.ID || ''), severity: 'P1' });
+    const items = addonParseItems(c, env).map(it => {
       const line = lines.find(l => l && Number(l.addon_item) === it.index) || {};
       const ph = photos[String(it.index)] || [];
       return { index: it.index, desc: it.desc, desc_en: line.desc_en || '', photo_count: ph.length, photos: ph };
@@ -9378,6 +11222,7 @@ async function addonOwnerNotice(env, body) {
   const childId = String((body && body.child_wo_id) || '').trim();
   if (!childId) return json({ error: 'child_wo_id required' }, 400);
   const preview = !(body && body.preview === false);
+  const req = {};   // Phase 2: one report per problem per request
   const [workorders, estimates, attachments, properties, owners, unitsAll] = await fetchTabs(env, ['Work_Orders', 'Estimates', 'Attachments', 'Properties', 'Owners', 'Units']);
   const child = findWO(workorders, childId);
   if (!child || !addonIsChild(child)) return json({ error: 'Additional-work job not found' }, 404);
@@ -9390,9 +11235,10 @@ async function addonOwnerNotice(env, body) {
   const property = properties.find(p => String(p.ID) === String(child.Property_ID)) || null;
   const owner = property ? owners.find(o => String(o.ID) === String(property.Owner_ID)) : null;
   if (!owner) return json({ error: 'No owner found for this property' }, 400);
-  let lines = []; try { lines = JSON.parse((est && est.Line_Items) || '[]'); } catch (_) {}
+  let lines = [], linesUnreadable = false;
+  try { lines = JSON.parse((est && est.Line_Items) || '[]'); } catch (e) { linesUnreadable = true; await softFail(env, 'addonOwnerNotice:lineItems', e, { req, severity: 'P1', ref: childId, source: 'parse', context: 'the owner notice was built without the saved estimate lines' }); }
   const photos = addonPhotosByItem(attachments, childId);
-  const items = addonParseItems(child);
+  const items = addonParseItems(child, env);
   const itemTexts = items.map(it => {
     const line = lines.find(l => l && Number(l.addon_item) === it.index) || {};
     return englishOnly(line.desc_en || it.desc);
@@ -9407,7 +11253,9 @@ async function addonOwnerNotice(env, body) {
   if (!ownerEmail) warnings.push('Owner has no email on file — no email will be sent.');
   if (String(owner.Notify_Method || 'sms') === 'none') warnings.push('Owner notification method is set to none.');
   if (String(parent.Managed_By || '') === 'Owner') warnings.push('This job is marked owner-managed.');
-  let _cfg = {}; try { _cfg = await fetchConfig(env); } catch (_) {}
+  if (linesUnreadable) warnings.push('The saved estimate lines could not be read, so this notice uses the item descriptions only.');
+  let _cfg = {};
+  try { _cfg = await fetchConfig(env); } catch (e) { warnings.push('Settings could not be read, so the email and text switches were checked against empty settings (nothing will be emailed).'); await softFail(env, 'addonOwnerNotice:config', e, { req, severity: 'P1', ref: childId, source: 'read' }); }
   const emailGate = addonEmailGate({ cfg: _cfg, property, owner });
   if (!emailGate.ok) warnings.push('Email will NOT be sent: ' + emailGate.reason + '.');
   const already = String(child.Addon_Owner_Notified_Date || '').trim();
@@ -9419,17 +11267,21 @@ async function addonOwnerNotice(env, body) {
   let smsResult = { sent: false, reason: 'no owner phone' };
   if (owner.Phone) {
     try { smsResult = await smsGatedSend(env, { wo_id: parent.ID, message_type: 'owner_addon_notice', recipient_type: 'owner', owner, property, message_body: msg.sms }); }
-    catch (e) { smsResult = { sent: false, reason: String((e && e.message) || e) }; }
+    catch (e) { smsResult = { sent: false, reason: String((e && e.message) || e) }; await softFail(env, 'addonOwnerNotice:sms', e, { req, severity: 'P0', ref: childId, source: 'send', context: 'owner text for additional work' }); }
   }
   let emailResult = { sent: false, reason: 'no owner email' };
   if (ownerEmail && !emailGate.ok) emailResult = { sent: false, reason: emailGate.reason };
   else if (ownerEmail) {
-    try { const _er = await gmailSendEmail(env, { to: ownerEmail, subject: msg.subject, html: msg.html, recipientType: 'owner' }); emailResult = (_er && _er.sent === false) ? { sent: false, staged: !!_er.staged, reason: _er.note || 'not sent' } : { sent: true }; }
-    catch (e) { emailResult = { sent: false, reason: String((e && e.message) || e) }; }
+    try { const _er = await gmailSendEmail(env, { to: ownerEmail, subject: msg.subject, html: msg.html, recipientType: 'owner', woId: parent.ID, messageType: 'owner_addon_notice' }); emailResult = (_er && _er.sent === false) ? { sent: false, staged: !!_er.staged, reason: _er.note || 'not sent' } : { sent: true }; }
+    catch (e) { emailResult = { sent: false, reason: String((e && e.message) || e) }; await softFail(env, 'addonOwnerNotice:email', e, { req, severity: 'P0', ref: childId, source: 'send', context: 'owner email for additional work' }); }
   }
   const anyOut = !!(smsResult && (smsResult.sent || smsResult.held_for_quiet_hours)) || emailResult.sent;
-  if (anyOut) { try { await updateWOFields(env, childId, { Addon_Owner_Notified_Date: new Date().toISOString() }); } catch (_) {} }
-  try { await logWOAudit(env, childId, 'admin', 'admin', 'Addon_Owner_Notified', '', anyOut ? 'sent' : 'not sent', 'Owner information notice'); } catch (_) {}
+  if (anyOut) {
+    try { await updateWOFields(env, childId, { Addon_Owner_Notified_Date: new Date().toISOString() }); }
+    catch (e) { warnings.push('The notice went out but the "owner notified" date could not be saved. Check before sending it again.'); await softFail(env, 'addonOwnerNotice:stamp', e, { req, severity: 'P1', ref: childId, source: 'write', context: 'the owner was told but Addon_Owner_Notified_Date is blank, so a second send is not blocked' }); }
+  }
+  try { await logWOAudit(env, childId, 'admin', 'admin', 'Addon_Owner_Notified', '', anyOut ? 'sent' : 'not sent', 'Owner information notice'); }
+  catch (e) { await softFail(env, 'addonOwnerNotice:audit', e, { req, severity: 'P2', ref: childId, source: 'write' }); }
   return json({ success: true, sms: { sent: !!(smsResult && smsResult.sent), held_for_quiet_hours: !!(smsResult && smsResult.held_for_quiet_hours), gate_snapshot: (smsResult && (smsResult.gate_snapshot || smsResult.reason)) || '' }, email: emailResult, warnings });
 }
 
@@ -9478,7 +11330,7 @@ async function woVoid(env, body) {
   const combinedInto = reason === 'Combined' ? (body.combined_into_wo_id || '') : '';
   if (reason === 'Combined' && !combinedInto) return json({ error: 'combined_into_wo_id required when reason is Combined' }, 400);
 
-  try { await ensureColumns(env, 'Work_Orders', WO_VOID_COLUMNS); } catch (_) {}
+  try { await ensureColumns(env, 'Work_Orders', WO_VOID_COLUMNS); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   const workorders = await fetchTab(env, 'Work_Orders');
   const wo = findWO(workorders, woId);
   if (!wo) return json({ error: 'WO not found' }, 404);
@@ -9514,6 +11366,44 @@ async function woVoid(env, body) {
     }
   }
   return json({ success: true });
+}
+
+// ── AFTER-PHOTO SKIP (Nov 30 2026, Brett's ask: PR 1 of WO_SILENT_MODE_PHOTO_SKIP) ───────────────────────────────────────
+// The required AFTER photo (vendor-job-order.js missingForBill) can be skipped. Brett: any work order, one tap, no reason needed.
+// A vendor: only a work order assigned to them (vendorWriteScopeDenied), a reason is required, and a vendor can NEVER clear a skip
+// Brett set. Either way WO_Audit gets a row. A vendor skip is flagged to Brett on screen (badge on the card, detail and Review Bills);
+// never a text (standing rule R-1). The rule itself stays client-side, as before; this only records the skip.
+const AFTER_PHOTO_SKIP_COLUMNS = ['After_Photo_Skip', 'After_Photo_Skip_Reason', 'After_Photo_Skip_At'];
+// PURE. Decide what a skip request may do. cur = the WO's current After_Photo_Skip ('' | 'admin' | 'vendor').
+// Returns { ok:false, status, error } or { ok:true, fields, audit:{ old, new, note } }.
+function afterPhotoSkipPlan(cur, role, skip, reason, nowIso) {
+  const who = role === 'vendor' ? 'vendor' : 'admin';
+  const was = String(cur || '').trim();
+  const why = String(reason || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (skip) {
+    if (who === 'vendor' && why.length < 3) return { ok: false, status: 400, error: 'A reason is required to skip the after photo. / Se requiere un motivo para omitir la foto final.' };
+    // A vendor skip never overwrites an admin skip (Brett's skip stays Brett's): nothing to write.
+    if (was === 'admin' && who === 'vendor') return { ok: true, fields: null, audit: null };
+    return { ok: true, fields: { After_Photo_Skip: who, After_Photo_Skip_Reason: why, After_Photo_Skip_At: nowIso }, audit: { old: was, new: who, note: why || 'skipped' } };
+  }
+  if (!was) return { ok: true, fields: null, audit: null };          // nothing to undo
+  if (who === 'vendor' && was === 'admin') return { ok: false, status: 403, error: 'Ridge Co turned off the after photo for this job, so you cannot change it. / Ridge Co omitió la foto final de este trabajo; usted no puede cambiarlo.' };
+  return { ok: true, fields: { After_Photo_Skip: '', After_Photo_Skip_Reason: '', After_Photo_Skip_At: '' }, audit: { old: was, new: '', note: 'after photo required again' } };
+}
+async function woAfterPhotoSkip(env, body) {
+  const woId = String(body.wo_id || '').trim(); if (!woId) return json({ error: 'wo_id required' }, 400);
+  const skip = body.skip === true || body.skip === 'true';
+  try { await ensureColumns(env, 'Work_Orders', AFTER_PHOTO_SKIP_COLUMNS); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'WO not found' }, 404);
+  const role = String(body.updated_by_role || 'admin') === 'vendor' ? 'vendor' : 'admin';
+  const changedBy = body.updated_by || role;
+  const plan = afterPhotoSkipPlan(wo.After_Photo_Skip, role, skip, body.reason, new Date().toISOString());
+  if (!plan.ok) return json({ error: plan.error }, plan.status);
+  if (!plan.fields) return json({ success: true, after_photo_skip: '', unchanged: true });
+  await updateWOFields(env, woId, plan.fields);
+  await logWOAudit(env, woId, changedBy, role, 'After_Photo_Skip', plan.audit.old, plan.audit.new, plan.audit.note);
+  return json({ success: true, after_photo_skip: plan.fields.After_Photo_Skip, reason: plan.fields.After_Photo_Skip_Reason });
 }
 
 async function woUnvoid(env, body) {
@@ -9570,7 +11460,7 @@ async function woBulkVoid(env, body) {
   const combinedInto = reason === 'Combined' ? String(body.combined_into_wo_id || '') : '';
   if (reason === 'Combined' && !combinedInto) return json({ error: 'combined_into_wo_id required when reason is Combined' }, 400);
 
-  try { await ensureColumns(env, 'Work_Orders', WO_VOID_COLUMNS); } catch (_) {}
+  try { await ensureColumns(env, 'Work_Orders', WO_VOID_COLUMNS); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   const workorders = await fetchTab(env, 'Work_Orders');
   if (combinedInto && !findWO(workorders, combinedInto)) return json({ error: `Target work order ${combinedInto} not found` }, 404);
 
@@ -9578,7 +11468,7 @@ async function woBulkVoid(env, body) {
   // issue at all; it just means the vendor-bill leg of the money check can't run (Customer_Charge
   // / QBO_Invoice_Number still do), same fail-open posture findRecentDuplicate uses.
   let vendorBills = [];
-  try { vendorBills = await fetchTab(env, 'Vendor_Bills'); } catch (e) {}
+  try { vendorBills = await fetchTab(env, 'Vendor_Bills'); } catch (e) { await softFail(env, 'woBulkVoid:Vendor_Bills', e, { severity: 'P1', source: 'read' }); }
 
   const changedBy = body.updated_by || 'admin', changedByRole = body.updated_by_role || 'admin';
   const voided = [], skipped = [];
@@ -9599,7 +11489,7 @@ async function woBulkVoid(env, body) {
     } catch (e) { skipped.push({ id, reason: e.message || 'Void failed' }); }
   }
 
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_bulk_void', Skill_Or_Endpoint: '/wo/bulk-void', Success: 'TRUE', Notes: `voided=${voided.length} skipped=${skipped.length}` }); } catch (_) {}
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_bulk_void', Skill_Or_Endpoint: '/wo/bulk-void', Success: 'TRUE', Notes: `voided=${voided.length} skipped=${skipped.length}` }); } catch (_) {} // silent-ok: telemetry is best effort, a logging miss must not fail the request
 
   return json({ success: true, voided, skipped, voided_count: voided.length, skipped_count: skipped.length });
 }
@@ -9707,7 +11597,7 @@ async function woCombine(env, body) {
   if (!combinedIds.length) return json({ error: 'combined_wo_ids required (at least one)' }, 400);
   if (combinedIds.includes(String(survivorId))) return json({ error: 'survivor_wo_id cannot also appear in combined_wo_ids' }, 400);
 
-  try { await ensureColumns(env, 'Work_Orders', WO_VOID_COLUMNS); } catch (_) {}
+  try { await ensureColumns(env, 'Work_Orders', WO_VOID_COLUMNS); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   const workorders = await fetchTab(env, 'Work_Orders');
   const survivor = findWO(workorders, survivorId);
   if (!survivor) return json({ error: `Survivor work order ${survivorId} not found` }, 404);
@@ -9823,7 +11713,7 @@ async function woCombine(env, body) {
       const msg = `Hi ${tenant.First_Name}, work order${combinedIds.length > 1 ? 's' : ''} ${idList} (${woJobLabel(survivorFresh)}) ${combinedIds.length > 1 ? 'were' : 'was'} combined into ${survivorId}. We're continuing to track it there. Ref: ${survivorId}.`;
       await smsGatedSend(env, { wo_id: survivorId, message_type: 'tenant_wo_combined', recipient_type: 'tenant', tenant, owner, property, message_body: msg });
     }
-  } catch (e) { /* non-fatal — combine already succeeded */ }
+  } catch (e) { await softFail(env, 'woCombine:tenantTexts', e, { severity: 'P0', ref: String(survivorId), source: 'send', context: 'the combine worked but the tenant text loop stopped; later tenants may not have been told' }); }   // the combine itself already succeeded, so this stays non-fatal
 
   // Owner ref notice (Sep 23 2026, Brett's follow-up) — Owner_WO_Ref is excluded from both
   // WO_COMBINE_RECONCILE_FIELDS and WO_COMBINE_MERGE_FIELDS (see the comment above
@@ -9859,9 +11749,9 @@ async function woCombine(env, body) {
         await smsGatedSend(env, { wo_id: survivorId, message_type: 'owner_wo_combined_ref', recipient_type: 'owner', owner, property, message_body: msg });
       }
     }
-  } catch (e) { /* non-fatal — combine already succeeded */ }
+  } catch (e) { await softFail(env, 'woCombine:ownerTexts', e, { severity: 'P0', ref: String(survivorId), source: 'send', context: 'the combine worked but the owner text did not go out' }); }   // the combine itself already succeeded, so this stays non-fatal
 
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_combine', Skill_Or_Endpoint: '/wo/combine', Success: 'TRUE', Notes: `survivor=${survivorId} combined=${combinedIds.join(',')}` }); } catch (_) {}
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_combine', Skill_Or_Endpoint: '/wo/combine', Success: 'TRUE', Notes: `survivor=${survivorId} combined=${combinedIds.join(',')}` }); } catch (_) {} // silent-ok: telemetry is best effort, a logging miss must not fail the request
 
   const mergedFieldsApplied = {};
   for (const f of WO_COMBINE_MERGE_FIELDS) if (Object.prototype.hasOwnProperty.call(fieldsToApply, f)) mergedFieldsApplied[f] = fieldsToApply[f];
@@ -9921,7 +11811,7 @@ async function findLockedVendorBillForWOs(env, woIds) {
   const relevant = vendorBills.filter(b => ids.has(String(b.WO_ID)) && b.Active !== 'FALSE');
   if (!relevant.length) return null;
   let invoiceReview = [];
-  try { invoiceReview = await fetchTab(env, 'Invoice_Review'); } catch (e) {}
+  try { invoiceReview = await fetchTab(env, 'Invoice_Review'); } catch (e) { await softFail(env, 'findLockedVendorBillForWOs:Invoice_Review', e, { severity: 'P1', source: 'read' }); }
   for (const bill of relevant) {
     if (vendorBillReassignLock(bill, invoiceReview)) return bill;
   }
@@ -10115,9 +12005,9 @@ async function woSplit(env, body) {
       const msg = `Hi ${tenant.First_Name}, work order ${originalId} (${woJobLabel(originalFresh)}) was split into ${createdWoIds.length > 1 ? 'work orders' : 'work order'} ${idList}. We're continuing to track your job across these. Ref: ${originalId}.`;
       await smsGatedSend(env, { wo_id: originalId, message_type: 'tenant_wo_split', recipient_type: 'tenant', tenant, owner, property, message_body: msg });
     }
-  } catch (e) { /* non-fatal — split already succeeded */ }
+  } catch (e) { await softFail(env, 'woSplit:tenantTexts', e, { severity: 'P0', ref: String(originalId), source: 'send', context: 'the split worked but the tenant text loop stopped; later tenants may not have been told' }); }   // the split itself already succeeded, so this stays non-fatal
 
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_split', Skill_Or_Endpoint: '/wo/split', Success: 'TRUE', Notes: `original=${originalId} new=${createdWoIds.join(',')}` }); } catch (_) {}
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_split', Skill_Or_Endpoint: '/wo/split', Success: 'TRUE', Notes: `original=${originalId} new=${createdWoIds.join(',')}` }); } catch (_) {} // silent-ok: telemetry is best effort, a logging miss must not fail the request
 
   return json({ success: true, original_wo_id: originalId, new_wo_ids: createdWoIds });
 }
@@ -10191,7 +12081,7 @@ const WO_DUP_ENSURE_COLUMNS = WO_BID_COLUMNS.concat(['Checklist', 'Managed_By', 
 // Completed_Date, Invoice_*, QBO_*, Customer_Charge, Deposit_*, Scope_ID, Approval_Stage,
 // Estimate_Revised, Current_Estimate, Hold_Reason, Drive_Folder_*, Void*, Parent_WO_ID,
 // Turnover_*, Recurring_*, Source, Intake_Message_ID, Share_Rev.
-const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes'];
+const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes', 'Notify_Mode'];
 const WO_DUP_TAP_TTL_MS = 8000;
 const __woDupTapCache = new Map();           // "source|vendor" -> { exp, newWoId }   (double-tap guard)
 let __woDupChain = Promise.resolve();        // per-isolate mutex for everything that changes group membership / appends a WO
@@ -10677,7 +12567,7 @@ async function sendVendorAssignEmail(env, { woId, wo, vendor, property, address,
   const mail = vendorAssignEmailBuild({ woId, trade: wo && wo.Trade, address, vendor, link: vendorPortalLink(woId) });
   let res;
   try {
-    res = await gmailSendEmail(env, { to: plan.to, subject: mail.subject, html: mail.html });
+    res = await gmailSendEmail(env, { to: plan.to, subject: mail.subject, html: mail.html, woId, recipientType: 'vendor', messageType: 'vendor_job_assigned' });
   } catch (e) {
     const msg = 'The new-work-order email to ' + (vendor.Name || vendor.ID || 'the vendor') + ' (' + plan.to + ') failed to send: ' + String((e && e.message) || e).slice(0, 200);
     try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'vendor_assign_email', ref: 'WO ' + woId, severity: 'P2', message: msg }); } catch (e2) { console.error('vendor_assign_email: reportFailure failed', e2 && e2.message); }
@@ -10686,8 +12576,9 @@ async function sendVendorAssignEmail(env, { woId, wo, vendor, property, address,
     return { status: 'failed', reason: msg + auditErr, language: mail.language };
   }
   const staged = !!(res && res.staged);
-  const outcome = staged ? 'skipped' : 'sent';
-  const reason = staged ? 'STAGING: emails are stubbed, so nothing was really sent' : 'Email sent to the vendor';
+  const silentSkip = !!(res && res.silent_blocked);
+  const outcome = (staged || silentSkip) ? 'skipped' : 'sent';
+  const reason = silentSkip ? 'No email sent: this is a Silent work order' : staged ? 'STAGING: emails are stubbed, so nothing was really sent' : 'Email sent to the vendor';
   let auditWarn = '';
   try { await logMessageAudit(env, { woId, channel: 'email', recipientName: vendor.Name || vendor.First_Name || '', recipientType: 'vendor', messageType: 'vendor_job_assigned', messageBody: mail.subject + '\n\n' + mail.html, outcome, notes: reason }); }
   catch (e) { auditWarn = ' — but it could not be written to the work order audit log'; try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'vendor_assign_email_audit', ref: 'WO ' + woId, severity: 'P3', message: 'Vendor assignment email went out but the audit row failed: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e4) { console.error('vendor_assign_email_audit: reportFailure failed', e4 && e4.message); } }
@@ -10961,6 +12852,8 @@ async function assignVendor(env, body, internal) {
   // Sep 28 2026 (recurring WOs): notify_tenant:false = vendor-only dispatch, no tenant text.
   // Defaults TRUE so every existing caller behaves exactly as before.
   const notifyTenantOnAssign = body.notify_tenant !== false;
+  // Nov 30 2026 (creation pop-up): ids Brett unticked. 'vendor_assigned' = the vendor's text AND email; 'tenant_assigned:<tenant id>' = that tenant's text.
+  const _skipAssign = woSkipSet(body), notifyVendor = notify && !_skipAssign.has('vendor_assigned');
   const [workorders, vendors, tenants, units, properties, owners] = await fetchTabs(env, [
     'Work_Orders','Vendors','Tenants','Units','Properties','Owners',
   ]);
@@ -10988,8 +12881,9 @@ async function assignVendor(env, body, internal) {
   // Outcome of the vendor text in plain words (Oct 12 2026, Duplicate Work Order): sent / held /
   // failed / skipped + WHY, returned to the caller so a text that did not go out is never silent.
   let vendorSmsDetail = { status: 'skipped', reason: notify ? 'Vendor has no phone number on file' : 'Notifications were turned off for this assignment' };
-  if (notify && !vendor.Phone) vendorSmsDetail = { status: 'failed', reason: 'Vendor has no phone number on file — no text was sent' };
-  if (notify && vendor.Phone) {
+  if (notify && !notifyVendor) vendorSmsDetail = { status: 'skipped', reason: 'Skipped at your request (unticked in the pop-up)' };
+  if (notifyVendor && !vendor.Phone) vendorSmsDetail = { status: 'failed', reason: 'Vendor has no phone number on file — no text was sent' };
+  if (notifyVendor && vendor.Phone) {
     const isSpanish = vendor.Language === 'es';
     // Access-gate: the lockbox code + tenant contact are NOT sent on dispatch — they unlock
     // once the vendor accepts in the portal. Accepting moves the status, which is what lets
@@ -11011,9 +12905,12 @@ async function assignVendor(env, body, internal) {
     const _mpFmt = _mpAssign ? '$' + _mpAssign.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) : '';
     const _mpLineEn = _mpAssign ? ` Max price: ${_mpFmt} — send a new estimate with your reason before going over.` : '';
     const _mpLineEs = _mpAssign ? ` Precio máximo: ${_mpFmt} — envíe un nuevo presupuesto con su razón antes de pasarse.` : '';
-    const msgEn = `[${body.wo_id}] New ${wo.Trade} job: ${wo.Description} (at ${address}). Log in to your vendor portal to accept or decline — the lockbox code & tenant contact unlock once you accept.${_mpLineEn}\n${link}`;
+    // Nov 21 2026: Twilio refuses a text over 1600 characters (WO-1214's combined description made Message_Queue 693 fail and the vendor never got it).
+    // Cap only what goes in the TEXT; the full description stays in the portal the link opens.
+    const _descText = String(wo.Description || '').length > 300 ? String(wo.Description).slice(0, 300).replace(/\s+\S*$/, '') + '... (full details in the portal)' : wo.Description;
+    const msgEn = `[${body.wo_id}] New ${wo.Trade} job: ${_descText} (at ${address}). Log in to your vendor portal to accept or decline — the lockbox code & tenant contact unlock once you accept.${_mpLineEn}\n${link}`;
     const msg = isSpanish
-      ? `[${body.wo_id}] Nuevo trabajo: ${wo.Trade} — ${wo.Description} en ${address}. Inicie sesión en su portal de proveedor para aceptar o rechazar — el código de la caja y el contacto del inquilino se desbloquean al aceptar.${_mpLineEs}\n${link}`
+      ? `[${body.wo_id}] Nuevo trabajo: ${wo.Trade} — ${_descText} en ${address}. Inicie sesión en su portal de proveedor para aceptar o rechazar — el código de la caja y el contacto del inquilino se desbloquean al aceptar.${_mpLineEs}\n${link}`
       : msgEn;
     // TWILIO_SMS_BUILD_BRIEF_v1.0 — vendor_job_assigned. Gated + queued via smsGatedSend;
     // the accept-gate withholding (lockbox/tenant contact) itself is unchanged, only the
@@ -11029,7 +12926,8 @@ async function assignVendor(env, body, internal) {
   // Same assignment, same notify switch. A repeat Assign to the SAME vendor whose email already went is not emailed twice.
   let vendorEmailDetail = { status: 'skipped', reason: 'Notifications were turned off for this assignment' };
   let vendorEmailSent = String(wo.Vendor_ID || '') === String(body.vendor_id) && String(wo.Status || '') === 'Assigned' && String(wo.Vendor_Email_Sent || '').toUpperCase() === 'TRUE';
-  if (notify && vendorEmailSent) vendorEmailDetail = { status: 'skipped', reason: 'This vendor already got the new-work-order email for this assignment' };
+  if (notify && !notifyVendor) vendorEmailDetail = { status: 'skipped', reason: 'Skipped at your request (unticked in the pop-up)' };
+  else if (notify && vendorEmailSent) vendorEmailDetail = { status: 'skipped', reason: 'This vendor already got the new-work-order email for this assignment' };
   else if (notify) {
     let _emailCfg = null;
     try { _emailCfg = await fetchConfig(env); }
@@ -11051,6 +12949,7 @@ async function assignVendor(env, body, internal) {
     // General job at the same address. CAP-036 #21: loops every tenant in the unit (was one).
     for (const tenant of woTenants) {
       if (!tenant?.Phone || !isTenantNotifiable(tenant, wo)) continue;
+      if (_skipAssign.has('tenant_assigned:' + tenant.ID)) continue;   // unticked in the pop-up
       const vendorPhoneDisplay = formatPhoneDisplay(vendor.Phone);
       const msg = SMS_MSG.tenantJobAssigned({ first: tenant.First_Name, label: woJobLabel(wo), vendorName: vendor.Name, vendorPhone: vendorPhoneDisplay, woId: body.wo_id });
       const r = await smsGatedSend(env, { wo_id: body.wo_id, message_type: 'tenant_job_assigned', recipient_type: 'tenant', tenant, owner, property, message_body: msg });
@@ -11062,7 +12961,7 @@ async function assignVendor(env, body, internal) {
   // Vendor nudge clock (Sep 14 2026) — starts on every successful assignment, notify or
   // silent, since it tracks actual work progress rather than whether a text went out.
   await createVendorNudgeClock(env, body.wo_id, body.vendor_id);
-  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_assign', Skill_Or_Endpoint:'/assign', Success:'TRUE', Latency_ms: Date.now()-_t0, Notes:`trade=${wo.Trade||''} vendor_sms=${vendorSMSSent} tenant_sms=${tenantSMSSent} vendor_email=${vendorEmailDetail.status} notify=${notify}` }); } catch (e) { console.error('wo_assign telemetry failed', e && e.message); }
+  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_assign', Skill_Or_Endpoint:'/assign', Success:'TRUE', Latency_ms: Date.now()-_t0, Notes:`trade=${wo.Trade||''} vendor_sms=${vendorSMSSent} tenant_sms=${tenantSMSSent} vendor_email=${vendorEmailDetail.status} notify=${notify}` }); } catch (e) { /* silent-ok: telemetry is best effort, the assignment result is returned to the caller */ console.error('wo_assign telemetry failed', e && e.message); }
   return json({ success: true, vendor_sms: vendorSMSSent, tenant_sms: tenantSMSSent, notified: notify, vendor_sms_detail: vendorSmsDetail, vendor_email_detail: vendorEmailDetail });
 }
 
@@ -11070,7 +12969,7 @@ async function assignVendor(env, body, internal) {
 // A vendor cannot mark a job Complete or submit an invoice until every checklist item is ticked or has a
 // reason code. Enforced here (the portal also checks first) so a stale page, a share link, or a direct
 // call cannot get around it. Hub/admin callers are not gated. Message is in the vendor's chosen language.
-function checklistUnresolvedItems(raw) { return parseChecklistItems(raw).filter(it => !it.done && !it.code); }
+function checklistUnresolvedItems(raw, env, ref) { return parseChecklistItems(raw, env, ref).filter(it => !it.done && !it.code); }
 
 function checklistGateMessage(count, action, lang) {
   const n = Number(count) || 0;
@@ -11082,11 +12981,11 @@ function checklistGateMessage(count, action, lang) {
 
 // Returns null when the vendor may proceed, else a ready-to-send 409 Response.
 async function checklistGateResponse(env, wo, vendorId, action, hintLang) {
-  const open = checklistUnresolvedItems(wo && wo.Checklist);
+  const open = checklistUnresolvedItems(wo && wo.Checklist, env, wo && wo.ID);
   if (!open.length) return null;
   let lang = String(hintLang || '').toLowerCase() === 'es' ? 'es' : 'en';
   if (vendorId) {
-    try { const v = (await fetchTab(env, 'Vendors')).find(x => String(x.ID) === String(vendorId)); if (v && String(v.Language || '').toLowerCase() === 'es') lang = 'es'; } catch (_) {}
+    try { const v = (await fetchTab(env, 'Vendors')).find(x => String(x.ID) === String(vendorId)); if (v && String(v.Language || '').toLowerCase() === 'es') lang = 'es'; } catch (e) { await softFail(env, 'checklistGateResponse:Vendors', e, { severity: 'P2', source: 'read' }); }
   }
   return json({ error: checklistGateMessage(open.length, action, lang), code: 'checklist_incomplete', unresolved: open.map(i => i.t), lang }, 409);
 }
@@ -11102,20 +13001,20 @@ function maxPriceNum(v) {
   return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
 }
 
-function estimateSubtotalOf(e) {
+function estimateSubtotalOf(e, env) {
   const s = parseFloat(String((e && e.Subtotal) == null ? '' : e.Subtotal).replace(/[$,\s]/g, ''));
   if (Number.isFinite(s)) return s;
-  try { return (JSON.parse((e && e.Line_Items) || '[]') || []).reduce((t, li) => t + (parseFloat(li && li.amount) || 0), 0); } catch (_) { return 0; }
+  { const li = parseJsonCell(e && e.Line_Items, [], { env, where: 'estimateSubtotalOf', ref: String((e && e.ID) || ''), severity: 'P1' }); return Array.isArray(li) ? li.reduce((t, x) => t + (parseFloat(x && x.amount) || 0), 0) : 0; }
 }
 
 // What the vendor may bill: the max price, or the latest APPROVED estimate for this WO if that is higher. 0 = no max set.
-function woMaxCeiling(wo, estimates) {
+function woMaxCeiling(wo, estimates, env) {
   const max = maxPriceNum(wo && wo.Max_Price);
   if (!max) return 0;
   const approved = (estimates || [])
     .filter(e => String(e.WO_ID) === String(wo.ID) && ['approved', 'converted'].includes(String(e.Status || '').trim().toLowerCase()))   // 'Converted' = approved and pushed into a proposal
     .sort((a, b) => (parseInt(b.Version || '0') || 0) - (parseInt(a.Version || '0') || 0));
-  return Math.max(max, approved.length ? estimateSubtotalOf(approved[0]) : 0);
+  return Math.max(max, approved.length ? estimateSubtotalOf(approved[0], env) : 0);
 }
 
 function maxPriceMoney(n) { return '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
@@ -11127,10 +13026,10 @@ async function maxPriceGateResponse(env, wo, vendorId, total, hintLang) {
   const amt = parseFloat(String(total == null ? '' : total).replace(/[$,\s]/g, ''));
   if (!Number.isFinite(amt) || amt <= max + 0.004) return null;
   let ceiling = max;
-  try { ceiling = woMaxCeiling(wo, await fetchTab(env, 'Estimates')); } catch (_) { ceiling = max; }
+  try { ceiling = woMaxCeiling(wo, await fetchTab(env, 'Estimates'), env); } catch (e) { await softFail(env, 'maxPriceGateResponse:Estimates', e, { severity: 'P1', ref: String((wo && wo.ID) || ''), source: 'read' }); ceiling = max; }
   if (amt <= ceiling + 0.004) return null;
   let lang = String(hintLang || '').toLowerCase() === 'es' ? 'es' : 'en';
-  if (vendorId) { try { const v = (await fetchTab(env, 'Vendors')).find(x => String(x.ID) === String(vendorId)); if (vendorWantsSpanish(v)) lang = 'es'; } catch (_) {} }
+  if (vendorId) { try { const v = (await fetchTab(env, 'Vendors')).find(x => String(x.ID) === String(vendorId)); if (vendorWantsSpanish(v)) lang = 'es'; } catch (e) { await softFail(env, 'maxPriceGateResponse:Vendors', e, { severity: 'P2', source: 'read' }); } }
   const msg = lang === 'es'
     ? 'Esta factura (' + maxPriceMoney(amt) + ') supera el precio máximo de este trabajo (' + maxPriceMoney(ceiling) + '). Acepte el precio máximo, o envíe un nuevo presupuesto con la razón de la diferencia.'
     : 'This invoice (' + maxPriceMoney(amt) + ') is over the max price for this job (' + maxPriceMoney(ceiling) + '). Accept the max price, or send a new estimate with the reason for the difference.';
@@ -11158,8 +13057,65 @@ async function setWoMaxPrice(env, body) {
   const after = findWO(await fetchTab(env, 'Work_Orders'), woId);
   const stored = String((after && after.Max_Price) || '');
   if (maxPriceNum(stored) !== maxPriceNum(val)) return json({ error: 'The max price did not save — please try again.', saved: false }, 500);
-  if (old !== stored) { try { await logWOAudit(env, woId, 'admin', 'admin', 'Max_Price', old, stored, val ? 'Max price set (vendor-facing)' : 'Max price cleared'); } catch (_) {} }
+  if (old !== stored) { try { await logWOAudit(env, woId, 'admin', 'admin', 'Max_Price', old, stored, val ? 'Max price set (vendor-facing)' : 'Max price cleared'); } catch (e) { await softFail(env, 'setWoMaxPrice:audit', e, { severity: 'P1', ref: woId, source: 'write' }); } }
   return json({ success: true, saved: true, wo_id: woId, max_price: stored });
+}
+
+// ── Status pop-up (Nov 30 2026, Brett) ───────────────────────────────────────────────────────────────────────
+// POST /status/preview {wo_id, status, hold_reason?, updated_by?} (admin only) -> the messages that changing this job to this status WOULD send:
+// { silent, items:[{ id, recipient_type, name, channel, kind_of_text, text }] }. Sends nothing, writes nothing. An empty list means no pop-up.
+// ids: tenant_completed:<tenantId>, admin_complete, tenant_accepted:<tenantId>, owner_complete, owner_on_hold. Brett unticks; the ids come back as
+// notify_skip on POST /status and updateStatus skips exactly those. It asks the same questions as updateStatus (same repeat-status rule, tenantsForDispatch,
+// isTenantNotifiable, shouldNotifyOwner, the same SMS_MSG builders, and smsGateEvalFor for the switches); test/wo-status-popup.test.mjs pins the two together.
+async function woStatusNotifyPlan(env, body) {
+  body = body || {};
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), body.wo_id);
+  if (!wo) return { notFound: true, silent: false, items: [] };
+  if (woIsSilent(wo)) return { silent: true, items: [] };
+  const status = String(body.status || '');
+  const repeat = String(wo.Status || '') === status;
+  const config = await fetchConfig(env);
+  const global = String(config.TWILIO_ENABLED || '').toUpperCase() === 'TRUE';
+  const [units, tenants, properties, owners] = await fetchTabs(env, ['Units', 'Tenants', 'Properties', 'Owners']);
+  const unit = units.find(u => u.ID === wo.Unit_ID), property = properties.find(p => p.ID === wo.Property_ID);
+  const owner = property ? owners.find(o => o.ID === property.Owner_ID) : null;
+  const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
+  const personName = (r) => r ? (r.Name || `${r.First_Name || ''} ${r.Last_Name || ''}`.trim() || r.Company || '') : '';
+  const open = (kind, rec) => smsGateEvalFor({ property, owner, tenant: kind === 'tenant' ? rec : undefined, message_type: '' }, kind, global, property).sendOk;
+  const items = [];
+  const dispatch = wo.Tenant_Notify_Updates !== 'FALSE' ? tenantsForDispatch(tenants, unit, wo) : [];
+  if (status === 'Complete') {
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, wo) || !open('tenant', t)) continue;
+      items.push({ id: 'tenant_completed:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', kind_of_text: 'tenant_job_completed', text: SMS_MSG.tenantJobCompleted({ first: t.First_Name, label: woJobLabel(wo), address, woId: body.wo_id }) });
+    }
+    if (config.admin_phone && !repeat && global) items.push({ id: 'admin_complete', recipient_type: 'admin', name: 'You (Brett)', channel: 'text', kind_of_text: 'admin_wo_complete', text: `${body.wo_id} marked Complete${body.updated_by ? ' (by ' + body.updated_by + ')' : ''}. ${woJobLabel(wo)} at ${address}. Pending invoice.` });
+  }
+  if (status === 'Accepted' && !repeat) {
+    for (const t of dispatch) {
+      if (!t.Phone || !isTenantNotifiable(t, wo) || !global) continue;
+      items.push({ id: 'tenant_accepted:' + t.ID, recipient_type: 'tenant', name: personName(t), channel: 'text', kind_of_text: 'tenant_accepted', text: `Hi ${t.First_Name}, a technician has accepted your ${woJobLabel(wo)} at ${address} and will contact you to schedule. Ref: ${body.wo_id}.` });
+    }
+  }
+  const ownerEvent = { Complete: 'Complete', 'On Hold': 'On_Hold' }[status];
+  if (ownerEvent && owner && owner.Phone && open('owner', owner) && await shouldNotifyOwner(env, wo, ownerEvent)) {
+    const holdReason = String(body.hold_reason || body.notes || '').trim();
+    const text = ownerEvent === 'On_Hold'
+      ? `Hi ${owner.First_Name}, ${body.wo_id} (${woJobLabel(wo)}) at ${address} is on hold: ${smsShort(holdReason, 80)}.`
+      : SMS_MSG.ownerJobComplete({ first: owner.First_Name, woId: body.wo_id, label: woJobLabel(wo), address });
+    items.push({ id: 'owner_' + ownerEvent.toLowerCase(), recipient_type: 'owner', name: personName(owner), channel: 'text', kind_of_text: ownerEvent === 'On_Hold' ? 'owner_job_on_hold' : 'owner_job_complete', text });
+  }
+  return { silent: false, items };
+}
+async function woStatusPreview(env, body) {
+  try {
+    const plan = await woStatusNotifyPlan(env, body || {});
+    if (plan.notFound) return json({ error: 'WO not found' }, 404);
+    return json({ success: true, silent: plan.silent, count: plan.items.length, items: plan.items });
+  } catch (e) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_status_preview', severity: 'P2', message: 'the status pop-up list could not be built: ' + String((e && e.message) || e).slice(0, 200) });
+    return json({ error: 'Could not work out which messages this would send: ' + String((e && e.message) || e).slice(0, 160) }, 500);
+  }
 }
 
 async function updateStatus(env, body) {
@@ -11187,6 +13143,7 @@ async function updateStatus(env, body) {
     if (_gate) return _gate;
   }
   const _repeatStatus = String(wo.Status || '') === String(body.status || '');   // D-16 item 4: the same status posted twice must not re-send the one-off texts
+  const _statusSkip = woSkipSet(body);   // Nov 30 2026: ids Brett unticked in the status pop-up (POST /status/preview); portal sessions cannot send this
   const fields = { Status: body.status };
   if (body.notes) {
     let statusNote = body.notes;
@@ -11201,7 +13158,7 @@ async function updateStatus(env, body) {
   if (body.status === 'Complete' || body.status === 'Pending Invoice')
     fields.Completed_Date = wo.Completed_Date || new Date().toISOString();
   if (body.status === 'On Hold') {
-    try { await ensureColumns(env, 'Work_Orders', ['Hold_Reason']); } catch (_) {}
+    try { await ensureColumns(env, 'Work_Orders', ['Hold_Reason']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
     fields.Hold_Reason = holdReason;
   }
   await updateWOFields(env, body.wo_id, fields);
@@ -11220,6 +13177,7 @@ async function updateStatus(env, body) {
     // to name — see tenantsForDispatch's comment for the real Lance/Emily case this fixes.
     if (wo.Tenant_Notify_Updates !== 'FALSE') for (const tenant of tenantsForDispatch(tenants, unit, wo)) {
       if (!isTenantNotifiable(tenant, wo)) continue;
+      if (_statusSkip.has('tenant_completed:' + tenant.ID)) continue;   // unticked in the pop-up
       // TWILIO_SMS_BUILD_BRIEF_v1.0 — tenant_job_completed. woJobLabel keeps two same-trade/
       // same-address jobs distinguishable in the text (see tenant_job_assigned's comment).
       // Sep 16 2026 (Brett): dropped the "reply or call us" line — inbound SMS from a tenant
@@ -11230,7 +13188,7 @@ async function updateStatus(env, body) {
       await smsGatedSend(env, { wo_id: body.wo_id, message_type: 'tenant_job_completed', recipient_type: 'tenant', tenant, owner, property, message_body: msg });
     }
     // D-16: the same status posted again (a double tap, a retry) must not text Brett twice. The transport also refuses an identical text inside 10 minutes.
-    if (config.admin_phone && !_repeatStatus) await smsReportIfFailed(env, 'sms_admin_complete', body.wo_id, await sendSMS(env, config.admin_phone, `${body.wo_id} marked Complete${body.updated_by ? ' (by '+body.updated_by+')' : ''}. ${woJobLabel(wo)} at ${address}. Pending invoice.`, { context: { wo_id: body.wo_id, message_type: 'admin_wo_complete', recipient_type: 'admin' } }));
+    if (config.admin_phone && !_repeatStatus && !_statusSkip.has('admin_complete')) await smsReportIfFailed(env, 'sms_admin_complete', body.wo_id, await sendSMS(env, config.admin_phone, `${body.wo_id} marked Complete${body.updated_by ? ' (by '+body.updated_by+')' : ''}. ${woJobLabel(wo)} at ${address}. Pending invoice.`, { context: { wo_id: body.wo_id, message_type: 'admin_wo_complete', recipient_type: 'admin' } }));
     await updateWOFields(env, body.wo_id, { Owner_Notified: 'PENDING' });
   }
   // Vendor accepted → notify the tenant that a technician has accepted and will reach out.
@@ -11242,6 +13200,7 @@ async function updateStatus(env, body) {
       if (!isTenantNotifiable(tenant, wo)) continue;
       const msg = `Hi ${tenant.First_Name}, a technician has accepted your ${woJobLabel(wo)} at ${address} and will contact you to schedule. Ref: ${body.wo_id}.`;
       if (_repeatStatus) continue;   // D-16: already Accepted - the tenant has been told
+      if (_statusSkip.has('tenant_accepted:' + tenant.ID)) continue;   // unticked in the pop-up
       const _ra = await sendSMS(env, tenant.Phone, msg, { context: { wo_id: body.wo_id, message_type: 'tenant_accepted', recipient_type: 'tenant' } });
       if (await smsReportIfFailed(env, 'sms_tenant_accepted', body.wo_id, _ra)) await logSMS(env, body.wo_id, 'tenant_accepted', tenant.ID, tenant.Phone, msg);
     }
@@ -11268,7 +13227,7 @@ async function updateStatus(env, body) {
   const ownerEvent = OWNER_STATUS_EVENTS[body.status];
   if (ownerEvent && owner?.Phone) {
     const notify = await shouldNotifyOwner(env, wo, ownerEvent);
-    if (notify) {
+    if (notify && !_statusSkip.has('owner_' + ownerEvent.toLowerCase())) {
       const ownerMsgs = {
         Complete: SMS_MSG.ownerJobComplete({ first: owner.First_Name, woId: body.wo_id, label: woJobLabel(wo), address }),
         On_Hold: `Hi ${owner.First_Name}, ${body.wo_id} (${woJobLabel(wo)}) at ${address} is on hold: ${smsShort(holdReason, 80)}.`,   // D-16: shortened
@@ -11279,7 +13238,7 @@ async function updateStatus(env, body) {
       if (r.sent) await updateWOFields(env, body.wo_id, { Owner_Notified: 'TRUE' });
     }
   }
-  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_status', Skill_Or_Endpoint:'/status', Success:'TRUE', Latency_ms: Date.now()-_t0, Notes:`status=${body.status||''}` }); } catch(_){}
+  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_status', Skill_Or_Endpoint:'/status', Success:'TRUE', Latency_ms: Date.now()-_t0, Notes:`status=${body.status||''}` }); } catch(_){} // silent-ok: telemetry is best effort, a logging miss must not fail the request
   return json({ success: true });
 }
 
@@ -11293,7 +13252,7 @@ async function saveChecklist(env, body) {
   const value = typeof body.checklist === 'string' ? body.checklist : JSON.stringify(body.checklist || []);
   await updateWOFields(env, body.wo_id, { Checklist: value });
   if (body.updated_by) {
-    try { await logWOAudit(env, body.wo_id, body.updated_by, body.updated_by_role || 'vendor', 'Checklist', '', 'updated', body.note || ''); } catch(_){}
+    try { await logWOAudit(env, body.wo_id, body.updated_by, body.updated_by_role || 'vendor', 'Checklist', '', 'updated', body.note || ''); } catch (e) { await softFail(env, 'saveChecklist:audit', e, { severity: 'P2', ref: String(body.wo_id), source: 'write' }); }
   }
   return json({ success: true });
 }
@@ -11342,7 +13301,7 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
     ]);
   }
   let tradeAccessDefaults = {};
-  try { tradeAccessDefaults = JSON.parse(config.Access_Trade_Defaults || '{}'); } catch(e) {}
+  tradeAccessDefaults = parseJsonCell(config.Access_Trade_Defaults, {}, { env, where: 'vendorWorkorders:Access_Trade_Defaults', ref: 'Access_Trade_Defaults', severity: 'P1' });
   // Voided is never shown to a vendor, regardless of include_closed — it isn't a closed
   // status a vendor should be able to page back to, it's a job that shouldn't have existed.
   const wos = workorders.filter(w => w.Vendor_ID === vendorId && w.Voided !== 'TRUE' && String(w.Addon_Status || '') !== 'Draft' && !(String(w.Type || '') === 'addon' && String(w.Parent_WO_ID || '').trim() && String(w.Approval_Stage || '') !== 'Approved') && (includeClosed || OPEN_WO_STATUSES.includes(w.Status)));
@@ -11462,7 +13421,67 @@ async function ownerWorkorders(env, url, callerRole, callerSessionId) {
   // and master key info stays vendor-only regardless.
   const enriched = wos.map(wo => enrichWO(wo, properties, units, tenants, keys, { omitLockbox: true, omitTenantPhone: true, ownerView: true, vendors }));
   enriched.sort((a, b) => new Date(b.Created_Date) - new Date(a.Created_Date));
-  return json(enriched);
+  // Owner allow-list (Nov 16 2026): an OWNER SESSION gets only the named fields (ownerPick), never the whole Work_Orders row.
+  return json(callerRole === 'owner' ? enriched.map(w => ownerPick(w, OWNER_WO_VIEW_FIELDS)) : enriched);
+}
+
+// ── OWNER READ ALLOW-LIST (Nov 16 2026, access fix 1 of 3) ─────────────────────────────────────────────────────
+// What was wrong: /owner-workorders sent an owner session the WHOLE Work_Orders row (enrichWO spreads `...wo`), so every column
+// went to the owner's browser even though owner.html shows only a few: Admin_Notes, Vendor_Admin_Notes, Entry_Notes, Hold_Reason,
+// Estimate_Revised, Addon_Amount / Addon_Items_JSON (the vendor's own prices), Deposit_* (vendor deposits), Customer_Charge,
+// QBO_Bill_Number, Invoice_Status, bid-group ids, the property's access notes and any column added later. /wo-audit sent every
+// history row, including the full text of messages to the vendor and to Brett ("Revised estimate ... from <vendor>: $1,300.00")
+// and edits to internal note fields. /owner-properties sent whole Properties / Units rows (lock codes, QuickBooks ids) and
+// /attachments listed vendor bill / invoice file rows.
+// The rule now: an OWNER SESSION response is built from the lists below. A field that is not named here does not leave the
+// server, so a new sheet column is hidden from owners until someone adds it here on purpose. The admin secret and internal
+// tokens (callerRole null) are unchanged. test/owner-allowlist.test.mjs fails if any owner route returns a field outside these.
+const OWNER_WO_VIEW_FIELDS = ['ID', 'Property_ID', 'Unit_ID', 'Type', 'Trade', 'Description', 'Priority', 'Status', 'Display_Status',
+  'Scheduled_Date', 'Scheduled_Window', 'Completed_Date', 'Created_Date', 'Created_By', 'Notes', 'Owner_WO_Ref', 'Managed_By',
+  'Tenant_Visible', 'Tenant_Notify_Created', 'Tenant_Notify_Updates',
+  'property_address', 'property_city', 'unit_label', 'tenant_name', 'vendor_name', 'vendor_trade'];
+const OWNER_PROPERTY_FIELDS = ['ID', 'Address', 'City', 'Market', 'Type', 'Unit_Count', 'Active'];
+const OWNER_UNIT_FIELDS = ['ID', 'Property_ID', 'Unit_Label', 'Active'];
+const OWNER_ATTACHMENT_FIELDS = ['WO_ID', 'File_Name', 'File_Type', 'Drive_File_ID', 'Drive_URL', 'Mime_Type', 'Created_Date', 'Active'];
+// Photos and receipts only (Brett, Sep 16 2026: owners may see receipts, never vendor invoices / bills). Any other type stays on the server.
+const OWNER_ATTACHMENT_TYPES = ['before', 'after', 'report', 'receipt', 'other', 'photo'];
+const OWNER_AUDIT_ROW_FIELDS = ['ID', 'WO_ID', 'Timestamp', 'Changed_By', 'Changed_By_Role', 'Field', 'Old_Value', 'New_Value', 'Notes'];
+const OWNER_AUDIT_MESSAGE_FIELDS = ['Channel', 'Recipient_Type', 'Message_Type', 'Outcome'];
+// History lines an owner may see: changes to the fields the owner page shows. Everything else (internal notes, prices, bills,
+// QuickBooks, bid groups, checklist, voids, any field added later) is left out.
+const OWNER_AUDIT_FIELDS = ['Status', 'Priority', 'Scheduled', 'Scheduled_Date', 'Scheduled_Window', 'Completed_Date', 'Trade', 'Description', 'Notes',
+  'Owner_WO_Ref', 'Managed_By', 'Tenant_Visible', 'Tenant_Notify_Created', 'Tenant_Notify_Updates'];
+// PURE. A new object holding only the allowed keys that exist on `row`.
+function ownerPick(row, allowed) {
+  const out = {};
+  if (!row || typeof row !== 'object') return out;
+  for (const k of allowed) if (Object.prototype.hasOwnProperty.call(row, k)) out[k] = row[k];
+  return out;
+}
+// PURE. The history rows an owner session may see, each cut down to the allowed columns.
+//   - a message row (a text / email the Hub sent) only when it went TO THE OWNER, and without its body;
+//   - a field-change row only when the field is one the owner page shows.
+function ownerAuditView(rows) {
+  const out = [];
+  for (const a of (rows || [])) {
+    if (!a) continue;
+    const field = String(a.Field || '');
+    const isMessage = !!String(a.Channel || '').trim() || field === 'SMS' || field === 'Email';
+    if (isMessage) {
+      if (String(a.Recipient_Type || '').toLowerCase() !== 'owner') continue;
+      out.push(ownerPick(a, OWNER_AUDIT_ROW_FIELDS.filter(k => k !== 'Old_Value' && k !== 'New_Value' && k !== 'Notes').concat(OWNER_AUDIT_MESSAGE_FIELDS)));
+      continue;
+    }
+    if (!OWNER_AUDIT_FIELDS.includes(field)) continue;
+    const row = ownerPick(a, OWNER_AUDIT_ROW_FIELDS);
+    // Nov 24 2026: an old Notes / Description value in the history must not carry the billing text the live field no longer
+    // shows (the WO-1253 kind: "$830.00 invoiced ... vendor paid $460.00"). Same filters as the live field.
+    if (field === 'Notes') { row.Old_Value = externalSafeNotes(row.Old_Value); row.New_Value = externalSafeNotes(row.New_Value); }
+    if (field === 'Description') { row.Old_Value = externalSafeText(row.Old_Value, true); row.New_Value = externalSafeText(row.New_Value, true); }
+    if ('Notes' in row) row.Notes = externalSafeNotes(row.Notes);
+    out.push(row);
+  }
+  return out;
 }
 
 function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], masterKeyHolders=[]) {
@@ -11570,12 +13589,83 @@ function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], 
   // Max price (Nov 5 2026): vendor-facing only. `...wo` above copies every column, so it is stripped here by default
   // and only the vendor portal view (vendorView) keeps it — tenant, owner and shared-link views never carry it.
   if (!opts.vendorView) delete base.Max_Price;
+  delete base.Notify_Mode;   // Silent work orders (Nov 30 2026): Brett's switch, never shown to a tenant, owner or vendor
+  // After-photo skip (Nov 30 2026): the reason is for Brett and the vendor only; tenant, owner and shared-link views never carry it.
+  if (opts.tenantView || opts.ownerView || opts.sharedView) { delete base.After_Photo_Skip; delete base.After_Photo_Skip_Reason; delete base.After_Photo_Skip_At; }
   // Tenants get the full technician contact (name+phone+trade) so they can coordinate
   // access directly once someone's assigned — that's the whole point of showing it.
   if (opts.tenantView) { delete base.access_notes; delete base.legacy_lockbox; base.lockboxes = []; }
   // Owners see WHO is on the job (name+trade) but not a direct line to the vendor — keeps
   // the vendor relationship mediated through Brett rather than owners going around him.
   if (opts.ownerView)  { delete base.Invoice_ID; base.Display_Status = base.Status === 'Pending Invoice' ? 'Complete' : base.Status; base.vendor_phone = ''; }
+  if (opts.tenantView || opts.ownerView || opts.vendorView || opts.sharedView || opts.viewingVendorId) { for (const k of Object.keys(base)) if (k.startsWith('Triage_')) delete base[k]; }   // queue #142: triage is Brett's, never tenant / owner / vendor facing
+  stripInternalNotes(base, opts, accessGated);   // queue #231 slice (a): mutates `base`
+  return stripExternalMoney(base, opts);
+}
+
+// Queue #231 slice (a) (Nov 24 2026): internal notes never reach an external view. enrichWO spreads every Work_Orders column
+// (`...wo`), and a bid-group copy carries Admin_Notes, Owner_Notes and Entry_Notes from the source job (WO_DUP_COPY_FIELDS), so a
+// vendor who was only asked to bid could read Brett's private notes and the owner's notes. Admin_Notes and Owner_Notes are Brett's
+// and the owner's: no vendor, tenant or shared-link view ever shows them (owner sessions are handled by the owner allow-list) (no page reads them; Vendor_Admin_Notes is the field
+// written FOR vendors and stays). Until the vendor has accepted the job (accessGated), Entry_Notes and the tenant's name are held
+// back too, the same rule as the lockbox and tenant phone (brief default for question 3: hidden until awarded).
+// PURE. Returns the same object with the fields removed.
+function stripInternalNotes(base, opts, accessGated) {
+  const o = opts || {};
+  // Owner views are not listed: an owner SESSION is cut down by the owner allow-list (ownerPick), and the admin secret previewing the
+  // owner route keeps the whole row on purpose (test/owner-allowlist.test.mjs).
+  const external = !!(o.tenantView || o.vendorView || o.sharedView || o.viewingVendorId);
+  if (!external) return base;
+  delete base.Admin_Notes; delete base.Owner_Notes;
+  if (o.vendorView && accessGated) {
+    delete base.Entry_Notes; delete base.WO_Contact_Name;
+    base.tenant_name = ''; base.tenant_record_name = '';
+  }
+  return base;
+}
+
+// Nov 24 2026 (Brett: "Vendor page shows payment info! This is never supposed to be possible."): WO-1253's vendor
+// portal showed "Scope Proposal billed — $830.00 invoiced (1774); vendor paid $460.00 ... instant-pay fee" because
+// enrichWO spreads every Work_Orders column (`...wo`), and the billing code appends those lines to Notes. enrichWO is
+// ONLY used for external views (vendor, tenant, owner, shared link), so EVERY one of them goes through this:
+//   • money/billing columns are dropped (Customer_Charge, Invoice_*, every Deposit_* column, QB_* ids);
+//   • any Notes line that mentions a dollar amount or billing/payment words is removed. Brett's own notes to the
+//     vendor survive; a line is only dropped when it reads as money. The admin Hub reads Work_Orders directly and
+//     still sees the full Notes. Max_Price stays (vendor-only, the vendor's own ceiling) and Vendor_Paid_Date stays
+//     (a date, no amount — it drives the vendor's own "Paid" badge).
+// Pass 2 (same day, full audit of all 256 live WOs): Invoice_Memo (customer invoice text, 104 WOs) and QBO_Invoice_Number
+// (118) were still going out, and 6 Descriptions carried vendor cost ("Consolidated vendor bill ($809.63 ...)", "Vendor
+// quote $650 ...") that owners and tenants read. Descriptions now lose any sentence / " — " segment that names a dollar
+// amount or vendor cost, in every external view; the rest of the job text stays.
+const EXTERNAL_HIDDEN_WO_FIELDS = ['Customer_Charge', 'Invoice_ID', 'Invoice_Number', 'Invoice_Date', 'Invoice_Total', 'Invoice_Memo', 'Vendor_Cost', 'Vendor_Bill_ID', 'Vendor_Bill_Number', 'Markup', 'Margin', 'Billing_Log'];
+const EXTERNAL_HIDDEN_WO_PREFIXES = ['Deposit_', 'QB_', 'QBO_'];
+// Two audiences: a vendor / tenant / shared link loses EVERY dollar figure (a customer price tells a vendor the margin).
+// An owner keeps Brett's prices to them (their own quote, e.g. "$175 if it matches my diagnosis") and loses only what
+// shows vendor cost or internal billing ("vendor bill ($809.63 ...)", "Vendor quote $650", "full $150.00 carried here").
+const EXTERNAL_DESC_MONEY_RE = /\$\s?\d|\d\s?(usd|dollars)\b|\bvendor (?:bill|quote|cost|price|paid|rate|pay)\b|markup|mark-up|margin|quickbooks|\bprofit\b|instant[- ]?pay/i;
+const OWNER_DESC_COST_RE = /\bvendor (?:bill|quote|cost|price|paid|rate|pay)\b|vendor.{0,40}\$\s?\d|\$\s?\d.{0,40}\bvendor\b|markup|mark-up|margin|quickbooks|\bprofit\b|instant[- ]?pay|carried here|booked on this work order|payout/i;
+function externalSafeText(text, ownerView) {
+  const src = String(text == null ? '' : text);
+  const RE = ownerView ? OWNER_DESC_COST_RE : EXTERNAL_DESC_MONEY_RE;
+  if (!RE.test(src)) return src;
+  const out = [];
+  for (const line of src.split('\n')) {
+    if (!line.trim()) { out.push(line); continue; }
+    const parts = line.split(/ (?:—|--) /).map(p => p.split(/(?<=[.!?])\s+(?=[A-Z0-9(\[$])/).filter(s => !RE.test(s)).join(' ')).filter(p => p.trim());
+    if (parts.length) out.push(parts.join(' — '));
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+const EXTERNAL_NOTE_MONEY_RE = /\$\s?\d|\d\s?(usd|dollars)\b|invoic|\bbilled\b|\bbilling\b|\bbill #|vendor (?:was )?paid|\bpaid \$|deposit|instant[- ]?pay|quickbooks|\bqb\b|markup|mark-up|margin|payout|pay run|customer charge|\bfee\b|\bfees\b|scope proposal billed|review bills/i;
+function externalSafeNotes(notes) {
+  return String(notes == null ? '' : notes).split('\n').filter(l => !EXTERNAL_NOTE_MONEY_RE.test(l)).join('\n').trim();
+}
+function stripExternalMoney(base, opts) {
+  for (const k of Object.keys(base)) {
+    if (EXTERNAL_HIDDEN_WO_FIELDS.includes(k) || EXTERNAL_HIDDEN_WO_PREFIXES.some(p => k.startsWith(p))) delete base[k];
+  }
+  if ('Notes' in base) base.Notes = externalSafeNotes(base.Notes);
+  for (const k of ['Description', 'Description_ES']) if (k in base) base[k] = externalSafeText(base[k], !!(opts && opts.ownerView));
   return base;
 }
 
@@ -11605,11 +13695,14 @@ async function saveBuildingInfo(env, body) {
   return json({ success: true, results });
 }
 
-async function ownerProperties(env, url) {
-  const ownerId = url.searchParams.get('owner_id');
+async function ownerProperties(env, url, callerRole) {
+  const ownerId = url.searchParams.get('owner_id');   // for an owner session the router has already forced this to the session's own id
   if (!ownerId) return json({ error: 'Missing owner_id' }, 400);
   const [properties, units] = await fetchTabs(env, ['Properties','Units']);
-  return json(properties.filter(p => p.Owner_ID === ownerId && p.Active !== 'FALSE').map(p => ({ ...p, units: units.filter(u => u.Property_ID === p.ID) })));
+  const mine = properties.filter(p => p.Owner_ID === ownerId && p.Active !== 'FALSE');
+  // Owner allow-list (Nov 16 2026): an owner session gets the address fields the page uses, never the whole row (lock codes, QuickBooks ids, access notes).
+  if (callerRole === 'owner') return json(mine.map(p => ({ ...ownerPick(p, OWNER_PROPERTY_FIELDS), units: units.filter(u => u.Property_ID === p.ID).map(u => ownerPick(u, OWNER_UNIT_FIELDS)) })));
+  return json(mine.map(p => ({ ...p, units: units.filter(u => u.Property_ID === p.ID) })));
 }
 
 async function saveCacheEntry(env, body) {
@@ -12005,11 +14098,10 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
   const allowIds = String(config.VENDOR_INVOICE_EMAIL_TEST_VENDOR_IDS || '').split(',').map(s => s.trim()).filter(Boolean);
   if (!allowIds.includes(String(vendorId))) return; // soft launch — not enabled for this vendor yet
 
-  const [vendors, wos, properties] = await Promise.all([
-    fetchTab(env, 'Vendors').catch(() => []),
-    fetchTab(env, 'Work_Orders').catch(() => []),
-    fetchTab(env, 'Properties').catch(() => []),
-  ]);
+  // Phase 2: a failed read used to look like "no such vendor" and the vendor silently got no confirmation. Now it is reported (P1) and the behaviour is unchanged (no email goes out on empty data).
+  const req = {};
+  const rd = async tab => (await fetchTabSoft(env, tab, { where: 'vendorInvoiceConfirm:read:' + tab, req, severity: 'P1' })).rows;
+  const [vendors, wos, properties] = await Promise.all([rd('Vendors'), rd('Work_Orders'), rd('Properties')]);
   const vendor = vendors.find(v => String(v.ID) === String(vendorId));
   if (!vendor) return;
 
@@ -12017,15 +14109,19 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
     // Ask once, via SMS (subject to the standing Config.TWILIO_ENABLED switch, same as every
     // other SMS in this file) — never re-nudge on every future bill while Email stays blank.
     if (!vendor.Email_Request_Sent_Date) {
-      try { await ensureColumns(env, 'Vendors', ['Email_Request_Sent_Date']); } catch (e) {}
+      try { await ensureColumns(env, 'Vendors', ['Email_Request_Sent_Date']); } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
       const vname = (vendor.First_Name || (vendor.Name || '').split(' ')[0] || '').trim();
       const msg = (vendor.Language === 'es')
         ? `Hola${vname ? ' ' + vname : ''}, no tenemos un correo electrónico registrado para usted. Agréguelo en su portal de proveedores de Ridge Co para recibir una copia de cada factura que envíe y la fecha de pago.`
         : `Hi${vname ? ' ' + vname : ''}, we don't have an email on file for you. Add one in your Ridge Co vendor portal so we can send you a copy of every invoice you submit and when payment is due.`;
-      try {
-        await sendSMS(env, vendor.Phone, msg);
-        await updateRow(env, 'Vendors', vendor.ID, { Email_Request_Sent_Date: new Date().toISOString().split('T')[0] });
-      } catch (e) {}
+      // Phase 2: a refused text (Twilio answers with plain JSON, it does not throw) must not stamp "asked", or the vendor is never asked again; a stamp that fails to save means he is asked on every bill.
+      let askErr = '';
+      try { askErr = sendFailure(await sendSMS(env, vendor.Phone, msg, { context: { wo_id: woId, message_type: 'vendor_email_request', recipient_type: 'vendor' } })); } catch (e) { askErr = String((e && e.message) || e).slice(0, 200); }
+      if (askErr) await softFail(env, 'vendorInvoiceConfirm:emailRequestSms', 'The "add your email" text to the vendor did not go out: ' + askErr, { req, severity: 'P0', ref: String(vendor.ID), source: 'send' });
+      else {
+        try { await updateRow(env, 'Vendors', vendor.ID, { Email_Request_Sent_Date: new Date().toISOString().split('T')[0] }); }
+        catch (e) { await softFail(env, 'vendorInvoiceConfirm:emailRequestStamp', e, { req, severity: 'P1', ref: String(vendor.ID), source: 'write', context: 'the vendor was texted but Email_Request_Sent_Date is blank, so he will be asked again on the next bill' }); }
+      }
     }
     return;
   }
@@ -12035,7 +14131,7 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
   const address = prop ? (prop.Address || '') : '';
   const isEs = vendor.Language === 'es';
   let description = wo.Description || '';
-  if (isEs && description) { try { const t = await translateText(env, description, 'English', 'Spanish'); if (t) description = t; } catch (e) {} }
+  if (isEs && description) { try { const t = await translateText(env, description, 'English', 'Spanish'); if (t) description = t; } catch (e) { await softFail(env, 'vendorInvoiceConfirm:translate', e, { req, severity: 'P2', ref: String(woId), source: 'translate', context: 'the Spanish email went out with the job description in English' }); } }
 
   const holidayMap = parseHolidayMap(config.US_HOLIDAYS);
   const submissionDate = String(billRow.Submitted_At || new Date().toISOString()).split('T')[0];
@@ -12049,7 +14145,7 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
 
   const base = String(env.WORKER_BASE_URL || 'https://maintenance-hub.brett-2f8.workers.dev').replace(/\/+$/, '');
   let fileToken = '';
-  try { fileToken = await makeSessionToken({ role: 'vendor', id: vendor.ID }, env.WORKER_SECRET); } catch (e) {}
+  try { fileToken = await makeSessionToken({ role: 'vendor', id: vendor.ID }, env.WORKER_SECRET); } catch (e) { await softFail(env, 'vendorInvoiceConfirm:fileToken', e, { req, severity: 'P1', ref: String(vendor.ID), source: 'auth', context: 'the confirmation email went out without links to the vendor\'s files' }); }
   const fileLink = (fileId) => `${base}/vendor-file/view?wo_id=${encodeURIComponent(woId)}&file_id=${encodeURIComponent(fileId)}&t=${encodeURIComponent(fileToken)}`;
 
   const linkRows = [];
@@ -12058,7 +14154,7 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
   }
   if (fileToken) {
     let receipts = [];
-    try { receipts = JSON.parse(billRow.Receipts_JSON || '[]'); } catch (e) {}
+    try { receipts = JSON.parse(billRow.Receipts_JSON || '[]'); } catch (e) { await softFail(env, 'vendorInvoiceConfirm:receipts', e, { req, severity: 'P2', ref: String(woId), source: 'parse', context: 'the confirmation email went out without receipt links' }); }
     (Array.isArray(receipts) ? receipts : []).forEach((r, i) => {
       if (!r || r.pay === 'account' || !r.url) return;
       const fid = driveIdFromUrl(r.url);
@@ -12096,10 +14192,10 @@ async function sendVendorInvoiceConfirmationEmail(env, billRow) {
   ];
   const subject = isEs ? `Hemos recibido su factura — OT ${woId}` : `We've received your invoice — WO ${woId}`;
   let emailOutcome = 'failed';
-  try { await gmailSendEmail(env, { to: vendor.Email, subject, html: html.filter(Boolean).join('\n') }); emailOutcome = 'sent'; } catch (e) { emailOutcome = 'failed'; throw e; }
+  try { const _vr = await gmailSendEmail(env, { to: vendor.Email, subject, html: html.filter(Boolean).join('\n'), woId, recipientType: 'vendor', messageType: 'vendor_invoice_confirmation' }); emailOutcome = (_vr && _vr.silent_blocked) ? 'skipped_silent' : 'sent'; } catch (e) { emailOutcome = 'failed'; await softFail(env, 'vendorInvoiceConfirm:send', e, { req, severity: 'P0', ref: String(woId), source: 'send', context: 'vendor invoice confirmation email' }); throw e; }
   finally {
     // Per-WO communication audit (Sep 20 2026) — same visibility as the SMS side (smsGatedSend).
-    try { await logMessageAudit(env, { woId, channel: 'email', recipientName: vendor.Name || vendor.First_Name || '', recipientType: 'vendor', messageType: 'vendor_invoice_confirmation', messageBody: subject + '\n\n' + html.filter(Boolean).join('\n'), outcome: emailOutcome }); } catch (e) {}
+    try { await logMessageAudit(env, { woId, channel: 'email', recipientName: vendor.Name || vendor.First_Name || '', recipientType: 'vendor', messageType: 'vendor_invoice_confirmation', messageBody: subject + '\n\n' + html.filter(Boolean).join('\n'), outcome: emailOutcome }); } catch (e) { await softFail(env, 'vendorInvoiceConfirm:audit', e, { req, severity: 'P2', ref: String(woId), source: 'write' }); }
   }
 }
 
@@ -12135,7 +14231,7 @@ async function ensureLoanLedgerTab(env) {
 // logic below can never create — it stops exactly at 0, see computeLoanDeduction).
 async function getVendorLoanBalance(env, vendorId) {
   let rows = [];
-  try { rows = await fetchTab(env, LOAN_LEDGER_TAB); } catch (e) { return 0; } // tab doesn't exist yet → no loans
+  try { rows = await fetchTab(env, LOAN_LEDGER_TAB); } catch (e) { if (!/unable to parse range|not found|does not exist/i.test(String((e && e.message) || e))) await softFail(env, 'getVendorLoanBalance:Loan_Ledger', e, { severity: 'P1', ref: String(vendorId || ''), source: 'read' }); return 0; } // tab doesn't exist yet → no loans; any other failure is reported
   return rows.filter(r => r.Active !== 'FALSE' && String(r.Vendor_ID) === String(vendorId))
     .reduce((sum, r) => sum + (parseFloat(r.Amount) || 0), 0);
 }
@@ -12294,37 +14390,37 @@ async function addVendorBill(env, body) {
       // A re-submit didn't create a second bill, but the hours it was built from still
       // belong to the bill that DID get created. Link them to that one rather than leaving
       // them loose and billable a second time.
-      try { await linkTimeEntriesToBill(env, body.time_entry_ids, String(dupe.ID || ''), dupeKey); } catch (e) {}
+      try { await linkTimeEntriesToBill(env, body.time_entry_ids, String(dupe.ID || ''), dupeKey); } catch (e) { await softFail(env, 'addVendorBill:linkHoursDupe', e, { severity: 'P1', ref: String(dupe.ID || ''), source: 'write', context: 'a re-submitted bill was recognised but its hours were not linked to it, so they stay billable a second time' }); }
       return json({ success: true, duplicate: true, id: String(dupe.ID || '') });
     }
   }
   // Vendor_Bills has no column for the vendor's own invoice number until something needs
   // one, and addRow maps by header — a write to a missing column stores nothing silently.
-  if (body.Vendor_Invoice_No) { try { await ensureColumns(env, 'Vendor_Bills', ['Vendor_Invoice_No']); } catch (e) {} }
+  if (body.Vendor_Invoice_No) { try { await ensureColumns(env, 'Vendor_Bills', ['Vendor_Invoice_No']); } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ } }
   // Same lazy pattern for the vendor's own invoice DATE (Aug 31 2026, invoice-OCR pre-fill —
   // Created_Date already means "the day this bill row was submitted," not the date printed on
   // the vendor's invoice, so this is a genuinely new fact, not a rename/reuse of an existing
   // column). Only touches the sheet when a caller actually sends one — neither the plain hourly/
   // flat bill flow nor the older vendor.html build ever did, so this is a no-op for them.
-  if (body.Vendor_Invoice_Date) { try { await ensureColumns(env, 'Vendor_Bills', ['Vendor_Invoice_Date']); } catch (e) {} }
+  if (body.Vendor_Invoice_Date) { try { await ensureColumns(env, 'Vendor_Bills', ['Vendor_Invoice_Date']); } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ } }
   // B-227 Phase 1/2: Payment_Method (reimburse_via_labor_bill default / separate_vendor_billpay /
   // credit_card_no_bill) — same lazy-ensureColumns pattern, only touches the sheet when a caller
   // actually sends one (the vendor portal doesn't send this field, so it stays untouched there).
-  if (body.Payment_Method) { try { await ensureColumns(env, 'Vendor_Bills', ['Payment_Method']); } catch (e) {} }
+  if (body.Payment_Method) { try { await ensureColumns(env, 'Vendor_Bills', ['Payment_Method']); } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ } }
   // Same pattern for the vendor's own invoice FILE (the actual document/photo, not just the
   // number) — B-fix Aug 17: vendors had no way to attach their invoice, only receipts had an
   // upload control. Drive_File_ID kept alongside the URL so the Hub can open it directly.
-  if (body.Invoice_File_URL) { try { await ensureColumns(env, 'Vendor_Bills', ['Invoice_File_URL', 'Invoice_File_ID']); } catch (e) {} }
+  if (body.Invoice_File_URL) { try { await ensureColumns(env, 'Vendor_Bills', ['Invoice_File_URL', 'Invoice_File_ID']); } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ } }
   // Invoice_Description — the customer-facing text (separate from Notes, which stays
   // private). Used directly on flat/no-time-entry bills, and as the lead-in when time
   // entries with their own Invoice_Description are also linked to this bill (buildInvoiceLines).
-  if (body.Invoice_Description) { try { await ensureColumns(env, 'Vendor_Bills', ['Invoice_Description']); } catch (e) {} }
+  if (body.Invoice_Description) { try { await ensureColumns(env, 'Vendor_Bills', ['Invoice_Description']); } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ } }
 
   // B-20260916-1930-k7: real time-of-day, for the vendor confirmation email + a genuine audit
   // trail — Created_Date is date-only (matches this tab's existing business-date convention),
   // Submitted_At captures the actual moment regardless of what the caller sends.
   if (!body.Submitted_At) body.Submitted_At = new Date().toISOString();
-  try { await ensureColumns(env, 'Vendor_Bills', ['Submitted_At']); } catch (e) {}
+  try { await ensureColumns(env, 'Vendor_Bills', ['Submitted_At']); } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
 
   // Hours logged on the job can BE the bill — that is the whole point when Brett is the
   // vendor. The ids ride in on the body but are not a Vendor_Bills column, so they come
@@ -12340,7 +14436,7 @@ async function addVendorBill(env, body) {
     try {
       const created = await res.clone().json();
       if (created && created.id) await linkTimeEntriesToBill(env, timeIds, String(created.id), body.WO_ID || body.wo_id);
-    } catch (e) { /* the bill is saved; the link is not worth losing it over */ }
+    } catch (e) { await softFail(env, 'addVendorBill:linkHours', e, { severity: 'P1', ref: String(body.WO_ID || body.wo_id || ''), source: 'write', context: 'the bill saved but its hours were not marked spent, so they may be billed again' }); }   // the bill itself is saved, so it is not failed
   }
   // Automation: entering a bill moves the WO to Complete (if still pre-complete).
   try {
@@ -12353,11 +14449,11 @@ async function addVendorBill(env, body) {
         await updateWOFields(env, woKey, { Status: 'Complete', Completed_Date: wo.Completed_Date || new Date().toISOString().split('T')[0] });
       }
     }
-  } catch(e) { /* non-fatal: bill is still saved */ }
+  } catch(e) { await softFail(env, 'addVendorBill:markComplete', e, { severity: 'P1', ref: String(body.WO_ID || body.wo_id || ''), source: 'write', context: 'the bill saved but the Work Order was not moved to Complete' }); }   // the bill itself is saved
   // B-20260916-1930-k7: vendor invoice confirmation email — best-effort, soft-launched via
   // Config.VENDOR_INVOICE_EMAIL_TEST_VENDOR_IDS. Never blocks or slows the bill itself.
-  try { await autoMatchVendorToQbo(env, body.Vendor_ID || body.vendor_id, '/vendor-bill/add'); } catch (e) { /* never blocks the bill */ }
-  try { await sendVendorInvoiceConfirmationEmail(env, body); } catch (e) { /* non-fatal: bill is still saved */ }
+  try { await autoMatchVendorToQbo(env, body.Vendor_ID || body.vendor_id, '/vendor-bill/add'); } catch (e) { await softFail(env, 'addVendorBill:qboMatch', e, { severity: 'P1', ref: String(body.Vendor_ID || body.vendor_id || ''), source: 'qbo', context: 'the bill saved but the vendor could not be matched to QuickBooks, so a later pay or bill-push may fail' }); }   // never blocks the bill
+  try { await sendVendorInvoiceConfirmationEmail(env, body); } catch (e) { /* silent-ok: the confirmation email reports its own failure at P0 */ }
   return res;
 }
 
@@ -12469,7 +14565,7 @@ async function vendorRequestPropertyAccess(env, body) {
       await sendSMS(env, config.admin_phone,
         `🔑 ${vendorName} requested billing access to ${prop.Address || ('property ' + propertyId)}. Review in Hub → Dev Log → Vendor Access Requests.`);
     }
-  } catch (e) { /* non-fatal — the request row is already saved */ }
+  } catch (e) { await softFail(env, 'vendorRequestPropertyAccess:adminText', e, { severity: 'P0', ref: String(vendorId), source: 'sms', context: 'the vendor access request was saved but the text telling the admin about it did not send' }); }
   return res;
 }
 
@@ -12524,7 +14620,7 @@ async function vendorAccessRequestApprove(env, body) {
           await updateRow(env, 'Vendors', reqRow.Vendor_ID, { Billing_Property_Access: list.join(',') });
         }
       }
-    } catch (e) { /* the request itself is already resolved; the vendor list append is best-effort */ }
+    } catch (e) { await softFail(env, 'vendorAccessRequestApprove:listAppend', e, { severity: 'P1', ref: String(id), source: 'write', context: 'the request was marked approved but the property was not added to the vendor access list, so the vendor will still be blocked' }); }
   }
   return json({ success: true, id, status: newStatus });
 }
@@ -12588,7 +14684,7 @@ async function editVendorBillReceipts(env, body) {
   const newTotal = laborOrFlat + truckStock + receiptsReimburse;
   const oldTotal = parseFloat(bill.Total) || 0;
 
-  try { await ensureColumns(env, 'Vendor_Bills', ['Receipts_Reimburse_Total']); } catch (e) {}
+  try { await ensureColumns(env, 'Vendor_Bills', ['Receipts_Reimburse_Total']); } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
 
   const fields = {
     Receipts_JSON: JSON.stringify(receipts),
@@ -12602,7 +14698,7 @@ async function editVendorBillReceipts(env, body) {
     fields.Status = 'submitted';
     resetToSubmitted = true;
     if (liveIR) {
-      try { await updateRow(env, 'Invoice_Review', liveIR.ID, { Active: 'FALSE' }); } catch (e) { /* non-fatal — the stale row is now orphaned but harmless; Review Bills re-derives from Vendor_Bills */ }
+      try { await updateRow(env, 'Invoice_Review', liveIR.ID, { Active: 'FALSE' }); } catch (e) { await softFail(env, 'editVendorBillReceipts:orphanReview', e, { severity: 'P2', ref: String(billId), source: 'write', context: 'the bill was reset to submitted but its old review row was not deactivated' }); }
     }
   }
 
@@ -12613,7 +14709,7 @@ async function editVendorBillReceipts(env, body) {
       `$${oldTotal.toFixed(2)} (${(JSON.parse(bill.Receipts_JSON || '[]') || []).length} receipt line(s))`,
       `$${newTotal.toFixed(2)} (${receipts.length} receipt line(s))`,
       resetToSubmitted ? 'Receipts edited on bill ' + billId + ' — reset to submitted, needs re-review before QuickBooks.' : 'Receipts edited on bill ' + billId + '.');
-  } catch (e) { /* audit is best-effort — the fix itself already landed */ }
+  } catch (e) { await softFail(env, 'editVendorBillReceipts:audit', e, { severity: 'P2', ref: String(billId), source: 'write', context: 'the receipts were edited but the audit-log row was not saved' }); }
 
   return json({
     success: true, bill_id: billId, total: newTotal.toFixed(2),
@@ -12622,7 +14718,11 @@ async function editVendorBillReceipts(env, body) {
   });
 }
 
-async function listVendorBills(env, url) {
+// Nov 24 2026: a PORTAL session (a vendor reading their own bills) gets the rows without the customer-side columns
+// (Markup, Profit, Customer_Total, Processing_Fee ...). The portal money firewall caught these going out on its first day
+// (P1 portal_money_firewall /vendor-bills); this fixes it at the source. Admin calls (callerRole null) are unchanged.
+function vendorBillsOut(rows, callerRole) { return callerRole ? scrubPortalMoney(rows, callerRole).data : rows; }
+async function listVendorBills(env, url, callerRole) {
   const woId = url.searchParams.get('wo_id') || '', vendorId = url.searchParams.get('vendor_id') || '', statusFilter = url.searchParams.get('status') || '';
   try {
     const bills = await fetchTab(env, 'Vendor_Bills', { stale: !!vendorId });
@@ -12633,11 +14733,11 @@ async function listVendorBills(env, url) {
       // /vendor-bills?status=submitted got EVERY vendor's bills. A vendor session now always carries
       // its own vendor_id here (forced by the router), so the filter applies; admin calls send none.
       const byStatus = results.filter(b => (b.Status || '').toLowerCase() === statusFilter.toLowerCase());
-      return json(vendorId ? byStatus.filter(b => b.Vendor_ID === vendorId) : byStatus);
+      return json(vendorBillsOut(vendorId ? byStatus.filter(b => b.Vendor_ID === vendorId) : byStatus, callerRole));
     }
     if (woId)     results = results.filter(b => b.WO_ID     === woId);
     if (vendorId) results = results.filter(b => b.Vendor_ID === vendorId);
-    return json(results);
+    return json(vendorBillsOut(results, callerRole));
   } catch(e) { return json([]); }
 }
 
@@ -12740,6 +14840,7 @@ async function moveVendorBillToNewWO(env, body) {
     type: oldWo.Type || 'manual', trade: oldWo.Trade || '', description: '',
     priority: oldWo.Priority || 'normal', room: oldWo.Room || '',
     created_by: movedBy, notes: reason ? `Split from ${oldWoId}: ${reason}` : `Split from ${oldWoId}`,
+    notify_mode: woIsSilent(oldWo) ? 'silent' : '',
   });
   const created = await createRes.clone().json();
   if (!created || !created.id) return json({ error: 'Failed to create the new work order', detail: created }, 500);
@@ -12776,7 +14877,7 @@ async function moveVendorBillToNewWO(env, body) {
   const movedAttachmentIds = [];
   for (const a of moving) {
     try { await updateRow(env, 'Attachments', a.ID, { WO_ID: newWoId }); movedAttachmentIds.push(a.ID); }
-    catch (e) { /* best-effort — report what didn't move below rather than losing the whole apply over one row */ }
+    catch (e) { await softFail(env, 'moveVendorBillToNewWO:attachment', e, { severity: 'P1', ref: String(a.ID || ""), source: 'write', context: 'a photo did not move to the new work order' }); }
   }
   const failedAttachmentIds = moving.map(a => a.ID).filter(id => !movedAttachmentIds.includes(id));
 
@@ -12790,7 +14891,7 @@ async function moveVendorBillToNewWO(env, body) {
       notes: `Created by splitting bill ${billId} + ${movedAttachmentIds.length} photo(s) off ${oldWoId}.${reason ? ' Reason: ' + reason : ''}` },
   ]);
 
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'bill_split', Skill_Or_Endpoint: '/vendor-bill/move-to-new-wo', Success: 'TRUE', Notes: `old_wo=${oldWoId} new_wo=${newWoId} bill=${billId} attachments=${movedAttachmentIds.length}` }); } catch (_) {}
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'bill_split', Skill_Or_Endpoint: '/vendor-bill/move-to-new-wo', Success: 'TRUE', Notes: `old_wo=${oldWoId} new_wo=${newWoId} bill=${billId} attachments=${movedAttachmentIds.length}` }); } catch (_) { /* silent-ok: the bill split already succeeded and this row is only a log */ }
 
   return json({
     success: true, applied: true,
@@ -12979,7 +15080,7 @@ async function qbUndoSend(env, body) {
         await updateRow(env, LOAN_LEDGER_TAB, entry.ID, { Active: 'FALSE' });
         loanReversed = Math.abs(parseFloat(entry.Amount) || 0);
       }
-    } catch (e) { /* no ledger tab / nothing to reverse — not fatal */ }
+    } catch (e) { if (!/Unable to parse range|not found|does not exist/i.test(String((e && e.message) || e))) await softFail(env, 'qbUndoSend:loanReverse', e, { severity: 'P1', ref: String(ir.ID || ''), source: 'write', context: 'the QuickBooks send was undone but a loan-ledger deduction may not have been reversed' }); }
 
     // A signed-proposal final billing: put its payments back to pending so they can be billed again
     // (otherwise the proposal would show as fully invoiced against a QuickBooks invoice that is gone).
@@ -12987,7 +15088,7 @@ async function qbUndoSend(env, body) {
     try { proposalReverted = (await qbProposalRevert(env, ir)).reverted; }
     catch (e) {
       proposalRevertError = 'QuickBooks was undone, but putting signed proposal Scope #' + (ir.Proposal_Scope_ID || '?') + ' back to unbilled failed: ' + String((e && e.message) || e) + ' — fix it on the Signed Proposals page.';
-      try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_revert_failed', Skill_Or_Endpoint: '/qb/undo-send', Success: 'FALSE', Notes: ('ir=' + ir.ID + ' ' + proposalRevertError).slice(0, 480) }); } catch (_) {}
+      try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_revert_failed', Skill_Or_Endpoint: '/qb/undo-send', Success: 'FALSE', Notes: ('ir=' + ir.ID + ' ' + proposalRevertError).slice(0, 480) }); } catch (_) { /* silent-ok: the failed proposal revert is already returned to the page */ }
     }
 
     // Mirror /invoice-review/unapprove exactly from here.
@@ -13015,7 +15116,7 @@ async function qbUndoSend(env, body) {
         `Undid the QuickBooks send for bill ${ir.Bill_ID || ir.ID} (invoice ${invoiceId || 'none'}, bill ${billId || 'none'} deleted in QuickBooks).` +
         (loanReversed ? ` Reversed a $${loanReversed.toFixed(2)} loan-ledger deduction.` : '') +
         (body.reason ? ` Reason: ${body.reason}` : ''));
-    } catch (e) { /* audit is best-effort */ }
+    } catch (e) { await softFail(env, 'qbUndoSend:audit', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'write', context: 'the undo went through but its audit-log row was not saved' }); }
 
     return json({
       success: true, ok: true, id: ir.ID, wo_id: ir.WO_ID || '', bill_id: ir.Bill_ID || '',
@@ -13055,6 +15156,13 @@ async function approveInvoiceReview(env, body) {
     catch (e) { return json({ error: 'Could not confirm whether this job is billed through a signed proposal, so its receipts were not billed — try again.' }, 503); }
     if (covered) return json({ error: `This job is billed through signed proposal Scope #${covered.scope_id} (its payment milestones already include materials) — its receipts can't be invoiced again here. Reload and untick them.`, scope_covered: covered }, 409);
   }
+  // Nov 17 2026 backstop: a reference-only receipt (customer-card attach, attach-only) must never be billed to the customer, even from a stale page.
+  if (_ownIds.length) {
+    let _nb = [];
+    try { _nb = await nonBillingReceiptIdsAmong(env, _ownIds); }
+    catch (e) { return json({ error: 'Could not confirm which receipts are billable (the Receipts tab could not be read), so none were billed — try again.' }, 503); }
+    if (_nb.length) return json({ error: `Receipt(s) ${_nb.join(', ')} are reference-only (customer card or attached image) and can't be billed to the customer. Untick them and approve again.`, code: 'receipt_not_billable', receipt_ids: _nb }, 409);
+  }
   const today = new Date().toISOString().split('T')[0];
   // Padded pricing (Oct 19 2026): the invoice builder folds the instant-pay pad into its cost basis and tells us the amount; we re-derive it from
   // the fee schedule and refuse a mismatch loudly, so the pad on the bill always equals the pad the customer's price was built on.
@@ -13080,7 +15188,7 @@ async function approveInvoiceReview(env, body) {
         differs: !sameCents(already.Customer_Total, customer_total),
         qb_status: already.QB_Invoice_Status || 'pending' });
     }
-  } catch (e) { /* tab unreadable — fall through and let the append surface the real error */ }
+  } catch (e) { await softFail(env, 'approveInvoiceReview:dupCheck', e, { severity: 'P1', ref: String(wo_id || ''), source: 'read', context: 'the already-approved check could not read Invoice_Review, so a second review row may be created' }); }   // falls through and lets the append surface the real error
   // Neither tab has these columns yet, and updateRow/addRow map by header — a write to a
   // column that isn't there reports success and stores nothing.
   try {
@@ -13088,7 +15196,7 @@ async function approveInvoiceReview(env, body) {
       ensureColumns(env, 'Vendor_Bills',   ['Own_Wage', 'Profit', 'Own_Materials']),
       ensureColumns(env, 'Invoice_Review', ['Own_Wage', 'Profit', 'Own_Materials', 'Own_Material_IDs']),
     ]);
-  } catch (e) { /* the money fields below still land; only the split is lost */ }
+  } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
   if (padRes.pad > 0) { await ensureColumns(env, 'Invoice_Review', ['Instant_Pad']); }   // not in the try above: a pad that cannot be stored must stop the approval
 
   // 1. Update Vendor_Bills row: mark reviewed, save markup fields — only when there IS a
@@ -13153,7 +15261,7 @@ async function approveInvoiceReview(env, body) {
     const parsed = await addRes.clone().json();
     if (parsed && parsed.error) return addRes;      // missing tab / no header row — surface it
     realId = String(parsed && parsed.id || '');
-  } catch (e) { /* fall through with an empty id rather than fail the whole approval */ }
+  } catch (e) { await softFail(env, 'approveInvoiceReview:newId', e, { severity: 'P1', ref: String(wo_id || ''), source: 'parse', context: 'the invoice review row was added but its new id could not be read back, so the instant-pay pad was not verified' }); }   // falls through with an empty id rather than failing the whole approval
   if (padRes.pad > 0 && realId) {
     // A pad that did not land would send the vendor a legacy deduction while the customer's price was built on a pad: say so, never go quiet.
     try {
@@ -13161,7 +15269,7 @@ async function approveInvoiceReview(env, body) {
       const back = (await fetchTab(env, 'Invoice_Review')).find(r => String(r.ID) === realId);
       if (!back || Math.abs((+back.Instant_Pad || 0) - padRes.pad) > 0.005) throw new Error('Instant_Pad read back as "' + (back ? back.Instant_Pad : 'no row') + '"');
     } catch (e) {
-      await logTelemetry(env, { Source: 'worker', Job_Type: 'approve_instant_pad_not_saved', Skill_Or_Endpoint: '/invoice-review/approve', Success: 'FALSE', Notes: ('ir=' + realId + ' wo=' + wo_id + ' ' + String((e && e.message) || e)).slice(0, 400) }).catch(() => {});
+      await logTelemetry(env, { Source: 'worker', Job_Type: 'approve_instant_pad_not_saved', Skill_Or_Endpoint: '/invoice-review/approve', Success: 'FALSE', Notes: ('ir=' + realId + ' wo=' + wo_id + ' ' + String((e && e.message) || e)).slice(0, 400) }).catch(() => { /* silent-ok: the failure is returned to the page just below */ });
       return json({ success: false, id: realId, error: 'The invoice was approved, but its $' + padRes.pad.toFixed(2) + ' instant-pay pad did not save (' + String((e && e.message) || e).slice(0, 120) + '). Withdraw the approval and approve again before sending to QuickBooks.' }, 500);
     }
   }
@@ -13218,6 +15326,7 @@ async function approveInvoiceReviewBulk(env, body) {
   // Same signed-scope-proposal receipt backstop as approveInvoiceReview (Sep 22 2026) — read
   // Scopes/Scope_Signatures at most once for the whole batch, and only if some approval carries
   // receipts. A failed read fails just the approvals that carry receipts, never silently passes them.
+  let _nbRows = null;
   let _cover = null, _coverErr = null, _coverLoaded = false;
   const coverFor = async woId => {
     if (!_coverLoaded) {
@@ -13243,6 +15352,15 @@ async function approveInvoiceReviewBulk(env, body) {
       try { covered = await coverFor(wo_id); }
       catch (e) { results.push({ bill_id, wo_id, success: false, error: 'Could not confirm whether this job is billed through a signed proposal — its receipts were not billed. Try again.' }); continue; }
       if (covered) { results.push({ bill_id, wo_id, success: false, error: `Billed through signed proposal Scope #${covered.scope_id} — its receipts can't be invoiced again here. Untick them and re-approve.`, scope_covered: covered }); continue; }
+    }
+    {
+      const _ids = String(a.own_material_ids || '').split(',').map(x => x.trim()).filter(Boolean);
+      if (_ids.length) {
+        let _nb = [];
+        try { if (!_nbRows) _nbRows = await fetchTab(env, 'Receipts'); _nb = await nonBillingReceiptIdsAmong(env, _ids, _nbRows); }
+        catch (e) { results.push({ bill_id, wo_id, success: false, error: 'Could not confirm which receipts are billable (the Receipts tab could not be read) — nothing was billed. Try again.' }); continue; }
+        if (_nb.length) { results.push({ bill_id, wo_id, success: false, code: 'receipt_not_billable', error: `Receipt(s) ${_nb.join(', ')} are reference-only (customer card or attached image) and can't be billed. Untick them and re-approve.` }); continue; }
+      }
     }
     // Same dedup rule as the single-item approve: approving the same bill/job twice hands
     // back the existing row instead of logging a duplicate.
@@ -13311,13 +15429,13 @@ async function retranslateEstimate(env, body) {
   else if (body && body.wo_id && body.version != null) est = all.find(e => e.WO_ID === String(body.wo_id) && String(e.Version) === String(body.version) && e.Active !== 'FALSE');
   else return json({ error: 'estimate_id, or wo_id + version, required' }, 400);
   if (!est) return json({ error: 'Estimate not found' }, 404);
-  let lines = []; try { lines = JSON.parse(est.Line_Items || '[]'); } catch (_) {}
+  const lines = parseJsonCell(est.Line_Items, [], { env, where: 'retranslateEstimate:Line_Items', ref: String(est.ID || ''), severity: 'P1' });
   if (!Array.isArray(lines) || !lines.length) return json({ error: 'Estimate has no line items' }, 400);
   const en = await estimateEnglishFields(env, lines, est.Change_Reason || '', { force: true });
   if (!en.ok) return json({ ok: false, success: false, error: 'Translation is unavailable right now (' + (en.error || 'unknown') + ') — nothing was changed. Try again in a minute.' }, 502);
-  try { await ensureColumns(env, 'Estimates', ['Change_Reason_EN']); } catch (_) {}
+  try { await ensureColumns(env, 'Estimates', ['Change_Reason_EN']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   await updateRow(env, 'Estimates', est.ID, { Line_Items: JSON.stringify(en.line_items), Change_Reason_EN: en.change_reason_en || '' });
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'estimate_retranslate', Skill_Or_Endpoint: '/estimate/retranslate', Success: 'TRUE', Notes: `estimate=${est.ID} wo=${est.WO_ID} v${est.Version}` }); } catch (_) {}
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'estimate_retranslate', Skill_Or_Endpoint: '/estimate/retranslate', Success: 'TRUE', Notes: `estimate=${est.ID} wo=${est.WO_ID} v${est.Version}` }); } catch (_) {}   // silent-ok: telemetry is best effort, the estimate is already saved
   return json({ success: true, ok: true, estimate_id: est.ID, wo_id: est.WO_ID, version: est.Version, line_items: en.line_items, change_reason_en: en.change_reason_en || '',
     changed: en.line_items.some(li => li.desc_en) || !!en.change_reason_en });
 }
@@ -13348,7 +15466,7 @@ const ESTIMATE_SMS_DEFAULT_SINCE = '2026-09-29T00:00:00.000Z';
 const NEEDS_INFO_RESUME_DAYS = 3;
 const REMINDER_MIN_AGE_HOURS = 12; // an estimate posted this morning already got its own text
 async function getAdminSmsRecipient(env) {
-  let cfg = {}; try { cfg = await fetchConfig(env); } catch (_) {}
+  let cfg = {}; try { cfg = await fetchConfig(env); } catch (e) { await softFail(env, 'getAdminSmsRecipient:config', e, { severity: 'P1', source: 'read', context: 'the admin text went to the built-in fallback number because settings could not be read' }); }
   return { Name: 'Brett', Phone: cfg.ADMIN_SMS_PHONE || cfg.TWILIO_TEST_RECIPIENT || '+14439617927' };
 }
 // "20 E Eager St Apt 3" for a work order — property + unit (Brett Oct 19). Falls back to the property alone,
@@ -13381,7 +15499,8 @@ async function sendTemplatedSms(env, o) {
     if (o.kind === 'admin') opts.admin = await getAdminSmsRecipient(env); else if (o.kind === 'owner') opts.owner = o.owner; else opts.vendor = o.vendor;
     return await smsGatedSend(env, opts);
   } catch (e) {
-    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'estimate_sms_failed', Skill_Or_Endpoint: o.type, Success: 'FALSE', Notes: 'wo=' + (o.wo_id || '') + ' err=' + String((e && e.message) || e).slice(0, 200) }); } catch (_) {}
+    await softFail(env, 'sendTemplatedSms:' + o.type, e, { severity: 'P0', ref: String(o.wo_id || ''), source: 'send', context: 'recipient=' + o.kind });   // Phase 2: the failed text now reaches the failure ledger, not only a telemetry row
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'estimate_sms_failed', Skill_Or_Endpoint: o.type, Success: 'FALSE', Notes: 'wo=' + (o.wo_id || '') + ' err=' + String((e && e.message) || e).slice(0, 200) }); } catch (_) { /* silent-ok: telemetry is best effort, the failed text is already in the failure ledger */ }
     return { sent: false, error: String((e && e.message) || e) };
   }
 }
@@ -13434,7 +15553,11 @@ function etDateString(date) { return new Intl.DateTimeFormat('en-CA', { timeZone
 async function processEstimateReminders(env, nowArg) {
   const now = nowArg || new Date();
   { const h = etHour(now); if (h < 8 || h >= 18) return { skipped: 'outside the 8am-6pm ET reminder window' }; }
-  let cfg = {}; try { cfg = await fetchConfig(env); } catch (_) {}
+  // Phase 2: this job claims the day in Config BEFORE it texts, so two overlapping runs cannot double-send. With the settings unreadable it cannot tell whether today was already
+  // claimed, so it sends nothing this run (reported, P0) instead of guessing "not yet" and risking a second round of reminder texts to owners.
+  let cfg = {};
+  try { cfg = await fetchConfig(env); }
+  catch (e) { await softFail(env, 'processEstimateReminders:config', e, { severity: 'P0', source: 'read', context: 'estimate reminder texts were NOT sent this run because settings could not be read' }); return { skipped: 'settings could not be read; no reminders sent this run' }; }
   const today = etDateString(now);
   if (cfg.estimate_reminder_last_date === today) return { skipped: 'already sent today' };
   const [ests, wos, vendors] = await Promise.all([fetchTab(env, 'Estimates'), fetchTab(env, 'Work_Orders'), fetchTab(env, 'Vendors')]);
@@ -13493,7 +15616,7 @@ async function scopeDepositInvoiceId(env, scopeId, tabs) {
   if (tabs) { sigs = tabs.sigs; milestones = tabs.milestones; }
   else {
     sigs = await fetchTab(env, 'Scope_Signatures');
-    try { await paymentMilestonesTab(env); } catch (_) {}
+    try { await paymentMilestonesTab(env); } catch (_) {}   // silent-ok: the Payment_Milestones read right after fails loudly if the tab is missing
     milestones = await fetchTab(env, 'Payment_Milestones');
   }
   return resolveScopeDepositInvoice(sigs, milestones, scopeId);
@@ -13628,7 +15751,7 @@ async function processDepositPaidSweep(env) {
     scopes = (await fetchTab(env, 'Scopes')).filter(x => String(x.Approval_Stage || '') === 'Pre-approved' && x.Active !== 'FALSE');
     out.checked = scopes.length;
     if (!scopes.length) { out.ok = !out.errors.length; return out; }
-    try { await paymentMilestonesTab(env); } catch (_) {}
+    try { await paymentMilestonesTab(env); } catch (e) { await softFail(env, 'processDepositPaidSweep:milestonesTab', e, { severity: 'P1', ref: '', source: 'write', context: 'the milestones tab could not be prepared, so deposits may not be detected this run' }); }
     tabs = { sigs: await fetchTab(env, 'Scope_Signatures'), milestones: await fetchTab(env, 'Payment_Milestones') };
   } catch (e) {
     // Oct 29 2026 (queue 222): Google's shared per-minute READ quota stopped the sweep's reads. Nothing was checked, nothing moved; the next run (the scheduler, or
@@ -13689,7 +15812,7 @@ async function flagEstimate(env, body, kind) {
   if (_blockMsg) return json({ error: _blockMsg }, 400);
   const st = String(latest.Status || 'Pending');
   if (!['Pending', 'Needs Info'].includes(st)) return json({ error: `That estimate is "${st}" — only a pending estimate can be flagged ${kind === 'decline' ? 'declined' : 'needs-info'}.` }, 409);
-  try { await ensureColumns(env, 'Estimates', ['Needs_Info_Date', 'Declined_Date', 'Decline_Reason']); } catch (_) {}
+  try { await ensureColumns(env, 'Estimates', ['Needs_Info_Date', 'Declined_Date', 'Decline_Reason']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   const now = new Date().toISOString();
   await updateRow(env, 'Estimates', latest.ID, kind === 'decline'
     ? { Status: 'Declined', Declined_Date: now, Decline_Reason: String(body.reason || '').slice(0, 300) }
@@ -13715,7 +15838,7 @@ async function setApprovalStage(env, { woId, scopeId, stage, onlyFrom }) {
   let ok = false;
   try {
     if (woId) {
-      try { await ensureColumns(env, 'Work_Orders', ['Approval_Stage', 'Estimate_Revised']); } catch (_) {}
+      try { await ensureColumns(env, 'Work_Orders', ['Approval_Stage', 'Estimate_Revised']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
       if (onlyFrom) {
         const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
         if (!wo || !onlyFrom.includes(String(wo.Approval_Stage || ''))) return false;
@@ -13723,7 +15846,7 @@ async function setApprovalStage(env, { woId, scopeId, stage, onlyFrom }) {
       await updateWOFields(env, woId, { Approval_Stage: stage, Estimate_Revised: '' }); ok = true;
     }
     if (scopeId) {
-      try { await ensureColumns(env, 'Scopes', ['Approval_Stage']); } catch (_) {}
+      try { await ensureColumns(env, 'Scopes', ['Approval_Stage']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
       await updateRow(env, 'Scopes', scopeId, { Approval_Stage: stage }); ok = true;
     }
   } catch (_) { /* best-effort */ }
@@ -13766,8 +15889,8 @@ async function backfillApprovalStage(env, body) {
   }
   let written = 0;
   if (apply && plan.length) {
-    try { await ensureColumns(env, 'Work_Orders', ['Approval_Stage', 'Estimate_Revised']); } catch (_) {}
-    try { await ensureColumns(env, 'Scopes', ['Approval_Stage']); } catch (_) {}
+    try { await ensureColumns(env, 'Work_Orders', ['Approval_Stage', 'Estimate_Revised']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
+    try { await ensureColumns(env, 'Scopes', ['Approval_Stage']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
     for (const p of plan) {
       try {
         if (p.type === 'wo') await updateWOFields(env, p.id, { Approval_Stage: p.stage });
@@ -13814,7 +15937,7 @@ async function unapproveEstimate(env, body) {
       if (vendor?.Phone) {
         const msgEn = `Hold on WO ${woId} — the approved estimate ($${latest.Subtotal}) has been put back on hold${body.reason ? ': ' + body.reason : ''}. Please don't proceed until we confirm the revised number.`;
         const tv = await translateForVendorDetailed(env, vendor, msgEn), msg = tv.text; // Spanish for a Spanish vendor (Sep 28 2026)
-        await sendSMS(env, vendor.Phone, msg);
+        await sendSMS(env, vendor.Phone, msg, { context: { wo_id: woId, message_type: 'vendor_estimate_unapproved', recipient_type: 'vendor' } });
         await logSMS(env, woId, 'estimate_unapproved', vendor.ID, vendor.Phone, tv.translated ? msg + ' || EN: ' + msgEn : msg);
         vendorTold = true;
       }
@@ -13951,8 +16074,8 @@ async function depositApprove(env, body) {
   if (body.preview_only) return json({ success: true, preview: true, ...summary });
 
   const [properties, units] = await Promise.all([
-    fetchTab(env, 'Properties').catch(() => []),
-    fetchTab(env, 'Units').catch(() => []),
+    fetchTab(env, 'Properties').catch(e => softFail(env, 'depositApprove:Properties', e, { severity: 'P2', ref: String(wo.ID || ''), source: 'read' }).then(() => [])),
+    fetchTab(env, 'Units').catch(e => softFail(env, 'depositApprove:Units', e, { severity: 'P2', ref: String(wo.ID || ''), source: 'read' }).then(() => [])),
   ]);
   const prop = properties.find(p => String(p.ID) === String(wo.Property_ID));
   const unit = units.find(u => String(u.ID) === String(wo.Unit_ID));
@@ -14181,7 +16304,7 @@ async function addEstimateVersion(env, body) {
   const _estByAdmin = /^(admin|hub|brett)$/i.test(String(body.created_by || ''));
   let overMaxReason = '', overMaxReasonEn = '', overMax = false;
   if (!_estByAdmin) {
-    let _mwo = null; try { _mwo = findWO(await fetchTab(env, 'Work_Orders'), woId); } catch (_) {}
+    let _mwo = null; try { _mwo = findWO(await fetchTab(env, 'Work_Orders'), woId); } catch (e) { await softFail(env, 'addEstimateVersion:maxPriceRead', e, { severity: 'P1', ref: String(woId), source: 'read', context: 'the job max price could not be read, so this estimate was accepted without the over-max check' }); }
     const _mxRaw = parseFloat(String((_mwo && _mwo.Max_Price) == null ? '' : _mwo.Max_Price).replace(/[$,\s]/g, ''));   // inline (not maxPriceNum) so this function stays self-contained for tests that run it alone
     const _mx = Number.isFinite(_mxRaw) && _mxRaw > 0 ? _mxRaw : 0;
     if (_mx && subtotal > _mx + 0.004) {
@@ -14189,14 +16312,14 @@ async function addEstimateVersion(env, body) {
       overMaxReason = String(body.over_max_reason || '').trim().slice(0, 1000);
       if (overMaxReason.length < 5) {
         let _ml = String(body.lang || '').toLowerCase() === 'es' ? 'es' : 'en';
-        try { const _mv = body.vendor_id ? (await fetchTab(env, 'Vendors')).find(v => String(v.ID) === String(body.vendor_id)) : null; if (vendorWantsSpanish(_mv)) _ml = 'es'; } catch (_) {}
+        try { const _mv = body.vendor_id ? (await fetchTab(env, 'Vendors')).find(v => String(v.ID) === String(body.vendor_id)) : null; if (vendorWantsSpanish(_mv)) _ml = 'es'; } catch (e) { await softFail(env, 'addEstimateVersion:langLookup', e, { severity: 'P2', ref: String(body.vendor_id || ''), source: 'read', context: 'the vendor language could not be read, so the over-max message may be in English' }); }
         return json({ error: _ml === 'es' ? 'Este presupuesto supera el precio máximo de este trabajo. Escriba la razón de la diferencia para poder enviarlo.' : 'This estimate is over the max price for this job. Add the reason for the difference to send it.', code: 'over_max_reason_needed', max: _mx, subtotal: +subtotal.toFixed(2), lang: _ml }, 409);
       }
       overMaxReasonEn = overMaxReason;
       try {
         const _mv2 = body.vendor_id ? (await fetchTab(env, 'Vendors')).find(v => String(v.ID) === String(body.vendor_id)) : null;
         if (vendorWantsSpanish(_mv2)) { const _tr = await translateText(env, overMaxReason, 'Spanish', 'English'); if (_tr) overMaxReasonEn = String(_tr); }
-      } catch (_) {}
+      } catch (e) { await softFail(env, 'addEstimateVersion:overMaxTranslate', e, { severity: 'P2', ref: String(woId), source: 'translate', context: 'the over-max reason was saved without an English version' }); }
     }
   }
 
@@ -14206,15 +16329,15 @@ async function addEstimateVersion(env, body) {
   const changeReason = nextVersion === 1 ? 'Initial estimate' : (body.change_reason||'Revised');
   let storedLineItems = body.line_items, changeReasonEn = '';
   try {
-    const vendorRow = body.vendor_id ? (await fetchTab(env, 'Vendors').catch(() => [])).find(v => String(v.ID) === String(body.vendor_id)) : null;
+    const vendorRow = body.vendor_id ? (await fetchTab(env, 'Vendors').catch(() => [])).find(v => String(v.ID) === String(body.vendor_id)) : null;   // silent-ok: a vendor row that cannot be read only turns off forced Spanish handling
     const en = await estimateEnglishFields(env, body.line_items, nextVersion === 1 ? '' : changeReason, { force: vendorWantsSpanish(vendorRow) });
     if (en.ok) { storedLineItems = en.line_items; changeReasonEn = en.change_reason_en; }
-  } catch (_) {}
+  } catch (e) { await softFail(env, 'addEstimateVersion:translate', e, { severity: 'P2', ref: String(woId), source: 'translate', context: 'the estimate was saved without English versions of its lines' }); }
   const row = { WO_ID: woId, Vendor_ID: body.vendor_id||'', Version: String(nextVersion), Line_Items: JSON.stringify(storedLineItems), Subtotal: subtotal.toFixed(2), Change_Reason: changeReason, Created_By: body.created_by||'vendor', Created_Date: new Date().toISOString(), Status: body.status||'Pending' };
-  if (changeReasonEn) { try { await ensureColumns(env, 'Estimates', ['Change_Reason_EN']); row.Change_Reason_EN = changeReasonEn; } catch (_) {} }
-  if (overMax && overMaxReason) { try { await ensureColumns(env, 'Estimates', ['Over_Max_Reason', 'Over_Max_Reason_EN']); row.Over_Max_Reason = overMaxReason; row.Over_Max_Reason_EN = overMaxReasonEn; } catch (_) {} }
+  if (changeReasonEn) { try { await ensureColumns(env, 'Estimates', ['Change_Reason_EN']); row.Change_Reason_EN = changeReasonEn; } catch (_) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ } }
+  if (overMax && overMaxReason) { try { await ensureColumns(env, 'Estimates', ['Over_Max_Reason', 'Over_Max_Reason_EN']); row.Over_Max_Reason = overMaxReason; row.Over_Max_Reason_EN = overMaxReasonEn; } catch (_) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ } }
   await addRow(env, 'Estimates', row);
-  try { await updateWOField(env, woId, 'Current_Estimate', subtotal.toFixed(2)); } catch(e) {}
+  try { await updateWOField(env, woId, 'Current_Estimate', subtotal.toFixed(2)); } catch(e) { await softFail(env, 'addEstimateVersion:currentEstimate', e, { severity: 'P1', ref: String(woId), source: 'write', context: 'the estimate saved but the Work Order still shows the old Current_Estimate amount' }); }
   // Approval stage: a first/normal estimate puts the job in Estimated. A revision that arrives AFTER
   // the job was approved/proposed/signed means something changed — do NOT silently reset the stage
   // (that hides a signed job's change); flag it "revised" so Brett reviews it (change order vs
@@ -14223,12 +16346,12 @@ async function addEstimateVersion(env, body) {
     const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
     const cur = String((wo && wo.Approval_Stage) || '');
     if (['Approved', 'Proposed', 'Pre-approved'].includes(cur) && nextVersion > 1) {
-      try { await ensureColumns(env, 'Work_Orders', ['Approval_Stage', 'Estimate_Revised']); } catch (_) {}
+      try { await ensureColumns(env, 'Work_Orders', ['Approval_Stage', 'Estimate_Revised']); } catch (_) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
       await updateWOFields(env, woId, { Estimate_Revised: 'v' + nextVersion + ' $' + subtotal.toFixed(2) + ' (' + new Date().toISOString().slice(0, 10) + ')' });
     } else {
       await setApprovalStage(env, { woId, stage: 'Estimated' });
     }
-  } catch (_) {}
+  } catch (e) { await softFail(env, 'addEstimateVersion:approvalStage', e, { severity: 'P1', ref: String(woId), source: 'write', context: 'the estimate saved but the Work Order approval stage was not updated' }); }
   // Text Brett about a vendor-posted estimate (not one he typed himself in the Hub). Best-effort.
   if (!/^(admin|hub|brett)$/i.test(String(body.created_by || ''))) {
     try {
@@ -14252,8 +16375,8 @@ async function addEstimateVersion(env, body) {
 //     "onsiteHourly": <n>, "onsiteMinFee": <n>, "passThroughFlat": <n>, "roundTo": <n> }
 // Unset → null → pricing SUGGESTIONS/estimates are dormant; manual invoicing still works.
 async function getPricingConfig(env) {
-  try { if (env && env.PRICING_CONFIG) return JSON.parse(env.PRICING_CONFIG); } catch(_) {}
-  try { const cfg = await fetchConfig(env); if (cfg && cfg.pricing_config) return JSON.parse(cfg.pricing_config); } catch(_) {}
+  try { if (env && env.PRICING_CONFIG) return JSON.parse(env.PRICING_CONFIG); } catch(e) { await softFail(env, 'getPricingConfig:env', e, { severity: 'P1', ref: '', source: 'parse', context: 'the PRICING_CONFIG setting is not valid JSON, so pricing suggestions are switched off' }); }
+  try { const cfg = await fetchConfig(env); if (cfg && cfg.pricing_config) return JSON.parse(cfg.pricing_config); } catch(e) { await softFail(env, 'getPricingConfig:sheet', e, { severity: 'P1', ref: '', source: 'parse', context: 'the pricing setting could not be read or is not valid JSON, so pricing suggestions are switched off' }); }
   return null;
 }
 // Pure, config-driven — no constants baked in. Returns null if pricing isn't configured.
@@ -14380,7 +16503,7 @@ async function generateEstimateText(env, body) {
   if (!_pc) return json({ error: 'Pricing not configured — set PRICING_CONFIG (Cloudflare secret) or the Config sheet `pricing_config` row.' }, 400);
   const pricing = calcTieredEstimate(rawCost, _pc);
   let includeIntegrityClause=false;
-  if (wo_id) { try { const all=await fetchTab(env,'Estimates'); const versions=all.filter(e=>e.WO_ID===wo_id).sort((a,b)=>parseInt(a.Version||'1')-parseInt(b.Version||'1')); if(versions.length){const firstItems=JSON.parse(versions[0].Line_Items||'[]'); if(firstItems.length>1&&line_items.length<firstItems.length) includeIntegrityClause=true;} } catch(e){} }
+  if (wo_id) { try { const all=await fetchTab(env,'Estimates'); const versions=all.filter(e=>e.WO_ID===wo_id).sort((a,b)=>parseInt(a.Version||'1')-parseInt(b.Version||'1')); if(versions.length){const firstItems=parseJsonCell(versions[0].Line_Items, [], { env, where: 'generateEstimateText:Line_Items', ref: String(wo_id), severity: 'P1' }); if(firstItems.length>1&&line_items.length<firstItems.length) includeIntegrityClause=true;} } catch(e){ await softFail(env, 'generateEstimateText:integrityClause', e, { severity: 'P1', ref: String(wo_id), source: 'read' }); } }
   const itemsList=line_items.map(li=>`- ${englishOnly(li.desc_en || li.desc)}`).join('\n');   // owner-facing text is English (Sep 28 2026): desc_en when the vendor wrote Spanish
   const integrityClauseText=includeIntegrityClause?'\n- Estimate Integrity Clause: This estimate is priced as a single, unified project based on current mobilization efficiencies. If individual line items are selectively removed or declined by the client, any remaining approved items are subject to a 15% price adjustment plus a $150 travel/mobilization fee.':'';
   // Standing policy (Aug 21 2026, Brett) — same boilerplate as scopeProposal()'s doc: standalone/
@@ -14418,7 +16541,7 @@ async function logWOAuditMany(env, entries) {
   if (!entries || !entries.length) return;
   try {
     if (entries.some(e => e.channel || e.messageType || e.messageBody || e.originalBody)) {
-      try { await ensureColumns(env, 'WO_Audit', WO_AUDIT_MSG_COLS); } catch (e) {}
+      try { await ensureColumns(env, 'WO_Audit', WO_AUDIT_MSG_COLS); } catch (e) {} // silent-ok: ensureColumns reports its own failure to the ledger
     }
     const data = await sheetsRequest(env, 'GET', `/values/WO_Audit`);
     const rows = data.values||[]; if (!rows.length) return;
@@ -14460,8 +16583,14 @@ async function getWOAudit(env, url, callerRole) {
       const _mpLine = /\s*(Max price|Precio máximo): \$[\d,]+(\.\d+)? —[^\n]*/g;
       rows = rows.filter(a => a.Field !== 'Max_Price').map(a => (a.Message_Body || a.Original_Body) ? { ...a, Message_Body: String(a.Message_Body || '').replace(_mpLine, ''), Original_Body: String(a.Original_Body || '').replace(_mpLine, '') } : a);
     }
+    // Owner allow-list (Nov 16 2026): only history lines about fields the owner page shows, cut to the named columns (ownerAuditView).
+    if (callerRole === 'owner') rows = ownerAuditView(rows);
     return json(rows);
-  } catch(e) { return json([]); }
+  } catch (e) {
+    // Nov 16 2026: this used to answer [] (a failed read looked exactly like "no history"). Now it is recorded and the caller is told.
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_audit_read_failed', Skill_Or_Endpoint: '/wo-audit', Success: 'FALSE', Notes: `wo=${String(woId).slice(0, 40)} role=${callerRole || 'none'} ${String((e && e.message) || e)}`.slice(0, 480) });
+    return json({ error: 'Could not load the history for this work order. Please try again.' }, 500);
+  }
 }
 
 async function translateToEnglish(env, text) {
@@ -14655,7 +16784,7 @@ async function addWONote(env, body) {
         const noteAddr = noteWOProp ? noteWOProp.Address : wo.Property_ID;
         await sendSMS(env, config.admin_phone, `💬 ${body.author||'A tenant'} left a note on ${body.wo_id} (${noteAddr}): "${noteText}"`);
       }
-    } catch (e) { /* non-fatal — note already saved */ }
+    } catch (e) { await softFail(env, 'addWONote:adminText', e, { severity: 'P1', ref: String(body.wo_id), source: 'send', context: 'a tenant note was saved but the text to Brett about it did not go out' }); }   // the note itself is already saved, so this stays non-fatal
   }
 
   if (body.notify_owner_status_note === true) {
@@ -14667,7 +16796,7 @@ async function addWONote(env, body) {
         // Sep 16 2026 (Brett): same "reply" gap as the tenant-completed text — owner numbers
         // aren't recognized by handleInboundSMS either, so dropped the reply promise here too.
         const ownerMsg = `Hi ${noteOwner.First_Name}, your work order ${body.wo_id} has been placed on hold. Note: ${noteText}.`;
-        await sendSMS(env, noteOwner.Phone, ownerMsg);
+        await sendSMS(env, noteOwner.Phone, ownerMsg, { context: { wo_id: body.wo_id, message_type: 'owner_onhold_note', recipient_type: 'owner' } });
         await logSMS(env, body.wo_id, 'owner_onhold_note', noteOwner.ID, noteOwner.Phone, ownerMsg);
       }
     } catch(e) { /* non-fatal — note already saved */ }
@@ -14688,7 +16817,7 @@ async function ownerUpdateWO(env, body) {
   // grayed-out treatment).
   if ('Managed_By' in allowed) {
     if (!['RidgeCo','Owner'].includes(allowed.Managed_By)) return json({ error: "Managed_By must be 'RidgeCo' or 'Owner'" }, 400);
-    try { await ensureColumns(env, 'Work_Orders', ['Managed_By']); } catch (_) {}
+    try { await ensureColumns(env, 'Work_Orders', ['Managed_By']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   }
   const [workorders, properties] = await fetchTabs(env, ['Work_Orders','Properties']);
   const wo = findWO(workorders, body.wo_id); if (!wo) return json({ error: 'WO not found' }, 404);
@@ -14710,7 +16839,7 @@ async function adminUpdateWO(env, body) {
   // portal's grayed-out treatment) branch on this being exactly one of two strings.
   if ('Managed_By' in body.fields) {
     if (!['RidgeCo','Owner'].includes(body.fields.Managed_By)) return json({ error: "Managed_By must be 'RidgeCo' or 'Owner'" }, 400);
-    try { await ensureColumns(env, 'Work_Orders', ['Managed_By']); } catch (_) {}
+    try { await ensureColumns(env, 'Work_Orders', ['Managed_By']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   }
   await updateRow(env, 'Work_Orders', body.wo_id, body.fields);
   // One batched audit write covering every changed field, instead of a GET+POST pair per
@@ -14735,7 +16864,7 @@ async function adminUpdateWO(env, body) {
           : `Hi ${owner.First_Name}, ${body.wo_id} at ${mbLoc} is back with Ridge Co to handle — we'll take it from here.`;
         await smsGatedSend(env, { wo_id: body.wo_id, message_type: 'owner_managed_by_changed', recipient_type: 'owner', owner, property, message_body: msg });
       }
-    } catch (e) { /* non-fatal */ }
+    } catch (e) { await softFail(env, 'adminUpdateWO:ownerManagedText', e, { severity: 'P1', ref: String(body.wo_id), source: 'send', context: 'Managed_By was changed but the owner text about it did not go out' }); }   // the change itself is saved, so this stays non-fatal
   }
   return json({ success: true });
 }
@@ -14861,7 +16990,7 @@ async function createTurnoverWOs(env, body) {
     Turnover_Release_Date: releaseDate,
   });
 
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'turnover_start', Skill_Or_Endpoint: '/turnover', Success: 'TRUE', Notes: `unit=${unitId} group=${groupId} source=${body.source || 'manual'}` }); } catch (_) {}
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'turnover_start', Skill_Or_Endpoint: '/turnover', Success: 'TRUE', Notes: `unit=${unitId} group=${groupId} source=${body.source || 'manual'}` }); } catch (_) {} // silent-ok: telemetry is best effort, a logging miss must not fail the request
 
   return json({ success: true, group_id: groupId, wo_ids: woIds, release_date: releaseDate || null });
 }
@@ -14911,7 +17040,7 @@ async function releaseTurnoverCleaningIfReady(env, groupId) {
   const allDone = others.length > 0 && others.every(w => TURNOVER_RELEASE_DONE_STATUSES.includes(w.Status));
   if (allDone) {
     await updateWOFields(env, cleaning.ID, { Status: 'New', Hold_Reason: '' });
-    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'turnover_release', Skill_Or_Endpoint: 'updateStatus', Success: 'TRUE', Notes: `group=${groupId} reason=repairs_paint_complete` }); } catch (_) {}
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'turnover_release', Skill_Or_Endpoint: 'updateStatus', Success: 'TRUE', Notes: `group=${groupId} reason=repairs_paint_complete` }); } catch (_) {} // silent-ok: telemetry is best effort, a logging miss must not fail the request
   }
 }
 
@@ -14924,7 +17053,7 @@ async function releaseTurnoverByDate(env) {
     && w.Turnover_Release_Date && w.Turnover_Release_Date <= today);
   for (const w of due) {
     await updateWOFields(env, w.ID, { Status: 'New', Hold_Reason: '' });
-    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'turnover_release', Skill_Or_Endpoint: 'scheduled/turnover-date', Success: 'TRUE', Notes: `wo=${w.ID} group=${w.Turnover_Group_ID} reason=date_fallback` }); } catch (_) {}
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'turnover_release', Skill_Or_Endpoint: 'scheduled/turnover-date', Success: 'TRUE', Notes: `wo=${w.ID} group=${w.Turnover_Group_ID} reason=date_fallback` }); } catch (_) {} // silent-ok: telemetry is best effort, a logging miss must not fail the request
   }
 }
 
@@ -14998,6 +17127,72 @@ async function createDriveFolder(token, name, parentId) {
 async function findOrCreateFolder(token, name, parentId, sharedDriveId) {
   const existing = await findDriveFolder(token, name, parentId, sharedDriveId);
   return existing || await createDriveFolder(token, name, parentId);
+}
+
+// ── Drive folder convention (queue #115 Phase 1, Nov 26 2026) — written down in context/DRIVE_FOLDER_CONVENTION_v1.0.md ──
+// Standard file name for a NEW upload: <YYYY-MM-DD>_WO-<id>_<type>_<HHMMSS>-<4 random>.<ext>, Eastern time. Pure.
+// Never carries an address, tenant, owner or vendor name. The portal keeps showing the ORIGINAL name (Attachments.File_Name).
+const DRIVE_STD_TYPES = ['before', 'after', 'receipt', 'invoice', 'bill', 'report', 'photo', 'video', 'other'];
+const DRIVE_MIME_EXT = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/png': 'png', 'image/heic': 'heic', 'image/heif': 'heif', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'application/pdf': 'pdf' };
+function driveStdFileName(o) {
+  o = o || {};
+  const now = o.now instanceof Date ? o.now : new Date();
+  const parts = {}; for (const x of new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(now)) parts[x.type] = x.value;
+  const date = parts.year + '-' + parts.month + '-' + parts.day, time = parts.hour + parts.minute + parts.second;
+  const mime = String(o.mimeType || '').toLowerCase();
+  let type = String(o.fileType || '').toLowerCase().replace(/[^a-z_]/g, ''); if (!DRIVE_STD_TYPES.includes(type)) type = 'other';
+  if (type === 'photo' && mime.startsWith('video/')) type = 'video';
+  const wo = String(o.woId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+  let ext = ''; const m = /\.([A-Za-z0-9]{1,5})$/.exec(String(o.originalName || '').trim()); if (m) ext = m[1].toLowerCase();
+  if (!ext) ext = DRIVE_MIME_EXT[mime] || 'bin';
+  const rand = String(o.rand != null ? o.rand : Math.random().toString(36).slice(2, 6).padEnd(4, '0')).replace(/[^a-z0-9]/gi, '').slice(0, 4).toLowerCase().padEnd(4, '0');
+  return date + '_' + (wo ? 'WO-' + wo : 'upload') + '_' + type + '_' + time + '-' + rand + '.' + ext;
+}
+// The ONE folder for a property: the id stored on Properties.Drive_Folder_ID, else found/created by the address on the Properties tab
+// (never the browser's text) and stored. If no property can be resolved it falls back to today's behaviour (browser address) and logs one
+// telemetry row. A failed save of the id never fails the upload; it is logged. Returns { id, webViewLink, source }.
+async function drivePropertyFolder(env, token, propsRoot, o) {
+  o = o || {};
+  const fb = String(o.fallbackAddr || 'Unknown Property').trim() || 'Unknown Property';
+  let prop = null, why = '';
+  try {
+    const [wos, props] = await fetchTabs(env, ['Work_Orders', 'Properties']);
+    let pid = String(o.propertyId || '').trim();
+    if (!pid && o.woId) { const wo = findWO(wos, o.woId); if (wo) pid = String(wo.Property_ID || '').trim(); }
+    if (pid) prop = props.find(p => String(p.ID) === pid) || null;
+    if (!prop) why = pid ? 'property ' + pid + ' is not on the Properties tab' : 'no property found for WO ' + (o.woId || '(none)');
+    else if (!String(prop.Address || '').trim()) { why = 'property ' + pid + ' has no address'; prop = null; }
+  } catch (e) { why = 'lookup failed: ' + String((e && e.message) || e).slice(0, 120); }
+  if (!prop) {
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'drive_folder_fallback', Skill_Or_Endpoint: '/create-upload-session', Success: 'FALSE', Notes: ('wo=' + (o.woId || '') + ' ' + why + ' -> used "' + fb + '"').slice(0, 480) }); }
+    catch (le) { await softFail(env, 'drivePropertyFolder:fallbackLog', le, { severity: 'P2', ref: String(o.woId || ''), source: 'write', context: 'the Drive folder fallback could not be logged' }); }
+    const f = await findOrCreateFolder(token, fb, propsRoot, propsRoot);
+    return f && f.id ? Object.assign({}, f, { source: 'fallback' }) : f;
+  }
+  const storedId = String(prop.Drive_Folder_ID || '').trim();
+  if (storedId) {
+    // One cheap check that the stored folder still exists and is not in the trash; a stale id must never stop uploads.
+    try {
+      const r = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(storedId) + '?fields=id,trashed,mimeType,webViewLink&supportsAllDrives=true', { headers: { Authorization: 'Bearer ' + token } });
+      if (r.ok) { const j = await r.json(); if (j && j.id && !j.trashed && j.mimeType === 'application/vnd.google-apps.folder') return { id: j.id, webViewLink: j.webViewLink || String(prop.Drive_Folder_URL || ''), source: 'stored' }; }
+      await logTelemetry(env, { Source: 'worker', Job_Type: 'drive_folder_stale', Skill_Or_Endpoint: '/create-upload-session', Success: 'FALSE', Notes: ('property=' + prop.ID + ' stored folder ' + storedId + ' check status ' + r.status + '; looking it up by address again').slice(0, 480) });
+    } catch (e) { await softFail(env, 'drivePropertyFolder:verifyStored', e, { severity: 'P2', ref: String(prop.ID), source: 'read', context: 'the stored Drive folder could not be checked; the address lookup was used instead' }); }
+  }
+  // First use (or a stale id): look for the sheet's address, then for the browser's spelling an older upload may have used, else create.
+  const addr = String(prop.Address).trim();
+  let folder = await findDriveFolder(token, addr, propsRoot, propsRoot);
+  if (!folder && fb !== addr && fb !== 'Unknown Property') folder = await findDriveFolder(token, fb, propsRoot, propsRoot);
+  if (!folder) folder = await createDriveFolder(token, addr, propsRoot);
+  if (!folder || !folder.id) return folder;
+  const url = folder.webViewLink || ('https://drive.google.com/drive/folders/' + folder.id);
+  try {
+    await ensureColumns(env, 'Properties', ['Drive_Folder_ID', 'Drive_Folder_URL']);
+    await updateRowVerified(env, 'Properties', prop.ID, { Drive_Folder_ID: folder.id, Drive_Folder_URL: url });
+  } catch (e) {
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'drive_folder_id_not_saved', Skill_Or_Endpoint: '/create-upload-session', Success: 'FALSE', Notes: ('property=' + prop.ID + ' folder=' + folder.id + ' ' + String((e && e.message) || e)).slice(0, 480) }); }
+    catch (le) { await softFail(env, 'drivePropertyFolder:idSaveLog', le, { severity: 'P2', ref: String(prop.ID), source: 'write', context: 'the Drive folder id was not saved on the property and that could not be logged' }); }
+  }
+  return { id: folder.id, webViewLink: url, source: 'found' };
 }
 
 async function uploadFileToDrive(token, arrayBuffer, filename, mimeType, folderId, sharedDriveId) {
@@ -15672,7 +17867,13 @@ async function createUploadSession(env, body) {
   const fileType=(body.file_type||'other').toLowerCase(); // before | after | receipt | invoice | report | other
   try {
     const token=await getAccessToken(env), propsRoot=env.DRIVE_PROPERTIES_ROOT; if(!propsRoot) return json({error:'DRIVE_PROPERTIES_ROOT not configured'},500);
-    const propFolder=await findOrCreateFolder(token,propAddr,propsRoot,propsRoot); if(!propFolder?.id) return json({error:'Cannot create property folder',addr:propAddr},500);
+    // Queue #115: the property folder comes from the id stored on the property (see drivePropertyFolder); a later file of the same
+    // batch that already carries the WO folder id (body.folder_id) does not need the property folder at all.
+    const needsPropFolder = fileType==='invoice' || fileType==='bill' || !body.folder_id;
+    const propFolder = needsPropFolder ? await drivePropertyFolder(env,token,propsRoot,{woId,propertyId:body.property_id,fallbackAddr:propAddr}) : null;
+    if(needsPropFolder && !propFolder?.id) return json({error:'Cannot create property folder',addr:propAddr},500);
+    // Standard Drive file name for new uploads. The ORIGINAL name still goes back as file_name (what each page lists and logs).
+    const driveName = body.keep_name ? fileName : driveStdFileName({woId,fileType,originalName:fileName,mimeType});
 
     // Vendor invoices/bills go to a separate internal folder — never inside the customer WO folder
     if (fileType === 'invoice' || fileType === 'bill') {
@@ -15681,9 +17882,9 @@ async function createUploadSession(env, body) {
       const woLabel = woId||`upload_${Date.now()}`;
       const billsWOFolder = await findOrCreateFolder(token,woLabel,internalRoot.id);
       if(!billsWOFolder?.id) return json({error:'Cannot create WO bills folder'},500);
-      const sessionResp=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Upload-Content-Type':mimeType,'Origin':body.origin||'https://ridge-co.github.io'},body:JSON.stringify({name:fileName,parents:[billsWOFolder.id]})});
+      const sessionResp=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Upload-Content-Type':mimeType,'Origin':body.origin||'https://ridge-co.github.io'},body:JSON.stringify({name:driveName,parents:[billsWOFolder.id]})});
       const uploadUrl=sessionResp.headers.get('Location'); if(!uploadUrl){const errBody=await sessionResp.text();return json({error:'Drive did not return upload URL',status:sessionResp.status,detail:errBody},500);}
-      return json({success:true,upload_url:uploadUrl,wo_folder_id:billsWOFolder.id,wo_folder_url:billsWOFolder.webViewLink||'',file_name:fileName});
+      return json({success:true,upload_url:uploadUrl,wo_folder_id:billsWOFolder.id,wo_folder_url:billsWOFolder.webViewLink||'',file_name:fileName,drive_name:driveName});
     }
 
     // All other file types go into the customer-facing WO folder with subfolders
@@ -15700,9 +17901,9 @@ async function createUploadSession(env, body) {
     }
     // report and other go flat in WO folder
 
-    const sessionResp=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Upload-Content-Type':mimeType,'Origin':body.origin||'https://ridge-co.github.io'},body:JSON.stringify({name:fileName,parents:[targetFolderId]})});
+    const sessionResp=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink',{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Upload-Content-Type':mimeType,'Origin':body.origin||'https://ridge-co.github.io'},body:JSON.stringify({name:driveName,parents:[targetFolderId]})});
     const uploadUrl=sessionResp.headers.get('Location'); if(!uploadUrl){const errBody=await sessionResp.text();return json({error:'Drive did not return upload URL',status:sessionResp.status,detail:errBody},500);}
-    return json({success:true,upload_url:uploadUrl,wo_folder_id:woFolder.id,wo_folder_url:woFolder.webViewLink||'',file_name:fileName});
+    return json({success:true,upload_url:uploadUrl,wo_folder_id:woFolder.id,wo_folder_url:woFolder.webViewLink||'',file_name:fileName,drive_name:driveName});
   } catch(e){return json({error:e.message,step:'create_upload_session'},500);}
 }
 
@@ -15714,8 +17915,11 @@ async function logAttachment(env, body) {
     // Vendor Additional Work (Sep 30 2026): addon_item = the item index this photo belongs to. The row
     // below is a FIXED object, so the column must exist first and the value must be named here.
     const _addonItem = (body.addon_item === undefined || body.addon_item === null) ? '' : String(body.addon_item).trim();
-    if (_addonItem !== '') { try { await ensureColumns(env, 'Attachments', ['Addon_Item']); } catch(_){} }
-    await addRow(env,'Attachments',{WO_ID:body.wo_id||'',File_Name:body.file_name||'',File_Type:body.file_type||'photo',Drive_File_ID:body.file_id||'',Drive_URL:body.file_url||'',Mime_Type:body.mime_type||'',Created_Date:new Date().toISOString().split('T')[0],Active:'TRUE',Addon_Item:_addonItem});
+    if (_addonItem !== '') { try { await ensureColumns(env, 'Attachments', ['Addon_Item']); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+    // Queue #115: the standard Drive name the upload session chose, kept beside the original File_Name (which lists and search still use).
+    let _driveName = String(body.drive_name||'').trim().slice(0,200);
+    if (_driveName) { try { await ensureColumns(env, 'Attachments', ['Drive_Name']); } catch(e) { _driveName = ''; await softFail(env, 'logAttachment:driveNameColumn', e, { severity: 'P2', ref: String(body.wo_id||''), source: 'write', context: 'the attachment was logged without its Drive file name' }); } }
+    await addRow(env,'Attachments',Object.assign({WO_ID:body.wo_id||'',File_Name:body.file_name||'',File_Type:body.file_type||'photo',Drive_File_ID:body.file_id||'',Drive_URL:body.file_url||'',Mime_Type:body.mime_type||'',Created_Date:new Date().toISOString().split('T')[0],Active:'TRUE',Addon_Item:_addonItem}, _driveName ? {Drive_Name:_driveName} : {}));
     // Share the just-uploaded job media anyone-with-link so it opens in the portal without a Google
     // login. This is the resumable-upload path the vendor portal uses (createUploadSession → PUT → here).
     const ft=(body.file_type||'').toLowerCase();
@@ -15874,7 +18078,7 @@ async function scheduleWO(env, body) {
     // CAP-036 #21: every active tenant in the unit, not just the one Units.Tenant_ID names.
     const address=property?property.Address+(unit&&unit.Unit_Label?' '+formatUnitLabel(unit.Unit_Label):''):'your address';
     for (const tenant of tenantsForDispatch(tenants, unit, wo)) {
-    if(isTenantNotifiable(tenant,wo)){
+    if(isTenantNotifiable(tenant,wo) && !woSkipSet(body).has('tenant_scheduled:'+tenant.ID)){   // Nov 30 2026: an unticked id from the pop-up is skipped
       const dateStr=new Date(schedDate+'T12:00:00').toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'});
       // woJobLabel keeps two same-trade/same-address jobs distinguishable in the text.
       const msg=SMS_MSG.tenantJobScheduled({ first: tenant.First_Name, label: woJobLabel(wo), address, dateStr, window: body.window, woId: body.wo_id, withinHour: !!isWithinHour });
@@ -15907,7 +18111,7 @@ async function scheduleWO(env, body) {
   // the tenant toggle happens to be on) and independent of isWithinHour (Brett's own event set
   // — Received/Scheduled/Complete/On_Hold — doesn't have a distinct "technician en route" tier).
   let ownerSMSSent=false;
-  if (property && owner?.Phone) {
+  if (property && owner?.Phone && !woSkipSet(body).has('owner_scheduled')) {
     const notify = await shouldNotifyOwner(env, wo, 'Scheduled');
     if (notify) {
       const dateStr = new Date(schedDate+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
@@ -15917,7 +18121,7 @@ async function scheduleWO(env, body) {
       if (r.sent) await updateWOFields(env, body.wo_id, { Owner_Notified: 'TRUE' });
     }
   }
-  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_schedule', Skill_Or_Endpoint:'/schedule', Success:'TRUE', Latency_ms: Date.now()-_t0, Notes:`window=${body.window||''} new_status=${updates.Status||wo.Status||''}` }); } catch(_){}
+  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_schedule', Skill_Or_Endpoint:'/schedule', Success:'TRUE', Latency_ms: Date.now()-_t0, Notes:`window=${body.window||''} new_status=${updates.Status||wo.Status||''}` }); } catch(_){} // silent-ok: telemetry is best effort, a logging miss must not fail the request
   return json({success:true,tenant_sms:tenantSMSSent,notify_queued:notifyQueued,owner_sms:ownerSMSSent,new_status:updates.Status||wo.Status});
 }
 
@@ -15944,7 +18148,12 @@ async function queueNotification(env, woId, type, phone, message, sendAfter, ctx
       Message_Type:ctx.message_type||'',Recipient_Type:ctx.recipient_type||'',Recipient_ID:ctx.recipient_id||'',Property_ID:ctx.property_id||''};
     const newRow=headers.map(h=>rowObj[h]??'');
     await sheetsRequest(env,'POST',`/values/${NOTIF_QUEUE_TAB}:append?valueInputOption=RAW`,{values:[newRow]});
-  } catch(e){/* non-fatal */}
+    return { queued: true };
+  } catch(e){
+    // Phase 2: a text held for later that cannot be queued is a text that is never sent. Still non-fatal for the caller (the job it belongs to is already saved), but no longer silent.
+    await softFail(env, 'queueNotification:' + type, e, { severity: 'P0', ref: String(woId || ''), source: 'send', context: 'the ' + (ctx.message_type || type) + ' text to a ' + (ctx.recipient_type || 'recipient') + ' could not be queued and will not be sent' });
+    return { queued: false, error: String((e && e.message) || e).slice(0, 200) };
+  }
 }
 
 let __pendingNotifAt = 0; // last time GET /notifications/pending actually ran (per isolate)
@@ -16051,7 +18260,7 @@ async function createVendorNudgeClock(env, woId, vendorId) {
       Nudge_Count: '0', First_Nudge_At: firstNudge.toISOString(), Next_Nudge_At: firstNudge.toISOString(),
       Last_Activity_At: now.toISOString(), Satisfied_Date: '', Created_Date: now.toISOString(), Active: 'TRUE',
     });
-  } catch (e) { /* non-fatal — assignment itself already succeeded */ }
+  } catch (e) { await softFail(env, 'createVendorNudgeClock', e, { severity: 'P1', ref: String(woId), source: 'write', context: 'the vendor was assigned but the status-update reminder clock was not started, so he will not be nudged' }); }   // the assignment itself already succeeded, so this stays non-fatal
 }
 
 // Called from updateStatus/scheduleWO when updated_by_role==='vendor' — real vendor activity
@@ -16067,7 +18276,7 @@ async function resetVendorNudgeClock(env, woId, vendorId) {
     const now = new Date();
     const nextNudge = new Date(Math.max(next9amET(now).getTime(), now.getTime() + 16*3600000));
     await updateRow(env, VENDOR_REQ_TAB, row.ID, { Nudge_Count: '0', Next_Nudge_At: nextNudge.toISOString(), Last_Activity_At: now.toISOString() });
-  } catch (e) { /* non-fatal */ }
+  } catch (e) { await softFail(env, 'resetVendorNudgeClock', e, { severity: 'P1', ref: String(woId), source: 'write', context: 'the vendor reminder clock was not reset, so he may be nudged again right after updating' }); }   // non-fatal for the caller
 }
 
 // POST /vendor-request/create { wo_id, vendor_id, request_type: 'photos'|'invoice' } — the
@@ -16131,6 +18340,8 @@ async function processVendorNudges(env) {
     const vendor = vendors.find(v => v.ID === row.Vendor_ID);
     // WO gone, voided, or vendor gone — nothing left to chase.
     if (!wo || wo.Voided === 'TRUE' || !vendor) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_missing' }); continue; }
+    // Silent work orders (Nov 30 2026): a Silent job sends the vendor nothing, so an open reminder is closed for good (not re-armed every day).
+    if (woIsSilent(wo)) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_silent_wo' }); continue; }
     // Cancelled/Declined stop ALL open request types for this WO outright — nothing left worth
     // chasing a vendor for on a job that isn't happening (per Brett, Sep 16 2026).
     if (WOStatus.sets.DEAD.includes(wo.Status)) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_wo_status' }); continue; }
@@ -16391,7 +18602,7 @@ async function shouldNotifyOwner(env, wo, statusEvent) {
 async function addWishlistItem(env, body) {
   // Ensure the Status column exists so new items are born 'Active' and the Dev Log status
   // buttons have somewhere to write (rule 37: never write a column that isn't there).
-  try { await ensureColumns(env, 'Wishlist', ['Status']); } catch (e) { /* non-fatal — add still works */ }
+  try { await ensureColumns(env, 'Wishlist', ['Status']); } catch (e) { /* non-fatal — add still works */ } // silent-ok: ensureColumns reports its own failure to the ledger
   const data=await sheetsRequest(env,'GET',`/values/Wishlist`); const rows=data.values||[['ID','Text','Created','Active','Status']], headers=rows[0];
   const now=new Date().toISOString().replace('T',' ').split('.')[0];
   const newRow=headers.map(h=>({ID:String(nextSafeId(rows)),Text:body.text||'',Created:now,Active:'TRUE',Status:'Active'}[h]??''));
@@ -16408,15 +18619,139 @@ async function setWishlistStatus(env, body) {
   const ALLOWED = ['Active','In progress','Done','Not applicable'];
   if (id === undefined || id === null || id === '') return json({ error: 'id required' }, 400);
   if (!ALLOWED.includes(status)) return json({ error: 'invalid status' }, 400);
-  try { await ensureColumns(env, 'Wishlist', ['Status']); } catch (e) { /* if it already exists, updateRow proceeds */ }
+  try { await ensureColumns(env, 'Wishlist', ['Status']); } catch (e) { /* if it already exists, updateRow proceeds */ } // silent-ok: ensureColumns reports its own failure to the ledger
   return await updateRow(env, 'Wishlist', id, { Status: status });
 }
 
 // ── SMS ──────────────────────────────────────────────────────
 
+// ── INCOMING-TEXT SIGNATURE CHECK (Nov 16 2026, access fix 3 of 3) ──────────────────────────────────────────────────────
+// What was wrong: /sms-inbound is public (Twilio has to reach it) and never checked that a request really came from Twilio.
+// Anyone who knew a vendor's phone number could POST "From=<that number>&Body=NO" and decline / unassign that vendor's newest
+// assigned job (or "YES" to accept it), with a text to Brett saying the vendor did it.
+// The check: Twilio signs every webhook. The signature is base64( HMAC-SHA1( key = the account's primary Auth Token,
+// message = the full request URL + every POST parameter name and value, sorted by name, no separators ) ) and arrives in the
+// X-Twilio-Signature header (twilio.com/docs/usage/security, "Validating requests are coming from Twilio"; checked Nov 16 2026
+// against the worked example on that page, which is a test vector in test/sms-inbound-signature.test.mjs).
+// The key is the Worker secret TWILIO_AUTH (the name wrangler.toml and CREDENTIALS_MAP already list). It must hold the primary
+// AUTH TOKEN: the API key pair the Hub SENDS with (TWILIO_API_SID / TWILIO_API_KEY) cannot check a signature.
+// The switch: Config SMS_INBOUND_SIGNATURE_MODE.
+//   - missing / anything else = LOG ONLY (the default): nothing is refused. A request that fails the check is handled exactly
+//     as before and one low-severity (P2) row goes to the failure ledger saying what WOULD have been refused and why.
+//   - 'enforce': a request that fails the check gets HTTP 403 and is not processed (same P2 row, worded "refused").
+//     With 'enforce' on and NO TWILIO_AUTH secret, every incoming text is refused and the row is P1: a check that is switched on
+//     and cannot run must not quietly let everything through.
+// A correctly signed request never reads the switch and is never logged. Ledger rows are rate limited (smsSigReport) so a flood
+// of junk cannot fill the sheet: at most SMS_SIG_REPORT_MAX rows per SMS_SIG_REPORT_WINDOW_MS per Worker instance, the rest
+// are counted and the count rides on the next row. No phone number, message text or secret is ever written to a row.
+const SMS_SIG_MODE_KEY = 'SMS_INBOUND_SIGNATURE_MODE';
+const SMS_SIG_WHERE = 'inbound_text_signature';
+const SMS_SIG_REPORT_MAX = 3, SMS_SIG_REPORT_WINDOW_MS = 10 * 60000;
+const SMS_SIG_MODE_TTL_MS = 60000;   // the switch is re-read at most once a minute per Worker instance, so junk requests cannot burn the Sheets read quota
+const _smsSigWin = { start: 0, n: 0, suppressed: 0 };
+const _smsSigMode = { at: 0, mode: '' };
+// PURE. The exact string Twilio signs. `pairs` = [[name, value], ...] as decoded from the form body.
+// Names sort case-sensitively (plain code-unit order, the "Unix-style" order Twilio documents). A name sent more than once
+// contributes each distinct value once, sorted (what Twilio's own libraries do; Twilio's page does not cover that case).
+function twilioSignatureBase(url, pairs) {
+  const byName = new Map();
+  for (const pair of (pairs || [])) {
+    const k = String(pair[0]);
+    if (!byName.has(k)) byName.set(k, []);
+    byName.get(k).push(String(pair[1] == null ? '' : pair[1]));
+  }
+  let out = String(url);
+  for (const k of [...byName.keys()].sort()) for (const v of [...new Set(byName.get(k))].sort()) out += k + v;
+  return out;
+}
+async function twilioSignatureCompute(authToken, url, pairs) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(String(authToken)), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  return bytesToB64(await crypto.subtle.sign('HMAC', key, enc.encode(twilioSignatureBase(url, pairs))));   // 20 raw bytes -> standard base64 (the existing byte encoder)
+}
+// PURE. Compares two strings without stopping at the first different character.
+function smsSigSame(a, b) {
+  a = String(a == null ? '' : a); b = String(b == null ? '' : b);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i % (b.length || 1));
+  return diff === 0 && a.length > 0;
+}
+// { ok:true } or { ok:false, reason:'no_secret' | 'no_header' | 'mismatch' }.
+async function twilioSignatureCheck(env, url, header, pairs) {
+  const token = String((env && env.TWILIO_AUTH) || '').trim();
+  if (!token) return { ok: false, reason: 'no_secret' };
+  const sig = String(header || '').trim();
+  if (!sig) return { ok: false, reason: 'no_header' };
+  return smsSigSame(await twilioSignatureCompute(token, url, pairs), sig) ? { ok: true } : { ok: false, reason: 'mismatch' };
+}
+// 'enforce' | 'log'. Throws when the Config tab cannot be read and there is no recent answer in memory.
+async function smsSigReadMode(env, nowMs) {
+  if (_smsSigMode.mode && nowMs - _smsSigMode.at < SMS_SIG_MODE_TTL_MS) return _smsSigMode.mode;
+  const data = await sheetsRequest(env, 'GET', `/values/Config`);
+  const row = ((data && data.values) || []).find(r => r && r[0] === SMS_SIG_MODE_KEY);
+  _smsSigMode.mode = String((row && row[1]) || '').trim().toLowerCase() === 'enforce' ? 'enforce' : 'log';
+  _smsSigMode.at = nowMs;
+  return _smsSigMode.mode;
+}
+// Rate-limited failure-ledger row. Returns true when a row was written, false when it was only counted.
+async function smsSigReport(env, nowMs, severity, message, context) {
+  if (nowMs - _smsSigWin.start > SMS_SIG_REPORT_WINDOW_MS) { _smsSigWin.start = nowMs; _smsSigWin.n = 0; }
+  if (++_smsSigWin.n > SMS_SIG_REPORT_MAX) { _smsSigWin.suppressed++; console.error('[sms-inbound] signature report not filed (rate limit): ' + message); return false; }
+  const ctx = Object.assign({}, context || {});
+  if (_smsSigWin.suppressed) { ctx.not_filed_since_last_row = _smsSigWin.suppressed; _smsSigWin.suppressed = 0; }
+  const r = await reportFailure(env, { system: 'hub', source: 'sms-inbound', where: SMS_SIG_WHERE, ref: '/sms-inbound', severity, message, context: ctx });
+  if (!r || !r.ok) console.error('[sms-inbound] signature report could not be saved: ' + message);
+  return !!(r && r.ok);
+}
+const SMS_SIG_REASON_TEXT = {
+  no_secret: 'the Worker secret TWILIO_AUTH (the Twilio account Auth Token) is not set, so the signature cannot be checked',
+  no_header: 'the request has no X-Twilio-Signature header (it did not come from Twilio)',
+  mismatch: 'the X-Twilio-Signature does not match (not from Twilio, altered on the way, or TWILIO_AUTH holds the wrong value)',
+};
+// Returns a Response when this incoming text must be refused, otherwise null (carry on). Never throws.
+async function smsInboundSignatureGate(env, request, params) {
+  const nowMs = Date.now();
+  let chk;
+  try { chk = await twilioSignatureCheck(env, request.url, request.headers.get('X-Twilio-Signature'), [...params.entries()]); }
+  catch (e) { chk = { ok: false, reason: 'mismatch', error: String((e && e.message) || e).slice(0, 160) }; }
+  if (chk.ok) return null;
+  const why = SMS_SIG_REASON_TEXT[chk.reason] || chk.reason;
+  const ctx = { reason: chk.reason, from_last4: String(params.get('From') || '').replace(/\D/g, '').slice(-4), ip: String(request.headers.get('CF-Connecting-IP') || '').slice(0, 45) };
+  if (chk.error) ctx.error = chk.error;
+  let mode;
+  try { mode = await smsSigReadMode(env, nowMs); }
+  catch (e) {
+    // The switch cannot be read (Google Sheets is down). The rest of this handler needs Sheets too, so the text could not be handled anyway.
+    await smsSigReport(env, nowMs, 'P1', `Incoming text NOT handled: it failed the Twilio signature check and the switch (Config ${SMS_SIG_MODE_KEY}) could not be read.`, Object.assign({ config_error: String((e && e.message) || e).slice(0, 160) }, ctx));
+    return new Response('Service unavailable', { status: 503, headers: { 'Content-Type': 'text/plain' } });
+  }
+  ctx.mode = mode;
+  if (mode === 'enforce') {
+    if (chk.reason === 'no_secret') await smsSigReport(env, nowMs, 'P1', `Every incoming text is being REFUSED: Config ${SMS_SIG_MODE_KEY} is "enforce" but ${why}. Add the secret, or set the switch back to "log".`, ctx);
+    else await smsSigReport(env, nowMs, 'P2', `Incoming text REFUSED: ${why}.`, ctx);
+    return new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain' } });
+  }
+  await smsSigReport(env, nowMs, 'P2', chk.reason === 'no_secret'
+    ? `Incoming text NOT CHECKED (log-only mode, nothing refused): ${why}.`
+    : `Incoming text WOULD HAVE BEEN REFUSED (log-only mode, it was handled as before): ${why}.`, ctx);
+  return null;
+}
+
 async function handleInboundSMS(env, request) {
-  const params=new URLSearchParams(await request.text()), from=params.get('From')||'', body=(params.get('Body')||'').trim().toUpperCase();
+  const params=new URLSearchParams(await request.text());
+  { const _sigDenied = await smsInboundSignatureGate(env, request, params); if (_sigDenied) return _sigDenied; }   // Nov 16 2026: Twilio signature check (log-only until Config SMS_INBOUND_SIGNATURE_MODE = enforce)
+  const from=params.get('From')||'', bodyRaw=(params.get('Body')||'').trim(), body=bodyRaw.toUpperCase();   // body = upper-cased copy for YES/NO only; bodyRaw is what gets stored and shown (queue #109)
   const vendors=await fetchTab(env,'Vendors'); const vendor=vendors.find(v=>v.Phone&&normalizePhone(v.Phone)===normalizePhone(from));
+  // queue #109: every accepted inbound text leaves one SMS_Logs row (last 4 digits + MessageSid only). A failed log write is reported by smsLogRecord.
+  await smsLogRecord(env, { WO_ID: '', Recipient_Type: 'inbound', Phone: '***' + smsIntakeLast4(from), Message: 'inbound text sid=' + String(params.get('MessageSid') || '') + (smsIntakeKeyword(bodyRaw) ? ' keyword=' + smsIntakeKeyword(bodyRaw) : ''), Status: 'received', Log_Source: 'sms-inbound', Message_Type: 'inbound' });
+  // queue #109: tenant texts become drafts in a review list, only when Config sms_intake_enabled = TRUE (blank = exactly the old behaviour below).
+  if (!(vendor && ['YES','Y','NO','N'].includes(body))) {
+    const _cfg = await fetchConfig(env);
+    if (smsIntakeOn(_cfg.sms_intake_enabled)) {
+      const _out = await smsIntakeRoute(env, { params, from: normalizePhone(from), bodyRaw, vendor, tenants: await fetchTab(env, 'Tenants'), cfg: _cfg });
+      if (_out) return _out;
+    }
+  }
   if(!vendor) return twilioResponse('Sorry, we could not find your vendor record. Please contact your coordinator.');
   const workorders=await fetchTab(env,'Work_Orders');
   const recentWO=workorders.filter(w=>w.Vendor_ID===vendor.ID&&w.Status==='Assigned').sort((a,b)=>new Date(b.Created_Date)-new Date(a.Created_Date))[0];
@@ -16436,8 +18771,8 @@ async function handleInboundSMS(env, request) {
     if(config.admin_phone) await sendSMS(env,config.admin_phone,`❌ ${vendorName} declined ${recentWO.ID}. Needs reassignment.`);
     return twilioResponse(vendor.Language==='es'?`Entendido. Su coordinador ha sido notificado.`:`Understood. Your coordinator has been notified.`);
   }
-  await logSMS(env,recentWO.ID,'vendor_reply',vendor.ID,from,body);
-  if(config.admin_phone) await sendSMS(env,config.admin_phone,`💬 ${vendorName} replied to ${recentWO.ID}: "${body}"`);
+  await logSMS(env,recentWO.ID,'vendor_reply',vendor.ID,from,bodyRaw);
+  if(config.admin_phone) await sendSMS(env,config.admin_phone,`💬 ${vendorName} replied to ${recentWO.ID}: "${bodyRaw}"`);
   return twilioResponse(`Message received. Your coordinator will follow up.`);
 }
 
@@ -16655,6 +18990,74 @@ async function smsReportRegionBlocked(env, rowId, check) {
     message: 'text not sent: destination outside enabled regions (' + (rowId ? 'Message_Queue row ' + rowId : 'no queue row') + ', number ending ' + check.last4 + ')', context: { reason: check.reason } });
 }
 
+// ═══ SILENT WORK ORDERS (Nov 30 2026, Brett) ═══════════════════════════════════════════════════════════════════
+// A job that is already done (an after-the-fact entry) is marked Silent: Work_Orders.Notify_Mode = 'silent'. A Silent work order sends NOTHING to the
+// tenant, the owner or the vendor (texts, emails, held / queued texts, automatic vendor reminders) and no "marked Complete" text to Brett.
+// Still allowed (Brett's decision 3): the QuickBooks invoice email and payment receipts (they never pass these two functions) and a message Brett types by
+// hand for that one job (custom_admin_message, tenant_manual - the compose box warns "This work order is Silent").
+// ONE gate: every work-order text passes sendSMSRaw and every work-order email passes gmailSendEmail, and both ask woSilentCheck first. smsGatedSend asks
+// earlier still, so a skipped text leaves a Message_Queue row and a WO_Audit row that say why - a Silent skip is never an invisible drop.
+// The lint in test/wo-silent-mode.test.mjs pins this: no send function may be added that does not pass the gate.
+const WO_NOTIFY_COLUMNS = ['Notify_Mode'];
+const WO_SILENT_REASON = 'skipped: Silent work order';
+const WO_SILENT_HAND_TYPED = ['custom_admin_message', 'tenant_manual'];
+const WO_SILENT_EXEMPT_TYPES = WO_SILENT_HAND_TYPED.concat(['invoice_email', 'payment_receipt', 'vendor_paid']);
+const WO_SILENT_ADMIN_TYPES = ['admin_wo_complete'];   // the only text to Brett himself that a Silent work order holds back
+function woIsSilent(wo) { return !!wo && String(wo.Notify_Mode || '').trim().toLowerCase() === 'silent'; }
+// Pure. ctx = { message_type, recipient_type }. Would a Silent work order block this one send?
+function woSilentBlocks(ctx) {
+  const mt = String((ctx && ctx.message_type) || ''), rt = String((ctx && ctx.recipient_type) || '');
+  if (WO_SILENT_EXEMPT_TYPES.includes(mt)) return false;
+  if (rt === 'admin') return WO_SILENT_ADMIN_TYPES.includes(mt);   // an alert to Brett (a failed job, a new intake) is about a problem he must see
+  return true;
+}
+// ctx = { wo_id, message_type, recipient_type }. Returns { blocked, reason }. A failed look-up BLOCKS the send and is reported (a text to a tenant of a Silent job
+// is the one mistake this feature exists to prevent; a held text for a normal job is reported and can be sent again).
+async function woSilentCheck(env, ctx) {
+  const woId = String((ctx && ctx.wo_id) || '').trim();
+  if (!woId || !woSilentBlocks(ctx)) return { blocked: false };
+  try {
+    const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+    return woIsSilent(wo) ? { blocked: true, reason: WO_SILENT_REASON } : { blocked: false };
+  } catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_check', ref: 'WO ' + woId, severity: 'P1', message: 'could not check whether ' + woId + ' is a Silent work order, so a ' + (ctx.message_type || 'message') + ' to a ' + (ctx.recipient_type || 'recipient') + ' was held back, not sent: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e2) { console.error('wo_silent_check: reportFailure failed', e2 && e2.message); }   // silent-ok: the failure ledger itself is down, the console is the last place left
+    return { blocked: true, check_failed: true, reason: 'skipped: could not check whether this work order is Silent' };
+  }
+}
+// The Global / Property / Customer / Tenant-or-Vendor switch decision for one text, moved here UNCHANGED from the top of smsGatedSend so the creation pop-up
+// preview (woCreateNotifyPlan) and the real send ask the very same question. opts = the smsGatedSend options (tenant, owner, property, vendor, message_type...).
+function smsGateEvalFor(opts, kind, global, gateProperty) {
+  const propertyOn = smsToggleOn(opts.property && opts.property.SMS_Enabled);
+  const ownerOn    = smsToggleOn(opts.owner && opts.owner.SMS_Enabled);
+  // Oct 14 2026: a tenant the owner roster tool added is held at SMS_Enabled FALSE (consent pending). The WELCOME text Brett sends by
+  // hand is the one message allowed through that switch - nothing automatic is.
+  const _welcomeOverride = opts.message_type === 'tenant_welcome' && opts.allowPendingConsent === true && !!opts.tenant && String(opts.tenant.SMS_Consent || '') === 'pending';
+  const tenantOn   = _welcomeOverride || smsToggleOn(opts.tenant && opts.tenant.SMS_Enabled);
+  const vendorOn   = smsToggleOn(opts.vendor && opts.vendor.SMS_Enabled);
+  const tenantOptOut = String((opts.tenant && opts.tenant.SMS_OptOut) || '').toUpperCase() === 'TRUE';
+  const vendorOptOut = String((opts.vendor && opts.vendor.SMS_OptOut) || '').toUpperCase() === 'TRUE';
+  const tenantMovedOutFlag = kind === 'tenant' && tenantMovedOut(opts.tenant);
+  return smsGateDecision(Object.assign({ global, propertyOn, ownerOn, tenantOn, vendorOn, tenantOptOut, vendorOptOut, kind, tenantMovedOut: tenantMovedOutFlag }, smsPropertyGateFlags(gateProperty)));
+}
+// The creation pop-up lists messages by id; Brett unticks some and the ids he unticked travel back as notify_skip. Pure.
+function woSkipSet(body) { return new Set((body && Array.isArray(body.notify_skip) ? body.notify_skip : []).map(String)); }
+
+// A text that smsGatedSend skipped because the work order is Silent: one Message_Queue row (Status skipped, the reason in Gate_Snapshot) and one WO_Audit row.
+async function woSilentSkipRecord(env, opts, kind, silent) {
+  const recipient = kind === 'tenant' ? opts.tenant : kind === 'owner' ? opts.owner : kind === 'admin' ? opts.admin : opts.vendor;
+  const name = recipient ? (recipient.Name || `${recipient.First_Name || ''} ${recipient.Last_Name || ''}`.trim()) : '';
+  const body = smsSanitizeText(String(opts.message_body || ''), {});
+  let queuedId = '';
+  try {
+    const r = await addRow(env, MSG_QUEUE_TAB, { WO_ID: opts.wo_id || '', Message_Type: opts.message_type || '', Recipient_Type: kind || '', Recipient_Name: name, Recipient_Phone: normalizePhone(recipient && recipient.Phone), Message_Body: body, Status: 'skipped', Gate_Snapshot: silent.reason, Created_Date: new Date().toISOString(), Active: 'TRUE' });
+    const j = r && typeof r.json === 'function' ? await r.json() : null;
+    queuedId = String((j && j.id) || '');
+  } catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_skip_record', ref: 'WO ' + (opts.wo_id || ''), severity: 'P2', message: 'a text to a Silent work order was skipped (correct) but its Message_Queue row could not be written: ' + String((e && e.message) || e).slice(0, 160) }); }
+  try { await logMessageAudit(env, { woId: opts.wo_id, channel: 'sms', recipientName: name, recipientType: kind, messageType: opts.message_type || '', messageBody: body, outcome: 'skipped_silent', notes: silent.reason }); }
+  catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_skip_audit', ref: 'WO ' + (opts.wo_id || ''), severity: 'P2', message: 'a text to a Silent work order was skipped (correct) but the WO audit row could not be written: ' + String((e && e.message) || e).slice(0, 160) }); }
+  return { queued_id: queuedId, send_ok: false, sent: false, suppressed: true, suppress_reason: 'silent_wo', silent_skipped: true, gate_snapshot: silent.reason, delivered_to: '', recipient_phone: normalizePhone(recipient && recipient.Phone), message_body: body, original_body: '', translated_to: '' };
+}
+
 // Raw Twilio transport - no gating, sends if credentials are present. Only ever called by
 // (a) sendSMS below, once the global kill switch has already been checked, and (b)
 // smsGatedSend / the queue release paths, which have already run the full gate + Test Mode redirect.
@@ -16679,6 +19082,15 @@ async function sendSMSRaw(env, to, message, opts) {
   const est = san.after;
   const redact = opts.redact === true || /^pin_/.test(String(ctx.message_type || ''));   // a text that carries a login PIN is never copied into the log
   const logBase = { WO_ID: ctx.wo_id || '', Recipient_Type: ctx.recipient_type || '', Phone: to, Message: redact ? '[text not copied here: it contains a login PIN]' : message, Est_Segments: est.pieces, Encoding: est.encoding, Chars: est.units, Message_Type: ctx.message_type || '', Queue_ID: ctx.queue_id || '' };
+  // Silent work orders (Nov 30 2026): the last line of defence. A text for a Silent work order never reaches Twilio, whichever path brought it here
+  // (a new text, a held / quiet-hours release, a deferred Notification_Queue row, a legacy call site).
+  if (ctx.wo_id) {
+    const _silent = await woSilentCheck(env, { wo_id: ctx.wo_id, message_type: ctx.message_type, recipient_type: ctx.recipient_type });
+    if (_silent.blocked) {
+      await smsLogRecord(env, Object.assign({}, logBase, { Status: 'skipped_silent', Note: _silent.reason }));
+      return { skipped: true, silent_blocked: true, reason: 'text not sent: ' + _silent.reason };
+    }
+  }
   const dest = smsDestinationCheck(to);
   if (!dest.ok) {
     if (!ctx.queue_id) await smsReportRegionBlocked(env, '', dest);   // a queue-backed send reports with its row id from smsGatedSend
@@ -17213,8 +19625,11 @@ async function doorWatchdogCron(env) {
   } catch (e) {
     const m = String((e && e.message) || e).slice(0, 300);
     console.error('door-watchdog: pass threw:', m);
-    try { await logTelemetry(env, { Source: 'worker', Job_Type: DOOR_WD_JOB, Skill_Or_Endpoint: 'scheduled/door-watchdog', Success: 'FALSE', Notes: ('unexpected throw: ' + m).slice(0, 480) }); } catch (e2) { console.error('door-watchdog: telemetry write failed after throw:', e2 && e2.message); }
-    try { await alertAdminOnFailure(env, 'door_watchdog', m); } catch (e3) { console.error('door-watchdog: admin alert failed after throw:', e3 && e3.message); }
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: DOOR_WD_JOB, Skill_Or_Endpoint: 'scheduled/door-watchdog', Success: 'FALSE', Notes: ('unexpected throw: ' + m).slice(0, 480) }); } catch (e2) { await softFail(env, 'doorWatchdog:telemetry', e2, { severity: 'P1', ref: DOOR_WD_JOB, source: 'write', context: 'the pass threw: ' + m.slice(0, 150) }); }
+    try {
+      const al = await alertAdminOnFailure(env, 'door_watchdog', m);
+      if (al && al.error) console.error('door-watchdog: admin alert did not go out:', al.error);   // alertAdminOnFailure already reported this to the ledger (P0)
+    } catch (e3) { await softFail(env, 'doorWatchdog:alert', e3, { severity: 'P0', ref: DOOR_WD_JOB, source: 'send', context: 'the door watchdog pass threw and the alert to Brett could not be sent: ' + m.slice(0, 150) }); }
     return { ok: false, errors: ['pass threw: ' + m] };
   }
 }
@@ -17768,6 +20183,7 @@ const SMS_KNOWN_BAD_WINDOW_MS = 30 * 86400000;    // a number Twilio said is inv
 function smsSendOutcome(result) {
   if (result && result.sid) return { sent: true, status: 'sent', sid: result.sid, errorCode: '', reason: '' };
   if (result && result.duplicate) return { sent: false, status: 'skipped', sid: '', errorCode: '', reason: 'duplicate: ' + (result.reason || 'the same text was already sent'), duplicate: true };
+  if (result && result.silent_blocked) return { sent: false, status: 'skipped', sid: '', errorCode: 'silent_wo', reason: result.reason || 'text not sent: Silent work order', silentBlocked: true };   // Nov 30 2026: a Silent work order sends nothing - a calm skip, never a P0
   if (result && result.demo_blocked) return { sent: false, status: 'skipped', sid: '', errorCode: 'blocked_demo', reason: 'demo: ' + (result.reason || 'text not sent: demo safety guard'), demoBlocked: true };   // Nov 11 2026: a calm, logged hold - not a Twilio failure, never a P0
   if (result && result.region_blocked) return { sent: false, status: 'failed', sid: '', errorCode: 'blocked_region', reason: result.reason || 'text not sent: destination outside enabled regions', regionBlocked: true };
   if (result && result.staged) return { sent: false, status: 'failed', sid: '', errorCode: '', reason: 'staging stub: nothing was really sent' };
@@ -17979,6 +20395,11 @@ async function smsGatedSend(env, opts) {
   const testRecipient = normalizePhone(cfg.TWILIO_TEST_RECIPIENT || '+14439617927');
 
   const kind = opts.recipient_type;
+  // Silent work orders (Nov 30 2026): asked BEFORE anything is queued, so a skipped text leaves one Message_Queue row (skipped) and one WO_Audit row.
+  if (opts.wo_id) {
+    const _silent = await woSilentCheck(env, { wo_id: opts.wo_id, message_type: opts.message_type, recipient_type: kind });
+    if (_silent.blocked) return woSilentSkipRecord(env, opts, kind, _silent);
+  }
   // Oct 24 2026 (per-property toggles): a vendor text about a job at a property honours that property's "texts to vendors" switch. Most vendor call sites do not pass
   // the property, so it is looked up (cheaply, see ppResolveGateProperty). A failed lookup is REPORTED and the text goes out (fails open, never silent).
   let gateProperty = opts.property || null;
@@ -17986,6 +20407,7 @@ async function smsGatedSend(env, opts) {
     try { gateProperty = await ppResolveGateProperty(env, opts); }
     catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'sms_vendor_property_lookup', ref: 'WO ' + (opts.wo_id || '') , severity: 'P2', message: 'could not look up the property for a vendor text (' + (opts.message_type || 'text') + ', ' + (opts.wo_id || 'no WO') + '), so the per-property vendor-text switch was NOT checked: ' + String((e && e.message) || e).slice(0, 200) }); }
   }
+  // The decision below is mirrored by smsGateEvalFor (the creation pop-up preview). test/wo-silent-mode.test.mjs fails if the two ever differ.
   const propertyOn = smsToggleOn(opts.property && opts.property.SMS_Enabled);
   const ownerOn    = smsToggleOn(opts.owner && opts.owner.SMS_Enabled);
   // Oct 14 2026: a tenant the owner roster tool added is held at SMS_Enabled FALSE (consent pending). The WELCOME text Brett sends by
@@ -18012,7 +20434,7 @@ async function smsGatedSend(env, opts) {
     try {
       const t = await translateForVendorDetailed(env, opts.vendor, messageBody);
       if (t.translated) { originalBody = t.original; translatedTo = 'es'; messageBody = t.text; }
-    } catch (e) { /* fail open: English goes out */ }
+    } catch (e) { await softFail(env, 'smsGatedSend:translate', e, { severity: 'P2', ref: String((opts.vendor && opts.vendor.ID) || ''), source: 'translate', context: 'the vendor text went out in English because translation failed' }); }   // fails open on purpose: English goes out
   }
   // D-16 (Oct 23 2026): make the text plain BEFORE it is queued, so the Message_Queue row shows exactly what is sent and Twilio bills 160-character
   // pieces. A Spanish vendor text keeps its accents (stripping them changes meaning) but still gets plain dashes, quotes and dots.
@@ -18452,8 +20874,15 @@ async function alertAdminOnFailure(env, jobType, errMsg) {
   if (!cfg.admin_phone) return { skipped: true, reason: 'admin_phone not set' };
   const key = `failure_alert_last_sent_${jobType}`;
   if (!alertDebounceOk(cfg, key, Date.now(), 3600000)) return { skipped: true, reason: 'already alerted within the last hour' };
-  try { await sendSMS(env, cfg.admin_phone, `🔴 ${jobType} failed: ${String(errMsg).slice(0, 200)}`); } catch (_) {}
-  try { await setConfigKey(env, { key, value: new Date().toISOString() }); } catch (_) {}
+  // Phase 2 (Nov 17 2026): the alert that tells Brett something broke must not fail silently itself. A text that did not go out is reported (P0) and is NOT debounced,
+  // so the next failure tries again instead of waiting an hour; the old code stamped the debounce and answered { sent: true } either way.
+  let sendErr = '';
+  try { sendErr = sendFailure(await sendSMS(env, cfg.admin_phone, `🔴 ${jobType} failed: ${String(errMsg).slice(0, 200)}`)); } catch (e) { sendErr = String((e && e.message) || e).slice(0, 200); }
+  if (sendErr) {
+    await softFail(env, 'alertAdminOnFailure:' + jobType, 'The failure text to Brett did not go out: ' + sendErr, { severity: 'P0', ref: jobType, source: 'send', context: 'original problem: ' + String(errMsg).slice(0, 150) });
+    return { sent: false, error: sendErr };
+  }
+  try { await setConfigKey(env, { key, value: new Date().toISOString() }); } catch (e) { await softFail(env, 'alertAdminOnFailure:debounce', e, { severity: 'P1', ref: key, source: 'write' }); }
   return { sent: true };
 }
 
@@ -18466,8 +20895,8 @@ async function callWithFailureAlert(env, jobType, skillOrEndpoint, fn) {
     return await fn();
   } catch (e) {
     const errMsg = String((e && e.message) || e);
-    try { await logTelemetry(env, { Source: 'worker', Job_Type: jobType, Skill_Or_Endpoint: skillOrEndpoint, Success: 'FALSE', Latency_ms: Date.now() - _t0, Notes: `unhandled error: ${errMsg}`.slice(0, 500) }); } catch (_) {}
-    try { await alertAdminOnFailure(env, jobType, errMsg); } catch (_) {}
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: jobType, Skill_Or_Endpoint: skillOrEndpoint, Success: 'FALSE', Latency_ms: Date.now() - _t0, Notes: `unhandled error: ${errMsg}`.slice(0, 500) }); } catch (_) { /* silent-ok: telemetry is best effort; the original error is rethrown and alerted below */ }
+    try { await alertAdminOnFailure(env, jobType, errMsg); } catch (ae) { await softFail(env, 'callWithFailureAlert:' + jobType, ae, { severity: 'P0', ref: jobType, source: 'send', context: 'the alert about "' + errMsg.slice(0, 120) + '" could not be sent' }); }
     throw e;
   }
 }
@@ -18490,9 +20919,15 @@ async function checkDeadManSwitch(env) {
   const msg = gapHrs !== null
     ? `🔴 RidgeCo Hub: no worker job has completed in ~${gapHrs}h — something may be stuck or down.`
     : `🔴 RidgeCo Hub: no worker activity recorded in the last 2 days — something may be stuck or down.`;
-  try { await sendSMS(env, cfg.admin_phone, msg); } catch (_) {}
-  try { await setConfigKey(env, { key, value: new Date().toISOString() }); } catch (_) {}
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'dead_man_switch', Skill_Or_Endpoint: 'checkDeadManSwitch', Success: 'FALSE', Notes: `zero-activity gap; last_activity=${lastActivityISO || 'none in 2d window'}` }); } catch (_) {}
+  // Phase 2: if the text did not reach Brett, say so (P0) and do NOT stamp the 24h debounce, so the next sweep tries again.
+  let sendErr = '';
+  try { sendErr = sendFailure(await sendSMS(env, cfg.admin_phone, msg)); } catch (e) { sendErr = String((e && e.message) || e).slice(0, 200); }
+  if (sendErr) {
+    await softFail(env, 'checkDeadManSwitch:sms', 'The "no worker activity" text to Brett did not go out: ' + sendErr, { severity: 'P0', ref: 'dead_man_switch', source: 'send', context: 'last_activity=' + (lastActivityISO || 'none in 2d window') });
+    return { ok: true, tripped: true, alerted: false, error: sendErr, last_activity: lastActivityISO };
+  }
+  try { await setConfigKey(env, { key, value: new Date().toISOString() }); } catch (e) { await softFail(env, 'checkDeadManSwitch:debounce', e, { severity: 'P1', ref: key, source: 'write' }); }
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'dead_man_switch', Skill_Or_Endpoint: 'checkDeadManSwitch', Success: 'FALSE', Notes: `zero-activity gap; last_activity=${lastActivityISO || 'none in 2d window'}` }); } catch (_) { /* silent-ok: telemetry is best effort, the text to Brett already went out */ }
   return { ok: true, tripped: true, alerted: true, last_activity: lastActivityISO };
 }
 
@@ -18529,6 +20964,7 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^selftest/, 'P1'],
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
+  [/^watch_pipeline/, 'P1'],                // Nov 29 2026 (#239): idea pipeline went quiet; shows on Needs Attention, never texts
   [/^insp_billing_money/, 'P0'],            // Oct 22 2026: a failed QuickBooks invoice / email / stamp on inspection billing is money
   [/^insp_billing_write/, 'P1'],            // Oct 22 2026: a failed customer-config / work-order-number write
   [/^qb_payables_(vendor_)?(paid_)?(payment_)?date_missing/, 'P2'],   // Oct 20 2026: display-only warning ("payment date unavailable"); no money moves. Recorded once with a count, not a P0 on every page load.
@@ -18719,6 +21155,107 @@ async function reportFailure(env, f) {
     return { ok: false, error: String((e && e.message) || e).slice(0, 200) };
   }
 }
+// ═══ SOFT-FAILURE-HELPERS-BEGIN (Phase 0 of the silent-failure burn-down, Nov 17 2026; handover in brett332/data claude/) ═══
+// Call-site helpers that turn a swallowed error into a reported one. They enforce:
+//  - NEVER throw. A failing report must not break the request it reports on.
+//  - Report at most ONCE per request per `where`. Pass the same `req` object ({} is fine) to every helper in one request; no req = no dedupe.
+//  - No extra Sheets read. fetchTabSoft wraps fetchTab; it adds nothing to the quota.
+//  - softNote and parseJsonCell only QUEUE their report (sync). A Worker handler must `await softFlush(env, req)` before it returns, or those reports are lost.
+//  - Behaviour does not change: the caller still gets the fallback value. These add visibility; a screen shows it only if the caller returns a `warnings` field.
+function softSeenOnce(req, where) {
+  if (!req || typeof req !== 'object') return true;
+  const seen = req.__softSeen || (req.__softSeen = new Set());
+  if (seen.has(where)) return false;
+  seen.add(where); return true;
+}
+function softItem(where, err, opts) {
+  opts = opts || {};
+  const message = String((err && err.message) || err || 'unknown error').slice(0, 300);
+  return { system: opts.system || 'hub', source: opts.source || 'worker', where, ref: opts.ref || '', message, severity: opts.severity || 'P2', context: opts.context || '' };
+}
+// Writes one report now. reportFailure never throws; this guard is the last line.
+async function softReport(env, item) {
+  try { return await reportFailure(env, item); }
+  catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
+}
+// Async: reports now (once per request per where). Returns { ok:false, error, reported }.
+async function softFail(env, where, err, opts) {
+  const item = softItem(where, err, opts);
+  const first = softSeenOnce(opts && opts.req, where);
+  if (first) await softReport(env, item);
+  return { ok: false, error: item.message, reported: first };
+}
+// Sync: queues a non-exception problem ("config key missing"). Sent by softFlush, or now when there is no req.
+function softNote(env, where, message, opts) {
+  const item = softItem(where, message, Object.assign({ severity: 'P2' }, opts || {}));
+  const req = opts && opts.req;
+  const first = softSeenOnce(req, where);
+  if (first) { if (req) (req.__softPending || (req.__softPending = [])).push(item); else void softReport(env, item); }
+  return { ok: false, note: item.message, reported: first };
+}
+// Sends every queued report for this request. Call before the response returns.
+async function softFlush(env, req) {
+  const items = (req && req.__softPending) || [];
+  if (req) req.__softPending = [];
+  for (const it of items) await softReport(env, it);
+  return items.length;
+}
+// Wraps fetchTab: { rows, error }. On failure rows is [] and the failure is reported once. No extra Sheets read.
+// opts: { where, req, severity (default P2; use P1 when a decision or a send is made on these rows), readOpts, optional }
+// optional:true = this tab may legitimately not exist yet (created on first use): a missing tab is an empty list, not a failure. Any other error is still reported.
+async function fetchTabSoft(env, tab, opts) {
+  opts = opts || {};
+  try { return { rows: await fetchTab(env, tab, opts.readOpts), error: null }; }
+  catch (e) {
+    if (opts.optional && typeof isMissingTabError === 'function' && isMissingTabError(e)) return { rows: [], error: null };
+    const r = await softFail(env, opts.where || ('read:' + tab), e, { req: opts.req, severity: opts.severity || 'P2', ref: tab, source: 'read' });
+    return { rows: [], error: r.error };
+  }
+}
+// Parses a JSON cell. Blank cell = fallback, silently (it was never filled in). Non-blank corrupt cell = fallback + one queued report.
+// opts: { env, where, ref, req, severity }
+function parseJsonCell(cell, fallback, opts) {
+  opts = opts || {};
+  if (cell === undefined || cell === null || String(cell).trim() === '') return fallback;
+  try { return JSON.parse(cell); }
+  catch (e) {
+    softNote(opts.env, opts.where || ('json:' + (opts.ref || 'cell')), 'Stored data could not be read for ' + (opts.ref || 'a cell') + ' (' + String((e && e.message) || e).slice(0, 120) + '); the default was used.', { req: opts.req, severity: opts.severity || 'P2', ref: opts.ref || '', source: 'parse' });
+    return fallback;
+  }
+}
+// Runs a best-effort write: { ok:true, value, error:null } or { ok:false, value:undefined, error } with the failure reported.
+// opts: { where, ref, req, severity (default P1) }
+async function tryWrite(env, fn, opts) {
+  opts = opts || {};
+  try { return { ok: true, value: await fn(), error: null }; }
+  catch (e) {
+    const r = await softFail(env, opts.where || 'write', e, { req: opts.req, severity: opts.severity || 'P1', ref: opts.ref || '', source: 'write' });
+    return { ok: false, value: undefined, error: r.error };
+  }
+}
+// request.json() that never throws: { ok, body, error }. An empty or bad body gives body {} and ok:false.
+// With opts.env and opts.where, a bad body is also reported (once per request).
+async function safeJson(request, opts) {
+  opts = opts || {};
+  try { return { ok: true, body: await request.json(), error: null }; }
+  catch (e) {
+    const error = String((e && e.message) || e).slice(0, 200);
+    if (opts.env && opts.where) await softFail(opts.env, opts.where, 'Request body was not valid JSON: ' + error, { req: opts.req, severity: opts.severity || 'P2', source: 'request' });
+    return { ok: false, body: {}, error };
+  }
+}
+// Reads the result of sendSMS / smsGatedSend / gmailSendEmail and returns a short error text when the send really failed, '' otherwise.
+// A text that was skipped on purpose (Twilio off, quiet hours, region, duplicate, gate) or only staged is NOT a failure. Twilio answers a refused text with
+// plain JSON (no `sid`) instead of throwing, so a bare `try { await sendSMS() } catch {}` never sees it.
+function sendFailure(r) {
+  if (!r || typeof r !== 'object') return '';
+  if (r.skipped || r.staged || r.held_for_quiet_hours || r.sid || r.sent === true || r.ok === true || r.delivered === true) return '';
+  if (r.error) return String(r.error).slice(0, 200);
+  if (r.sent === false && r.error_code) return 'send failed (code ' + r.error_code + ')';
+  if (r.message || r.code) return String(r.message || ('code ' + r.code)).slice(0, 200);
+  return '';
+}
+// ═══ SOFT-FAILURE-HELPERS-END
 async function failSetConfig(env, key, value) {
   const r = await setConfigKey(env, { key, value });
   if (r && typeof r.status === 'number' && r.status >= 400) throw new Error(`Config ${key} not saved (HTTP ${r.status})`);
@@ -18824,16 +21361,30 @@ async function failRollupRun(env, opts) {
 
 // ── endpoints ───────────────────────────────────────────────────────────────────────────────────────────────────
 // GET /failures/open[?all=1] - for the Needs Attention screen, the header badge and build sessions (read-only token reaches it too).
+// Nov 17 2026 (Needs Attention F-1792537353924-mans): this page polls every 60s and each poll read the Failures tab AND Config, so it was the Hub's top
+// Sheets-read spender (54 reads/hour from 30 requests) and tripped the read meter. The parsed rows are now kept for 20s and the alerts flag for 5 min,
+// per Worker instance (plain data only, never a promise, so it cannot hit the cross-request promise rule). Marking a failure clears it at once.
+let __failOpenCache = null, __failAlertsCache = null;
+const FAIL_OPEN_CACHE_MS = 20000, FAIL_ALERTS_CACHE_MS = 300000;
+function failOpenCacheClear() { __failOpenCache = null; __failAlertsCache = null; }
 async function failOpenList(env, url) {
-  let vals;
-  try { vals = (await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}`)).values || []; }
-  catch (e) { if (isMissingTabError(e)) vals = []; else return json({ ok: false, error: 'could not read the failure ledger: ' + String((e && e.message) || e).slice(0, 200) }, 503); }
-  const all = failRowsToObjects(vals.slice(1), FAIL_LEDGER_COLS, 2).filter(r => r.ID);
+  let all;
+  if (__failOpenCache && Date.now() - __failOpenCache.at < FAIL_OPEN_CACHE_MS) all = __failOpenCache.all;
+  else {
+    let vals;
+    try { vals = (await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}`)).values || []; }
+    catch (e) { if (isMissingTabError(e)) vals = []; else return json({ ok: false, error: 'could not read the failure ledger: ' + String((e && e.message) || e).slice(0, 200) }, 503); }
+    all = failRowsToObjects(vals.slice(1), FAIL_LEDGER_COLS, 2).filter(r => r.ID);
+    __failOpenCache = { at: Date.now(), all };
+  }
   const showAll = url && url.searchParams.get('all') === '1';
   const rows = all.filter(r => showAll || FAIL_OPEN.indexOf(r.Status) >= 0).sort((a, b) => failSevRank(a.Severity) - failSevRank(b.Severity) || (a.Last_Seen < b.Last_Seen ? 1 : -1));
   const open = all.filter(r => FAIL_OPEN.indexOf(r.Status) >= 0);
   let alertsOn = null;
-  try { const c = configFromValues((await sheetsRequest(env, 'GET', '/values/Config')).values || []); alertsOn = String(c.failure_alert_enabled || '').toUpperCase() === 'TRUE'; } catch (e) { alertsOn = null; }
+  if (__failAlertsCache && Date.now() - __failAlertsCache.at < FAIL_ALERTS_CACHE_MS) alertsOn = __failAlertsCache.v;
+  else {
+    try { const c = configFromValues((await sheetsRequest(env, 'GET', '/values/Config')).values || []); alertsOn = String(c.failure_alert_enabled || '').toUpperCase() === 'TRUE'; __failAlertsCache = { at: Date.now(), v: alertsOn }; } catch (e) { alertsOn = null; }
+  }
   return json({ ok: true, as_of: new Date().toISOString(), alerts_on: alertsOn, counts: { open: open.length, P0: open.filter(r => r.Severity === 'P0').length, P1: open.filter(r => r.Severity === 'P1').length, P2: open.filter(r => r.Severity === 'P2').length, acknowledged: open.filter(r => r.Status === 'acknowledged').length }, failures: rows.map(r => { const o = Object.assign({}, r); delete o._row; return o; }) });
 }
 // POST /failure/update { id, status, notes?, fixed_in? } - admin only (not in any ROLE_SCOPES list).
@@ -18855,6 +21406,7 @@ async function failUpdate(env, body) {
   if (res && typeof res.totalUpdatedCells === 'number' && res.totalUpdatedCells < FAIL_LEDGER_COLS.length) return json({ ok: false, error: 'the change did not save' }, 500);
   const back = failRowsToObjects(((await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}!A${row._row}:${lastCol}${row._row}`)).values || []), FAIL_LEDGER_COLS, row._row)[0];
   if (!back || back.ID !== id || back.Status !== status) return json({ ok: false, error: 'the change did not save (read-back mismatch)' }, 500);
+  failOpenCacheClear();   // the page reloads right after a change and must see it, not a 20-second-old copy
   delete back._row;
   return json({ ok: true, failure: back });
 }
@@ -18896,7 +21448,11 @@ const FAIL_INV_STUCK_AFTER_MS = 6 * 3600000;
 const FAIL_TWILIO_P0_USD = 10, FAIL_TWILIO_P1_USD = 25;
 const FAIL_QUEUE_AFTER_MS = 24 * 3600000;
 const FAIL_QUEUE_MAX_PER_RUN = 3;
-const FAIL_NO_QUEUE_KEYS = ['alerts_off', 'no_admin_phone', 'dead_man_off'];   // switches Brett flips himself; not build work
+const FAIL_NO_QUEUE_KEYS = ['alerts_off', 'no_admin_phone', 'dead_man_off', 'watch_videos', 'watch_radar', 'watch_scout', 'watch_unreadable'];   // switches Brett flips himself, and watch-pipeline starvation notices (a prompt to look, not a code bug); not build work
+// Queue #239 (Nov 29 2026): the idea pipeline (Video Watcher, Repo Radar, Scout) must not go quiet unnoticed.
+const WATCH_REPO = 'brett332/data';
+const WATCH_STALE_DAYS = 3, WATCH_SCOUT_STALE_DAYS = 5, WATCH_RADAR_MIN_ITEMS_3D = 5;   // the Scout runs Mon and Thu, so it gets 5 days
+const WATCH_DAY_MS = 86400000;
 
 // Pure. data = { dup: [{tab, ids:[...]}], mq: {stuck, oldest_hours, failed24} | null, twilio: {balance} | null, errors: [{check, error}] }.
 function failInvariantItems(data) {
@@ -18911,8 +21467,74 @@ function failInvariantItems(data) {
     if (tw.balance < FAIL_TWILIO_P0_USD) out.push({ key: 'inv:twilio_balance', system: 'hub', where: 'twilio_balance', severity: 'P0', message: `Twilio balance is $${tw.balance.toFixed(2)}. When it reaches zero every text stops. Add funds in the Twilio console.` });
     else if (tw.balance < FAIL_TWILIO_P1_USD) out.push({ key: 'inv:twilio_balance', system: 'hub', where: 'twilio_balance', severity: 'P1', message: `Twilio balance is $${tw.balance.toFixed(2)} (low). Add funds before it runs out.` });
   }
+  if (data.watch) for (const w of watchHealthPlan(data.watch, data.now)) out.push(w);   // #239; data.watch is null when the check could not run (that case is in data.errors)
   for (const e of (data.errors || [])) out.push({ key: 'inv:check_failed:' + e.check, system: 'hub', where: 'integrity_check:' + e.check, severity: 'P1', message: `The daily check "${e.check}" itself could not run: ${failTrim(e.error, 200)}` });
   return out.slice(0, 25);
+}
+// Pure (#239). inputs = { unreadable: {file, why} | null, digest_at: ms|null, state_seen: bool, radar_at: ms|null, radar_nights: [{generated, items}], home: {last_event, last_seen, detail}|null, scout_at: ms|null }.
+// Returns zero to four P1 conditions that clear themselves when the data is fresh again. Never throws.
+function watchHealthPlan(inputs, nowMs) {
+  const inp = inputs || {}, out = [];
+  const ago = (t) => { const d = Math.floor((nowMs - t) / WATCH_DAY_MS); return d + ' day' + (d === 1 ? '' : 's'); };
+  const dateOf = (t) => new Date(t).toISOString().slice(0, 10);
+  const mk = (key, message) => out.push({ key, system: 'hub', where: 'watch_pipeline', severity: 'P1', message });
+  if (inp.unreadable) {
+    mk('watch_unreadable', 'Idea pipeline: the Hub cannot read the watch pipeline files (' + failTrim(inp.unreadable.file, 60) + '): ' + failTrim(inp.unreadable.why, 160) + '. Fix: give the Worker secret GITHUB_READ_TOKEN read access to the repo ' + WATCH_REPO + ' (never paste a token into chat).');
+    return out;
+  }
+  const limit = WATCH_STALE_DAYS * WATCH_DAY_MS;
+  const homeNote = inp.home && (inp.home.last_event || inp.home.detail) ? ' Home runner last said: ' + failTrim((inp.home.last_event || '') + (inp.home.detail ? ' (' + inp.home.detail + ')' : ''), 140) + '.' : '';
+  if (!(typeof inp.digest_at === 'number' && isFinite(inp.digest_at))) mk('watch_videos', 'Idea pipeline: the Video Watcher has no digests on record at all.' + (inp.state_seen ? ' Cause: its state file has no finished videos.' : ' Cause: its state file is empty or missing.'));
+  else if (nowMs - inp.digest_at > limit) mk('watch_videos', 'Idea pipeline: no new video digests since ' + dateOf(inp.digest_at) + ' (' + ago(inp.digest_at) + '). Cause: the Watcher is not finding new videos in any source, or did not run (check its GitHub Action).');
+  const nights = Array.isArray(inp.radar_nights) ? inp.radar_nights.slice(0, 3) : [];
+  if (!(typeof inp.radar_at === 'number' && isFinite(inp.radar_at))) mk('watch_radar', 'Idea pipeline: the Repo Radar has no shortlist on record.' + homeNote);
+  else if (nowMs - inp.radar_at > limit) mk('watch_radar', 'Idea pipeline: no new Repo Radar shortlist since ' + dateOf(inp.radar_at) + ' (' + ago(inp.radar_at) + '). Cause: the home PC did not run or the runner hit an error.' + homeNote);
+  else if (nights.length >= 3) {
+    const total = nights.reduce((n, x) => n + (Number(x.items) || 0), 0);
+    if (total < WATCH_RADAR_MIN_ITEMS_3D) mk('watch_radar', 'Idea pipeline: the Repo Radar ran but found almost nothing (' + total + ' item' + (total === 1 ? '' : 's') + ' over the last 3 nights, needs at least ' + WATCH_RADAR_MIN_ITEMS_3D + '). Its needs list is probably stale (see queue #240).' + homeNote);
+  }
+  const slim = WATCH_SCOUT_STALE_DAYS * WATCH_DAY_MS;
+  if (!(typeof inp.scout_at === 'number' && isFinite(inp.scout_at))) mk('watch_scout', 'Idea pipeline: no Scout-filed row found in the build queue.');
+  else if (nowMs - inp.scout_at > slim) mk('watch_scout', 'Idea pipeline: the Scout has filed nothing since ' + dateOf(inp.scout_at) + ' (' + ago(inp.scout_at) + '; it normally runs Monday and Thursday).');
+  return out;
+}
+// IO (#239). Reads the three pipeline files from the private data repo with GITHUB_READ_TOKEN. Any refusal becomes one watch_unreadable condition, never a silent pass.
+async function watchHealthCollect(env, nowMs, scoutAt) {
+  const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';
+  const base = 'https://api.github.com/repos/' + WATCH_REPO + '/contents/';
+  if (!tok) return { unreadable: { file: WATCH_REPO, why: 'no GITHUB_READ_TOKEN is set on the Worker' } };
+  if (/[^\x21-\x7e]/.test(tok)) return { unreadable: { file: WATCH_REPO, why: 'GITHUB_READ_TOKEN has a space or odd character in it' } };
+  const hdr = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github.raw+json', 'Authorization': 'Bearer ' + tok };
+  const get = async (path) => {
+    let r;
+    try { r = await fetch(base + path, { headers: hdr }); } catch (e) { const x = new Error('network error: ' + String((e && e.message) || e).slice(0, 100)); x.file = path; throw x; }
+    if (!r.ok) { const x = new Error('GitHub answered HTTP ' + r.status); x.file = path; throw x; }
+    return await r.text();
+  };
+  try {
+    const st = JSON.parse(await get('video-digests/state.json'));
+    const times = Object.values((st && st.done) || {}).map(v => Date.parse(v)).filter(t => isFinite(t));
+    const home = JSON.parse(await get('home/status.json'));
+    const latest = JSON.parse(await get('radar/shortlist/latest.json'));
+    const radarAt = Date.parse(latest && latest.generated);
+    const nights = [{ generated: radarAt, items: Array.isArray(latest && latest.items) ? latest.items.length : 0 }];
+    try {   // the two nights before it, when the folder lists dated shortlists; if not, the low-yield rule simply stays quiet (needs 3 nights)
+      const listing = JSON.parse(await get('radar/shortlist'));
+      const files = (Array.isArray(listing) ? listing : []).map(f => String(f && f.name || '')).filter(n => /\.json$/.test(n) && n !== 'latest.json').sort().reverse().slice(0, 2);
+      for (const f of files) { const j = JSON.parse(await get('radar/shortlist/' + f)); nights.push({ generated: Date.parse(j && j.generated), items: Array.isArray(j && j.items) ? j.items.length : 0 }); }
+    } catch (e) { nights.histErr = String((e && e.message) || e).slice(0, 80); }   // silent-ok: optional radar history, the staleness checks still run; the reason is kept on the result
+    return { digest_at: times.length ? Math.max.apply(null, times) : null, state_seen: !!st, radar_at: isFinite(radarAt) ? radarAt : null, radar_nights: nights, home: { last_event: home && home.last_event, last_seen: home && home.last_seen, detail: home && home.detail }, scout_at: scoutAt };
+  } catch (e) { return { unreadable: { file: e && e.file ? e.file : 'pipeline files', why: String((e && e.message) || e).slice(0, 160) } }; }
+}
+// Pure. Newest Timestamp among Ops_Build_Queue rows the Scout filed. timestamps / approvers are parallel column arrays.
+function watchScoutNewest(timestamps, approvers) {
+  let best = null;
+  for (let i = 0; i < approvers.length; i++) {
+    if (String(approvers[i] || '').trim() !== 'scout-reuse-radar') continue;
+    const t = Date.parse(timestamps[i]);
+    if (isFinite(t) && (best === null || t > best)) best = t;
+  }
+  return best;
 }
 // Pure. Ids that appear more than once in a column (blank ids ignored).
 function failDuplicateIds(ids) {
@@ -18938,7 +21560,8 @@ function failMessageQueueStats(rows, nowMs) {
 }
 // IO. Each check is isolated: one failing check becomes its own item (never hides the others, never silent).
 async function failInvariantsCollect(env, nowMs) {
-  const data = { dup: [], mq: null, twilio: null, errors: [] };
+  const data = { dup: [], mq: null, twilio: null, errors: [], watch: null, now: nowMs };
+  let queueHdr = null;
   const note = (check, e) => data.errors.push({ check, error: String((e && e.message) || e) });
   for (const tab of FAIL_INV_DUP_TABS) {
     try {
@@ -18947,8 +21570,20 @@ async function failInvariantsCollect(env, nowMs) {
       const c = col(idx);
       const vals = (await sheetsRequest(env, 'GET', `/values/${tab}!${c}2:${c}`)).values || [];
       data.dup.push({ tab, ids: failDuplicateIds(vals.map(r => r[0])) });
+      if (tab === 'Ops_Build_Queue') queueHdr = hdr[0] || [];   // reused below for the Scout check, no second header read
     } catch (e) { if (!isMissingTabError(e)) note('duplicate_ids:' + tab, e); }
   }
+  try {   // #239: idea-pipeline health. The queue read is two single columns; GitHub is read here only, so at most once per 20 h
+    let scoutAt = null;
+    if (queueHdr) {
+      const ti = queueHdr.findIndex(h => h === 'Timestamp'), ai = queueHdr.findIndex(h => h === 'Approved_By');   // -1 = column missing, handled below
+      if (ti >= 0 && ai >= 0) {
+        const colVals = async (i) => (await sheetsRequest(env, 'GET', `/values/Ops_Build_Queue!${col(i)}2:${col(i)}`)).values || [];
+        scoutAt = watchScoutNewest((await colVals(ti)).map(r => r[0]), (await colVals(ai)).map(r => r[0]));
+      }
+    }
+    data.watch = await watchHealthCollect(env, nowMs, scoutAt);
+  } catch (e) { note('watch_pipeline', e); }
   try {
     const vals = (await sheetsRequest(env, 'GET', `/values/${MSG_QUEUE_TAB}`)).values || [];
     const hd = vals[0] || [];
@@ -19212,6 +21847,30 @@ function schedEtParts(date) {
   return { date: `${p.year}-${p.month}-${p.day}`, minutes: (+p.hour) * 60 + (+p.minute), dow };
 }
 function schedAtMinutes(at) { const m = /^(\d{1,2}):(\d{2})$/.exec(String(at)); return m ? (+m[1]) * 60 + (+m[2]) : NaN; }
+// QUIET WINDOW (queue #173). `quiet: '23:00-06:00'` = an every-N-minutes job does not run between those Eastern wall-clock times (may cross midnight).
+// Start is inside the window, end is outside it (23:00 is paused, 06:00 runs). Pure. Returns { start, end, text } (minutes since midnight ET) or null when not valid.
+function schedQuietParse(q) {
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(q || ''));
+  if (!m) return null;
+  const start = (+m[1]) * 60 + (+m[2]), end = (+m[3]) * 60 + (+m[4]);
+  if (start === end) return null;
+  const f = (x) => String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0');
+  return { start, end, text: f(start) + '-' + f(end), start_text: f(start), end_text: f(end) };
+}
+// Pure. Is `nowDate` inside this job's quiet window (ET wall clock, DST-correct via schedEtParts)? -> { end_text, since_end_min } or null.
+function schedQuietNow(job, nowDate) {
+  const w = job && job.quiet ? schedQuietParse(job.quiet) : null;
+  if (!w) return null;
+  const mm = schedEtParts(nowDate).minutes;
+  const inside = w.start < w.end ? (mm >= w.start && mm < w.end) : (mm >= w.start || mm < w.end);
+  return inside ? { end_text: w.end_text, window: w.text } : null;
+}
+// Pure. Minutes since the most recent quiet-window END (ET wall clock), for judging "overdue" from the end of the window. null when the job has no window or is inside one.
+function schedQuietMinutesSinceEnd(job, nowDate) {
+  const w = job && job.quiet ? schedQuietParse(job.quiet) : null;
+  if (!w || schedQuietNow(job, nowDate)) return null;
+  return (schedEtParts(nowDate).minutes - w.end + 1440) % 1440;
+}
 
 // ── The registry. Priority = daily/weekly jobs first, then interval jobs, each group in array order. Add a job here; never add a cron. ──────────────────────────
 // kind 'interval': due when >= every_min since its last START. 'daily'/'weekly': due once per ET calendar day
@@ -19234,7 +21893,7 @@ const SCHED_JOBS = [
   { name: 'queue_sync',         kind: 'interval', every_min: 14, run: (env) => schedRunQueueSync(env) },
   { name: 'daily_digest',       kind: 'daily',    at: '07:00', run: (env) => schedRunDailyDigest(env) },
   { name: 'daily_receipts',     kind: 'daily',    at: '07:00', run: (env) => schedRunDailyReceipts(env) },
-  { name: 'daily_receipts_post', kind: 'daily',   at: '07:00', run: (env) => schedRunDailyReceiptsPost(env) },
+  { name: 'daily_receipts_post', kind: 'daily',   at: '00:00', run: (env) => schedRunDailyReceiptsPost(env) },
   { name: 'daily_turnover',     kind: 'daily',    at: '07:00', run: (env) => schedRunDailyTurnover(env) },
   { name: 'daily_qb_sync',      kind: 'daily',    at: '07:00', run: (env) => schedRunDailyQbSync(env) },
   { name: 'sms_delivery_check', kind: 'daily',    at: '07:00', run: (env) => schedRunSmsDeliveryCheck(env) },
@@ -19257,6 +21916,7 @@ function schedJobDue(job, js, nowDate, aiPausedAt) {
   if (job.disabled) return null;                                  // turned off in the Apps Script JOBS table (enabled:false)
   if (job.gate === 'ai_paused' && !aiPausedAt) return null;       // gated job: costs nothing and writes nothing unless AI is paused
   if (job.kind === 'interval') {
+    if (schedQuietNow(job, nowDate)) return null;                  // queue #173: inside its quiet window - not due; no claim, no state write, no Sheets read
     const last = Date.parse(js.last_start || '');
     if (!isNaN(last) && last <= nowMs + 5 * 60000 && nowMs - last < job.every_min * 60000) return null;
     return { key: 'interval' };
@@ -19356,8 +22016,8 @@ function schedGrace(job, js, nowMs, ticking) {
 // whole map (400 + telemetry), so a typo in the table is an email, not a job that quietly keeps its old time.
 // `every_min` is the HUMAN cadence ("every 15 minutes"); the Hub subtracts 1 minute of jitter allowance (the ticks are never
 // exactly 15:00 apart), which is why the registry stores 14 for a 15-minute job.
-// RESERVED, deliberately NOT implemented: `quiet` (an overnight pause window). It is rejected with a plain message until built.
-const SCHED_OVERRIDE_FIELDS = ['enabled', 'every_min', 'at', 'dow'];
+// `quiet` (queue #173): an overnight pause window for every-N-minutes jobs, '23:00-06:00' Eastern. Refused on a `critical` job and on daily / weekly jobs.
+const SCHED_OVERRIDE_FIELDS = ['enabled', 'every_min', 'at', 'dow', 'quiet'];
 const SCHED_EVERY_MIN_MAX = 24 * 60;
 function schedHumanEvery(job) { return job.every_human || (job.every_min + 1); }
 function schedOverdueLimitMin(job) { return Math.max(SCHED_OVERDUE_INTERVAL_MIN, 3 * schedHumanEvery(job)); }
@@ -19373,7 +22033,6 @@ function schedApplyOverrides(jobs, raw) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) { errors.push(`${name}: must be an object`); continue; }
     const norm = {};
     for (const k of Object.keys(o)) {
-      if (k === 'quiet') { errors.push(`${name}: quiet windows (pausing a job overnight) are not active yet - remove "quiet"`); continue; }
       if (!SCHED_OVERRIDE_FIELDS.includes(k)) { errors.push(`${name}: unknown field "${k}" (allowed: ${SCHED_OVERRIDE_FIELDS.join(', ')})`); continue; }
       const v = o[k];
       if (k === 'enabled') { if (typeof v !== 'boolean') errors.push(`${name}: enabled must be true or false`); else norm.enabled = v; }
@@ -19389,6 +22048,12 @@ function schedApplyOverrides(jobs, raw) {
         if (job.kind !== 'weekly') errors.push(`${name}: only weekly jobs have a day of the week`);
         else if (!Number.isInteger(v) || v < 0 || v > 6) errors.push(`${name}: dow must be 0 (Sunday) to 6 (Saturday)`);
         else norm.dow = v;
+      } else if (k === 'quiet') {
+        const w = typeof v === 'string' ? schedQuietParse(v) : null;
+        if (job.critical) errors.push(`${name}: it is a critical job and must keep running all night - remove "quiet"`);
+        else if (job.kind !== 'interval') errors.push(`${name}: only every-N-minutes jobs can have a quiet window; a ${job.kind} job runs once a day at its own time`);
+        else if (!w) errors.push(`${name}: quiet must look like "23:00-06:00" (24-hour Eastern time, start and end different)`);
+        else norm.quiet = w.text;
       }
     }
     if (Object.keys(norm).length) applied[name] = norm;
@@ -19402,6 +22067,7 @@ function schedApplyOverrides(jobs, raw) {
     if (o.every_min !== undefined) { j.every_min = o.every_min <= 1 ? 1 : o.every_min - 1; j.every_human = o.every_min; }
     if (o.at !== undefined) j.at = o.at;
     if (o.dow !== undefined) j.dow = o.dow;
+    if (o.quiet !== undefined) j.quiet = o.quiet;
     return j;
   });
   return { jobs: out, applied, errors };
@@ -19413,7 +22079,7 @@ function schedEffective(state) {
 }
 function schedExpected(job) {
   if (job.disabled) return 'DISABLED (enabled:false in the JOBS table)';
-  if (job.kind === 'interval') return job.every_human ? `every ${job.every_human} min` : `every ${job.every_min}+ min`;
+  if (job.kind === 'interval') return (job.every_human ? `every ${job.every_human} min` : `every ${job.every_min}+ min`) + (job.quiet ? `, paused ${job.quiet} ET` : '');
   if (job.kind === 'daily') return `daily after ${job.at} ET`;
   return `${SCHED_DOW_NAMES[job.dow]} after ${job.at} ET`;
 }
@@ -19438,16 +22104,22 @@ function schedStatus(state, now, jobs, aiPausedAt) {
       continue;
     }
     const startMs = Date.parse(js.last_start || ''), endMs = Date.parse(js.last_end || '');
-    let overdue = false, reason = '';
+    let overdue = false, reason = '', quietInfo = null;
     const grace = schedGrace(job, js, nowMs, !!(state && state.last_tick));   // Oct 20 2026: a new / just re-enabled job is not "overdue" for the first stretch
     if (!isNaN(startMs) && (isNaN(endMs) || endMs < startMs) && nowMs - startMs > SCHED_CLAIM_TTL_MS + 60000) {
       overdue = true; reason = `started ${ageMin(js.last_start)} min ago and never finished (timed out or crashed)`;
     }
     if (job.kind === 'interval') {
-      const okAge = ageMin(js.last_ok);
-      if (grace.in_grace) { /* still inside its grace window - not overdue yet */ }
+      let okAge = ageMin(js.last_ok);
+      const quietNow = schedQuietNow(job, nowDate);   // queue #173
+      if (quietNow) { quietInfo = quietNow; if (!reason) { overdue = false; } }   // paused on purpose: never overdue inside the window (a stuck run above still counts)
+      else if (grace.in_grace) { /* still inside its grace window - not overdue yet */ }
       else if (okAge === null) { overdue = true; reason = reason || 'has never completed successfully'; }
-      else if (okAge > schedOverdueLimitMin(job)) { overdue = true; reason = reason || `last success was ${okAge} min ago (limit ${schedOverdueLimitMin(job)})`; }
+      else {
+        const sinceEnd = schedQuietMinutesSinceEnd(job, nowDate);   // the normal limit counts again from the END of the window
+        if (sinceEnd !== null && sinceEnd < okAge) okAge = sinceEnd;
+        if (okAge > schedOverdueLimitMin(job)) { overdue = true; reason = reason || `last success was ${okAge} min ago${sinceEnd !== null && sinceEnd === okAge ? ' (counted from the end of its quiet window)' : ''} (limit ${schedOverdueLimitMin(job)})`; }
+      }
     } else {
       const expectedToday = job.kind === 'daily' || et.dow === job.dow;
       if (!grace.in_grace && expectedToday && et.minutes >= schedAtMinutes(job.at) + SCHED_OVERDUE_GRACE_MIN && js.last_key !== et.date) {
@@ -19458,7 +22130,7 @@ function schedStatus(state, now, jobs, aiPausedAt) {
     // Oct 16 2026: skipped on purpose because AI credit is paused -> shown as "paused: AI credit", NOT overdue (the pause itself is the loud, already-alerted problem).
     const pausedNow = !!aiPausedAt && job.kind !== 'interval' && js.paused_key === et.date && js.paused_ep === aiPausedAt && js.last_key !== et.date;
     if (pausedNow) { overdue = false; reason = ''; }
-    out.jobs[job.name] = Object.assign({ expected: schedExpected(job), enabled: true, last_ok: js.last_ok || null, last_end: js.last_end || null, last_status: js.last_status || null, last_error: js.last_error || null, seeded: !!js.last_seeded, overdue, overdue_reason: overdue ? reason : '' }, pausedNow ? { paused: true, paused_reason: js.last_error || 'paused: AI credit' } : {}, grace.in_grace && !overdue ? { grace: true, grace_reason: `${grace.why}; judged overdue after another ~${grace.until_min} min if it still has not run` } : {});
+    out.jobs[job.name] = Object.assign({ expected: schedExpected(job), enabled: true, last_ok: js.last_ok || null, last_end: js.last_end || null, last_status: js.last_status || null, last_error: js.last_error || null, seeded: !!js.last_seeded, overdue, overdue_reason: overdue ? reason : '' }, pausedNow ? { paused: true, paused_reason: js.last_error || 'paused: AI credit' } : {}, quietInfo ? { paused: true, paused_reason: `quiet window ${quietInfo.window} ET - paused until ${quietInfo.end_text}`, quiet: job.quiet } : (job.quiet ? { quiet: job.quiet } : {}), grace.in_grace && !overdue ? { grace: true, grace_reason: `${grace.why}; judged overdue after another ~${grace.until_min} min if it still has not run` } : {});
     if (overdue) out.overdue.push(job.name);
   }
   return out;
@@ -19545,7 +22217,7 @@ async function schedRunSweepWork(env) {
   detail.estimate_reminders = await schedStep('estimate_reminders', () => processEstimateReminders(env), errors);
   detail.deposit_paid = await schedStep('deposit_paid', async () => {
     try { return await processDepositPaidSweep(env); }
-    catch (e) { try { await logTelemetry(env, { Source: 'worker', Job_Type: 'deposit_sweep_cron', Skill_Or_Endpoint: 'scheduler/sweep_work', Success: 'FALSE', Notes: schedErrText(e) }); } catch (e2) { console.error('deposit_sweep_cron telemetry failed:', schedErrText(e2)); } throw e; }
+    catch (e) { try { await logTelemetry(env, { Source: 'worker', Job_Type: 'deposit_sweep_cron', Skill_Or_Endpoint: 'scheduler/sweep_work', Success: 'FALSE', Notes: schedErrText(e) }); } catch (e2) { console.error('deposit_sweep_cron telemetry failed:', schedErrText(e2)); } throw e; }   // silent-ok: the sweep error is rethrown and recorded by schedStep
   }, errors);
   return { ok: !errors.length, errors, detail };
 }
@@ -19554,6 +22226,8 @@ async function schedRunSweepChecks(env) {
   // A selftest FINDING is delivered by selftestRun itself (its own digest + telemetry); only a run that cannot execute is a job failure.
   detail.selftest = await schedStep('selftest', async () => { const r = await maybeRunDailySelftest(env); return (r && r.total !== undefined) ? { ok: r.ok, total: r.total, passed: r.passed, selftest_failed: r.failed, errors: r.errors || [] } : r; }, errors);
   detail.dead_man_switch = await schedStep('dead_man_switch', () => checkDeadManSwitch(env), errors);
+  detail.tasks_watch = await schedStep('tasks_watch', () => tasksWatchStep(env), errors);   // Nov 30 2026 Tasks app: no new job, rides this 14-minute check like demo_sweep; alarms if the Google bridge had no good run for 60 minutes (only while the bridge is on)
+  detail.tasks_daily = await schedStep('tasks_daily', () => tasksDailyStep(env), errors);   // Nov 30 2026 Tasks app: the store runs its archive / Trash purge / stale count at most once per 20 hours, so this is a no-op on every other tick
   detail.demo_sweep = await schedStep('demo_sweep', () => demoSweep(env), errors);   // Nov 11 2026: clears demo prospects whose time is up (no new job, no cron: rides the existing 14-minute check)
   // Last on purpose: folds this tick's telemetry failures into the ledger and texts Brett (no-silent-failures A1).
   detail.failure_ledger = await schedStep('failure_ledger', () => failRollupRun(env), errors);
@@ -19600,11 +22274,33 @@ async function schedRunDailyReceipts(env) {
 async function schedRunDailyReceiptsPost(env) {
   const errors = [], detail = {};
   const flags = { paused: false };
-  detail.items_summary = await schedAiStep('backfill_items_summary', () => backfillItemsSummary(env, {}), errors, flags);   // Oct 16 2026: AI paused -> this one step waits (idempotent, retried tomorrow); the QB email below does not need AI
-  detail.purge_duplicates = await schedStep('purge_confirmed_duplicates', () => purgeConfirmedDuplicateReceipts(env), errors);
+  // Nov 17 2026: the QuickBooks email is a BATCH, sent here once a day (the time is this job's `at`, edited in the HubScheduler.gs JOBS table / the schedule override).
+  // It goes FIRST and pages: at most a few receipts per call (Cloudflare subrequest budget), then {partial:true} so the scheduler resumes it on a later tick
+  // (SCHED_PARTIAL_GAP_MS apart) until nothing is left. The summary/purge steps below run on the slice that finishes the batch. A failed receipt is
+  // reported as a job failure (failure ledger + /cron/status), never swallowed; failed rows are not re-sent in the same run.
   const before = errors.length;
-  detail.qb_email = await schedStep('send_receipts_to_qb_email', () => sendReceiptsToQBEmail(env, {}), errors);
-  return { ok: !errors.length, errors, detail, no_retry: errors.length > before, warnings: flags.paused ? ['items summary skipped: paused (AI credit) - it is retried automatically after AI resumes'] : undefined };   // a half-failed email batch is not blindly re-sent
+  detail.qb_email = await schedStep('send_receipts_to_qb_email', () => sendReceiptsToQBEmail(env, { release: true }), errors);
+  const q = detail.qb_email || {};
+  const failN = Array.isArray(q.failed) ? q.failed.length : 0;
+  const failToday = Math.max(failN, q.failed_today || 0);   // failures of EARLIER slices today count too: they are 'failed' on the review list and in the ledger, and must still turn the job red at the end
+  const failText = failN ? `${failN} receipt(s) could not be sent to QuickBooks (receipt ${q.failed.slice(0, 3).map(f => f.id).join(', ')}): ${String(q.failed[0].error || '').slice(0, 160)}`
+    : failToday ? `${failToday} receipt(s) failed to send to QuickBooks today (open Waiting to send to QuickBooks; each is in the failure ledger)` : '';
+  if (errors.length === before && q.remaining > 0 && ((q.sent || 0) > 0 || (q.quarantined || 0) > 0)) {
+    // More are waiting: resume on the next slice. A receipt that failed is marked failed for the day (not picked again today), already in the failure ledger (P1, one row per receipt)
+    // and shown as "failed" on the review list, so one bad receipt can never stall the healthy ones behind it. Progress = something was sent OR something was quarantined.
+    return { ok: true, errors, detail, partial: true, progress_made: true, warnings: failToday ? [failText + ' (more are still being sent)'] : undefined };
+  }
+  if (failToday) errors.push({ step: 'send_receipts_to_qb_email', error: failText });
+  if (errors.length === before && q.remaining > 0) errors.push({ step: 'send_receipts_to_qb_email', error: `${q.remaining} receipt(s) are still waiting but none could be sent in this run` });
+  const qbFailed = errors.length > before;
+  detail.items_summary = await schedAiStep('backfill_items_summary', () => backfillItemsSummary(env, {}), errors, flags);   // Oct 16 2026: AI paused -> this one step waits (idempotent, retried tomorrow); the QB email above does not need AI
+  detail.purge_duplicates = await schedStep('purge_confirmed_duplicates', () => purgeConfirmedDuplicateReceipts(env), errors);
+  const warnings = [];
+  if (flags.paused) warnings.push('items summary skipped: paused (AI credit) - it is retried automatically after AI resumes');
+  if (q.stuck > 0) warnings.push(`${q.stuck} receipt(s) are stuck in "sending" and were NOT re-sent - open Waiting to send to QuickBooks`);
+  if (q.held > 0) warnings.push(`${q.held} receipt(s) are on hold and were not sent`);
+  if (Array.isArray(q.warnings) && q.warnings.length) warnings.push(`${q.warnings.length} receipt(s) went to QuickBooks without their image`);
+  return { ok: !errors.length, errors, detail, no_retry: qbFailed, warnings: warnings.length ? warnings : undefined };   // a half-failed email batch is not blindly re-sent
 }
 async function schedRunDailyTurnover(env) {
   const errors = [];
@@ -19883,8 +22579,15 @@ async function smsDeliveryCheckPass(env, deps) {
     try {
       const r = await (deps.sendEmail || gmailSendEmail)(env, { to, subject: c.subject, html: c.html });
       emailed = !!(r && (r.sent || r.staged));
-      if (!emailed) fail('send_email', 'email send returned no confirmation');
-      else no_retry = true;                                 // a message went out - a retry must not send it twice
+      if (emailed) no_retry = true;                         // a message went out - a retry must not send it twice
+      else if (r && r.demo_blocked && ev.level !== 'alert') {
+        // Nov 17 2026 (Needs Attention F-1794744137851-q3be and F-1794744130410-ffrw): the demo safety guard held this CLEAN-day summary back (the
+        // admin address sat on a demo test slot that had used its 5 emails). That is the guard working, not a send failure, and the guard's own rule
+        // is "a demo block is never a P0". The check itself is fine, so the job stays green and the clean day is counted; the reason is a warning
+        // (shown in the job result) and the guard already logged demo_send_blocked. An ALERT email held back this way is still a failure below.
+        warnings.push('summary email held back by the demo safety guard: ' + String(r.reason || 'no reason given').slice(0, 160));
+      }
+      else fail('send_email', 'email send returned no confirmation' + (r && r.reason ? ': ' + String(r.reason).slice(0, 160) : ''));
     } catch (e) { fail('send_email', e); }
   }
   if (!errors.length) {
@@ -19963,7 +22666,7 @@ const SCHED_PF_WHAT = {
   daily_digest: 'builds the morning digest and texts it to the admin phone',
   daily_receipts: 'scans the receipt inbox (skips and reports "paused: AI credit" while Anthropic credit is out)',
   ai_credit_probe: 'does nothing unless AI is paused; while paused, at most hourly, makes one 1-token Claude call and clears the pause (plus one "AI is back" notice) if it works',
-  daily_receipts_post: 'emails newly scanned receipts to QuickBooks',
+  daily_receipts_post: 'sends the day\'s batch of confirmed receipts to QuickBooks',
   daily_turnover: 'releases turnover work orders due today',
   daily_qb_sync: 'syncs QuickBooks payments and the deposit-paid sweep',
   sms_delivery_check: 'reads the last day of outbound texts from Twilio, flags carrier-filtered / unregistered / link texts that fail, and emails Brett the result',
@@ -20042,7 +22745,7 @@ async function schedPreflight(env, dueNames, cfgRows, now, seeded) {
         for (const tpl of tpls) {
           const due = recurLatestDue(tpl, today); if (!due) continue;
           let skips = {}; try { skips = JSON.parse(tpl.Last_Skips || '{}') || {}; } catch (e) { skips = {}; notes.push('template ' + tpl.ID + ' has unreadable Last_Skips (' + schedErrText(e) + ')'); }
-          for (const tg of recurTargets(tpl)) {
+          for (const tg of recurTargets(tpl, env)) {
             const mine = wos.filter(w => w.Recurring_Template_ID === String(tpl.ID) && w.Property_ID === tg.p && (w.Unit_ID || '') === tg.u);
             if (mine.some(w => w.Recurring_Due === due)) continue;
             const key = recurTargetKey(tg); if (skips[key] && skips[key] >= due) continue;
@@ -20112,7 +22815,7 @@ async function schedRunNext(env, ctx, opts) {
   if (ov.errors.length) {
     const msg = (sentSchedule ? 'the schedule sent by the Apps Script JOBS table was rejected: ' : 'the stored schedule is invalid: ') + ov.errors.join('; ');
     try { await logTelemetry(env, { Source: 'worker', Job_Type: 'scheduler_job', Skill_Or_Endpoint: 'schedule_overrides', Success: 'FALSE', Notes: msg.slice(0, 480) }); }
-    catch (e) { console.error('scheduler: schedule rejected and telemetry write failed:', msg, schedErrText(e)); }
+    catch (e) { console.error('scheduler: schedule rejected and telemetry write failed:', msg, schedErrText(e)); }   // silent-ok: the 400 response below carries the rejection message
     return { status: 400, body: Object.assign({}, base, { ok: false, error: msg.slice(0, 500) }) };
   }
   jobs = ov.jobs;
@@ -20451,14 +23154,13 @@ function recurNextOccurrences(tpl, fromISO, count) {
   for (let i = 0; i < 3700 && out.length < (count || 5); i++) { if (recurIsOccurrence(tpl, d)) out.push(d); d = recurAddDays(d, 1); }
   return out;
 }
-function recurTargets(tpl) {
-  try {
-    const a = JSON.parse(String((tpl && tpl.Targets) || '[]') || '[]');
-    if (!Array.isArray(a)) return [];
-    const seen = new Set(), out = [];
-    for (const x of a) { if (!x || !x.p) continue; const t = { p: String(x.p), u: x.u ? String(x.u) : '' }; const k = t.p + '|' + t.u; if (!seen.has(k)) { seen.add(k); out.push(t); } }
-    return out;
-  } catch (_) { return []; }
+// A corrupt Targets cell reads as "no targets" (the template posts nothing), so it is reported at P1 with the template id. A blank cell is not a failure.
+function recurTargets(tpl, env) {
+  const a = parseJsonCell(String((tpl && tpl.Targets) || ''), [], { env, where: 'recurTargets:Targets', ref: String((tpl && tpl.ID) || ''), severity: 'P1' });
+  if (!Array.isArray(a)) return [];
+  const seen = new Set(), out = [];
+  for (const x of a) { if (!x || !x.p) continue; const t = { p: String(x.p), u: x.u ? String(x.u) : '' }; const k = t.p + '|' + t.u; if (!seen.has(k)) { seen.add(k); out.push(t); } }
+  return out;
 }
 function recurTargetKey(t) { return t.p + '|' + (t.u || ''); }
 function recurWOIsOpen(wo) { return !RECUR_CLOSED_STATUSES.includes(wo.Status) && String(wo.Active || '').toUpperCase() !== 'FALSE'; }
@@ -20542,9 +23244,9 @@ async function processRecurringWorkOrders(env, opts) {
   for (const tpl of templates) {
     const due = recurLatestDue(tpl, today);
     if (!due) continue;
-    let skips = {}; try { skips = JSON.parse(tpl.Last_Skips || '{}') || {}; } catch (_) {}
+    let skips = {}; skips = parseJsonCell(tpl.Last_Skips, {}, { env, where: 'processRecurringWorkOrders:Last_Skips', ref: String(tpl.ID || ''), severity: 'P1' }) || {};
     let skipsChanged = false, postedAny = false;
-    for (const target of recurTargets(tpl)) {
+    for (const target of recurTargets(tpl, env)) {
       const key = recurTargetKey(target);
       const mine = workorders.filter(w => w.Recurring_Template_ID === String(tpl.ID) && w.Property_ID === target.p && (w.Unit_ID || '') === target.u);
       if (mine.some(w => w.Recurring_Due === due)) continue;      // already posted for this occurrence
@@ -20576,7 +23278,7 @@ async function recurPostNow(env, body) {
   await recurEnsureCols(env);
   const tpl = (await fetchTab(env, 'WO_Templates')).find(t => String(t.ID) === String(body.template_id));
   if (!tpl) return json({ error: 'Template not found' }, 404);
-  let targets = recurTargets(tpl);
+  let targets = recurTargets(tpl, env);
   if (body.property_id) targets = [{ p: String(body.property_id), u: body.unit_id ? String(body.unit_id) : '' }];
   if (!targets.length) return json({ error: 'This template is not linked to any property/unit yet' }, 400);
   const ov = body.overrides && typeof body.overrides === 'object' ? body.overrides : {};
@@ -20620,6 +23322,69 @@ async function recurCopyTemplate(env, body) {
   return await addRow(env, 'WO_Templates', copy);
 }
 
+// ── SEASONAL STARTER PACK (queue #108, Nov 18 2026) ─────────────────────────────────────────────────────
+// Five ready-made yearly preventive-maintenance templates for the recurring-WO engine above. Every one is seeded switched OFF, linked to no
+// property, with no vendor, no tenant notice and no max price, so seeding can never post a WO or text anyone. First due dates are next year's
+// (the engine never posts more than RECUR_LOOKBACK_DAYS late); this year's winterization is a Post Now after Brett links properties.
+// monthly_date + Freq_Interval 12 = yearly, 6 = twice a year, anchored on the Start_Date month. Descriptions carry no codes, prices or names.
+const SEASONAL_PM_PACK = [
+  { Name: 'PM - Winterization (pipes + outside faucets)', Trade: 'Plumbing', Freq_Interval: '12', Freq_Day_Of_Month: '1', Start_Date: '2027-11-01', _due: 'Every Nov 1',
+    Description: 'Shut off and drain every outside faucet / hose bib from the inside shutoff. Remove hoses. Insulate exposed pipes in crawl space, basement, garage and exterior walls. Check that heat is on and set no lower than 55. Photo of each faucet and each insulated run.' },
+  { Name: 'PM - HVAC pre-season service', Trade: 'HVAC', Freq_Interval: '6', Freq_Day_Of_Month: '1', Start_Date: '2027-04-01', _due: 'Every Apr 1 and Oct 1',
+    Description: 'Pre-season service: replace filter (note size), clean coils and condensate line, test heating and cooling, check thermostat. Photo of new filter and data plate. Report anything that needs a repair quote.' },
+  { Name: 'PM - Dryer vent cleaning', Trade: 'General', Freq_Interval: '12', Freq_Day_Of_Month: '15', Start_Date: '2027-09-15', _due: 'Every Sep 15',
+    Description: 'Clean dryer vent from dryer to outside cap. Check for kinks, crushed duct and a working exterior flap. Before and after photos.' },
+  { Name: 'PM - Water heater flush', Trade: 'Plumbing', Freq_Interval: '12', Freq_Day_Of_Month: '15', Start_Date: '2027-05-15', _due: 'Every May 15',
+    Description: 'Flush tank until water runs clear. Test the relief valve. Check for leaks, rust and the age on the data plate. Photo of data plate.' },
+  { Name: 'PM - Smoke / CO detector batteries', Trade: 'General', Freq_Interval: '12', Freq_Day_Of_Month: '10', Start_Date: '2027-03-10', _due: 'Every Mar 10',
+    Description: 'Test every smoke and CO detector. Replace batteries. Replace any unit over 10 years old (date is on the back). List the count and locations in your note.' },
+];
+function recurPackKey(n) { return String(n == null ? '' : n).toLowerCase().replace(/\s+/g, ' ').trim(); }
+function recurPackRow(p) {
+  const f = Object.assign({}, p); delete f._due;
+  return recurSanitizeTemplateFields(Object.assign(f, { Priority: 'normal', Freq_Type: 'monthly_date', Lead_Days: '14', Recurrence_Enabled: 'FALSE', Season_Enabled: 'FALSE', Targets: '[]', Default_Vendor_ID: '', Notify_Tenant: 'FALSE', Owner_ID: '', Active: 'TRUE' }));   // no max price column is set on purpose: absent = blank (the max-price guard test keeps that column to the vendor-facing code)
+}
+// POST /wo-template/seed-seasonal { dry_run? } - dry_run defaults to TRUE; only an explicit dry_run:false writes. Skips any pack name that already has an
+// Active template (case and spacing ignored). A real run re-reads the tab and confirms every new name landed; failures are returned by name and logged.
+async function recurSeedSeasonalPack(env, body) {
+  const dry = !(body && body.dry_run === false);
+  let tpls;
+  try { tpls = await fetchTab(env, 'WO_Templates'); }
+  catch (e) {
+    const msg = schedErrText(e).slice(0, 300);
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'seasonal_pack_seed', Skill_Or_Endpoint: '/wo-template/seed-seasonal', Success: 'FALSE', Notes: 'could not read WO_Templates: ' + msg });
+    return json({ ok: false, error: 'Could not read your templates, so nothing was checked or added: ' + msg }, 500);
+  }
+  const have = new Set(tpls.filter(t => String(t.Active || '').toUpperCase() !== 'FALSE').map(t => recurPackKey(t.Name)));
+  const missing = SEASONAL_PM_PACK.filter(p => !have.has(recurPackKey(p.Name)));
+  const there = SEASONAL_PM_PACK.filter(p => have.has(recurPackKey(p.Name))).map(p => ({ name: p.Name, trade: p.Trade, due: p._due }));
+  const show = (p) => ({ name: p.Name, trade: p.Trade, due: p._due });
+  if (dry) return json({ ok: true, dry_run: true, would_add: missing.map(show), already_there: there });
+  if (!missing.length) return json({ ok: true, dry_run: false, added: [], already_there: there, failed: [] });
+  const added = [], failed = [];
+  try { await recurEnsureCols(env); }
+  catch (e) { const msg = schedErrText(e).slice(0, 300); await logTelemetry(env, { Source: 'worker', Job_Type: 'seasonal_pack_seed', Skill_Or_Endpoint: '/wo-template/seed-seasonal', Success: 'FALSE', Notes: 'could not prepare the template columns: ' + msg }); return json({ ok: false, error: 'Could not prepare the template columns, so nothing was added: ' + msg }, 500); }
+  for (const p of missing) {
+    try {
+      const res = await addRow(env, 'WO_Templates', recurPackRow(p));
+      let j = null; try { j = await res.json(); } catch (je) { j = null; }
+      if (!res.ok || !j || !j.success) throw new Error((j && j.error) || ('HTTP ' + res.status));
+      added.push({ id: String(j.id), name: p.Name });
+    } catch (e) { failed.push({ name: p.Name, error: schedErrText(e).slice(0, 200) }); }
+  }
+  // Verify the writes (C4): re-read and confirm each new name is really there, OFF, with no targets.
+  if (added.length) {
+    let after = null;
+    try { after = await fetchTab(env, 'WO_Templates'); } catch (e) { for (const a of added.splice(0)) failed.push({ name: a.name, error: 'saved but could not be confirmed: ' + schedErrText(e).slice(0, 120) }); }
+    if (after) for (const a of added.slice()) {
+      const row = after.find(t => String(t.ID) === a.id && recurPackKey(t.Name) === recurPackKey(a.name));
+      if (!row || String(row.Recurrence_Enabled).toUpperCase() === 'TRUE' || String(row.Targets || '[]').replace(/\s/g, '') !== '[]') { added.splice(added.indexOf(a), 1); failed.push({ name: a.name, error: row ? 'was written with recurrence on or a property attached' : 'not found after the write' }); }
+    }
+  }
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'seasonal_pack_seed', Skill_Or_Endpoint: '/wo-template/seed-seasonal', Success: failed.length ? 'FALSE' : 'TRUE', Notes: ('added ' + added.length + (failed.length ? '; failed: ' + failed.map(f => f.name + ' (' + f.error + ')').join(', ') : '')).slice(0, 480) });
+  return json({ ok: failed.length === 0, dry_run: false, added, already_there: there, failed });
+}
+
 // POST /wo-template/link { template_id, property_id, unit_id?, action:'add'|'remove' } — the one
 // write path the Templates page, Property page and Unit page all use, so links stay in sync.
 async function recurLinkTemplate(env, body) {
@@ -20628,7 +23393,7 @@ async function recurLinkTemplate(env, body) {
   const tpl = (await fetchTab(env, 'WO_Templates')).find(t => String(t.ID) === String(body.template_id));
   if (!tpl) return json({ error: 'Template not found' }, 404);
   const t = { p: String(body.property_id), u: body.unit_id ? String(body.unit_id) : '' };
-  let list = recurTargets(tpl).filter(x => recurTargetKey(x) !== recurTargetKey(t));
+  let list = recurTargets(tpl, env).filter(x => recurTargetKey(x) !== recurTargetKey(t));
   if (body.action !== 'remove') list.push(t);
   await updateRow(env, 'WO_Templates', tpl.ID, { Targets: JSON.stringify(list) });
   return json({ success: true, targets: list });
@@ -20782,7 +23547,7 @@ async function sendCustomMessage(env, body) {
   // wo_id is set -- see logMessageAudit inside it. With no wo_id (a list-page message, not tied
   // to any work order) there's no WO_Audit row possible, so log to SMS_Logs instead as the
   // durable record of the send attempt.
-  if (!body.wo_id) { try { await logSMS(env, '', kind, recipient.ID, recipient.Phone, msg); } catch (_) {} }
+  if (!body.wo_id) { try { await logSMS(env, '', kind, recipient.ID, recipient.Phone, msg); } catch (e) { await softFail(env, 'sendCustomMessage:smsLog', e, { severity: 'P2', ref: String(recipient.ID || ''), source: 'write', context: 'the text was sent but its SMS_Logs record was not saved' }); } }
 
   return json({
     success: true, sent: r.sent, send_ok: r.send_ok, held_for_quiet_hours: !!r.held_for_quiet_hours,
@@ -20882,12 +23647,15 @@ function activeRows(rows) { return rows.filter(r => String(r.Active||'').toUpper
 
 async function buildDigest(env) {
   const today = etTodayISO();
+  const req = {};   // one report per `where` per digest run (soft-failure helpers)
+  const warnings = [];
+  const readTab = async tab => {
+    const r = await fetchTabSoft(env, tab, { where: 'digest:read:' + tab, req, severity: 'P1' });
+    if (r.error) warnings.push('Could not read ' + tab + ': ' + r.error);
+    return r.rows;
+  };
   const [wos0, bills, props0, vendors, tenants0] = await Promise.all([
-    fetchTab(env,'Work_Orders').catch(()=>[]),
-    fetchTab(env,'Vendor_Bills').catch(()=>[]),
-    fetchTab(env,'Properties').catch(()=>[]),
-    fetchTab(env,'Vendors').catch(()=>[]),
-    fetchTab(env,'Tenants').catch(()=>[]),
+    readTab('Work_Orders'), readTab('Vendor_Bills'), readTab('Properties'), readTab('Vendors'), readTab('Tenants'),
   ]);
   const wos = demoHide(wos0), props = demoHide(props0), tenants = demoHide(tenants0);   // demo work orders/properties never reach Brett's digest
   const open = wos.filter(w => OPEN_WO_STATUSES.includes(w.Status));
@@ -20913,22 +23681,36 @@ async function buildDigest(env) {
         healthAlerts.push(`${jt}: ${Math.round(jm.success_rate * 100)}% success (${jm.fail}/${jm.count} failed) — last 24h`);
       }
     }
-  } catch (e) { /* non-fatal — health check must never break the digest */ }
+  } catch (e) {   // the digest still goes out, but the unreadable health data is reported and shown in it
+    await softFail(env, 'digest:health-alerts', e, { req, severity: 'P2' });
+    warnings.push('Could not check job success rates: ' + String((e && e.message) || e).slice(0, 120));
+  }
   // Receipts that failed intake 3x and were given up on (receiptScan fix, greenlit #17) —
   // surfaced here rather than silently retried forever with no way for Brett to find out.
   let stuckReceipts = [];
   try {
     const cfg = await fetchConfig(env);
-    const failures = JSON.parse(cfg.receipt_intake_failures || '{}');
+    const failures = parseJsonCell(cfg.receipt_intake_failures, {}, { env, where: 'digest:receipt_intake_failures', ref: 'receipt_intake_failures', req, severity: 'P1' });
     stuckReceipts = Object.values(failures).filter(x => x.attempts >= 3).map(x => `${x.name} — ${x.error}`);
-  } catch (e) { /* non-fatal */ }
+  } catch (e) {
+    await softFail(env, 'digest:stuck-receipts', e, { req, severity: 'P1' });
+    warnings.push('Could not check for receipts that failed to read: ' + String((e && e.message) || e).slice(0, 120));
+  }
+  // Queue #233: yesterday's Sheets read tally from the shared store (no Sheets reads). Unreadable is said so in the digest, never shown as "no problems".
+  let quota;
+  try { quota = await __meterDaily(env, null); } catch (qe) { quota = { ok: false, error: String((qe && qe.message) || qe).slice(0, 200) }; }
+  if (!quota.ok) {
+    try { await reportFailure(env, { system: 'hub', source: 'digest', where: 'quota_digest_read', severity: 'P2', message: 'The daily digest could not read yesterday\'s Sheets read tally: ' + quota.error }); }
+    catch (re) { console.error('[quota_digest_read] could not file the failure', String((re && re.message) || re)); }
+  }
   // Tenant fix-checks (Oct 16 2026): answers waiting for Brett + checks nobody answered. An unreadable list is reported IN the digest, never skipped.
   const fuDigest = await fuDigestLines(env);
   // Repeat-failure units (queue #250): additive and best-effort, from the work orders already loaded above. A failure is reported IN the digest, never skipped and never breaks it.
   let repeatUnits = [], repeatUnitsError = '';
   try { repeatUnits = repeatFailureUnits(wos); } catch (e) { repeatUnitsError = String((e && e.message) || e).slice(0, 120); console.error('digest repeat-units failed:', repeatUnitsError); }
+  await softFlush(env, req);   // sends the queued corrupt-cell report before the digest returns
   return {
-    followups: fuDigest.lines, followupsError: fuDigest.error,
+    followups: fuDigest.lines, followupsError: fuDigest.error, warnings,
     repeatUnits, repeatUnitsError,
     today, stamp: etStamp(),
     overdue: overdue.map(label), dueToday: dueToday.map(label), onHold: onHold.map(label), urgent: urgent.map(label),
@@ -20936,7 +23718,7 @@ async function buildDigest(env) {
     billsTotal,
     wins: wins.map(w=>`WO-${w.ID} · ${w.Property_Address||('prop '+(w.Property_ID||'?'))} · ${w.Status} · ${String(w.Description||'').slice(0,45)}`),
     pulse: { properties: activeRows(props).length, tenants: activeRows(tenants).length, vendors: activeRows(vendors).length, open_wos: open.length, pending_bills: pendingBills.length },
-    healthAlerts, stuckReceipts,
+    healthAlerts, stuckReceipts, quota,
   };
 }
 
@@ -21015,11 +23797,23 @@ async function repeatUnitsResponse(env, url) {
   return json({ ok: true, window_days: days, min_wos: min, count: units.length, units });
 }
 
-function formatDigestText(d) {
+// Queue #233: the one quota line for the digest (or ''). Calm day = nothing. Under about 130 characters; labels carry no names or ids.
+function quotaDigestLine(q, minBusy) {
+  if (!q) return '';
+  if (q.ok === false) return 'Sheets quota: could not read yesterday\'s meter';
+  const min = isFinite(minBusy) && minBusy >= 0 ? minBusy : 5;
+  if (!(q.refusals > 0 || q.busy_minutes >= min) || q.no_data) return '';
+  const top = (q.top_sources || []).filter(x => x[0] !== '(other)').slice(0, 3).map(x => x[0] + ' ' + x[1]).join(', ');
+  return 'Sheets quota: ' + q.busy_minutes + ' busy minutes, ' + q.refusals + ' refusals yesterday.' + (top ? ' Top: ' + top + '.' : '');
+}
+function formatDigestText(d, minBusy) {
   const L = [];
   L.push(`RIDGE CO — DAILY DIGEST · ${d.stamp}`); L.push('');
-  if ((d.healthAlerts && d.healthAlerts.length) || (d.stuckReceipts && d.stuckReceipts.length)) {
+  const qLine = quotaDigestLine(d.quota, minBusy);
+  if ((d.healthAlerts && d.healthAlerts.length) || (d.stuckReceipts && d.stuckReceipts.length) || (d.warnings && d.warnings.length) || qLine) {
     L.push('▶ SYSTEM HEALTH');
+    if (qLine) L.push('⚠ ' + qLine);
+    (d.warnings||[]).forEach(x=>L.push('⚠ '+x+' (numbers below may be incomplete)'));
     (d.healthAlerts||[]).forEach(x=>L.push('⚠ '+x));
     (d.stuckReceipts||[]).forEach(x=>L.push('⚠ Receipt could not be read after 3 tries: '+x));
     L.push('');
@@ -21058,7 +23852,7 @@ function formatDigestText(d) {
 async function deliverDigest(env, digest) {
   const cfg = await fetchConfig(env);
   if (String(cfg.digest_enabled||'').toUpperCase() !== 'TRUE') return { delivered:false, reason:'digest_enabled not TRUE (dormant)' };
-  const text = formatDigestText(digest);
+  const text = formatDigestText(digest, parseInt(cfg.quota_digest_min_busy_minutes, 10));
   const out = { sms:null, email:null };
   if (String(cfg.digest_sms_enabled||'').toUpperCase()==='TRUE' && cfg.digest_sms_to && env.TWILIO_FROM) out.sms = await sendSMS(env, cfg.digest_sms_to, text);
   if (String(cfg.digest_email_enabled||'').toUpperCase()==='TRUE' && cfg.digest_email_to) out.email = await deliverDigestEmail(env, cfg.digest_email_to, 'Ridge Co — Daily Digest', text);
@@ -21086,7 +23880,7 @@ async function digestResponse(env, url) {
       Success: 'TRUE', Latency_ms: Date.now() - _t0,
       Notes: (delivery && delivery.delivered) ? 'delivered' : 'preview',
     });
-  } catch (_) { /* telemetry is best-effort; never let it take down the host job */ }
+  } catch (_) { /* silent-ok: telemetry row is a best-effort side effect of the digest */ }
   return json({ ok:true, text: formatDigestText(digest), digest, delivery });
 }
 
@@ -21413,7 +24207,7 @@ async function aiCreditMaybeAlert(env, state, errors) {
   if (!res.delivered) {
     errors.push('NEITHER the text nor the email reached Brett - it will be retried on the next detection: ' + warnings.join('; ').slice(0, 300));
     try { await logTelemetry(env, { Source: 'worker', Job_Type: 'ai_credit_alert_failed', Skill_Or_Endpoint: 'aiCreditMaybeAlert', Success: 'FALSE', Notes: JSON.stringify({ sms: res.sms, email: res.email }).slice(0, 450) }); }
-    catch (te) { console.error('ai-credit: alert undeliverable and its telemetry write failed:', schedErrText(te)); }
+    catch (te) { console.error('ai-credit: alert undeliverable and its telemetry write failed:', schedErrText(te)); await softFail(env, 'aiCreditMaybeAlert:undeliverable', 'Neither the text nor the email about the AI credit problem reached Brett, and the telemetry row failed too: ' + warnings.join('; ').slice(0, 200), { severity: 'P0', ref: 'ai_credit', source: 'send' }); }
     if (stamped) { try { await aiCreditWriteKeys(env, { [AI_CREDIT_KEYS.alerted]: '', failure_alert_last_sent_ai_credit_paused: '', failure_alert_last_sent_ai_credit_exhausted: '' }); } catch (e) { errors.push('could not clear the alert stamp: ' + schedErrText(e)); } }
   }
   return res;
@@ -21659,6 +24453,7 @@ const JOB_ROUTES = {
   qb_reconcile:        'REASON',
   tenant_message:      'REASON',
   final_classification:'REASON',
+  invoice_summary:     'REASON',   // queue #266: customer-facing words on an invoice (pinned to REASON anyway)
 };
 
 // job = { type, tier?, prompt, input?, schema?, maxTokens?, customerFacing?, moneyFacing?, media?, source? }
@@ -21739,7 +24534,7 @@ async function routeAICall(env, tier, job) {
 // which routes actually need stricter checks (don't over-build ahead of data).
 function routeAIValid(attempt, job) {
   if (!attempt || attempt.error || !attempt.text || !String(attempt.text).trim()) return false;
-  if (job.schema) { try { JSON.parse(String(attempt.text).replace(/^```json?/i, '').replace(/```$/, '').trim()); } catch (_) { return false; } }
+  if (job.schema) { try { JSON.parse(String(attempt.text).replace(/^```json?/i, '').replace(/```$/, '').trim()); } catch (_) { return false; } }   // silent-ok: a model answer that is not valid JSON is the validity result, and routeAI records it and escalates
   return true;
 }
 
@@ -22092,7 +24887,7 @@ async function runWeeklyReview(env, opts) {
     logged = true;
   } catch (e) { loggedError = String((e && e.message) || e).slice(0, 200); console.error('weekly review: history row not saved:', loggedError); }   // the review still returns - with logged:false + logged_error, which the scheduler job reports
   // Self-instrument (PAT-031): the reviewer is itself a measured job.
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'weekly_review', Skill_Or_Endpoint: 'runWeeklyReview', Success: 'TRUE', Latency_ms: Date.now() - _t0, Notes: `${metrics.total} rows/${days}d` }); } catch (_) {}
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'weekly_review', Skill_Or_Endpoint: 'runWeeklyReview', Success: 'TRUE', Latency_ms: Date.now() - _t0, Notes: `${metrics.total} rows/${days}d` }); } catch (_) {} // silent-ok: telemetry is best effort, a logging miss must not fail the request
   return { ok: true, window_days: days, metrics, proposal, items: proposalItems, thin_data: thinData, logged, logged_error: loggedError || undefined, delivery };
 }
 
@@ -22914,10 +25709,52 @@ function cleanPrNumber(v) {
 }
 
 const QUEUE_REPO = 'Ridge-Co/RidgeCo';
+// Nov 19 2026 (Needs Attention F-1795027659213-1oyy P0 + F-c1795030305235-0 overdue P0): the Hub's GitHub read token was REJECTED (HTTP 401 = a bad, expired or
+// mis-pasted token; NOT a rate limit). Only 403/429 were soft, so a 401 failed every queue_sync tick and kept the whole job red for 17+ hours (it also failed
+// hub_impr_daily and hub_impr_thu), although the repo is public and the token is optional. Now a rejected token is dropped for 10 minutes, the call is retried
+// once WITHOUT it, and ONE calm P2 (github_read_token_rejected) says the token is bad and what the Worker actually holds (kind, length, a short one-way
+// fingerprint, obvious paste mistakes; never the value), so a rotation that did not reach the Worker shows up as an unchanged fingerprint.
+const _ghTok = { bad: '', until: 0, pending: null };   // per isolate: the token GitHub refused, until when to skip it, and the report still to file
+const GH_TOKEN_SKIP_MS = 10 * 60 * 1000;
+// Describes a GitHub token WITHOUT revealing it: kind, length, 8 hex of a one-way hash, and the usual paste mistakes.
+async function githubTokenShape(tok) {
+  const raw = String(tok == null ? '' : tok), t = raw.trim();
+  const kind = !t ? 'empty' : /^ghp_/.test(t) ? 'classic token (ghp_)' : /^github_pat_/.test(t) ? 'fine-grained token (github_pat_)' : /^gh[ousr]_/.test(t) ? 'app or OAuth token (' + t.slice(0, 4) + ')' : 'unrecognised format';
+  const flags = [];
+  if (raw !== t) flags.push('spaces or a line break at the ends');
+  if (/^["'`]|["'`]$/.test(t)) flags.push('wrapped in quote marks');
+  if (/^(bearer|token)\s/i.test(t)) flags.push('starts with the word Bearer or token');
+  if (/\s/.test(t)) flags.push('a space or line break inside');
+  if (/[^\x20-\x7e]/.test(t)) flags.push('characters that are not plain keyboard characters');
+  if (/^ghp_/.test(t) && t.length !== 40) flags.push('classic tokens are 40 characters');
+  if (/^github_pat_/.test(t) && (t.length < 80 || t.length > 100)) flags.push('fine-grained tokens are about 93 characters');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+  const fp = Array.from(new Uint8Array(digest)).slice(0, 4).map(b => b.toString(16).padStart(2, '0')).join('');
+  return { kind, length: t.length, fp, flags };
+}
+// GitHub's own words for an error ("Bad credentials"), from its JSON body or the raw text. A body that cannot be read throws to the caller (never swallowed).
+async function ghErrText(r) {
+  const txt = String(await r.text());
+  const m = /"message"\s*:\s*"([^"]{1,120})/.exec(txt);
+  return (m ? m[1] : txt.replace(/\s+/g, ' ')).slice(0, 120);
+}
+async function ghTokenRejected(tok, status, why, reqId) {
+  _ghTok.bad = tok; _ghTok.until = Date.now() + GH_TOKEN_SKIP_MS;
+  _ghTok.pending = { status, why: String(why || '').slice(0, 120), reqId: String(reqId || ''), shape: await githubTokenShape(tok) };
+}
 async function ghPublicJson(path, env) {
   const hdrs = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github+json' };
-  if (env && env.GITHUB_READ_TOKEN) hdrs['Authorization'] = 'Bearer ' + env.GITHUB_READ_TOKEN; // optional read-only token; works without it
-  const r = await fetch('https://api.github.com/repos/' + QUEUE_REPO + path, { headers: hdrs });
+  const url = 'https://api.github.com/repos/' + QUEUE_REPO + path;
+  const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';   // optional read-only token; works without it
+  let r = null;
+  if (tok && !(_ghTok.bad === tok && Date.now() < _ghTok.until)) {
+    if (/[^\x21-\x7e]/.test(tok)) await ghTokenRejected(tok, 0, 'the token has a space, a line break or an odd character in it, so it was not sent', '');   // fetch would throw before sending
+    else {
+      r = await fetch(url, { headers: Object.assign({ 'Authorization': 'Bearer ' + tok }, hdrs) });
+      if (r.status === 401) { await ghTokenRejected(tok, 401, await ghErrText(r), r.headers.get('x-github-request-id')); r = null; }
+    }
+  }
+  if (!r) r = await fetch(url, { headers: hdrs });   // no token, or GitHub refused it: the repo is public, so ask without it
   if (!r.ok) throw new Error('GitHub ' + path + ' → HTTP ' + r.status + (r.status === 403 || r.status === 429 ? ' (GitHub rate-limits the Hub\'s shared address; open the Proposals page to sync from your browser)' : ''));
   return await r.json();
 }
@@ -22957,6 +25794,7 @@ async function opsQueueSync(env, body, opts) {
   const _cap = (opts && opts.max) || 25;
   const inflight = _all.slice(0, _cap), _more = Math.max(0, _all.length - _cap);
   const changed = [], errors = [];
+  let ghTried = 0;   // GitHub lookups this pass tried (Nov 17 2026: lets the pass say "GitHub refused every one" instead of failing quietly or loudly every day)
   // GitHub rate-limits anonymous calls from Cloudflare's shared addresses, so the Proposals page can
   // look PRs up from Brett's own browser and pass them in as body.prs (same shape as GitHub's /pulls list).
   // The narrow OPS_QUEUE_TOKEN (carried by every fired build session) is NOT trusted to supply PR state — it can only trigger a
@@ -22970,12 +25808,13 @@ async function opsQueueSync(env, body, opts) {
       if (queueStageOf(r, _nowMs) === 'merged') { await queueDeployStep(env, r, _nowMs, changed, deployMissing, errors); continue; }
       let n = cleanPrNumber(r.PR_Number);
       if (!n) {
-        if (prList === null) prList = await ghPublicJson('/pulls?state=all&sort=created&direction=desc&per_page=60', env);
+        if (prList === null) { ghTried++; prList = await ghPublicJson('/pulls?state=all&sort=created&direction=desc&per_page=60', env); }
         const hit = matchPrToItem(prList, r.ID);
         if (hit) n = String(hit.number);
       }
       if (!n) continue; // no PR yet — page shows "building / no PR reported" (and "stalled" after 24h)
-      const pr = supplied.find(p => String(p.number) === n) || await ghPublicJson('/pulls/' + n, env);
+      let pr = supplied.find(p => String(p.number) === n);
+      if (!pr) { ghTried++; pr = await ghPublicJson('/pulls/' + n, env); }
       const next = prStateToBuildState(pr);
       const fields = {};
       if (String(r.PR_Number || '') !== n) fields.PR_Number = n;
@@ -22991,10 +25830,30 @@ async function opsQueueSync(env, body, opts) {
       if (queueStageOf(r, _nowMs) === 'merged') await queueDeployStep(env, r, _nowMs, changed, deployMissing, errors);
     } catch (e) {
       const _msg = String((e && e.message) || e);
-      // Tick mode (scheduler job queue_sync): GitHub rate-limiting the Hub's shared address is expected and is simply retried on the next
-      // tick, so it is returned as rate_limited instead of failing the job every 15 minutes. The daily run (hub_impr_daily) stays strict.
-      if (opts && opts.tick && /HTTP (403|429)/.test(_msg)) rateLimited.push({ id: r.ID, error: _msg }); else errors.push({ id: r.ID, error: _msg });
+      // GitHub rate-limiting the Hub's shared address is expected and is simply retried on the next tick, so it is returned as rate_limited
+      // instead of failing the job. Nov 17 2026 (Needs Attention F-1794918668628-m9oi): this used to apply to the 15-minute tick only, and the
+      // strict daily run (hub_impr_daily, 07:30 ET) filed a P0 every morning for the same refusal. Every mode now treats it the same, and the
+      // "GitHub refused every lookup" case below files ONE calm P2 so a permanently blocked sync can never go unseen.
+      if (/HTTP (403|429)/.test(_msg)) rateLimited.push({ id: r.ID, error: _msg }); else errors.push({ id: r.ID, error: _msg });
     }
+  }
+  // Nov 19 2026: GitHub REJECTED the Hub's token (HTTP 401). ghPublicJson already carried on without it, so the pass worked; this files the ONE calm P2 that
+  // says so and shows what the Worker holds (never the value). The row is capped at 400 characters by the ledger, so the diagnosis comes first and the fix last.
+  if (_ghTok.pending) {
+    const p = _ghTok.pending; _ghTok.pending = null;
+    const sh = p.shape || {};
+    const rep = await reportFailure(env, { system: 'hub', source: 'worker', where: 'github_read_token_rejected', ref: 'GITHUB_READ_TOKEN', severity: 'P2',
+      message: 'GitHub rejected the Hub\'s GITHUB_READ_TOKEN (' + (p.status ? 'HTTP ' + p.status + ': ' : '') + p.why + '). The sync carried on without it. The Worker holds: ' + sh.kind + ', ' + sh.length + ' characters, fingerprint ' + sh.fp
+        + (sh.flags && sh.flags.length ? ', problems: ' + sh.flags.join('; ') : '') + '. Fix: set a new read-only token as the secret GITHUB_READ_TOKEN on the maintenance-hub Worker and Deploy (never in chat). Same fingerprint afterwards = the new value did not reach this Worker.',
+      context: { github_request_id: p.reqId || '' } });
+    if (!rep || rep.ok !== true) errors.push({ id: '', error: 'could not file the GitHub-token-rejected failure row: ' + ((rep && rep.error) || (rep && rep.dropped ? 'rate-capped' : 'unknown')) });
+  }
+  if (rateLimited.length && ghTried > 0 && rateLimited.length >= ghTried && !changed.length) {
+    const rep = await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_sync_github_blocked', ref: 'queue_sync', severity: 'P2',
+      message: 'The queue sync could not read GitHub: it refused ' + rateLimited.length + ' of ' + ghTried + ' lookups (HTTP 403/429, GitHub rate-limits the Hub\'s shared address). Build progress on the Proposals page may be out of date. '
+        + (env && env.GITHUB_READ_TOKEN ? 'A GITHUB_READ_TOKEN is set but GitHub still refused it, so it may be expired or lack read access to the repo.'
+          : 'No GITHUB_READ_TOKEN is set. Fix: add a read-only GitHub token as the Worker secret GITHUB_READ_TOKEN in Cloudflare (never paste it into chat); until then the Proposals page syncs from your browser.') });
+    if (!rep || rep.ok !== true) errors.push({ id: '', error: 'could not file the GitHub-blocked failure row: ' + ((rep && rep.error) || (rep && rep.dropped ? 'rate-capped' : 'unknown')) });
   }
   return json({ ok: errors.length === 0, checked: inflight.length, changed, errors, remaining: _more, stuck, deploy_missing: deployMissing, rate_limited: rateLimited });
 }
@@ -24137,6 +26996,24 @@ async function selftestDeliverDigest(env, digestText) {
   }
 }
 
+// Notes text for the `selftest` telemetry row (Nov 22 2026, queue #271). Pure. Keeps the old "passed, trigger=..." and "failing: ..." text
+// FIRST (Needs Attention reads it), then, only for the sliced daily run (opts.slices set), says WHY the number looks like ~20 s:
+// slice count, the last slice (what Latency_ms measures), summed per-check time and the three slowest checks. 300-char cap: the
+// slowest list is dropped first, then the pacing note; the failing list is never cut by the extras.
+function selftestTelemetryNotes(agg, endpointResults, opts) {
+  opts = opts || {};
+  const head = `${agg.passed}/${agg.total} passed, trigger=${opts.trigger || 'manual'}${agg.failed ? '; failing: ' + agg.failures.map(f => f.name).join(', ') : ''}`;
+  if (opts.slices == null) return head.slice(0, 300);
+  const sec = (ms) => (Math.round((Number(ms) || 0) / 100) / 10).toFixed(1) + 's';
+  const checks = (endpointResults || []).filter(r => r && r.latency_ms != null);
+  const total = checks.reduce((a, r) => a + (Number(r.latency_ms) || 0), 0);
+  const slowest = checks.slice().sort((a, b) => (b.latency_ms || 0) - (a.latency_ms || 0)).slice(0, 3).map(r => `${r.name} ${sec(r.latency_ms)}`).join(', ');
+  const base = `${head}; ${opts.slices} slice${opts.slices === 1 ? '' : 's'}; last slice ${sec(opts.lastSliceMs)}; checks total ${sec(total)}`;
+  const tries = [`${base}; slowest: ${slowest}; paced 2.5s between Sheets reads (by design)`, `${base}; slowest: ${slowest}`, base];
+  for (const t of tries) if (t.length <= 300) return t;
+  return head.slice(0, 300);
+}
+
 // Everything after the checks have run: tally, digest, deliver, record, self-instrument. NOTHING here is swallowed (Oct 14 2026):
 // a digest that cannot be sent, a history row that cannot be written or a telemetry row that cannot be logged is pushed onto
 // `errors` so the caller (the scheduler job, or the /selftest response) shows it.
@@ -24157,7 +27034,7 @@ async function selftestFinish(env, endpointResults, goldenResults, opts, t0) {
   // Self-instrument (PAT-031 pattern, same as runWeeklyReview) — the selftest is itself a
   // measured job, and its OWN success reflects whether every check passed, not just whether the
   // function ran without throwing.
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'selftest', Skill_Or_Endpoint: 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: `${agg.passed}/${agg.total} passed, trigger=${opts.trigger || 'manual'}${agg.failed ? '; failing: ' + agg.failures.map(f => f.name).join(', ') : ''}`.slice(0, 300) }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'selftest', Skill_Or_Endpoint: 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: selftestTelemetryNotes(agg, endpointResults, opts) }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
   catch (e) { errors.push({ step: 'selftest_telemetry', error: schedErrText(e) }); }
   return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults };
 }
@@ -24180,6 +27057,9 @@ async function selftestRun(env, opts) {
 // SELFTEST_SLICE_MS, saves its progress in the Config row `selftest_progress`, and the next tick carries on; when the last
 // check is done the digest/history/telemetry go out exactly once. A progress read/write failure THROWS (the job shows failed).
 const SELFTEST_PROGRESS_KEY = 'selftest_progress';
+// Expected range for the LAST slice (the number Latency_ms on the `selftest` telemetry row holds): 15 to 30 s. About 8 Sheets reads spaced
+// CRON_READ_GAP_MS (2.5 s) apart is ~20 s on its own; that spacing is what protects the read quota (rules 214/215/228), so ~20 s is by design.
+// The Notes on that row now name the slice count, summed check time and slowest three checks (queue #271).
 const SELFTEST_SLICE_MS = 30 * 1000;
 const SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;   // do not START the golden checks with less than this left in the slice
 async function selftestReadProgress(env) {
@@ -24209,6 +27089,7 @@ async function selftestRunSlice(env, today, opts) {
   let prog = await read();
   if (!prog || prog.date !== today) prog = { date: today, started: new Date(t0).toISOString(), endpoint: [], golden: null, complete: false };
   if (prog.complete) return { skipped: true, reason: `already finished today (${today})` };
+  prog.slices = (Number(prog.slices) || 0) + 1;   // queue #271: a progress row from the previous version has no `slices`; it just starts counting here
   while (prog.endpoint.length < checks.length && now() < deadline) prog.endpoint.push(await runOne(checks[prog.endpoint.length]));
   if (prog.endpoint.length < checks.length) {
     await write(prog);
@@ -24221,7 +27102,7 @@ async function selftestRunSlice(env, today, opts) {
     }
     prog.golden = await (opts.golden ? opts.golden() : selftestRunGoldenChecks(env));
   }
-  const res = await selftestFinish(env, prog.endpoint, prog.golden, { deliver: true, trigger: 'cron' }, t0);
+  const res = await selftestFinish(env, prog.endpoint, prog.golden, { deliver: true, trigger: 'cron', slices: prog.slices, lastSliceMs: now() - t0 }, t0);
   prog.complete = true; prog.finished = new Date(now()).toISOString(); prog.summary = { total: res.total, passed: res.passed, failed: res.failed };
   try { await write(prog); }
   catch (e) { res.errors.push({ step: 'selftest_progress', error: 'finished, but could not mark today as done (it may run again): ' + schedErrText(e) }); }
@@ -24293,6 +27174,262 @@ async function arAging(env, url) {
     .sort((a, b) => b.oldest_days - a.oldest_days || b.total - a.total);
   list.sort((a, b) => b.age_days - a.age_days || b.balance - a.balance);
   return json({ ok: true, as_of: new Date(now).toISOString().slice(0, 10), total_open: +totalOpen.toFixed(2), open_count: list.length, buckets, by_customer: customers, invoices: list.slice(0, 100) });
+}
+
+// ── OWNER SUMMARY — monthly plain-English email to each owner (queue #122, Phase 1, Nov 22 2026) ─────────────────────────
+// Brett builds last month's drafts on demand, reads each exactly as the owner will, edits, test-sends to himself, then Sends or
+// Skips. NOTHING is ever sent without Brett pressing Send on that draft. No spend, no KPIs: work completed / open / scheduled only
+// (Brett Nov 17: owners never see what they spend; no time-to-complete, no averages). Phase 2 (a scheduler job that only BUILDS
+// drafts) and Phase 3 (AI wording) are NOT built here. Reads Work_Orders / Properties / Owners once for all owners. Never reads
+// Max_Price or any cost column. Every function below is admin-only: none is on an owner-session path.
+const OWNER_SUMMARY_TAB = 'Owner_Summaries';
+const OWNER_SUMMARY_COLS = ['ID', 'Owner_ID', 'Month', 'Status', 'To_Email', 'Subject', 'Body_Html', 'Counts_Json', 'Built_At', 'Edited_At', 'Sent_At', 'Send_Result'];
+const OWNER_SUMMARY_SLICE = 20;
+const OWNER_SUMMARY_PORTAL_URL = 'https://ridge-co.github.io/RidgeCo/owner.html';
+const OWNER_SUMMARY_STATUS_WORDS = { 'New': 'Received', 'Estimate Requested': 'Received', 'Assigned': 'Vendor assigned', 'Accepted': 'Vendor accepted',
+  'In Progress': 'In progress', 'On Hold': 'On hold', 'Complete': 'Completed', 'Pending Invoice': 'Completed', 'Invoiced': 'Completed', 'Paid': 'Completed' };
+// PURE. 'YYYY-MM-DD' (Eastern) for a sheet date cell (a plain date or an ISO timestamp); '' when blank or unreadable.
+function ownerSummaryDay(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+}
+// PURE. 'Thu, Nov 12' from 'YYYY-MM-DD' (DESIGN.md: people never see 2026-11-12).
+function ownerSummaryNiceDate(day) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
+  if (!m) return String(day || '');
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+// PURE. 'YYYY-MM' for the calendar month before `todayISO` ('YYYY-MM-DD', Eastern).
+function ownerSummaryPrevMonth(todayISO) {
+  let y = parseInt(String(todayISO).slice(0, 4), 10), m = parseInt(String(todayISO).slice(5, 7), 10) - 1;
+  if (m < 1) { m = 12; y -= 1; }
+  return y + '-' + String(m).padStart(2, '0');
+}
+function ownerSummaryMonthLabel(month) {
+  const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  return (names[parseInt(String(month).slice(5, 7), 10) - 1] || String(month)) + ' ' + String(month).slice(0, 4);
+}
+// PURE. Three lists for one owner and one calendar month (Eastern): Completed (Completed_Date in the month), Open now, Scheduled (today or later).
+// Voided, add-on children and hidden bid copies are left out. Each row: where, WO number, job, status in owner wording, date. No money field is read.
+function ownerSummaryCollect(owner, properties, workorders, month, todayISO) {
+  const propById = new Map();
+  for (const p of (properties || [])) if (String(p.Owner_ID || '') === String(owner.ID)) propById.set(String(p.ID), p);
+  const out = { completed: [], open: [], scheduled: [] };
+  for (const w of (workorders || [])) {
+    if (!propById.has(String(w.Property_ID))) continue;
+    if (w.Voided === 'TRUE' || String(w.Type || '') === 'addon' || isHiddenBidCopy(w)) continue;
+    if (WOStatus.sets.DEAD.includes(w.Status)) continue;
+    const prop = propById.get(String(w.Property_ID));
+    const row = (date) => ({ wo: String(w.WO_ID || w.ID || ''), where: [prop.Address, prop.City].filter(Boolean).join(', '), job: woJobLabel(w), trade: w.Trade || 'General',
+      status: OWNER_SUMMARY_STATUS_WORDS[w.Status] || String(w.Status || ''), date: date || '' });
+    const done = ownerSummaryDay(w.Completed_Date);
+    if (done && done.slice(0, 7) === month) out.completed.push(row(done));
+    if (WOStatus.sets.OPEN_WORK.includes(w.Status)) {
+      out.open.push(row(''));
+      const sched = ownerSummaryDay(w.Scheduled_Date);
+      if (sched && sched >= todayISO) out.scheduled.push(row(sched));
+    }
+  }
+  const byDate = (a, b) => String(a.date).localeCompare(String(b.date)) || String(a.wo).localeCompare(String(b.wo), undefined, { numeric: true });
+  out.completed.sort(byDate); out.scheduled.sort(byDate); out.open.sort(byDate);
+  out.counts = { completed: out.completed.length, open: out.open.length, scheduled: out.scheduled.length };
+  return out;
+}
+// PURE. Deterministic template (no AI): single column, readable at 390 px, past tense, WO number on every line, English only.
+function ownerSummaryHtml(data) {
+  const e = _escHtml;
+  const section = (title, rows, withDate) => {
+    const body = rows.length
+      ? '<ul style="margin:6px 0 0;padding-left:18px">' + rows.map(r => `<li style="margin:0 0 6px">${e(r.where)}: ${e(r.job)} (work order ${e(r.wo)}), ${e(r.status)}${withDate && r.date ? ', ' + e(ownerSummaryNiceDate(r.date)) : ''}</li>`).join('') + '</ul>'
+      : '<p style="margin:6px 0 0;color:#555">Nothing this month.</p>';
+    return `<h2 style="font-size:16px;margin:18px 0 0">${e(title)}</h2>${body}`;
+  };
+  return '<div style="font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.45;max-width:560px;margin:0 auto;padding:12px;color:#222">'
+    + `<p style="margin:0 0 10px">Hi ${e(data.ownerName || 'there')},</p>`
+    + `<p style="margin:0 0 10px">Here is where things stand at your properties for ${e(data.monthLabel)}.</p>`
+    + section('Completed this month', data.completed, true)
+    + section('Scheduled', data.scheduled, true)
+    + `<p style="margin:18px 0 0">Anything waiting on your approval, and the photos for each job, are in <a href="${e(data.portalUrl || OWNER_SUMMARY_PORTAL_URL)}">your owner portal</a>.</p>`
+    + '<p style="margin:14px 0 0">Thank you,<br>Ridge Co</p></div>';
+}
+// PURE. {ok, hits}. The owner email may never carry a dollar sign, a spend / cost / total / average / YTD word, a time-to-complete figure,
+// an access code or an internal-note field name. A hit means the draft is marked Failed and can never be sent.
+function ownerSummaryScrub(html) {
+  const raw = String(html == null ? '' : html);
+  const text = raw.replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&amp;|&lt;|&gt;|&quot;|&#39;/g, ' ');
+  const hits = [];
+  const test = (re, label, textOnly) => { if ((!textOnly && re.test(raw)) || re.test(text)) hits.push(label); };   // words are checked on the visible text only (inline CSS has "margin")
+  test(/\$/, 'a dollar sign');
+  test(/\d+(\.\d+)?\s*(hours?|hrs?|days?)\s+to\s+(complete|finish|close)/i, 'a time-to-complete figure', true);
+  test(/\b(spend|spent|spending|total|totals|cost|costs|average|averages|avg|ytd|margin|markup|price|prices|invoice amount|paid)\b/i, 'a spend / cost / total / average word', true);
+  test(/lockbox|door code|gate code|key ?code|access code|lock code/i, 'an access code');
+  test(/admin_notes|owner_notes|vendor_admin_notes|entry_notes/i, 'an internal field name');
+  return { ok: hits.length === 0, hits };
+}
+// PURE. The owner-facing name, and a draft built for one owner. A job line whose text trips the scrub (a description mentioning a cost word)
+// falls back to the trade alone for that line; if the draft still fails, the caller marks it Failed.
+function ownerSummaryBuildDraft(owner, properties, workorders, month, todayISO) {
+  const data = ownerSummaryCollect(owner, properties, workorders, month, todayISO);
+  const name = [owner.First_Name, owner.Last_Name].filter(Boolean).join(' ').trim() || owner.Company || '';
+  for (const k of ['completed', 'open', 'scheduled']) data[k] = data[k].map(r => ownerSummaryScrub(r.job + ' ' + r.where).ok ? r : Object.assign({}, r, { job: r.trade + ' job' }));
+  const payload = { ownerName: name, monthLabel: ownerSummaryMonthLabel(month), completed: data.completed, open: data.open, scheduled: data.scheduled, portalUrl: OWNER_SUMMARY_PORTAL_URL };
+  const html = ownerSummaryHtml(payload);
+  return { html, counts: data.counts, empty: !data.counts.completed && !data.counts.scheduled, scrub: ownerSummaryScrub(html), subject: `Your ${ownerSummaryMonthLabel(month)} property update from Ridge Co` };
+}
+function ownerSummaryOn(owner) { return String((owner && owner.Monthly_Summary) || '').trim().toUpperCase() === 'TRUE' && String(owner.Active || '').toUpperCase() !== 'FALSE'; }
+
+async function ownerSummaryTabRows(env) {
+  await ensureTab(env, OWNER_SUMMARY_TAB, OWNER_SUMMARY_COLS);
+  await ensureColumns(env, OWNER_SUMMARY_TAB, OWNER_SUMMARY_COLS);
+  invalidateTabCache(OWNER_SUMMARY_TAB);
+  return await fetchTab(env, OWNER_SUMMARY_TAB);
+}
+// One new draft row, written then read back (rule 3): a row that is not there afterwards is an error, never "built".
+async function ownerSummaryAddVerified(env, fields) {
+  const res = await addRow(env, OWNER_SUMMARY_TAB, fields);
+  let j = null; try { j = await res.clone().json(); } catch (e) { throw new Error('Owner_Summaries add: unreadable answer (' + schedErrText(e) + ')'); }
+  if (!j || j.success !== true || !j.id) throw new Error('Owner_Summaries row for owner ' + fields.Owner_ID + ' was not added (' + ((j && j.error) || (res && res.status)) + ')');
+  invalidateTabCache(OWNER_SUMMARY_TAB);
+  const back = (await fetchTab(env, OWNER_SUMMARY_TAB)).find(r => String(r.ID) === String(j.id));
+  if (!back || String(back.Owner_ID) !== String(fields.Owner_ID) || String(back.Month) !== String(fields.Month)) throw new Error('Owner_Summaries row ' + j.id + ' did not read back after the add');
+  return back;
+}
+function ownerSummaryView(row, ownersById) {
+  const o = ownersById.get(String(row.Owner_ID)) || {};
+  let counts = {}; try { counts = JSON.parse(row.Counts_Json || '{}'); } catch (e) { counts = { error: 'Counts_Json unreadable: ' + schedErrText(e) }; }
+  return { id: row.ID, owner_id: row.Owner_ID, owner_name: [o.First_Name, o.Last_Name].filter(Boolean).join(' ').trim() || o.Company || ('Owner ' + row.Owner_ID), month: row.Month, status: row.Status,
+    to_email: row.To_Email, subject: row.Subject, body_html: row.Body_Html, counts, built_at: row.Built_At, edited_at: row.Edited_At, sent_at: row.Sent_At, send_result: row.Send_Result };
+}
+
+// POST /owner-summary/build {month?, owner_id?}  Builds drafts for owners whose Monthly_Summary switch is ON. Never overwrites a Draft, a Sent or a Skipped row.
+// At most OWNER_SUMMARY_SLICE owners per call; answers {partial:true, remaining} when there are more (call again).
+async function ownerSummaryBuild(env, body) {
+  body = body || {};
+  const today = etTodayISO();
+  const month = String(body.month || ownerSummaryPrevMonth(today));
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return json({ ok: false, error: 'month must look like 2026-10' }, 400);
+  await ensureColumns(env, 'Owners', ['Monthly_Summary']);
+  invalidateTabCache('Owners');
+  const [owners, properties, workorders] = await fetchTabs(env, ['Owners', 'Properties', 'Work_Orders']);
+  const existing = await ownerSummaryTabRows(env);
+  const have = new Map(existing.filter(r => r.Month === month).map(r => [String(r.Owner_ID), r]));
+  const res = { ok: true, month, built: [], skipped: [], failed: [], errors: [] };
+  const pool = owners.filter(o => !body.owner_id || String(o.ID) === String(body.owner_id));
+  let done = 0, remaining = 0;
+  for (const o of pool) {
+    const id = String(o.ID);
+    const name = [o.First_Name, o.Last_Name].filter(Boolean).join(' ').trim() || o.Company || ('Owner ' + id);
+    if (!ownerSummaryOn(o)) { res.skipped.push({ owner_id: id, owner: name, reason: 'summary switch is off' }); continue; }
+    const prior = have.get(id);
+    if (prior && prior.Status !== 'Failed') { res.skipped.push({ owner_id: id, owner: name, reason: 'already ' + String(prior.Status).toLowerCase() }); continue; }
+    if (!String(o.Email || '').trim()) { res.skipped.push({ owner_id: id, owner: name, reason: 'no email on file' }); continue; }
+    if (done >= OWNER_SUMMARY_SLICE) { remaining++; continue; }
+    done++;
+    try {
+      const d = ownerSummaryBuildDraft(o, properties, workorders, month, today);
+      if (d.empty) { res.skipped.push({ owner_id: id, owner: name, reason: 'nothing to report' }); continue; }
+      const fields = { Owner_ID: id, Month: month, Status: d.scrub.ok ? 'Draft' : 'Failed', To_Email: String(o.Email).trim(), Subject: d.subject, Body_Html: d.html,
+        Counts_Json: JSON.stringify(d.counts), Built_At: new Date().toISOString(), Edited_At: '', Sent_At: '', Send_Result: d.scrub.ok ? '' : 'scrub failed: ' + d.scrub.hits.join(', ') };
+      if (prior) { await updateRowVerified(env, OWNER_SUMMARY_TAB, prior.ID, fields); }
+      else await ownerSummaryAddVerified(env, fields);
+      if (d.scrub.ok) res.built.push({ owner_id: id, owner: name, counts: d.counts });
+      else { res.failed.push({ owner_id: id, owner: name, reason: fields.Send_Result }); res.errors.push({ step: 'owner_summary_scrub', owner_id: id, error: fields.Send_Result }); }
+    } catch (e) {
+      res.failed.push({ owner_id: id, owner: name, reason: schedErrText(e) });
+      res.errors.push({ step: 'owner_summary_build', owner_id: id, error: schedErrText(e) });
+    }
+  }
+  if (remaining) { res.partial = true; res.remaining = remaining; }
+  // One telemetry row per run, not per owner (Ops_Telemetry cap).
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_summary_build', Skill_Or_Endpoint: '/owner-summary/build', Success: res.errors.length ? 'FALSE' : 'TRUE', Notes: `month=${month} built=${res.built.length} skipped=${res.skipped.length} failed=${res.failed.length} remaining=${remaining}`.slice(0, 300) }); }
+  catch (e) { res.errors.push({ step: 'owner_summary_telemetry', error: schedErrText(e) }); }
+  return json(res);
+}
+// GET /owner-summary/list?month=YYYY-MM  The drafts for a month (admin only). A failed read answers an error, never an empty list.
+async function ownerSummaryList(env, url) {
+  const month = String((url && url.searchParams.get('month')) || ownerSummaryPrevMonth(etTodayISO()));
+  const [owners, rows] = await Promise.all([fetchTab(env, 'Owners'), ownerSummaryTabRows(env)]);
+  const byId = new Map(owners.map(o => [String(o.ID), o]));
+  const staging = !!(env.__STAGING__ ?? isStaging(env));
+  return json({ ok: true, month, staging, drafts: rows.filter(r => r.Month === month).map(r => ownerSummaryView(r, byId)) });
+}
+async function ownerSummaryRowOrError(env, id) {
+  const rows = await ownerSummaryTabRows(env);
+  const row = rows.find(r => String(r.ID) === String(id));
+  if (!row) return { err: json({ ok: false, error: 'No such owner summary: ' + id }, 404) };
+  return { row };
+}
+// POST /owner-summary/save {id, subject?, html?}  Only a Draft can be edited; the new text must pass the scrub or nothing is saved.
+async function ownerSummarySave(env, body) {
+  const { row, err } = await ownerSummaryRowOrError(env, body && body.id);
+  if (err) return err;
+  if (row.Status !== 'Draft') return json({ ok: false, error: 'Only a Draft can be edited (this one is ' + row.Status + ')' }, 409);
+  const fields = { Edited_At: new Date().toISOString() };
+  if (body.subject != null) fields.Subject = String(body.subject).slice(0, 200);
+  if (body.html != null) {
+    const s = ownerSummaryScrub(body.html);
+    if (!s.ok) return json({ ok: false, error: 'Not saved: the text contains ' + s.hits.join(', ') + '. Owners never see spend, costs or access codes.', hits: s.hits }, 422);
+    fields.Body_Html = String(body.html);
+  }
+  const back = await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, fields);
+  return json({ ok: true, id: back.ID });
+}
+// POST /owner-summary/skip {id}
+async function ownerSummarySkip(env, body) {
+  const { row, err } = await ownerSummaryRowOrError(env, body && body.id);
+  if (err) return err;
+  if (row.Status === 'Sent') return json({ ok: false, error: 'Already sent; it cannot be skipped' }, 409);
+  await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Status: 'Skipped', Edited_At: new Date().toISOString() });
+  return json({ ok: true, id: row.ID, status: 'Skipped' });
+}
+// POST /owner-summary/test-send {id}  Sends the draft to Brett's own inbox (Config Owner_Summary_Test_To). Changes nothing on the draft.
+async function ownerSummaryTestSend(env, body) {
+  const { row, err } = await ownerSummaryRowOrError(env, body && body.id);
+  if (err) return err;
+  const scrub = ownerSummaryScrub(row.Body_Html);
+  if (!scrub.ok) return json({ ok: false, error: 'Draft contains ' + scrub.hits.join(', ') + '; not sent' }, 422);
+  const cfg = await fetchConfig(env);
+  const to = String(cfg.Owner_Summary_Test_To || cfg.STR_CAL_IMPERSONATE || '').trim();   // Brett's own inbox; STR_CAL_IMPERSONATE already holds it
+  if (!to) return json({ ok: false, error: 'No test address: set Config Owner_Summary_Test_To to your own email' }, 422);
+  const r = await gmailSendEmail(env, { to, subject: '[TEST] ' + row.Subject, html: row.Body_Html });
+  if (!r || !r.sent) return json({ ok: false, error: 'Test email was not sent: ' + ((r && (r.reason || r.note)) || 'no confirmation from Gmail'), result: r }, 502);
+  return json({ ok: true, sent_to: to });
+}
+// POST /owner-summary/send {id}  The Sent mark is written and READ BACK first (so a second tap or a second tab is refused), then the email goes out.
+// A send that fails or is held (demo guard, staging stub) turns the row Failed with the reason, tells Brett, and can be retried; Sent blocks forever.
+async function ownerSummarySend(env, body) {
+  const { row, err } = await ownerSummaryRowOrError(env, body && body.id);
+  if (err) return err;
+  if (row.Status === 'Sent') return json({ ok: false, error: 'Already sent on ' + (row.Sent_At || '?') + '; it cannot be sent twice' }, 409);
+  if (row.Status === 'Skipped') return json({ ok: false, error: 'This draft was skipped; build it again to send it' }, 409);
+  const scrub = ownerSummaryScrub(row.Body_Html);
+  if (!scrub.ok) {
+    await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Status: 'Failed', Send_Result: 'scrub failed: ' + scrub.hits.join(', ') });
+    return json({ ok: false, error: 'Not sent: the text contains ' + scrub.hits.join(', '), hits: scrub.hits }, 422);
+  }
+  if (!String(row.To_Email || '').trim()) return json({ ok: false, error: 'No owner email on this draft; not sent' }, 422);
+  const sentAt = new Date().toISOString();
+  await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Status: 'Sent', Sent_At: sentAt, Send_Result: 'sending' });
+  let r = null, failure = '';
+  try { r = await gmailSendEmail(env, { to: String(row.To_Email).trim(), subject: row.Subject, html: row.Body_Html, recipientType: 'owner' }); }
+  catch (e) { failure = 'email send threw: ' + schedErrText(e); }
+  if (!failure && !(r && r.sent)) failure = 'email was not sent: ' + ((r && (r.reason || r.note)) || 'no confirmation from Gmail');
+  if (failure) {
+    try { await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Status: 'Failed', Sent_At: '', Send_Result: failure.slice(0, 300) }); }
+    catch (e) { failure += ' (and the row could not be marked Failed: ' + schedErrText(e) + ')'; }
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_summary_send', Skill_Or_Endpoint: '/owner-summary/send', Success: 'FALSE', Notes: `summary=${row.ID} owner=${row.Owner_ID} ${failure}`.slice(0, 300) }); } catch (e) { failure += ' (telemetry also failed)'; }
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'owner_summary_send', ref: 'Owner_Summaries ' + row.ID, severity: 'P1', message: 'Monthly owner summary ' + row.ID + ' did not go out: ' + failure });
+    return json({ ok: false, error: failure, id: row.ID, status: 'Failed' }, 502);
+  }
+  await updateRowVerified(env, OWNER_SUMMARY_TAB, row.ID, { Send_Result: 'sent ' + (r.message_id || '') });
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_summary_send', Skill_Or_Endpoint: '/owner-summary/send', Success: 'TRUE', Notes: `summary=${row.ID} owner=${row.Owner_ID}`.slice(0, 300) }); }
+  catch (e) { return json({ ok: true, id: row.ID, status: 'Sent', warnings: ['sent, but the telemetry row failed: ' + schedErrText(e)] }); }
+  return json({ ok: true, id: row.ID, status: 'Sent', sent_at: sentAt });
 }
 
 // ── VENDOR ONBOARDING — Phase 1 (Sep 23 2026, VENDOR_ONBOARDING_BANKING_BUILD_BRIEF_v1.0) ──
@@ -24664,7 +27801,7 @@ async function vendorCompleteOnboarding(env, body) {
     }
   } catch (e) {
     qbPush = { ok: false, error: e.message };
-    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_onboarding_qb_push_failed', Skill_Or_Endpoint: '/vendor/complete-onboarding', Success: 'FALSE', Notes: `vendorId=${vendorId} err=${String((e && e.message) || e)}` }); } catch (_) {}
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_onboarding_qb_push_failed', Skill_Or_Endpoint: '/vendor/complete-onboarding', Success: 'FALSE', Notes: `vendorId=${vendorId} err=${String((e && e.message) || e)}` }); } catch (_) {}   // silent-ok: the push failure is already returned and reported
   }
 
   const status = vendorOnboardingComplete(Object.assign({}, (await fetchTab(env, 'Vendors')).find(v => String(v.ID) === String(vendorId)) || {}));
@@ -24676,17 +27813,14 @@ async function vendorCompleteOnboarding(env, body) {
 // (Work_Orders + Vendor_Bills + Time_Entries). No new tab, no new column, no writes. Admin-gated
 // by omission from PUBLIC_PATHS (top auth gate), same convention as arAging above, which this
 // is modeled on (aggregate → bucket/roll-up → return json({...})).
-async function vendorPerformance(env, url) {
-  const [vendors, wos, bills, times] = await fetchTabs(
-    env, ['Vendors', 'Work_Orders', 'Vendor_Bills', 'Time_Entries']
-  );
+// vendorPerfRows (queue #58): the per-vendor math, lifted out so the scorecard and /vendor-suggest share ONE calculation.
+function vendorPerfRows(vendors, wos, bills, times) {
   // "Done" here means the job itself is finished (billing-lifecycle-agnostic) — distinct from
   // OPEN_WO_STATUSES, which (correctly, for the vendor portal it was built for) still counts
   // Complete/Pending Invoice as "open" because there's billing follow-up left. Guarding `open`
   // below with `&& !DONE.has(w.Status)` reconciles the two so a completed-but-unbilled job never
   // double-counts as both done and open.
   const DONE = new Set(WOStatus.sets.DONE_THROUGH_PAID);
-  const now = Date.now();
   const daysBetween = (a, b) => {
     const ta = Date.parse(a), tb = Date.parse(b);
     return (isNaN(ta) || isNaN(tb)) ? null : Math.max(0, Math.round((tb - ta) / 86400000));
@@ -24721,6 +27855,14 @@ async function vendorPerformance(env, url) {
       last_activity: lastActivity,
     };
   }).sort((a, b) => b.jobs_total - a.jobs_total || b.total_billed - a.total_billed);
+  return rows;
+}
+async function vendorPerformance(env, url) {
+  const [vendors, wos, bills, times] = await fetchTabs(
+    env, ['Vendors', 'Work_Orders', 'Vendor_Bills', 'Time_Entries']
+  );
+  const now = Date.now();
+  const rows = vendorPerfRows(vendors, wos, bills, times);
   return json({
     ok: true,
     as_of: new Date(now).toISOString().slice(0, 10),
@@ -24731,6 +27873,102 @@ async function vendorPerformance(env, url) {
     },
     vendors: rows,
   });
+}
+
+// ── Vendor suggestions (queue #58, Phase 1) ──────────────────────────────────────────────────────────────────
+// GET /vendor-suggest?wo_id=  or  ?trade=  — READ-ONLY, admin-only (not in PUBLIC_PATHS, not in any role path list). Ranks the
+// active vendors of a job's trade with the numbers the scorecard already has. It never assigns and never texts: Brett still taps Assign.
+// Config: vendor_suggest_enabled (blank = OFF), vendor_suggest_min_jobs (default 3), vendor_suggest_weights (JSON, optional).
+const VENDOR_SUGGEST_DEFAULT_WEIGHTS = { completion: 40, speed: 30, price: 15, workload: 15 };
+const VENDOR_SUGGEST_LIMIT = 3;
+function vendorTradeTokens(s) {
+  return String(s == null ? '' : s).split(/[,\/;]/).map(t => t.replace(/\s+/g, '').toLowerCase()).filter(Boolean);
+}
+function vendorSuggestWeights(raw) {
+  const out = Object.assign({}, VENDOR_SUGGEST_DEFAULT_WEIGHTS);
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text) return { weights: out, warning: '' };
+  try {
+    const j = JSON.parse(text);
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object');
+    for (const k of Object.keys(VENDOR_SUGGEST_DEFAULT_WEIGHTS)) {
+      if (j[k] === undefined) continue;
+      const n = Number(j[k]);
+      if (!isFinite(n) || n < 0) throw new Error(k + ' must be a number of 0 or more');
+      out[k] = n;
+    }
+    return { weights: out, warning: '' };
+  } catch (e) {
+    return { weights: Object.assign({}, VENDOR_SUGGEST_DEFAULT_WEIGHTS), warning: 'vendor_suggest_weights in Config is not valid (' + String((e && e.message) || e).slice(0, 80) + '); the built-in weights were used.' };
+  }
+}
+// Pure: no reads, no writes. perfRows = vendorPerfRows() output (active vendors only). job = { trade }.
+function rankVendorsForJob(perfRows, job, opts) {
+  opts = opts || {};
+  const w = opts.weights || VENDOR_SUGGEST_DEFAULT_WEIGHTS;
+  const minJobs = opts.minJobs != null ? opts.minJobs : 3;
+  const limit = opts.limit || VENDOR_SUGGEST_LIMIT;
+  const jobTrades = vendorTradeTokens(job && job.trade);
+  if (!jobTrades.length) return { suggestions: [], reason: 'no_trade' };
+  const match = (perfRows || []).filter(r => vendorTradeTokens(r.trade).some(t => jobTrades.includes(t)));
+  if (!match.length) return { suggestions: [], reason: 'no_vendor_for_trade' };
+  // lower-is-better measures are compared only among the matching vendors; a vendor with no data gets the neutral middle
+  const norm = (vals, v) => {
+    const have = vals.filter(x => x != null && isFinite(x));
+    if (v == null || !isFinite(v) || !have.length) return 0.5;
+    const lo = Math.min(...have), hi = Math.max(...have);
+    return hi === lo ? 1 : (hi - v) / (hi - lo);
+  };
+  const days = match.map(r => r.avg_days_to_complete);
+  const bills = match.map(r => (r.bill_count > 0 ? r.avg_bill : null));
+  const scored = match.map(r => {
+    const load = (r.jobs_open || 0) + (r.jobs_open_urgent || 0);
+    const score = (r.completion_rate == null ? 0 : r.completion_rate) * w.completion
+      + norm(days, r.avg_days_to_complete) * w.speed
+      + norm(bills, r.bill_count > 0 ? r.avg_bill : null) * w.price
+      + Math.max(0, 1 - load / 10) * w.workload;
+    const low = (r.jobs_completed || 0) < minJobs;
+    const parts = [];
+    if (low) parts.push('New - not enough history (' + (r.jobs_completed || 0) + ' finished)');
+    else {
+      parts.push(r.jobs_total + ' jobs');
+      if (r.completion_rate != null) parts.push(Math.round(r.completion_rate * 100) + '% finished');
+      if (r.avg_days_to_complete != null) parts.push('about ' + Math.round(r.avg_days_to_complete) + ' days each');
+      parts.push(r.jobs_open + ' open now');
+    }
+    return { vendor_id: r.vendor_id, name: r.name, score: +score.toFixed(1), reason: parts.join(', '), low_history: low, _last: r.last_activity || '' };
+  });
+  scored.sort((a, b) => (a.low_history - b.low_history) || (b.score - a.score) || (b._last < a._last ? -1 : b._last > a._last ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+  return { suggestions: scored.slice(0, limit).map(x => { const { _last, ...rest } = x; return rest; }), reason: '' };
+}
+async function vendorSuggest(env, url) {
+  const woId = String(url.searchParams.get('wo_id') || '').trim();
+  const tradeParam = String(url.searchParams.get('trade') || '').trim();
+  try {
+    const cfg = await fetchConfig(env);
+    if (!/^(true|1|yes|on)$/i.test(String(cfg.vendor_suggest_enabled || '').trim())) {
+      return json({ ok: true, enabled: false, suggestions: [], reason: 'off' });
+    }
+    if (!woId && !tradeParam) return json({ ok: false, error: 'wo_id or trade is required' }, 400);
+    const [vendors, wos, bills, times] = await fetchTabs(env, ['Vendors', 'Work_Orders', 'Vendor_Bills', 'Time_Entries']);
+    let trade = tradeParam;
+    if (woId) {
+      const wo = wos.find(w => String(w.WO_ID || '') === woId || String(w.ID || '') === woId);
+      if (!wo) throw new Error('work order ' + woId + ' was not found, so no suggestion could be made');
+      trade = String(wo.Trade || '').trim();
+    }
+    const { weights, warning } = vendorSuggestWeights(cfg.vendor_suggest_weights);
+    const minRaw = parseInt(cfg.vendor_suggest_min_jobs, 10);
+    const minJobs = isFinite(minRaw) && minRaw >= 0 ? minRaw : 3;
+    const rows = vendorPerfRows(vendors, wos, bills, times);
+    const ranked = rankVendorsForJob(rows, { trade }, { weights, minJobs });
+    return json({ ok: true, enabled: true, trade, suggestions: ranked.suggestions, reason: ranked.reason, warnings: warning ? [warning] : [] });
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_suggest', Skill_Or_Endpoint: '/vendor-suggest', Success: 'FALSE', Notes: (woId ? 'wo ' + woId + ': ' : 'trade ' + tradeParam + ': ') + msg }); }
+    catch (te) { console.error('[vendor_suggest] could not log to Ops_Telemetry', msg, String((te && te.message) || te)); }
+    return json({ ok: false, error: msg }, 500);
+  }
 }
 
 // GET /brettos-tasks-summary — READ-ONLY glance summary of the BrettOS Tasks Sheet (Brett's
@@ -24961,6 +28199,7 @@ async function arRemind(env, body) {
   const preview = body.preview === true || body.preview === '1';
   const token = await qbAccessToken(env);
   const items = [];
+  const auditReq = {};   // Phase 2: one audit-log report per request, not one per invoice
   for (const id of ids) {
     let inv = null;
     try {
@@ -24982,7 +28221,7 @@ async function arRemind(env, body) {
     // response that merely lacks a Fault, or the audit log would claim a send that never went.
     try {
       const rr = await fetch(`${qbBase(env)}/${env.QB_REALM_ID}/invoice/${encodeURIComponent(id)}/send?minorversion=73`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json', 'Content-Type': 'application/octet-stream' } });
-      const sres = await rr.json().catch(() => null);
+      const sres = await rr.json().catch(() => null);   // silent-ok: an unreadable answer is treated as "send not confirmed" on the next line
       if (!rr.ok || !sres || sres.Fault || !sres.Invoice) throw new Error('send not confirmed (HTTP ' + rr.status + '): ' + JSON.stringify((sres && sres.Fault) || sres || '').slice(0, 150));
       const es = sres.Invoice.EmailStatus;
       if (es && es !== 'EmailSent') throw new Error('QuickBooks did not send (EmailStatus=' + es + ')');
@@ -24991,7 +28230,7 @@ async function arRemind(env, body) {
         await ensureTab(env, AR_REMINDER_TAB, AR_REMINDER_COLS);
         await ensureColumns(env, AR_REMINDER_TAB, AR_REMINDER_COLS);
         await addRow(env, AR_REMINDER_TAB, { Timestamp: new Date().toISOString(), Invoice_ID: id, Doc: doc, Customer: cust, Amount: bal.toFixed(2), Email: email, Result: 'sent', By: String(body.by || 'command-center') });
-      } catch (_) { /* audit log best-effort; the send already happened */ }
+      } catch (e) { await softFail(env, 'arRemind:auditLog', e, { req: auditReq, severity: 'P1', ref: String(id), source: 'write', context: 'a payment reminder went out but the AR_Reminders log row was not saved, so the reminder history is incomplete' }); }   // the send already happened
     } catch (e) { items.push({ id, doc, customer: cust, balance: +bal.toFixed(2), email, willSend: true, sent: false, reason: String((e && e.message) || e).slice(0, 150) }); }
   }
   return json({ ok: true, preview, count: items.length, to_send: items.filter(i => i.willSend).length, sent: items.filter(i => i.sent).length, skipped: items.filter(i => !i.willSend).length, items });
@@ -25138,7 +28377,7 @@ function buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl }) {
 // scoped to {owner, rev}. Revoke = bump Owners.AR_Report_Rev; a token whose rev no longer
 // matches is dead. No separate token-storage table — the sheet row IS the source of truth.
 async function arReportLinkToken(env, ownerId) {
-  try { await ensureColumns(env, 'Owners', ['AR_Report_Rev']); } catch (e) {}
+  try { await ensureColumns(env, 'Owners', ['AR_Report_Rev']); } catch (e) {} // silent-ok: ensureColumns reports its own failure to the ledger
   const owners = await fetchTab(env, 'Owners');
   const owner = owners.find(o => String(o.ID) === String(ownerId));
   const rev = String((owner && owner.AR_Report_Rev) || '0');
@@ -25160,7 +28399,7 @@ async function arReportLinkAuth(env, tok) {
 async function arReportRevoke(env, body) {
   const ownerId = String((body && body.owner_id) || '').trim();
   if (!ownerId) return json({ error: 'owner_id required' }, 400);
-  try { await ensureColumns(env, 'Owners', ['AR_Report_Rev']); } catch (e) {}
+  try { await ensureColumns(env, 'Owners', ['AR_Report_Rev']); } catch (e) {} // silent-ok: ensureColumns reports its own failure to the ledger
   const owners = await fetchTab(env, 'Owners');
   const owner = owners.find(o => String(o.ID) === ownerId);
   if (!owner) return json({ error: 'Owner not found' }, 404);
@@ -25185,7 +28424,7 @@ async function arReportSend(env, body) {
   // report content and link are still the authentic owner's data — nothing is faked.
   const testEmail = typeof body.test_email === 'string' ? body.test_email.trim() : '';
   const { groups } = await arReportRollup(env, {});
-  const results = [];
+  const results = [], auditReq = {};   // Phase 2: one audit-log report per request, not one per owner
   for (const ownerId of ids) {
     const group = groups.find(g => String(g.owner_id) === ownerId);
     if (!group) { results.push({ owner_id: ownerId, sent: false, reason: 'no open items found' }); continue; }
@@ -25205,14 +28444,14 @@ async function arReportSend(env, body) {
       try {
         await ensureTab(env, AR_REPORT_LOG_TAB, AR_REPORT_LOG_COLS);
         await addRow(env, AR_REPORT_LOG_TAB, { Timestamp: new Date().toISOString(), Owner_ID: ownerId, Owner_Name: group.owner_name, Email: sendTo, Total_Open: group.total_open.toFixed(2), Invoice_Count: String(group.invoices.length), Link: link, Result: testEmail ? 'sent (test)' : 'sent', Trigger: testEmail ? 'manual-test' : (body.trigger || 'manual') });
-      } catch (_) { /* audit log best-effort; the send already happened */ }
+      } catch (e) { await softFail(env, 'arReportSend:auditLog', e, { req: auditReq, severity: 'P1', ref: String(ownerId), source: 'write', context: 'a balance summary email went out but its AR_Report_Log row was not saved' }); }   // the send already happened
     } catch (e) {
       const reason = String((e && e.message) || e).slice(0, 200);
       results.push({ owner_id: ownerId, sent: false, reason });
       try {
         await ensureTab(env, AR_REPORT_LOG_TAB, AR_REPORT_LOG_COLS);
         await addRow(env, AR_REPORT_LOG_TAB, { Timestamp: new Date().toISOString(), Owner_ID: ownerId, Owner_Name: group.owner_name, Email: sendTo || '', Total_Open: group.total_open.toFixed(2), Invoice_Count: String(group.invoices.length), Link: link, Result: 'FAILED: ' + reason, Trigger: testEmail ? 'manual-test' : (body.trigger || 'manual') });
-      } catch (_) {}
+      } catch (_) { /* silent-ok: the failed send is already in results for the page; this audit row is best effort */ }
     }
   }
   return json({ ok: true, preview, sent: results.filter(r => r.sent).length, results });
@@ -25235,7 +28474,7 @@ async function arReportSetOptIn(env, body) {
   if (!ownerId) return json({ error: 'owner_id required' }, 400);
   const enabled = body && (body.enabled === true || body.enabled === '1' || body.enabled === 'TRUE');
   await ensureTab(env, AR_OPTIN_TAB, AR_OPTIN_COLS);
-  const rows = await fetchTab(env, AR_OPTIN_TAB).catch(() => []);
+  const rows = await fetchTab(env, AR_OPTIN_TAB).catch(e => softFail(env, 'arReportSetOptIn:AR_Report_OptIn', e, { severity: 'P1', source: 'read', ref: ownerId, context: 'the opt-in list read as empty, so a second row may be added for this owner' }).then(() => []));
   const existing = rows.find(r => String(r.Owner_ID) === ownerId);
   const owners = await fetchTab(env, 'Owners');
   const owner = owners.find(o => String(o.ID) === ownerId);
@@ -25350,7 +28589,7 @@ function gmailRefreshCandidates(cfgToken, envToken) {
 }
 async function gmailAccessToken(env) {
   if (_gmailTokenCache.token && (Date.now() - _gmailTokenCache.at) < 50 * 60 * 1000) return _gmailTokenCache.token;
-  let cfg = {}; try { cfg = await fetchConfig(env); } catch (_) {}
+  let cfg = {}; try { cfg = await fetchConfig(env); } catch (_) {}   // silent-ok: falls back to the env token and throws loudly if none
   const candidates = gmailRefreshCandidates(cfg.GMAIL_REFRESH_TOKEN, env.GMAIL_REFRESH_TOKEN);
   if (!env.GMAIL_CLIENT_ID || !env.GMAIL_CLIENT_SECRET || !candidates.length) {
     throw new Error('Gmail not configured — set GMAIL_CLIENT_ID/GMAIL_CLIENT_SECRET/GMAIL_SENDER in Cloudflare Worker secrets, then use "Reconnect Gmail" (or set GMAIL_REFRESH_TOKEN).');
@@ -25361,7 +28600,7 @@ async function gmailAccessToken(env) {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET, refresh_token: c.token, grant_type: 'refresh_token' }),
     });
-    const data = await resp.json().catch(() => null);
+    const data = await resp.json().catch(() => null);   // silent-ok: an unreadable reply is thrown as a refresh failure below
     if (resp.ok && data && data.access_token) {
       _gmailTokenCache = { token: data.access_token, at: Date.now(), source: c.source };
       return data.access_token;
@@ -25399,7 +28638,7 @@ function gmailIdTokenEmail(idToken) {
     const b64 = part.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((part.length + 3) % 4);
     const p = JSON.parse(atob(b64));
     return { email: String(p.email || '').trim().toLowerCase(), verified: p.email_verified === true || p.email_verified === 'true' };
-  } catch (_) { return null; }
+  } catch (_) { return null; }   // silent-ok: an unreadable id token is rejected as the wrong account
 }
 async function gmailConnectUrl(env, url) {
   if (!env.GMAIL_CLIENT_ID || !env.GMAIL_CLIENT_SECRET) return json({ error: 'GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET are not set in Cloudflare Worker secrets.' }, 400);
@@ -25432,7 +28671,7 @@ async function gmailOAuthCallback(env, url) {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ code, client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET, redirect_uri: gmailCallbackUrl(url), grant_type: 'authorization_code' }),
   });
-  const data = await resp.json().catch(() => null);
+  const data = await resp.json().catch(() => null);   // silent-ok: an unreadable reply shows Google rejected the sign-in
   if (!resp.ok || !data || !data.access_token) return gmailCallbackPage(false, 'Gmail was not reconnected', 'Google rejected the sign-in: ' + JSON.stringify(data || {}).slice(0, 200) + '. Nothing changed.');
   const who = gmailIdTokenEmail(data.id_token);
   const expected = gmailExpectedSender(env);
@@ -25442,7 +28681,7 @@ async function gmailOAuthCallback(env, url) {
   if (!String(data.scope || '').includes('gmail.send')) return gmailCallbackPage(false, 'Permission not granted', 'Sending email permission was not granted on the Google screen. Nothing changed — try again and leave the "Send email on your behalf" box checked.');
   if (!data.refresh_token) return gmailCallbackPage(false, 'Gmail was not reconnected', 'Google did not return a long-lived token. Nothing changed — try Reconnect Gmail again.');
   await setConfigKey(env, { key: 'GMAIL_REFRESH_TOKEN', value: data.refresh_token });
-  try { await setConfigKey(env, { key: 'GMAIL_TOKEN_UPDATED', value: new Date().toISOString() }); } catch (_) {}
+  try { await setConfigKey(env, { key: 'GMAIL_TOKEN_UPDATED', value: new Date().toISOString() }); } catch (e) { await softFail(env, 'gmailOAuthCallback:tokenUpdated', e, { severity: 'P2', ref: '', source: 'write', context: 'Gmail was reconnected but the reconnect time could not be saved' }); }
   _gmailTokenCache = { token: data.access_token, at: Date.now(), source: 'config' };
   return gmailCallbackPage(true, 'Gmail reconnected', `The Hub can send as ${expected} again. You can close this tab and retry the send.`);
 }
@@ -25538,14 +28777,99 @@ async function scrubResponseForProdReadToken(request, env, res) {
   }
 }
 
+// ── PORTAL MONEY FIREWALL (Nov 24 2026) ───────────────────────────────────────────────────────────────────────────
+// Brett: "I definitely, absolutely, positively want no possibility of sharing markup information with anyone. Ever."
+// stripExternalMoney cleans work orders inside enrichWO, but that only protects the endpoints that remember to call it.
+// This is the second, structural wall: EVERY JSON response to a vendor / tenant / owner portal session, and to the
+// no-login shared work order link (/wo/shared*), is deep-walked on its way out and any field that carries the customer
+// price, the markup, or (for owners and tenants) the vendor's cost is removed, whatever endpoint produced it. When it
+// has to remove something it also files a P1 failure naming the endpoint and the fields, because that means some
+// endpoint is leaking and must be fixed at the source. test/portal-money-firewall.test.mjs fails the build if this
+// wall is removed, bypassed, or a portal page starts reading a forbidden field.
+// Keys are matched on the WHOLE key name. Vendor-side fields the vendor portal legitimately shows (their own bill
+// amounts, Max_Price, vendor_rate, lowercase invoice_number / invoice_date of THEIR invoice) are deliberately not here.
+// Three groups, by who must never see them:
+//   MARKUP      — nobody outside the Hub (markup, margin, profit, the hidden materials fee).
+//   PRICE       — what the customer is charged: never to a vendor, tenant or shared link (a vendor who sees the price
+//                 sees the margin). Owners ARE the customer and keep their own invoice amounts.
+//   VENDOR_COST — what the vendor is paid: never to an owner or tenant (an owner who sees it sees the margin).
+const PORTAL_MARKUP_KEYS = /^(markup.*|mark_?up.*|margin.*|profit.*|gross_?profit.*|net_?profit.*|materials_?fee.*|rc_?fee.*|billing_?log)$/i;   // billing_log (Nov 24): Hub-only billing history, carries price AND vendor pay
+const PORTAL_PRICE_KEYS = /^(customer_?charge|customer_?price|customer_?total|customer_?amount|customer_?invoice.*|sell_?price|owner_?price|owner_?total|price_?override|invoice_?total|invoice_?amount|invoice_?memo|invoice_?balance|qbo_?invoice.*|qb_?invoice.*|processing_?fee.*|billed_?amount|amount_?billed)$/i;
+const PORTAL_PRICE_KEYS_PASCAL = /^(Invoice_ID|Invoice_Number|Invoice_Date)$/;   // Work_Orders' customer-invoice columns (case-sensitive: the vendor's OWN bill uses lowercase invoice_number / invoice_date)
+const PORTAL_VENDOR_COST_KEYS = /^(vendor_?cost.*|vendor_?pay.*|vendor_?paid_?amount|vendor_?total|vendor_?amount|vendor_?bill_?(amount|total).*|vendor_?rate|labor_?cost.*|max_?price|hourly_?rate|instant_?(pay_?)?fee.*|deposit_?fee.*|payout.*)$/i;
+function portalMoneyKeyForbidden(key, audience) {
+  const k = String(key);
+  if (PORTAL_MARKUP_KEYS.test(k)) return true;
+  if (audience !== 'owner' && (PORTAL_PRICE_KEYS.test(k) || PORTAL_PRICE_KEYS_PASCAL.test(k))) return true;
+  if (audience === 'owner' || audience === 'tenant') return PORTAL_VENDOR_COST_KEYS.test(k);
+  return false;
+}
+// Pure. Returns { data, removed: [key paths] } — never mutates the input.
+function scrubPortalMoneyDeep(node, audience, path, removed, depth) {
+  if (depth > 14 || node == null) return node;
+  if (Array.isArray(node)) return node.map(n => scrubPortalMoneyDeep(n, audience, (path ? path.replace(/\.$/, '') : '') + '[].', removed, depth + 1));
+  if (typeof node === 'object') {
+    const o = {};
+    for (const k of Object.keys(node)) {
+      if (portalMoneyKeyForbidden(k, audience)) { if (removed.length < 40 && !removed.includes(path + k)) removed.push(path + k); continue; }
+      o[k] = scrubPortalMoneyDeep(node[k], audience, path + k + '.', removed, depth + 1);
+    }
+    return o;
+  }
+  return node;
+}
+function scrubPortalMoney(data, audience) {
+  const removed = [];
+  const out = scrubPortalMoneyDeep(data, audience, '', removed, 0);
+  return { data: out, removed };
+}
+async function portalAudienceOf(request, env, path) {
+  if (path.startsWith('/wo/shared')) return 'vendor';   // shared link = whoever holds it; treat like a vendor (no customer price)
+  const tok = request.headers.get('X-Auth-Token') || '';
+  if (!tok || tok === env.WORKER_SECRET) return '';
+  if (tok.indexOf('.') < 0) return '';
+  try {
+    const s = await verifySessionToken(tok, env.WORKER_SECRET);
+    if (s && (s.role === 'vendor' || s.role === 'tenant' || s.role === 'owner')) return s.role;
+  } catch (e) { console.error('portal money firewall: session check failed', String((e && e.message) || e)); }
+  return '';
+}
+async function firewallPortalMoney(request, env, ctx, res) {
+  let path = '';
+  try { path = new URL(request.url).pathname; } catch (e) { return res; }
+  const audience = await portalAudienceOf(request, env, path);
+  if (!audience) return res;
+  if (!/json/i.test(res.headers.get('Content-Type') || '')) return res;
+  try {
+    const txt = await res.clone().text();
+    if (!txt.trim()) return res;   // empty body: nothing to leak
+    const data = JSON.parse(txt);
+    const { data: clean, removed } = scrubPortalMoney(data, audience);
+    if (!removed.length) return res;
+    const rep = reportFailure(env, { system: 'hub', source: 'worker', where: 'portal_money_firewall', ref: path, severity: 'P1',
+      message: `A ${audience} portal response from ${path} carried money fields; the firewall removed them before they left. Fix the endpoint at the source.`,
+      context: removed.join(', ').slice(0, 900) });
+    if (ctx && ctx.waitUntil) ctx.waitUntil(rep); else await rep;
+    const headers = new Headers(res.headers); headers.delete('Content-Length');
+    return new Response(JSON.stringify(clean), { status: res.status, statusText: res.statusText, headers });
+  } catch (e) {
+    // Fail CLOSED: if the body cannot be checked, the portal gets an error, never an unchecked body.
+    console.error('portal money firewall could not check a response', path, String((e && e.message) || e));
+    return new Response(JSON.stringify({ error: 'This page could not be loaded safely. Please try again.' }), { status: 500, headers: { ...CORS, 'Content-Type': 'application/json' } });
+  }
+}
+
 function _utf8B64url(str) {
   const bytes = new TextEncoder().encode(str);
   let bin = ''; for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function gmailSendEmail(env, { to, subject, html, _demoChecked, recipientType }) {
+async function gmailSendEmail(env, { to, subject, html, _demoChecked, recipientType, woId, messageType }) {
   if (!to) throw new Error('gmailSendEmail: to required');
+  // Silent work orders (Nov 30 2026): an email about a Silent work order is not sent (woId is passed by every work-order email; messageType 'invoice_email' /
+  // 'payment_receipt' / 'tenant_manual' / 'custom_admin_message' are the allowed ones).
+  if (woId) { const _silent = await woSilentCheck(env, { wo_id: woId, message_type: messageType || 'wo_email', recipient_type: recipientType || '' }); if (_silent.blocked) return { sent: false, skipped: true, silent_blocked: true, reason: 'email not sent: ' + _silent.reason }; }
   if (!_demoChecked) { const _dg = await demoGuardEmail(env, { to, subject, html, recipientType }); if (_dg) return { sent: false, skipped: true, demo_blocked: true, limit: !!_dg.limit, reason: 'email not sent: ' + _dg.reason }; }   // Nov 11 2026 demo safety guard
   if (env.__STAGING__ ?? isStaging(env)) {
     // Staging Gmail policy (test-infrastructure build, Sep 19 2026): default stays fully
@@ -25599,6 +28923,108 @@ async function summarizeItemsCheap(env, items) {
     await aiFailOpenNote(env, 'summarizeItemsCheap', e);   // logged + Ops_Telemetry; the display wording is simply left blank
     return [];
   }
+}
+
+// ── AI HOUSE FACTS (queue #151, Phase 1, Nov 22 2026) ────────────────────────────────────────────────────────────────────
+// One shared, byte-stable "house facts" text that a BATCH of AI jobs can pass as `cachePrefix` to routeAI (#89), so calls 2..N in the same run
+// read Anthropic's prompt cache at 0.1x. No live job passes it yet (Phase 2 = the owner-summary AI rewrite, Phase 3 = triage, only if measured
+// useful); this phase only builds the text and an admin test that PROVES whether the cache hits. Anthropic's cache lives ~5 minutes, so a lone
+// call every few hours would only ever pay the write price: do not pad a prompt with this just to cross the 4096-character minimum.
+// Everything comes from the Sheet at run time (nothing about a property, person or price is written in this file). Hard exclusions, enforced by
+// aiHouseFactsHits() on the finished text: no phone, email, PIN or door / lockbox / access code, no dollar amount, rate, markup or max price.
+const AI_HOUSE_FACTS_TTL_MS = 10 * 60 * 1000;
+let _aiHouseFactsMemo = null;   // { at, text } for this Worker isolate; one batch read of three tabs per 10 minutes
+// PURE. The excluded things found in `text` (empty array = clean).
+function aiHouseFactsHits(text) {
+  const t = String(text == null ? '' : text), hits = [];
+  if (/\(?\b\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}\b/.test(t)) hits.push('a phone number');
+  if (/[\w.+\-]+@[\w\-]+\.[\w.\-]+/.test(t)) hits.push('an email address');
+  if (/\b(code|lockbox|pin|passcode|combination)\b[^.\n]{0,20}\b\d{3,8}\b/i.test(t)) hits.push('an access code or PIN');
+  if (/\$/.test(t)) hits.push('a dollar sign');
+  if (/max.?price|markup|hourly.?rate|\brate\s*[:=]/i.test(t)) hits.push('a price, rate or markup field');
+  return hits;
+}
+// PURE. data = { properties, units, vendors, policy }. Sorted by ID with a fixed field order, no timestamps and no counts that change daily,
+// so two calls with the same sheet produce identical bytes (any drift would kill the cache).
+function aiHouseFactsText(data) {
+  data = data || {};
+  const clean = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+  const byId = (a, b) => String(a.ID).localeCompare(String(b.ID), undefined, { numeric: true });
+  const unitsBy = new Map();
+  for (const u of (data.units || [])) {
+    if (u.Active === 'FALSE' || !clean(u.Unit_Label)) continue;
+    const k = String(u.Property_ID); if (!unitsBy.has(k)) unitsBy.set(k, []);
+    unitsBy.get(k).push(clean(u.Unit_Label));
+  }
+  const propLines = (data.properties || []).filter(p => p.Active !== 'FALSE' && clean(p.Address)).slice().sort(byId).map(p => {
+    const us = (unitsBy.get(String(p.ID)) || []).slice().sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return `- ${clean(p.ID)}: ${clean(p.Address)}${clean(p.City) ? ', ' + clean(p.City) : ''}${us.length ? ' (units: ' + us.join(', ') + ')' : ''}`;
+  });
+  const trades = new Set();
+  const vendorLines = (data.vendors || []).filter(v => v.Active !== 'FALSE' && clean(v.Name)).slice().sort(byId).map(v => {
+    const tr = clean(v.Trades || v.Trade); if (tr) tr.split(/[,;/]/).map(clean).filter(Boolean).forEach(x => trades.add(x));
+    return `- ${clean(v.ID)}: ${clean(v.Name)}${tr ? ' (' + tr + ')' : ''}`;
+  });
+  const lines = [
+    'RIDGE CO HOUSE FACTS (shared reference text; it never changes within a run).',
+    '',
+    'Who we are: Ridge Co coordinates maintenance for rental properties. We are a maintenance coordinator, not a property manager. We send the right vendor, keep everyone informed and keep records.',
+    'Rules for every message: plain, calm, past tense for work done, no jargon, no promises about dates we do not control. Owners never see what they spend. Tenants never see billing. Never give a door, lockbox or access code, a phone number or a price.',
+    '',
+    'Work order statuses, in order: ' + WOStatus.statuses.join(', ') + '.',
+    '',
+    'Trades we use: ' + (trades.size ? Array.from(trades).sort((a, b) => a.localeCompare(b)).join(', ') : '(none listed)') + '.',
+    '',
+    'Properties (ID: address, units):', ...(propLines.length ? propLines : ['- (none)']),
+    '',
+    'Vendors (ID: name, trades):', ...(vendorLines.length ? vendorLines : ['- (none)']),
+  ];
+  const policy = clean(data.policy);
+  if (policy) lines.push('', 'House policy: ' + policy);
+  return lines.join('\n');
+}
+// The prefix for this run, or throws. Memoised per isolate for 10 minutes so a batch does not rebuild it per call. A text that trips an exclusion is refused.
+async function aiHouseFacts(env) {
+  if (_aiHouseFactsMemo && Date.now() - _aiHouseFactsMemo.at < AI_HOUSE_FACTS_TTL_MS) return { text: _aiHouseFactsMemo.text, memo: true };
+  const [properties, units, vendors] = await fetchTabs(env, ['Properties', 'Units', 'Vendors']);
+  const cfg = await fetchConfig(env);
+  const text = aiHouseFactsText({ properties, units, vendors, policy: cfg && cfg.AI_House_Policy });
+  const hits = aiHouseFactsHits(text);
+  if (hits.length) throw new Error('house facts refused: the text contains ' + hits.join(', ') + ' (check AI_House_Policy and the property / vendor names)');
+  _aiHouseFactsMemo = { at: Date.now(), text };
+  return { text, memo: false };
+}
+// For callers: NEVER throws. A builder failure is written to telemetry and returned, so the job can run without a prefix (and say why).
+async function aiHouseFactsSafe(env, source) {
+  try { return await aiHouseFacts(env); }
+  catch (e) {
+    const why = schedErrText(e);
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'ai_house_facts', Skill_Or_Endpoint: source || 'aiHouseFacts', Success: 'FALSE', Notes: ('house facts not built; the job runs without a prefix: ' + why).slice(0, 300) }); }
+    catch (e2) { return { text: '', error: why, telemetry_error: schedErrText(e2) }; }
+    return { text: '', error: why };
+  }
+}
+// POST /admin/ai-cache-test {tier?: 'REASON' | 'CHEAP'}  Two short identical calls back to back with the prefix; says plainly whether call 2 read the cache.
+// Admin only. Costs well under a cent. Does nothing (no provider call) while the AI credit guard is paused. routeAI writes its own telemetry row per call.
+async function aiCacheTest(env, body) {
+  const tier = body && body.tier === 'CHEAP' ? 'CHEAP' : 'REASON';
+  const facts = await aiHouseFactsSafe(env, 'aiCacheTest');
+  if (facts.error) return json({ ok: false, error: 'Could not build the house facts: ' + facts.error }, 500);
+  const chars = facts.text.length, out = { ok: true, tier, prefix_chars: chars, calls: [] };
+  for (let i = 1; i <= 2; i++) {
+    try {
+      const r = await routeAI(env, { type: 'ai_cache_test', tier, cachePrefix: facts.text, prompt: 'Reply with the single word: ok', maxTokens: 10, source: 'aiCacheTest' });
+      out.calls.push({ call: i, tokens_in: r.tokens_in, tokens_out: r.tokens_out, cache_write: r.cache_write, cache_read: r.cache_read, model: r.model_used });
+    } catch (e) {
+      if (e && e.name === 'AiCreditPausedError') return json({ ok: false, paused: true, error: 'AI reading is paused (credit guard), so nothing was called.', prefix_chars: chars }, 200);
+      return json({ ok: false, error: 'Call ' + i + ' failed: ' + schedErrText(e), prefix_chars: chars, calls: out.calls }, 502);
+    }
+  }
+  const hit = out.calls[1] && out.calls[1].cache_read > 0;
+  out.verdict = hit ? 'cache HIT on call 2'
+    : chars < ROUTE_AI_CACHE_MIN_CHARS ? `no cache hit: the prefix is only ${chars} characters and the cache marker needs ${ROUTE_AI_CACHE_MIN_CHARS}`
+    : 'no cache hit (the provider did not cache it, or the model does not cache a prefix this size)';
+  return json(out);
 }
 
 // GET|POST /admin/items-summarize-test — read-only diagnostic (Ops_Build_Queue #24, Sep 19
@@ -25660,7 +29086,7 @@ async function backfillItemsSummary(env, opts) {
   let updated = 0; const failed = []; let paused = false;
   for (const r of batch) {
     try {
-      let items = []; try { items = JSON.parse(r.Items || '[]'); } catch (e) { /* silent-ok: a row whose Items JSON is unreadable is reported just below as "empty summary returned" */ }
+      const items = parseJsonCell(r.Items, [], { env, where: 'backfillItemsSummary:Items', ref: String(r.ID || ''), severity: 'P2' });
       const summary = await summarizeItemsCheap(env, items);
       if (summary.length) { await updateRow(env, 'Receipt_Recon_Queue', r.ID, { Items_Summary: JSON.stringify(summary) }); updated++; }
       else failed.push({ id: r.ID, error: 'empty summary returned' });
@@ -25684,8 +29110,8 @@ async function backfillItemsSummary(env, opts) {
 // heuristic) versus genuinely no trace anywhere (never scanned through the Reconciler at all).
 async function receiptsImageCheck(env) {
   const [receipts, queueRows] = await Promise.all([
-    fetchTab(env, 'Receipts').catch(() => []),
-    fetchTab(env, 'Receipt_Recon_Queue').catch(() => []),
+    fetchTab(env, 'Receipts').catch(e => softFail(env, 'receiptsImageCheck:Receipts', e, { severity: 'P2', source: 'read' }).then(() => [])),
+    fetchTab(env, 'Receipt_Recon_Queue').catch(e => softFail(env, 'receiptsImageCheck:Receipt_Recon_Queue', e, { severity: 'P2', source: 'read' }).then(() => [])),
   ]);
   const active = receipts.filter(r => String(r.Active || '').toUpperCase() !== 'FALSE');
   let hasOwnFile = 0, recoveredExact = 0, nearMissSameWO = 0, noTraceAtAll = 0;
@@ -25726,58 +29152,153 @@ function _recoverReceiptSourceFile(receiptRow, queueRows) {
   return hit ? { id: hit.Source_File_ID, url: hit.Source_File_URL || '' } : { id: '', url: '' };
 }
 
-// POST /receipts/send-to-qb-email {limit?} — Brett, Sep 2026: every receipt that runs through
+// ═══ QB-BATCH-BEGIN (Nov 17 2026, Brett: "receipt emails to QuickBooks go out in a batch, once a day, not the moment I tap confirm") ═══════════════
+// ONE sender: sendReceiptsToQBEmail below, called only by the daily job (schedRunDailyReceiptsPost) and by the explicit "Send batch now" /
+// /receipts/send-to-qb-email tap (both pass release:true). Confirm, attach, reassign and every other path just leave the Receipts row waiting.
+// A Receipts row's batch state lives in QB_Batch_Status: blank or 'ready' = waits for the next batch; 'held' = skipped until released;
+// 'sending' = claimed by a sender (written BEFORE the email, so a crash between the email and the flag can never send it twice);
+// 'failed' = the last send attempt failed (shown on screen, retried by the next day's batch or a manual send); 'sent' = emailed.
+// QB_Email_Sent stays the long-standing "emailed" flag and is never cleared. A receipt reversed after it was sent keeps its sent history and gets
+// QB_Reversed_Date; the Receipts row is voided (Active FALSE) so a corrected re-confirm writes a NEW row that sends normally.
+const QB_BATCH_COLS = ['QB_Batch_Status', 'QB_Batch_Sent_Date', 'QB_Reversed_Date', 'QB_Email_Subject', 'QB_Batch_Error', 'QB_Delete_Confirmed', 'QB_Delete_Confirmed_Date'];
+const QB_BATCH_MAX_PER_CALL = 5;       // Cloudflare subrequest budget: ~10 subrequests per receipt now (re-check read, claim write, claim read-back, Drive, Gmail, final write) + a few reads. Bigger backlogs page across scheduler slices.
+const QB_BATCH_DEFAULT_PER_CALL = 3;
+// PURE. 'sent' | 'held' | 'sending' | 'failed' | 'ready' (blank counts as ready: every row written before this build was already waiting for the daily sweep).
+function qbBatchStatus(r) {
+  if (!r) return 'ready';
+  if (String(r.QB_Email_Sent || '').toUpperCase() === 'TRUE') return 'sent';
+  const s = String(r.QB_Batch_Status || '').trim().toLowerCase();
+  return (s === 'held' || s === 'sending' || s === 'failed') ? s : 'ready';
+}
+// PURE. A live Receipts row that is going (or could go) to QuickBooks and has not been emailed yet.
+function qbBatchWaiting(r) {
+  if (!r || String(r.Active || '').toUpperCase() === 'FALSE') return false;
+  if (String(r.Payment_Source || 'company_card') === 'vendor_reimburse') return false;   // never a Ridge Co card purchase: nothing to reconcile against a statement
+  if (String(r.Non_Billable || '').toUpperCase() === 'TRUE' && String(r.Non_Billable_Reason || '') !== 'fixed_price') return false;   // customer-card references were never our purchase; a fixed-price job cost IS ours
+  return qbBatchStatus(r) !== 'sent';
+}
+// PURE. Is this waiting row due in a batch run? ready: yes. failed: only on a later day than the failed attempt (or on a manual send), so one bad row cannot loop within a day.
+// held and sending are never auto-sent: held = Brett said wait; sending = a sender claimed it and did not finish (a person decides: release or mark sent).
+function qbBatchSendable(r, o) {
+  if (!qbBatchWaiting(r)) return false;
+  const st = qbBatchStatus(r);
+  if (st === 'ready') return true;
+  if (st === 'failed') return !!(o && o.manual) || String(r.QB_Batch_Sent_Date || '').slice(0, 10) < String((o && o.today) || new Date().toISOString().slice(0, 10));
+  return false;
+}
+function qbBatchSubject(r) { return `Receipt — ${r.Store || 'Unknown vendor'} — $${r.Amount || ''}`; }
+// updateRow does not throw on a missing row / missing column (it returns a JSON error), so a marker write is only believed when it says success.
+async function qbBatchWrite(env, id, fields) {
+  const res = await updateRow(env, 'Receipts', id, fields);
+  const j = (res && typeof res.json === 'function') ? await res.json().catch(() => null) : null;   // silent-ok: a null answer is checked on the next line and throws
+  if (!j || j.success !== true || j.message === 'No matching fields') throw new Error('Receipts row ' + id + ' was not updated (' + ((j && (j.error || j.message)) || 'no answer') + ')');
+}
+// Nov 17 2026 (review): the sender re-reads ONE row fresh (cache dropped) right before and right after it claims it. Sheets has no compare-and-set, so this is the
+// strongest guard available: a row that was held, sent, reversed, voided or claimed by someone else since the batch was read is NEVER emailed.
+// __qbBatchInflight additionally stops two overlapping sends in the same Worker isolate (a double tap on "Send batch now") from taking the same row.
+const __qbBatchInflight = new Set();
+async function qbBatchFresh(env, id) {
+  invalidateTabCache('Receipts');
+  const rows = await fetchTab(env, 'Receipts');
+  return rows.find(x => String(x.ID) === String(id)) || null;
+}
+// PURE. Still due right now (re-read row): live, not reversed, not sent, and ready (or failed on an earlier day / manual).
+function qbBatchStillDue(cur, o) {
+  if (!cur || String(cur.Active || '').toUpperCase() === 'FALSE') return false;
+  if (String(cur.QB_Reversed_Date || '').trim()) return false;
+  return qbBatchSendable(cur, o);
+}
+// PURE. This sender's claim is the one on the row (status 'sending' carrying its token), and the row is still live and not reversed.
+function qbBatchClaimHeld(cur, token) {
+  if (!cur || String(cur.Active || '').toUpperCase() === 'FALSE' || String(cur.QB_Reversed_Date || '').trim()) return false;
+  return qbBatchStatus(cur) === 'sending' && String(cur.QB_Batch_Error || '') === token;
+}
+
+// POST /receipts/send-to-qb-email {limit?, ids?} — Brett, Sep 2026: every receipt that runs through
 // the Reconciler is Brett's own money out (an "internal expense" — the vendor-fronted-materials
 // case is a different animal, handled entirely through Vendor_Bills and never touches this tab),
 // so every row here needs to reach QuickBooks' own receipts-capture inbox for bank/credit-card
-// reconciliation — regardless of whether it's also tied to a work order/customer invoice. This
-// applies going forward (called from the daily cron below) AND retroactively: running this once
-// against the full Receipts tab is the backfill for everything already reconciled to a WO before
-// this existed. Bounded per call (default 8, max 10 — Cloudflare's per-invocation subrequest
-// budget; a batch of 25 hit "Too many subrequests" live around #16-21) — call it again (or let
-// the cron do it) to keep working through a large backlog; already-sent rows are skipped so
-// repeat calls are always safe.
+// reconciliation — regardless of whether it's also tied to a work order/customer invoice.
+// Nov 17 2026: this is now the ONE sender and it runs as a daily BATCH (see QB-BATCH above). Without release:true it sends NOTHING and says so
+// (callers that still ask for an immediate send of one id, such as a fixed-price attach, just leave the row in the batch).
+// Paging: at most QB_BATCH_MAX_PER_CALL per call (Cloudflare's per-invocation subrequest budget: a batch of 25 hit "Too many subrequests"
+// live around #16-21 on Sep 10 2026); the response says how many remain and the daily job returns partial:true so the scheduler resumes it
+// on the next tick. Nothing is dropped: the rest simply wait for the next slice, and failures are reported (failure ledger + response).
 async function sendReceiptsToQBEmail(env, opts) {
-  // Discovered live (Sep 10 2026): a batch of 25 blew through Cloudflare's per-invocation
-  // subrequest budget partway through (driveDownload + gmail send + updateRow's own
-  // read-then-write is ~3-4 subrequests per receipt, on top of 5 for the initial tab reads) —
-  // requests started failing with "Too many subrequests" around #16-21. Capped conservatively
-  // here instead of guessing at the account's actual plan/limit; a larger backlog just takes
-  // more calls (the daily cron, or Brett/Claude calling this again — already-sent rows are
-  // always skipped so repeat calls are safe and cheap).
-  const limit = Math.max(1, Math.min(10, parseInt(opts && opts.limit) || 8));
-  const cfg = await fetchConfig(env).catch(() => ({}));
+  opts = opts || {};
+  if (opts.release !== true) {
+    return json({ ok: true, sent: 0, queued: true, note: 'Receipts are not emailed to QuickBooks one at a time any more. This one waits in the daily batch (Receipt Reconciler > Waiting to send to QuickBooks).' });
+  }
+  const limit = Math.max(1, Math.min(QB_BATCH_MAX_PER_CALL, parseInt(opts.limit) || QB_BATCH_DEFAULT_PER_CALL));
+  const cfg = await fetchConfig(env).catch(async (e) => { await softFail(env, 'sendReceiptsToQB:config', e, { severity: 'P1', source: 'read', context: 'settings could not be read, so receipts were not forwarded to QuickBooks this run' }); return {}; });
   const qbEmail = (cfg.qb_receipts_email || env.QB_RECEIPTS_EMAIL || '').trim();
   if (!qbEmail) return json({ ok: false, error: 'qb_receipts_email is not set — add it as a Config/Settings key (or QB_RECEIPTS_EMAIL secret) first: the email address QuickBooks gave you for forwarding receipts.' }, 400);
 
-  try { await ensureColumns(env, 'Receipts', ['Property_ID', 'Category', 'Source_File_ID', 'Source_File_URL', 'QB_Email_Sent', 'QB_Email_Sent_Date']); } catch (e) {}
+  // The batch columns MUST exist before anything is claimed: the 'sending' marker is the double-send guard, and a write to a missing column is silently dropped (rule 174).
+  try { await ensureColumns(env, 'Receipts', ['Property_ID', 'Category', 'Source_File_ID', 'Source_File_URL', 'QB_Email_Sent', 'QB_Email_Sent_Date', 'Payment_Source'].concat(QB_BATCH_COLS)); }
+  catch (e) { return json({ ok: false, error: 'Could not prepare the Receipts columns, so nothing was emailed to QuickBooks: ' + String(e && e.message || e) }, 500); }
 
   let all = []; try { all = await fetchTab(env, 'Receipts'); } catch (e) { return json({ ok: false, error: 'Could not read Receipts: ' + (e.message || e) }, 500); }
-  // vendor_reimburse rows never touched a Ridge Co card — nothing to reconcile against a bank/CC
-  // statement, and sending them would just clutter QuickBooks' receipts inbox with entries that
-  // don't correspond to any real transaction on the account being reconciled.
-  const onlyIds = (opts && Array.isArray(opts.ids) && opts.ids.length) ? new Set(opts.ids.map(String)) : null;
-  const pending = all.filter(r => String(r.Active || '').toUpperCase() !== 'FALSE' && String(r.QB_Email_Sent || '').toUpperCase() !== 'TRUE' && String(r.Payment_Source || 'company_card') !== 'vendor_reimburse'
-    && (!onlyIds || onlyIds.has(String(r.ID))));
+  const onlyIds = (opts.ids && Array.isArray(opts.ids) && opts.ids.length) ? new Set(opts.ids.map(String)) : null;
+  const today = new Date().toISOString().slice(0, 10);
+  const waiting = all.filter(r => qbBatchWaiting(r));
+  const heldN = waiting.filter(r => qbBatchStatus(r) === 'held').length;
+  const stuckN = waiting.filter(r => qbBatchStatus(r) === 'sending').length;
+  const pending = waiting.filter(r => qbBatchSendable(r, { manual: opts.manual === true, today }) && (!onlyIds || onlyIds.has(String(r.ID))));
   const batch = pending.slice(0, limit);
-  if (!batch.length) return json({ ok: true, sent: 0, remaining: 0, note: 'nothing pending' });
+  if (!batch.length) return json({ ok: true, sent: 0, remaining: 0, held: heldN, stuck: stuckN, failed: [], quarantined: 0, failed_today: waiting.filter(r => qbBatchStatus(r) === 'failed' && String(r.QB_Batch_Sent_Date || '').slice(0, 10) === today).length, note: 'nothing pending' });
 
-  let queueRows = []; try { queueRows = await fetchTab(env, 'Receipt_Recon_Queue'); } catch (e) {}
+  let queueRows = []; try { queueRows = await fetchTab(env, 'Receipt_Recon_Queue'); } catch (e) { await softFail(env, 'sendReceiptsToQB:queueRead', e, { severity: 'P2', ref: '', source: 'read', context: 'the receipt queue could not be read, so forwarded receipts may be missing queue details' }); }
   const [properties, workorders] = await Promise.all([
-    fetchTab(env, 'Properties').catch(() => []), fetchTab(env, 'Work_Orders').catch(() => []),
+    fetchTabSoft(env, 'Properties', { where: 'sendReceiptsToQB:Properties', severity: 'P2' }).then(r => r.rows), fetchTabSoft(env, 'Work_Orders', { where: 'sendReceiptsToQB:Work_Orders', severity: 'P2' }).then(r => r.rows),
   ]);
 
-  let sent = 0, sentNoFile = 0; const failed = [];
+  let sent = 0, sentNoFile = 0, blocked = 0, quarantined = 0; const failed = [], warnings = [], skipped = [];
+  const failedTodayPrior = waiting.filter(r => qbBatchStatus(r) === 'failed' && String(r.QB_Batch_Sent_Date || '').slice(0, 10) === today).length;
   for (const r of batch) {
+    const subject = qbBatchSubject(r);
+    const rid = String(r.ID);
+    if (__qbBatchInflight.has(rid)) { skipped.push({ id: r.ID, reason: 'already being sent by another call' }); continue; }
+    __qbBatchInflight.add(rid);
+    try {
+    // 0. RE-CHECK the single row fresh. Held / sent / reversed / voided / claimed since the batch was read = skipped, never emailed.
+    try {
+      const cur = await qbBatchFresh(env, rid);
+      if (!qbBatchStillDue(cur, { manual: opts.manual === true, today })) { skipped.push({ id: r.ID, reason: 'already handled (held, sent, reversed or claimed since the batch was read)' }); continue; }
+    } catch (e) {
+      const msg = 'could not re-check the row, so it was NOT emailed: ' + String(e && e.message || e);
+      failed.push({ id: r.ID, error: msg });
+      await reportFailure(env, { system: 'hub', source: 'receipt', where: 'qb_batch.recheck', ref: rid, err: e, message: 'Receipt ' + r.ID + ' ' + msg, severity: 'P1' });
+      continue;
+    }
+    // 1. CLAIM. Written (and checked) BEFORE the email, with a token only this call knows. If this cannot be saved, or the read-back does not show OUR claim, the receipt is NOT emailed.
+    const token = 'claim:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    try { await qbBatchWrite(env, r.ID, { QB_Batch_Status: 'sending', QB_Batch_Sent_Date: new Date().toISOString(), QB_Email_Subject: subject, QB_Batch_Error: token }); }
+    catch (e) {
+      const msg = 'could not mark it as sending, so it was NOT emailed: ' + String(e && e.message || e);
+      failed.push({ id: r.ID, error: msg });
+      await reportFailure(env, { system: 'hub', source: 'receipt', where: 'qb_batch.claim', ref: String(r.ID), err: e, message: 'Receipt ' + r.ID + ' ' + msg, severity: 'P1' });
+      continue;
+    }
+    try {
+      const mine = await qbBatchFresh(env, rid);
+      if (!qbBatchClaimHeld(mine, token)) { skipped.push({ id: r.ID, reason: 'lost the claim (another sender, reverse or void got there first)' }); continue; }
+    } catch (e) {
+      const msg = 'could not confirm its claim, so it was NOT emailed (it stays "sending": release it on the review list): ' + String(e && e.message || e);
+      failed.push({ id: r.ID, error: msg });
+      await reportFailure(env, { system: 'hub', source: 'receipt', where: 'qb_batch.claim_check', ref: rid, err: e, message: 'Receipt ' + r.ID + ' ' + msg, severity: 'P1' });
+      continue;
+    }
+    // 2. SEND.
+    let attachment = null, attachErr = null, emailRes = null;
     try {
       const src = _recoverReceiptSourceFile(r, queueRows);
-      let attachment = null;
       if (src.id) {
         try {
           const tok = await getAccessToken(env);
           const dl = await driveDownload(tok, src.id);
           attachment = { filename: `receipt_${r.ID}`, mimeType: dl.mime || 'application/octet-stream', base64Data: bytesToB64(dl.bytes) };
-        } catch (e) { /* fall through — send without an attachment rather than failing the row */ }
+        } catch (e) { attachErr = e; await softFail(env, 'sendReceiptsToQB:attachment', e, { severity: 'P1', ref: String(r.ID || ''), source: 'drive', context: 'the receipt was forwarded to QuickBooks without its image because the file could not be downloaded' }); }   // the email still goes (nothing may fall out of reconciliation); the missing image is reported here and in the answer, not hidden
       }
       const wo = r.WO_ID ? workorders.find(w => String(w.ID) === String(r.WO_ID)) : null;
       const prop = r.Property_ID ? properties.find(p => String(p.ID) === String(r.Property_ID)) : null;
@@ -25790,18 +29311,154 @@ async function sendReceiptsToQBEmail(env, opts) {
         `<p>${context}</p>`,
         `<p style="color:#888;font-size:11px">Ridge Co Hub Receipts row #${_escHtml(r.ID)}${src.url ? ' · <a href="' + _escHtml(src.url) + '">original scan</a>' : ' · no scanned image on file for this entry'}</p>`,
       ].join('\n');
-      await gmailSendEmailWithAttachment(env, {
-        to: qbEmail, subject: `Receipt — ${r.Store || 'Unknown vendor'} — $${r.Amount || ''}`, html, attachment,
-      });
-      await updateRow(env, 'Receipts', r.ID, { QB_Email_Sent: 'TRUE', QB_Email_Sent_Date: new Date().toISOString() });
-      sent++; if (!attachment) sentNoFile++;
+      emailRes = await gmailSendEmailWithAttachment(env, { to: qbEmail, subject, html, attachment });
     } catch (e) {
-      failed.push({ id: r.ID, error: String(e && e.message || e) });
+      // Nothing was sent. Put the row in 'failed' (visible on the review list, retried by the next day's batch) rather than leaving it claimed.
+      const msg = String(e && e.message || e);
+      failed.push({ id: r.ID, error: msg });
+      await reportFailure(env, { system: 'hub', source: 'receipt', where: 'qb_batch.send', ref: String(r.ID), err: e, message: 'Receipt ' + r.ID + ' could not be emailed to QuickBooks: ' + msg, severity: 'P1' });
+      try { await qbBatchWrite(env, r.ID, { QB_Batch_Status: 'failed', QB_Batch_Error: msg.slice(0, 300) }); quarantined++; }   // failed for today: not picked again by this run's later slices
+      catch (e2) { await reportFailure(env, { system: 'hub', source: 'receipt', where: 'qb_batch.mark_failed', ref: String(r.ID), err: e2, message: 'Receipt ' + r.ID + ' failed to send AND the failed flag could not be saved (it stays "sending" and will not be re-sent by itself)', severity: 'P1' }); }
+      await new Promise(res => setTimeout(res, 400));
+      continue;
+    }
+    if (emailRes && emailRes.demo_blocked) {
+      // Demo-safety guard refused the send: not emailed, so it must NOT be marked sent. Back to ready.
+      blocked++;
+      try { await qbBatchWrite(env, r.ID, { QB_Batch_Status: 'ready', QB_Batch_Error: String(emailRes.reason || 'email blocked by the demo guard').slice(0, 300) }); }
+      catch (e2) { failed.push({ id: r.ID, error: 'blocked by the demo guard and could not be put back to ready: ' + String(e2 && e2.message || e2) }); }
+      continue;
+    }
+    // 3. RECORD. The email is gone. If this write fails the row stays 'sending' (never re-sent by itself) and the failure is loud.
+    try {
+      const nowIso = new Date().toISOString();
+      await qbBatchWrite(env, r.ID, { QB_Email_Sent: 'TRUE', QB_Email_Sent_Date: nowIso, QB_Batch_Status: 'sent', QB_Batch_Sent_Date: nowIso, QB_Batch_Error: '' });
+    } catch (e) {
+      const msg = 'was emailed to QuickBooks but the sent flag could not be saved (it stays "sending" so it is NOT re-sent; check the Receipts row): ' + String(e && e.message || e);
+      failed.push({ id: r.ID, error: msg, emailed: true });
+      await reportFailure(env, { system: 'hub', source: 'receipt', where: 'qb_batch.record_sent', ref: String(r.ID), err: e, message: 'Receipt ' + r.ID + ' ' + msg, severity: 'P1' });
+    }
+    sent++; if (!attachment) sentNoFile++;
+    if (attachErr) {
+      warnings.push({ id: r.ID, warning: 'emailed without the receipt image (Drive download failed: ' + String(attachErr && attachErr.message || attachErr).slice(0, 160) + ')' });
     }
     await new Promise(res => setTimeout(res, 400)); // pace Gmail/Drive calls, matches existing convention
+    } finally { __qbBatchInflight.delete(rid); }
   }
-  return json({ ok: true, sent, sent_without_attachment: sentNoFile, failed, remaining: pending.length - batch.length + failed.length });
+  return json({ ok: true, sent, sent_without_attachment: sentNoFile, blocked, failed, warnings, skipped, quarantined, failed_today: failedTodayPrior + quarantined, remaining: pending.length - batch.length, held: heldN, stuck: stuckN });
 }
+
+// ── QB batch: review list, hold/release, "delete it in QuickBooks" tick-list (Nov 17 2026) ──────────────────────────────────────────────────────
+// PURE. Whole hours from `etNow` ({date, minutes}) until the daily job's slot. lastKey = the ET day the job last finished ('' if never).
+// Not yet run today and the slot is still ahead: hours to the slot today. Slot passed and not run: 0 (next scheduler tick). Already ran today: tomorrow's slot.
+// etNow.dayMinutes (optional) = length of that ET day in minutes: 1380 on the spring-forward day, 1500 on the fall-back day, else 1440.
+function qbBatchHoursUntil(etNow, atHHMM, lastKey) {
+  const at = schedAtMinutes(atHHMM);
+  const dayLen = etNow.dayMinutes > 0 ? etNow.dayMinutes : 1440;
+  if (lastKey && lastKey === etNow.date) return Math.max(0, Math.round((dayLen - etNow.minutes + at) / 60 * 10) / 10);
+  if (etNow.minutes < at) return Math.round((at - etNow.minutes) / 60 * 10) / 10;
+  return 0;
+}
+// PURE. Minutes in the America/New_York calendar day 'YYYY-MM-DD' (1380 / 1440 / 1500). Finds the real UTC instant of ET midnight for that day and the next.
+function qbBatchEtDayMinutes(dateStr) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '')); if (!m) return 1440;
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' });
+  const midnight = (y, mo, d) => {
+    for (const off of [4, 5]) { const t = Date.UTC(y, mo, d, off, 0); const parts = fmt.formatToParts(new Date(t)); const hh = +parts.find(p => p.type === 'hour').value, mm = +parts.find(p => p.type === 'minute').value; if (hh === 0 && mm === 0) return t; }
+    return null;
+  };
+  const y = +m[1], mo = +m[2] - 1, d = +m[3];
+  const a = midnight(y, mo, d), b = midnight(y, mo, d + 1);
+  return (a === null || b === null) ? 1440 : Math.round((b - a) / 60000);
+}
+// PURE. The row the review list shows for one waiting receipt. `q` = the Receipt_Recon_Queue row that confirmed it (or null), `wo`/`prop` may be null.
+function qbBatchListItem(r, q, wo, prop) {
+  const st = qbBatchStatus(r);
+  const sendingSince = Date.parse(r.QB_Batch_Sent_Date || '');
+  return {
+    receipt_id: String(r.ID), status: st,
+    stuck: st === 'sending' && (!sendingSince || Date.now() - sendingSince > 15 * 60 * 1000),
+    store: r.Store || '', amount: r.Amount || '', date: r.Date || '',
+    receipt_number: String(r.Receipt_Number || (q && q.Invoice_Number) || ''),
+    wo_id: r.WO_ID || '', wo_description: wo ? String(wo.Description || '').slice(0, 120) : '',
+    property_id: r.Property_ID || '', property_address: prop ? (prop.Address || '') : '',
+    queue_id: q ? String(q.ID) : '', can_reverse: !!q && st !== 'sending',
+    error: String(r.QB_Batch_Error || '').indexOf('claim:') === 0 ? '' : (r.QB_Batch_Error || ''), last_attempt: r.QB_Batch_Sent_Date || '',
+  };
+}
+// GET /receipts/qb-batch — everything the "Waiting to send to QuickBooks" panel shows. Read-only.
+async function qbBatchList(env) {
+  let receipts, queue;
+  try { [receipts, queue] = await Promise.all([fetchTab(env, 'Receipts'), fetchTab(env, 'Receipt_Recon_Queue')]); }
+  catch (e) { return json({ ok: false, error: 'Could not read Receipts: ' + String(e && e.message || e) }, 500); }
+  const [properties, workorders] = await Promise.all([fetchTabSoft(env, 'Properties', { where: 'qbBatchList:Properties', severity: 'P2' }).then(r => r.rows), fetchTabSoft(env, 'Work_Orders', { where: 'qbBatchList:Work_Orders', severity: 'P2' }).then(r => r.rows)]);   // a failed read is reported; the list still shows with blank WO/property text
+  const qByReceipt = new Map(); for (const q of queue) { if (q.Confirmed_Receipt_ID && ['confirmed', 'attached_only'].includes(q.Status)) qByReceipt.set(String(q.Confirmed_Receipt_ID), q); }
+  const propById = new Map(properties.map(p => [String(p.ID), p])), woById = new Map(workorders.map(w => [String(w.ID), w]));
+  const items = receipts.filter(r => qbBatchWaiting(r))
+    .map(r => qbBatchListItem(r, qByReceipt.get(String(r.ID)) || null, r.WO_ID ? woById.get(String(r.WO_ID)) : null, r.Property_ID ? propById.get(String(r.Property_ID)) : null))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const cleanup = receipts.filter(r => String(r.QB_Reversed_Date || '').trim() && String(r.QB_Delete_Confirmed || '').toUpperCase() !== 'TRUE')
+    .map(r => ({ receipt_id: String(r.ID), vendor: r.Store || '', amount: r.Amount || '', receipt_date: r.Date || '', email_subject: r.QB_Email_Subject || qbBatchSubject(r), qb_email_sent_date: r.QB_Email_Sent_Date || '', reversed_date: r.QB_Reversed_Date || '' }));
+  // When is the next send? From the scheduler's own schedule (the HubScheduler.gs JOBS table is the one place the time is edited).
+  let nextSend = null, scheduleNote = '';
+  try {
+    const st = schedParseState(schedCell(await schedReadConfigRows(env, false), SCHED_STATE_KEY));
+    const eff = schedEffective(st);
+    const job = (eff.jobs || SCHED_JOBS).find(j => j.name === 'daily_receipts_post');
+    const js = st && st.jobs && st.jobs.daily_receipts_post;
+    if (job && !job.disabled) nextSend = { at: job.at, hours_until: qbBatchHoursUntil((() => { const p = schedEtParts(new Date()); return Object.assign({}, p, { dayMinutes: qbBatchEtDayMinutes(p.date) }); })(), job.at, js && js.last_key) };
+    else scheduleNote = 'The daily QuickBooks send is switched off in the scheduler, so nothing goes out until it is switched on or you tap Send batch now.';
+    if (eff.schedule_error) scheduleNote = eff.schedule_error;
+  } catch (e) { scheduleNote = 'Could not read the scheduler to say when the next send is: ' + String(e && e.message || e).slice(0, 160); }
+  const count = (s) => items.filter(i => i.status === s).length;
+  return json({ ok: true, items: items.slice(0, 300), total: items.length, counts: { ready: count('ready'), held: count('held'), failed: count('failed'), sending: count('sending') }, cleanup, next_send: nextSend, schedule_note: scheduleNote });
+}
+// POST /receipts/qb-batch/action { receipt_id, action: 'hold' | 'release' | 'mark_sent' } — hold = skip until released; release = back to ready (also how a failed or
+// interrupted 'sending' receipt is retried); mark_sent = a person checked QuickBooks/Gmail and the email did go out (only for an interrupted 'sending' row).
+async function qbBatchAction(env, body) {
+  const id = String(body && body.receipt_id || '').trim(); if (!id) return json({ error: 'receipt_id required' }, 400);
+  const action = String(body.action || '');
+  if (!['hold', 'release', 'mark_sent'].includes(action)) return json({ error: "action must be 'hold', 'release' or 'mark_sent'" }, 400);
+  try { await ensureColumns(env, 'Receipts', QB_BATCH_COLS.concat(['QB_Email_Sent', 'QB_Email_Sent_Date'])); }
+  catch (e) { return json({ error: 'Could not prepare the Receipts columns: ' + String(e && e.message || e) }, 500); }
+  const r = (await fetchTab(env, 'Receipts')).find(x => String(x.ID) === id);
+  if (!r) return json({ error: 'receipt not found' }, 404);
+  if (!qbBatchWaiting(r)) return json({ error: qbBatchStatus(r) === 'sent' ? 'That receipt was already emailed to QuickBooks. Use Reverse on the Confirmed tab if it was wrong.' : 'That receipt is not waiting for QuickBooks.' }, 409);
+  const st = qbBatchStatus(r);
+  if (action === 'hold') {
+    if (st === 'sending') return json({ error: 'That receipt is being sent right now. Wait a minute, or release it first if it is stuck.' }, 409);
+    await qbBatchWrite(env, id, { QB_Batch_Status: 'held', QB_Batch_Error: '' });
+  } else if (action === 'release') {
+    await qbBatchWrite(env, id, { QB_Batch_Status: 'ready', QB_Batch_Error: '' });
+  } else {
+    if (st !== 'sending') return json({ error: 'Only a receipt stuck in "sending" can be marked as sent.' }, 409);
+    const nowIso = new Date().toISOString();
+    await qbBatchWrite(env, id, { QB_Email_Sent: 'TRUE', QB_Email_Sent_Date: r.QB_Batch_Sent_Date || nowIso, QB_Batch_Status: 'sent', QB_Batch_Error: '' });
+  }
+  return json({ ok: true, receipt_id: id, status: action === 'hold' ? 'held' : action === 'release' ? 'ready' : 'sent' });
+}
+// POST /receipts/qb-batch/delete-done { receipt_id, done? } — Brett ticks "I deleted it in QuickBooks" for a receipt reversed after it was sent.
+async function qbBatchDeleteDone(env, body) {
+  const id = String(body && body.receipt_id || '').trim(); if (!id) return json({ error: 'receipt_id required' }, 400);
+  const done = !(body.done === false || String(body.done).toUpperCase() === 'FALSE');
+  try { await ensureColumns(env, 'Receipts', QB_BATCH_COLS); } catch (e) { return json({ error: 'Could not prepare the Receipts columns: ' + String(e && e.message || e) }, 500); }
+  const r = (await fetchTab(env, 'Receipts')).find(x => String(x.ID) === id);
+  if (!r) return json({ error: 'receipt not found' }, 404);
+  if (!String(r.QB_Reversed_Date || '').trim()) return json({ error: 'That receipt was not reversed after being sent, so there is nothing to delete in QuickBooks.' }, 409);
+  await qbBatchWrite(env, id, { QB_Delete_Confirmed: done ? 'TRUE' : 'FALSE', QB_Delete_Confirmed_Date: done ? new Date().toISOString() : '' });
+  return json({ ok: true, receipt_id: id, done });
+}
+// PURE. The qb_email field the confirm/reassign answers carry now that nothing is emailed at that moment.
+function qbBatchQueuedNote() { return { sent: false, queued: true, error: null, note: 'Waiting in the daily QuickBooks batch.' }; }
+// PURE. What the screen shows when a receipt that was already emailed is reversed: the exact thing to delete by hand in QuickBooks.
+function qbDeleteNeeded(original, queueId) {
+  return {
+    receipt_id: String(original.ID), queue_id: queueId ? String(queueId) : '', hub_receipt_number: String(original.ID),
+    vendor: original.Store || '', amount: original.Amount || '', receipt_date: original.Date || '',
+    email_subject: original.QB_Email_Subject || qbBatchSubject(original), qb_email_sent_date: original.QB_Email_Sent_Date || '',
+  };
+}
+// ═══ QB-BATCH-END ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 function bytesToB64(buf) {
   const b = new Uint8Array(buf); let s = ''; const CH = 0x8000;
@@ -25818,6 +29475,8 @@ function bytesToB64(buf) {
 async function gmailSendEmailWithAttachment(env, { to, subject, html, attachment }) {
   if (!to) throw new Error('gmailSendEmailWithAttachment: to required');
   { const _dg = await demoGuardEmail(env, { to, subject, html }); if (_dg) return { sent: false, skipped: true, demo_blocked: true, limit: !!_dg.limit, reason: 'email not sent: ' + _dg.reason }; }   // Nov 11 2026 demo safety guard
+  // Nov 17 2026: staging never sends a real attachment email (same stub/redirect policy as gmailSendEmail; the old code would have really sent it).
+  if (env.__STAGING__ ?? isStaging(env)) return await gmailSendEmail(env, { to, subject, html, _demoChecked: true });
   const accessToken = await gmailAccessToken(env);
   const from = env.GMAIL_SENDER || 'ridgecomaintenance@gmail.com';
   const subjectEncoded = `=?UTF-8?B?${btoa(unescape(encodeURIComponent(subject || '')))}?=`;
@@ -25913,11 +29572,11 @@ async function receiptExtract(env, bytes, mime) {
   const media = isPdf
     ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b64 } }
     : { type: 'image', source: { type: 'base64', media_type: (String(mime).split(';')[0] || 'image/jpeg'), data: b64 } };
-  const prompt = `You are a receipt data extractor for a property-maintenance business. Read this receipt carefully, INCLUDING any hand-written markings AND any printed reference line such as "PO", "LBA/PO", "PO#", account, or job reference (these often carry the account name like "BMORE" or a property address like "1214 n calvert apt 3"). Return ONLY strict minified JSON with keys: vendor (string), date ("YYYY-MM-DD" or ""), total (number or null — the invoice/charged total), handwritten_note (verbatim hand-written text, else ""), po_reference (verbatim the printed PO/LBA/PO/account/job reference line, else ""), invoice_number (the vendor's OWN invoice/receipt number exactly as printed — often labelled Invoice #, Inv No, Receipt #, Ticket #, Order #; return "" if there isn't one or you cannot read it confidently), items (array of short strings, one per distinct line item purchased, VERBATIM as printed — e.g. "GLIDDEN PREMIUM INT PAINT"; empty array if unreadable), items_summary (array of short GENERALIZED category words for what was bought, one per distinct item/group — e.g. "paint", "primer", "batteries", "tape" instead of the verbatim brand/SKU text in items; collapse near-duplicates, e.g. two paint SKUs both become one "paint" entry; empty array if unreadable), card_last4 (the LAST 4 DIGITS ONLY of the payment card shown on the receipt, else ""), refund_signal_text (verbatim any text on the receipt indicating this is a RETURN/REFUND rather than a purchase — e.g. "REFUND-CUSTOMER COPY", "RETURN", "ORIG REC:", "CREDIT MEMO" — else ""; if present, also make `+"`total`"+` the NEGATIVE amount refunded to the customer even if the printed digits show it as positive), suggested_category (exactly one of: "customer WO","owned-property","BMore business","personal/HSA"), confidence (0..1). Use BOTH the hand-written note AND the po_reference to choose the category: a property address or job/WO reference ⇒ "customer WO" (or "owned-property" if it's one of Brett's own properties), an account like "BMORE" with no job/property ⇒ "BMore business". Either, both, or neither may be present. JSON only, no prose.`;
+  const prompt = `You are a receipt data extractor for a property-maintenance business. Read this receipt carefully, INCLUDING any hand-written markings AND any printed reference line such as "PO", "LBA/PO", "PO#", account, or job reference (these often carry the account name like "BMORE" or a property address like "1214 n calvert apt 3"). Return ONLY strict minified JSON with keys: vendor (string), date ("YYYY-MM-DD" or ""), total (number or null — the invoice/charged total), handwritten_note (verbatim hand-written text, else ""), po_reference (verbatim the printed PO/LBA/PO/account/job reference line, else ""), ship_to_address (verbatim any printed delivery / ship-to / job-site address, else ""), job_name (verbatim any printed job name or project name line, else ""), invoice_number (the vendor's OWN invoice/receipt number exactly as printed — often labelled Invoice #, Inv No, Receipt #, Ticket #, Order #; return "" if there isn't one or you cannot read it confidently), items (array of short strings, one per distinct line item purchased, VERBATIM as printed — e.g. "GLIDDEN PREMIUM INT PAINT"; empty array if unreadable), items_summary (array of short GENERALIZED category words for what was bought, one per distinct item/group — e.g. "paint", "primer", "batteries", "tape" instead of the verbatim brand/SKU text in items; collapse near-duplicates, e.g. two paint SKUs both become one "paint" entry; empty array if unreadable), card_last4 (the LAST 4 DIGITS ONLY of the payment card shown on the receipt, else ""), refund_signal_text (verbatim any text on the receipt indicating this is a RETURN/REFUND rather than a purchase — e.g. "REFUND-CUSTOMER COPY", "RETURN", "ORIG REC:", "CREDIT MEMO" — else ""; if present, also make `+"`total`"+` the NEGATIVE amount refunded to the customer even if the printed digits show it as positive), suggested_category (exactly one of: "customer WO","owned-property","BMore business","personal/HSA"), confidence (0..1). Use BOTH the hand-written note AND the po_reference to choose the category: a property address or job/WO reference ⇒ "customer WO" (or "owned-property" if it's one of Brett's own properties), an account like "BMORE" with no job/property ⇒ "BMore business". Either, both, or neither may be present. JSON only, no prose.`;
   const r = await routeAI(env, { type: 'receipt_parse', moneyFacing: true, media, prompt, maxTokens: 700, source: 'receiptExtract' });
   const txt = (r.result || '').trim();
   try { return receiptApplyRefundDetection(JSON.parse(txt.replace(/^```json?/i, '').replace(/```$/, '').trim())); }
-  catch (e) { return { _raw: txt.slice(0, 300), _parse_error: true, vendor: '', date: '', total: null, handwritten_note: '', invoice_number: '', items: [], items_summary: [], card_last4: '', suggested_category: '', confidence: 0, refund: false, refund_reason: '' }; }
+  catch (e) { return { _raw: txt.slice(0, 300), _parse_error: true, vendor: '', date: '', total: null, handwritten_note: '', ship_to_address: '', job_name: '', invoice_number: '', items: [], items_summary: [], card_last4: '', suggested_category: '', confidence: 0, refund: false, refund_reason: '' }; }
 }
 
 // Read a BULK VENDOR STATEMENT (photo/scan/PDF — Home Depot, Lowe's, a credit card, a future Ace
@@ -26058,7 +29717,7 @@ async function vendorBillReconcileReceipts(env, body) {
 
   let logged = [];
   try { const all = await fetchTab(env, 'Receipts'); logged = wo_id ? all.filter(r => String(r.WO_ID) === String(wo_id) && r.Active !== 'FALSE') : []; }
-  catch (e) { /* best-effort — an unreadable Receipts tab still returns what was detected */ }
+  catch (e) { await softFail(env, 'vendorBillReconcileReceipts:Receipts', e, { severity: 'P2', ref: String(wo_id || ''), source: 'read' }); /* an unreadable Receipts tab still returns what was detected */ }
 
   const matched = [], unmatched = [];
   const usedLoggedIds = new Set();
@@ -26355,7 +30014,7 @@ async function ownerOnboardInviteCreate(env, body) {
     Note: ooClean(body.note, 300), Check_Attempts: '0', Needs_Review: 'FALSE', Active: 'TRUE',
   };
   const r = await addRow(env, 'Owner_Invites', row);
-  let id = ''; try { id = (await r.clone().json()).id || ''; } catch (e) {}
+  let id = ''; try { id = (await r.clone().json()).id || ''; } catch (e) { await softFail(env, 'ownerOnboardInviteCreate:newId', e, { severity: 'P2', ref: '', source: 'parse', context: 'the owner invite was saved but its id could not be read back, so the page cannot track it' }); }
   return json({ success: true, id, token, link: `${PORTAL_BASE}/owner-onboard.html?t=${token}`, expires: row.Expires_Date });
 }
 
@@ -26472,7 +30131,7 @@ async function ownerOnboardSubmit(env, body, clientIP) {
     summary.owner_id = ownerId;
   } catch (e) {
     // Nothing usable was written for the owner — release the invite so the owner can retry.
-    await updateRow(env, 'Owner_Invites', inv.ID, { Status: 'pending', Claim_Nonce: '' }).catch(() => {});
+    await updateRow(env, 'Owner_Invites', inv.ID, { Status: 'pending', Claim_Nonce: '' }).catch(async (e2) => { await softFail(env, 'ownerOnboardSubmit:releaseInvite', e2, { severity: 'P1', ref: String(inv.ID || ''), source: 'write', context: 'the owner save failed and the invite could not be released, so the owner link may stay stuck as in use' }); });
     return json({ error: 'We couldn\'t save your information just now. Nothing was submitted — please try again in a minute.' }, 500);
   }
 
@@ -26558,14 +30217,14 @@ async function ownerOnboardSubmit(env, body, clientIP) {
   await updateRow(env, 'Owner_Invites', inv.ID, {
     Status: 'used', Used_Date: nowIso, Owner_ID: ownerId, Needs_Review: needsReview ? 'TRUE' : 'FALSE',
     Result_Summary: JSON.stringify({ ...summary, warnings }).slice(0, 45000),
-  }).catch(() => {});
+  }).catch(async (e) => { await softFail(env, 'ownerOnboardSubmit:markUsed', e, { severity: 'P1', ref: String(inv.ID || ''), source: 'write', context: 'the owner was saved but the invite was not marked used, so the same link could be submitted again' }); });
 
   try {
     const cfg = await fetchConfig(env);
     if (cfg.admin_phone) {
       await sendSMS(env, cfg.admin_phone, `🆕 ${(c.owner.business_name || (c.owner.first + ' ' + c.owner.last)).trim()} finished owner onboarding: ${c.properties.length} propert${c.properties.length === 1 ? 'y' : 'ies'}.${needsReview ? ' ⚠ ' + warnings.length + ' item(s) need your review (Hub → Owners → Onboarding).' : ''}`);
     }
-  } catch (e) { /* notification is best-effort */ }
+  } catch (e) { await softFail(env, 'ownerOnboardSubmit:adminText', e, { severity: 'P1', ref: 'owner_onboarding', source: 'send', context: 'an owner finished onboarding but the text to Brett did not go out' }); }   // the submission itself is saved, so this stays non-fatal
 
   return json({ success: true, first_name: c.owner.first, properties: c.properties.length });
 }
@@ -26696,7 +30355,7 @@ async function receiptIntake(env, body) {
   else return json({ error: 'need file_id, file_url, or image_b64' }, 400);
   const ex = await receiptExtract(env, bytes, mime);
   const cfg = await fetchConfig(env);
-  let defaults = {}; try { defaults = JSON.parse(cfg.receipt_vendor_defaults || '{}'); } catch (e) {}
+  let defaults = {}; try { defaults = JSON.parse(cfg.receipt_vendor_defaults || '{}'); } catch (e) { await softFail(env, 'receiptIntake:vendorDefaults', e, { severity: 'P2', ref: '', source: 'parse', context: 'the saved vendor defaults are unreadable, so none were applied' }); }
   const vkey = String(ex.vendor || '').toLowerCase().trim();
   let category = ex.suggested_category || '';
   for (const k in defaults) { if (k && vkey && vkey.includes(k)) { category = defaults[k]; break; } }
@@ -26710,7 +30369,7 @@ async function receiptIntake(env, body) {
     Confidence: String(ex.confidence ?? ''), Status: 'pending', Filed_File_URL: '', Raw_Extract: JSON.stringify(ex).slice(0, 900), Notes: '', Active: 'TRUE',
   };
   const appended = await addRow(env, 'Receipts_Queue', row);
-  let newId = ''; try { const j = await appended.json(); newId = j.id || ''; } catch (e) {}
+  let newId = ''; try { const j = await appended.json(); newId = j.id || ''; } catch (e) { await softFail(env, 'receiptIntake:newId', e, { severity: 'P1', ref: '', source: 'parse', context: 'the receipt was queued but its new id could not be read back' }); }
   return json({ ok: true, id: newId, queued: { ...row, ID: newId }, extract: ex });
 }
 
@@ -26795,7 +30454,7 @@ async function approveReceiptQueue(env, body) {
     } catch (e) { /* filing best-effort — still mark reviewed */ }
   }
   await updateRow(env, 'Receipts_Queue', id, { Vendor: vendor, Receipt_Date: date, Total: String(total), Category: category, Suggested_WO_ID: woId, Suggested_Property_ID: propId, Status: 'filed', Filed_File_URL: filedUrl });
-  try { const vk = String(vendor || '').toLowerCase().trim(); if (vk && category) { const d = JSON.parse(cfg.receipt_vendor_defaults || '{}'); d[vk] = category; await setConfigKey(env, { key: 'receipt_vendor_defaults', value: JSON.stringify(d) }); } } catch (e) {}
+  try { const vk = String(vendor || '').toLowerCase().trim(); if (vk && category) { const d = JSON.parse(cfg.receipt_vendor_defaults || '{}'); d[vk] = category; await setConfigKey(env, { key: 'receipt_vendor_defaults', value: JSON.stringify(d) }); } } catch (e) { await softFail(env, 'approveReceiptQueue:learn_vendor_default', e, { severity: 'P2', ref: String(id), source: 'parse' }); }
   return json({ ok: true, id, filed: filedUrl || null, category });
 }
 
@@ -26837,7 +30496,7 @@ async function woShareAuth(env, tok, woWanted){
 // Shared by woShareLink (copy-draft) and woShareSend (real SMS): mints the link token (format and
 // TTL unchanged) and builds the ready-to-send EN/ES message. Returns {error,status} or {res, vendor}.
 async function woShareBuild(env, woId, pageBase){
-  try { await ensureColumns(env, 'Work_Orders', ['Share_Rev']); } catch(e){}
+  try { await ensureColumns(env, 'Work_Orders', ['Share_Rev']); } catch(e){} // silent-ok: ensureColumns reports its own failure to the ledger
   const [wos, props, units, vendors] = await fetchTabs(env, ['Work_Orders','Properties','Units','Vendors']);
   const wo = findWO(wos, woId);
   if(!wo) return { error:'WO not found', status:404 };
@@ -26908,7 +30567,7 @@ async function woShareSend(env, body){
   let reason = '';
   if(!ok) reason = !r.send_ok ? ('Blocked by SMS settings: ' + r.gate_snapshot) : 'Send failed — the text did not go through (Twilio). Use Copy message.';
   else if(r.held_for_quiet_hours) reason = 'Held for quiet hours — will send after ' + r.send_after;
-  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_share_send', Skill_Or_Endpoint:'/wo/share-send', Success: ok ? 'TRUE' : 'FALSE', Notes:`wo=${woId} lang=${lang} sent=${!!r.sent} held=${!!r.held_for_quiet_hours}` }); } catch(_) {}
+  try { await logTelemetry(env, { Source:'worker', Job_Type:'wo_share_send', Skill_Or_Endpoint:'/wo/share-send', Success: ok ? 'TRUE' : 'FALSE', Notes:`wo=${woId} lang=${lang} sent=${!!r.sent} held=${!!r.held_for_quiet_hours}` }); } catch(_) { /* silent-ok: telemetry is best effort, the send result is returned to the caller */ }
   return json({
     success: ok, sent: !!r.sent, held_for_quiet_hours: !!r.held_for_quiet_hours, send_after: r.send_after||'',
     send_ok: !!r.send_ok, gate_snapshot: r.gate_snapshot, test_mode: !!r.test_mode, reason, error: ok ? '' : reason,
@@ -26921,7 +30580,7 @@ async function woShareSend(env, body){
 async function woShareRevoke(env, body){
   const woId = String((body && (body.wo_id||body.wo))||'').trim();
   if(!woId) return json({ error:'wo_id required' }, 400);
-  try { await ensureColumns(env, 'Work_Orders', ['Share_Rev']); } catch(e){}
+  try { await ensureColumns(env, 'Work_Orders', ['Share_Rev']); } catch(e){} // silent-ok: ensureColumns reports its own failure to the ledger
   const wos = await fetchTab(env, 'Work_Orders');
   const wo = findWO(wos, woId);
   if(!wo) return json({ error:'WO not found' }, 404);
@@ -26977,7 +30636,7 @@ async function woSharedRead(env, url){
   if(!wo) return json({ error:'WO not found' }, 404);
   const vendorRec = vendors.find(v=>v.ID===auth.vid)||{};
   let tradeAccessDefaults = {};
-  try { tradeAccessDefaults = JSON.parse(config.Access_Trade_Defaults || '{}'); } catch(e){}
+  tradeAccessDefaults = parseJsonCell(config.Access_Trade_Defaults, {}, { env, where: 'woSharedRead:Access_Trade_Defaults', ref: 'Access_Trade_Defaults', severity: 'P1' });
   // NOTE: deliberately NOT passing vendorView:true here — that would also turn on the
   // accept-gate (accessGated), a behavior change to the shared-link flow this task didn't
   // ask for. vendors IS passed so the new per-code "Brett Only" filter (which applies
@@ -27063,7 +30722,7 @@ async function woSharedLogAttachment(env, body){
   return await logAttachment(env, {
     wo_id: auth.wo, file_id: body.file_id, file_url: body.file_url,
     file_name: body.file_name, file_type: allowed.includes(ft) ? ft : 'other',
-    mime_type: body.mime_type, wo_folder_id: body.wo_folder_id, wo_folder_url: body.wo_folder_url,
+    mime_type: body.mime_type, wo_folder_id: body.wo_folder_id, wo_folder_url: body.wo_folder_url, drive_name: body.drive_name,
   });
 }
 
@@ -27193,8 +30852,8 @@ async function woSharedReceipt(env, body){
 
 // A share-link vendor can only tick items / pick reasons on the checklist that already exists — never add,
 // rename or remove items, and never touch the generated-wording field. Matches items by text.
-function mergeVendorChecklist(existingRaw, incomingRaw) {
-  const existing = parseChecklistItems(existingRaw), incoming = parseChecklistItems(incomingRaw);
+function mergeVendorChecklist(existingRaw, incomingRaw, env, ref) {
+  const existing = parseChecklistItems(existingRaw, env, ref), incoming = parseChecklistItems(incomingRaw, env, ref);
   const byText = {}; incoming.forEach(it => { byText[it.t] = it; });
   const valid = ['', 'na', 'separate', 'estimate', 'access', 'parts'];
   return existing.map(it => {
@@ -27212,7 +30871,7 @@ async function woSharedChecklist(env, body){
   const wos = await fetchTab(env, 'Work_Orders');
   const wo = findWO(wos, auth.wo);
   if(!wo) return json({ error:'WO not found' }, 404);
-  const merged = mergeVendorChecklist(wo.Checklist, body && body.checklist);
+  const merged = mergeVendorChecklist(wo.Checklist, body && body.checklist, env, wo.ID);
   if (!merged.length) return json({ error:'This work order has no checklist.' }, 400);
   const vendors = await fetchTab(env, 'Vendors');
   const vendor = vendors.find(v=>v.ID===auth.vid)||{};
@@ -27237,7 +30896,8 @@ function _b64urlBytes(bytes){ let s=''; for(const b of bytes) s+=String.fromChar
 function _b64urlToBytes(str){ str=str.replace(/-/g,'+').replace(/_/g,'/'); while(str.length%4) str+='='; const bin=atob(str); const out=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i); return out; }
 async function _hmac(data, secret){ const key=await crypto.subtle.importKey('raw', _tenc.encode(secret), {name:'HMAC',hash:'SHA-256'}, false, ['sign']); const sig=await crypto.subtle.sign('HMAC', key, _tenc.encode(data)); return _b64urlBytes(new Uint8Array(sig)); }
 async function makeSessionToken(payloadObj, secret, ttlSeconds){ const now=Math.floor(Date.now()/1000); const payload={...payloadObj, iat:now, exp:now+(ttlSeconds||60*60*24*90)}; const body=_b64urlBytes(_tenc.encode(JSON.stringify(payload))); const sig=await _hmac(body, secret); return `${body}.${sig}`; }
-async function verifySessionToken(token, secret){ if(typeof token!=='string'||token.indexOf('.')<0) return null; const [body,sig]=token.split('.'); if(!body||!sig) return null; const expected=await _hmac(body, secret); if(sig.length!==expected.length) return null; let diff=0; for(let i=0;i<sig.length;i++) diff|=sig.charCodeAt(i)^expected.charCodeAt(i); if(diff!==0) return null; let payload; try{ payload=JSON.parse(_tdec.decode(_b64urlToBytes(body))); }catch(e){ return null; } const now=Math.floor(Date.now()/1000); if(!payload.exp||payload.exp<now) return null; return payload; }
+async function verifySessionToken(token, secret){ if(typeof token!=='string'||token.indexOf('.')<0) return null; const [body,sig]=token.split('.'); if(!body||!sig) return null; const expected=await _hmac(body, secret); if(sig.length!==expected.length) return null; let diff=0; for(let i=0;i<sig.length;i++) diff|=sig.charCodeAt(i)^expected.charCodeAt(i); if(diff!==0) return null; let payload; try{ payload=JSON.parse(_tdec.decode(_b64urlToBytes(body))); }catch(e){ return null; } // silent-ok: a token that cannot be decoded is rejected as signed out
+  const now=Math.floor(Date.now()/1000); if(!payload.exp||payload.exp<now) return null; return payload; }
 /* FIX_CHECK:START */
 // Work order ids are stored both as '1152' and as 'WO-1152' (WO_ID column); a label must never read 'WO-WO-1152'.
 function fuWoLabel(id) { return 'WO-' + String(id == null ? '' : id).trim().replace(/^WO-/i, ''); }
@@ -27915,7 +31575,7 @@ async function fixUploadSession(env, body) {
   const [wos, props] = await Promise.all([fetchTab(env, 'Work_Orders'), fetchTab(env, 'Properties')]);
   const wo = findWO(wos, fuS(row.WO_ID)); if (!wo) return json({ ok: false, error: 'Work order not found' }, 404);
   const prop = props.find(p => String(p.ID) === fuS(wo.Property_ID)) || {};
-  return await createUploadSession(env, { wo_id: fuS(row.WO_ID), property: prop.Address || 'Unknown Property', file_name: 'FixCheck-' + row.ID + '-' + fuClip(body.file_name, 80).replace(/[^\w.\- ]/g, '_'), mime_type: mime, file_type: 'photo', origin: body.origin });
+  return await createUploadSession(env, { wo_id: fuS(row.WO_ID), property: prop.Address || 'Unknown Property', keep_name: true, file_name: 'FixCheck-' + row.ID + '-' + fuClip(body.file_name, 80).replace(/[^\w.\- ]/g, '_'), mime_type: mime, file_type: 'photo', origin: body.origin });
 }
 async function fixLogAttachment(env, body) {
   body = body || {};
@@ -28388,7 +32048,7 @@ async function smsGatePreviewHandler(env, url) {
 }
 
 const ROLE_SCOPES = {
-  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/upload-photo','/wishlist/add','/schedule','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
+  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/wo/after-photo-skip','/upload-photo','/wishlist/add','/schedule','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
     // Vendor Additional Work (Sep 30 2026): ownership of the parent / child WO is re-checked server-side in each handler.
     '/wo/additional-work','/wo/additional-work/start','/wo/additional-work/submit','/wo/additional-work/withdraw',
     // Vendor Standalone Billing + Self-Serve Work Orders (Sep 24 2026 build brief §2-4):
@@ -28403,7 +32063,7 @@ const ROLE_SCOPES = {
     // Web push (Nov 5 2026): a session manages only ITS OWN devices (identity comes from the session inside pushRoute). /push/send is admin-only and is in no role scope.
     '/push/vapid-key','/push/devices','/push/subscribe','/push/device','/push/remove','/push/test'],
   tenant: ['/demo/test-send','/demo/test-status','/tenant-by-pin','/tenant-session-refresh','/tenant-workorders','/attachments','/wo/add-note','/wishlist/add','/create-upload-session','/log-attachment','/workorder','/upload-photo','/push/vapid-key','/push/devices','/push/subscribe','/push/device','/push/remove','/push/test'],
-  owner:  ['/demo/test-send','/demo/test-status','/owner-by-pin','/owner-workorders','/owner-properties','/owner-notifications','/owner/notifications','/attachments','/wo-audit','/wo/add-note','/wo/append-description','/wo/owner-update','/wo/set-tenant-visibility','/workorder','/wishlist/add','/create-upload-session','/log-attachment','/owner/billing','/owner/get-billing','/upload-photo','/owner-file/view','/owner/tenant-roster','/owner/tenant-roster/preview','/owner/tenant-roster/apply','/push/vapid-key','/push/devices','/push/subscribe','/push/device','/push/remove','/push/test'],
+  owner:  ['/demo/test-send','/demo/test-status','/owner-by-pin','/owner-workorders','/owner-properties','/owner-notifications','/owner/notifications','/attachments','/wo-audit','/wo/add-note','/wo/append-description','/wo/owner-update','/wo/set-tenant-visibility','/workorder','/wishlist/add','/create-upload-session','/log-attachment','/owner/billing','/owner/get-billing','/upload-photo','/owner-file/view','/owner/tenant-roster','/owner/tenant-roster/preview','/owner/tenant-roster/apply','/owner/approvals','/owner/approval/respond','/push/vapid-key','/push/devices','/push/subscribe','/push/device','/push/remove','/push/test'],
 };
 function isPathAllowedForRole(path, role){ const s = ROLE_SCOPES[role]; return !!(s && s.includes(path)); }
 
@@ -28617,6 +32277,8 @@ const METER_ALARM_GAP_MS = 10 * 60 * 1000;
 const METER_PERSIST_MIN = 60;               // minutes of history each instance saves
 const METER_PERSIST_GAP_MS = 60 * 1000;     // save at most this often per instance
 const METER_STORE_TTL_S = 2 * 60 * 60;      // a saved instance record disappears after 2h
+const METER_DAILY_KEEP_DAYS = 8;            // queue #233: per-day tallies live this long, then the store drops them
+const METER_DAILY_BUSY_READS = 40;          // a minute with this many reads (or any refusal from Google) is 'busy' (same level as the per-minute alarm)
 const METER_MAX_REMOTE = 30;                // most other instances read per view (bounds the size/CPU of one view; truncation is reported)
 const METER_REMOTE_CACHE_MS = 20 * 1000;    // several viewers / refreshes within 20s share one KV read
 const __meter = { isolate: Math.random().toString(36).slice(2, 8), since: 0 /* set on first use: Workers freeze Date.now() at startup */, tag: 'prd', mins: new Map(), lastAlarmAt: 0, pending: null, alarms: 0, faults: 0,
@@ -28826,6 +32488,41 @@ async function __meterReportStoreFault(env, msg) {
     if (!r || r.ok === false) console.error('[read-meter] store fault could not be saved to the failure ledger:', JSON.stringify(r || {}).slice(0, 200));
   } catch (e) { console.error('[read-meter] store fault could not be saved:', String((e && e.message) || e).slice(0, 200)); }
 }
+// Queue #233: a day's tally from the shared store, as numbers + top spenders. Labels never carry a name, phone or id (digestSrcLabel).
+function __digestSrcLabel(k) {
+  const s = String(k || ''), bar = s.indexOf('|'), who = (bar < 0 ? s : s.slice(0, bar)), route = bar < 0 ? '' : s.slice(bar + 1);
+  if (who === 'cron' && /^job:/.test(route)) return 'job ' + route.slice(4).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40);
+  const kind = who.split(':')[0].replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'unknown';
+  const path = route.replace(/^([A-Z]+) /, '$1 ').split('?')[0].split('/').map(seg => (/\d/.test(seg) ? ':id' : seg)).join('/').slice(0, 40);
+  return (kind + ' ' + path).trim();
+}
+async function __meterDaily(env, url) {
+  const etDate = (ms) => new Date(ms).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const date = (url && url.searchParams.get('date')) || etDate(Date.now() - 86400000);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return { ok: false, error: 'date must look like 2026-11-21' };
+  const stub = __meterStub(env);
+  if (!stub) return { ok: false, date, error: 'the shared meter store (READ_METER_STORE) is not bound, so there is no daily tally' };
+  let body;
+  try {
+    const res = await stub.fetch('https://read-meter.internal/daily?tag=' + encodeURIComponent(__meter.tag) + '&date=' + date);
+    if (!res.ok) throw new Error('shared store answered HTTP ' + res.status + ': ' + String(await res.text()).slice(0, 120));
+    body = await res.json();
+  } catch (e) { return { ok: false, date, error: String((e && e.message) || e).slice(0, 200) }; }
+  const rec = body && body.record;
+  const out = { ok: true, date, complete: date < etDate(Date.now()), reads: 0, refusals: 0, busy_minutes: 0, peak_minute: null, top_sources: [], top_tabs: [], no_data: !rec };
+  if (!rec) return out;
+  out.reads = rec.reads || 0; out.refusals = rec.x || 0;
+  let peak = null;
+  for (const [mi, v] of Object.entries(rec.mins || {})) {
+    if (v[0] >= METER_DAILY_BUSY_READS || v[1] > 0) out.busy_minutes++;
+    if (!peak || v[0] > peak.reads) peak = { at: new Date(+mi * 60000).toISOString(), reads: v[0] };
+  }
+  out.peak_minute = peak;
+  const fold = (o) => { const m = new Map(); for (const [k, v] of Object.entries(o || {})) { const l = k === '(other)' ? k : __digestSrcLabel(k); m.set(l, (m.get(l) || 0) + v); } return Array.from(m.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5); };
+  out.top_sources = fold(rec.src);
+  out.top_tabs = Array.from(Object.entries(rec.tab || {})).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return out;
+}
 // The shared store is one Durable Object (see ReadMeterStore). Not bound (or bound to something else) -> null, and the page says so.
 function __meterStub(env) {
   try { const ns = env && env.READ_METER_STORE; return ns && typeof ns.idFromName === 'function' ? ns.get(ns.idFromName('meter-v1')) : null; }
@@ -28941,6 +32638,11 @@ function __cacheFresh(env, hit) {
   if (env && env.__CRON__) { const at = hit.at !== undefined ? hit.at : hit.exp - TAB_CACHE_MS; return (Date.now() - at) < CRON_CACHE_MS; }
   return hit.exp > Date.now();
 }
+// Cloudflare refuses to settle a promise in a request other than the one that created it. One place decides whether an error is that one,
+// so every shared-read joiner (single tab and batch) treats it the same way.
+function __isCrossRequestPromiseError(e) {
+  return /promise was created by a request that has since ended|can never settle/i.test(String((e && e.message) || ''));
+}
 function __tabCacheKey(path) {
   // Matches "/values/TabName" or "/values/TabName:append...", NEVER "/values/TabName!A1:Z9"
   // (a real range read) or "/values:batchGet"/"/values:batchUpdate" (handled by their own
@@ -29000,7 +32702,7 @@ async function sheetsRequest(env, method, path, body, readOpts, __isLeader) {
           // Nov 13 2026: Cloudflare refuses to settle a promise in a request other than the one that created it. A joiner whose
           // leader's request ended first gets "This promise was created by a request that has since ended" (that error is what
           // made /config, vendor lists and the QuickBooks token read fail). Do our own read instead of failing the joiner.
-          if (/promise was created by a request that has since ended|can never settle/i.test(String((e && e.message) || ''))) {
+          if (__isCrossRequestPromiseError(e)) {
             return await sheetsRequest(env, method, path, body, readOpts, true);
           }
           if (readOpts && readOpts.stale) {
@@ -29097,23 +32799,32 @@ async function fetchTabs(env, tabs, opts) {
       const bkey = missing.slice().sort().join('|');
       const shared = !(env && env.__CRON__);   // background (cron) batches are paced: never shared with people
       let bp = shared ? __batchInflight.get(bkey) : null;
+      const joined = !!bp;
       if (bp) __meterSaved(env, 'join');
+      const readBatch = async () => {
+        const d = await sheetsRequest(env,'GET',`/values:batchGet?${qs}`);
+        const ranges=d.valueRanges||[];
+        missing.forEach((t,i)=>{
+          const values=(ranges[i]&&ranges[i].values)||[];
+          const _t = Date.now(); __tabCache.set(t, { data: { values }, exp: _t+TAB_CACHE_MS, at: _t });
+        });
+      };
       if (!bp) {
-        bp = (async () => {
-          const d = await sheetsRequest(env,'GET',`/values:batchGet?${qs}`);
-          const ranges=d.valueRanges||[];
-          missing.forEach((t,i)=>{
-            const values=(ranges[i]&&ranges[i].values)||[];
-            const _t = Date.now(); __tabCache.set(t, { data: { values }, exp: _t+TAB_CACHE_MS, at: _t });
-          });
-        })();
+        bp = readBatch();
         if (shared) {
           __batchInflight.set(bkey, bp);
           const clear = () => { if (__batchInflight.get(bkey) === bp) __batchInflight.delete(bkey); };
           bp.then(clear, clear);
         }
       }
-      await bp;
+      try { await bp; }
+      catch (e) {
+        // Nov 17 2026 (Needs Attention F-1794619593801-52rc, -r8hm, -ljf6, -gvl8): PR #549 only taught the single-tab read (sheetsRequest) to
+        // survive this. A joiner of a shared BATCH read whose leader's request ended first got "This promise was created by a request that has
+        // since ended" thrown at it, which became a 500 on /hub-bootstrap, /vendor-workorders and the vendor/owner lists. Do our own read instead.
+        if (joined && __isCrossRequestPromiseError(e)) await readBatch();
+        else throw e;
+      }
     }
     catch (e) {
       // Opt-in, read-only callers only: if EVERY tab we still need has a recent good copy,
@@ -29275,40 +32986,40 @@ async function health(env, url) {
   // config — so a bad setup (wrong Worker/environment, wrong Sheet key/typo, malformed JSON)
   // can be diagnosed from a plain curl instead of needing the admin token or guessing.
   out.pricing = { secret_set: false, sheet_set: false, parses_ok: false };
-  try { out.pricing.secret_set = !!(env && env.PRICING_CONFIG); } catch (_) {}
-  try { const cfg = await fetchConfig(env); out.pricing.sheet_set = !!(cfg && cfg.pricing_config); } catch (_) {}
-  try { const pc = await getPricingConfig(env); out.pricing.parses_ok = !!(pc && Array.isArray(pc.tiers) && pc.tiers.length > 0); } catch (_) {}
+  out.warnings = [];   // config checks that could not run; shown here instead of a silent false
+  const healthWarn = (what, e) => out.warnings.push(what + ': ' + String((e && e.message) || e).slice(0, 120));
+  out.pricing.secret_set = !!(env && env.PRICING_CONFIG);
+  try { const cfg = await fetchConfig(env); out.pricing.sheet_set = !!(cfg && cfg.pricing_config); } catch (e) { healthWarn('pricing config unreadable', e); }
+  try { const pc = await getPricingConfig(env); out.pricing.parses_ok = !!(pc && Array.isArray(pc.tiers) && pc.tiers.length > 0); } catch (e) { healthWarn('pricing config did not parse', e); }
   // Gmail OAuth (B-210) config-presence check — same never-expose-values pattern as pricing
   // above. Confirms the 4 Cloudflare secrets actually landed and are non-empty, without
   // proving the refresh token is still valid (that needs a real send — see /gmail/test).
   out.gmail = { client_id_set: false, client_secret_set: false, refresh_token_set: false, sender_set: false };
-  try {
-    out.gmail.client_id_set = !!(env && env.GMAIL_CLIENT_ID);
-    out.gmail.client_secret_set = !!(env && env.GMAIL_CLIENT_SECRET);
-    out.gmail.refresh_token_set = !!(env && env.GMAIL_REFRESH_TOKEN);
-    out.gmail.sender_set = !!(env && env.GMAIL_SENDER);
-  } catch (_) {}
+  out.gmail.client_id_set = !!(env && env.GMAIL_CLIENT_ID);
+  out.gmail.client_secret_set = !!(env && env.GMAIL_CLIENT_SECRET);
+  out.gmail.refresh_token_set = !!(env && env.GMAIL_REFRESH_TOKEN);
+  out.gmail.sender_set = !!(env && env.GMAIL_SENDER);
   // "Reconnect Gmail" (Sep 22 2026): whether a sign-in-flow token is stored in Config, and when —
   // presence/date only, never the value. The live no-send check is ADMIN-only: GET /gmail/token-check.
   try {
     const _cfg = await fetchConfig(env);
     out.gmail.config_token_set = !!String(_cfg.GMAIL_REFRESH_TOKEN || '').trim();
     out.gmail.config_token_updated = _cfg.GMAIL_TOKEN_UPDATED || '';
-  } catch (_) {}
+  } catch (e) { healthWarn('Gmail sign-in token status unreadable', e); }
 
   // Twilio (TWILIO_SMS_BUILD_BRIEF_v1.0) — same never-expose-values, presence-only pattern.
   // twilio_enabled reflects the live Config kill switch, not the secrets — lets Brett confirm
   // from a plain curl whether sends are actually live without opening the Hub.
   out.twilio = { sid_set: false, api_key_sid_set: false, api_key_secret_set: false, from_set: false, twilio_enabled: false, test_mode: true };
+  out.twilio.sid_set = !!(env && env.TWILIO_SID);
+  out.twilio.api_key_sid_set = !!(env && env.TWILIO_API_SID);
+  out.twilio.api_key_secret_set = !!(env && env.TWILIO_API_KEY);
+  out.twilio.from_set = !!(env && env.TWILIO_FROM);
   try {
-    out.twilio.sid_set = !!(env && env.TWILIO_SID);
-    out.twilio.api_key_sid_set = !!(env && env.TWILIO_API_SID);
-    out.twilio.api_key_secret_set = !!(env && env.TWILIO_API_KEY);
-    out.twilio.from_set = !!(env && env.TWILIO_FROM);
     const cfg = await fetchConfig(env);
     out.twilio.twilio_enabled = String(cfg.TWILIO_ENABLED || '').toUpperCase() === 'TRUE';
     out.twilio.test_mode = String(cfg.TWILIO_TEST_MODE || '').toUpperCase() !== 'FALSE';
-  } catch (_) {}
+  } catch (e) { healthWarn('Twilio kill-switch unreadable, so the defaults shown may be wrong', e); }
   // Cron-sweep token presence (Sep 14 2026) — same never-expose-values pattern. LEGACY (Oct 12 2026): the GitHub
   // Actions sweep is gone; the Apps Script scheduler authenticates with Config `Scheduler_Token` instead (see
   // out.scheduler below). CRON_SWEEP_TOKEN now only guards the manual POST /cron/sweep.
@@ -29372,11 +33083,18 @@ async function uiTestWindowHandler(env, url, request, body) {
 function configFromValues(values) {
   const config={}; (values||[]).forEach(([k,v])=>{if(k)config[k]=v||'';}); return config;
 }
+// A failed Config read makes every setting read as unset until the next good read, so it is reported (P1). At most once per isolate per 5 minutes:
+// during a Sheets outage every call fails, and the report itself is a Sheets write.
+let _cfgFailAt = 0;
 async function fetchConfig(env) {
   try {
     const data=await sheetsRequest(env,'GET',`/values/Config`); if(!data.values) return {};
     const config={}; data.values.forEach(([k,v])=>{if(k)config[k]=v||'';}); return config;
-  } catch(e){return {};}
+  } catch(e){
+    const n = Date.now();
+    if (n - _cfgFailAt > 300000) { _cfgFailAt = n; await softFail(env, 'fetchConfig:Config', e, { severity: 'P1', source: 'read', context: 'every Config setting reads as unset until the next good read' }); }
+    return {};
+  }
 }
 
 async function setConfigKey(env, body) {
@@ -29559,7 +33277,7 @@ async function findRecentDuplicate(env, tab, signature, windowSeconds, match) {
       if (ts >= cutoff) return r;
     }
     return null;
-  } catch (e) { return null; }
+  } catch (e) { await softFail(env, 'findRecentDuplicate', e, { severity: 'P1', ref: String(tab || ''), source: 'read', context: 'the recent-duplicate check could not read the tab, so a duplicate may be created' }); return null; }
 }
 
 // Duplicate-guard for /property/add and /unit/add (Sep 24 2026, Brett's ask): both handlers
@@ -29830,6 +33548,7 @@ async function hubTestWriteAllowed(env, path, body) {
     // test data by name — never anything that could pass as a real record.
     return String((body && body.Name) || '').startsWith('TEST-');
   }
+  if (path === '/workorder/notify-preview') return !!(body && body.property_id) && await isTestRecord(env, 'Properties', body.property_id);   // sends nothing; TEST property only
   if (path === '/workorder') {
     const _pid = body && body.property_id;
     const _prows = await fetchTab(env, 'Properties');
@@ -29870,7 +33589,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return { ok: _okProp, debug: _okProp ? undefined : 'delivery-intake-guard: email resolves to a non-TEST property ' + _pl.property.ID };
   }
   if (path === '/intake/retry') {
-    const _q = (await fetchTab(env, INTAKE_TAB).catch(() => [])).find(r => String(r.ID) === String(body && body.id));
+    const _q = (await fetchTab(env, INTAKE_TAB).catch(() => [])).find(r => String(r.ID) === String(body && body.id)); // silent-ok: a failed read makes the test-write guard refuse, the safe side
     if (!_q || !String(_q.Message_ID || '').startsWith('TEST-')) return { ok: false, debug: 'intake-guard: retry row is not a TEST- message' };
     if (body.unit_id && !body.property_id) return { ok: false, debug: 'intake-guard: unit_id override requires a TEST property_id' };
     if (body.property_id) return { ok: await isTestRecord(env, 'Properties', body.property_id) };
@@ -29895,7 +33614,7 @@ async function hubTestWriteAllowed(env, path, body) {
     if (!_t || !String(_t.Name || '').startsWith('TEST-')) return false;
     if (path === '/wo-template/link') return await isTestRecord(env, 'Properties', body && body.property_id);
     if (path === '/wo-template/post-now') {
-      const _tg = body && body.property_id ? [{ p: body.property_id }] : recurTargets(_t);
+      const _tg = body && body.property_id ? [{ p: body.property_id }] : recurTargets(_t, env);
       if (!_tg.length) return false;
       for (const x of _tg) { if (!(await isTestRecord(env, 'Properties', x.p))) return false; }
       if (_t.Default_Vendor_ID && !(await isTestRecord(env, 'Vendors', _t.Default_Vendor_ID))) return false;
@@ -29903,9 +33622,10 @@ async function hubTestWriteAllowed(env, path, body) {
     return true;
   }
   if (path === '/wo-template/preview') return true; // read-only computation, writes nothing
+  if (path === '/wo-template/seed-seasonal') return !!(body && body.dry_run === true); // queue #108: the staging token may only run the DRY run (writes nothing); the real seed needs the admin secret
   if (path === '/wo-snippet/add') return String((body && body.Name) || '').startsWith('TEST-');
   if (path === '/wo-snippet/update') {
-    const _sn = (await fetchTab(env, WO_SNIPPETS_TAB).catch(() => [])).find(x => String(x.ID) === String(body && body.id));
+    const _sn = (await fetchTab(env, WO_SNIPPETS_TAB).catch(() => [])).find(x => String(x.ID) === String(body && body.id)); // silent-ok: a failed read makes the test-write guard refuse, the safe side
     return !!_sn && String(_sn.Name || '').startsWith('TEST-');
   }
   // Portal access tracking (Oct 22 2026): the staging token may send or preview a PIN / welcome text, or regenerate a PIN, only for a TEST- person
@@ -29970,7 +33690,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return !!_bk && await isTestRecord(env, 'Insp_Customers', _bk.Customer_ID);
   }
   if (path === '/insp/booking/decide' || path === '/insp/booking/cancel') {
-    const _bk = (await fetchTab(env, 'Insp_Bookings').catch(() => [])).find(x => String(x.ID) === String(body && body.id));
+    const _bk = (await fetchTab(env, 'Insp_Bookings').catch(() => [])).find(x => String(x.ID) === String(body && body.id)); // silent-ok: a failed read makes the test-write guard refuse, the safe side
     return !!_bk && await isTestRecord(env, 'Insp_Customers', _bk.Customer_ID);
   }
   // Inspection billing (Oct 22 2026): a preview writes nothing; every real step may only touch a booking / customer that is a TEST- customer.
@@ -30084,13 +33804,13 @@ async function hubTestWriteAllowed(env, path, body) {
   // read-only (it never edits a row), so it is safe for any row on staging.
   if (path === '/scope/create') return await isTestRecord(env, 'Properties', body && body.property_id);
   if (path === '/scope/update' || path === '/scope/proposal' || path === '/scope/proposal/link') {
-    const _sc2 = (await fetchTab(env, 'Scopes').catch(() => [])).find(x => String(x.ID) === String(body && body.scope_id));
+    const _sc2 = (await fetchTab(env, 'Scopes').catch(() => [])).find(x => String(x.ID) === String(body && body.scope_id)); // silent-ok: a failed read makes the test-write guard refuse, the safe side
     if (!_sc2) return false;
     return await isTestRecord(env, 'Properties', _sc2.Property_ID);
   }
   if (path === '/message-queue/translate') return true;
   if (path === '/scope/payment-schedule') {
-    const _sc = (await fetchTab(env, 'Scopes').catch(() => [])).find(x => String(x.ID) === String(body && body.scope_id));
+    const _sc = (await fetchTab(env, 'Scopes').catch(() => [])).find(x => String(x.ID) === String(body && body.scope_id)); // silent-ok: a failed read makes the test-write guard refuse, the safe side
     if (!_sc) return false;
     return await isTestRecord(env, 'Properties', _sc.Property_ID);
   }
@@ -30227,6 +33947,29 @@ async function hubTestWriteAllowed(env, path, body) {
     // reasoning as the duplicate-audit paths above, no protected record to gate on.
     return true;
   }
+  // Nov 17 2026 (receipt accuracy build). mark-customer-card only flips a flag on a queue row (never touches Receipts), same class as
+  // mark-refund; the optional last4 would write a Config list, so the staging token may only use the flag-only form.
+  if (path === '/receipt-recon/mark-customer-card') return !(body && body.last4);
+  // The card lists are last-4 digits in Config (nothing else). Rules write only the Receipt_Rules tab; an always-this-property rule
+  // must point at a TEST- property so a staging rule can never target a real one. Deactivate only flips Active on a rule.
+  if (path === '/receipt-recon/cards' || path === '/receipt-recon/rules/deactivate') return true;
+  if (path === '/receipt-recon/rules') {
+    if (body && body.action === 'property') return !!(body.property_id && await isTestRecord(env, 'Properties', body.property_id));
+    return true;
+  }
+  // Nov 17 2026 (QB batch): hold/release/mark-sent and the delete-in-QuickBooks tick change ONE Receipts row, so that row's Property must be TEST-;
+  // send-now emails every waiting receipt, so the staging token may only send explicitly named TEST receipts (staging stubs the email anyway).
+  if (path === '/receipts/qb-batch/action' || path === '/receipts/qb-batch/delete-done') {
+    const rc = (await fetchTab(env, 'Receipts')).find(r => String(r.ID) === String(body && body.receipt_id));
+    return !!(rc && rc.Property_ID && await isTestRecord(env, 'Properties', rc.Property_ID));
+  }
+  if (path === '/receipts/qb-batch/send-now') {
+    const ids = (body && Array.isArray(body.ids)) ? body.ids.map(String) : [];
+    if (!ids.length) return false;
+    const all = await fetchTab(env, 'Receipts');
+    for (const id of ids) { const rc = all.find(r => String(r.ID) === id); if (!rc || !rc.Property_ID || !(await isTestRecord(env, 'Properties', rc.Property_ID))) return false; }
+    return true;
+  }
   if (path === '/receipt-recon/mark-refund-confirmed' || path === '/receipt-recon/undo') {
     // Can void a real Receipts row for a 'confirmed' queue row — resolve it the same way
     // findReceiptForQueueRow does and require that Receipts row's own Property to be TEST-.
@@ -30257,7 +34000,7 @@ async function hubTestWriteAllowed(env, path, body) {
     // Config value outranks the env secret in qbAccessToken. Empty string only - never writes a token.
     if (_k === 'QB_REFRESH_TOKEN') return _b.value === '';
     if (!['pricing_config', 'Access_Trade_Defaults', 'US_HOLIDAYS', 'STR_GUARD_FIXTURE', 'STR_GUARD_NOTIFIED'].includes(_k)) return false;
-    if (_k === 'pricing_config') { try { return !!JSON.parse(String(_b.value || '')); } catch (_) { return false; } }
+    if (_k === 'pricing_config') { try { return !!JSON.parse(String(_b.value || '')); } catch (_) { return false; } }   // silent-ok: an unreadable pricing_config value is refused, which is the intended result of this check
     return typeof _b.value === 'string' && _b.value.length < 5000;
   }
   // Sep 30 2026: staging QuickBooks is an Intuit SANDBOX company (see qbBase), so /qb/* writes can no longer
@@ -30308,7 +34051,7 @@ async function hubTestWriteAllowed(env, path, body) {
     const _ir = _irs.find(r => (_key && String(r.ID) === String(_key)) || (_b.bill_id && String(r.Bill_ID) === String(_b.bill_id)));
     return !!_ir && !!_ir.WO_ID && await isTestWO(env, _ir.WO_ID);
   }
-  const _WO_KEYED = ['/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid',
+  const _WO_KEYED = ['/status/preview', '/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip', '/wo/notify-mode',
     '/wo/owner-update', '/wo/set-tenant-visibility', '/wo/admin-update', '/wo/tenant-update-manual', '/workorder/notes', '/log-attachment',
     '/create-upload-session', '/receipt/add', '/time-entry/add', '/time-entry/use-notes', '/wo-tenant/add', '/wo-tenant/remove', '/vendor-task-request/create'];
   if (_WO_KEYED.includes(path)) {
@@ -30348,7 +34091,12 @@ async function hubTestWriteAllowed(env, path, body) {
     const _v = (await fetchTab(env, 'Vendor_Bills')).find(r => String(r.ID) === String(_b.id));
     return !!_v && await isTestWO(env, _v.WO_ID);
   }
+  if (path === '/invoice/draft-summary/use') {   // queue #266: staging may only save a description onto a bill of a TEST- work order
+    const _ir = (await fetchTab(env, 'Invoice_Review')).find(r => String(r.ID) === String(_b.ir_id));
+    return !!_ir && await isTestWO(env, _ir.WO_ID);
+  }
   if (path === '/tenant/update') return await isTestRecord(env, 'Tenants', _b.id);
+  if (path === '/tenant/insurance-cert') return await isTestRecord(env, 'Tenants', _b.tenant_id);
   if (path === '/vendor/update') return await isTestRecord(env, 'Vendors', _b.id);
   if (path === '/owner/update') return await isTestRecord(env, 'Owners', _b.id);
   if (path === '/unit/update') return await isTestRecord(env, 'Units', _b.id);
@@ -30493,10 +34241,10 @@ const PROPERTY_SOURCE_FIELDS = ['Source_Name', 'Source_Type', 'Source_Phone', 'S
 async function propertyUpdate(env, body) {
   const fields = (body && body.fields) || {};
   if (PROPERTY_SOURCE_FIELDS.some(f => fields[f] !== undefined)) {
-    try { await ensureColumns(env, 'Properties', PROPERTY_SOURCE_FIELDS); } catch (_) {}
+    try { await ensureColumns(env, 'Properties', PROPERTY_SOURCE_FIELDS); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   }
   if (fields.Commercial_Subtype !== undefined) {
-    try { await ensureColumns(env, 'Properties', ['Commercial_Subtype']); } catch (_) {}
+    try { await ensureColumns(env, 'Properties', ['Commercial_Subtype']); } catch (_) {} // silent-ok: ensureColumns reports its own failure to the ledger
   }
   return await updateRow(env, 'Properties', body.id, fields);
 }
@@ -30826,7 +34574,7 @@ async function qbApprovedReceipts(env, ir) {
   try {
     const rows = await fetchTab(env, 'Receipts');
     return rows.filter(r => ids.includes(String(r.ID)) && r.Active !== 'FALSE');
-  } catch (e) { return []; }
+  } catch (e) { await softFail(env, 'qbApprovedReceipts:Receipts', e, { severity: 'P1', source: 'read', ref: String((ir && ir.ID) || ''), context: 'the invoice repair rebuilds its lines without the approved receipts' }); return []; }
 }
 
 // The item an invoice was originally posted against. Reused when repairing so the wording
@@ -30866,7 +34614,7 @@ async function qbRepairable(env, url) {
       const origItemRef = qbOriginalItemRef(q);
       const woTimeEntries = allTimeEntries.filter(e => String(e.WO_ID) === String(ir.WO_ID));
       const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries);
-      const rebuilt = buildInvoiceLines(ir, _inEn.billRow, trade, resolved.name, wo, origItemRef, await qbApprovedReceipts(env, ir), _inEn.timeEntries);
+      const rebuilt = buildInvoiceLines(ir, _inEn.billRow, trade, resolved.name, wo, origItemRef, await qbApprovedReceipts(env, ir), _inEn.timeEntries, env);
 
       const folderId  = wo.Drive_Folder_ID || '';
       const folderUrl = wo.Drive_Folder_URL || (folderId ? ('https://drive.google.com/drive/folders/' + folderId) : '');
@@ -30923,7 +34671,7 @@ async function qbRepairInvoice(env, body) {
     const origRef = qbOriginalItemRef(existing);
     const woTimeEntries = allTimeEntries.filter(e => String(e.WO_ID) === String(ir.WO_ID));
     const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries);
-    const rebuilt = buildInvoiceLines(ir, _inEn.billRow, trade, resolved.name, wo, origRef, await qbApprovedReceipts(env, ir), _inEn.timeEntries);
+    const rebuilt = buildInvoiceLines(ir, _inEn.billRow, trade, resolved.name, wo, origRef, await qbApprovedReceipts(env, ir), _inEn.timeEntries, env);
     // Without the original item we'd fall back to the freshly-resolved trade, which could
     // move posted revenue to a different income account. Say so rather than doing it.
     const itemWarning = origRef ? '' : 'Could not read the income account this invoice posted to, so it would be re-derived from the trade. Check it in QuickBooks afterwards.';
@@ -30980,14 +34728,14 @@ async function qbRepairInvoice(env, body) {
     }
 
     // Share the photo folder so the link in the memo actually opens for the customer.
-    if (folderId) { try { const gtok = await getAccessToken(env); await driveShareAnyone(gtok, folderId); } catch (e) {} }
+    if (folderId) { try { const gtok = await getAccessToken(env); await driveShareAnyone(gtok, folderId); } catch (e) { await softFail(env, 'qbRepairInvoice:sharePhotos', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'drive', context: 'the invoice was repaired but the photo folder was not shared, so the link in the memo may not open for the customer' }); } }
 
     const r = await qbApi(env, 'invoice?minorversion=73', 'POST', patch, token);
     const updated = r && r.Invoice;
     if (!updated) return json({ error: qbFault(r) || 'QuickBooks refused the update.' }, 500);
 
     if (String(ir.Repair_Flagged || '').toUpperCase() === 'TRUE') {
-      try { await updateRow(env, 'Invoice_Review', ir.ID, { Repair_Flagged: 'FALSE', Repair_Reason: '' }); } catch (e) { /* non-fatal — the repair itself already succeeded */ }
+      try { await updateRow(env, 'Invoice_Review', ir.ID, { Repair_Flagged: 'FALSE', Repair_Reason: '' }); } catch (e) { await softFail(env, 'qbRepairInvoice:clearFlag', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'write', context: 'the invoice was repaired but the Repair_Flagged mark was not cleared' }); }
     }
 
     return json({ ok: true, applied: true, invoice_id: qbInvId, wo_id: ir.WO_ID,
@@ -31651,6 +35399,64 @@ async function qbPayables(env, url) {
   } catch (e) { return json({ ok: false, error: e.message }, 500); }
 }
 
+// ── Weekly pay run, Phase 1 of 4 (queue #53, Nov 22 2026) ─────────────────────────────────────────────────────────────
+// READ-ONLY. Turns the rows /qb/payables already works out into "this week's pay run": which vendor bills are ready to pay
+// (customer paid in full AND the funds should have cleared AND no duplicate-payment warning) grouped by vendor with totals,
+// plus a "not ready, and why" list. It never writes to QuickBooks, never texts, never moves money: Brett pays in QuickBooks.
+// PURE (no env, no network): the cleared rule is the one qbPayables already computed (customer_clear_status), so the page and
+// the pay run can never disagree about today's date or the bank-holiday list.
+function payRunAmount(r) {
+  const n = r.vendor_balance != null ? Number(r.vendor_balance) : Number(r.vendor_cost);
+  return isFinite(n) ? n : 0;
+}
+function payRunReason(r) {
+  const st = String(r.state || '');
+  if (st === 'PAY THE VENDOR') {
+    const cs = String(r.customer_clear_status || '');
+    if (cs === 'cleared') return '';   // ready
+    if (cs === 'clearing') return 'funds not cleared until ' + (r.customer_clears_on || 'a date QuickBooks has not given');
+    return 'customer payment date unavailable, check QuickBooks before paying';
+  }
+  if (st === 'possible duplicate') return 'possible duplicate payment, check first';
+  if (st === 'waiting on the owner') return 'customer has not paid';
+  if (st === 'owner paid in part') return 'customer has paid only part';
+  if (st === 'vendor bill missing') return 'vendor bill missing in QuickBooks';
+  if (st === 'unknown') return 'could not tell the customer or bill status, check QuickBooks';
+  return null;   // 'vendor paid' / 'nothing to pay' / anything else: not part of a pay run at all
+}
+function payRunBuild(rows) {
+  const cents = n => Math.round(Number(n) * 100);
+  const byVendor = new Map(), notReady = [];
+  for (const r of (Array.isArray(rows) ? rows : [])) {
+    const why = payRunReason(r);
+    if (why === null) continue;
+    const bill = { wo_id: r.wo_id || '', ir_id: r.ir_id || '', bill_id: r.bill_id || '', vendor_ref: r.vendor_ref || '', amount: payRunAmount(r), customer_paid_date: r.customer_paid_date || '', customer_clears_on: r.customer_clears_on || '' };
+    if (why === '') {
+      const key = (r.vendor_id || '') + '|' + (r.vendor_name || '');
+      if (!byVendor.has(key)) byVendor.set(key, { vendor_id: r.vendor_id || '', vendor: r.vendor_name || '(no vendor name)', bills: [], total_cents: 0 });
+      const g = byVendor.get(key); g.bills.push(bill); g.total_cents += cents(bill.amount);
+    } else notReady.push(Object.assign({ vendor_id: r.vendor_id || '', vendor: r.vendor_name || '(no vendor name)', reason: why }, bill));
+  }
+  const ready = [...byVendor.values()].sort((a, b) => b.total_cents - a.total_cents || a.vendor.localeCompare(b.vendor))
+    .map(g => ({ vendor_id: g.vendor_id, vendor: g.vendor, count: g.bills.length, total: g.total_cents / 100, bills: g.bills }));
+  const grandCents = ready.reduce((n, g) => n + Math.round(g.total * 100), 0);
+  return { ready, not_ready: notReady, grand_total: grandCents / 100, ready_count: ready.reduce((n, g) => n + g.count, 0), not_ready_count: notReady.length };
+}
+// GET /qb/pay-run (admin only, same gate as /qb/payables). Calls qbPayables ONCE; no second QuickBooks read path. If the payables read
+// fails the answer is an ERROR, never an empty "nothing to pay" list.
+async function payRunGet(env, url) {
+  const sink = [];
+  let res, data, failure = '';
+  try { res = await qbPayables(env, url); data = await res.json(); }
+  catch (e) { failure = String((e && e.message) || e).slice(0, 200); await logAndCollectError(env, sink, 'pay_run', '/qb/pay-run', 'could not read /qb/payables', e); }
+  if (!failure && (!res.ok || !data || data.ok !== true || !Array.isArray(data.rows))) {
+    failure = String((data && data.error) || ('HTTP ' + res.status)).slice(0, 200);
+    await logAndCollectError(env, sink, 'pay_run', '/qb/pay-run', '/qb/payables did not return a list', new Error(failure));
+  }
+  if (failure) return json({ ok: false, error: 'Could not check QuickBooks for the pay run: ' + failure, warnings: sink }, 502);
+  return json(Object.assign({ ok: true, as_of: data.as_of, warnings: data.warnings || [] }, payRunBuild(data.rows)));
+}
+
 // POST /qb/sync-payments { days? }
 // Writes what QuickBooks says back onto the Hub's own rows, so the payable state is
 // visible without going and asking QuickBooks every time.
@@ -32207,6 +36013,7 @@ async function qbMapEntity(env, body) {
 // verification (<=10 min later) repairs it exactly as before. A failure is never memoized.
 const COLS_OK_MS = 10 * 60 * 1000;
 const __colsOk = new Map(); // "tab|col1,col2,..." -> verifiedAtMs
+const __ensureColsReq = {}; // one ledger report per tab per isolate (soft-failure helpers dedupe by `where` on this object); the Telemetry row below still goes out on every failure
 async function ensureColumns(env, tab, columns) {
   const _memo = (typeof __colsOk !== 'undefined') ? __colsOk : null; // null when a test slices this function out of module scope
   const _ck = tab + '|' + (columns || []).join(',');
@@ -32226,6 +36033,9 @@ async function ensureColumns(env, tab, columns) {
       // (typeof: other tests slice this function out of module scope without the helper; they keep the old row.)
       const _busy = typeof sheetsQuotaBusyError === 'function' && sheetsQuotaBusyError(e);
       try { await logTelemetry(env, { Source: 'worker', Job_Type: _busy ? 'sheets_quota_busy' : 'ensure_columns_failed', Skill_Or_Endpoint: _busy ? 'ensure_columns/' + tab : tab, Success: 'FALSE', Notes: `columns=${(columns || []).join(',')} err=${String((e && e.message) || e)}` }); } catch (le) { console.error('ensureColumns: could not log the failure to Ops_Telemetry (the original error is still thrown):', tab, le && le.message); }
+      // Nov 17 2026 (silent-failure burn-down phase 6): a real failure (not the calm quota-busy one) also goes to the failure ledger, once per tab per isolate,
+      // so the ~70 call sites that swallow this throw are no longer silent. reportFailure writes through ensureTab, never back through here.
+      if (!_busy && typeof softFail === 'function') await softFail(env, 'ensureColumns:' + tab, e, { req: __ensureColsReq, severity: 'P1', ref: tab, source: 'write', context: 'columns=' + (columns || []).join(',') });
     }
     throw e;
   }
@@ -33557,7 +37367,7 @@ async function qbLookupExisting(env, kind, displayName, email, token) {
     // normal shape here. Choosing between those puts an invoice on the wrong ledger, so
     // strong is offered as a SUGGESTION on the mapping screen and nothing more.
     if (m && m.confidence === 'exact') return m.id;
-  } catch (e) { /* fall through to the direct query */ }
+  } catch (e) { /* silent-ok: falls through to the direct QuickBooks query below */ }
 
   try {
     const type = kind === 'vendor' ? 'Vendor' : 'Customer';
@@ -33565,7 +37375,7 @@ async function qbLookupExisting(env, kind, displayName, email, token) {
     const data = await qbApi(env, `query?query=${q}&minorversion=73`, 'GET', null, token);
     const rows = (data && data.QueryResponse && data.QueryResponse[type]) || [];
     if (rows.length === 1 && rows[0].Id) return rows[0].Id;   // exactly one, or don't guess
-  } catch (e) { /* fall through to create */ }
+  } catch (e) { await softFail(env, 'qbLookupExisting:query', e, { severity: 'P1', ref: String(kind || ''), source: 'qbo', context: 'the QuickBooks lookup failed, so a new record may be created instead of reusing an existing one' }); }
 
   return null;
 }
@@ -33588,7 +37398,7 @@ async function qbFindOrCreateCustomer(env, owner, displayName, token) {
         // Stop rather than guess — the mapping screen is where this gets settled.
         throw new Error(`"${dn}" matches QuickBooks #${found}, but that customer is already linked to "${qbOwnerDisplayName(clash)}". Sort it out on the QB Mapping screen.`);
       }
-      try { await updateRow(env, 'Owners', owner.ID, { QBO_Customer_ID: found }); } catch (e) {}
+      try { await updateRow(env, 'Owners', owner.ID, { QBO_Customer_ID: found }); } catch (e) { await softFail(env, 'qbFindOrCreateCustomer:linkFound', e, { severity: 'P1', ref: String(owner.ID), source: 'write', context: 'the QuickBooks customer was found but the owner row was not linked to it' }); }
     }
     return found;
   }
@@ -33611,7 +37421,7 @@ async function qbFindOrCreateCustomer(env, owner, displayName, token) {
   const r = await qbApi(env, 'customer?minorversion=73', 'POST', payload, token);
   const id = r?.Customer?.Id || qbDupId(r);
   if (!id) throw new Error(qbFault(r) || 'could not create QB customer');
-  if (owner.ID) { try { await updateRow(env, 'Owners', owner.ID, { QBO_Customer_ID: id }); } catch (e) {} }
+  if (owner.ID) { try { await updateRow(env, 'Owners', owner.ID, { QBO_Customer_ID: id }); } catch (e) { await softFail(env, 'qbFindOrCreateCustomer:linkCreated', e, { severity: 'P1', ref: String(owner.ID), source: 'write', context: 'the QuickBooks customer was created but the owner row was not linked to it, so the next send may create another' }); } }
   return id;
 }
 
@@ -33663,7 +37473,7 @@ async function qbFindOrCreateVendor(env, vendor, displayName, token) {
       if (clash) {
         throw new Error(`"${dn}" matches QuickBooks #${found}, but that vendor is already linked to "${qbVendorDisplayName(clash)}". Sort it out on the QB Mapping screen.`);
       }
-      try { await updateRow(env, 'Vendors', vendor.ID, { QBO_Vendor_ID: found }); } catch (e) {}
+      try { await updateRow(env, 'Vendors', vendor.ID, { QBO_Vendor_ID: found }); } catch (e) { await softFail(env, 'qbFindOrCreateVendor:linkFound', e, { severity: 'P1', ref: String(vendor.ID), source: 'write', context: 'the QuickBooks vendor was found but the vendor row was not linked to it' }); }
     }
     // Push billing email/address/tax ID (Phase 1 onboarding, brief section 3b) onto a vendor
     // that already has a linked QuickBooks Vendor — a brand-new vendor gets these baked into
@@ -33683,7 +37493,7 @@ async function qbFindOrCreateVendor(env, vendor, displayName, token) {
   const r = await qbApi(env, 'vendor?minorversion=73', 'POST', payload, token);
   const id = r?.Vendor?.Id || qbDupId(r);
   if (!id) throw new Error(qbFault(r) || 'could not create QB vendor');
-  if (vendor.ID) { try { await updateRow(env, 'Vendors', vendor.ID, { QBO_Vendor_ID: id }); } catch (e) {} }
+  if (vendor.ID) { try { await updateRow(env, 'Vendors', vendor.ID, { QBO_Vendor_ID: id }); } catch (e) { await softFail(env, 'qbFindOrCreateVendor:linkCreated', e, { severity: 'P1', ref: String(vendor.ID), source: 'write', context: 'the QuickBooks vendor was created but the vendor row was not linked to it, so the next bill may create another' }); } }
   return id;
 }
 
@@ -33918,7 +37728,7 @@ async function payAuthLog(env, result, detail, amount, by, idem) {
     await ensureColumns(env, PAY_AUTH_LOG_TAB, PAY_AUTH_LOG_COLS);
     await addRow(env, PAY_AUTH_LOG_TAB, { Timestamp: new Date().toISOString(), Result: result, Detail: String(detail || '').slice(0, 300), Amount: amount != null ? String(amount) : '', By: String(by || 'hub'), Idem: String(idem || '').slice(0, 80) });
     return true;
-  } catch (_) { return false; }
+  } catch (e) { await softFail(env, 'payAuthLog', e, { severity: 'P0', ref: String(idem || ''), source: 'write', context: 'a payment or mark-paid event could not be written to the payment log, so there is no durable record of it' }); return false; }
 }
 
 // POST /qb/pay-bills { bill_ids:[qbBillId,...], pay_account_id, passphrase, preview?, by? }
@@ -33965,7 +37775,7 @@ async function qbPayBills(env, body) {
     try {
       const ar = await qbApi(env, `account/${encodeURIComponent(payAcct)}?minorversion=73`, 'GET', null, token);
       payAcctName = (ar && ar.Account && ar.Account.Name) || '';
-    } catch (_) { /* name is cosmetic for the preview */ }
+    } catch (_) { /* silent-ok: the account name is cosmetic in the preview */ }
   }
 
   if (preview) {
@@ -34048,7 +37858,7 @@ async function qbPayBills(env, body) {
       }
     } catch (e) {
       // The QuickBooks payment already succeeded, so this must never look like a payment failure — but it is NOT silent.
-      try { await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_paid_text_failed', Skill_Or_Endpoint: '/qb/pay-bills', Success: 'FALSE', Notes: String((e && e.message) || e).slice(0, 300) }); } catch (_) {}
+      try { await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_paid_text_failed', Skill_Or_Endpoint: '/qb/pay-bills', Success: 'FALSE', Notes: String((e && e.message) || e).slice(0, 300) }); } catch (_) { /* silent-ok: the vendor text failure is already shown on each result below */ }
       for (const r of paidResults) if (!r.vendor_text) r.vendor_text = { sent: false, reason: 'text failed: ' + String((e && e.message) || e).slice(0, 120) };
     }
   }
@@ -34066,10 +37876,10 @@ async function vendorPaidJobs(env, qbBillIds) {
   const out = { jobs: [], unresolved: [] };
   if (!ids.length) return out;
   const [vbs, irs, mss, wos, props, units] = await Promise.all([
-    fetchTab(env, 'Vendor_Bills').catch(() => []), fetchTab(env, 'Invoice_Review').catch(() => []), fetchTab(env, 'Payment_Milestones').catch(() => []),
+    fetchTabSoft(env, 'Vendor_Bills', { where: 'vendorPaidJobs:Vendor_Bills', severity: 'P1' }).then(r => r.rows), fetchTabSoft(env, 'Invoice_Review', { where: 'vendorPaidJobs:Invoice_Review', severity: 'P1', optional: true }).then(r => r.rows), fetchTabSoft(env, 'Payment_Milestones', { where: 'vendorPaidJobs:Payment_Milestones', severity: 'P1', optional: true }).then(r => r.rows),
     fetchTab(env, 'Work_Orders'), fetchTab(env, 'Properties'), fetchTab(env, 'Units'),
   ]);
-  const scopes = mss.length ? await fetchTab(env, 'Scopes').catch(() => []) : [];
+  const scopes = mss.length ? (await fetchTabSoft(env, 'Scopes', { where: 'vendorPaidJobs:Scopes', severity: 'P1' })).rows : [];
   for (const id of ids) {
     let woId = '';
     const vb = vbs.find(b => String(b.QB_Bill_ID || '').trim() === id); if (vb) woId = String(vb.WO_ID || '');
@@ -34088,7 +37898,7 @@ async function vendorPaidMessage(env, o) {
   const parts = Array.from(new Set(j.jobs.map(x => x.text)));
   for (const id of j.unresolved) parts.push('bill ' + id);
   const jobs = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : (parts[0] || 'your recent work');
-  let tpl = null; try { tpl = await getMessageTemplate(env, 'vendor_paid', 'sms'); } catch (_) {}
+  let tpl = null; try { tpl = await getMessageTemplate(env, 'vendor_paid', 'sms'); } catch (e) { await softFail(env, 'vendorPaidMessage:template', e, { severity: 'P2', ref: 'vendor_paid', source: 'read', context: 'the vendor paid text used the built-in wording because the saved template could not be read' }); }
   const def = DEFAULT_MESSAGE_TEMPLATES.find(t => t.Message_Type === 'vendor_paid' && t.Channel === 'sms');
   const text = renderTemplate(tpl ? tpl.Body : def.Body, { FirstName: vendorFirstName(vendor), Amount: fmtMoney(amount), Jobs: jobs, HubUrl: HUB_URL }).replace(/\s+/g, ' ').trim();
   return { text, jobs: j.jobs, unresolved: j.unresolved };
@@ -34115,7 +37925,7 @@ async function qbNotifyVendorPaid(env, body) {
   if (!vendor.Phone) return json({ ok: false, preview, error: (vendor.Name || 'This vendor') + ' has no phone number — no text can be sent.', message: m.text, warnings }, 400);
   if (preview) return json({ ok: true, preview: true, to: vendor.Name || '', phone: vendor.Phone, message: m.text, warnings });
   const r = await smsGatedSend(env, { message_type: 'vendor_paid', recipient_type: 'vendor', vendor, message_body: m.text });
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_paid_text', Skill_Or_Endpoint: '/qb/notify-vendor-paid', Success: r.sent || r.held_for_quiet_hours ? 'TRUE' : 'FALSE', Notes: ('vendor=' + vendor.ID + ' amount=' + amount + ' bills=' + ids.join(',') + ' ' + (r.gate_snapshot || '')).slice(0, 300) }); } catch (_) {}
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_paid_text', Skill_Or_Endpoint: '/qb/notify-vendor-paid', Success: r.sent || r.held_for_quiet_hours ? 'TRUE' : 'FALSE', Notes: ('vendor=' + vendor.ID + ' amount=' + amount + ' bills=' + ids.join(',') + ' ' + (r.gate_snapshot || '')).slice(0, 300) }); } catch (_) { /* silent-ok: telemetry is best effort, the send result is returned to the caller */ }
   const sent = !!r.sent, held = !!r.held_for_quiet_hours;
   return json({ ok: sent || held, sent, held, test_mode: !!r.test_mode, message: m.text, warnings,
     error: (sent || held) ? '' : ('Text not sent: ' + String(r.error || r.gate_snapshot || 'blocked by the SMS gate')) });
@@ -34436,7 +38246,7 @@ async function qbInvoiceLineDuplicates(env, token, amount, candidates) {
           matches.push({ invoice_id: String(inv.Id), doc: inv.DocNumber || '', date: inv.TxnDate, amount: Number(line.Amount || 0), description: String(line.Description || '').slice(0, 120) });
         }
       }
-    } catch (e) { /* one bad invoice open must not kill the rest of this receipt's check */ }
+    } catch (e) { await softFail(env, 'qbInvoiceLineDuplicates:openInvoice', e, { severity: 'P2', ref: String(cand.Id || ""), source: 'qbo', context: 'one invoice could not be opened, so a duplicate on it may be missed' }); }
   }
   return matches;
 }
@@ -34448,7 +38258,7 @@ async function qbInvoiceLineDuplicates(env, token, amount, candidates) {
 // row (see receiptReconCheckDuplicatesBulk).
 async function receiptCheckDuplicatesOne(env, row, opts) {
   opts = opts || {};
-  let suggestion = null; try { suggestion = JSON.parse(row.Suggestion || 'null'); } catch (_) {}
+  let suggestion = null; try { suggestion = JSON.parse(row.Suggestion || 'null'); } catch (e) { await softFail(env, 'receiptCheckDuplicatesOne:suggestion', e, { severity: 'P2', ref: String(row.ID || ''), source: 'parse', context: 'the saved scanner suggestion is unreadable, so the duplicate check ran without it' }); }
   const amount = row.Total, date = row.Receipt_Date;
   const propertyId = (suggestion && suggestion.property && suggestion.property.id) || '';
   const evidence = [];
@@ -34462,7 +38272,17 @@ async function receiptCheckDuplicatesOne(env, row, opts) {
         reason: `Same amount ($${(+d.amount || 0).toFixed(2)}), date (${d.date}), and store already logged as a Receipts entry${d.wo_id ? ' on WO ' + d.wo_id : ''} at this property.`,
       });
     }
-  } catch (e) { /* best-effort — a Receipts read failure shouldn't block the QB checks below */ }
+  } catch (e) { await softFail(env, 'receiptCheckDuplicatesOne:receipts', e, { severity: 'P1', ref: String(row.ID || ''), source: 'read', context: 'the Receipts tab could not be read, so a duplicate of an existing receipt may be missed' }); }
+
+  // Nov 17 2026 (brief 4c): the other Receipt_Recon_Queue rows, pending ones included (the check used to ignore the queue
+  // entirely, which is why two scans of the same $43.23 Home Depot receipt read "no matching entries"). Same amount, date within
+  // 3 days, fuzzy store, or the same vendor invoice number. A failed read is reported, never swallowed.
+  try {
+    const queueRows = opts.queueRows || await fetchTab(env, 'Receipt_Recon_Queue');
+    for (const s of receiptDupSignals({ total: amount, date, store: row.Vendor, invoice: row.Invoice_Number }, [], queueRows, { selfQueueId: row.ID })) {
+      evidence.push({ signal: 'other_queue_row', queue_id: s.queue_id, status: s.status, amount: s.amount, date: s.date, store: s.store, by: s.by, reason: s.reason });
+    }
+  } catch (e) { evidence.push({ signal: 'qb_check_error', reason: 'Could not compare with the other queue rows: ' + (e && e.message || e) }); }
 
   if (Number(amount) > 0 && date) {
     try {
@@ -34518,13 +38338,13 @@ async function receiptReconCheckDuplicatesBulk(env, body) {
   await ensureColumns(env, 'Receipt_Recon_Queue', ['Duplicate_Evidence_JSON', 'Duplicate_Checked_Date']);
   let token = null, allInvoices = null;
   try { token = await qbAccessToken(env); allInvoices = await qbAllInvoicesRaw(env, token); }
-  catch (e) { /* per-row calls below fall back to fetching their own token/list on a miss */ }
+  catch (e) { await softFail(env, 'receiptReconCheckDuplicatesBulk:qbPrefetch', e, { severity: 'P2', ref: '', source: 'qbo', context: 'the QuickBooks invoice list could not be fetched up front; each row fetches its own' }); }
   const results = [];
   for (const id of ids) {
     const row = rows.find(r => String(r.ID) === String(id));
     if (!row) { results.push({ id, error: 'not found' }); continue; }
     try {
-      const evidence = await receiptCheckDuplicatesOne(env, row, { token, allInvoices });
+      const evidence = await receiptCheckDuplicatesOne(env, row, { token, allInvoices, queueRows: rows });
       await updateRow(env, 'Receipt_Recon_Queue', id, {
         Duplicate_Evidence_JSON: JSON.stringify(evidence).slice(0, 8000),
         Duplicate_Checked_Date: new Date().toISOString(),
@@ -34701,7 +38521,7 @@ async function receiptDuplicateAuditBuildIndex(env, body) {
     if (offset === 0 && body.reset !== false) {
       // Fresh run — clear stale rows from a previous audit before repopulating, so a second run
       // never double-counts an invoice's lines against themselves.
-      try { await sheetsRequest(env, 'POST', '/values/QB_Invoice_Line_Cache!A2:Z100000:clear', {}); } catch (_) { /* best-effort — a failed clear just means old + new rows coexist until the next reset */ }
+      try { await sheetsRequest(env, 'POST', '/values/QB_Invoice_Line_Cache!A2:Z100000:clear', {}); } catch (e) { await softFail(env, 'receiptDuplicateAuditBuildIndex:clear', e, { severity: 'P2', ref: '', source: 'write', context: 'the old invoice-line cache could not be cleared, so old and new rows coexist' }); }
     }
     const batch = invoices.slice(offset, offset + limit);
     const newRows = [];
@@ -34711,7 +38531,7 @@ async function receiptDuplicateAuditBuildIndex(env, body) {
       try {
         const full = await qbApi(env, `invoice/${inv.Id}?minorversion=73`, 'GET', null, token);
         for (const l of qbInvoiceLineCacheRows(full && full.Invoice)) { newRows.push(l); lineCount++; }
-      } catch (e) { /* one bad invoice open must not kill the rest of this batch */ }
+      } catch (e) { await softFail(env, 'receiptDuplicateAuditBuildIndex:openInvoice', e, { severity: 'P2', ref: String(inv.Id || ""), source: 'qbo', context: 'one invoice could not be opened, so its lines are missing from the duplicate index' }); }
     }
     if (newRows.length) {
       const cached = new Date().toISOString();
@@ -34803,7 +38623,7 @@ async function receiptDuplicateAuditFlags(env, url) {
   const status = url && url.searchParams.get('status');
   const [rows, receipts] = await Promise.all([
     fetchTab(env, 'Receipt_Duplicate_Audit'),
-    fetchTab(env, 'Receipts').catch(() => []),
+    fetchTabSoft(env, 'Receipts', { where: 'receiptDuplicateAuditFlags:Receipts', severity: 'P2' }).then(r => r.rows),
   ]);
   let out = rows.filter(r => r.Active !== 'FALSE');
   if (status && status !== 'all') out = out.filter(r => (r.Status || 'pending') === status);
@@ -34815,7 +38635,7 @@ async function receiptDuplicateAuditFlags(env, url) {
       return {
         id: f.ID, receipt_id: f.Receipt_ID, wo_id: f.WO_ID, store: f.Store, receipt_date: f.Receipt_Date,
         amount: Number(f.Amount) || 0, match_count: Number(f.Match_Count) || 0,
-        matches: (() => { try { return JSON.parse(f.Matches_JSON || '[]'); } catch (_) { return []; } })(),
+        matches: parseJsonCell(f.Matches_JSON, [], { env, where: 'receiptDuplicateAuditFlags:matches', ref: String(f.ID || ''), severity: 'P2' }),
         status: f.Status || 'pending', flagged_date: f.Flagged_Date || '', reviewed_date: f.Reviewed_Date || '',
         image_attached: img.image_attached, image_url: img.image_url,
       };
@@ -35061,9 +38881,9 @@ function sanitizeCustomerText(text) {
   return String(text || '').split(/\r?\n/).map(l => l.trim()).filter(l => l && !looksLikeAccessDetail(l)).join('\n');
 }
 
-function parseChecklistItems(raw) {
+function parseChecklistItems(raw, env, ref) {
   let arr = raw;
-  if (typeof raw === 'string') { try { arr = JSON.parse(raw || '[]'); } catch (_) { return []; } }
+  if (typeof raw === 'string') arr = parseJsonCell(raw, [], { env, where: 'parseChecklistItems', ref: String(ref || ''), severity: 'P1' });
   if (!Array.isArray(arr)) return [];
   return arr.filter(it => it && String(it.t || '').trim()).map(it => ({
     t: String(it.t).trim(),
@@ -35093,9 +38913,9 @@ function checklistItemPastTense(item) {
 
 // What the customer may read about the work. lines = past-tense items to print; excluded = reason-coded
 // items left off (flagged to the sender); withheld = items whose text looked like an access detail.
-function workDoneFromChecklist(raw) {
+function workDoneFromChecklist(raw, env, ref) {
   const lines = [], excluded = [], withheld = [];
-  parseChecklistItems(raw).forEach(it => {
+  parseChecklistItems(raw, env, ref).forEach(it => {
     if (it.code) { excluded.push({ t: it.t, code: it.code, why: it.why }); return; }
     if (looksLikeAccessDetail(it.t) || looksLikeAccessDetail(it.d)) { withheld.push({ t: it.t }); return; }
     const line = checklistItemPastTense(it);
@@ -35105,14 +38925,14 @@ function workDoneFromChecklist(raw) {
 }
 
 // "Work completed:\n• a\n• b" — '' when no checklist item qualifies.
-function workDoneBlock(wo) {
-  const wd = workDoneFromChecklist(wo && wo.Checklist);
+function workDoneBlock(wo, env) {
+  const wd = workDoneFromChecklist(wo && wo.Checklist, env, wo && wo.ID);
   return wd.lines.length ? ('Work completed:\n' + wd.lines.map(l => '• ' + l).join('\n')) : '';
 }
 
 // Preview warnings about a checklist-backed invoice (excluded / withheld items).
-function workDoneWarnings(wo) {
-  const wd = workDoneFromChecklist(wo && wo.Checklist);
+function workDoneWarnings(wo, env) {
+  const wd = workDoneFromChecklist(wo && wo.Checklist, env, wo && wo.ID);
   const out = [];
   const label = { na: 'not applicable', separate: 'separate work order', estimate: 'needs estimate', access: "couldn't access", parts: 'needs parts' };
   if (wd.excluded.length) out.push('ℹ ' + wd.excluded.length + ' checklist item' + (wd.excluded.length === 1 ? ' is' : 's are') + ' left OFF the invoice because the vendor gave a reason: ' + wd.excluded.map(e => '"' + e.t + '" (' + (label[e.code] || e.code) + ')').join('; ') + '.');
@@ -35136,8 +38956,8 @@ async function scopeWorkDoneForInvoice(env, s) {
   try {
     const wo = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID);
     if (!wo) { out.warnings.push('⚠ The linked work order ' + s.WO_ID + ' was not found, so the final invoice cannot list the work completed.'); return out; }
-    out.block = workDoneBlock(wo);
-    workDoneWarnings(wo).forEach(w => out.warnings.push(w));
+    out.block = workDoneBlock(wo, env);
+    workDoneWarnings(wo, env).forEach(w => out.warnings.push(w));
     if (!out.block) out.warnings.push('⚠ Work order ' + s.WO_ID + ' has no usable checklist items, so the final invoice will not list the work completed. Add them to the checklist first if the customer should read them.');
   } catch (e) {
     out.warnings.push('⚠ Could not read work order ' + s.WO_ID + ' (' + String((e && e.message) || e).slice(0, 120) + '), so the work-completed list is missing from this invoice.');
@@ -35145,7 +38965,7 @@ async function scopeWorkDoneForInvoice(env, s) {
   return out;
 }
 
-function buildLaborDescription(billRow, timeEntries, wo) {
+function buildLaborDescription(billRow, timeEntries, wo, env) {
   const billId = String((billRow && billRow.ID) || '').trim();
   const parts = [];
   const billDesc = englishOnly((billRow && billRow.Invoice_Description) || '').trim();   // customer-facing = English (Sep 28 2026): [ES]/[EN] tags resolve to the EN half
@@ -35156,7 +38976,7 @@ function buildLaborDescription(billRow, timeEntries, wo) {
     .forEach(e => parts.push(laborEntryText(e)));
   // Nov 2 2026: the checklist (what was actually done) follows anything the vendor typed, and replaces
   // the generic work-order text. That fallback text never carries access codes onto an invoice.
-  const doneBlock = workDoneBlock(wo);
+  const doneBlock = workDoneBlock(wo, env);
   if (parts.length) return parts.join('; ') + (doneBlock ? '\n' + doneBlock : '');
   if (doneBlock) return doneBlock;
   return sanitizeCustomerText((wo && (wo.Invoice_Memo || wo.Description)) || '');
@@ -35171,6 +38991,105 @@ function laborDescriptionIsGeneric(billRow, timeEntries) {
   const list = (Array.isArray(timeEntries) ? timeEntries : []).filter(e => e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId);
   if (!list.some(e => isTrueish(e.Billable) || String(e.Role || '').toLowerCase() === 'vendor')) return false;   // no billable hours: nothing to explain
   return !list.some(e => laborEntryText(e));
+}
+
+// Nov 24 2026 (queue #266): the narrow gap left after the Nov 2 work-done list. A vendor-bill invoice where the bill has no
+// Invoice_Description, no time entry on it says anything, and the work order has no checklist: the owner would read only the generic
+// work order text. Pure. Standalone invoices are out of scope (they carry their own text).
+function invoiceSummaryNeeded(billRow, timeEntries, wo, env) {
+  const billId = String((billRow && billRow.ID) || '').trim();
+  if (!billId) return false;
+  if (String((billRow && billRow.Standalone) || '').toUpperCase() === 'TRUE') return false;
+  if (englishOnly((billRow && billRow.Invoice_Description) || '').trim()) return false;
+  const list = (Array.isArray(timeEntries) ? timeEntries : []).filter(e => e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId);
+  if (list.some(e => laborEntryText(e))) return false;
+  if (workDoneBlock(wo, env)) return false;
+  return true;
+}
+
+// Pure. Only customer-safe facts: the sanitized work order description, the trade, the completion date and what the vendor typed
+// about materials from the truck. Never amounts, vendor cost or name, tenant name or phone, internal notes, access details.
+function invoiceSummaryInputs(wo, billRow) {
+  const description = sanitizeCustomerText((wo && (wo.Invoice_Memo || wo.Description)) || '').slice(0, 600);
+  const truck = sanitizeCustomerText(englishOnly((billRow && billRow.Truck_Desc) || '')).slice(0, 300);
+  const done = String((wo && wo.Completed_Date) || '').split('T')[0];
+  const facts = { description, trade: String((wo && wo.Trade) || '').trim(), completed: /^\d{4}-\d{2}-\d{2}$/.test(done) ? done : '', materials_from_truck: truck };
+  // Thin = nothing beyond a one-line description. No AI call is made for thin input (it would only invent detail).
+  const lineCount = description ? description.split('\n').length : 0;
+  const thin = !(truck || lineCount > 1 || description.length >= 120);
+  return { facts, thin };
+}
+
+// Pure. Strips markdown, caps at 400 characters at a sentence or word end, and refuses anything that looks like an access detail,
+// a price or a phone number. Returns { text, reason }.
+function invoiceSummaryClean(text) {
+  let t = String(text == null ? '' : text).replace(/```[a-z]*|```/gi, ' ').replace(/[*_#>`~]+/g, '').replace(/^\s*[-•]\s*/gm, '').replace(/\s*\n+\s*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  t = t.replace(/^(summary|draft)\s*:\s*/i, '').trim();
+  if (t.length > 400) {
+    const cut = t.slice(0, 400);
+    const stop = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('.'));
+    t = stop > 120 ? cut.slice(0, stop + 1) : cut.replace(/\s+\S*$/, '') + '…';
+  }
+  if (!t) return { text: '', reason: 'The draft came back empty.' };
+  if (/\$\s*\d|\b\d{3}[-.\s]\d{3,4}[-.\s]?\d{0,4}\b/.test(t)) return { text: '', reason: 'The draft carried a price or phone number, so it was thrown away. Type the summary instead.' };
+  if (looksLikeAccessDetail(t)) return { text: '', reason: 'The draft looked like it carried an access detail, so it was thrown away. Type the summary instead.' };
+  return { text: t, reason: '' };
+}
+
+// POST /invoice/draft-summary { ir_id } (admin only, writes nothing). One routeAI call at most; a paused AI or a failed call answers calmly
+// and never blocks sending the invoice.
+async function invoiceDraftSummary(env, body) {
+  const irId = String((body && (body.ir_id || body.id)) || '').trim();
+  if (!irId) return json({ ok: false, error: 'ir_id is required' }, 400);
+  const [irRows, wos, bills, entries] = await fetchTabs(env, ['Invoice_Review', 'Work_Orders', 'Vendor_Bills', 'Time_Entries']);
+  const ir = irRows.find(r => String(r.ID) === irId);
+  if (!ir) return json({ ok: false, error: 'Invoice_Review row not found' }, 404);
+  const billRow = bills.find(b => String(b.ID) === String(ir.Bill_ID));
+  if (!billRow) return json({ ok: false, error: 'No vendor bill is linked to this invoice review row, so there is nothing to describe.' }, 404);
+  const wo = findWO(wos, ir.WO_ID) || {};
+  const woEntries = entries.filter(e => String(e.WO_ID) === String(ir.WO_ID));
+  if (!invoiceSummaryNeeded(billRow, woEntries, wo, env)) return json({ ok: true, needed: false, draft: '', reason: 'This invoice already says what was done.' });
+  const inp = invoiceSummaryInputs(wo, billRow);
+  if (inp.thin) return json({ ok: true, needed: true, draft: '', reason: 'Not enough detail on the work order to draft a summary. Type one below.' });
+  const prompt = 'Write 1 to 3 short sentences, in plain past tense, telling a property owner what work was done on their property. '
+    + 'Use ONLY the facts below. Do not add anything that is not stated. Do not mention prices, names, phone numbers, codes, or promises. English only. No lists, no markdown.\n\nFACTS (JSON):\n' + JSON.stringify(inp.facts);
+  let out;
+  try {
+    out = await routeAI(env, { type: 'invoice_summary', prompt, maxTokens: 250, customerFacing: true, source: 'invoice-draft-summary' });
+  } catch (e) {
+    if (aiCreditIsPausedError(e)) return json({ ok: true, needed: true, draft: '', paused: true, reason: 'AI drafting is paused right now. Type the summary below; sending the invoice is not affected.' });
+    await logTelemetry(env, { Source: 'invoice-draft-summary', Job_Type: 'invoice_summary_failed', Skill_Or_Endpoint: '/invoice/draft-summary', Success: 'FALSE', Notes: 'ir=' + irId + ' bill=' + String(billRow.ID) + ' ' + String((e && e.message) || e).slice(0, 180) });
+    return json({ ok: true, needed: true, draft: '', error: 'Could not draft a summary (' + String((e && e.message) || e).slice(0, 120) + '). Type one below; sending the invoice is not affected.' });
+  }
+  const c = invoiceSummaryClean(out && out.result);
+  if (!c.text) return json({ ok: true, needed: true, draft: '', reason: c.reason });
+  return json({ ok: true, needed: true, draft: c.text, reason: '', model_used: out.model_used });
+}
+
+// POST /invoice/draft-summary/use { ir_id, text, draft? } (admin only). Saves the approved text onto the bill's Invoice_Description with a
+// verified write. Never overwrites a description that is already there. Nothing is sent to QuickBooks.
+async function invoiceDraftSummaryUse(env, body) {
+  const irId = String((body && (body.ir_id || body.id)) || '').trim();
+  const text = String((body && body.text) || '').trim();
+  if (!irId) return json({ ok: false, error: 'ir_id is required' }, 400);
+  if (!text) return json({ ok: false, error: 'The summary is empty, so nothing was saved.' }, 400);
+  if (text.length > 600) return json({ ok: false, error: 'The summary is ' + text.length + ' characters; keep it under 600.' }, 400);
+  if (looksLikeAccessDetail(text)) return json({ ok: false, error: 'That text looks like it has an access code or lockbox detail. Take it out; it would print on the owner invoice.' }, 400);
+  const irRows = await fetchTab(env, 'Invoice_Review');
+  const ir = irRows.find(r => String(r.ID) === irId);
+  if (!ir || !String(ir.Bill_ID || '').trim()) return json({ ok: false, error: 'No vendor bill is linked to this invoice review row.' }, 404);
+  const billRow = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === String(ir.Bill_ID));
+  if (!billRow) return json({ ok: false, error: 'Vendor bill ' + ir.Bill_ID + ' was not found.' }, 404);
+  if (englishOnly(billRow.Invoice_Description || '').trim()) return json({ ok: false, error: 'This bill already has an Invoice Description, so nothing was changed. Reload the preview.' }, 409);
+  await ensureColumns(env, 'Vendor_Bills', ['Invoice_Description']);
+  try { await updateRowVerified(env, 'Vendor_Bills', billRow.ID, { Invoice_Description: text }); }
+  catch (e) {
+    await logTelemetry(env, { Source: 'invoice-draft-summary', Job_Type: 'invoice_summary_used', Skill_Or_Endpoint: '/invoice/draft-summary/use', Success: 'FALSE', Notes: 'bill=' + billRow.ID + ' ' + String((e && e.message) || e).slice(0, 180) });
+    return json({ ok: false, error: 'The summary was not saved: ' + String((e && e.message) || e).slice(0, 160) }, 500);
+  }
+  const edited = body.draft !== undefined && String(body.draft || '').trim() !== text;
+  await logTelemetry(env, { Source: 'invoice-draft-summary', Job_Type: 'invoice_summary_used', Skill_Or_Endpoint: '/invoice/draft-summary/use', Success: 'TRUE', Notes: 'bill=' + billRow.ID + ' chars=' + text.length + ' edited=' + (edited ? 'yes' : 'no') + (body.draft ? '' : ' typed_by_hand') });
+  return json({ ok: true, saved: true, bill_id: billRow.ID, chars: text.length, edited });
 }
 
 // Async pre-pass for the invoice builders (Sep 28 2026): returns COPIES of the bill row and time
@@ -35229,7 +39148,7 @@ function hubVisitLaborLines(timeEntries, laborAmt, tradeName, wo, ir, itemRef) {
   });
 }
 
-function buildInvoiceLines(ir, billRow, trade, tradeName, wo, itemRefOverride, ownReceipts, timeEntries) {
+function buildInvoiceLines(ir, billRow, trade, tradeName, wo, itemRefOverride, ownReceipts, timeEntries, env) {
   // An override is used when REPAIRING an existing invoice: the wording changes, the
   // account it posted to must not. Trade resolution has changed since some invoices were
   // sent, and moving posted revenue between income accounts is a separate decision.
@@ -35237,7 +39156,7 @@ function buildInvoiceLines(ir, billRow, trade, tradeName, wo, itemRefOverride, o
   const lines = [];
   let materialsTotal = 0;
   let receipts = [];
-  try { receipts = JSON.parse(billRow?.Receipts_JSON || '[]'); } catch (e) {}
+  receipts = parseJsonCell(billRow?.Receipts_JSON, [], { env, where: 'buildInvoiceLines:Receipts_JSON', ref: String((billRow && billRow.ID) || ''), severity: 'P1' });
   if (Array.isArray(receipts)) {
     for (const rc of receipts) {
       const amt = +(Number(rc && rc.amount) || 0).toFixed(2);
@@ -35292,7 +39211,7 @@ function buildInvoiceLines(ir, billRow, trade, tradeName, wo, itemRefOverride, o
   // Landscaping" tells them nothing about the job.
   // Slice the description, not the joined string — otherwise a long one takes the
   // "— WO 1062" reference off the end with it.
-  const workDesc = buildLaborDescription(billRow, timeEntries, wo).slice(0, 3800);
+  const workDesc = buildLaborDescription(billRow, timeEntries, wo, env).slice(0, 3800);
   const labelParts = [tradeName];
   if (workDesc) labelParts.push(workDesc);
   labelParts.push('WO ' + (ir.WO_ID || ''));
@@ -35433,7 +39352,7 @@ async function qbUploadAttachable(env, qbToken, entityType, entityId, filename, 
 // Best-effort — every failure is a warning, never blocks the send.
 async function qbAttachReceipts(env, qbToken, invoiceId, billId, billRow, warnings) {
   let receipts = [];
-  try { receipts = JSON.parse((billRow && billRow.Receipts_JSON) || '[]'); } catch (e) {}
+  receipts = parseJsonCell(billRow && billRow.Receipts_JSON, [], { env, where: 'qbAttachReceipts:Receipts_JSON', ref: String((billRow && billRow.ID) || ''), severity: 'P1' });
   const withUrl = (Array.isArray(receipts) ? receipts : []).filter(r => r && r.url);
   if (!withUrl.length) return;
   let gtoken;
@@ -35576,7 +39495,7 @@ async function qbSendStandaloneInvoice(env, body, ctx) {
   // One invoice/bill line per submitted line item, straight off the bill's own descriptions —
   // there is no WO description to fall back to for a standalone bill (§5).
   let receipts = [];
-  try { receipts = JSON.parse(billRow.Receipts_JSON || '[]'); } catch (e) {}
+  try { receipts = JSON.parse(billRow.Receipts_JSON || '[]'); } catch (e) { await softFail(env, 'qbSendStandaloneInvoice:receipts', e, { severity: 'P1', ref: String(billRow.ID || ''), source: 'parse', context: 'the bill receipts are unreadable, so the invoice was built without receipt lines or attachments' }); }
   const itemRef = { value: trade.item };
   const invLines = (Array.isArray(receipts) ? receipts : []).map(rc => {
     const amt = +(Number(rc && rc.amount) || 0).toFixed(2);
@@ -35671,7 +39590,7 @@ async function qbSendStandaloneInvoice(env, body, ctx) {
 
   const billNotOwed = vendorCost <= 0 || vendorInHouse;
   const status = ((invoiceId || billToRidgeco) && (billId || billNotOwed)) ? 'sent' : (invoiceId || billId) ? 'partial' : 'pending';
-  try { await ensureColumns(env, 'Invoice_Review', ['QB_Bill_To', 'QB_In_House', 'QB_Invoice_Number', 'QB_Bill_Number']); } catch (e) {}
+  try { await ensureColumns(env, 'Invoice_Review', ['QB_Bill_To', 'QB_In_House', 'QB_Invoice_Number', 'QB_Bill_Number']); } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
   await updateRow(env, 'Invoice_Review', ir.ID, {
     QB_Invoice_ID: invoiceId, QB_Bill_ID: billId, QB_Invoice_Status: status,
     QB_Bill_To: billToRidgeco ? 'ridgeco' : (billTo.level + (billTo.display ? ': ' + billTo.display : '')),
@@ -36443,10 +40362,10 @@ async function qbSendInvoice(env, body) {
     }
 
     const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries);
-    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries);
+    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries, env);
     if (inv.laborAmt < 0) warnings.push('Materials exceed the customer total — labor line is negative; check the bill.');
     // Nov 2 2026: checklist items left off (vendor reason code) or withheld (looked like an access code) are flagged here.
-    workDoneWarnings(wo).forEach(w => warnings.push(w));
+    workDoneWarnings(wo, env).forEach(w => warnings.push(w));
     // Oct 23 2026 (invoice 1767): say so in the preview when the customer would read only the generic work-order text
     // even though hours were billed, and point at the opt-in that copies the private notes (nothing is copied automatically).
     {
@@ -36533,7 +40452,7 @@ async function qbSendInvoice(env, body) {
 
     // Count receipts (with an image): all → customer invoice; reimbursable → also the vendor bill.
     let reimburseWithUrl = 0, allWithUrl = 0;
-    try { const _r = JSON.parse((billRow && billRow.Receipts_JSON) || '[]'); if (Array.isArray(_r)) { allWithUrl = _r.filter(x => x && x.url).length; reimburseWithUrl = _r.filter(x => x && x.pay !== 'account' && x.url).length; } } catch (e) {}
+    try { const _r = JSON.parse((billRow && billRow.Receipts_JSON) || '[]'); if (Array.isArray(_r)) { allWithUrl = _r.filter(x => x && x.url).length; reimburseWithUrl = _r.filter(x => x && x.pay !== 'account' && x.url).length; } } catch (e) { await softFail(env, 'qbSendInvoice:receipts', e, { severity: 'P1', ref: String((billRow && billRow.ID) || ''), source: 'parse', context: 'the bill receipts are unreadable, so the receipt counts and attachments on this send may be wrong' }); }
 
     // DocNumber is deliberately NOT sent — QuickBooks assigns the next number in its own
     // sequence. Supplying one here would break that sequence and collide on a re-send.
@@ -36609,7 +40528,7 @@ async function qbSendInvoice(env, body) {
             previewLoanDeduction = Math.min(computeLoanDeduction(laborPrev, previewLoanBalance), money2(vendorCost - creditVend - (depCredit ? depCredit.amount : 0)));
             if (previewLoanDeduction > 0) warnings.push(`Loan repayment: $${previewLoanDeduction.toFixed(2)} will be deducted from ${vendDisplay}'s payment (current balance $${previewLoanBalance.toFixed(2)}).`);
           }
-        } catch (e) { /* best-effort — confirm still applies/records the real deduction */ }
+        } catch (e) { await softFail(env, 'qbSendInvoice:loanPreview', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'read', context: 'the loan-repayment preview could not be calculated; confirm still applies the real deduction' }); }
       }
 
       return json({ preview: {
@@ -36640,6 +40559,7 @@ async function qbSendInvoice(env, body) {
                     loan_deduction: +previewLoanDeduction.toFixed(2), loan_balance: +previewLoanBalance.toFixed(2) },
         photo_link: photoFolderUrl,
         already:  { invoice: haveInv ? ir.QB_Invoice_ID : '', bill: haveBill ? ir.QB_Bill_ID : '' },
+        can_draft_summary: invoiceSummaryNeeded(_inEn.billRow, _inEn.timeEntries, wo, env),   // queue #266: the Hub shows "Draft a summary" under the generic-text warning
         warnings,
       }});
     }
@@ -36678,7 +40598,7 @@ async function qbSendInvoice(env, body) {
         fee: (!storedFee && !vendorInHousePre && vendorCostGross > 0) ? { on: feeOn, amount: adjPre.fee } : null,
       });
     } catch (e) {
-      try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_netting_persist_failed', Skill_Or_Endpoint: '/qb/send-invoice', Success: 'FALSE', Notes: ('ir=' + ir.ID + ' ' + String((e && e.message) || e)).slice(0, 480) }); } catch (_) {}
+      try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_netting_persist_failed', Skill_Or_Endpoint: '/qb/send-invoice', Success: 'FALSE', Notes: ('ir=' + ir.ID + ' ' + String((e && e.message) || e)).slice(0, 480) }); } catch (_) { /* silent-ok: the failure is returned to the page just below */ }
       return json({ ok: false, error: 'Could not save the billing decision on this review row (' + String((e && e.message) || e).slice(0, 140) + ') — nothing was sent to QuickBooks.', warnings }, 500);
     }
 
@@ -36751,7 +40671,7 @@ async function qbSendInvoice(env, body) {
           try {
             const cg = await qbApi(env, `customer/${encodeURIComponent(ownerQbId)}?minorversion=73`, 'GET', null, token);
             billEmail = (cg && cg.Customer && cg.Customer.PrimaryEmailAddr && cg.Customer.PrimaryEmailAddr.Address) || '';
-          } catch (e) { /* best-effort — the invoice still posts, just without a saved send-to */ }
+          } catch (e) { await softFail(env, 'qbSendInvoice:sendTo', e, { severity: 'P1', ref: String(ir.ID || ''), source: 'qbo', context: 'the invoice posted but the customer contact could not be read from QuickBooks, so no send-to was saved' }); }
         }
       }
       // Only attach a well-formed address within QuickBooks' 100-char limit. A malformed or
@@ -36792,7 +40712,7 @@ async function qbSendInvoice(env, body) {
             if (others.length) {
               warnings.push(`Invoice number ${invoiceDocNumber} is already used by invoice ${others.map(o => o.Id).join(', ')}. QuickBooks' counter has fallen behind your manual invoices — set the next number in QuickBooks or you'll keep getting duplicates.`);
             }
-          } catch (e) { /* the invoice exists; the duplicate check is advisory */ }
+          } catch (e) { await softFail(env, 'qbSendInvoice:dupNumberCheck', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'qbo', context: 'the invoice-number duplicate check could not run' }); }
         }
       }
     }
@@ -36865,7 +40785,7 @@ async function qbSendInvoice(env, body) {
               warnings.push('Fee credit: $' + used.applied.toFixed(2) + ' of the credit owed to ' + vendDisplay + ' was taken off this bill\'s deduction (credit left $' + used.balance.toFixed(2) + ').');
             } catch (e) {
               warnings.push('⚠ The bill went out with a $' + adjFinal.credit_applied.toFixed(2) + ' fee-credit line, but recording the credit as used failed (' + String((e && e.message) || e).slice(0, 120) + ') — post a matching negative entry on ' + vendDisplay + '\'s fee-credit ledger by hand or the credit will be used twice.');
-              await logTelemetry(env, { Source: 'worker', Job_Type: 'fee_credit_apply_failed', Skill_Or_Endpoint: '/qb/send-invoice', Success: 'FALSE', Notes: ('ir=' + ir.ID + ' vendor=' + vendor.ID + ' bill=' + billId + ' ' + String((e && e.message) || e)).slice(0, 400) }).catch(() => {});
+              await logTelemetry(env, { Source: 'worker', Job_Type: 'fee_credit_apply_failed', Skill_Or_Endpoint: '/qb/send-invoice', Success: 'FALSE', Notes: ('ir=' + ir.ID + ' vendor=' + vendor.ID + ' bill=' + billId + ' ' + String((e && e.message) || e)).slice(0, 400) }).catch(() => { /* silent-ok: the credit failure is already shown in the warning above */ });
             }
           }
           if (adjFinal.fee > 0) warnings.push('Instant-pay fee: send $' + adjFinal.bill_total.toFixed(2) + ' to ' + vendDisplay + ' (bill $' + money2(vendorCostGross - loanAdj.deduction).toFixed(2) + (creditVend > 0 ? ' − $' + creditVend.toFixed(2) + ' already billed' : '') + (depCredit ? ' − $' + depCredit.amount.toFixed(2) + ' deposit already paid' : '') + ' − $' + adjFinal.fee.toFixed(2) + ' fee).');
@@ -36914,7 +40834,7 @@ async function qbSendInvoice(env, body) {
         await updateWOFields(env, ir.WO_ID, { Status: 'Invoiced' });
         // The work order screen reads QBO_Invoice_Number and nothing ever wrote it.
         if (invoiceDocNumber) await updateWOFields(env, ir.WO_ID, { QBO_Invoice_Number: invoiceDocNumber });
-      } catch (e) {}
+      } catch (e) { await softFail(env, 'qbSendInvoice:markInvoiced', e, { severity: 'P1', ref: String(ir.WO_ID || ''), source: 'write', context: 'the invoice went to QuickBooks but the Work Order was not marked Invoiced or given its invoice number' }); }
     }
 
     // Signed proposal: mark its remaining payments billed (and the scope closed) so the progress-bill
@@ -36984,8 +40904,8 @@ async function qbSendCombinedInvoice(env, ctx) {
       const _rowWo = ctx.woList ? findWO(ctx.woList, r.WO_ID) : null;
       const _isAddon = !!(_rowWo && String(_rowWo.Type || '') === 'addon' && String(_rowWo.Parent_WO_ID || '').trim() && String(r.WO_ID) !== String(woId));
       const inv = _isAddon
-        ? buildInvoiceLines(Object.assign({}, r, { WO_ID: _rowWo.Parent_WO_ID }), _inEn.billRow, trade, tradeName, _rowWo, null, ownReceipts, _inEn.timeEntries)
-        : buildInvoiceLines(r, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries);
+        ? buildInvoiceLines(Object.assign({}, r, { WO_ID: _rowWo.Parent_WO_ID }), _inEn.billRow, trade, tradeName, _rowWo, null, ownReceipts, _inEn.timeEntries, env)
+        : buildInvoiceLines(r, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries, env);
       if (_isAddon) inv.lines.forEach(l => { l.Description = ('Additional work — ' + l.Description).slice(0, 4000); });
       if (inv.laborAmt < 0) warnings.push(`Bill ${r.Bill_ID || r.ID}: materials exceed its customer total — labor line is negative, check the bill.`);
 
@@ -37166,7 +41086,7 @@ async function qbSendCombinedInvoice(env, ctx) {
         fee: String(leadIr.Instant_Fee || '').trim() === '' ? { on: rowBuilds.some(rb => rb.feeOn), amount: feeTotal } : null,
       });
     } catch (e) {
-      try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_netting_persist_failed', Skill_Or_Endpoint: '/qb/send-invoice', Success: 'FALSE', Notes: ('ir=' + leadIr.ID + ' ' + String((e && e.message) || e)).slice(0, 480) }); } catch (_) {}
+      try { await logTelemetry(env, { Source: 'worker', Job_Type: 'proposal_netting_persist_failed', Skill_Or_Endpoint: '/qb/send-invoice', Success: 'FALSE', Notes: ('ir=' + leadIr.ID + ' ' + String((e && e.message) || e)).slice(0, 480) }); } catch (_) { /* silent-ok: the failure is returned to the page just below */ }
       return json({ ok: false, error: 'Could not save the billing decision on this review row (' + String((e && e.message) || e).slice(0, 140) + ') — nothing was sent to QuickBooks.', warnings }, 500);
     }
 
@@ -37220,7 +41140,7 @@ async function qbSendCombinedInvoice(env, ctx) {
         try {
           const cg = await qbApi(env, `customer/${encodeURIComponent(ownerQbId)}?minorversion=73`, 'GET', null, token);
           billEmail = (cg && cg.Customer && cg.Customer.PrimaryEmailAddr && cg.Customer.PrimaryEmailAddr.Address) || '';
-        } catch (e) {}
+        } catch (e) { await softFail(env, 'qbSendCombinedInvoice:sendTo', e, { severity: 'P1', ref: String(leadIr.ID || ''), source: 'qbo', context: 'the invoice posted but the customer contact could not be read from QuickBooks, so no send-to was saved' }); }
       }
     }
     const emailOk = billEmail.length <= 100 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(billEmail);
@@ -37249,7 +41169,7 @@ async function qbSendCombinedInvoice(env, ctx) {
           const hits = (dupR && dupR.QueryResponse && dupR.QueryResponse.Invoice) || [];
           const others = hits.filter(x => String(x.Id) !== String(invoiceId));
           if (others.length) warnings.push(`Invoice number ${invoiceDocNumber} is already used by invoice ${others.map(o => o.Id).join(', ')}.`);
-        } catch (e) {}
+        } catch (e) { await softFail(env, 'qbSendCombinedInvoice:dupNumberCheck', e, { severity: 'P2', ref: String(leadIr.ID || ''), source: 'qbo', context: 'the invoice-number duplicate check could not run' }); }
       }
     }
 
@@ -37309,7 +41229,7 @@ async function qbSendCombinedInvoice(env, ctx) {
                 warnings.push('Fee credit: $' + used.applied.toFixed(2) + ' of the credit owed to ' + rb.vendDisplay + ' was taken off this bill\'s deduction (credit left $' + used.balance.toFixed(2) + ').');
               } catch (e) {
                 warnings.push('⚠ The bill for ' + rb.vendDisplay + ' went out with a $' + rb.adj.credit_applied.toFixed(2) + ' fee-credit line, but recording the credit as used failed (' + String((e && e.message) || e).slice(0, 120) + ') — post a matching negative entry on the fee-credit ledger by hand or it will be used twice.');
-                await logTelemetry(env, { Source: 'worker', Job_Type: 'fee_credit_apply_failed', Skill_Or_Endpoint: '/qb/send-invoice', Success: 'FALSE', Notes: ('ir=' + rb.row.ID + ' vendor=' + rb.vendor.ID + ' bill=' + billId + ' ' + String((e && e.message) || e)).slice(0, 400) }).catch(() => {});
+                await logTelemetry(env, { Source: 'worker', Job_Type: 'fee_credit_apply_failed', Skill_Or_Endpoint: '/qb/send-invoice', Success: 'FALSE', Notes: ('ir=' + rb.row.ID + ' vendor=' + rb.vendor.ID + ' bill=' + billId + ' ' + String((e && e.message) || e)).slice(0, 400) }).catch(() => { /* silent-ok: the credit failure is already shown in the warning above */ });
               }
             }
             if (rb.adj.fee > 0) warnings.push('Instant-pay fee: send $' + rb.adj.bill_total.toFixed(2) + ' to ' + rb.vendDisplay + ' (bill $' + rb.vendorCost.toFixed(2) + (rb.credit > 0 ? ' − $' + rb.credit.toFixed(2) + ' already billed' : '') + (rb.dep ? ' − $' + rb.dep.amount.toFixed(2) + ' deposit already paid' : '') + ' − $' + rb.adj.fee.toFixed(2) + ' fee).');
@@ -37350,7 +41270,7 @@ async function qbSendCombinedInvoice(env, ctx) {
         try {
           await updateWOFields(env, _wid, { Status: 'Invoiced' });
           if (invoiceDocNumber) await updateWOFields(env, _wid, { QBO_Invoice_Number: invoiceDocNumber });
-        } catch (e) {}
+        } catch (e) { await softFail(env, 'qbSendCombinedInvoice:markInvoiced', e, { severity: 'P1', ref: String(_wid), source: 'write', context: 'the invoice went to QuickBooks but the Work Order was not marked Invoiced or given its invoice number' }); }
       }
     }
 
@@ -37417,11 +41337,9 @@ async function ensureDeliveryTab(env) {
 // plus today's date (ET) so the page can bucket Today / Upcoming / Needs-a-date / Done.
 async function deliveriesList(env, url) {
   await ensureDeliveryTab(env);
-  let dels = [], props = [], units = [], tenants = [];
-  try { dels    = await fetchTab(env, 'Deliveries'); } catch (e) {}
-  try { props   = await fetchTab(env, 'Properties'); } catch (e) {}
-  try { units   = await fetchTab(env, 'Units'); } catch (e) {}
-  try { tenants = await fetchTab(env, 'Tenants'); } catch (e) {}
+  const req = {}, warnings = [];
+  const rd = async tab => { const r = await fetchTabSoft(env, tab, { where: 'deliveries:read:' + tab, req, severity: 'P2' }); if (r.error) warnings.push('Could not read ' + tab + ': ' + r.error); return r.rows; };
+  const dels = await rd('Deliveries'), props = await rd('Properties'), units = await rd('Units'), tenants = await rd('Tenants');
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const out = dels.filter(d => d.Active !== 'FALSE').map(d => {
     const p = props.find(x => String(x.ID) === String(d.Property_ID));
@@ -37443,7 +41361,7 @@ async function deliveriesList(env, url) {
     };
   });
   out.sort((a, b) => String(a.expected_date || '9999').localeCompare(String(b.expected_date || '9999')));
-  return json({ today, count: out.length, deliveries: out });
+  return json({ today, count: out.length, deliveries: out, warnings });
 }
 
 // POST /delivery/add — create a delivery. If no WO is linked and we know the property,
@@ -39077,8 +42995,8 @@ async function trashUnmarkSkipped(env, body) {
 }
 
 async function trashListProperties(env) {
-  let rows = [];
-  try { rows = await fetchTab(env, 'Trash_Properties'); } catch (e) {}
+  // The page needs a bare array here, so a failed read is reported to the ledger (no shape change). Trash tabs are created on first use, so a missing tab is just empty.
+  const rows = (await fetchTabSoft(env, 'Trash_Properties', { where: 'trash:read:Trash_Properties', severity: 'P2', optional: true })).rows;
   const out = rows.filter(r => r.Active !== 'FALSE').map(r => ({
     id: r.ID, label: r.Label,
     customer_id: r.QBO_Customer_ID || '', customer_name: r.Customer_Name || '',
@@ -39174,10 +43092,9 @@ async function trashLogVisit(env, body) {
 async function trashWeek(env, url) {
   const week = trashWeekKey((url && url.searchParams.get('week')) || null);
   const pid  = (url && url.searchParams.get('property_id')) || '';
-  let props = [], visits = [], skips = [];
-  try { props  = await fetchTab(env, 'Trash_Properties'); } catch (e) {}
-  try { visits = await fetchTab(env, 'Trash_Visits'); } catch (e) {}
-  try { skips  = await fetchTab(env, 'Trash_Skips'); } catch (e) {}
+  const req = {}, warnings = [];
+  const rd = async tab => { const r = await fetchTabSoft(env, tab, { where: 'trash:read:' + tab, req, severity: 'P2', optional: true }); if (r.error) warnings.push('Could not read ' + tab + ': ' + r.error); return r.rows; };
+  let props = await rd('Trash_Properties'); const visits = await rd('Trash_Visits'), skips = await rd('Trash_Skips');
   props = props.filter(p => p.Active !== 'FALSE' && (!pid || p.ID === pid));
   const out = props.map(p => {
     const vs = visits.filter(v => v.Active !== 'FALSE' && v.Property_ID === p.ID && v.Week_Key === week);
@@ -39197,7 +43114,7 @@ async function trashWeek(env, url) {
       skipped: !!skip, skip_reason: (skip && skip.Reason) || '',
     };
   });
-  return json({ week, properties: out });
+  return json({ week, properties: out, warnings });
 }
 
 // GET /trash/unbilled — what needs Brett's attention. Powers the push nudge.
@@ -39209,10 +43126,10 @@ async function trashUnbilled(env, url) {
   const thisWeek = trashWeekKey(today.toISOString().slice(0,10));
   const prevD = new Date(thisWeek + 'T12:00:00Z'); prevD.setUTCDate(prevD.getUTCDate() - 7);
   const prevWeek = prevD.toISOString().slice(0,10);
-  let props = [], visits = [], skips = [];
-  try { props  = await fetchTab(env, 'Trash_Properties'); } catch (e) {}
-  try { visits = await fetchTab(env, 'Trash_Visits'); } catch (e) {}
-  try { skips  = await fetchTab(env, 'Trash_Skips'); } catch (e) {}
+  // This powers the push nudge: an unreadable tab must not look like "nothing needs attention", so it is reported (P1) and returned as a warning.
+  const req = {}, warnings = [];
+  const rd = async tab => { const r = await fetchTabSoft(env, tab, { where: 'trash:read:' + tab, req, severity: 'P1', optional: true }); if (r.error) warnings.push('Could not read ' + tab + ': ' + r.error); return r.rows; };
+  let props = await rd('Trash_Properties'); const visits = await rd('Trash_Visits'), skips = await rd('Trash_Skips');
   props = props.filter(p => p.Active !== 'FALSE');
   const items = [];
   for (const week of [prevWeek, thisWeek]) {
@@ -39232,7 +43149,7 @@ async function trashUnbilled(env, url) {
       }
     }
   }
-  return json({ generated_at: new Date().toISOString(), this_week: thisWeek, prev_week: prevWeek, count: items.length, items });
+  return json({ generated_at: new Date().toISOString(), this_week: thisWeek, prev_week: prevWeek, count: items.length, items, warnings });
 }
 
 // POST /trash/invoice { property_id, week?, preview_only? } — assemble + send the
@@ -39282,7 +43199,7 @@ async function trashInvoice(env, body) {
       return json({ preview: {
         property: p.Label, week,
         customer: { id: p.QBO_Customer_ID || '', name: p.Customer_Name || '' },
-        visits: toBill.map(v => ({ date: v.Visit_Date, base: Number(v.Base_Rate || p.Flat_Rate || 40) || 0, extra: Number(v.Extra_Amount || 0) || 0, reason: v.Extra_Reason || '' })),
+        visits: toBill.map(v => ({ id: v.ID, date: v.Visit_Date, base: Number(v.Base_Rate || p.Flat_Rate || 40) || 0, extra: Number(v.Extra_Amount || 0) || 0, reason: v.Extra_Reason || '', photos: String(v.Photo_File_IDs || '').split(',').filter(Boolean).length })),
         lines: pv.lines.map(l => ({ desc: l.Description, amount: l.Amount })),
         total: +pv.total.toFixed(2), attach_photos: photoCount, warnings,
       }});
@@ -39426,8 +43343,8 @@ async function ensureInspTabs(env) {
 // ── Customers (a "customer" here is a whole inspection line — the new PM rental
 // customer, or a synthetic AMSCRE row for Phase 3's routing) ──────────────────
 async function inspCustomersList(env) {
-  let rows = [];
-  try { rows = await fetchTab(env, 'Insp_Customers'); } catch (e) {}
+  // Bare-array response (the page depends on it): a failed read is reported to the ledger, no shape change. The Insp tabs are created on first add, so a missing tab is just empty.
+  const rows = (await fetchTabSoft(env, 'Insp_Customers', { where: 'insp:read:Insp_Customers', severity: 'P2', optional: true })).rows;
   return json(rows.filter(r => r.Active !== 'FALSE'));
 }
 async function inspCustomerAdd(env, body) {
@@ -39444,8 +43361,7 @@ async function inspCustomerAdd(env, body) {
 // ── Properties ───────────────────────────────────────────────
 async function inspPropertiesList(env, url) {
   const cid = (url && url.searchParams.get('customer_id')) || '';
-  let rows = [];
-  try { rows = await fetchTab(env, 'Insp_Properties'); } catch (e) {}
+  let rows = (await fetchTabSoft(env, 'Insp_Properties', { where: 'insp:read:Insp_Properties', severity: 'P2', optional: true })).rows;
   rows = rows.filter(r => r.Active !== 'FALSE' && (!cid || r.Customer_ID === cid));
   return json(rows);
 }
@@ -39465,8 +43381,7 @@ async function inspPropertyAdd(env, body) {
 // exactly one synthetic unit) ───────────────────────────────────────────────────
 async function inspUnitsList(env, url) {
   const pid = (url && url.searchParams.get('property_id')) || '';
-  let rows = [];
-  try { rows = await fetchTab(env, 'Insp_Units'); } catch (e) {}
+  let rows = (await fetchTabSoft(env, 'Insp_Units', { where: 'insp:read:Insp_Units', severity: 'P2', optional: true })).rows;
   rows = rows.filter(r => r.Active !== 'FALSE' && (!pid || r.Property_ID === pid));
   return json(rows);
 }
@@ -39484,12 +43399,13 @@ async function inspUnitAdd(env, body) {
 // One combined read — the admin screen always needs both together (same reasoning
 // as hubBootstrap batching several tabs into one call).
 async function inspAvailabilityGet(env) {
-  let rules = [], blackouts = [];
-  try { rules = await fetchTab(env, 'Insp_Availability_Rules'); } catch (e) {}
-  try { blackouts = await fetchTab(env, 'Insp_Blackouts'); } catch (e) {}
+  const req = {}, warnings = [];
+  const rd = async tab => { const r = await fetchTabSoft(env, tab, { where: 'insp:read:' + tab, req, severity: 'P2', optional: true }); if (r.error) warnings.push('Could not read ' + tab + ': ' + r.error); return r.rows; };
+  const rules = await rd('Insp_Availability_Rules'), blackouts = await rd('Insp_Blackouts');
   return json({
     rules: rules.filter(r => r.Active !== 'FALSE'),
     blackouts: blackouts.filter(r => r.Active !== 'FALSE'),
+    warnings,
   });
 }
 async function inspAvailabilityAdd(env, body) {
@@ -39905,7 +43821,7 @@ const PROPOSAL_SIG_HEADERS = ['ID','Proposal_ID','Option','Owner_Total','First_P
 // If PROPOSAL_CONFIG is unset the feature is dormant (proposals resolve to "unknown").
 function proposalRegistry(env) {
   try { return env && env.PROPOSAL_CONFIG ? JSON.parse(env.PROPOSAL_CONFIG) : {}; }
-  catch (e) { return {}; }
+  catch (e) { if (!proposalRegistry._noted) { proposalRegistry._noted = true; softNote(env, 'proposalRegistry:PROPOSAL_CONFIG', 'PROPOSAL_CONFIG is not valid JSON, every proposal reads as unknown: ' + String((e && e.message) || e).slice(0, 120), { severity: 'P1', source: 'config' }); } return {}; }
 }
 
 async function ensureProposalTab(env) {
@@ -40143,6 +44059,8 @@ function formatPhoneDisplay(phone) {
 // ONE place for the wording of the texts the demo "send me a test" button can send. The real handlers and the test button both build their text here,
 // so a test text is always the real copy and a wording change cannot drift between the two. Pure: every value arrives as a plain argument.
 const SMS_MSG = {
+  // queue #109: the optional acknowledgement to a tenant whose text became a draft (Config sms_intake_ack_enabled, default OFF). Deliberately does not say a work order exists yet.
+  tenantIntakeAck: (o) => o.es ? `Ridge Co: recibimos su mensaje sobre ${o.address}. Lo revisaremos y le daremos seguimiento.${o.phone ? ' Para una emergencia llame al ' + o.phone + '.' : ''}` : `Ridge Co: we got your message about ${o.address}. We will review it and follow up.${o.phone ? ' For an emergency call ' + o.phone + '.' : ''}`,
   ownerJobReceived: (o) => `Hi ${o.first}, new ${o.trade || 'General'} request from your tenant at ${o.where}: ${smsShort(o.description, 80) || '(no description)'}. We'll update you once it's scheduled. Ref: ${o.woId}.`,   // D-16: shortened, description cut to 80
   tenantJobReceived: (o) => `Hi ${o.first}, we've received your ${o.trade || 'General'} request at ${o.address} and it's pending assignment and scheduling. We'll be in touch. Ref: ${o.woId}. ${TENANT_STOP_NOTE}`,
   tenantJobAssigned: (o) => `Hi ${o.first}, your ${o.label} has been assigned to ${o.vendorName || 'a technician'}${o.vendorPhone ? ' (' + o.vendorPhone + ')' : ''}. They will contact you to schedule. Ref: ${o.woId}.`,
@@ -40566,14 +44484,17 @@ async function inspDriveMap(env, cand, anchors) {
 // ── Alerts (throttled; failures here must still be visible somewhere) ─────────────────────
 const __inspAlertAt = {};
 async function inspAlert(env, kind, message) {
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'insp_booking', Skill_Or_Endpoint: 'insp-book/' + kind, Success: 'FALSE', Notes: String(message).slice(0, 480) }); } catch (te) { console.error('insp alert: telemetry write failed:', te && te.message, '| original:', kind, message); }
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'insp_booking', Skill_Or_Endpoint: 'insp-book/' + kind, Success: 'FALSE', Notes: String(message).slice(0, 480) }); } catch (te) { /* silent-ok: alert code must not report its own telemetry failure (it would loop); the texts below still go out */ console.error('insp alert: telemetry write failed:', te && te.message, '| original:', kind, message); }
   const now = Date.now();
   if (__inspAlertAt[kind] && now - __inspAlertAt[kind] < 30 * 60000) return;
   __inspAlertAt[kind] = now;
   const cfg = await fetchConfig(env);
   const text = `Inspection booking problem (${kind}): ${message}`;
-  try { if (cfg.admin_phone) await sendSMS(env, cfg.admin_phone, text.slice(0, 300)); } catch (se) { console.error('insp alert: SMS failed:', se && se.message, '| original:', text); }
-  try { await gmailSendEmail(env, { to: cfg.INSP_NOTIFY_EMAIL || 'brett@bmoremanagement.com', subject: 'Inspection booking problem: ' + kind, html: `<p>${String(text).replace(/</g, '&lt;')}</p>` }); } catch (ee) { console.error('insp alert: email failed:', ee && ee.message, '| original:', text); }
+  // Phase 2: each way of telling Brett is reported (P0) when it does not go out; the original problem text rides along so the ledger row is self-explanatory.
+  let smsErr = '';
+  try { if (cfg.admin_phone) smsErr = sendFailure(await sendSMS(env, cfg.admin_phone, text.slice(0, 300))); } catch (se) { smsErr = String((se && se.message) || se).slice(0, 200); }
+  if (smsErr) { console.error('insp alert: SMS failed:', smsErr, '| original:', text); await softFail(env, 'inspAlert:sms', 'The inspection booking alert text did not go out: ' + smsErr, { severity: 'P0', ref: kind, source: 'send', context: String(text).slice(0, 200) }); }
+  try { await gmailSendEmail(env, { to: cfg.INSP_NOTIFY_EMAIL || 'brett@bmoremanagement.com', subject: 'Inspection booking problem: ' + kind, html: `<p>${String(text).replace(/</g, '&lt;')}</p>` }); } catch (ee) { console.error('insp alert: email failed:', ee && ee.message, '| original:', text); await softFail(env, 'inspAlert:email', ee, { severity: 'P0', ref: kind, source: 'send', context: String(text).slice(0, 200) }); }
 }
 
 // Oct 20 2026: the background cleaning-coverage guard runs every ~14 min against a Sheets read quota (60/min) that the WHOLE Hub shares.
@@ -40705,7 +44626,7 @@ function inspStrDayText(c, label) {
 }
 function inspStrConfig(env, cfg) {
   const staged = !!(env.__STAGING__ ?? isStaging(env));
-  let fixture = null; if (staged && cfg && cfg.STR_GUARD_FIXTURE) { try { fixture = JSON.parse(cfg.STR_GUARD_FIXTURE); } catch (e) { console.error('insp: STR_GUARD_FIXTURE is not valid JSON:', e && e.message); } }
+  let fixture = null; if (staged && cfg && cfg.STR_GUARD_FIXTURE) { fixture = parseJsonCell(cfg.STR_GUARD_FIXTURE, null, { env, where: 'inspStrConfig:STR_GUARD_FIXTURE', ref: 'STR_GUARD_FIXTURE', severity: 'P2' }); }
   const rawSources = String((cfg && cfg.STR_GUARD_BOOKING_SOURCES) || '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
   const cleaningCal = String((cfg && cfg.STR_GUARD_CLEANING_CAL) || '').trim();
   // The cleaning calendar can never be the bookings feed: its "Gina Cleaning" / "Kayla N/A" entries would be read as guest stays and close
@@ -40952,12 +44873,14 @@ async function inspStrGuardTick(env, opts) {
     items[key].ids.push(bl.ID); items[key].lines.push(`${bl.Date} ${bl.Start_Time}–${bl.End_Time} (${bl.Customer_ID ? cname(bl.Customer_ID) : 'any customer'}) is CLOSED to booking until a cleaner is scheduled. ${inspStrDayText(inspStrDayInfo(st, bl.Date), st.label)}`);
   }
   for (const it of Object.values(items)) it.sig = it.ids.slice().sort().join(',') + '|' + it.bucket;
-  let prev = {}; try { prev = JSON.parse(cfg.STR_GUARD_NOTIFIED || '{}') || {}; } catch (e) { console.error('insp: STR_GUARD_NOTIFIED unreadable, treating as empty:', e && e.message); }
+  let prev = {};
+  try { prev = JSON.parse(cfg.STR_GUARD_NOTIFIED || '{}') || {}; }
+  catch (e) { await softFail(env, 'insp-str-guard:STR_GUARD_NOTIFIED', 'STR_GUARD_NOTIFIED could not be read, so already-sent guard notices may be sent again: ' + ((e && e.message) || e), { severity: 'P0', ref: 'STR_GUARD_NOTIFIED' }); }
   const fresh = Object.entries(items).filter(([k, it]) => prev[k] !== it.sig);
   const resolved = Object.keys(prev).filter(k => !items[k] && k.slice(2) >= inspAddDays(today, -1));
   const out = { enabled: true, items: Object.fromEntries(Object.entries(items).map(([k, it]) => [k, { sig: it.sig, lines: it.lines }])), new: fresh.map(f => f[0]), resolved };
   if (dry || (!fresh.length && !resolved.length)) {
-    if (!dry && !fresh.length && !resolved.length) { const keep = {}; for (const k of Object.keys(items)) keep[k] = items[k].sig; if (JSON.stringify(keep) !== JSON.stringify(prev)) { try { await setConfigKey(env, { key: 'STR_GUARD_NOTIFIED', value: JSON.stringify(keep) }); } catch (e) { console.error('insp: could not prune STR_GUARD_NOTIFIED:', e && e.message); } } }
+    if (!dry && !fresh.length && !resolved.length) { const keep = {}; for (const k of Object.keys(items)) keep[k] = items[k].sig; if (JSON.stringify(keep) !== JSON.stringify(prev)) { const w = await tryWrite(env, () => setConfigKey(env, { key: 'STR_GUARD_NOTIFIED', value: JSON.stringify(keep) }), { where: 'insp-str-guard:prune-notified', ref: 'STR_GUARD_NOTIFIED', severity: 'P1' }); out.prune_error = w.error || undefined; } }
     return out;
   }
   const nA = fresh.filter(([k]) => k[0] === 'A').length, nB = fresh.filter(([k]) => k[0] === 'B').length;
@@ -41147,6 +45070,46 @@ async function strAdminCancelDecision(env, body) {
     await strClearHold(ctx, r);
     return json({ ok: true, action: body.action, warnings: ctx.warnings, errors: ctx.errors });
   } catch (e) { return await strHandleErr(env, e, 'cancel decision'); }
+}
+// POST /str/admin/move-date {task_key, new_date, preview?}   (Nov 30 2026)
+// Moves ONE clean to another day inside its own window: a pre-arrival clean can go from the day before the arrival to the arrival day itself,
+// a checkout clean anywhere up to its window end. The scheduler works every date out from the bookings, so until now there was no way to say
+// "same clean, different day" (Kayla took Wed Dec 16, Gina can do Thu Dec 17, the arrival day). The stored row's Date is the one place the views,
+// calendar, texts, digest and cleaner page read, and the tick only patches Next_Arrival / Win_End / Guests, so the new date stays.
+// It texts and emails NOBODY: Brett swaps the cleaner next and checks those texts, with the new date in them, before pressing Send.
+// preview:true writes nothing. Every outcome is in STR_Log ('date_moved') and in the row's Note.
+async function strAdminMoveDate(env, body) {
+  try {
+    body = body || {};
+    const ctx = await strHandlerCtx(env), today = inspEtDate(ctx.now), r = ctx.st.turnovers.find(t => t.Task_Key === body.task_key), nd = String(body.new_date || '');
+    if (!r) return json({ ok: false, error: 'not_found', message: 'Turnover not found.' }, 404);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nd)) return json({ ok: false, error: 'bad_date', message: 'Pick the new date first.' }, 400);
+    if (r.Status === 'cancelled') return json({ ok: false, error: 'cancelled', message: 'That booking was cancelled.' }, 409);
+    if (strIsHeld(r)) return json({ ok: false, error: 'held', message: 'This clean is waiting for your keep-or-cancel answer. Decide that first.' }, 409);
+    if (r.Date < today) return json({ ok: false, error: 'past', message: 'That date has already passed.' }, 409);
+    if (nd === r.Date) return json({ ok: true, already: true, message: `It is already on ${strFmtDate(nd)}. Nothing changed.` });
+    const lo = r.Win_Start || r.Date, hi = r.Win_End || r.Date;
+    if (nd < today || nd < lo || nd > hi) return json({ ok: false, error: 'out_of_window', message: `This clean can only move between ${strFmtDate(lo < today ? today : lo)} and ${strFmtDate(hi)}, the days the house is empty.` }, 409);
+    const live = ctx.st.offers.filter(o => o.Task_Key === r.Task_Key && STR_OFFER_ACTIVE.includes(o.Status));
+    if (live.length && r.Status !== 'covered') return json({ ok: false, error: 'offer_waiting', message: 'A cleaner has an offer waiting for the old date. Use "Restart the queue" first so nobody answers for the wrong day.' }, 409);
+    const was = r.Date, who = r.Status === 'covered' ? ctx.st.cmap[r.Assigned_Cleaner_ID] : null, warnings = [];
+    if (who) {
+      warnings.push(`${strFirst(who)} has NOT been told about the new date. Use "Swap cleaner" next (you check the texts first), or tell her yourself.`);
+      if (ctx.st.marks[who.ID + '|' + nd] === 'out') warnings.push(`${strFirst(who)} is marked OUT on ${strFmtDate(nd)}.`);
+      if (ctx.st.turnovers.some(x => x.ID !== r.ID && x.Status === 'covered' && String(x.Assigned_Cleaner_ID) === String(who.ID) && x.Date === nd)) warnings.push(`${strFirst(who)} already has another clean on ${strFmtDate(nd)}.`);
+    }
+    const marked = Object.keys(ctx.st.marks).filter(k => k.endsWith('|' + was) && ctx.st.marks[k]).map(k => (ctx.st.cmap[k.split('|')[0]] || {}).Name).filter(Boolean);
+    if (marked.length) warnings.push(`Backup marks for ${strFmtDate(was)} (${marked.join(', ')}) do not carry over to ${strFmtDate(nd)}.`);
+    warnings.push('The cleaning calendar moves on the scheduler\'s next run.');
+    const plan = { task_key: r.Task_Key, from: was, to: nd, from_label: strFmtDate(was), to_label: strFmtDate(nd), cleaner: who ? who.Name : '', warnings };
+    if (body.preview === true) return json(Object.assign({ ok: true, preview: true }, plan));
+    await strSetTurnover(ctx, r, { Date: nd, Note: `moved from ${strFmtDate(was)} by Brett` });
+    invalidateTabCache('STR_Turnovers');
+    const back = (await fetchTab(env, 'STR_Turnovers')).find(x => String(x.ID) === String(r.ID));
+    if (!back || back.Date !== nd) throw strErr('move_not_saved', `The move to ${strFmtDate(nd)} did not save (the sheet still says ${back ? strFmtDate(back.Date) : 'nothing'}). Nothing was texted. Try again.`, 500);
+    await strLog(ctx, r.Task_Key, r.Assigned_Cleaner_ID, 'date_moved', `${strFmtDate(was)} -> ${strFmtDate(nd)} by Brett`);
+    return json(Object.assign({ ok: true }, plan));
+  } catch (e) { return await strHandleErr(env, e, 'move date'); }
 }
 function strBuildTasks(stays, today, S) {
   const maxDate = inspAddDays(today, S.lookahead), starts = [...new Set((stays || []).map(s => s.start))].sort(), byOut = new Map(), out = [], seen = new Set();
@@ -41378,12 +45341,17 @@ async function strSystemAlert(env, kind, message) {
     catch (te) { /* silent-ok: alert code must not report its own failure (it would loop); the full text goes to the Worker log */ console.error('str alert: quota-busy telemetry failed:', te && te.message, '| original:', kind, message); }
     return;
   }
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'str_cleaning', Skill_Or_Endpoint: 'str/' + kind, Success: 'FALSE', Notes: String(message).slice(0, 480) }); } catch (te) { console.error('str alert: telemetry failed:', te && te.message, '| original:', kind, message); }
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'str_cleaning', Skill_Or_Endpoint: 'str/' + kind, Success: 'FALSE', Notes: String(message).slice(0, 480) }); } catch (te) { /* silent-ok: alert code must not report its own telemetry failure (it would loop); Brett is still texted below */ console.error('str alert: telemetry failed:', te && te.message, '| original:', kind, message); }
   const now = Date.now();
   if (__strSysAt[kind] && now - __strSysAt[kind] < 30 * 60000) return;
   __strSysAt[kind] = now;
-  try { const cfg = await fetchConfig(env); await strSendBrett(env, cfg, 'Cleaning scheduler problem: ' + kind, ('Cleaning scheduler problem (' + kind + '): ' + message).slice(0, 300), [message], true); }
-  catch (e) { console.error('str alert: could not tell Brett:', e && e.message, '| original:', kind, message); }
+  // Phase 2 (typeof: this STR block is also run on its own in tests without the helpers). strSendBrett never throws on a failed text or email; it returns { ok, log }, which used to be dropped here.
+  try {
+    const cfg = await fetchConfig(env);
+    const sent = await strSendBrett(env, cfg, 'Cleaning scheduler problem: ' + kind, ('Cleaning scheduler problem (' + kind + '): ' + message).slice(0, 300), [message], true);
+    const bad = sent && Array.isArray(sent.log) ? sent.log.filter(x => /FAILED|no admin_phone/.test(String(x))) : [];
+    if (bad.length) { console.error('str alert: Brett may not have been told:', bad.join('; '), '| original:', kind, message); if (typeof softFail === 'function') await softFail(env, 'strSystemAlert:' + kind, 'The cleaning scheduler alert did not fully reach Brett: ' + bad.join('; '), { severity: 'P0', ref: kind, source: 'send', context: String(message).slice(0, 200) }); }
+  } catch (e) { console.error('str alert: could not tell Brett:', e && e.message, '| original:', kind, message); if (typeof softFail === 'function') await softFail(env, 'strSystemAlert:' + kind, e, { severity: 'P0', ref: kind, source: 'send', context: String(message).slice(0, 200) }); }
 }
 // SMS + email to Brett. smsOk=false skips the SMS only. Never throws; returns { ok, log }.
 async function strSendBrett(env, cfg, subject, smsText, htmlLines, smsOk) {
@@ -42126,7 +46094,7 @@ async function strAdminState(env) {
     const foreign = feed ? feed.cal.filter(e => !(e.ext && e.ext.ridgecoStr)) : null, views = strComputeViews(ctx, foreign), today = inspEtDate(ctx.now), act = ctx.st.cleaners.filter(x => String(x.Active).toUpperCase() !== 'FALSE');
     const stored = new Set(ctx.st.turnovers.map(t => t.Task_Key));
     const tasks = views.map(v => ({
-      key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests,
+      key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests, win_start: v.winStart || v.date, win_end: v.winEnd || v.date,
       status: v.coveredAny ? (v.via === 'calendar' ? 'on_calendar' : 'covered') : v.status, covered: v.coveredAny, via: v.via, assigned_id: v.status === 'covered' ? v.assigned : '', assigned_name: v.assignedName, note: v.row.Note || '', checkout_text: v.row.Checkout_Text_Sent || '',
       offers: ctx.st.offers.filter(o => o.Task_Key === v.key).map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, status: o.Status, sent_at: o.Sent_At || '', deadline: o.Deadline_At || '', note: o.Note || '' })),
       backups: strBackupPicture(v, act, ctx.st.marks, v.status === 'covered' ? v.assigned : ''), uncovered_alert: !v.coveredAny && strDaysBetween(today, v.date) <= ctx.S.alertDays }));
@@ -45293,9 +49261,9 @@ function fiNormalizeIssues(arr) {
 }
 function fiExtractJson(text) {
   const s = String(text || '').replace(/^```json?/i, '').replace(/```\s*$/, '').trim();
-  try { return JSON.parse(s); } catch (_) { /* fall through to brace scan */ }
+  try { return JSON.parse(s); } catch (_) { /* fall through to brace scan */ }   // silent-ok: model text is often not pure JSON, so the brace scan below tries next
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
-  if (a >= 0 && b > a) { try { return JSON.parse(s.slice(a, b + 1)); } catch (_) { return null; } }
+  if (a >= 0 && b > a) { try { return JSON.parse(s.slice(a, b + 1)); } catch (_) { return null; } }   // silent-ok: text from a model or web page that is not JSON is expected, the caller treats null as no data
   return null;
 }
 // Visit details + per-area "No access" (Oct 27 2026). Both are optional and stored on the doc as-is; these only bound their shape/size.
@@ -45593,6 +49561,69 @@ async function fiPhotoSizes(env, url) {
     photos[r.o.ID] = { b: Number(r.o.Bytes) || 0, o: Number(r.o.Orig_Bytes) || 0 };
   }
   return json({ ok: true, photos });
+}
+// Queue #117 phase 1 (Nov 24 2026): move-in vs move-out side by side. READ-ONLY: two inspection rows and one FI_Photos read, nothing written.
+// Pure. Area names pair up after lower-casing and dropping punctuation ("Kitchen", "kitchen." and "KITCHEN" are one area). Two areas with the same
+// name inside ONE inspection get "#2", "#3"... so nothing is merged or lost. Areas that exist on one side only are returned, never dropped.
+function fiAreaKey(name) { return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function fiCompareSide(a, photoDates) {
+  const ids = [];
+  const add = list => { for (const p of (list || [])) { const id = String(p); if (!ids.includes(id)) ids.push(id); } };
+  add(a.photo_ids);
+  for (const is of (a.issues || [])) add(is.photo_ids);
+  return {
+    area_id: String(a.id || ''), name: String(a.name || ''), condition: String(a.condition || ''),
+    photos: ids.map(id => ({ id, date: String((photoDates && photoDates[id]) || '').slice(0, 10) })),
+    issues: (a.issues || []).map(is => ({ id: String(is.id || ''), title: String(is.title || ''), trade: String(is.trade || ''), severity: String(is.severity || ''), photo_count: (is.photo_ids || []).length })),
+  };
+}
+function fiCompareDocs(inDoc, outDoc, photoDates) {
+  const index = doc => {
+    const seen = {}, map = new Map(), order = [];
+    for (const a of ((doc && doc.areas) || [])) {
+      if (!a || a.excluded) continue;
+      const base = fiAreaKey(a.name) || 'area';
+      seen[base] = (seen[base] || 0) + 1;
+      const key = seen[base] > 1 ? base + '#' + seen[base] : base;
+      map.set(key, a); order.push(key);
+    }
+    return { map, order };
+  };
+  const I = index(inDoc), O = index(outDoc);
+  const pairs = [];
+  for (const key of O.order) {
+    const o = O.map.get(key), i = I.map.get(key);
+    pairs.push({ key, name: String(o.name || ''), in: i ? fiCompareSide(i, photoDates) : null, out: fiCompareSide(o, photoDates) });
+  }
+  for (const key of I.order) if (!O.map.has(key)) { const i = I.map.get(key); pairs.push({ key, name: String(i.name || ''), in: fiCompareSide(i, photoDates), out: null }); }
+  return { pairs, counts: { paired: pairs.filter(p => p.in && p.out).length, only_move_in: pairs.filter(p => p.in && !p.out).length, only_move_out: pairs.filter(p => !p.in && p.out).length } };
+}
+// GET /fi/compare?move_in=<id>&move_out=<id> (admin only). The two must be a Move-in and a Move-out of the SAME property (and the same unit when both name one).
+async function fiCompare(env, url) {
+  const inId = url.searchParams.get('move_in') || '', outId = url.searchParams.get('move_out') || '';
+  if (!FI_ID_RE.test(inId) || !FI_ID_RE.test(outId) || inId === outId) return fiErr(400, 'bad_id', 'Pick one move-in inspection and one different move-out inspection.');
+  await fiEnsureTabs(env);
+  const [fi, fo] = [await fiFindInspection(env, inId), await fiFindInspection(env, outId)];
+  if (!fi.row) return fiErr(404, 'not_found', 'The move-in inspection was not found.');
+  if (!fo.row) return fiErr(404, 'not_found', 'The move-out inspection was not found.');
+  if (fi.row.o.Inspection_Type !== 'move_in') return fiErr(400, 'not_move_in', 'The first inspection is not a Move-in.');
+  if (fo.row.o.Inspection_Type !== 'move_out') return fiErr(400, 'not_move_out', 'The second inspection is not a Move-out.');
+  let dIn, dOut;
+  try { dIn = JSON.parse(fiJoinRow(fi.row.o)); dOut = JSON.parse(fiJoinRow(fo.row.o)); }
+  catch (e) { return fiErr(500, 'corrupt_doc', 'A saved inspection could not be read. Do not overwrite it. Contact Brett.'); }
+  const pIn = String((dIn.property && dIn.property.id) || fi.row.o.Property_ID || ''), pOut = String((dOut.property && dOut.property.id) || fo.row.o.Property_ID || '');
+  const sameProp = pIn && pOut ? pIn === pOut : fiDupKey(fi.row.o.Address, '') === fiDupKey(fo.row.o.Address, '');
+  if (!sameProp) return fiErr(400, 'different_property', 'These two inspections are for different addresses.');
+  const uIn = String((dIn.property && dIn.property.unit_label) || '').trim().toLowerCase(), uOut = String((dOut.property && dOut.property.unit_label) || '').trim().toLowerCase();
+  if (uIn && uOut && uIn !== uOut) return fiErr(400, 'different_unit', 'These two inspections are for different units.');
+  const pt = await fiReadFresh(env, 'FI_Photos');
+  const want = new Set([...fiPhotoIds(dIn), ...fiPhotoIds(dOut)]);
+  const photoDates = {};
+  for (const r of pt.rows) if (r.o.Active !== 'FALSE' && want.has(r.o.ID)) photoDates[r.o.ID] = r.o.Created_At || '';
+  const cmp = fiCompareDocs(dIn, dOut, photoDates);
+  const side = (row, doc) => ({ id: row.o.ID, date: String(row.o.Inspection_Date || doc.date || '').slice(0, 10), address: row.o.Address, unit: String((doc.property && doc.property.unit_label) || ''), token: row.o.Report_Token || '' });
+  const mi = side(fi.row, dIn), mo = side(fo.row, dOut);
+  return json({ ok: true, move_in: mi, move_out: mo, order_warning: mi.date && mo.date && mi.date > mo.date ? 'The move-in is dated after the move-out. Check the dates.' : '', pairs: cmp.pairs, counts: cmp.counts });
 }
 async function fiGetInspection(env, url) {
   const id = url.searchParams.get('id') || '';
@@ -46285,7 +50316,7 @@ function fiResolveUrl(href, base) { try { const u = new URL(String(href || '').t
 function fiLdNodes(html) {
   const nodes = []; const re = /<script[^>]+type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi; let m;
   const walk = (v, depth) => { if (!v || depth > 6) return; if (Array.isArray(v)) { v.forEach(x => walk(x, depth + 1)); return; } if (typeof v !== 'object') return; nodes.push(v); if (v['@graph']) walk(v['@graph'], depth + 1); };
-  while ((m = re.exec(html))) { try { walk(JSON.parse(m[1].trim()), 0); } catch (_) { /* a malformed JSON-LD block is simply skipped; other signals are still used */ } }
+  while ((m = re.exec(html))) { try { walk(JSON.parse(m[1].trim()), 0); } catch (_) { /* a malformed JSON-LD block is skipped */ } }   // silent-ok: a malformed JSON-LD block on an outside web page is skipped, other signals are still used
   return nodes;
 }
 // Pure: HTML text -> what we could find. No network.
@@ -46641,7 +50672,7 @@ async function fiTranscribeFinish(env, bytes, mime, label, fetchImpl) {
   const silent = (x) => x.ok && (!x.text || /^\[no speech\]$/i.test(x.text));
   let retried = false;
   if (silent(r)) { retried = true; r = await fiGeminiTranscribe(env, new Uint8Array(bytes), mime === 'audio/mp4' ? 'audio/aac' : mime, fetchImpl); }
-  try { await logTelemetry(env, { Source: 'field-inspect', Job_Type: 'fi_transcribe', Skill_Or_Endpoint: '/fi/transcribe', Tier_Requested: 'CHEAP', Model_Used: FI_TRANSCRIBE_MODEL, Tokens_In: r.tokens_in || 0, Tokens_Out: r.tokens_out || 0, Latency_ms: Date.now() - t0, Success: r.ok ? 'TRUE' : 'FALSE', Notes: (r.ok ? '' : String(r.message || '').slice(0, 150)) + ' bytes=' + bytes.byteLength }); } catch (_) { /* telemetry is best-effort; the result below is what the caller sees */ }
+  try { await logTelemetry(env, { Source: 'field-inspect', Job_Type: 'fi_transcribe', Skill_Or_Endpoint: '/fi/transcribe', Tier_Requested: 'CHEAP', Model_Used: FI_TRANSCRIBE_MODEL, Tokens_In: r.tokens_in || 0, Tokens_Out: r.tokens_out || 0, Latency_ms: Date.now() - t0, Success: r.ok ? 'TRUE' : 'FALSE', Notes: (r.ok ? '' : String(r.message || '').slice(0, 150)) + ' bytes=' + bytes.byteLength }); } catch (_) { /* telemetry is best-effort; the result below is what the caller sees */ } // silent-ok: telemetry is best effort, a logging miss must not fail the request
   if (!r.ok) return fiErr(r.status || 502, r.error || 'transcribe_failed', r.message);
   if (!r.text || /^\[no speech\]$/i.test(r.text)) return fiErr(422, 'no_speech', 'No speech could be heard in that recording' + (retried ? ' (tried twice)' : '') + '. If you can hear speech in it, tap Retry once more — quiet recordings sometimes fail.');
   return json({ ok: true, transcript: r.text, truncated: r.truncated, label: fiStr(label, 120), bytes: bytes.byteLength, model: FI_TRANSCRIBE_MODEL, mime_used: r.mime_used });
@@ -47336,6 +51367,125 @@ async function fiFolderOrganize(env, body) {
 }
 
 // ═══ FI-BLOCK-END ═══════════════════════════════════════════════════════════════════════════════
+
+// ═══ ASSET-BLOCK-START ═════════════════════════════════════════════════════════════════════════
+// APPLIANCE / EQUIPMENT REGISTRY, PHASE 1 of 2 (Ops_Build_Queue #145, Nov 16 2026). Admin-only, endpoints only (no Hub screen yet).
+// A photo of a data plate is read by the SAME vision prompt field inspection uses (fiReadLabel), the admin confirms the parse, and ONE row is saved
+// in a NEW isolated tab `Asset_Registry` tied to Property_ID / Unit_ID. Why a new tab: warranty flag (#249) and replace-vs-repair (#250, #162) all need a
+// per-asset record and there was none (the inspection doc JSON holds equipment but is not queryable per unit).
+//   POST /assets/read-nameplate  PROPOSES only: reads a photo, writes nothing (no Sheet, no Drive), flags a likely duplicate.
+//   POST /assets/save            writes ONE row after validating Property/Unit, refuses a duplicate unless allow_duplicate, then READS IT BACK (rules 6/19).
+//   GET  /assets/list            read-only, ?property_id=&unit_id=
+// None of the three is in PUBLIC_PATHS, ROLE_SCOPES, HUB_PROD_WRITE_PATHS or HUB_TEST_WRITE_PATHS, so each needs the full WORKER_SECRET admin gate
+// (a tenant/owner/vendor session gets 403, the staging test token cannot write). No tenant/owner/vendor name, phone, email, PIN or code is read or stored here.
+const ASSET_TAB = 'Asset_Registry';
+const ASSET_HEADERS = ['ID', 'Property_ID', 'Unit_ID', 'Kind', 'Brand', 'Model', 'Serial', 'Year', 'Fuel', 'Capacity', 'Filter_Size', 'Tonnage', 'Amperage', 'Spaces', 'Name', 'Notes', 'Source', 'Photo_Drive_File_ID', 'Confirmed_By', 'Confirmed_At', 'Warranty_Start', 'Warranty_Months', 'Active', 'Created_At'];
+const ASSET_CAP = { brand: 'Brand', model: 'Model', serial: 'Serial', year: 'Year', fuel: 'Fuel', capacity: 'Capacity', filter_size: 'Filter_Size', tonnage: 'Tonnage', amperage: 'Amperage', spaces: 'Spaces', name: 'Name', notes: 'Notes' };
+const ASSET_MAX_BYTES = 4.5 * 1024 * 1024;   // same cap as fiReadLabel
+const assetNormSerial = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const assetNormText = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, '');
+// Likely duplicate among ACTIVE rows of the same unit (or same property when no unit): same Kind + same normalized serial, else same Brand + Model (+ Kind).
+function assetFindDuplicate(rows, propertyId, unitId, eq) {
+  const ser = assetNormSerial(eq.serial);
+  for (const r of rows || []) {
+    if (r.Active === 'FALSE') continue;
+    if (String(r.Property_ID) !== String(propertyId)) continue;
+    if (String(r.Unit_ID || '') !== String(unitId || '')) continue;
+    if (r.Kind !== eq.kind) continue;
+    if (ser && assetNormSerial(r.Serial) === ser) return { id: r.ID, reason: 'same_serial' };
+    if (!ser && eq.brand && eq.model && assetNormText(r.Brand) === assetNormText(eq.brand) && assetNormText(r.Model) === assetNormText(eq.model) && !assetNormSerial(r.Serial)) return { id: r.ID, reason: 'same_brand_model' };
+  }
+  return null;
+}
+async function assetRoute(env, label, fn) {
+  try { return await fn(); }
+  catch (e) {
+    if (sheetsQuotaBusyError(e)) throw e;   // quota-busy keeps the Hub-wide typed 429 (see fiRoute)
+    console.error('assets/' + label + ' failed:', e && e.message);
+    let telemetryError = '';
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'asset_registry', Skill_Or_Endpoint: '/assets/' + label, Success: 'FALSE', Notes: 'route_error: ' + String((e && e.message) || e).slice(0, 180) }); }
+    catch (te) { telemetryError = String((te && te.message) || te).slice(0, 120); console.error('assets/' + label + ': could not log to Ops_Telemetry:', telemetryError); }
+    return fiErr(500, 'internal', 'The server hit an error (assets/' + label + '). Nothing was reported as saved. Retry; if it repeats, tell Brett.', Object.assign({ detail: String((e && e.message) || e).slice(0, 160) }, telemetryError ? { telemetry_error: telemetryError } : {}));
+  }
+}
+// A missing tab is normal on first use (the tab is created by the first save), so a read of it is an empty list, never an error.
+async function assetRows(env) {
+  try { return await fetchTab(env, ASSET_TAB); }
+  catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+async function assetTelemetry(env, endpoint, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'asset_registry', Skill_Or_Endpoint: endpoint, Success: ok ? 'TRUE' : 'FALSE', Notes: String(notes || '').slice(0, 200) }); }
+  catch (e) { console.error('asset telemetry failed (best-effort):', e && e.message); }   // silent-ok: audit trail only, the route already returned the real outcome to the caller
+}
+async function assetReadNameplate(env, body) {
+  body = body || {};
+  const mime = String(body.mime || '').toLowerCase();
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(mime)) return fiErr(400, 'bad_mime', 'Send a jpeg, png or webp photo.');
+  const b64 = String(body.image_base64 || '').replace(/^data:[^,]+,/, '').replace(/\s+/g, '');
+  if (!b64) return fiErr(400, 'photo_missing', 'No photo was sent.');
+  if (Math.floor(b64.length * 0.75) > ASSET_MAX_BYTES) return fiErr(413, 'photo_too_large', 'That photo is over 4.5 MB. Take it again a bit smaller, or type the details by hand.');
+  const kind = FI_EQUIP_KINDS[body.kind] ? body.kind : '';
+  // Same wording as fiReadLabel on purpose (a test pins that they stay identical), so the plate is read the same way in an inspection and here.
+  const prompt = `${kind ? 'This is a ' + FI_EQUIP_KINDS[kind].label.toLowerCase() + '. ' : ''}Read the label.\nReturn JSON only: {"readable":true,"kind":"${Object.keys(FI_EQUIP_KINDS).join('|')}","brand":"","model":"","serial":"","year":"","filter_size":"","fuel":"","tonnage":"","capacity":"","amperage":"","spaces":"","notes":""}\n"year" only if a manufacture date or year is printed (copy it as printed). "notes" may hold other printed ratings (BTU, voltage) in one short line. For an ELECTRICAL PANEL: brand = the panel manufacturer (e.g. Square D, Eaton / Cutler-Hammer, Siemens, GE, Murray, Federal Pacific, Zinsco, Challenger); model = the panel or enclosure model / catalog number exactly as printed (not a breaker's number); "amperage" = the panel or main bus / main breaker rating printed on it (e.g. 100A, 200A), never the amp rating of a single circuit breaker; "spaces" = the number of spaces / circuits the panel is rated for if printed (e.g. 20, 40); put voltage, phase, short-circuit rating or a "max main" in notes. If only the door directory (handwritten circuit list) is visible and no manufacturer label, set readable false. Set readable false if no label text can be read.`;
+  let ai;
+  try { ai = await routeAI(env, { type: 'fi_read_label', tier: 'REASON', schema: true, system: FI_LABEL_SYSTEM, prompt, media: { type: 'image', source: { type: 'base64', media_type: mime, data: b64 } }, maxTokens: 600, source: 'asset-registry' }); }
+  catch (e) {
+    if (aiCreditIsPausedError(e)) { await assetTelemetry(env, '/assets/read-nameplate', false, 'ai_credit_paused'); return fiErr(503, AI_CREDIT_CODE, 'Automatic label reading is paused (AI credit). Type the details by hand.', { code: AI_CREDIT_CODE, paused: true }); }
+    await assetTelemetry(env, '/assets/read-nameplate', false, 'ai_failed: ' + String((e && e.message) || e));
+    return fiErr(502, 'ai_failed', 'The AI could not read this photo. Retry, or type the details by hand.', { detail: String((e && e.message) || e).slice(0, 200) });
+  }
+  const parsed = fiExtractJson(ai.result);
+  if (!parsed || typeof parsed !== 'object') { await assetTelemetry(env, '/assets/read-nameplate', false, 'ai_bad_output'); return fiErr(502, 'ai_bad_output', 'The AI answered in an unexpected format. Retry, or type the details by hand.'); }
+  const eq = fiNormalizeEquipment(Object.assign({}, parsed, { kind: kind || parsed.kind }));
+  if (parsed.readable === false || !eq) { await assetTelemetry(env, '/assets/read-nameplate', true, 'not_readable'); return json({ ok: true, found: false, message: 'No readable label text was found in that photo.' }); }
+  let duplicate_of = null, duplicate_check = 'skipped';
+  if (body.property_id) {
+    try { duplicate_of = assetFindDuplicate(await assetRows(env), body.property_id, body.unit_id, eq); duplicate_check = 'done'; }
+    catch (e) { duplicate_check = 'failed'; console.error('asset duplicate check failed:', e && e.message); }   // a warning only: the save re-checks
+  }
+  await assetTelemetry(env, '/assets/read-nameplate', true, 'found kind=' + eq.kind);
+  return json({ ok: true, found: true, equipment: eq, duplicate_of, duplicate_check, model_used: ai.model_used });
+}
+async function assetSave(env, body) {
+  body = body || {};
+  const eq = fiNormalizeEquipment(body.equipment);   // never trust the shape the client sent
+  if (!eq) return fiErr(400, 'empty', 'Nothing worth saving: fill in at least one detail (brand, model, serial...).');
+  const propertyId = String(body.property_id || '').trim(), unitId = String(body.unit_id || '').trim();
+  if (!propertyId) return fiErr(400, 'bad_request', 'property_id is required.');
+  const [props, units] = await Promise.all([fetchTab(env, 'Properties'), unitId ? fetchTab(env, 'Units') : Promise.resolve([])]);
+  if (!props.some(p => String(p.ID) === propertyId)) return fiErr(404, 'property_not_found', 'No property with that id. Nothing was saved.');
+  if (unitId) {
+    const u = units.find(x => String(x.ID) === unitId);
+    if (!u) return fiErr(404, 'unit_not_found', 'No unit with that id. Nothing was saved.');
+    if (String(u.Property_ID || '') !== propertyId) return fiErr(400, 'unit_property_mismatch', 'That unit does not belong to that property. Nothing was saved.');
+  }
+  // New, isolated tab: ensureTab creates it on first save. ensureColumns then adds any header a later version introduces (never reorders or deletes).
+  await ensureTab(env, ASSET_TAB, ASSET_HEADERS);
+  await ensureColumns(env, ASSET_TAB, ASSET_HEADERS);
+  const dup = assetFindDuplicate(await assetRows(env), propertyId, unitId, eq);
+  if (dup && body.allow_duplicate !== true) return fiErr(409, 'duplicate', 'This looks like an asset already in the registry (' + dup.reason.replace(/_/g, ' ') + '). Nothing was saved. Send allow_duplicate:true to save it anyway.', { duplicate_of: dup });
+  const now = new Date().toISOString();
+  const rec = { Property_ID: propertyId, Unit_ID: unitId, Kind: eq.kind, Source: body.source === 'manual' ? 'manual' : 'nameplate_ocr', Photo_Drive_File_ID: fiStr(body.photo_drive_file_id, 80), Confirmed_By: fiStr(body.confirmed_by, 60) || 'admin', Confirmed_At: now, Created_At: now };
+  for (const [k, colName] of Object.entries(ASSET_CAP)) if (eq[k]) rec[colName] = eq[k];
+  const addResp = await addRow(env, ASSET_TAB, rec);
+  let added = null; try { added = await addResp.json(); } catch (e) { added = null; }
+  if (!addResp.ok || !added || !added.id) { await assetTelemetry(env, '/assets/save', false, 'add_failed'); return fiErr(502, 'not_saved', 'The registry did not accept the row. Nothing was saved. Retry; if it repeats, tell Brett.'); }
+  // Read it back by ID from a fresh read; only then say ok (FEATURE_LOG rules 6/19, "verify the write").
+  invalidateTabCache(ASSET_TAB);
+  const back = (await assetRows(env)).find(r => String(r.ID) === String(added.id));
+  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '');
+  if (!same) { await assetTelemetry(env, '/assets/save', false, 'read_back_mismatch id=' + added.id); return fiErr(502, 'not_confirmed', 'The row was sent but could not be confirmed in the registry. Do not assume it saved: check the list, then retry if it is missing.', { id: added.id }); }
+  await assetTelemetry(env, '/assets/save', true, 'saved id=' + added.id + ' kind=' + eq.kind);
+  return json({ ok: true, id: added.id, row: back });
+}
+async function assetList(env, url) {
+  const pid = String(url.searchParams.get('property_id') || '').trim(), uid = String(url.searchParams.get('unit_id') || '').trim();
+  const rows = (await assetRows(env)).filter(r => r.Active !== 'FALSE' && (!pid || String(r.Property_ID) === pid) && (!uid || String(r.Unit_ID || '') === uid));
+  rows.sort((a, b) => String(a.Kind).localeCompare(String(b.Kind)) || Number(a.ID) - Number(b.ID));
+  await assetTelemetry(env, '/assets/list', true, 'rows=' + rows.length);
+  return json({ ok: true, count: rows.length, assets: rows });
+}
+// ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
 
 // ═══ INSB-BLOCK-START ══════════════════════════════════════════════════════
 // INSPECTION BILLING (Oct 22 2026) — "complete the inspection, everything else follows".
@@ -48162,3 +52312,796 @@ async function insbPdfDownload(env, url) {
   } catch (e) { await insbFail(env, 'pdf_download', e.message, url.searchParams.get('id')); return json({ ok: false, error: 'pdf_failed', message: e.message }, 502); }
 }
 // ═══ INSB-BLOCK-END ════════════════════════════════════════════════════════
+
+// ===== BEGIN tasks-store.js (inlined by scripts/inline-tasks-store.mjs; edit tasks-store.js, never this block) =====
+const { TasksStore: __TasksStoreImpl } = (() => {
+// Tasks app store (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0). ONE SQLite Durable Object (class TasksStore) holds every list, project, task, note,
+// status, facet and tag, plus the login (password hash, device sessions) and the Google Tasks bridge state. Nothing here touches Google Sheets.
+//
+// ROLLBACK WARNING: the class must stay exported from worker.js forever (migration tag v2 created it). Rolling back to code from before v2 is not allowed.
+//
+// Every request reaches this class ONLY through the Worker (worker.js tasksRoute), which has already (a) answered /tasks/agent/* only for the broker
+// tokens and sets X-Tasks-Mode: agent, (b) stamped X-Tasks-IP, and (c) deleted any X-Tasks-* header the caller tried to send. Human routes are checked
+// here against X-Tasks-Session (sha-256 stored), bridge routes against X-Tasks-Bridge (sha-256 stored).
+//
+// The SQL interface used is the Durable Object one: sql.exec(query, ...params) -> cursor (iterable, toArray()). test/_tasks-sql-shim.mjs adapts node:sqlite.
+
+const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function ulid(now = Date.now()) {
+  let t = '', n = now;
+  for (let i = 0; i < 10; i++) { t = B32[n % 32] + t; n = Math.floor(n / 32); }
+  const r = new Uint8Array(16); crypto.getRandomValues(r);
+  let s = ''; for (let i = 0; i < 16; i++) s += B32[r[i] % 32];
+  return t + s;
+}
+
+// Syncable tables: every row carries seq (monotonic change number), origin (who wrote it), fe (JSON: field -> edited_at ms), created, updated, trashed_at.
+// `fields` lists the columns a client mutation may set (never seq/origin/fe/created/updated).
+const TABLES = {
+  lists: { fields: ['name', 'google_list_id', 'sort', 'show_google', 'archived'] },
+  projects: { fields: ['title', 'notes', 'status_id', 'priority', 'list_id', 'pinned_next_task_id', 'archived_at', 'tag_ids', 'due', 'area_note'] },
+  tasks: { fields: ['project_id', 'parent_task_id', 'list_id', 'title', 'notes', 'status_id', 'priority', 'due', 'resurface_at', 'sort', 'assignee_id', 'wo_ids', 'property_id', 'source', 'completed_at', 'archived_at', 'tag_ids', 'opened_at', 'pinned'] },
+  notes: { fields: ['title', 'body', 'pinned', 'color', 'project_id', 'task_id', 'archived_at', 'tag_ids', 'source', 'keep_key'] },
+  statuses: { fields: ['name', 'color', 'sort', 'is_done', 'is_active', 'hidden'] },
+  facets: { fields: ['name', 'single', 'sort', 'hidden'] },
+  tags: { fields: ['facet_id', 'name', 'sort', 'hidden'] },
+  people: { fields: ['name', 'phone', 'note'] },
+  shares: { fields: ['person_id', 'list_id', 'project_id'] },
+  settings: { fields: ['value'] },
+};
+const COLTYPES = {
+  lists: { sort: 'INTEGER', show_google: 'INTEGER', archived: 'INTEGER' },
+  projects: { priority: 'INTEGER' },
+  tasks: { priority: 'INTEGER', sort: 'REAL', pinned: 'INTEGER' },
+  notes: { pinned: 'INTEGER' },
+  statuses: { sort: 'INTEGER', is_done: 'INTEGER', is_active: 'INTEGER', hidden: 'INTEGER' },
+  facets: { single: 'INTEGER', sort: 'INTEGER', hidden: 'INTEGER' },
+  tags: { sort: 'INTEGER', hidden: 'INTEGER' },
+};
+// Server-only columns (never writable by a client mutation).
+const SERVER_COLS = {
+  tasks: ['google_task_id', 'google_updated', 'last_touched', 'prev_status_id', 'removed_from_google', 'cleanup_seen'],
+  projects: ['google_next_task_id', 'last_touched'],
+  notes: [],
+};
+const SEED_STATUSES = [
+  ['To do', '#6b7280', 1, 0, 1], ['Doing', '#2563eb', 2, 0, 1], ['Waiting on someone', '#d97706', 3, 0, 1], ['Done', '#16a34a', 4, 1, 0], ['Someday', '#9ca3af', 5, 0, 0],
+];
+const SEED_FACETS = [
+  ['Area', 0, ['Ridge Co', 'Timbercloth & Iron', 'Cabin', 'Handyman', 'Winchester Hauling', 'Personal/Admin', 'Ideas']],
+  ['Where', 0, ['Baltimore', 'Cabin (Springfield WV)', 'Waynesboro', 'Winchester', 'Anywhere']],
+  ['Device', 1, ['Phone OK', 'Needs desktop']],
+  ['Type', 0, ['Call', 'Email/Message', 'Admin', 'Errand/Buy', 'Fix/Build', 'Research', 'Follow-up', 'Billing']],
+];
+const DEFAULT_SETTINGS = { resurface_days: '3', stale_days: '30', archive_days: '14', trash_days: '30', stuck_days: '7', purge_tombstone_days: '90', bridge_mode: 'off', google_projects_list: 'Projects' };
+const MARKER_RE = /ridgeco\.app\/tasks#/;
+const PBKDF2_ITERS = 100000;
+const SESSION_DAYS = 30;
+const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+async function sha256Hex(s) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(s))); }
+function randHex(n) { const r = new Uint8Array(n); crypto.getRandomValues(r); return hex(r); }
+function ctEq(a, b) { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0; }
+async function pbkdf2(password, saltHex) {
+  const salt = new Uint8Array(saltHex.match(/../g).map(h => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERS }, key, 256));
+}
+
+// ── Pure mapping helpers for the Google bridge (exported: Apps Script keeps a copy; tests cover both) ──
+function stripMarker(notes) {
+  const lines = String(notes || '').replace(/\r/g, '').split('\n').filter(l => !MARKER_RE.test(l));
+  while (lines.length && /^\s*—\s*$/.test(lines[lines.length - 1])) lines.pop();
+  while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+  return lines.join('\n');
+}
+function withMarker(notes, projectId, taskId) {
+  let body = String(notes || '');
+  const tail = '\n—\n↗ ridgeco.app/tasks#p=' + projectId + '&t=' + taskId;
+  if (body.length > 7000) body = body.slice(0, 7000) + '… (full notes in app)';
+  return body + tail;
+}
+function googleDueToDate(due) { if (!due) return null; const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(due)); if (!m) return null; if (Number(m[1]) >= 2099) return null; return m[1] + '-' + m[2] + '-' + m[3]; }
+function dateToGoogleDue(d) { return d ? d + 'T00:00:00.000Z' : null; }
+function stripWaitingPrefix(title) { return String(title || '').replace(/^⏳\s*/, ''); }
+
+class TasksStore {
+  constructor(state, env) {
+    this.state = state; this.env = env; this.sql = state.storage.sql; this.ready = false; this.ftsOk = true;
+    this.lastSeen = 0; this.pullsToday = { day: '', n: 0 };
+  }
+  q(query, ...p) { return [...this.sql.exec(query, ...p)]; }
+  one(query, ...p) { return this.q(query, ...p)[0] || null; }
+  run(query, ...p) { this.sql.exec(query, ...p); }
+  tx(fn) { return this.state.storage.transactionSync ? this.state.storage.transactionSync(fn) : fn(); }
+
+  // ── schema ──
+  init() {
+    if (this.ready) return;
+    const common = 'seq INTEGER NOT NULL DEFAULT 0, origin TEXT, fe TEXT, created INTEGER, updated INTEGER, trashed_at INTEGER';
+    const t = (name, cols) => this.run(`CREATE TABLE IF NOT EXISTS ${name} (id TEXT PRIMARY KEY, ${cols}, ${common})`);
+    t('lists', 'name TEXT, google_list_id TEXT, sort INTEGER, show_google INTEGER DEFAULT 0, archived INTEGER DEFAULT 0');
+    t('projects', 'title TEXT, notes TEXT, status_id TEXT, priority INTEGER, list_id TEXT, pinned_next_task_id TEXT, google_next_task_id TEXT, archived_at INTEGER, tag_ids TEXT, due TEXT, area_note TEXT, last_touched INTEGER');
+    t('tasks', 'project_id TEXT, parent_task_id TEXT, list_id TEXT, title TEXT, notes TEXT, status_id TEXT, prev_status_id TEXT, priority INTEGER, due TEXT, resurface_at TEXT, sort REAL, assignee_id TEXT, wo_ids TEXT, property_id TEXT, source TEXT, google_task_id TEXT, google_updated TEXT, removed_from_google INTEGER DEFAULT 0, completed_at INTEGER, archived_at INTEGER, tag_ids TEXT, opened_at INTEGER, pinned INTEGER DEFAULT 0, last_touched INTEGER, cleanup_seen INTEGER');
+    t('notes', 'title TEXT, body TEXT, pinned INTEGER DEFAULT 0, color TEXT, project_id TEXT, task_id TEXT, archived_at INTEGER, tag_ids TEXT, source TEXT, keep_key TEXT');
+    t('statuses', 'name TEXT, color TEXT, sort INTEGER, is_done INTEGER DEFAULT 0, is_active INTEGER DEFAULT 1, hidden INTEGER DEFAULT 0');
+    t('facets', 'name TEXT, single INTEGER DEFAULT 0, sort INTEGER, hidden INTEGER DEFAULT 0');
+    t('tags', 'facet_id TEXT, name TEXT, sort INTEGER, hidden INTEGER DEFAULT 0');
+    t('people', 'name TEXT, phone TEXT, note TEXT');
+    t('shares', 'person_id TEXT, list_id TEXT, project_id TEXT');
+    t('settings', 'value TEXT');
+    this.run('CREATE INDEX IF NOT EXISTS i_tasks_seq ON tasks(seq)'); this.run('CREATE INDEX IF NOT EXISTS i_tasks_gid ON tasks(google_task_id)');
+    this.run('CREATE INDEX IF NOT EXISTS i_notes_keep ON notes(keep_key)');
+    this.run('CREATE TABLE IF NOT EXISTS purged (id TEXT, tbl TEXT, seq INTEGER, at INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS applied (client_id TEXT PRIMARY KEY, result TEXT, at INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS conflict_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT, row_id TEXT, field TEXT, lost_value TEXT, kept_value TEXT, lost_origin TEXT, kept_origin TEXT, at INTEGER, restored INTEGER DEFAULT 0)');
+    this.run('CREATE TABLE IF NOT EXISTS sync_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, ok INTEGER, detail TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS auth (k TEXT PRIMARY KEY, v TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, id TEXT, device TEXT, created INTEGER, last_seen INTEGER, expires INTEGER, revoked INTEGER DEFAULT 0)');
+    this.run('CREATE TABLE IF NOT EXISTS codes (id INTEGER PRIMARY KEY AUTOINCREMENT, purpose TEXT, hash TEXT, expires INTEGER, attempts INTEGER DEFAULT 0, used INTEGER DEFAULT 0)');
+    this.run('CREATE TABLE IF NOT EXISTS lockouts (k TEXT PRIMARY KEY, fails INTEGER, window_start INTEGER, until INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS bridge (k TEXT PRIMARY KEY, v TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS staged_google (kind TEXT, gid TEXT, list_gid TEXT, payload TEXT, PRIMARY KEY(kind, gid))');
+    this.run('CREATE TABLE IF NOT EXISTS cleanup_suggestions (id TEXT PRIMARY KEY, task_id TEXT, label TEXT, evidence TEXT, created INTEGER, decided INTEGER, decision TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS counters (k TEXT PRIMARY KEY, n INTEGER)');
+    try {
+      this.run("CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(kind UNINDEXED, id UNINDEXED, title, body, tags, norm, tokenize = \"unicode61 tokenchars '-#'\")");
+      this.ftsOk = true;
+    } catch (e) {
+      this.ftsOk = false;   // FTS5 missing in this runtime: fall back to LIKE over a normalised column (flagged on /tasks/health)
+      this.run('CREATE TABLE IF NOT EXISTS fts_fb (kind TEXT, id TEXT, title TEXT, body TEXT, tags TEXT, norm TEXT, PRIMARY KEY(kind, id))');
+    }
+    if (!this.one('SELECT v FROM auth WHERE k = ?', 'seeded')) this.seed();
+    this.ready = true;
+  }
+  seed() {
+    const now = Date.now();
+    this.tx(() => {
+      SEED_STATUSES.forEach(([name, color, sort, done, active]) => this.insertRaw('statuses', { id: ulid(), name, color, sort, is_done: done, is_active: active, hidden: 0 }, 'system', now));
+      SEED_FACETS.forEach(([name, single, vals], fi) => {
+        const fid = ulid(); this.insertRaw('facets', { id: fid, name, single, sort: fi + 1, hidden: 0 }, 'system', now);
+        vals.forEach((v, i) => this.insertRaw('tags', { id: ulid(), facet_id: fid, name: v, sort: i + 1, hidden: 0 }, 'system', now));
+      });
+      Object.entries(DEFAULT_SETTINGS).forEach(([k, v]) => this.insertRaw('settings', { id: k, value: v }, 'system', now));
+      this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'seeded', '1');
+    });
+  }
+  nextSeq() { this.run('INSERT INTO counters (k, n) VALUES (?, 1) ON CONFLICT(k) DO UPDATE SET n = n + 1', 'seq'); return this.one('SELECT n FROM counters WHERE k = ?', 'seq').n; }
+  setting(k) { const r = this.one('SELECT value FROM settings WHERE id = ?', k); return r ? r.value : (DEFAULT_SETTINGS[k] ?? null); }
+  settingNum(k) { return Number(this.setting(k)) || Number(DEFAULT_SETTINGS[k]) || 0; }
+  setServerSetting(k, v) { this.upsertFields('settings', k, { value: String(v) }, 'system', Date.now(), Date.now()); }
+
+  // ── FTS: the ONE place that writes the search index (R30) ──
+  ftsText(kind, row) {
+    const tags = this.tagNames(row.tag_ids);
+    if (kind === 'task') return { title: row.title || '', body: row.notes || '', tags, wo: row.wo_ids || '' };
+    if (kind === 'note') return { title: row.title || '', body: row.body || '', tags, wo: '' };
+    return { title: row.title || '', body: row.notes || '', tags, wo: '' };
+  }
+  tagNames(tagIdsJson) {
+    let ids = []; try { ids = JSON.parse(tagIdsJson || '[]'); } catch (e) { ids = []; }   // silent-ok: a bad tag list just indexes no tags
+    if (!ids.length) return '';
+    return ids.map(id => { const r = this.one('SELECT name FROM tags WHERE id = ?', id); return r ? '#' + r.name.replace(/\s+/g, '-') + ' ' + r.name : ''; }).join(' ');
+  }
+  ftsPut(kind, id, row, deleted) {
+    if (kind === 'task' || kind === 'note' || kind === 'project') {
+      if (this.ftsOk) this.run('DELETE FROM fts WHERE kind = ? AND id = ?', kind, id); else this.run('DELETE FROM fts_fb WHERE kind = ? AND id = ?', kind, id);
+      if (deleted) return;
+      const x = this.ftsText(kind, row);
+      const all = [x.title, x.body, x.tags, x.wo].join(' ');
+      const norm = all.replace(/[^\p{L}\p{N}\s]+/gu, ' ').toLowerCase();   // punctuation-free copy so "1130" matches "WO-1130"
+      if (this.ftsOk) this.run('INSERT INTO fts (kind, id, title, body, tags, norm) VALUES (?, ?, ?, ?, ?, ?)', kind, id, x.title, x.body, x.tags + ' ' + x.wo, norm);
+      else this.run('INSERT OR REPLACE INTO fts_fb (kind, id, title, body, tags, norm) VALUES (?, ?, ?, ?, ?, ?)', kind, id, x.title, x.body, x.tags + ' ' + x.wo, (all + ' ' + norm).toLowerCase());
+    }
+  }
+  kindOf(tbl) { return { tasks: 'task', notes: 'note', projects: 'project' }[tbl] || null; }
+  afterWrite(tbl, id) {
+    const kind = this.kindOf(tbl); if (!kind) return;
+    const row = this.one(`SELECT * FROM ${tbl} WHERE id = ?`, id);
+    this.ftsPut(kind, id, row || {}, !row || !!row.trashed_at && false);
+  }
+
+  // ── raw row writes (single path; FTS is updated in the same transaction) ──
+  insertRaw(tbl, fields, origin, editedAt) {
+    const now = Date.now(), seq = this.nextSeq();
+    const cols = Object.keys(fields);
+    const fe = {}; cols.forEach(c => { if (c !== 'id') fe[c] = editedAt || now; });
+    const allCols = [...cols, 'seq', 'origin', 'fe', 'created', 'updated'];
+    const vals = [...cols.map(c => fields[c]), seq, origin, JSON.stringify(fe), now, now];
+    this.run(`INSERT INTO ${tbl} (${allCols.join(',')}) VALUES (${allCols.map(() => '?').join(',')})`, ...vals);
+    this.afterWrite(tbl, fields.id);
+    return seq;
+  }
+  // Apply field values to an existing or new row with per-field last-write-wins. Returns { created, changed:[...], lost:[...] }.
+  upsertFields(tbl, id, fields, origin, editedAt, now) {
+    const allowed = TABLES[tbl].fields;
+    const clean = {};
+    for (const [k, v] of Object.entries(fields || {})) if (allowed.includes(k)) clean[k] = this.coerce(tbl, k, v);
+    const row = this.one(`SELECT * FROM ${tbl} WHERE id = ?`, id);
+    if (!row) { this.insertRaw(tbl, { id, ...clean }, origin, editedAt); this.touchTask(tbl, id, now); return { created: true, changed: Object.keys(clean), lost: [] }; }
+    const fe = JSON.parse(row.fe || '{}'), set = [], vals = [], changed = [], lost = [];
+    for (const [k, v] of Object.entries(clean)) {
+      const prevAt = Number(fe[k] || 0), cur = row[k];
+      if (String(cur ?? '') === String(v ?? '')) { if (editedAt >= prevAt) fe[k] = editedAt; continue; }
+      if (editedAt >= prevAt) {    // ties go to the later receipt (this write)
+        if (cur != null && cur !== '' && row.origin && row.origin !== origin && now - Number(row.updated || 0) < 120000) this.logConflict(tbl, id, k, cur, v, row.origin, origin, now);
+        set.push(k + ' = ?'); vals.push(v); fe[k] = editedAt; changed.push(k);
+      } else { lost.push(k); this.logConflict(tbl, id, k, v, cur, origin, row.origin, now); }
+    }
+    if (changed.length || Object.keys(fe).length !== Object.keys(JSON.parse(row.fe || '{}')).length) {
+      const seq = this.nextSeq();
+      this.run(`UPDATE ${tbl} SET ${[...set, 'seq = ?', 'origin = ?', 'fe = ?', 'updated = ?'].join(', ')} WHERE id = ?`, ...vals, seq, changed.length ? origin : row.origin, JSON.stringify(fe), now, id);
+      this.afterWrite(tbl, id); this.touchTask(tbl, id, now);
+    }
+    return { created: false, changed, lost };
+  }
+  coerce(tbl, k, v) {
+    if (v === undefined) return null;
+    if (Array.isArray(v) || (v && typeof v === 'object')) return JSON.stringify(v);
+    const ty = (COLTYPES[tbl] || {})[k];
+    if (ty === 'INTEGER' || ty === 'REAL') { if (v === null || v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; }
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    return v === null ? null : String(v).slice(0, 200000);
+  }
+  touchTask(tbl, id, now) { if (tbl === 'tasks' || tbl === 'projects') this.run(`UPDATE ${tbl} SET last_touched = ? WHERE id = ?`, now, id); }
+  logConflict(tbl, id, field, lost, kept, lostOrigin, keptOrigin, now) {
+    this.run('INSERT INTO conflict_log (tbl, row_id, field, lost_value, kept_value, lost_origin, kept_origin, at) VALUES (?,?,?,?,?,?,?,?)', tbl, id, field, String(lost ?? ''), String(kept ?? ''), lostOrigin, keptOrigin, now);
+  }
+  setTrash(tbl, id, trashed, origin, now) {
+    const row = this.one(`SELECT id FROM ${tbl} WHERE id = ?`, id); if (!row) return false;
+    const seq = this.nextSeq();
+    this.run(`UPDATE ${tbl} SET trashed_at = ?, seq = ?, origin = ?, updated = ? WHERE id = ?`, trashed ? now : null, seq, origin, now, id);
+    this.afterWrite(tbl, id); return true;
+  }
+  purge(tbl, id, now) {
+    const seq = this.nextSeq();
+    this.run(`DELETE FROM ${tbl} WHERE id = ?`, id); this.run('INSERT INTO purged (id, tbl, seq, at) VALUES (?,?,?,?)', id, tbl, seq, now);
+    const kind = this.kindOf(tbl); if (kind) this.ftsPut(kind, id, {}, true);
+  }
+
+  // ── mutations (push) ──
+  clampEdited(t, now) { const n = Number(t); if (!Number.isFinite(n) || n <= 0) return now; return Math.min(now, Math.max(now - 7 * 86400000, n)); }
+  applyMutation(m, origin, now) {
+    if (!m || typeof m !== 'object') return { ok: false, error: 'bad mutation' };
+    const tbl = m.table;
+    if (!TABLES[tbl]) return { ok: false, error: 'unknown table ' + tbl };
+    let id = m.id;
+    if (tbl === 'settings') { if (!id || !(id in DEFAULT_SETTINGS) || id === 'bridge_mode') return { ok: false, error: 'unknown setting' }; }
+    else if (id) { if (!ULID_RE.test(id)) return { ok: false, error: 'id must be a ULID' }; }
+    else if (m.op === 'upsert') id = ulid(); else return { ok: false, error: 'id required' };
+    const edited = this.clampEdited(m.edited_at, now);
+    if (m.op === 'upsert') {
+      const f = { ...(m.fields || {}) };
+      if (tbl === 'tasks' || tbl === 'projects' || tbl === 'notes') { /* tag_ids validated below */ }
+      if (f.tag_ids !== undefined) { const bad = this.checkSingleFacet(f.tag_ids); if (bad) return { ok: false, error: bad }; }
+      if (tbl === 'tasks' && f.status_id) this.statusSideEffects(id, f, edited);
+      const r = this.upsertFields(tbl, id, f, origin, edited, now);
+      if (tbl === 'tags' && r.changed.includes('name')) this.reindexTag(id);
+      return { ok: true, id, created: r.created, changed: r.changed, lost: r.lost };
+    }
+    if (m.op === 'trash') return this.setTrash(tbl, id, true, origin, now) ? { ok: true, id } : { ok: false, error: 'not found' };
+    if (m.op === 'restore') return this.setTrash(tbl, id, false, origin, now) ? { ok: true, id } : { ok: false, error: 'not found' };
+    if (m.op === 'purge') { this.purge(tbl, id, now); return { ok: true, id }; }
+    return { ok: false, error: 'unknown op ' + m.op };
+  }
+  // A tag rename re-indexes every item carrying that tag, in slices of 200 (R30).
+  reindexTag(tagId) {
+    for (const [tbl, kind] of [['tasks', 'task'], ['notes', 'note'], ['projects', 'project']]) {
+      for (let off = 0; ; off += 200) {
+        const rows = this.q(`SELECT * FROM ${tbl} WHERE tag_ids LIKE ? ORDER BY id LIMIT 200 OFFSET ?`, '%"' + tagId + '"%', off);
+        for (const r of rows) this.ftsPut(kind, r.id, r, false);
+        if (rows.length < 200) break;
+      }
+    }
+  }
+  checkSingleFacet(tagIds) {
+    let ids = tagIds; if (typeof ids === 'string') { try { ids = JSON.parse(ids); } catch (e) { return 'tag_ids must be a list'; } }   // silent-ok: reported to the caller as an error
+    if (!Array.isArray(ids)) return 'tag_ids must be a list';
+    const byFacet = {};
+    for (const tid of ids) {
+      const t = this.one('SELECT facet_id FROM tags WHERE id = ?', tid); if (!t) continue;
+      const f = this.one('SELECT single, name FROM facets WHERE id = ?', t.facet_id);
+      if (f && f.single) { byFacet[t.facet_id] = (byFacet[t.facet_id] || 0) + 1; if (byFacet[t.facet_id] > 1) return 'only one tag allowed in the ' + f.name + ' facet'; }
+    }
+    return '';
+  }
+  statusSideEffects(id, f, edited) {
+    const st = this.one('SELECT is_done FROM statuses WHERE id = ?', f.status_id); const cur = this.one('SELECT status_id FROM tasks WHERE id = ?', id);
+    if (st && st.is_done) { if (f.completed_at === undefined) f.completed_at = Date.now(); }
+    else if (st && f.completed_at === undefined) f.completed_at = null;
+    if (cur && cur.status_id && cur.status_id !== f.status_id) { const cs = this.one('SELECT is_done FROM statuses WHERE id = ?', cur.status_id); if (cs && !cs.is_done) this.run('UPDATE tasks SET prev_status_id = ? WHERE id = ?', cur.status_id, id); }
+  }
+  async push(body, origin) {
+    const now = Date.now(), results = [];
+    const muts = Array.isArray(body && body.mutations) ? body.mutations.slice(0, 200) : [];
+    for (const m of muts) {
+      const cid = m && m.client_id;
+      if (cid) { const done = this.one('SELECT result FROM applied WHERE client_id = ?', String(cid)); if (done) { results.push({ client_id: cid, ...JSON.parse(done.result), replay: true }); continue; } }
+      let r;
+      try { this.tx(() => { r = this.applyMutation(m, origin, now); if (cid && r.ok) this.run('INSERT OR REPLACE INTO applied (client_id, result, at) VALUES (?,?,?)', String(cid), JSON.stringify(r), now); }); }
+      catch (e) { r = { ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
+      const out = { client_id: cid, ...r };
+      if (r.ok && r.id && TABLES[m.table] && m.table !== 'settings') { const row = this.one(`SELECT * FROM ${m.table} WHERE id = ?`, r.id); if (row) out.row = this.publicRow(m.table, row); }   // C4: re-read row so the client shows what was really saved
+      results.push(out);
+    }
+    return { results, cursor: this.maxSeq() };
+  }
+  maxSeq() { const r = this.one('SELECT n FROM counters WHERE k = ?', 'seq'); return r ? r.n : 0; }
+  publicRow(tbl, row) { const o = { ...row }; delete o.fe; return o; }
+
+  // ── pull ──
+  pull(since, origin) {
+    const out = { tables: {}, purged: [], cursor: since, more: false };
+    let budget = 3000;
+    for (const tbl of Object.keys(TABLES)) {
+      const rows = this.q(`SELECT * FROM ${tbl} WHERE seq > ? ORDER BY seq LIMIT ?`, since, budget);
+      out.tables[tbl] = rows.map(r => this.publicRow(tbl, r));
+      budget -= rows.length;
+    }
+    out.purged = this.q('SELECT id, tbl AS "table", seq FROM purged WHERE seq > ? ORDER BY seq LIMIT 2000', since).map(r => ({ id: r.id, table: r.table, purged: true, seq: r.seq }));
+    // The cursor is the highest seq actually returned; if any table filled the budget we say there is more.
+    let max = since; for (const tbl of Object.keys(out.tables)) for (const r of out.tables[tbl]) if (r.seq > max) max = r.seq;
+    for (const p of out.purged) if (p.seq > max) max = p.seq;
+    if (budget <= 0) { out.more = true; } else max = Math.max(max, this.maxSeq());
+    out.cursor = out.more ? max : this.maxSeq();
+    return out;
+  }
+
+  // ── search ──
+  search(qs, includeArchived, limit = 60) {
+    const raw = String(qs || '').trim(); if (!raw) return { tasks: [], notes: [], projects: [] };
+    const toks = raw.split(/\s+/).filter(Boolean).slice(0, 8);
+    let hits = [];
+    if (this.ftsOk) {
+      const exprs = toks.map(t => { const bare = t.replace(/"/g, ''); const norm = bare.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase(); return '(' + [`"${bare}"*`, norm ? `norm:"${norm}"*` : ''].filter(Boolean).join(' OR ') + ')'; });
+      try { hits = this.q('SELECT kind, id FROM fts WHERE fts MATCH ? ORDER BY rank LIMIT 300', exprs.join(' AND ')); } catch (e) { hits = []; }   // silent-ok: a malformed query just matches nothing
+    } else {
+      const where = toks.map(() => 'norm LIKE ?').join(' AND ');
+      hits = this.q(`SELECT kind, id FROM fts_fb WHERE ${where} LIMIT 300`, ...toks.map(t => '%' + t.toLowerCase() + '%'));
+    }
+    const out = { tasks: [], notes: [], projects: [], fts: this.ftsOk ? 'fts5' : 'like-fallback' };
+    for (const h of hits) {
+      const tbl = { task: 'tasks', note: 'notes', project: 'projects' }[h.kind]; if (!tbl) continue;
+      const row = this.one(`SELECT * FROM ${tbl} WHERE id = ?`, h.id);
+      if (!row || row.trashed_at) continue;
+      if (!includeArchived && row.archived_at) continue;
+      const key = tbl; if (out[key].length < limit) out[key].push(this.publicRow(tbl, row));
+    }
+    return out;
+  }
+
+  // ── auth ──
+  now() { return Date.now(); }
+  hasPassword() { return !!this.one('SELECT v FROM auth WHERE k = ?', 'pw_hash'); }
+  lockState(key, now) { const r = this.one('SELECT * FROM lockouts WHERE k = ?', key); return r && r.until > now ? r.until : 0; }
+  bump(key, now, maxFails, windowMs, lockMs) {
+    const r = this.one('SELECT * FROM lockouts WHERE k = ?', key);
+    let fails = 1, ws = now;
+    if (r && now - r.window_start < windowMs) { fails = r.fails + 1; ws = r.window_start; }
+    const until = fails >= maxFails ? now + lockMs : 0;
+    this.run('INSERT OR REPLACE INTO lockouts (k, fails, window_start, until) VALUES (?,?,?,?)', key, fails, ws, until);
+    return { fails, locked: !!until };
+  }
+  clearBumps(key) { this.run('DELETE FROM lockouts WHERE k = ?', key); }
+  async mintCode(purpose, now) {
+    const recent = this.one('SELECT COUNT(*) AS n FROM codes WHERE purpose = ? AND expires > ?', purpose, now - 3600000 + 15 * 60000);
+    if (recent && recent.n >= 5) return null;
+    const r = new Uint32Array(1); crypto.getRandomValues(r); const code = String(r[0] % 1000000).padStart(6, '0');
+    const salt = randHex(8);
+    this.run('INSERT INTO codes (purpose, hash, expires) VALUES (?,?,?)', purpose, salt + ':' + await sha256Hex(salt + code), now + 15 * 60000);
+    return code;
+  }
+  async checkCode(purpose, code, now) {
+    const row = this.one('SELECT * FROM codes WHERE purpose = ? AND used = 0 AND expires > ? AND attempts < 5 ORDER BY id DESC LIMIT 1', purpose, now);
+    if (!row) return false;
+    const [salt, h] = row.hash.split(':');
+    if (ctEq(await sha256Hex(salt + String(code || '')), h)) { this.run('UPDATE codes SET used = 1 WHERE id = ?', row.id); return true; }
+    this.run('UPDATE codes SET attempts = attempts + 1 WHERE id = ?', row.id);
+    return false;
+  }
+  async setPassword(pw) {
+    const salt = randHex(16); this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'pw_salt', salt); this.run('INSERT OR REPLACE INTO auth (k, v) VALUES (?, ?)', 'pw_hash', await pbkdf2(pw, salt));
+  }
+  async newSession(device, now) {
+    const token = randHex(32), id = ulid(now);
+    this.run('INSERT INTO sessions (hash, id, device, created, last_seen, expires) VALUES (?,?,?,?,?,?)', await sha256Hex(token), id, String(device || 'device').slice(0, 60), now, now, now + SESSION_DAYS * 86400000);
+    return { token, id };
+  }
+  async sessionFrom(request, now) {
+    const t = request.headers.get('X-Tasks-Session'); if (!t) return null;
+    const row = this.one('SELECT * FROM sessions WHERE hash = ? AND revoked = 0 AND expires > ?', await sha256Hex(t), now);
+    if (row && now - row.last_seen > 60000) this.run('UPDATE sessions SET last_seen = ? WHERE hash = ?', now, row.hash);
+    return row;
+  }
+  async bridgeOk(request) {
+    const k = request.headers.get('X-Tasks-Bridge'); if (!k) return false;
+    const r = this.one('SELECT v FROM bridge WHERE k = ?', 'key_hash'); return !!r && ctEq(await sha256Hex(k), r.v);
+  }
+
+  // ── Google bridge ──
+  bget(k) { const r = this.one('SELECT v FROM bridge WHERE k = ?', k); return r ? r.v : null; }
+  bset(k, v) { this.run('INSERT OR REPLACE INTO bridge (k, v) VALUES (?, ?)', k, String(v)); }
+  mode() { return this.setting('bridge_mode') || 'off'; }
+  setMode(m) { this.setServerSetting('bridge_mode', m); }
+  logSync(kind, ok, detail) { this.run('INSERT INTO sync_log (at, kind, ok, detail) VALUES (?,?,?,?)', Date.now(), kind, ok ? 1 : 0, JSON.stringify(detail || {}).slice(0, 2000)); }
+  defaultStatus() { const r = this.one("SELECT id FROM statuses WHERE hidden = 0 AND is_done = 0 AND is_active = 1 ORDER BY sort LIMIT 1"); return r && r.id; }
+  doneStatus() { const r = this.one('SELECT id FROM statuses WHERE hidden = 0 AND is_done = 1 ORDER BY sort LIMIT 1'); return r && r.id; }
+  waitingStatusId() { const r = this.one("SELECT id FROM statuses WHERE name LIKE 'Waiting%' ORDER BY sort LIMIT 1"); return r && r.id; }
+  listForGoogle(gid, title, now) {
+    let l = this.one('SELECT * FROM lists WHERE google_list_id = ?', gid);
+    if (l) return l.id;
+    const id = ulid(now); this.insertRaw('lists', { id, name: title || 'List', google_list_id: gid, sort: 99, show_google: 1, archived: 0 }, 'google', now);
+    return id;
+  }
+  // Apply one Google task to the app. Returns a short outcome string.
+  applyGoogleTask(g, listId, now, parentMap) {
+    const doneSt = this.doneStatus(), todoSt = this.defaultStatus();
+    const existing = this.one('SELECT * FROM tasks WHERE google_task_id = ?', g.id);
+    if (existing && existing.google_updated && g.updated && existing.google_updated === g.updated) return 'unchanged';   // our own write coming back: no ping-pong
+    const title = stripWaitingPrefix(g.title), notes = stripMarker(g.notes), due = googleDueToDate(g.due);
+    const completed = g.status === 'completed';
+    if (g.deleted) { if (existing && !existing.trashed_at) { this.setTrash('tasks', existing.id, true, 'google', now); return 'trashed'; } return 'unchanged'; }
+    if (existing) {
+      if (existing.removed_from_google) this.run('UPDATE tasks SET removed_from_google = 0 WHERE id = ?', existing.id);
+      const f = { title, notes, due, list_id: listId };
+      if (completed && !(this.one('SELECT is_done FROM statuses WHERE id = ?', existing.status_id) || {}).is_done) { f.status_id = doneSt; f.completed_at = now; this.run('UPDATE tasks SET prev_status_id = ? WHERE id = ?', existing.status_id, existing.id); }
+      if (!completed) { const cur = this.one('SELECT is_done FROM statuses WHERE id = ?', existing.status_id); if (cur && cur.is_done) { f.status_id = existing.prev_status_id || todoSt; f.completed_at = null; } }
+      const r = this.upsertFields('tasks', existing.id, f, 'google', now, now);
+      this.run('UPDATE tasks SET google_updated = ? WHERE id = ?', g.updated || null, existing.id);
+      return r.changed.length ? 'updated' : 'unchanged';
+    }
+    const id = ulid(now);
+    let projectId = null, parentTask = null;
+    if (g.parent && parentMap) { const p = this.one('SELECT * FROM tasks WHERE google_task_id = ?', g.parent); if (p) { projectId = this.ensureProjectFor(p, now); parentTask = null; } }
+    this.insertRaw('tasks', { id, project_id: projectId, parent_task_id: parentTask, list_id: listId, title, notes, status_id: completed ? doneSt : todoSt, due, source: 'google', completed_at: completed ? now : null, archived_at: completed ? now : null, sort: now / 1e6 }, 'google', now);
+    this.run('UPDATE tasks SET google_task_id = ?, google_updated = ?, last_touched = ? WHERE id = ?', g.id, g.updated || null, now, id);
+    return 'created';
+  }
+  // R18: a Google task that has children becomes an app Project.
+  ensureProjectFor(parentTask, now) {
+    if (parentTask.project_id && this.one('SELECT id FROM projects WHERE id = ?', parentTask.project_id)) return parentTask.project_id;
+    const pid = ulid(now);
+    this.insertRaw('projects', { id: pid, title: parentTask.title, notes: parentTask.notes || '', status_id: parentTask.status_id, list_id: parentTask.list_id, priority: null }, 'google', now);
+    this.run('UPDATE tasks SET project_id = ? WHERE id = ?', pid, parentTask.id);
+    this.setTrash('tasks', parentTask.id, true, 'google', now);   // the project replaces the parent line in the app; the Google parent is deleted only by the bridge once the project is visible (R18)
+    return pid;
+  }
+  async ingestGoogle(body) {
+    const now = Date.now(), mode = this.mode();
+    if (mode === 'off') return { ok: false, error: 'bridge is off (connect Google Tasks in Settings first)' };
+    const lists = Array.isArray(body.lists) ? body.lists : [], tasks = Array.isArray(body.tasks) ? body.tasks : [];
+    if (mode === 'import') {      // dry run: stage only, nothing visible
+      this.tx(() => {
+        for (const l of lists) this.run('INSERT OR REPLACE INTO staged_google (kind, gid, list_gid, payload) VALUES (?,?,?,?)', 'list', String(l.id), '', JSON.stringify(l));
+        for (const t of tasks) this.run('INSERT OR REPLACE INTO staged_google (kind, gid, list_gid, payload) VALUES (?,?,?,?)', 'task', String(t.id), String(t.list_id || ''), JSON.stringify(t));
+      });
+      this.bset('last_import_push', now); this.logSync('import-stage', true, { lists: lists.length, tasks: tasks.length });
+      return { ok: true, mode, staged: { lists: lists.length, tasks: tasks.length } };
+    }
+    const outcome = { created: 0, updated: 0, trashed: 0, unchanged: 0 };
+    this.tx(() => {
+      const listMap = {}; for (const l of lists) listMap[l.id] = this.listForGoogle(l.id, l.title, now);
+      // parents first so children can find them
+      const sorted = [...tasks].sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));
+      for (const g of sorted) { const lid = listMap[g.list_id] || this.listForGoogle(g.list_id, g.list_title || 'List', now); const r = this.applyGoogleTask(g, lid, now, true); outcome[r] = (outcome[r] || 0) + 1; }
+      // R17: a full listing records which ids it saw; two consecutive full listings missing a task => deleted
+      if (body.full && body.list_id) this.trackFullListing(body.list_id, tasks, now);
+    });
+    this.bset('last_good_run', now); this.logSync('push', true, outcome);
+    return { ok: true, mode, outcome };
+  }
+  trackFullListing(listGid, tasks, now) {
+    const seen = new Set(tasks.map(t => t.id)), key = 'miss:' + listGid;
+    const appTasks = this.q("SELECT id, google_task_id FROM tasks WHERE google_task_id IS NOT NULL AND trashed_at IS NULL AND list_id = (SELECT id FROM lists WHERE google_list_id = ?)", listGid);
+    let prev = {}; try { prev = JSON.parse(this.bget(key) || '{}'); } catch (e) { prev = {}; }   // silent-ok: no previous listing yet
+    const nowMissing = {};
+    for (const t of appTasks) { if (!seen.has(t.google_task_id)) { nowMissing[t.id] = 1; if (prev[t.id]) this.setTrash('tasks', t.id, true, 'google', now); } }
+    this.bset(key, JSON.stringify(nowMissing));
+  }
+  importCounts() {
+    const lists = this.q("SELECT gid, payload FROM staged_google WHERE kind = 'list'").map(r => JSON.parse(r.payload));
+    const tasks = this.q("SELECT list_gid, payload FROM staged_google WHERE kind = 'task'").map(r => ({ list_gid: r.list_gid, ...JSON.parse(r.payload) }));
+    const per = {}; for (const l of lists) per[l.id] = { list: l.title, open: 0, completed: 0, with_children: 0 };
+    for (const t of tasks) { const p = per[t.list_gid] || (per[t.list_gid] = { list: t.list_gid, open: 0, completed: 0, with_children: 0 }); if (t.status === 'completed') p.completed++; else p.open++; }
+    const parents = new Set(tasks.filter(t => t.parent).map(t => t.parent));
+    for (const t of tasks) if (parents.has(t.id)) (per[t.list_gid] || {}).with_children++;
+    return { lists: Object.values(per), totals: { lists: lists.length, tasks: tasks.length, open: tasks.filter(t => t.status !== 'completed').length, completed: tasks.filter(t => t.status === 'completed').length } };
+  }
+  applyImport() {
+    const now = Date.now();
+    if (this.mode() !== 'import') return { ok: false, error: 'bridge is not in import mode' };
+    const before = this.importCounts();
+    if (before.totals.lists === 0 && before.totals.tasks === 0) return { ok: false, error: 'nothing is staged yet: wait for the next Google sync (about 5 minutes), then check the counts and try again' };
+    this.tx(() => {
+      const listMap = {};
+      for (const r of this.q("SELECT payload FROM staged_google WHERE kind = 'list'")) { const l = JSON.parse(r.payload); listMap[l.id] = this.listForGoogle(l.id, l.title, now); }
+      const tasks = this.q("SELECT list_gid, payload FROM staged_google WHERE kind = 'task'").map(r => ({ list_gid: r.list_gid, ...JSON.parse(r.payload) })).sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));
+      for (const g of tasks) this.applyGoogleTask(g, listMap[g.list_gid] || this.listForGoogle(g.list_gid, 'List', now), now, true);
+      this.run('DELETE FROM staged_google');
+    });
+    const after = { tasks: this.one('SELECT COUNT(*) AS n FROM tasks WHERE google_task_id IS NOT NULL').n, open: this.one('SELECT COUNT(*) AS n FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE t.google_task_id IS NOT NULL AND s.is_done = 0').n };
+    const match = after.tasks === before.totals.tasks && after.open === before.totals.open;
+    if (match) { this.setMode('on'); this.bset('last_good_run', now); }
+    this.logSync('apply-import', match, { before: before.totals, after });
+    return { ok: true, match, before: before.totals, after, mode: this.mode() };
+  }
+  nextStepFor(p) {
+    if (p.pinned_next_task_id) { const t = this.one('SELECT t.*, s.is_done FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE t.id = ? AND t.trashed_at IS NULL', p.pinned_next_task_id); if (t && !t.is_done) return t; }
+    return this.one('SELECT t.* FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE t.project_id = ? AND t.trashed_at IS NULL AND s.is_done = 0 ORDER BY t.sort, t.created LIMIT 1', p.id);
+  }
+  googleOps(since) {
+    const ops = [], now = Date.now();
+    const gl = (lid) => { const l = this.one('SELECT * FROM lists WHERE id = ?', lid); return l; };
+    const mapTask = (t, extra) => {
+      const waiting = t.status_id && t.status_id === this.waitingStatusId();
+      const st = this.one('SELECT is_done FROM statuses WHERE id = ?', t.status_id);
+      return { task_id: t.id, google_task_id: t.google_task_id || null, title: (waiting && !(st && st.is_done) ? '⏳ ' : '') + t.title, notes: t.notes || '', due: dateToGoogleDue(t.due), completed: !!(st && st.is_done), ...extra };
+    };
+    // 1. changed tasks that belong in Google (plain list tasks; project tasks only via next-step lines)
+    for (const t of this.q("SELECT * FROM tasks WHERE seq > ? AND (origin IS NULL OR origin != 'google') ORDER BY seq LIMIT 400", since)) {
+      if (t.project_id) continue;
+      const l = t.list_id ? gl(t.list_id) : null;
+      if (t.trashed_at) { if (t.google_task_id) ops.push({ op: 'delete', task_id: t.id, google_task_id: t.google_task_id, list_gid: l && l.google_list_id, seq: t.seq }); continue; }
+      if (!l || !l.show_google) continue;
+      ops.push({ op: t.google_task_id ? 'update' : 'create', list_gid: l.google_list_id, list_name: l.name, seq: t.seq, ...mapTask(t) });
+    }
+    // 2. project next-step lines: reconcile every project whose next step differs from what Google has
+    for (const p of this.q('SELECT * FROM projects WHERE trashed_at IS NULL AND archived_at IS NULL')) {
+      const nt = this.nextStepFor(p); const prevId = p.google_next_task_id || null;
+      const listName = (p.list_id && gl(p.list_id) && gl(p.list_id).name) || this.setting('google_projects_list') || 'Projects';
+      const changedSince = nt && Number(nt.seq) > since;
+      if (prevId && (!nt || nt.id !== prevId)) { const old = this.one('SELECT * FROM tasks WHERE id = ?', prevId); if (old && old.google_task_id) ops.push({ op: 'next_done', project_id: p.id, task_id: old.id, google_task_id: old.google_task_id, list_name: listName, seq: this.maxSeq() }); }
+      if (nt && !nt.removed_from_google && (nt.id !== prevId || changedSince)) {
+        const base = mapTask(nt, { project_id: p.id });
+        ops.push({ op: nt.google_task_id ? 'update' : 'create', kind: 'next_step', list_name: listName, seq: Math.max(Number(nt.seq) || 0, 1), ...base, notes: withMarker(nt.notes || '', p.id, nt.id) });
+      }
+    }
+    return ops;
+  }
+  applyReport(rep) {
+    const now = Date.now();
+    this.tx(() => {
+      for (const a of (rep.applied || [])) {
+        if (!a.task_id) continue;
+        this.run('UPDATE tasks SET google_task_id = COALESCE(?, google_task_id), google_updated = COALESCE(?, google_updated) WHERE id = ?', a.google_task_id || null, a.google_updated || null, a.task_id);
+        if (a.project_id) this.run('UPDATE projects SET google_next_task_id = ? WHERE id = ?', a.task_id, a.project_id);
+        if (a.removed) this.run('UPDATE tasks SET removed_from_google = 1 WHERE id = ?', a.task_id);
+        if (a.list_gid && a.list_name) this.ensureListGid(a.list_name, a.list_gid, now);
+      }
+    });
+    const ok = !(rep.errors && rep.errors.length);
+    if (ok) this.bset('last_good_run', now);
+    if (rep.cursor !== undefined) this.bset('google_cursor', rep.cursor);
+    this.bset('last_run', now); this.bset('pending', rep.pending || 0); this.bset('last_errors', JSON.stringify((rep.errors || []).slice(0, 10)));
+    this.logSync('report', ok, { applied: (rep.applied || []).length, errors: (rep.errors || []).length });
+    return { ok: true };
+  }
+  ensureListGid(name, gid, now) {
+    const l = this.one('SELECT * FROM lists WHERE name = ? AND (google_list_id IS NULL OR google_list_id = ?)', name, gid);
+    if (l && !l.google_list_id) this.run('UPDATE lists SET google_list_id = ? WHERE id = ?', gid, l.id);
+    else if (!l && !this.one('SELECT id FROM lists WHERE google_list_id = ?', gid)) this.insertRaw('lists', { id: ulid(now), name, google_list_id: gid, sort: 99, show_google: 1, archived: 0 }, 'system', now);
+  }
+
+  // ── Keep import (agent) ──
+  importKeep(body) {
+    const now = Date.now(), items = Array.isArray(body.notes) ? body.notes : [], rep = { imported: 0, skipped: 0, duplicates: 0, attachments_not_imported: 0, reasons: [] };
+    this.tx(() => {
+      for (const n of items) {
+        const key = String(n.file || '') + '|' + String(n.created || '');
+        if (!n.file) { rep.skipped++; rep.reasons.push('note without a file name'); continue; }
+        if (this.one('SELECT id FROM notes WHERE keep_key = ?', key)) { rep.duplicates++; continue; }
+        const tags = (n.labels || []).map(l => this.freeTagId(l, now)).filter(Boolean);
+        const hadAtt = Number(n.attachments || 0) > 0; if (hadAtt) { rep.attachments_not_imported += Number(n.attachments); tags.push(this.freeTagId('had-attachment', now)); }
+        let body2 = String(n.text || '');
+        if (Array.isArray(n.checklist) && n.checklist.length) body2 += (body2 ? '\n' : '') + n.checklist.map(c => (c.done ? '[x] ' : '[ ] ') + c.text).join('\n');
+        const id = ulid(now);
+        this.insertRaw('notes', { id, title: n.title || '', body: body2, pinned: n.pinned ? 1 : 0, color: n.color || null, archived_at: n.archived ? now : null, tag_ids: JSON.stringify(tags), source: 'keep', keep_key: key }, 'agent:import-keep', now);
+        if (n.created) this.run('UPDATE notes SET created = ?, updated = ? WHERE id = ?', Number(n.created) || now, Number(n.edited || n.created) || now, id);
+        rep.imported++;
+      }
+    });
+    this.logSync('import-keep', true, rep); return rep;
+  }
+  freeTagId(name, now) {
+    let facet = this.one("SELECT id FROM facets WHERE name = 'Free tags'");
+    if (!facet) { const fid = ulid(now); this.insertRaw('facets', { id: fid, name: 'Free tags', single: 0, sort: 99, hidden: 0 }, 'system', now); facet = { id: fid }; }
+    const clean = String(name).trim().replace(/^#/, ''); if (!clean) return null;
+    let t = this.one('SELECT id FROM tags WHERE facet_id = ? AND name = ?', facet.id, clean);
+    if (!t) { const id = ulid(now); this.insertRaw('tags', { id, facet_id: facet.id, name: clean, sort: 99, hidden: 0 }, 'system', now); t = { id }; }
+    return t.id;
+  }
+
+  // ── nightly (tasks_daily): archive, sweep, purge, reconcile counts ──
+  daily() {
+    const now = Date.now(), rep = { archived: 0, purged: 0, tombstones_dropped: 0 };
+    const archiveMs = this.settingNum('archive_days') * 86400000, trashMs = this.settingNum('trash_days') * 86400000, tombMs = this.settingNum('purge_tombstone_days') * 86400000;
+    this.tx(() => {
+      for (const t of this.q('SELECT t.id FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE s.is_done = 1 AND t.archived_at IS NULL AND t.trashed_at IS NULL AND t.completed_at IS NOT NULL AND t.completed_at < ?', now - archiveMs)) {
+        const seq = this.nextSeq(); this.run("UPDATE tasks SET archived_at = ?, seq = ?, origin = 'system', updated = ? WHERE id = ?", now, seq, now, t.id); this.afterWrite('tasks', t.id); rep.archived++;
+      }
+      for (const tbl of ['tasks', 'notes', 'projects']) for (const r of this.q(`SELECT id FROM ${tbl} WHERE trashed_at IS NOT NULL AND trashed_at < ?`, now - trashMs)) { this.purge(tbl, r.id, now); rep.purged++; }
+      const d = this.one('SELECT COUNT(*) AS n FROM purged WHERE at < ?', now - tombMs); rep.tombstones_dropped = d.n; this.run('DELETE FROM purged WHERE at < ?', now - tombMs);
+      this.run('DELETE FROM applied WHERE at < ?', now - 30 * 86400000);
+      this.run('DELETE FROM sync_log WHERE at < ?', now - 30 * 86400000);
+    });
+    const staleMs = this.settingNum('stale_days') * 86400000;
+    rep.stale = this.one('SELECT COUNT(*) AS n FROM tasks t JOIN statuses s ON s.id = t.status_id WHERE s.is_done = 0 AND s.is_active = 1 AND t.trashed_at IS NULL AND t.archived_at IS NULL AND COALESCE(t.last_touched, t.updated) < ?', now - staleMs).n;
+    rep.mirror_ready = true;
+    this.bset('last_daily', now); this.logSync('daily', true, rep);
+    return rep;
+  }
+  // Called by the 15-minute watch job: has the Google bridge been silent for 60 minutes while it is on?
+  watch() {
+    const now = Date.now(), mode = this.mode();
+    if (mode !== 'on') return { alarm: false, mode };
+    const last = Number(this.bget('last_good_run') || 0);
+    const silent = now - last > 60 * 60000;
+    const already = Number(this.bget('alarm_at') || 0);
+    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); return { alarm: true, mode, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) }; }
+    return { alarm: false, mode, silent };
+  }
+  mirror() {
+    const rows = this.q("SELECT t.id, t.title, t.notes, s.name AS status, l.name AS list, t.due, t.completed_at, t.archived_at, t.project_id, t.tag_ids, t.updated FROM tasks t LEFT JOIN statuses s ON s.id = t.status_id LEFT JOIN lists l ON l.id = t.list_id WHERE t.trashed_at IS NULL ORDER BY t.updated DESC LIMIT 5000");
+    const proj = this.q('SELECT id, title FROM projects WHERE trashed_at IS NULL').reduce((a, p) => { a[p.id] = p.title; return a; }, {});
+    return { header: ['ID', 'Title', 'Status', 'List', 'Project', 'Due', 'Tags', 'Archived', 'Notes', 'Updated'], rows: rows.map(r => [r.id, r.title, r.status || '', r.list || '', proj[r.project_id] || '', r.due || '', this.tagNames(r.tag_ids).replace(/#\S+ /g, ''), r.archived_at ? 'yes' : '', String(r.notes || '').slice(0, 2000), new Date(r.updated).toISOString()]) };
+  }
+
+  health() {
+    const day = new Date().toISOString().slice(0, 10);
+    const pending = this.one("SELECT COUNT(*) AS n FROM tasks WHERE seq > ? AND (origin IS NULL OR origin != 'google')", Number(this.bget('google_cursor') || 0)).n;
+    return { store: true, fts: this.ftsOk ? 'fts5' : 'like-fallback', password_set: this.hasPassword(), mode: this.mode(), last_good_run: Number(this.bget('last_good_run') || 0) || null, last_run: Number(this.bget('last_run') || 0) || null, pending_to_google: pending, last_errors: JSON.parse(this.bget('last_errors') || '[]'), counts: { tasks: this.one('SELECT COUNT(*) AS n FROM tasks WHERE trashed_at IS NULL').n, notes: this.one('SELECT COUNT(*) AS n FROM notes WHERE trashed_at IS NULL').n, projects: this.one('SELECT COUNT(*) AS n FROM projects WHERE trashed_at IS NULL').n }, requests_today: this.pullsToday.day === day ? this.pullsToday.n : 0, next_step_not_in_google: this.q('SELECT p.id FROM projects p WHERE p.trashed_at IS NULL AND p.archived_at IS NULL').filter(p => { const pr = this.one('SELECT * FROM projects WHERE id = ?', p.id); const nt = this.nextStepFor(pr); return nt && !nt.removed_from_google && pr.google_next_task_id !== nt.id; }).length, last_daily: Number(this.bget('last_daily') || 0) || null };
+  }
+
+  // ── router ──
+  async fetch(request) {
+    try { this.init(); } catch (e) { return J({ error: 'store init failed: ' + String((e && e.message) || e).slice(0, 200), store: false }, 500); }
+    const url = new URL(request.url), path = url.pathname, method = request.method, now = Date.now();
+    const ip = request.headers.get('X-Tasks-IP') || 'unknown', mode = request.headers.get('X-Tasks-Mode') || 'human';
+    const day = new Date(now).toISOString().slice(0, 10); if (this.pullsToday.day !== day) this.pullsToday = { day, n: 0 }; this.pullsToday.n++;
+    let body = {}; if (method === 'POST') { try { body = JSON.parse((await request.text()) || '{}'); } catch (e) { body = {}; } }   // silent-ok: an empty or bad body is treated as no fields and each route validates what it needs
+    const bad = (m, s = 400) => J({ ok: false, error: m }, s);
+    try {
+      if (path === '/tasks/health') { const h = this.health(); return J(h); }
+      if (path.startsWith('/tasks/_int/')) {      // scheduler entry points: only the Worker (which sets X-Tasks-Mode: internal after a server-side check) reaches these
+        if (mode !== 'internal') return bad('unauthorized', 401);
+        return J({ ok: true, ...(await this.internal(path.slice('/tasks/_int/'.length))) });
+      }
+
+      // ---- agent routes (token already checked by the Worker, which set X-Tasks-Mode: agent) ----
+      if (path.startsWith('/tasks/agent/')) {
+        if (mode !== 'agent') return bad('unauthorized', 401);
+        const name = (request.headers.get('X-Tasks-Agent') || 'claude').slice(0, 40), origin = 'agent:' + name;
+        if (path === '/tasks/agent/search' && method === 'GET') return J({ ok: true, ...this.search(url.searchParams.get('q'), url.searchParams.get('archived') !== '0') });
+        if (path === '/tasks/agent/import-status' && method === 'GET') return J({ ok: true, mode: this.mode(), ...this.importCounts(), health: this.health() });
+        if (path === '/tasks/agent/add' && method === 'POST') {
+          const title = String(body.title || '').trim(); if (!title) return bad('title required');
+          const id = ulid(now); let tagIds = [];
+          for (const t of (body.tags || [])) { const tid = this.tagByName(t) || this.freeTagId(t, now); if (tid) tagIds.push(tid); }
+          let listId = null; if (body.list) { const l = this.one('SELECT id FROM lists WHERE lower(name) = lower(?) AND trashed_at IS NULL', String(body.list)); listId = l && l.id; if (!l) return bad('no list named ' + body.list); }
+          let projectId = null; if (body.project) { const p = this.one('SELECT id FROM projects WHERE (id = ? OR lower(title) = lower(?)) AND trashed_at IS NULL', String(body.project), String(body.project)); projectId = p && p.id; if (!p) return bad('no project named ' + body.project); }
+          const r = this.tx(() => this.upsertFields('tasks', id, { title, notes: body.notes || '', list_id: listId, project_id: projectId, due: body.due || null, status_id: this.defaultStatus(), source: origin, tag_ids: JSON.stringify(tagIds), sort: now / 1e6 }, origin, now, now));
+          return J({ ok: true, id, row: this.publicRow('tasks', this.one('SELECT * FROM tasks WHERE id = ?', id)) });
+        }
+        if (path === '/tasks/agent/update' && method === 'POST') {
+          if (!body.id || !ULID_RE.test(body.id)) return bad('id required');
+          const f = {}; if (body.status) { const s = this.one('SELECT id FROM statuses WHERE lower(name) = lower(?) AND hidden = 0', String(body.status)); if (!s) return bad('no status named ' + body.status); f.status_id = s.id; }
+          if (body.notes !== undefined) f.notes = String(body.notes);
+          if (!Object.keys(f).length) return bad('nothing to update');
+          if (!this.one('SELECT id FROM tasks WHERE id = ?', body.id)) return bad('not found', 404);
+          if (f.status_id) this.statusSideEffects(body.id, f, now);
+          this.tx(() => this.upsertFields('tasks', body.id, f, origin, now, now));
+          return J({ ok: true, row: this.publicRow('tasks', this.one('SELECT * FROM tasks WHERE id = ?', body.id)) });
+        }
+        if (path === '/tasks/agent/import-keep' && method === 'POST') return J({ ok: true, ...this.importKeep(body) });
+        if (path === '/tasks/agent/import-google-status' && method === 'POST') { if (body.apply === true) return J(this.applyImport()); return J({ ok: true, mode: this.mode(), ...this.importCounts() }); }
+        return bad('not found', 404);
+      }
+
+      // ---- bridge routes (Apps Script) ----
+      if (path === '/tasks/bridge/claim' && method === 'POST') {
+        const code = String(body.code || ''); const row = this.one('SELECT v FROM bridge WHERE k = ?', 'connect_code');
+        const exp = Number(this.bget('connect_expires') || 0);
+        if (!row || now > exp || !ctEq(await sha256Hex(code), row.v)) return bad('code invalid or expired', 401);
+        this.run('DELETE FROM bridge WHERE k IN (?, ?)', 'connect_code', 'connect_expires');
+        const key = randHex(32); this.bset('key_hash', await sha256Hex(key)); this.bset('connected_at', now);
+        if (this.mode() === 'off') this.setMode('import');
+        this.logSync('connect', true, {}); return J({ ok: true, key, mode: this.mode() });
+      }
+      if (path.startsWith('/tasks/sync/google') || path === '/tasks/mirror' || path === '/tasks/bridge/state') {
+        if (!(await this.bridgeOk(request))) return bad('unauthorized', 401);
+        if (path === '/tasks/sync/google' && method === 'POST') return J(await this.ingestGoogle(body));
+        if (path === '/tasks/sync/google' && method === 'GET') { const since = Number(url.searchParams.get('since') || 0); if (this.mode() !== 'on') return J({ ok: true, mode: this.mode(), ops: [], cursor: since }); const ops = this.googleOps(since); return J({ ok: true, mode: 'on', ops, cursor: this.maxSeq() }); }
+        if (path === '/tasks/sync/google/report' && method === 'POST') return J(this.applyReport(body));
+        if (path === '/tasks/bridge/state') return J({ ok: true, mode: this.mode(), cursor: Number(this.bget('google_cursor') || 0) });
+        if (path === '/tasks/mirror' && method === 'GET') return J({ ok: true, ...this.mirror() });
+        return bad('not found', 404);
+      }
+
+      // ---- human routes ----
+      if (path === '/tasks/auth/status' && method === 'GET') return J({ ok: true, password_set: this.hasPassword() });
+      if (path === '/tasks/auth/setup-code' && method === 'POST') {
+        if (this.hasPassword()) return bad('a password already exists', 409);
+        const code = await this.mintCode('setup', now); if (!code) return bad('too many codes requested; try again in an hour', 429);
+        return J({ ok: true, mail: { code, purpose: 'setup' } });
+      }
+      if (path === '/tasks/auth/setup' && method === 'POST') {
+        if (this.hasPassword()) return bad('a password already exists', 409);
+        if (String(body.password || '').length < 10) return bad('password must be at least 10 characters');
+        if (!(await this.checkCode('setup', body.code, now))) return bad('code wrong or expired', 401);
+        await this.setPassword(String(body.password)); const s = await this.newSession(body.device, now);
+        return J({ ok: true, session: s.token, session_id: s.id, days: SESSION_DAYS });
+      }
+      if (path === '/tasks/auth/login' && method === 'POST') {
+        if (!this.hasPassword()) return bad('no password yet', 409);
+        const lockUntil = this.lockState('ip:' + ip, now); if (lockUntil) return J({ ok: false, error: 'too many tries; locked', locked_until: lockUntil }, 429);
+        const needCode = this.lockState('acct', now) > 0;
+        if (needCode && !(await this.checkCode('login', body.code, now))) return J({ ok: false, error: 'too many tries on this account; enter the code from your email', need_code: true }, 401);
+        const salt = this.one('SELECT v FROM auth WHERE k = ?', 'pw_salt').v, want = this.one('SELECT v FROM auth WHERE k = ?', 'pw_hash').v;
+        if (!ctEq(await pbkdf2(String(body.password || ''), salt), want)) {
+          const a = this.bump('ip:' + ip, now, 5, 15 * 60000, 15 * 60000), b = this.bump('acct', now, 20, 3600000, 3600000);
+          return J({ ok: false, error: a.locked ? 'too many tries; locked for 15 minutes' : 'wrong password', locked: a.locked, need_code: b.locked }, 401);
+        }
+        this.clearBumps('ip:' + ip); const s = await this.newSession(body.device, now);
+        return J({ ok: true, session: s.token, session_id: s.id, days: SESSION_DAYS });
+      }
+      if (path === '/tasks/auth/forgot' && method === 'POST') {
+        const code = await this.mintCode(this.hasPassword() ? 'reset' : 'setup', now); if (!code) return bad('too many codes requested; try again in an hour', 429);
+        return J({ ok: true, mail: { code, purpose: this.hasPassword() ? 'reset' : 'setup' } });
+      }
+      if (path === '/tasks/auth/login-code' && method === 'POST') { const code = await this.mintCode('login', now); if (!code) return bad('too many codes requested', 429); return J({ ok: true, mail: { code, purpose: 'login' } }); }
+      if (path === '/tasks/auth/reset' && method === 'POST') {
+        if (String(body.password || '').length < 10) return bad('password must be at least 10 characters');
+        if (!(await this.checkCode('reset', body.code, now))) return bad('code wrong or expired', 401);
+        await this.setPassword(String(body.password)); this.run('UPDATE sessions SET revoked = 1'); this.clearBumps('acct');
+        const s = await this.newSession(body.device, now); return J({ ok: true, session: s.token, session_id: s.id, days: SESSION_DAYS, note: 'all other devices were signed out' });
+      }
+
+      const sess = await this.sessionFrom(request, now);
+      if (!sess) return bad('sign in required', 401);
+      if (path === '/tasks/auth/logout' && method === 'POST') { this.run('UPDATE sessions SET revoked = 1 WHERE hash = ?', sess.hash); return J({ ok: true }); }
+      if (path === '/tasks/auth/sessions' && method === 'GET') return J({ ok: true, current: sess.id, sessions: this.q('SELECT id, device, created, last_seen, expires FROM sessions WHERE revoked = 0 AND expires > ? ORDER BY last_seen DESC', now) });
+      if (path === '/tasks/auth/revoke' && method === 'POST') { this.run('UPDATE sessions SET revoked = 1 WHERE id = ?', String(body.id || '')); return J({ ok: true }); }
+      if (path === '/tasks/auth/change-password' && method === 'POST') {
+        const salt = this.one('SELECT v FROM auth WHERE k = ?', 'pw_salt').v, want = this.one('SELECT v FROM auth WHERE k = ?', 'pw_hash').v;
+        if (!ctEq(await pbkdf2(String(body.old_password || ''), salt), want)) return bad('current password is wrong', 401);
+        if (String(body.password || '').length < 10) return bad('password must be at least 10 characters');
+        await this.setPassword(String(body.password)); return J({ ok: true });
+      }
+      const origin = 'app:' + String(request.headers.get('X-Tasks-Device') || sess.id).slice(0, 40);
+      if (path === '/tasks/pull' && method === 'GET') return J({ ok: true, ...this.pull(Number(url.searchParams.get('since') || 0), origin) });
+      if (path === '/tasks/push' && method === 'POST') return J({ ok: true, ...(await this.push(body, origin)) });
+      if (path === '/tasks/search' && method === 'GET') return J({ ok: true, ...this.search(url.searchParams.get('q'), url.searchParams.get('archived') === '1') });
+      if (path === '/tasks/conflicts' && method === 'GET') return J({ ok: true, conflicts: this.q('SELECT * FROM conflict_log WHERE restored = 0 ORDER BY id DESC LIMIT 100') });
+      if (path === '/tasks/conflicts/restore' && method === 'POST') {
+        const c = this.one('SELECT * FROM conflict_log WHERE id = ?', Number(body.id)); if (!c || c.restored) return bad('not found', 404);
+        this.tx(() => { this.upsertFields(c.tbl, c.row_id, { [c.field]: c.lost_value }, origin, now, now); this.run('UPDATE conflict_log SET restored = 1 WHERE id = ?', c.id); });
+        return J({ ok: true });
+      }
+      if (path === '/tasks/settings/sync-health' && method === 'GET') return J({ ok: true, health: this.health(), log: this.q('SELECT * FROM sync_log ORDER BY id DESC LIMIT 30'), mode: this.mode(), import: this.mode() === 'import' ? this.importCounts() : null });
+      if (path === '/tasks/settings/connect' && method === 'POST') {
+        const code = randHex(16); this.bset('connect_code', await sha256Hex(code)); this.bset('connect_expires', now + 5 * 60000);
+        return J({ ok: true, code, expires_in: 300 });
+      }
+      if (path === '/tasks/settings/disconnect' && method === 'POST') { this.run('DELETE FROM bridge WHERE k IN (?,?)', 'key_hash', 'connected_at'); this.setMode('off'); return J({ ok: true }); }
+      if (path === '/tasks/settings/apply-import' && method === 'POST') return J(this.applyImport());
+      if (path === '/tasks/cleanup' && method === 'GET') return J({ ok: true, suggestions: this.q('SELECT * FROM cleanup_suggestions WHERE decided IS NULL ORDER BY created LIMIT 500') });
+      return bad('not found', 404);
+    } catch (e) { return J({ ok: false, error: 'store error: ' + String((e && e.message) || e).slice(0, 300) }, 500); }
+  }
+  tagByName(name) { const r = this.one('SELECT id FROM tags WHERE lower(name) = lower(?) AND hidden = 0', String(name).replace(/^#/, '')); return r && r.id; }
+
+  // Scheduler / internal entry points (called by the Worker, never by the network).
+  async internal(action) {
+    this.init();
+    if (action === 'daily') { const last = Number(this.bget('last_daily') || 0); if (Date.now() - last < 20 * 3600000) return { skipped: true, last_daily: last }; return this.daily(); }
+    if (action === 'watch') return this.watch();
+    return { error: 'unknown action' };
+  }
+}
+
+return { TasksStore };
+})();
+export class TasksStore extends __TasksStoreImpl {}
+// ===== END tasks-store.js =====

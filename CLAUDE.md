@@ -26,8 +26,10 @@ Skills live in `.claude/skills/`. These rules apply to every session, scheduled 
 - Outside skills are vetted and pinned in `context/THIRD_PARTY_SKILLS.md`. Never install or update one without re-vetting it there.
 
 ## MANDATORY: load context before writing code
-1. Read ALL files in `/context/`, starting with `/context/CURRENT.md`, **then every file in `/context/notes/`** (newest
-   first; one note per PR since Oct 21 2026, newer than CURRENT.md; see `context/notes/README.md`) (CURRENT.md names the active
+1. Read `/context/CURRENT.md` (a short index since Nov 17 2026), **then the recent files in `/context/notes/`** (newest
+   first, about the last two weeks; grep older notes for your topic; see `context/notes/README.md`). **The old 446 KB log is on branch
+   `archive/current-md-history`: never read it whole, grep it.** Other context files: the ALWAYS-LOAD set CURRENT.md lists, the rest on demand (grep
+   first; SESSION_EFFICIENCY_PROTOCOL_v1.0 governs) (CURRENT.md names the active
    versions of the Context Document, Best Practices, CREDENTIALS_MAP, VENTURES, FEATURE_LOG,
    BACKLOG, CAPTURE_INBOX, HANDWRITING_KEY). Read every file it lists. **Exception:**
    `CREDENTIALS_MAP.md` itself now lives in `brett332/data/CREDENTIALS_MAP.md` (private repo,
@@ -154,6 +156,12 @@ issues unless you have already checked, and know why the issue is happening, and
 it without my direct intervention."* Treat that as the standing bar for anything infrastructure-
 shaped, not staging-specific — diagnose with the tools already in the session before naming an
 issue to Brett, and when it does need him, name the exact narrow gap, not the whole symptom.
+
+## NO MONEY IN ANY PORTAL, EVER — BUILD FAILS OTHERWISE (permanent, Brett, Nov 24 2026)
+- Vendors, tenants, owners and shared work-order links never see markup, margin, profit or the hidden materials fee. Vendors, tenants and shared links never see what the customer is charged. Owners and tenants never see what the vendor is paid. Brett: "no possibility of sharing markup information with anyone. Ever, ever, ever. ... Make that a part of every single build ... or else the build fails."
+- Two walls, both required: (1) `stripExternalMoney` inside `enrichWO` for work orders; (2) `firewallPortalMoney` at the Worker's front door, which deep-scrubs EVERY JSON response to a portal session or `/wo/shared*`, files a P1 `portal_money_firewall` failure naming the leaking endpoint, and fails closed.
+- `test/portal-money-firewall.test.mjs` + `test/external-money-strip.test.mjs` run in the Unit tests workflow on every PR and every push to main. Never skip, weaken or delete them, never move a portal response around the firewall, and never add a forbidden field to a portal page. A new field a portal needs that the firewall blocks = ask Brett first; do not loosen the pattern on your own.
+- Every build review (ridgeco-validate) checks this explicitly. An open `portal_money_firewall` failure is fixed at the source endpoint before any other work.
 
 ## NO CRON ANYWHERE (permanent, Brett, Oct 12 2026)
 - Never add a Cloudflare Cron Trigger, a wrangler.toml `crons` entry, or a GitHub Actions `schedule:` for anything that must run. Keep `[triggers] crons = []`.
