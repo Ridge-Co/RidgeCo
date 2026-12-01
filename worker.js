@@ -21445,6 +21445,30 @@ function schedEtParts(date) {
   return { date: `${p.year}-${p.month}-${p.day}`, minutes: (+p.hour) * 60 + (+p.minute), dow };
 }
 function schedAtMinutes(at) { const m = /^(\d{1,2}):(\d{2})$/.exec(String(at)); return m ? (+m[1]) * 60 + (+m[2]) : NaN; }
+// QUIET WINDOW (queue #173). `quiet: '23:00-06:00'` = an every-N-minutes job does not run between those Eastern wall-clock times (may cross midnight).
+// Start is inside the window, end is outside it (23:00 is paused, 06:00 runs). Pure. Returns { start, end, text } (minutes since midnight ET) or null when not valid.
+function schedQuietParse(q) {
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(q || ''));
+  if (!m) return null;
+  const start = (+m[1]) * 60 + (+m[2]), end = (+m[3]) * 60 + (+m[4]);
+  if (start === end) return null;
+  const f = (x) => String(Math.floor(x / 60)).padStart(2, '0') + ':' + String(x % 60).padStart(2, '0');
+  return { start, end, text: f(start) + '-' + f(end), start_text: f(start), end_text: f(end) };
+}
+// Pure. Is `nowDate` inside this job's quiet window (ET wall clock, DST-correct via schedEtParts)? -> { end_text, since_end_min } or null.
+function schedQuietNow(job, nowDate) {
+  const w = job && job.quiet ? schedQuietParse(job.quiet) : null;
+  if (!w) return null;
+  const mm = schedEtParts(nowDate).minutes;
+  const inside = w.start < w.end ? (mm >= w.start && mm < w.end) : (mm >= w.start || mm < w.end);
+  return inside ? { end_text: w.end_text, window: w.text } : null;
+}
+// Pure. Minutes since the most recent quiet-window END (ET wall clock), for judging "overdue" from the end of the window. null when the job has no window or is inside one.
+function schedQuietMinutesSinceEnd(job, nowDate) {
+  const w = job && job.quiet ? schedQuietParse(job.quiet) : null;
+  if (!w || schedQuietNow(job, nowDate)) return null;
+  return (schedEtParts(nowDate).minutes - w.end + 1440) % 1440;
+}
 
 // ── The registry. Priority = daily/weekly jobs first, then interval jobs, each group in array order. Add a job here; never add a cron. ──────────────────────────
 // kind 'interval': due when >= every_min since its last START. 'daily'/'weekly': due once per ET calendar day
@@ -21490,6 +21514,7 @@ function schedJobDue(job, js, nowDate, aiPausedAt) {
   if (job.disabled) return null;                                  // turned off in the Apps Script JOBS table (enabled:false)
   if (job.gate === 'ai_paused' && !aiPausedAt) return null;       // gated job: costs nothing and writes nothing unless AI is paused
   if (job.kind === 'interval') {
+    if (schedQuietNow(job, nowDate)) return null;                  // queue #173: inside its quiet window - not due; no claim, no state write, no Sheets read
     const last = Date.parse(js.last_start || '');
     if (!isNaN(last) && last <= nowMs + 5 * 60000 && nowMs - last < job.every_min * 60000) return null;
     return { key: 'interval' };
@@ -21589,8 +21614,8 @@ function schedGrace(job, js, nowMs, ticking) {
 // whole map (400 + telemetry), so a typo in the table is an email, not a job that quietly keeps its old time.
 // `every_min` is the HUMAN cadence ("every 15 minutes"); the Hub subtracts 1 minute of jitter allowance (the ticks are never
 // exactly 15:00 apart), which is why the registry stores 14 for a 15-minute job.
-// RESERVED, deliberately NOT implemented: `quiet` (an overnight pause window). It is rejected with a plain message until built.
-const SCHED_OVERRIDE_FIELDS = ['enabled', 'every_min', 'at', 'dow'];
+// `quiet` (queue #173): an overnight pause window for every-N-minutes jobs, '23:00-06:00' Eastern. Refused on a `critical` job and on daily / weekly jobs.
+const SCHED_OVERRIDE_FIELDS = ['enabled', 'every_min', 'at', 'dow', 'quiet'];
 const SCHED_EVERY_MIN_MAX = 24 * 60;
 function schedHumanEvery(job) { return job.every_human || (job.every_min + 1); }
 function schedOverdueLimitMin(job) { return Math.max(SCHED_OVERDUE_INTERVAL_MIN, 3 * schedHumanEvery(job)); }
@@ -21606,7 +21631,6 @@ function schedApplyOverrides(jobs, raw) {
     if (!o || typeof o !== 'object' || Array.isArray(o)) { errors.push(`${name}: must be an object`); continue; }
     const norm = {};
     for (const k of Object.keys(o)) {
-      if (k === 'quiet') { errors.push(`${name}: quiet windows (pausing a job overnight) are not active yet - remove "quiet"`); continue; }
       if (!SCHED_OVERRIDE_FIELDS.includes(k)) { errors.push(`${name}: unknown field "${k}" (allowed: ${SCHED_OVERRIDE_FIELDS.join(', ')})`); continue; }
       const v = o[k];
       if (k === 'enabled') { if (typeof v !== 'boolean') errors.push(`${name}: enabled must be true or false`); else norm.enabled = v; }
@@ -21622,6 +21646,12 @@ function schedApplyOverrides(jobs, raw) {
         if (job.kind !== 'weekly') errors.push(`${name}: only weekly jobs have a day of the week`);
         else if (!Number.isInteger(v) || v < 0 || v > 6) errors.push(`${name}: dow must be 0 (Sunday) to 6 (Saturday)`);
         else norm.dow = v;
+      } else if (k === 'quiet') {
+        const w = typeof v === 'string' ? schedQuietParse(v) : null;
+        if (job.critical) errors.push(`${name}: it is a critical job and must keep running all night - remove "quiet"`);
+        else if (job.kind !== 'interval') errors.push(`${name}: only every-N-minutes jobs can have a quiet window; a ${job.kind} job runs once a day at its own time`);
+        else if (!w) errors.push(`${name}: quiet must look like "23:00-06:00" (24-hour Eastern time, start and end different)`);
+        else norm.quiet = w.text;
       }
     }
     if (Object.keys(norm).length) applied[name] = norm;
@@ -21635,6 +21665,7 @@ function schedApplyOverrides(jobs, raw) {
     if (o.every_min !== undefined) { j.every_min = o.every_min <= 1 ? 1 : o.every_min - 1; j.every_human = o.every_min; }
     if (o.at !== undefined) j.at = o.at;
     if (o.dow !== undefined) j.dow = o.dow;
+    if (o.quiet !== undefined) j.quiet = o.quiet;
     return j;
   });
   return { jobs: out, applied, errors };
@@ -21646,7 +21677,7 @@ function schedEffective(state) {
 }
 function schedExpected(job) {
   if (job.disabled) return 'DISABLED (enabled:false in the JOBS table)';
-  if (job.kind === 'interval') return job.every_human ? `every ${job.every_human} min` : `every ${job.every_min}+ min`;
+  if (job.kind === 'interval') return (job.every_human ? `every ${job.every_human} min` : `every ${job.every_min}+ min`) + (job.quiet ? `, paused ${job.quiet} ET` : '');
   if (job.kind === 'daily') return `daily after ${job.at} ET`;
   return `${SCHED_DOW_NAMES[job.dow]} after ${job.at} ET`;
 }
@@ -21671,16 +21702,22 @@ function schedStatus(state, now, jobs, aiPausedAt) {
       continue;
     }
     const startMs = Date.parse(js.last_start || ''), endMs = Date.parse(js.last_end || '');
-    let overdue = false, reason = '';
+    let overdue = false, reason = '', quietInfo = null;
     const grace = schedGrace(job, js, nowMs, !!(state && state.last_tick));   // Oct 20 2026: a new / just re-enabled job is not "overdue" for the first stretch
     if (!isNaN(startMs) && (isNaN(endMs) || endMs < startMs) && nowMs - startMs > SCHED_CLAIM_TTL_MS + 60000) {
       overdue = true; reason = `started ${ageMin(js.last_start)} min ago and never finished (timed out or crashed)`;
     }
     if (job.kind === 'interval') {
-      const okAge = ageMin(js.last_ok);
-      if (grace.in_grace) { /* still inside its grace window - not overdue yet */ }
+      let okAge = ageMin(js.last_ok);
+      const quietNow = schedQuietNow(job, nowDate);   // queue #173
+      if (quietNow) { quietInfo = quietNow; if (!reason) { overdue = false; } }   // paused on purpose: never overdue inside the window (a stuck run above still counts)
+      else if (grace.in_grace) { /* still inside its grace window - not overdue yet */ }
       else if (okAge === null) { overdue = true; reason = reason || 'has never completed successfully'; }
-      else if (okAge > schedOverdueLimitMin(job)) { overdue = true; reason = reason || `last success was ${okAge} min ago (limit ${schedOverdueLimitMin(job)})`; }
+      else {
+        const sinceEnd = schedQuietMinutesSinceEnd(job, nowDate);   // the normal limit counts again from the END of the window
+        if (sinceEnd !== null && sinceEnd < okAge) okAge = sinceEnd;
+        if (okAge > schedOverdueLimitMin(job)) { overdue = true; reason = reason || `last success was ${okAge} min ago${sinceEnd !== null && sinceEnd === okAge ? ' (counted from the end of its quiet window)' : ''} (limit ${schedOverdueLimitMin(job)})`; }
+      }
     } else {
       const expectedToday = job.kind === 'daily' || et.dow === job.dow;
       if (!grace.in_grace && expectedToday && et.minutes >= schedAtMinutes(job.at) + SCHED_OVERDUE_GRACE_MIN && js.last_key !== et.date) {
@@ -21691,7 +21728,7 @@ function schedStatus(state, now, jobs, aiPausedAt) {
     // Oct 16 2026: skipped on purpose because AI credit is paused -> shown as "paused: AI credit", NOT overdue (the pause itself is the loud, already-alerted problem).
     const pausedNow = !!aiPausedAt && job.kind !== 'interval' && js.paused_key === et.date && js.paused_ep === aiPausedAt && js.last_key !== et.date;
     if (pausedNow) { overdue = false; reason = ''; }
-    out.jobs[job.name] = Object.assign({ expected: schedExpected(job), enabled: true, last_ok: js.last_ok || null, last_end: js.last_end || null, last_status: js.last_status || null, last_error: js.last_error || null, seeded: !!js.last_seeded, overdue, overdue_reason: overdue ? reason : '' }, pausedNow ? { paused: true, paused_reason: js.last_error || 'paused: AI credit' } : {}, grace.in_grace && !overdue ? { grace: true, grace_reason: `${grace.why}; judged overdue after another ~${grace.until_min} min if it still has not run` } : {});
+    out.jobs[job.name] = Object.assign({ expected: schedExpected(job), enabled: true, last_ok: js.last_ok || null, last_end: js.last_end || null, last_status: js.last_status || null, last_error: js.last_error || null, seeded: !!js.last_seeded, overdue, overdue_reason: overdue ? reason : '' }, pausedNow ? { paused: true, paused_reason: js.last_error || 'paused: AI credit' } : {}, quietInfo ? { paused: true, paused_reason: `quiet window ${quietInfo.window} ET - paused until ${quietInfo.end_text}`, quiet: job.quiet } : (job.quiet ? { quiet: job.quiet } : {}), grace.in_grace && !overdue ? { grace: true, grace_reason: `${grace.why}; judged overdue after another ~${grace.until_min} min if it still has not run` } : {});
     if (overdue) out.overdue.push(job.name);
   }
   return out;

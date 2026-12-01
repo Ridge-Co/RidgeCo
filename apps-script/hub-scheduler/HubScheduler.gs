@@ -77,7 +77,8 @@
 //     day: 'Mon', at: '08:30'    every Monday at 8:30 AM   (Sun Mon Tue Wed Thu Fri Sat)
 //     weekdays: true, at: '07:45'  Monday to Friday at 7:45 AM (non-Hub rows only; the Hub has its own day rules)
 //   github rows also have:  repo, workflow (the file name), ref (branch, usually 'main'), inputs (optional)
-//   quiet: …   RESERVED for a later "pause overnight" feature. It is NOT active yet — using it is rejected.
+//   quiet: '23:00-06:00'   (Hub rows with every_min only) pause this job overnight, Eastern time, start-end, may cross midnight.
+//                          The timer still ticks and still calls the Hub; the Hub just skips the job's work inside the window. Never put it on door_watchdog (the Hub refuses it).
 var JOBS = [
   // ── Run inside the Hub (the Hub decides what "due" means and never runs a job twice) ──
   { name: 'door_watchdog',       run: 'hub', every_min: 15,                    enabled: true, what: 'Checks the door-code system; texts Brett only if it is unhealthy.' },
@@ -172,7 +173,7 @@ var GH_NO_RUN_MIN     = 20;                // a dispatched workflow that shows n
 var GH_STUCK_MIN      = 90;                // a run still not finished after this long is reported
 var DAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 var DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-var JOB_FIELDS = ['name', 'run', 'what', 'enabled', 'every_min', 'at', 'day', 'weekdays', 'repo', 'workflow', 'ref', 'inputs'];
+var JOB_FIELDS = ['name', 'run', 'what', 'enabled', 'every_min', 'at', 'day', 'weekdays', 'repo', 'workflow', 'ref', 'inputs', 'quiet'];
 
 function props_() { return PropertiesService.getScriptProperties(); }
 
@@ -424,8 +425,7 @@ function checkJobs_() {
     else if (seen[j.name]) problems.push(label + ': the name "' + j.name + '" is used twice.');
     else seen[j.name] = true;
     Object.keys(j).forEach(function (k) {
-      if (k === 'quiet') problems.push(label + ': "quiet" (pause overnight) is reserved for a later feature and is NOT active yet. Remove it.');
-      else if (JOB_FIELDS.indexOf(k) < 0) problems.push(label + ': unknown field "' + k + '" (typo? allowed: ' + JOB_FIELDS.join(', ') + ').');
+      if (JOB_FIELDS.indexOf(k) < 0) problems.push(label + ': unknown field "' + k + '" (typo? allowed: ' + JOB_FIELDS.join(', ') + ').');
     });
     if (RUN_TYPES.indexOf(j.run) < 0) problems.push(label + ': "run" must be one of ' + RUN_TYPES.join(', ') + '.');
     if (typeof j.enabled !== 'boolean') problems.push(label + ': "enabled" must be true or false.');
@@ -439,6 +439,12 @@ function checkJobs_() {
     } else {
       if (!validAt_(j.at)) problems.push(label + ': at must look like \'07:00\' (24-hour, Eastern time).');
       if (hasDay && DAYS[j.day] === undefined) problems.push(label + ': day must be one of Sun Mon Tue Wed Thu Fri Sat.');
+    }
+    if (j.quiet !== undefined) {
+      if (j.run !== 'hub') problems.push(label + ': "quiet" only works on rows that run inside the Hub (run: \'hub\').');
+      else if (!hasEvery) problems.push(label + ': "quiet" only goes with every_min (a daily or weekly job runs once at its own time).');
+      else if (j.name === 'door_watchdog') problems.push(label + ': the door-code watchdog must keep running all night. Remove "quiet".');
+      else if (!parseQuiet_(j.quiet)) problems.push(label + ': quiet must look like \'23:00-06:00\' (24-hour Eastern time, start and end different).');
     }
     if (j.weekdays !== undefined) {
       if (j.weekdays !== true) problems.push(label + ': weekdays must be true (Monday to Friday) or left out.');
@@ -461,17 +467,26 @@ function hubSchedule_() {
   JOBS.forEach(function (j) {
     if (j.run !== 'hub') return;
     var o = { enabled: !!j.enabled };
-    if (j.every_min !== undefined) o.every_min = j.every_min;
+    if (j.every_min !== undefined) { o.every_min = j.every_min; if (j.quiet !== undefined) o.quiet = parseQuiet_(j.quiet).text; }
     else { o.at = j.at; if (j.day) o.dow = DAYS[j.day]; }
     out[j.name] = o;
   });
   return out;
 }
+// '23:00-06:00' -> { text:'23:00-06:00', start:'23:00', end:'06:00' } or null. Same rule as the Hub (schedQuietParse in worker.js).
+function parseQuiet_(q) {
+  var m = /^([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(q === undefined || q === null ? '' : q));
+  if (!m) return null;
+  var a = (+m[1]) * 60 + (+m[2]), b = (+m[3]) * 60 + (+m[4]);
+  if (a === b) return null;
+  var f = function (x) { var h = Math.floor(x / 60), mm = x % 60; return (h < 10 ? '0' : '') + h + ':' + (mm < 10 ? '0' : '') + mm; };
+  return { text: f(a) + '-' + f(b), start: f(a), end: f(b) };
+}
 function fmtTime_(at) { var m = atMinutes_(at), h = Math.floor(m / 60), mm = m % 60; return (h % 12 === 0 ? 12 : h % 12) + ':' + (mm < 10 ? '0' : '') + mm + (h < 12 ? ' AM' : ' PM'); }
 function describe_(j) {
   if (j.every_min !== undefined) {
-    var n = j.every_min;
-    return n === 60 ? 'every hour' : (n % 60 === 0 ? 'every ' + (n / 60) + ' hours' : 'every ' + n + ' minutes');
+    var n = j.every_min, qz = j.quiet !== undefined && parseQuiet_(j.quiet) ? ', paused ' + fmtTime_(parseQuiet_(j.quiet).start) + '-' + fmtTime_(parseQuiet_(j.quiet).end) + ' Eastern' : '';
+    return (n === 60 ? 'every hour' : (n % 60 === 0 ? 'every ' + (n / 60) + ' hours' : 'every ' + n + ' minutes')) + qz;
   }
   return (j.weekdays ? 'every weekday (Mon-Fri)' : j.day ? 'every ' + DAY_NAMES[DAYS[j.day]] : 'every day') + ' at ' + fmtTime_(j.at) + ' Eastern';
 }
