@@ -412,8 +412,7 @@ function checkJobs_() {
     else if (seen[j.name]) problems.push(label + ': the name "' + j.name + '" is used twice.');
     else seen[j.name] = true;
     Object.keys(j).forEach(function (k) {
-      if (k === 'quiet') problems.push(label + ': "quiet" (pause overnight) is reserved for a later feature and is NOT active yet. Remove it.');
-      else if (JOB_FIELDS.indexOf(k) < 0) problems.push(label + ': unknown field "' + k + '" (typo? allowed: ' + JOB_FIELDS.join(', ') + ').');
+      if (JOB_FIELDS.indexOf(k) < 0) problems.push(label + ': unknown field "' + k + '" (typo? allowed: ' + JOB_FIELDS.join(', ') + ').');
     });
     if (RUN_TYPES.indexOf(j.run) < 0) problems.push(label + ': "run" must be one of ' + RUN_TYPES.join(', ') + '.');
     if (typeof j.enabled !== 'boolean') problems.push(label + ': "enabled" must be true or false.');
