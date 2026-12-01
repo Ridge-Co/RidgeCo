@@ -25691,7 +25691,6 @@ function ownerSummaryHtml(data) {
     + `<p style="margin:0 0 10px">Hi ${e(data.ownerName || 'there')},</p>`
     + `<p style="margin:0 0 10px">Here is where things stand at your properties for ${e(data.monthLabel)}.</p>`
     + section('Completed this month', data.completed, true)
-    + section('Open now', data.open, false)
     + section('Scheduled', data.scheduled, true)
     + `<p style="margin:18px 0 0">Anything waiting on your approval, and the photos for each job, are in <a href="${e(data.portalUrl || OWNER_SUMMARY_PORTAL_URL)}">your owner portal</a>.</p>`
     + '<p style="margin:14px 0 0">Thank you,<br>Ridge Co</p></div>';
