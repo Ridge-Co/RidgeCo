@@ -157,7 +157,7 @@ ok(/\{ name: 'activity_flush',\s+kind: 'interval'/.test(src), 'job registered in
 const gs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'apps-script/hub-scheduler/HubScheduler.gs'), 'utf8');
 ok(/name: 'activity_flush',\s+run: 'hub'/.test(gs), 'matching row in the Apps Script JOBS table');
 const toml = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'wrangler.toml'), 'utf8');
-ok(/name = "ACTIVITY_BUFFER"/.test(toml) && /tag = "v2"\s*\nnew_sqlite_classes = \["ActivityBuffer"\]/.test(toml) && /tag = "v1"\s*\nnew_sqlite_classes = \["ReadMeterStore"\]/.test(toml), 'wrangler: binding + migration v2 added, v1 untouched');
+ok(/name = "ACTIVITY_BUFFER"/.test(toml) && /tag = "v3"\s*\nnew_sqlite_classes = \["ActivityBuffer"\]/.test(toml) && /tag = "v1"\s*\nnew_sqlite_classes = \["ReadMeterStore"\]/.test(toml) && /tag = "v2"\s*\nnew_sqlite_classes = \["TasksStore"\]/.test(toml), 'wrangler: binding + migration v3 added (v1 ReadMeterStore and v2 TasksStore untouched)');
 ok(/^crons = \[\]/m.test(toml), 'crons stays empty');
 const wrapper = src.slice(src.indexOf('export default {'), src.indexOf('export default {') + 3500);
 ok(/ctx\.waitUntil\(activityBufferPush\(env, _row\)\)/.test(wrapper) && !/await activityBufferPush/.test(wrapper) && !/res\.(clone|text|json)\(/.test(wrapper.slice(0, wrapper.indexOf('async scheduled'))), 'hook runs in waitUntil and never reads the response body');

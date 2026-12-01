@@ -5,7 +5,7 @@
 
 **Built (Phase 1):** one new tab `Activity_Log` (17 columns from the plan) and one recorder. Every non-GET request that finishes leaves ONE metadata-only event: who (role / id / how they got in), the action, which record (id only), field NAMES only, ok / refused / error. The hook sits in the `export default` wrapper after the response exists, runs in `ctx.waitUntil`, reads only `res.status`, and never throws. Events wait in a new SQLite-kind Durable Object `ActivityBuffer`; the scheduler job `activity_flush` (every 14 min) writes them in ONE batched append, READS BACK the rows it just wrote (only that range), and only then clears the buffer.
 - worker.js: new block before the `export default` wrapper; one added line after `__meterIdentify`; one added line after the POST body is parsed; one SCHED_JOBS entry; one plain-English preflight line.
-- wrangler.toml: binding `ACTIVITY_BUFFER` + migration `v2` (v1 untouched, crons still `[]`).
+- wrangler.toml: binding `ACTIVITY_BUFFER` + migration `v3` (v1 and the Tasks store v2 untouched; renumbered Dec 1 when re-cut onto main, crons still `[]`).
 - HubScheduler.gs: one JOBS row (`activity_flush`, after `queue_sync` to match SCHED_JOBS order).
 - Tests: new `test/activity-log.test.mjs` (49 checks). Updated because a new job exists: `test/scheduler.test.mjs` (job lists / counts, 26 -> 27) and `test/no-cron-anywhere.test.mjs` (JOBS rows 36 -> 37).
 - A missing `ACTIVITY_BUFFER` binding never writes to the failure ledger from a request (that would add ledger rows to every request); the flush job files the P2 ("not bound") within 14 minutes.
@@ -22,7 +22,7 @@
 
 **NOT verified:** staging (nothing was deployed anywhere); the 12-route end-to-end check (A2); latency on vs off (A6); a real flush against the live sheet; that Cloudflare accepts the v2 migration on deploy. Unit tests cover the pure row builder, token labels, the buffer class (fake storage), the flush (fake Sheets: success, failed append, silent non-landing, ack failure, missing binding, kill switch) and source wiring.
 
-**Needs a human (after merge):** (1) paste the `activity_flush` row into the Apps Script JOBS table (until then the Hub runs it on its default slot); (2) confirm the Cloudflare deploy accepted migration v2, then `/cron/status` shows `activity_flush` ran ok; (3) prod smoke: one real Brett action = one row after the next flush. Better still: do the staging test-only PR first with Brett present (branch policy item 4).
+**Needs a human (after merge):** (1) paste the `activity_flush` row into the Apps Script JOBS table (until then the Hub runs it on its default slot); (2) confirm the Cloudflare deploy accepted migration v3, then `/cron/status` shows `activity_flush` ran ok; (3) prod smoke: one real Brett action = one row after the next flush. Better still: do the staging test-only PR first with Brett present (branch policy item 4).
 
 ## Pre-build gate
 Shapes: `write` `job` `record` `endpoint`. Nobody was available to ask (scheduled run), so every item took its default or the safer option.

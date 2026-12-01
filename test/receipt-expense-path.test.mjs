@@ -107,6 +107,14 @@ function world() {
   ok(w.tabs.Receipts.find(x => x.ID === r.id).Category === 'company' && r.qb_email.queued && w.sent.length === 0, 'existing company-expense ("bmore") path still works and waits for the daily batch');
 }
 {
+  // Nov 30 2026: a BMORE/1864 'company' suggestion is only a hint. Picking a work order on that card bills it like any job receipt.
+  const w = world();
+  const r = await w.confirm({ id: '3', wo_id: 'WO-1200', amount: '56.04' });
+  const row = w.tabs.Receipts.find(x => x.ID === r.id);
+  ok(r.ok && row && row.Category === 'billable' && row.WO_ID === 'WO-1200', 'company-suggested receipt confirmed WITH a work order is billable on that WO (not a company row carrying a WO)');
+  ok(w.irCalls.length === 1, 'and it folds into the invoice like any work-order receipt');
+}
+{
   const w = world();
   const r = await w.confirm({ id: '1', no_wo: true, amount: '50.22' });
   const again = await w.confirm({ id: '1', no_wo: true, amount: '50.22' });

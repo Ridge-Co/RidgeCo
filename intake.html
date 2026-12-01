@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="test-login.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Requests to review — Ridge Co</title>
+<link rel="stylesheet" href="rc-ui.css?v=1" onerror="document.documentElement.setAttribute('data-rc-css-failed','1')">
+<script src="rc-ui.js?v=1"></script>
+<script data-rc-ui-guard>if (typeof RC === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div role="alert" style="background:#b42318;color:#fff;padding:12px 16px;font:600 15px sans-serif;position:relative;z-index:99999">A shared file (rc-ui.js) did not load, so this page cannot run. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
+<script src="failure-reporter.js"></script>
+<style>
+  /* Page layout only. Colors, sizes, radius and shadow come from the shared tokens (rc-ui.css, DESIGN.md). */
+  body { margin: 0; }
+  .rq-bar { background: var(--rc-accent); color: var(--rc-surface); display: flex; align-items: center; gap: var(--rc-s2); padding: var(--rc-s2) var(--rc-s3); font: 600 var(--rc-fs-sm) var(--rc-font); overflow-x: auto; }
+  .rq-bar a { color: var(--rc-surface); text-decoration: none; flex: none; min-height: 44px; display: inline-flex; align-items: center; }
+  .rq-bar a.rq-right { margin-left: auto; }
+  .rq-wrap { box-sizing: border-box; width: 100%; max-width: 1600px; margin: 0 auto; padding: var(--rc-s4); }
+  .rq-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--rc-s2) var(--rc-s4); margin-bottom: var(--rc-s3); }
+  .rq-banner { padding: var(--rc-s3) var(--rc-s4); border-radius: var(--rc-radius); background: var(--rc-warn-bg); color: var(--rc-warn-text); font-weight: 600; margin-bottom: var(--rc-s3); }
+  .rq-tabs { display: flex; flex-wrap: wrap; gap: var(--rc-s2); margin-bottom: var(--rc-s3); }
+  .rq-tabs .rc-btn[aria-pressed="true"] { background: var(--rc-accent); color: var(--rc-surface); border-color: var(--rc-accent); }
+  .rq-search { margin-bottom: var(--rc-s3); max-width: 560px; }
+  .rq-search input { width: 100%; box-sizing: border-box; min-height: 44px; padding: var(--rc-s2) var(--rc-s3); font: var(--rc-fs-input) var(--rc-font); border: 1px solid var(--rc-border); border-radius: var(--rc-radius); background: var(--rc-surface); color: var(--rc-text); }
+  .rq-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rc-s3); }
+  .rq-card { background: var(--rc-surface); border: 1px solid var(--rc-border); border-radius: var(--rc-radius); box-shadow: var(--rc-shadow); padding: var(--rc-s4); min-width: 0; }
+  .rq-card h2 { margin: 0; font-size: var(--rc-fs-md); font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+  .rq-meta { color: var(--rc-muted); font-size: var(--rc-fs-sm); margin: var(--rc-s1) 0 var(--rc-s3); }
+  .rq-text { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--rc-surface2); border-radius: var(--rc-radius); padding: var(--rc-s3); margin: 0 0 var(--rc-s3); }
+  .rq-en { color: var(--rc-muted); font-size: var(--rc-fs-sm); margin: calc(-1 * var(--rc-s2)) 0 var(--rc-s3); }
+  .rq-photos { display: flex; flex-wrap: wrap; gap: var(--rc-s2); margin-bottom: var(--rc-s3); }
+  .rq-photo { width: 88px; height: 88px; padding: 0; border: 1px solid var(--rc-border); border-radius: var(--rc-radius); background: var(--rc-surface2); color: var(--rc-muted); font: 600 var(--rc-fs-sm) var(--rc-font); overflow: hidden; cursor: pointer; }
+  .rq-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .rq-note { padding: var(--rc-s2) var(--rc-s3); border-radius: var(--rc-radius); font-size: var(--rc-fs-sm); margin: 0 0 var(--rc-s3); }
+  .rq-note--warn { background: var(--rc-warn-bg); color: var(--rc-warn-text); }
+  .rq-note--info { background: var(--rc-info-bg); color: var(--rc-accent); }
+  .rq-note--bad { background: var(--rc-danger-bg); color: var(--rc-danger); }
+  .rq-note--ok { background: var(--rc-success-bg); color: var(--rc-success); }
+  .rq-who { margin: 0 0 var(--rc-s2); font-size: var(--rc-fs-sm); color: var(--rc-text); }
+  .rq-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--rc-s3); }
+  .rq-check { display: flex; align-items: center; gap: var(--rc-s2); min-height: 44px; font-size: var(--rc-fs-body); }
+  .rq-check input { width: 24px; height: 24px; flex: none; }
+  .rq-actions { display: flex; flex-direction: column; gap: var(--rc-s3); margin-top: var(--rc-s3); }
+  .rq-dismiss { display: none; margin-top: var(--rc-s3); padding-top: var(--rc-s3); border-top: 1px solid var(--rc-border); }
+  .rq-dismiss.open { display: block; }
+  .rq-pick { display: flex; flex-direction: column; gap: var(--rc-s2); margin-top: var(--rc-s3); }
+  .rq-pick select { min-height: 44px; font: var(--rc-fs-input) var(--rc-font); }
+  @media (min-width: 700px) { .rq-wrap { padding: var(--rc-s5); } .rq-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rq-row { grid-template-columns: 1fr 1fr; } .rq-actions { flex-direction: row; flex-wrap: wrap; } .rq-actions .rc-btn--big { width: auto; min-width: 240px; } }
+  @media (min-width: 1100px) { .rq-wrap { padding: var(--rc-s6); } .rq-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+</style>
+</head>
+<body class="rc-app">
+<div id="rc-navbar" class="rq-bar">
+  <a href="index.html">← Hub</a>
+  <a href="message-queue.html">Message Queue</a>
+  <a class="rq-right" href="action-center.html">Action Center</a>
+</div>
+
+<main class="rq-wrap">
+  <div class="rq-head">
+    <h1 class="rc-title rc-title--page">Requests to review</h1>
+    <span class="rc-muted" id="sub">Texts from tenants, waiting for your OK. Nothing is sent out or assigned until you tap.</span>
+  </div>
+
+  <div id="tokbox" hidden class="rq-card" style="max-width:560px;margin-bottom:16px">
+    <p class="rc-card-title">Connect to see requests</p>
+    <p class="rc-muted rc-small">Enter the Hub access token. Same one the Hub uses. Stored only on this device.</p>
+    <div class="rq-search"><label class="rc-sr" for="tok">Hub access token</label><input type="password" id="tok" autocomplete="off" placeholder="access token"></div>
+    <button type="button" class="rc-btn rc-btn--primary" id="tokgo">Connect</button>
+  </div>
+
+  <div id="banner"></div>
+  <div class="rq-tabs" id="tabs" role="group" aria-label="Which requests"></div>
+  <div class="rq-search"><label class="rc-sr" for="q">Search requests</label><input type="search" id="q" placeholder="Search name, address or words"></div>
+  <div id="body"></div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var params = new URLSearchParams(location.search);
+  var STAGING = params.has('staging') || params.get('env') === 'staging';
+  var WORKER = STAGING ? 'https://maintenance-hub-staging.brett-2f8.workers.dev' : 'https://maintenance-hub.brett-2f8.workers.dev';
+  var AUTH_KEY = STAGING ? 'mh_auth_staging' : 'mh_auth';
+  var TOKEN = '';
+  try { TOKEN = localStorage.getItem(AUTH_KEY) || ''; } catch (e) { TOKEN = ''; }   // storage blocked: the token box below takes over
+  var DATA = null, TAB = 'waiting', QUERY = '';
+  var TRADES = ['Plumbing', 'Electrical', 'HVAC', 'Appliance', 'General', 'Carpentry', 'Painting', 'Flooring', 'Roofing', 'Windows', 'Locks', 'Landscaping', 'Cleaning', 'Pest Control'];
+  var DISMISS = ['spam', 'wrong number', 'not maintenance', 'handled by phone'];
+  var TENANTS = null;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function h(tag, attrs, kids) {
+    var el = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) { if (k === 'text') el.textContent = attrs[k]; else if (k === 'class') el.className = attrs[k]; else if (attrs[k] != null) el.setAttribute(k, attrs[k]); });
+    (kids || []).forEach(function (c) { if (c) el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return el;
+  }
+  function ago(iso) {
+    var t = Date.parse(iso); if (!isFinite(t)) return '';
+    var m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (m < 1) return 'just now'; if (m < 60) return m + ' min ago';
+    var hr = Math.round(m / 60); if (hr < 48) return hr + ' h ago';
+    return Math.round(hr / 24) + ' days ago';
+  }
+  async function api(method, path, body) {
+    var r;
+    try { r = await fetch(WORKER + path, { method: method, headers: { 'Content-Type': 'application/json', 'X-Auth-Token': TOKEN }, body: body ? JSON.stringify(body) : undefined }); }
+    catch (e) { throw new Error('could not reach the Hub (' + ((e && e.message) || 'network') + ')'); }
+    var d = null; try { d = await r.json(); } catch (e2) { d = null; }   // a non-JSON body is handled by the status check below
+    if (r.status === 401 || r.status === 403) throw new Error('this device is not signed in as admin');
+    if (!r.ok || (d && (d.error || d.success === false))) throw new Error((d && d.error) || ('HTTP ' + r.status));
+    return d;
+  }
+  function report(where, e) { try { if (window.hubReportFailure) window.hubReportFailure('intake.html ' + where, (e && e.message) || String(e)); } catch (x) { console.error('could not report', x); /* silent-ok: the reporter itself failed, console is the last resort */ } }
+  function toast(msg, kind) { if (typeof rcToast === 'function') rcToast(msg, { kind: kind || 'success' }); else console.log(msg); }
+
+  // ---- loading ----
+  async function load() {
+    if (!TOKEN) { $('tokbox').hidden = false; $('body').textContent = ''; return; }
+    $('tokbox').hidden = true;
+    RC.loading($('body'), 'Loading requests...');
+    try { DATA = await api('GET', '/sms-intake'); }
+    catch (e) {
+      report('load', e);
+      RC.error($('body'), { title: 'Could not load requests', text: e.message, onRetry: load });
+      return;
+    }
+    $('banner').textContent = '';
+    if (!DATA.enabled) $('banner').appendChild(h('div', { class: 'rq-banner', role: 'status', text: 'Text intake is switched OFF. Tenant texts are not being turned into drafts.' }));
+    render();
+  }
+  function counts() { return { waiting: DATA.waiting.length, parked: DATA.parked.length, done: DATA.done.length }; }
+  function matches(r) {
+    if (!QUERY) return true;
+    var s = [r.tenant_name, r.address, r.text, r.reason, r.wo_id, r.from_last4].join(' ').toLowerCase();
+    return QUERY.toLowerCase().split(/\s+/).every(function (w) { return s.indexOf(w) >= 0; });
+  }
+  function render() {
+    var c = counts(), tabs = $('tabs'); tabs.textContent = '';
+    [['waiting', 'Waiting (' + c.waiting + ')'], ['parked', 'Parked (' + c.parked + ')'], ['done', 'Done']].forEach(function (t) {
+      var b = h('button', { type: 'button', class: 'rc-btn rc-btn--secondary', text: t[1], 'aria-pressed': TAB === t[0] ? 'true' : 'false' });
+      b.addEventListener('click', function () { TAB = t[0]; render(); });
+      tabs.appendChild(b);
+    });
+    var rows = DATA[TAB].filter(matches), body = $('body'); body.textContent = '';
+    if (!rows.length) {
+      RC.empty(body, { title: QUERY ? 'No requests match that search' : TAB === 'waiting' ? 'No texts waiting' : TAB === 'parked' ? 'Nothing parked' : 'Nothing done yet', text: TAB === 'waiting' && !QUERY ? 'New tenant texts will show up here.' : '' });
+      return;
+    }
+    var list = h('div', { class: 'rq-list' });
+    rows.forEach(function (r) { list.appendChild(TAB === 'waiting' ? waitingCard(r) : TAB === 'parked' ? parkedCard(r) : doneCard(r)); });
+    body.appendChild(list);
+  }
+  $('q').addEventListener('input', function (ev) { QUERY = ev.target.value.trim(); if (DATA) render(); });
+
+  // ---- shared bits ----
+  function photos(r) {
+    if (!r.photo_count) return null;
+    var wrap = h('div', { class: 'rq-photos' });
+    for (var i = 0; i < r.photo_count; i++) (function (n) {
+      var b = h('button', { type: 'button', class: 'rq-photo', 'aria-label': 'Open photo ' + (n + 1), text: 'Photo ' + (n + 1) });
+      var url = null;
+      b.addEventListener('click', function () { if (url) window.open(url, '_blank'); });
+      wrap.appendChild(b);
+      fetch(WORKER + '/sms-intake/media?id=' + encodeURIComponent(r.id) + '&n=' + n, { headers: { 'X-Auth-Token': TOKEN } })
+        .then(function (res) { if (!res.ok) throw new Error('HTTP ' + res.status); return res.blob(); })
+        .then(function (blob) { url = URL.createObjectURL(blob); b.textContent = ''; b.appendChild(h('img', { src: url, alt: 'Photo ' + (n + 1) + ' texted by the tenant' })); })
+        .catch(function (e) { b.textContent = 'Photo not available'; report('photo', e); });
+    })(i);
+    return wrap;
+  }
+  function head(r) {
+    var title = r.tenant_name || ('Number ending ' + r.from_last4);
+    return [h('h2', { text: title + (r.address ? ' - ' + r.address : '') }), h('p', { class: 'rq-meta', text: 'Texted ' + ago(r.received_at) + (r.last_at && r.last_at !== r.received_at ? ' (last text ' + ago(r.last_at) + ')' : '') })];
+  }
+  function words(r) {
+    var out = [h('p', { class: 'rq-text', text: r.text || '(photo only)' })];
+    return out;
+  }
+  async function act(path, body, okMsg) {
+    try { var d = await api('POST', path, body); toast(okMsg(d)); await load(); return d; }
+    catch (e) { report(path, e); toast('Not saved: ' + e.message, 'error'); return null; }   // shown and reported; the button comes back so Brett can tap again
+  }
+
+  // ---- waiting ----
+  function waitingCard(r) {
+    var card = h('article', { class: 'rq-card' }, head(r));
+    words(r).forEach(function (n) { card.appendChild(n); });
+    if (r.language === 'es') card.appendChild(h('p', { class: 'rq-en', text: 'Written in Spanish. The words above are exactly as sent.' }));
+    var ph = photos(r); if (ph) card.appendChild(ph);
+    if (r.reason) card.appendChild(h('p', { class: 'rq-note rq-note--warn', text: r.reason.charAt(0).toUpperCase() + r.reason.slice(1) + '.' }));
+    if (r.possible_dup_of) card.appendChild(h('p', { class: 'rq-note rq-note--info', text: 'Possible duplicate of ' + r.possible_dup_of + '.' }));
+    var tradeSel = h('select', { id: 'tr-' + r.id, class: 'rc-input' }, [h('option', { value: '', text: 'Pick a type' })].concat(TRADES.map(function (t) { return h('option', { value: t, text: t }); })));
+    tradeSel.value = r.suggested_trade || '';
+    var priSel = h('select', { id: 'pr-' + r.id, class: 'rc-input' }, [['normal', 'Normal'], ['urgent', 'Urgent'], ['low', 'Low']].map(function (p) { return h('option', { value: p[0], text: p[1] }); }));
+    var desc = h('textarea', { id: 'ds-' + r.id, rows: '4', class: 'rc-input' }); desc.value = r.text || '';
+    function fld(label, input, hint) { var id = input.id; return h('div', { class: 'rc-field' }, [h('label', { class: 'rc-field__label', for: id, text: label }), input, hint ? h('p', { class: 'rc-field__hint', text: hint }) : null]); }
+    card.appendChild(h('div', { class: 'rq-row' }, [fld('Issue type', tradeSel, r.suggested_trade ? 'Guessed from the words. Change it if it is wrong.' : 'Not guessed: the words were not clear.'), fld('Priority', priSel)]));
+    card.appendChild(fld('Work order description', desc, 'Starts as the tenant\'s own words. Edit freely.'));
+    if (r.notify) card.appendChild(h('p', { class: 'rq-who', text: r.notify.tenant + ' ' + r.notify.owner }));
+    var quiet = h('input', { type: 'checkbox', id: 'qt-' + r.id });
+    card.appendChild(h('label', { class: 'rq-check', for: 'qt-' + r.id }, [quiet, 'Create quietly (text no one)']));
+    var actions = h('div', { class: 'rq-actions' });
+    var create = RC.button({ label: 'Create work order', kind: 'primary', big: true, busyLabel: 'Creating...', onClick: function () {
+      if (!desc.value.trim()) { toast('Add a description first.', 'error'); return; }
+      return act('/sms-intake/confirm', { id: r.id, trade: tradeSel.value, priority: priSel.value, description: desc.value, quiet: quiet.checked }, function (d) {
+        return 'Created ' + d.wo_id + (d.photos && d.photos.failed ? ' (' + d.photos.saved + ' of ' + d.photos.total + ' photos saved)' : '');
+      });
+    } });
+    actions.appendChild(create);
+    (r.open_wos || []).slice(0, 3).forEach(function (w) {
+      actions.appendChild(RC.button({ label: 'Add to ' + w.id + (w.trade ? ' (' + w.trade + ')' : ''), kind: 'secondary', busyLabel: 'Adding...', onClick: function () {
+        return act('/sms-intake/add-to-wo', { id: r.id, wo_id: w.id }, function (d) { return 'Added to ' + d.wo_id; });
+      } }));
+    });
+    var box = dismissBox(r);
+    actions.appendChild(h('button', { type: 'button', class: 'rc-btn rc-btn--ghost', text: 'Dismiss...', onclick: null, id: 'dm-' + r.id }));
+    card.appendChild(actions); card.appendChild(box);
+    actions.lastChild.addEventListener('click', function () { box.classList.toggle('open'); });
+    return card;
+  }
+  function dismissBox(r) {
+    var sel = h('select', { id: 'dr-' + r.id, class: 'rc-input' }, [h('option', { value: '', text: 'Why? (required)' })].concat(DISMISS.map(function (d) { return h('option', { value: d, text: d.charAt(0).toUpperCase() + d.slice(1) }); })));
+    var box = h('div', { class: 'rq-dismiss' }, [h('label', { class: 'rc-field__label', for: 'dr-' + r.id, text: 'Reason for dismissing' }), sel]);
+    box.appendChild(h('div', { class: 'rq-actions' }, [RC.button({ label: 'Dismiss this request', kind: 'danger', busyLabel: 'Dismissing...', onClick: function () {
+      if (!sel.value) { toast('Pick a reason first.', 'error'); return; }
+      return act('/sms-intake/dismiss', { id: r.id, reason: sel.value }, function () { return 'Dismissed. It stays under Done if you change your mind.'; });
+    } })]));
+    return box;
+  }
+
+  // ---- parked ----
+  function parkedCard(r) {
+    var card = h('article', { class: 'rq-card' }, head(r));
+    words(r).forEach(function (n) { card.appendChild(n); });
+    var ph = photos(r); if (ph) card.appendChild(ph);
+    card.appendChild(h('p', { class: 'rq-note ' + (r.status === 'Error' ? 'rq-note--bad' : 'rq-note--warn'), text: (r.status === 'Error' ? 'This text could not be saved properly: ' : 'Parked: ') + (r.reason || 'needs a decision') + '.' }));
+    var actions = h('div', { class: 'rq-actions' });
+    if (r.status === 'Parked') actions.appendChild(RC.button({ label: 'Link to a tenant...', kind: 'primary', onClick: function () { return openLink(r, card); } }));
+    var box = dismissBox(r);
+    var d = h('button', { type: 'button', class: 'rc-btn rc-btn--ghost', text: 'Dismiss...' });
+    d.addEventListener('click', function () { box.classList.toggle('open'); });
+    actions.appendChild(d);
+    card.appendChild(actions); card.appendChild(box);
+    return card;
+  }
+  async function openLink(r, card) {
+    if (!TENANTS) { try { TENANTS = await api('GET', '/tenants'); } catch (e) { report('tenants', e); toast('Could not load tenants: ' + e.message, 'error'); return; } }
+    if (card.querySelector('.rq-pick')) return;
+    var filter = h('input', { type: 'search', class: 'rc-input', placeholder: 'Type a name or address', 'aria-label': 'Find a tenant', style: 'min-height:44px;font-size:16px' });
+    var sel = h('select', { class: 'rc-input', 'aria-label': 'Tenant to link' });
+    function fill() {
+      var q = filter.value.trim().toLowerCase(); sel.textContent = '';
+      var list = TENANTS.filter(function (t) { return t.Active !== 'FALSE' && (!q || (t.First_Name + ' ' + t.Last_Name + ' ' + (t.Address || '')).toLowerCase().indexOf(q) >= 0); }).slice(0, 40);
+      if (!list.length) sel.appendChild(h('option', { value: '', text: 'No tenant matches' }));
+      list.forEach(function (t) { sel.appendChild(h('option', { value: t.ID, text: ((t.First_Name || '') + ' ' + (t.Last_Name || '')).trim() + (t.Unit_ID ? ' (unit ' + t.Unit_ID + ')' : '') })); });
+    }
+    filter.addEventListener('input', fill); fill();
+    var go = RC.button({ label: 'Link this text to that tenant', kind: 'primary', busyLabel: 'Linking...', onClick: function () {
+      if (!sel.value) { toast('Pick a tenant first.', 'error'); return; }
+      return act('/sms-intake/link', { id: r.id, tenant_id: sel.value }, function () { return 'Linked. It is now under Waiting.'; });
+    } });
+    card.appendChild(h('div', { class: 'rq-pick' }, [filter, sel, go]));
+  }
+
+  // ---- done ----
+  function doneCard(r) {
+    var card = h('article', { class: 'rq-card' }, head(r));
+    words(r).forEach(function (n) { card.appendChild(n); });
+    var line = r.status === 'Created' ? 'Created ' + r.wo_id : r.status === 'Added' ? 'Added to ' + r.wo_id : 'Dismissed: ' + (r.reason || '').replace(/^dismissed:\s*/, '');
+    card.appendChild(h('p', { class: 'rq-note ' + (r.status === 'Dismissed' ? 'rq-note--info' : 'rq-note--ok'), text: line + '.' }));
+    if (r.reason && /photos saved/.test(r.reason)) card.appendChild(h('p', { class: 'rq-note rq-note--warn', text: r.reason }));
+    var actions = h('div', { class: 'rq-actions' });
+    if (r.wo_id) { var a = h('a', { class: 'rc-btn rc-btn--secondary', href: 'index.html?wo=' + encodeURIComponent(r.wo_id), text: 'Open ' + r.wo_id }); actions.appendChild(a); }
+    if (r.wo_id && /photos saved/.test(r.reason || '')) actions.appendChild(RC.button({ label: 'Retry photos', kind: 'secondary', busyLabel: 'Saving photos...', onClick: function () {
+      return act('/sms-intake/retry-photos', { id: r.id }, function (d) { return d.photos.saved + ' of ' + d.photos.total + ' photos saved'; });
+    } }));
+    if (r.status === 'Dismissed') actions.appendChild(RC.button({ label: 'Restore', kind: 'secondary', busyLabel: 'Restoring...', onClick: function () {
+      return act('/sms-intake/restore', { id: r.id }, function () { return 'Restored.'; });
+    } }));
+    if (actions.childNodes.length) card.appendChild(actions);
+    return card;
+  }
+
+  $('tokgo').addEventListener('click', function () {
+    var v = $('tok').value.trim(); if (!v) return;
+    TOKEN = v; try { localStorage.setItem(AUTH_KEY, v); } catch (e) { toast('Could not remember the token on this device; it works for this visit only.', 'error'); }
+    load();
+  });
+  load();   // this script sits at the end of <body>, so the page is already there
+})();
+</script>
+</body>
+</html>

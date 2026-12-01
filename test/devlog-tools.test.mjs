@@ -31,6 +31,7 @@ const TOOLS = {
   'deliveries': "window.open('deliveries.html','_blank')",
   'tenant-wo-access': "window.open('tenant-wo-access.html','_blank')",
   'wo-templates': 'openManageTemplatesModal()',
+  'pm-plans': 'pmOpen()',
   'message-queue': "window.open('message-queue.html','_blank')",
   'read-meter': "window.open('read-meter.html','_blank')",
   'vendor-reconcile': "window.open('vendor-reconcile.html','_blank')",
@@ -55,7 +56,9 @@ const TOOLS = {
   'reformat-sheets': "runAdminTool('reformat-sheets')",
   'share-photos': 'shareAttachments(false)',
   'ops-review': 'runOpsReview()',
+  'ai-cache-test': 'runAiCacheTest()',
   'test-telemetry': 'logTestTelemetry()',
+  'requests-to-review': "window.open('intake.html','_blank')", // queue #109, Nov 28 2026
 };
 // Non-tool controls on the same page that other code / Brett rely on.
 const OTHER_HANDLERS = ['saveTradeAccessDefault()', 'saveAlertFlags()', 'clearErrorLog()', 'clearWishlistDone()', 'addWishlistItem()', 'loadCache()'];
