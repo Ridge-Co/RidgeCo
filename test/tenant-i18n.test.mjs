@@ -45,7 +45,8 @@ test('every Spanish value is non-empty and keeps the tenant-facing wording hones
 });
 
 test('every visible static string in tenant.html has a Spanish translation', () => {
-  const body = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+  const body = html.replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '').replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<div[^>]*\bdata-notranslate\b[^>]*>[\s\S]*?<\/div>/g, '');   // blocks that carry both languages themselves (the emergency guide)
   const strings = new Set();
   for (const m of body.matchAll(/>([^<>]+)</g)) strings.add(m[1].replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').trim());
   for (const m of body.matchAll(/\b(?:placeholder|title|aria-label)="([^"]+)"/g)) strings.add(m[1]);
