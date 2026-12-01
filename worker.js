@@ -32626,6 +32626,15 @@ async function hubTestWriteAllowed(env, path, body) {
     if (!row) return false;
     if (row.Status !== 'confirmed') return true; // attached_only never touches Receipts either
     const receipts = await fetchTab(env, 'Receipts');
+    // A split receipt wrote several rows (Confirmed_Receipt_ID is a comma list): every part must sit on a TEST- property.
+    const splitIds = String(row.Confirmed_Receipt_ID || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (splitIds.length > 1) {
+      for (const sid of splitIds) {
+        const part = receipts.find(r => String(r.ID) === sid);
+        if (!part || !(await isTestRecord(env, 'Properties', part.Property_ID))) return false;
+      }
+      return true;
+    }
     const rc = row.Confirmed_Receipt_ID ? receipts.find(r => String(r.ID) === String(row.Confirmed_Receipt_ID)) : null;
     if (!rc) return false;
     return await isTestRecord(env, 'Properties', rc.Property_ID);
