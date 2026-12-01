@@ -179,7 +179,8 @@
   function tagPills(r) { return tagIdsOf(r).filter(function (id) { var t = S.rows.tags[id]; return t && !t.hidden && !t.trashed_at; }).map(function (id) { var c = safeColor(S.rows.tags[id].color); return '<span class="tag' + (c ? ' colored' : '') + '"' + (c ? ' style="' + chipStyle(c) + '"' : '') + '>' + esc(tagName(id)) + '</span>'; }).join(''); }
   function taskRow(t) {
     var st = statusMap()[t.status_id] || {}, done = !!st.is_done, flag = t._pending ? '' : '';
-    var chips = (st.name && !done && st.name !== 'To do' ? '<span class="tag">' + esc(st.name) + '</span>' : '') + (t.due ? '<span class="tag">' + esc(t.due) + '</span>' : '') + (t.wo_ids ? '<span class="tag">' + esc(t.wo_ids) + '</span>' : '') + tagPills(t);
+    var showSt = st.name && !done && st.name !== 'To do', sc = safeColor(st.color);
+    var chips = (showSt ? '<span class="tag' + (sc ? ' colored' : '') + '" style="' + chipStyle(sc) + '">' + esc(st.name) + '</span>' : '') + (t.due ? '<span class="tag">' + esc(t.due) + '</span>' : '') + (t.wo_ids ? '<span class="tag">' + esc(t.wo_ids) + '</span>' : '') + tagPills(t);
     var err = S.outbox.some(function (m) { return m.id === t.id && m.tries >= 3; }) ? '<span class="dot" title="Not saved to the server yet"></span>' : '';
     return '<div class="row" data-id="' + t.id + '" draggable="true"><button class="cb ' + (done ? 'on' : '') + '" data-act="tick" aria-label="Done"><i></i></button><div class="tt ' + (done ? 'done' : '') + '" data-act="edit">' + esc(t.title) + '<div>' + chips + '</div></div>' + err + '<button data-act="menu" aria-label="More">⋯</button></div>';
   }
