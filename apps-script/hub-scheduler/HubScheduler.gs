@@ -76,7 +76,8 @@
 //     day: 'Mon', at: '08:30'    every Monday at 8:30 AM   (Sun Mon Tue Wed Thu Fri Sat)
 //     weekdays: true, at: '07:45'  Monday to Friday at 7:45 AM (non-Hub rows only; the Hub has its own day rules)
 //   github rows also have:  repo, workflow (the file name), ref (branch, usually 'main'), inputs (optional)
-//   quiet: …   RESERVED for a later "pause overnight" feature. It is NOT active yet — using it is rejected.
+//   quiet: '23:00-06:00'   (Hub rows with every_min only) pause this job overnight, Eastern time, start-end, may cross midnight.
+//                          The timer still ticks and still calls the Hub; the Hub just skips the job's work inside the window. Never put it on door_watchdog (the Hub refuses it).
 var JOBS = [
   // ── Run inside the Hub (the Hub decides what "due" means and never runs a job twice) ──
   { name: 'door_watchdog',       run: 'hub', every_min: 15,                    enabled: true, what: 'Checks the door-code system; texts Brett only if it is unhealthy.' },
