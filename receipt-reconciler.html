@@ -1039,13 +1039,26 @@ function checkManualWo(id){
   const checkEl = document.getElementById(idAttr+'-wo-check');
   if (!manual || !checkEl) return;
   const v = manual.value.trim();
-  if (!v){ checkEl.innerHTML = ''; updatePostingLine(id); updateWoDetail(id); return; }
+  if (!v){ checkEl.innerHTML = ''; updatePostingLine(id); updateWoDetail(id); syncCompanyButtons(id); return; }
   const hit = allWOs.find(w => String(w.ID) === v);
   checkEl.innerHTML = hit
     ? '<span class="ok">✓ '+esc(v)+' — '+esc((hit.Description||'').slice(0,60))+' ('+esc(hit.Status)+')</span>'
     : '<span class="err">✗ No work order with that ID exists.</span>';
   updatePostingLine(id);
   updateWoDetail(id);
+  syncCompanyButtons(id);
+}
+
+// Nov 30 2026 (Brett): a card the scanner suggested as a business expense (BMORE / 1864) behaves like every other card the moment a work order is chosen: the one main button
+// becomes the normal "Confirm" (bills that work order). With no work order chosen it stays "Confirm as business expense". Called from checkManualWo, which fires on every WO change.
+function syncCompanyButtons(id){
+  const idAttr = 'rc'+id;
+  const biz = document.getElementById(idAttr+'-bizbtn'), bill = document.getElementById(idAttr+'-billbtn');
+  if (!biz || !bill) return;
+  const woSel = document.getElementById(idAttr+'-wo'), manual = document.getElementById(idAttr+'-wo-manual');
+  const woId = (manual && manual.value.trim()) || (woSel ? woSel.value : '');
+  biz.style.display = woId ? 'none' : '';
+  bill.style.display = woId ? '' : 'none';
 }
 
 // Part 5: the "Selected WO" detail panel under the picker — a clickable link to the WO's own
@@ -1376,7 +1389,7 @@ function rowCard(r){
       + '<div class="full"><label>Property (optional — leave blank for general Ridge Co overhead)</label><select id="'+idAttr+'-prop" onchange="refreshUnitSelect(\''+r.ID+'\')">'+propertyOptions(propId)+'</select></div>'
       // Nov 30 2026 (Brett): "business expense" is only a suggestion (a BMORE/1864 hint on the receipt), not a decision. The unit and work-order pickers are ALWAYS shown, so any
       // receipt can be billed to a property/unit/work order without first finding a hidden checkbox. Two buttons below: business expense (no work order) or bill to the picked work order.
-      + '<div class="full rc-sub">Suggested as a business expense. Not confirmed. To bill a customer instead, pick the property, a unit (optional) and a work order, then use "Bill to this work order".</div>'
+      + '<div class="full rc-sub">Suggested as a business expense. Not confirmed. Pick a work order below to bill it to that job (the button changes to "Confirm"); leave it blank to record a business expense.</div>'
       + '<div class="full rc-fields" id="'+idAttr+'-billbox">'
       + '<div><label>Unit (optional)</label><select id="'+idAttr+'-unit" onchange="refreshWoSelect(\''+r.ID+'\')">'+unitOptions(propId, '')+'</select></div>'
       + '<div><label>Work order</label><select id="'+idAttr+'-wo" onchange="document.getElementById(\''+idAttr+'-wo-manual\').value=\'\';checkManualWo(\''+r.ID+'\')"></select></div>'
@@ -1431,7 +1444,7 @@ function rowCard(r){
     if (excluded) html += '<button class="btn small" disabled title="Paid on a customer card: it cannot be confirmed or booked as an expense. Attach it to a work order instead.">✓ Confirm (not available: customer card)</button>';
     if (excluded) html += '<button class="btn small" onclick="attachCustomerCardRow(\''+r.ID+'\', this)">📎 Attach to work order (reference only, not billed)</button>';
     if (isCompany) html += '<button class="btn small" id="'+idAttr+'-bizbtn" onclick="confirmBusinessExpense(\''+r.ID+'\', this)">✓ Confirm as business expense</button>'
-      + '<button class="btn small" id="'+idAttr+'-billbtn" onclick="confirmRow(\''+r.ID+'\', this)">✓ Bill to this work order</button>';
+      + '<button class="btn small" id="'+idAttr+'-billbtn" style="display:none" onclick="confirmRow(\''+r.ID+'\', this)">✓ Confirm</button>';
     if (isDuplicateFlagged) html += '<button class="btn small warnbtn" onclick="confirmDuplicate(\''+r.ID+'\', this)">🖐 Confirm duplicate</button>';
     // Part 2: an alternative to Confirm/Confirm-duplicate — attach this receipt's own image to
     // the WO picked above WITHOUT billing it. Reuses the same Part 5 WO picker already rendered

@@ -58,13 +58,17 @@ for (const vp of [{ n: '412', w: 412, h: 915, mobile: true }, { n: '1366', w: 13
   ok(woOpts.some(g => /last year:.*1002/.test(g)) && !woOpts.some(g => /1003/.test(g)), 'work order closed 10 days ago is offered; one closed 400 days ago is not (until "show older")');
   // business card: a BMORE/1864 hint is only a suggestion, so the unit/work-order pickers and the bill button are always visible (Nov 30 2026)
   ok(await page.locator('#rc2-billbox').isVisible() && await page.locator('#rc2-unit').isVisible() && await page.locator('#rc2-wo').isVisible(), 'business card shows the unit and work-order pickers without any toggle');
-  ok(await page.locator('#rc2-billbtn').isVisible() && await page.locator('#rc2-bizbtn').isVisible() && await page.locator('#rc2-bill').count() === 0, 'business card offers both "Confirm as business expense" and "Bill to this work order"');
+  ok(await page.locator('#rc2-bizbtn').isVisible() && await page.locator('#rc2-billbtn').isHidden() && await page.locator('#rc2-bill').count() === 0, 'business card with no work order chosen shows only "Confirm as business expense"');
   await page.locator('#rc2-prop').selectOption('11');
   const woVals = await page.locator('#rc2-wo option').evaluateAll(os => os.map(o => o.value));
   ok(woVals.includes('1001') && (await page.locator('#rc2-unit option').count()) >= 1, 'picking a property on a business card fills its work-order list (open work order 1001 offered)');
   await page.locator('#rc2-wo').selectOption('1001');
+  ok(await page.locator('#rc2-billbtn').isVisible() && (await page.locator('#rc2-billbtn').innerText()).trim().endsWith('Confirm') && await page.locator('#rc2-bizbtn').isHidden(), 'choosing a work order turns the main button into the normal "Confirm" and hides the business-expense one');
+  await page.locator('#rc2-wo').selectOption('');
+  ok(await page.locator('#rc2-bizbtn').isVisible() && await page.locator('#rc2-billbtn').isHidden(), 'clearing the work order brings "Confirm as business expense" back');
+  await page.locator('#rc2-wo').selectOption('1001');
   await page.locator('#rc2-billbtn').click(); await page.waitForTimeout(400);
-  ok(calls.some(c => c.path === '/receipt-recon/confirm' && c.body.id === '2' && c.body.wo_id === '1001' && !c.body.no_wo), 'Bill to this work order posts the picked work order (not a no-WO business expense)');
+  ok(calls.some(c => c.path === '/receipt-recon/confirm' && c.body.id === '2' && c.body.wo_id === '1001' && !c.body.no_wo), 'Confirm with a work order posts that work order (not a no-WO business expense)');
   ok(await page.locator('#rc3 button:has-text("Not a customer-card purchase")').count() === 1, 'a manual customer-card mark has an undo button');
   ok(/Could be: 1220 Anywhere St/.test(await txt('#rc4')) && /po number is ambiguous/i.test(await txt('#rc4')), 'ambiguous PO lists the candidates and never picks one');
   const banner = await txt('.rc-banner');
