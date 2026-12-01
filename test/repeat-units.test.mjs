@@ -148,6 +148,7 @@ const R = (wos, o) => W.repeatFailureUnits(wos, Object.assign({ nowMs: NOW }, o 
     const demoHide = x => x, activeRows = r => r;
     const computeTelemetryMetrics = () => ({ byJob: {} }), readTelemetryRows = async () => [], fetchConfig = async () => ({});
     const fuDigestLines = async () => ({ lines: [], error: '' });
+    const vendorDocDigestLines = () => [];
     const reportFailure = async () => ({ ok: true }), softFlush = async () => {}, softFail = async () => ({ error: 'x' }), fetchTabSoft = async () => ({ rows: [], error: null }), __meterDaily = async () => ({ ok: true, complete: true, reads: 0, refusals: 0, busy_minutes: 0, peak_minute: null, top_sources: [], top_tabs: [], no_data: true });
     ${grab('buildDigest', true)}
     return buildDigest;
