@@ -472,8 +472,8 @@ function parseQuiet_(q) {
 function fmtTime_(at) { var m = atMinutes_(at), h = Math.floor(m / 60), mm = m % 60; return (h % 12 === 0 ? 12 : h % 12) + ':' + (mm < 10 ? '0' : '') + mm + (h < 12 ? ' AM' : ' PM'); }
 function describe_(j) {
   if (j.every_min !== undefined) {
-    var n = j.every_min;
-    return n === 60 ? 'every hour' : (n % 60 === 0 ? 'every ' + (n / 60) + ' hours' : 'every ' + n + ' minutes');
+    var n = j.every_min, qz = j.quiet !== undefined && parseQuiet_(j.quiet) ? ', paused ' + fmtTime_(parseQuiet_(j.quiet).start) + '-' + fmtTime_(parseQuiet_(j.quiet).end) + ' Eastern' : '';
+    return (n === 60 ? 'every hour' : (n % 60 === 0 ? 'every ' + (n / 60) + ' hours' : 'every ' + n + ' minutes')) + qz;
   }
   return (j.weekdays ? 'every weekday (Mon-Fri)' : j.day ? 'every ' + DAY_NAMES[DAYS[j.day]] : 'every day') + ' at ' + fmtTime_(j.at) + ' Eastern';
 }
