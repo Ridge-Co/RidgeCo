@@ -69,6 +69,9 @@ var TENANT_ES = {
   'Describe the issue or suggestion…': 'Describa el problema o la sugerencia…',
   "Couldn't send your feedback. Please try again.": 'No pudimos enviar sus comentarios. Por favor intente de nuevo.',
   'Connection error — your feedback was not sent. Please try again.': 'Error de conexión — sus comentarios no se enviaron. Por favor intente de nuevo.',
+  // photo markup (queue #163, Dec 1 2026): the buttons under each attached photo and the load error; the drawing tool has its own es strings in photo-markup.js
+  'Mark up': 'Marcar foto', 'Marked': 'Marcada', 'Use original': 'Usar original',
+  'The photo markup tool did not load. Reload the page. If this stays, tell Brett.': 'La herramienta para marcar fotos no cargó. Vuelva a cargar la página. Si sigue igual, avísele a Brett.',
   // voice
   'Voice to text': 'Voz a texto'
 };
