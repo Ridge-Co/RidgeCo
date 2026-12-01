@@ -32618,6 +32618,21 @@ async function hubTestWriteAllowed(env, path, body) {
     for (const id of ids) { const rc = all.find(r => String(r.ID) === id); if (!rc || !rc.Property_ID || !(await isTestRecord(env, 'Properties', rc.Property_ID))) return false; }
     return true;
   }
+  // Nov 30 2026 (receipt split): same rule as confirm, applied to EVERY part: each work order (or, for a business-expense part, its property) must be a TEST- record.
+  if (path === '/receipt-recon/split') {
+    const parts = (body && Array.isArray(body.parts)) ? body.parts : [];
+    if (!parts.length) return false;
+    const wos = parts.some(p => p && p.wo_id && p.no_wo !== true) ? await fetchTab(env, 'Work_Orders') : [];
+    for (const p of parts) {
+      if (p && p.wo_id && p.no_wo !== true) {
+        const wo = wos.find(w => String(w.ID) === String(p.wo_id));
+        if (!wo || !(await isTestRecord(env, 'Properties', wo.Property_ID))) return false;
+      } else if (p && p.property_id) {
+        if (!(await isTestRecord(env, 'Properties', p.property_id))) return false;
+      } else return false;
+    }
+    return true;
+  }
   if (path === '/receipt-recon/mark-refund-confirmed' || path === '/receipt-recon/undo') {
     // Can void a real Receipts row for a 'confirmed' queue row — resolve it the same way
     // findReceiptForQueueRow does and require that Receipts row's own Property to be TEST-.
