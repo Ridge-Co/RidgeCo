@@ -3,6 +3,7 @@
 <head>
 <script src="test-login.js"></script>
 <script src="failure-reporter.js"></script>
+<script src="wo-status.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
@@ -35,6 +36,7 @@ window.addEventListener('pageshow', function(e){
 });
 </script>
 <title>Ridge Co — Vendor Portal</title>
+<!-- uptime probe looks for this text in this page: "Vendor Portal" (apps-script/hub-scheduler PROBES). Change both together. -->
 <style>
 :root {
   --bg:#eceef1;--surface:#ffffff;--surface2:#f3f5f8;--border:#dce0e6;
@@ -214,6 +216,36 @@ body{font-size:15px}
 .logo-sub,label,.btn-sm,.msg,.header-left .role,.badge,.tab,.wo-count,.wo-fold>summary,.paid-quick button,.wo-paid-date,.wo-id,.wo-trade,.wo-desc,.detail-label,.detail-val,.lb-loc,.action-title,.status-btn,.file-label,.toggle-closed,.sched-today-btn,.sched-notify-row,.sched-urgent-banner,[style*="size:11px"],[style*="size:11.5px"],[style*="size:12px"],[style*="size:12.5px"]{font-size:13px !important}
 label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font-size:13px}
 @media (hover:hover){textarea{font-size:13px !important}}
+/* Nov 24 2026 (Brett: label and value columns pressed together, looked bad): long text (Issue, Notes) stacks under its label,
+   left-aligned, full width, keeping line breaks. Short rows keep label-left / value-right but with real breathing room. */
+.detail-row{gap:16px}
+.detail-row .detail-val{min-width:0}
+.detail-row.stack{flex-direction:column;align-items:stretch;gap:4px;margin-bottom:12px}
+.detail-row.stack .detail-val{text-align:left !important;width:100%;line-height:1.5;white-space:pre-line}
+</style>
+<style id="vh-style">
+/* New vendor home list (vendor-home.js, Nov 18 2026). Only used when the new layout is switched on. Tokens only; 13/15/17px; 44px targets. */
+.vh-tabs{display:flex;gap:4px;background:var(--surface2);border-radius:var(--radius);padding:4px;margin-bottom:12px}
+.vh-tab{flex:1;min-height:44px;border:0;border-radius:var(--radius);background:transparent;color:var(--muted);font:600 15px var(--font);cursor:pointer;padding:6px 4px;line-height:1.2}
+.vh-tab.active{background:var(--surface);color:var(--accent)}
+.vh-count{font-weight:600}
+.vh-count-red{color:var(--danger)}
+.vh-filter-btn{min-height:44px;margin:0 0 10px;padding:0 16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text);font:600 15px var(--font);cursor:pointer}
+.vh-group{font:600 15px var(--font);color:var(--text);margin:16px 0 8px}
+.vh-act{background:var(--surface);border:1px solid var(--border);border-top:0;border-radius:0 0 var(--radius) var(--radius);margin:-8px 0 12px;padding:12px}
+.vh-line{font-size:15px;color:var(--text);margin-bottom:8px}
+.vh-red{color:var(--danger);font-weight:600}
+.vh-btns{display:flex;gap:8px;flex-wrap:wrap}
+.vh-btn{flex:1;min-width:160px;min-height:52px;border:0;border-radius:var(--radius);background:var(--accent2);color:var(--surface);font:600 17px var(--font);cursor:pointer;padding:0 16px}
+.vh-btn:disabled{opacity:.6}
+.vh-btn-retry{background:var(--danger)}
+.vh-btn-2{min-height:52px;padding:0 16px;border:1px solid var(--danger);border-radius:var(--radius);background:var(--surface);color:var(--danger);font:600 15px var(--font);cursor:pointer}
+.vh-note{font-size:13px;margin-top:6px;min-height:0}
+.vh-ok{color:var(--accent2)} .vh-err{color:var(--danger)} .vh-warn{color:var(--warn)}
+.vh-undo{position:fixed;left:12px;right:12px;bottom:16px;z-index:9000;display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--text);color:var(--surface);border-radius:var(--radius);padding:12px 16px;font:600 15px var(--font)}
+.vh-undo-btn{min-height:44px;min-width:88px;border:2px solid var(--surface);border-radius:var(--radius);background:transparent;color:var(--surface);font:600 15px var(--font);cursor:pointer}
+.vh-nowo{margin-top:24px}
+.vh-nowo-row{display:flex;gap:8px;flex-wrap:wrap}
 </style>
 <link rel="manifest" href="manifest-vendor.webmanifest"><script src="push-client.js" defer></script></head>
 <body>
@@ -225,6 +257,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
       <svg width="48" height="48" viewBox="0 0 48 48" fill="none" style="display:block;margin:0 auto 12px"><rect x="2" y="2" width="44" height="44" rx="8" fill="#f3f5f8" stroke="#1d4ed8" stroke-width="2"/><polygon points="24,8 40,38 8,38" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round"/><polygon points="24,18 33,38 15,38" fill="#1d4ed8" fill-opacity="0.4"/></svg>
       <div class="logo">RIDGE CO</div>
       <div class="logo-sub" data-i18n="VENDOR PORTAL">VENDOR PORTAL</div>
+      <div id="loginLangToggle" data-notranslate style="display:flex;justify-content:center;gap:6px;margin:0 0 14px"></div>
       <div style="margin-bottom:16px;">
         <label>YOUR NAME <span style="font-weight:normal;color:var(--muted)">(first name, or company login name)</span></label>
         <input type="text" id="nameInput" placeholder="e.g. Alex, or Ace Plumbing" style="margin-bottom:10px" autocorrect="off" spellcheck="false">
@@ -285,6 +318,8 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
 </div>
 
 <script src="vendor-i18n.js"></script>
+<script src="vendor-job-order.js"></script>
+<script src="vendor-home.js"></script>
 <script>
 var WORKER = (function(){
   // Staging deploy gate (Sept 2026): ?api=staging points this page at the isolated
@@ -317,6 +352,47 @@ if (WORKER.indexOf('staging') !== -1) {
 }
 var SECRET = '';                 // session token, set on PIN login — NO hardcoded admin secret (SEC-1)
 var SESS_KEY = 'mh_vendor_sess'; // persisted {…, token} so a reload / auto-refresh stays logged in
+// Admin "Open as vendor" (Nov 24 2026). The Hub opens vendor.html#av=<session> after minting a 4-hour vendor session
+// (POST /admin/vendor-view-session). That session lives ONLY in this tab (sessionStorage), is never written to the
+// vendor's normal saved login key, and the hash is wiped from the address bar straight away. The Worker treats it
+// exactly like the vendor's own login (same allow-list, same money stripping), except it never counts as the vendor
+// having used the portal.
+var AV_KEY = 'mh_vendor_admin_view';
+var ADMIN_VIEW = null;
+(function(){
+  try {
+    var m = /[#&]av=([^&]+)/.exec(location.hash || '');
+    if (m) {
+      var s = decodeURIComponent(m[1]).replace(/-/g, '+').replace(/_/g, '/');
+      while (s.length % 4) s += '=';
+      var d = JSON.parse(decodeURIComponent(escape(atob(s))));
+      if (d && d.token && d.admin_view) sessionStorage.setItem(AV_KEY, JSON.stringify(d));
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+    var raw = sessionStorage.getItem(AV_KEY);
+    if (raw) { var a = JSON.parse(raw); if (a && a.token) ADMIN_VIEW = a; }
+  } catch (e) { if (window.hubReportFailure) window.hubReportFailure('vendor_admin_view_handoff', 'Open-as-vendor link could not be read: ' + ((e && e.message) || e)); }
+  if (ADMIN_VIEW) SESS_KEY = 'mh_vendor_admin_view_shadow';   // never touch the vendor's real saved login on this device
+})();
+function exitAdminView() {
+  try { sessionStorage.removeItem(AV_KEY); localStorage.removeItem('mh_vendor_admin_view_shadow'); } catch (e) {} // silent-ok: storage blocked, the 4-hour session expires on its own
+  window.close();
+  setTimeout(function(){ location.href = location.pathname; }, 150);
+}
+function showAdminViewBar() {
+  if (!ADMIN_VIEW || document.getElementById('adminViewBar')) return;
+  var b = document.createElement('div');
+  b.id = 'adminViewBar';
+  b.style.cssText = 'position:sticky;top:0;left:0;right:0;z-index:99998;background:#b45309;color:#fff;font:600 13px/1.35 system-ui,sans-serif;padding:8px 10px;display:flex;gap:10px;align-items:center;justify-content:space-between';
+  var t = document.createElement('span');
+  t.textContent = 'ADMIN VIEW: you are seeing ' + (ADMIN_VIEW.vendor_name || 'this vendor') + '’s portal exactly as they do. Anything you save here is saved as them.';
+  var x = document.createElement('button');
+  x.textContent = 'Exit';
+  x.style.cssText = 'background:#fff;color:#b45309;border:0;border-radius:6px;padding:6px 12px;font-weight:700;cursor:pointer';
+  x.onclick = exitAdminView;
+  b.appendChild(t); b.appendChild(x);
+  document.body.insertBefore(b, document.body.firstChild);
+}
 var session = null;
 var currentTab = 'open';
 var paidRange = 0;                       // PAID tab quick filter: 0 = all, else paid within the last N days
@@ -459,7 +535,15 @@ function claimSubmit(key, btn, busyLabel) {
 function onLoginSuccess(data, persist) {
   session = data;
   if (data.token) SECRET = data.token;            // scoped token drives every subsequent call
-  LANG = (data.language === 'es') ? 'es' : 'en';
+  // Nov 16 2026: the login screen can already be drawn in Spanish (device language / saved choice). The vendor's profile language wins:
+  // remember it, and if the screen was drawn in Spanish for an English-language vendor, store the session and redraw from scratch.
+  var _newLang = (data.language === 'es') ? 'es' : 'en';
+  _saveLang(_newLang);
+  if (_esObs && _newLang !== 'es') {
+    if (persist && data.token) { try { localStorage.setItem(SESS_KEY, JSON.stringify(data)); } catch(e){ console.error('session not stored before redraw', e); } } // silent-ok: storage blocked, vendor just logs in again
+    location.reload(); return;
+  }
+  LANG = _newLang;
   var vn = document.getElementById('vendorName'); if (vn) vn.textContent = data.vendor_name || '';
   show('screenLogin', false);
   show('screenDash', true);
@@ -472,6 +556,7 @@ function onLoginSuccess(data, persist) {
   if (billBtn) billBtn.style.display = (data.can_bill_no_wo === true || String(data.can_bill_no_wo).toUpperCase() === 'TRUE') ? '' : 'none';
   var oneOffBtn = document.getElementById('btnLogOneOffJob');
   if (oneOffBtn) oneOffBtn.style.display = (data.can_create_own_wo === true || String(data.can_create_own_wo).toUpperCase() === 'TRUE') ? '' : 'none';
+  if (window.VendorHome) VendorHome.init(data);   // Nov 18 2026: new vendor home list, only when switched on for this vendor (vendor-home.js)
   loadWorkOrders();
   loadVendorTaskAlerts();
   if (persist && data.token) { try { localStorage.setItem(SESS_KEY, JSON.stringify(data)); } catch(e){} }
@@ -546,6 +631,11 @@ function doLogout() {
   show('screenDash', false);
   show('screenLogin', true);
   SECRET = ''; try { localStorage.removeItem(SESS_KEY); } catch(e){}
+  if (ADMIN_VIEW) {   // admin view ended (Exit, sign out, or its 4 hours ran out): drop it and say so, never fall into the vendor's own login
+    ADMIN_VIEW = null; try { sessionStorage.removeItem(AV_KEY); } catch(e){} // silent-ok: storage blocked, the session expires on its own
+    var _avb = document.getElementById('adminViewBar'); if (_avb) _avb.remove();
+    showLoginMsg('Admin view ended. Open it again from the Vendors page in the Hub.', 'error');
+  }
 }
 
 // Vendor Task Requests (CAP-036 #12, Sep 24 2026) -- "Needs Your Attention". A dedicated,
@@ -556,9 +646,15 @@ function doLogout() {
 var VTR_TYPE_LABELS_VENDOR = { photos: 'Upload photos', description: 'Update / clarify your description', other: 'Request' };
 function loadVendorTaskAlerts() {
   if (!session) return;
-  api('/vendor-task-requests?status=open').then(function(rows) {
-    renderVendorTaskAlerts(rows || []);
-  }).catch(function(e) { console.error('[loadVendorTaskAlerts]', e); });
+  // Queue #112: apiList() signs the vendor out on 401 and throws on any non-array reply, so a failed read can never look like
+  // an empty list (a blank banner told a vendor with an open request from Brett that they had none).
+  apiList('/vendor-task-requests?status=open').then(function(rows) {
+    renderVendorTaskAlerts(rows);
+  }).catch(function(e) {
+    console.error('[loadVendorTaskAlerts]', e);
+    if (!session) return;   // 401 already signed the vendor out
+    showLoadFailed('vtrBanner', 'your requests from Ridge Co', (e && e.message) || e, loadVendorTaskAlerts, 'vendor_task_requests');
+  });
 }
 function renderVendorTaskAlerts(rows) {
   var el = document.getElementById('vtrBanner');
@@ -1019,11 +1115,20 @@ function awSubmit() {
 // every add-on of the signed-in vendor, each row carrying parent_wo_id; rows are distributed to the cards here.
 function loadVendorAddons() {
   return api('GET', '/wo/additional-work').then(function(res) {
-    var all = (res && res.success && res.items) || [];
+    // Queue #112: a failed read must not look like an empty list (the vendor could send the same extra work twice).
+    if (res && res.error === 'Unauthorized') { sessionExpired(); return; }
+    if (!res || !res.success || !Array.isArray(res.items)) throw new Error((res && res.error) || 'Unexpected response');
+    var all = res.items;
     window._addons = {};
     all.forEach(function(a) { var p = a.parent_wo_id; if (p) (window._addons[p] = window._addons[p] || []).push(a); });
     (window._wos || []).forEach(function(wo, idx) { if (awEligible(wo)) renderVendorAddons(wo.ID, idx); });
-  }).catch(function() { /* non-critical: leave empty */ });
+  }).catch(function(e) {
+    console.error('[loadVendorAddons]', e);
+    window._addons = null;
+    (window._wos || []).forEach(function(wo, idx) {
+      if (awEligible(wo)) showLoadFailed('addon-wrap-' + idx, 'extra-work status', (e && e.message) || e, loadVendorAddons, 'wo_additional_work');
+    });
+  });
 }
 function awStatusInfo(a) {
   var s = String(a.estimate_status || '').toLowerCase();
@@ -1153,6 +1258,7 @@ function submitOneOffJob() {
 // applyTranslations -- has already run. Fix: defer the restore itself until DOMContentLoaded,
 // by which point the whole document (every <script> tag) has executed.
 function restoreVendorSession(){
+  if (ADMIN_VIEW) { showAdminViewBar(); try { onLoginSuccess(ADMIN_VIEW, false); } catch (e) { if (window.hubReportFailure) window.hubReportFailure('vendor_admin_view_open', 'Open-as-vendor view failed to draw: ' + ((e && e.message) || e)); } return; }
   try { var raw = localStorage.getItem(SESS_KEY);
     if (raw) { var d = JSON.parse(raw); if (d && d.token) onLoginSuccess(d, false); }
   } catch(e){}
@@ -1217,6 +1323,7 @@ function filterVendorWOs() {
     var pa=(PRI[(a.Priority||'normal').toLowerCase()]??2), pb=(PRI[(b.Priority||'normal').toLowerCase()]??2);
     return pa!==pb?pa-pb:(a.property_address||'').localeCompare(b.property_address||'');
   });
+  if (window.VendorHome && VendorHome.on()) filtered = VendorHome.regroup(filtered);   // new layout: groups stay together whatever the sort
   renderWOs(filtered, { filtered: true });
 }
 
@@ -1294,8 +1401,9 @@ function comparePaidDate(a, b, desc) {
 }
 function fmtPaidDate(d) {
   var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); if (!m) return '';
-  var mon = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2] - 1];
-  return mon + ' ' + (+m[3]) + ', ' + m[1];
+  var es = (typeof LANG !== 'undefined' && LANG === 'es');   // helper is also loaded on its own by test/vendor-paid-tab.test.mjs, where LANG does not exist
+  var mon = (es ? ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'] : ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'])[+m[2] - 1];   // Nov 16 2026: Spanish month names
+  return es ? (+m[3]) + ' ' + mon + ' ' + m[1] : mon + ' ' + (+m[3]) + ', ' + m[1];
 }
 // Active jobs first, then Paid, then Cancelled (each keeps the order it came in). Pure.
 function partitionPaidCancelled(wos) {
@@ -1321,6 +1429,7 @@ function syncPaidQuickButtons() {
   Array.prototype.forEach.call(bar.querySelectorAll('button'), function(b) { b.className = (+b.getAttribute('data-days') === paidRange) ? 'active' : ''; });
 }
 function loadWOsForCurrentTab() {
+  if (window.VendorHome && VendorHome.on()) return VendorHome.listFor(currentTab);   // new layout: one load feeds To do / Waiting / Paid
   if (currentTab === 'paid') return fetchPaidWOs();
   if (currentTab === 'due') return fetchDueWOs();
   if (currentTab === 'invoiced') return fetchInvoicedWOs();
@@ -1339,6 +1448,7 @@ function switchTab(tab) {
   var sortSel = document.getElementById('vSort');
   if (sortSel) { if (tab === 'paid') sortSel.value = 'paid-desc'; else if (/^paid-/.test(sortSel.value)) sortSel.value = 'priority'; }
   syncPaidQuickButtons();
+  if (window.VendorHome && VendorHome.on()) VendorHome.syncTabs();
   loadWorkOrders();
 }
 
@@ -1372,13 +1482,13 @@ function renderWOs(wos, opts) {
   wos = parts.active.concat(parts.paid, parts.cancelled);
   var nActive = parts.active.length, nPaid = parts.paid.length;
   if (!wos || !wos.length) {
-    var emptyMsg = currentTab === 'paid' ? (paidRange > 0 ? 'No jobs paid in that time. Tap "All paid jobs" to see every paid job.' : 'No paid jobs yet.') : currentTab === 'open' ? 'No open work orders.' : currentTab === 'due' ? 'Nothing complete and unbilled — you\'re all caught up.' : currentTab === 'invoiced' ? 'No invoiced jobs yet.' : 'No work orders.';
+    var emptyMsg = (window.VendorHome && VendorHome.on()) ? t(VendorHome.emptyMessage(currentTab)) : currentTab === 'paid' ? (paidRange > 0 ? 'No jobs paid in that time. Tap "All paid jobs" to see every paid job.' : 'No paid jobs yet.') : currentTab === 'open' ? 'No open work orders.' : currentTab === 'due' ? 'Nothing complete and unbilled — you\'re all caught up.' : currentTab === 'invoiced' ? 'No invoiced jobs yet.' : 'No work orders.';
     list.innerHTML = '<div class="empty"><div class="icon">✓</div>' + emptyMsg + '</div>';
     return;
   }
 
   var html = '<div class="wo-count">' + wos.length + ' work order' + (wos.length !== 1 ? 's' : '') + '</div>';
-  var paidHtml = '', cancelledHtml = '';
+  var paidHtml = '', cancelledHtml = '', _lastHeading = '';
   wos.forEach(function(wo, idx) {
     var pri = (wo.Priority || 'normal').toLowerCase();
     var statusClass = {
@@ -1387,7 +1497,7 @@ function renderWOs(wos, opts) {
       'on hold': 'badge-onhold',
     }[(wo.Status || '').toLowerCase()] || 'badge-status';
 
-    var addrLine = wo.property_address + (wo.unit_label ? ' — Unit ' + wo.unit_label : '') + (wo.Room ? ' · ' + wo.Room : '');
+    var addrLine = wo.property_address + (wo.unit_label ? ' — ' + t('Unit') + ' ' + wo.unit_label : '') + (wo.Room ? ' · ' + wo.Room : '');
     var descShort = (wo.Description || '').substring(0, 80) + (wo.Description && wo.Description.length > 80 ? '…' : '');
 
     var gated = !!wo.access_gated;
@@ -1445,6 +1555,7 @@ function renderWOs(wos, opts) {
           '<span class="expand-icon">▾</span>' +
         '</div>' +
       '</div>' +
+      ((window.VendorHome && VendorHome.on()) ? VendorHome.actionHtml(wo, idx) : '') +
       '<div class="wo-detail" id="detail-' + idx + '">' +
         (gated ? '<div style="background:#fdf2e2;border:1px solid var(--warn);border-radius:8px;padding:12px;margin-bottom:12px">' +
           '<div style="color:var(--warn);font-weight:bold;font-size:12px;letter-spacing:.04em;margin-bottom:4px">🔒 ACCEPT TO UNLOCK</div>' +
@@ -1453,14 +1564,15 @@ function renderWOs(wos, opts) {
             '<button class="btn btn-sm" style="background:var(--accent2);color:#fff" onclick="acceptWO(\'' + wo.ID + '\',' + idx + ')">✓ Accept work order</button>' +
             '<button class="btn btn-sm" style="background:var(--danger);color:#fff" onclick="declineWO(\'' + wo.ID + '\',' + idx + ')">Decline</button>' +
           '</div></div>' : '') +
-        (!gated ? '<div style="margin-bottom:12px"><button class="btn btn-sm" style="background:var(--info);color:#fff" onclick="openSchedModal(\'modalSched\',\'' + wo.ID + '\')">📅 Schedule</button></div>' : '') +
-        '<div class="detail-row"><span class="detail-label">Address</span><span class="detail-val">' + esc(wo.property_address) + (wo.unit_label ? ' Unit ' + esc(wo.unit_label) : '') + '</span></div>' +
+        (!gated ? '<div style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" style="background:var(--info);color:#fff" onclick="openSchedModal(\'modalSched\',\'' + wo.ID + '\')">📅 Schedule</button>' +
+          (enRouteShows(wo) ? '<button class="btn btn-sm" id="enroute-btn-' + idx + '" style="background:var(--accent2);color:#fff;min-height:44px;flex:1 1 100%" onclick="vendorEnRoute(\'' + wo.ID + '\',' + idx + ')">🚗 On my way</button><div id="enroute-msg-' + idx + '" role="status" style="flex:1 1 100%;font-size:13px"></div>' : '') + '</div>' : '') +
+        '<div class="detail-row"><span class="detail-label">Address</span><span class="detail-val">' + esc(wo.property_address) + (wo.unit_label ? ' ' + esc(t('Unit')) + ' ' + esc(wo.unit_label) : '') + '</span></div>' +
         (wo.Room ? '<div class="detail-row"><span class="detail-label">Room / Area</span><span class="detail-val" style="color:var(--info);font-weight:bold">' + esc(wo.Room) + '</span></div>' : '') +
         (wo.Owner_WO_Ref ? '<div class="detail-row"><span class="detail-label">Owner Ref #</span><span class="detail-val" style="color:var(--info);font-weight:bold">' + esc(wo.Owner_WO_Ref) + '</span></div>' : '') +
-        '<div class="detail-row"><span class="detail-label">Issue</span><span class="detail-val" style="text-align:justify;font-size:13px">' + esc(wo.Description || '—') + (wo.Description_EN && wo.Description_EN !== wo.Description ? '<div style="margin-top:6px;font-size:11px;color:var(--muted)">EN: ' + esc(wo.Description_EN) + '</div>' : '') + '</span></div>' +
+        '<div class="detail-row stack"><span class="detail-label">Issue</span><span class="detail-val" style="font-size:13px">' + esc(wo.Description || '—') + (wo.Description_EN && wo.Description_EN !== wo.Description ? '<div style="margin-top:6px;font-size:11px;color:var(--muted)">EN: ' + esc(wo.Description_EN) + '</div>' : '') + '</span></div>' +
         woMaxBanner(wo) +
         '<div class="detail-row"><span class="detail-label">Tenant</span><span class="detail-val">' + tenantHtml + '</span></div>' +
-        (wo.Notes ? '<div class="detail-row"><span class="detail-label">Notes</span><span class="detail-val">' + esc(wo.Notes) + '</span></div>' : '') +
+        (wo.Notes ? '<div class="detail-row stack"><span class="detail-label">Notes</span><span class="detail-val">' + esc(wo.Notes) + '</span></div>' : '') +
         (wo.Scheduled_Date ? '<div class="detail-row"><span class="detail-label">Scheduled</span><span class="detail-val">' + esc(wo.Scheduled_Date) + '</span></div>' : '') +
         (wo.master_key ? '<div style="background:#e8f0fb;border:1px solid var(--info);border-radius:6px;padding:8px 12px;margin-bottom:10px;display:flex;align-items:center;gap:8px">' + '<span style="font-size:1.1rem">🔑</span>' + '<div><div style="color:var(--info);font-weight:bold;font-size:11px;letter-spacing:.06em">MASTER KEY REQUIRED</div>' + '<div style="color:var(--text);font-size:12px">' + esc(wo.master_key) + '</div></div></div>' : '') +
         (wo.vendor_has_access === false ? '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:10px;display:flex;align-items:center;gap:8px">' +
@@ -1499,6 +1611,10 @@ function renderWOs(wos, opts) {
         '</div>' +
       '</div>' +
     '</div>';
+    if (window.VendorHome && VendorHome.on() && currentTab === 'todo') {   // plain headings between the groups (plan 4.1)
+      var _hg = VendorHome.groupForWO(wo), _ht = VendorHome.headingFor(_hg);
+      if (_ht && _ht !== _lastHeading) { cardHtml = VendorHome.headingHtml(_hg) + cardHtml; _lastHeading = _ht; }
+    }
     if (currentTab !== 'paid' && idx >= nActive + nPaid) cancelledHtml += cardHtml;
     else if (currentTab !== 'paid' && idx >= nActive) paidHtml += cardHtml;
     else html += cardHtml;
@@ -1519,7 +1635,8 @@ function renderWOs(wos, opts) {
   // Store WOs for status tracking
   window._wos = wos;
   window._pendingStatus = {};
-  wos.forEach(function(wo, idx) { loadPortalAttachments(wo.ID); loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx); });
+  if (window.VendorHome && VendorHome.on()) VendorHome.resetLoaded();   // new layout: a card's six panels load when it is opened (toggleCard)
+  else wos.forEach(function(wo, idx) { loadPortalAttachments(wo.ID); loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx); });
   if (wos.some(awEligible)) loadVendorAddons();   // one request for every card's add-on list
   // Deep-link from an SMS ("?wo=WO-1234") — filter straight to that job on first load only,
   // so the vendor doesn't have to search for the job the text was actually about. Applied
@@ -1528,7 +1645,7 @@ function renderWOs(wos, opts) {
   if (_deepLinkWoId && !_deepLinkApplied) {
     _deepLinkApplied = true;
     var searchBox = document.getElementById('woSearch');
-    if (searchBox) { searchBox.value = _deepLinkWoId; filterVendorWOs(); }
+    if (searchBox) { searchBox.value = _deepLinkWoId; filterVendorWOs(); if (window.VendorHome && VendorHome.on() && window._wos && window._wos.length === 1) VendorHome.openCard(0); }
   }
 }
 
@@ -1950,6 +2067,7 @@ function loadVendorBillSummary(woId, idx) {
       if (btn) btn.textContent = t('💰 Submit Invoice');
       window._vendorBillCache = window._vendorBillCache || {};
       delete window._vendorBillCache[woId];
+      if (window.JobOrder) JobOrder.cardNeeds(woId, idx);   // Nov 17 2026: a Complete job with no invoice yet says so, in red
       return;
     }
     // Persistent confirmation (Sep 20 2026, Brett's ask) — visible on the COLLAPSED card, not
@@ -1958,7 +2076,7 @@ function loadVendorBillSummary(woId, idx) {
     var latestBill = bills[bills.length - 1];
     if (badge) {
       var subDate = latestBill.Submitted_At ? new Date(latestBill.Submitted_At) : (latestBill.Created_Date ? new Date(latestBill.Created_Date) : null);
-      var subDateStr = subDate && !isNaN(subDate.getTime()) ? subDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+      var subDateStr = subDate && !isNaN(subDate.getTime()) ? subDate.toLocaleDateString(LANG === 'es' ? 'es-US' : 'en-US', { month: 'short', day: 'numeric' }) : '';
       badge.innerHTML = '<div style="display:inline-block;margin-top:4px;background:var(--accent2);color:#fff;font-size:11px;font-weight:bold;letter-spacing:.04em;padding:2px 8px;border-radius:10px">✓ ' + t('INVOICE SUBMITTED') + (subDateStr ? ' ' + subDateStr : '') + ' — $' + parseFloat(latestBill.Total||0).toFixed(2) + '</div>';
     }
     if (btn) btn.textContent = t('✏️ Update invoice');
@@ -2164,6 +2282,7 @@ function deleteVendorTime(entryId, woId, idx) {
 function toggleCard(idx) {
   var card = document.getElementById('card-' + idx);
   card.classList.toggle('expanded');
+  if (window.VendorHome && VendorHome.on() && card.classList.contains('expanded')) VendorHome.ensureLoaded(idx);   // new layout: load this card's panels now
 }
 
 // ── Status ───────────────────────────────────────────────────
@@ -2184,16 +2303,18 @@ function submitStatus(woId, idx) {
   var notes = document.getElementById('notes-' + idx).value.trim();
   if (!status) {
     showActionMsg(idx, 'Select a status first.', 'warn');
-    return;
+    return false;
   }
+  // Nov 17 2026 (Brett): On Hold needs a reason from the list and the day the vendor expects to be back.
+  if (status === 'On Hold' && window.JobOrder) { JobOrder.openHold(woId, idx); return false; }
   // Checklist gate: can't mark Complete until every item is checked or has a reason.
   if (status === 'Complete') {
     var g = checklistGate(idx);
-    if (!g.ok) { showActionMsg(idx, g.msg, 'warn'); return; }
+    if (!g.ok) { showActionMsg(idx, g.msg, 'warn'); return false; }
   }
   // Save the checklist FIRST (the server re-checks it before accepting Complete), then post the status.
   showActionMsg(idx, 'Saving…', '');
-  persistChecklist(idx).then(function(saved) {
+  return persistChecklist(idx).then(function(saved) {   // returns true when the status saved, false when it did not (the new home list needs to know)
     if (!saved && status === 'Complete') { showActionMsg(idx, esc(t('Could not save the checklist. Try again.')), 'error'); return null; }
     return api('/status', {
       method: 'POST',
@@ -2201,7 +2322,7 @@ function submitStatus(woId, idx) {
       body: JSON.stringify({ wo_id: woId, status: status, notes: notes, updated_by: session.vendor_name, updated_by_role: 'vendor', vendor_id: session.vendor_id, lang: LANG }),
     });
   }).then(function(data) {
-    if (data === null || data === undefined) return;
+    if (data === null || data === undefined) return false;
     if (data.success) {
       showActionMsg(idx, '✓ Status updated to ' + status, 'success');
       // Update badge in card header
@@ -2216,14 +2337,19 @@ function submitStatus(woId, idx) {
         }[status] || 'badge-status';
         badge.className = 'badge ' + statusClass;
       }
-      if (status === 'Complete' && currentTab === 'open') {
-        setTimeout(function(){ loadWorkOrders(); }, 1500);
+      if (status === 'Complete') {
+        // Nov 17 2026: gentle nudge - "Send your invoice now?" (Later reloads the list).
+        if (window.JobOrder) JobOrder.nudgeInvoice(woId);
+        else if (currentTab === 'open') setTimeout(function(){ loadWorkOrders(); }, 1500);
       }
+      return true;
     } else {
       showActionMsg(idx, esc((data && data.error) || 'Error saving status.'), 'error');
+      return false;
     }
   }).catch(function() {
     showActionMsg(idx, 'Connection error.', 'error');
+    return false;
   });
 }
 
@@ -2232,13 +2358,13 @@ function submitStatus(woId, idx) {
 // lockbox code + tenant contact on the next load. Declining drops it off the open list.
 function acceptWO(woId, idx) {
   showActionMsg(idx, 'Accepting…', '');
-  api('/status', {
+  return api('/status', {   // returns true/false so the new home list can show "Not saved, tap to retry"
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({ wo_id: woId, status: 'Accepted', updated_by: session.vendor_name, updated_by_role: 'vendor', vendor_id: session.vendor_id }),
   }).then(function(data) {
-    if (data && data.success) { showActionMsg(idx, '✓ Accepted — unlocking details…', 'success'); setTimeout(loadWorkOrders, 900); }
-    else { showActionMsg(idx, 'Could not accept. Try again.', 'error'); }
-  }).catch(function() { showActionMsg(idx, 'Connection error.', 'error'); });
+    if (data && data.success) { showActionMsg(idx, '✓ Accepted — unlocking details…', 'success'); if (!(window.VendorHome && VendorHome.on())) setTimeout(loadWorkOrders, 900); return true; }
+    else { showActionMsg(idx, 'Could not accept. Try again.', 'error'); return false; }
+  }).catch(function() { showActionMsg(idx, 'Connection error.', 'error'); return false; });
 }
 function declineWO(woId, idx) {
   var reason = (prompt('Optional — a quick reason helps us reassign fast:') || '').trim();
@@ -2444,7 +2570,7 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo, attemp
       var logBody = {
         wo_id: woId, file_id: fileData.id, file_url: fileData.webViewLink || '',
         file_name: file.name, file_type: fileType || 'photo',
-        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url,
+        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url, drive_name: res.drive_name || '',
       };
       // Additional-work photos carry the item they belong to; every other upload is unchanged.
       if (opts && opts.addonItem !== undefined && opts.addonItem !== null) logBody.addon_item = opts.addonItem;
@@ -2536,6 +2662,7 @@ function loadPortalAttachments(woId, opts) {
       if (!byType[t]) byType[t] = [];
       byType[t].push(f);
     });
+    if (window.JobOrder) JobOrder.setAfter(woId, (byType.after || []).length);   // Nov 17 2026: the bill rules need the real after-photo count
     var TYPE_ORDER = ['before','after','report','receipt','other'];
     var TYPE_LABELS = { before:'Before', after:'After', report:'Report Issue', receipt:t('Purchase receipt'), other:'File' };
     var combined = []; // built once per load, in TYPE_ORDER, for the lightbox to swipe across
@@ -3122,6 +3249,61 @@ function submitSchedModal(modalId, updatedBy, updatedByRole, apiFn) {
     }
   });
 }
+// ── One-tap "On my way" (queue #131). Asks the Hub for the exact text first (dry run, sends nothing), you confirm, then it sends
+// through the same gated text sender as the Schedule box. Shows what really happened, never a silent success.
+function enRouteShows(wo) {
+  var st = String(wo.Status || '');
+  if (WOStatus.sets.CLOSED_FINAL.indexOf(st) >= 0 || WOStatus.sets.DONE_THROUGH_PAID.indexOf(st) >= 0 || WOStatus.sets.DEAD.indexOf(st) >= 0) return false;
+  var d = String(wo.Scheduled_Date || '');
+  return !d || d === todayStr();
+}
+function enRouteSay(idx, text, bad) {
+  var el = document.getElementById('enroute-msg-' + idx);
+  if (el) { el.textContent = text; el.style.color = bad ? 'var(--danger)' : 'var(--accent2)'; }
+}
+function enRouteCall(woId, dry) {
+  return fetch(WORKER + '/wo/en-route', { method:'POST', headers:{'X-Auth-Token':SECRET,'Content-Type':'application/json'},
+    body: JSON.stringify({ wo_id: woId, dry_run: !!dry, updated_by: session.vendor_name, updated_by_role: 'vendor' }) })
+    .then(function(r){ return r.json().then(function(j){ return { ok: r.ok, body: j || {} }; }); });
+}
+function enRouteResultText(b) {
+  var rs = b.tenant_results || [];
+  if (!rs.length) return b.note || 'Nobody was texted.';
+  var sent = rs.filter(function(x){ return x.sent; }).length;
+  if (sent === rs.length) return 'Tenant texted';
+  if (!sent) return 'Not sent: ' + (rs[0].why || 'held by the text gate');
+  return sent + ' of ' + rs.length + ' tenants texted';
+}
+function vendorEnRoute(woId, idx) {
+  var btn = document.getElementById('enroute-btn-' + idx);
+  var release = claimSubmit('enroute-' + woId, btn, 'Sending…');
+  if (!release) return;
+  enRouteSay(idx, '', false);
+  enRouteCall(woId, true).then(function(pre) {
+    release();
+    if (!pre.ok) { enRouteSay(idx, pre.body.error || 'Could not send. Try again.', true); return; }
+    var who = (pre.body.recipients || []).join(', ');
+    if (pre.body.tenant_notify_off || !who) { enRouteSay(idx, pre.body.tenant_notify_off ? 'Not sent: tenant texts are turned off for this job' : 'Nobody on this job can be texted', true); return; }
+    // Inline check, not a browser pop-up: the exact text and who gets it, then Send or Cancel.
+    var box = document.getElementById('enroute-msg-' + idx); if (!box) return;
+    box.textContent = ''; box.style.color = 'var(--text)';
+    var q = document.createElement('div'); q.style.cssText = 'font-weight:bold;margin-bottom:4px'; var ql = document.createElement('span'); ql.textContent = 'Send this text to:'; var qw = document.createElement('span'); qw.textContent = ' ' + who; q.appendChild(ql); q.appendChild(qw);
+    var tx = document.createElement('div'); tx.textContent = pre.body.text; tx.style.cssText = 'background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px';
+    var go = document.createElement('button'); go.className = 'btn btn-sm'; go.textContent = 'Send'; go.style.cssText = 'background:var(--accent2);color:#fff;min-height:44px;margin-right:8px';
+    var no = document.createElement('button'); no.className = 'btn btn-sm'; no.textContent = 'Cancel'; no.style.cssText = 'min-height:44px';
+    no.onclick = function() { box.textContent = ''; };
+    go.onclick = function() { vendorEnRouteSend(woId, idx, go); };
+    box.appendChild(q); box.appendChild(tx); box.appendChild(go); box.appendChild(no);
+  }).catch(function() { release(); enRouteSay(idx, 'Could not send. Try again.', true); });
+}
+function vendorEnRouteSend(woId, idx, goBtn) {
+  var release = claimSubmit('enroute-send-' + woId, goBtn, 'Sending…');
+  if (!release) return;
+  enRouteCall(woId, false).then(function(res) {
+    if (!res.ok) { enRouteSay(idx, res.body.error || 'Could not send. Try again.', true); release(); return; }
+    enRouteSay(idx, enRouteResultText(res.body), !res.body.sent);
+  }).catch(function() { enRouteSay(idx, 'Could not send. Try again.', true); release(); });
+}
 function submitVendorSched(modalId) {
   var date    = document.getElementById(modalId+'-date').value;
   var winEl   = document.getElementById(modalId+'-window');
@@ -3155,6 +3337,9 @@ function submitVendorSched(modalId) {
       <div style="color:var(--accent);font-size:.95rem;font-weight:bold;letter-spacing:.08em"><span data-i18n="💰 SUBMIT INVOICE —">💰 SUBMIT INVOICE —</span> <span id="bill-wo-id-label"></span></div>
       <button onclick="closeBillModal()" style="background:none;border:none;color:var(--muted);cursor:pointer;font-size:18px">✕</button>
     </div>
+
+    <!-- Nov 17 2026: bold red list of what is still needed to get paid (vendor-job-order.js fills it) -->
+    <div id="bill-needs-panel"></div>
 
     <!-- Billing type toggle -->
     <div style="display:flex;gap:4px;background:var(--surface2);border-radius:6px;padding:3px;margin-bottom:16px">
@@ -3271,7 +3456,7 @@ function submitVendorSched(modalId) {
     <!-- INVOICE DESCRIPTION — this is what the owner reads on their invoice -->
     <div style="margin-bottom:14px">
       <label style="display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">WHAT DID YOU DO? <span style="text-transform:none;font-weight:normal">— the owner will see this</span></label>
-      <textarea id="bill-invdesc" placeholder="Describe what was done in as much detail as possible" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:var(--font);font-size:13px;padding:9px;border-radius:6px;min-height:60px;resize:vertical"></textarea>
+      <textarea id="bill-invdesc" oninput="JobOrder.refreshBillPanel()" placeholder="Describe what was done in as much detail as possible" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:var(--font);font-size:13px;padding:9px;border-radius:6px;min-height:60px;resize:vertical"></textarea>
     </div>
 
     <!-- NOTES -->
@@ -3460,6 +3645,8 @@ function openBillModal(woId, vendorName) {
 }
 
 function _openBillModalGated(woId, vendorName) {
+  // Nov 17 2026 (Brett): complete first, then bill. Billing opened early asks "Is the job finished?" and offers one-tap Mark Complete.
+  if (window.JobOrder && JobOrder.billNeedsComplete(woId)) { JobOrder.askComplete(woId, vendorName); return; }
   var vendorId = (window.session && session.vendor_id) ? String(session.vendor_id) : '';
   if (!vendorId) { _openBillModalReal(woId, vendorName); return; } // no session — fail open rather than block
   api('/vendor-onboarding-status?vendor_id=' + encodeURIComponent(vendorId)).then(function(res) {
@@ -3544,6 +3731,7 @@ function _openBillModalReal(woId, vendorName) {
   }
 
   document.getElementById('modal-vendor-bill').style.display = 'flex';
+  if (window.JobOrder) JobOrder.refreshBillPanel();
 }
 
 function closeBillModal() {
@@ -3649,6 +3837,7 @@ function uploadReceiptPhoto(n, input) {
     .then(function(res){
       if (res.url) {
         _uploadedPhotos[n] = res.url;
+        if (window.JobOrder) JobOrder.refreshBillPanel();   // this receipt now has its picture
         statusEl.textContent = '✓ Uploaded';
         statusEl.style.color = 'var(--accent2)';
         lblEl.style.borderColor = 'var(--accent2)';
@@ -3889,6 +4078,7 @@ function calcBillTotal() {
   document.getElementById('bill-breakdown').innerHTML = breakdown.join('<br>') || '<span style="color:var(--muted)">Enter hours or items above</span>';
   document.getElementById('bill-grand-total').textContent = '$' + total.toFixed(2);
   recheckReconcileAgainstEntries();
+  if (window.JobOrder) JobOrder.refreshBillPanel();   // receipt amounts / who-paid changes can add or clear a red line
 }
 
 // Brett, Sep 2026: don't submit immediately — walk through a short guided review first (ask
@@ -3900,6 +4090,14 @@ function submitVendorBill() {
   var total = parseFloat(document.getElementById('bill-grand-total').textContent.replace('$','')) || 0;
   var msgEl = document.getElementById('bill-msg');
   if (total <= 0) { msgEl.innerHTML = '<div style="color:var(--danger);font-size:12px">Enter at least one billable item.</div>'; return; }
+  // Nov 17 2026 (Brett): a bill needs what was done, an after photo, and a picture of every receipt to be paid back. The red list above says exactly what is missing.
+  var _need = window.JobOrder ? JobOrder.billMissing() : [];
+  if (_need.length) {
+    JobOrder.refreshBillPanel();
+    msgEl.innerHTML = '<div style="color:#b42318;font-size:13px;font-weight:bold">⚠ ' + esc(t('Your invoice is missing items. Fix the red list above, then tap Submit again.')) + '</div>';
+    var _np = document.getElementById('bill-needs-panel'); if (_np && _np.scrollIntoView) _np.scrollIntoView({block:'center'});
+    return;
+  }
   if (_reconcileState === 'issues' && _reconcileUnmatched.length) {
     msgEl.innerHTML = '<div style="color:var(--danger);font-size:12px;font-weight:bold">⚠ Your invoice photo shows receipts that aren\'t entered yet — add them above before submitting (see the warning by the photo upload).</div>';
     return;
@@ -4381,8 +4579,28 @@ var ES = {
 
 function t(key) {
   if (LANG !== 'es') return key;
-  return ES[key] !== undefined ? ES[key] : key;
+  return ES[key] !== undefined ? ES[key] : esT(key);   // Nov 16 2026: strings not in ES fall back to the shared vendor-i18n.js dictionary instead of staying English
 }
+
+// Login-screen language (Nov 16 2026). Before sign-in the page does not know the vendor, so it uses the saved choice, else the device language;
+// the EN / ES buttons change it. After sign-in the vendor's profile language takes over (see onLoginSuccess).
+var LANG_PREF_KEY = 'rc_vendor_lang';
+function _savedLang() { try { return localStorage.getItem(LANG_PREF_KEY); } catch (e) { return null; } }   // silent-ok: storage blocked, uses the device language
+function _saveLang(l) { try { localStorage.setItem(LANG_PREF_KEY, l); } catch (e) { console.error('language choice not stored', e); } }   // silent-ok: storage blocked, choice lasts this visit only
+function setLoginLang(l) { _saveLang(l); location.reload(); }
+(function initLoginLang() {
+  var pref = _savedLang();
+  var l = (pref === 'es' || pref === 'en') ? pref : (/^es\b/i.test(navigator.language || '') ? 'es' : 'en');
+  LANG = l;
+  var box = document.getElementById('loginLangToggle');
+  if (box) {
+    box.innerHTML = ['en', 'es'].map(function(c) {
+      var on = (c === l);
+      return '<button type="button" onclick="setLoginLang(\'' + c + '\')" aria-pressed="' + on + '" style="min-height:44px;min-width:88px;padding:0 14px;border-radius:8px;font-family:var(--font);font-size:13px;font-weight:bold;cursor:pointer;border:2px solid var(--accent);background:' + (on ? 'var(--accent)' : '#fff') + ';color:' + (on ? '#fff' : 'var(--accent)') + '">' + (c === 'en' ? 'English' : 'Español') + '</button>';
+    }).join('');
+  }
+  if (l === 'es') applyTranslations();
+})();
 
 function applyTranslations() {
   if (LANG !== 'es') return;

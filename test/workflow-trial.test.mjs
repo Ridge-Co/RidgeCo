@@ -106,10 +106,15 @@ t('summary keeps counts only (no file names, no amounts)', summarizeScan({ ok: t
 // 9. wiring (static)
 t('flow module never imports cloudflare:workers', !/from\s+['"]cloudflare:workers['"]/.test(FLOW));
 t('entry file is the only one that imports cloudflare:workers and extends WorkflowEntrypoint', /from 'cloudflare:workers'/.test(ENTRY) && /class ReceiptScanTrialWorkflow extends WorkflowEntrypoint/.test(ENTRY));
-t('entry re-exports the Hub handler and the Durable Object class unchanged', /export \{ ReadMeterStore \}/.test(ENTRY) && /export default hub/.test(ENTRY) && /import hub, \{ ReadMeterStore \} from '\.\.\/worker\.js'/.test(ENTRY));
+t('entry re-exports the Hub handler unchanged', /export default hub/.test(ENTRY) && /import hub, \{[^}]*\} from '\.\.\/worker\.js'/.test(ENTRY));
 t('worker.js still exports ReadMeterStore and its default handler', /^export class ReadMeterStore \{/m.test(W) && /^export default \{/m.test(W));
+t('the entry re-exports EVERY Durable Object class worker.js exports (a missing one fails the deploy and strands stored data)', (() => {
+  const classes = [...W.matchAll(/^export class (\w+)/gm)].map(m => m[1]);
+  const exported = (ENTRY.match(/export \{([^}]*)\}/) || ['', ''])[1].split(',').map(x => x.trim()).filter(Boolean);
+  return classes.length >= 3 && classes.every(c => exported.includes(c));
+})());
 t('wrangler main points at the entry file', /^main = "src\/workflows-entry\.js"/m.test(TOML));
-t('wrangler binds RECEIPT_SCAN_TRIAL to the class', /\[\[workflows\]\]\s*\nname = "receipt-scan-trial"\s*\nbinding = "RECEIPT_SCAN_TRIAL"\s*\nclass_name = "ReceiptScanTrialWorkflow"/.test(TOML));
+t('wrangler binds RECEIPT_SCAN_TRIAL to the class', /\[\[workflows\]\]\s*\nname = "receipt-scan-trial-staging"\s*\nbinding = "RECEIPT_SCAN_TRIAL"\s*\nclass_name = "ReceiptScanTrialWorkflow"/.test(TOML));
 t('NO CRON: crons stays empty and no schedule was added', /crons\s*=\s*\[\s*\]/.test(TOML) && !/schedule\s*:/.test(FLOW + ENTRY));
 t('ReadMeterStore binding and migration untouched', /new_sqlite_classes = \["ReadMeterStore"\]/.test(TOML) && /name = "READ_METER_STORE"/.test(TOML));
 t('the class name in the entry matches the toml', ENTRY.includes('ReceiptScanTrialWorkflow') && TOML.includes('class_name = "ReceiptScanTrialWorkflow"'));
