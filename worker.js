@@ -1106,6 +1106,7 @@ const _hubWorkerCore = {
         if (path === '/admin/share-attachments')  return await adminShareAttachments(env, body);
         if (path === '/admin/ensure-receipts-payment-source') return await adminEnsureReceiptsPaymentSource(env);
         if (path === '/admin/backfill-scope-wo-vendor') return await backfillScopeWOVendor(env);
+        if (path === '/admin/fail-queue-reconcile') return await adminFailQueueReconcile(env);
         if (path === '/admin/sync-vendors-from-qbo') return await syncVendorsFromQbo(env, body);
         if (path === '/admin/backfill-receipt-attachments') return await backfillReceiptAttachments(env, body);
         if (path === '/admin/backfill-approval-stage') return await backfillApprovalStage(env, body);
@@ -21340,9 +21341,17 @@ async function failRollupRun(env, opts) {
     else errors.push({ step: 'notify_p0', error: 'could not text the urgent-problem alert: ' + failTrim(JSON.stringify(r || {}), 200) });
   }
   if (plan.quiet.length) await finishNotify(plan.quiet);      // already texted by the older alert path; just record that Brett knows
+  let recon = null;   // #247: once a day, close "Fix:" queue rows whose check has stayed green (and reopen ones whose failure came back)
+  const reconKey = new Date(nowMs).toISOString().slice(0, 10);
+  if (String(cfg[FAIL_RECON_KEY] || '') !== reconKey) {
+    const before = errors.length;
+    try { recon = await failQueueReconcileRun(env, plan.all.filter(r => r._row), nowMs, errors); } catch (e) { errors.push({ step: 'queue_reconcile', error: String((e && e.message) || e).slice(0, 200) }); }
+    if (errors.length === before) { try { await failSetConfig(env, FAIL_RECON_KEY, reconKey); } catch (e) { errors.push({ step: 'queue_reconcile_date', error: String((e && e.message) || e).slice(0, 200) }); } }
+  }
   let digest = null;
   if (alertsOn) {
     digest = failDigestPlan(plan.all, nowMs, cfg[FAIL_DIGEST_KEY] || '');
+    if (digest && digest.text && recon && (recon.closed || recon.reopened)) digest.text += ` Queue: auto-closed ${recon.closed} fix row${recon.closed === 1 ? '' : 's'}, reopened ${recon.reopened}.`;
     if (digest) {
       let ok = true;
       if (digest.text) { let r; try { r = await sendSMS(env, cfg.admin_phone, digest.text); } catch (e) { r = { error: String((e && e.message) || e) }; } ok = failSmsOk(r); if (ok) texted++; else errors.push({ step: 'notify_digest', error: 'could not text the morning digest: ' + failTrim(JSON.stringify(r || {}), 200) }); }
@@ -21670,6 +21679,105 @@ async function failQueueRun(env, ledgerRows, nowMs, errors) {
     } catch (e) { errors.push({ step: 'queue_item', error: `${r.ID}: ` + String((e && e.message) || e).slice(0, 200) }); }
   }
   return n;
+}
+
+// ── #247 (Nov 29 2026): a "Fix:" queue row closes itself when its ledger row has stayed green, and reopens if the failure comes back ──
+const FAIL_RECON_KEY = 'failure_queue_reconcile_date';
+const FAIL_RECON_MAX = 10;
+const FAIL_RECON_GREEN_PASSES = 2;
+// Pure. ledger rows (with Notes) + queue rows (with _row not needed) -> what to change. dateKey = today's YYYY-MM-DD (ET not needed: one pass per key).
+// Returns { close: [{ q, l, was }], note: [{ q, l }], reopen: [{ q, l, to }], stamps: [{ l, notes }] } capped at FAIL_RECON_MAX queue changes. Never writes.
+function failQueueReconcilePlan(ledger, queueRows, dateKey) {
+  const out = { close: [], note: [], reopen: [], stamps: [] };
+  const byId = new Map();
+  for (const q of queueRows) if (String(q.Approved_By || '') === 'failure-ledger') byId.set(String(q.ID), q);
+  let budget = FAIL_RECON_MAX;
+  for (const l of ledger) {
+    const m = /queued: Ops_Build_Queue #(\d+)/.exec(l.Notes || '');
+    if (!m) continue;
+    const q = byId.get(m[1]);
+    if (!q) continue;
+    const pm = /Needs Attention ID (\S+?)\.?(?:\s|$)/.exec(q.Problem || '');
+    if (pm && pm[1] !== String(l.ID)) continue;   // cross-check: the queue row must point back at this ledger row
+    const notes = String(l.Notes || '');
+    const stamp = /green (\d)\/2 (\d{4}-\d{2}-\d{2})/.exec(notes);
+    const status = String(q.Status || '').toLowerCase(), bs = String(q.Build_State || '');
+    if (l.Status === 'fixed') {
+      let n = stamp ? Number(stamp[1]) : 0, last = stamp ? stamp[2] : '';
+      if (last !== dateKey) {   // one count per daily pass
+        n = Math.min(FAIL_RECON_GREEN_PASSES, n + 1);
+        const tag = `green ${n}/2 ${dateKey}`;
+        out.stamps.push({ l, notes: stamp ? notes.replace(stamp[0], tag) : (notes ? notes + ' | ' : '') + tag });
+        if (n < FAIL_RECON_GREEN_PASSES) continue;
+      } else if (n < FAIL_RECON_GREEN_PASSES) continue;
+      if (q.PR_Number || bs === 'auto-closed' || status === 'done' || status === 'dropped' || status === 'held') continue;
+      if (budget <= 0) continue;
+      if (status === 'proposed' || status === 'greenlit') { out.close.push({ q, l, was: status }); budget--; }
+      else if ((status === 'prepared' || status === 'building') && !/already green/.test(q.Held_Note || '')) { out.note.push({ q, l }); budget--; }
+    } else if (FAIL_OPEN.indexOf(l.Status) >= 0) {
+      if (stamp) out.stamps.push({ l, notes: notes.replace(stamp[0], '').replace(/\s*\|\s*\|\s*/g, ' | ').replace(/^\s*\|\s*|\s*\|\s*$/g, '') });   // red again: the green count starts over
+      if (bs === 'auto-closed' && !q.PR_Number && status === 'done' && budget > 0) {
+        const wm = /Was (proposed|greenlit)\./.exec(q.Held_Note || '');
+        out.reopen.push({ q, l, to: wm ? wm[1] : 'greenlit' }); budget--;
+      }
+    }
+  }
+  return out;
+}
+// IO. Applies the plan: queue rows through the verified writer, ledger stamps in one batch. Every failure goes into `errors` (never silent).
+// opts.dry = plan only. Staging only touches TEST- rows.
+async function failQueueReconcileRun(env, ledgerRows, nowMs, errors, opts) {
+  const res = { closed: 0, reopened: 0, noted: 0, plan: null };
+  let queueRows;
+  try {
+    const vals = (await sheetsRequest(env, 'GET', `/values/${OPS_QUEUE_TAB}`)).values || [];
+    const hd = vals[0] || [];
+    queueRows = vals.slice(1).map(r => { const o = {}; hd.forEach((h, i) => { o[h] = r[i] === undefined ? '' : r[i]; }); return o; });
+  } catch (e) { if (isMissingTabError(e)) return res; errors.push({ step: 'queue_reconcile_read', error: String((e && e.message) || e).slice(0, 200) }); return res; }
+  const stg = !!(env && env.STAGING === '1');
+  if (stg) queueRows = queueRows.filter(q => String(q.Title || '').indexOf('TEST-') >= 0);
+  const dateKey = new Date(nowMs).toISOString().slice(0, 10);
+  const plan = failQueueReconcilePlan(ledgerRows, queueRows, dateKey);
+  res.plan = { close: plan.close.map(x => x.q.ID), note: plan.note.map(x => x.q.ID), reopen: plan.reopen.map(x => x.q.ID), stamps: plan.stamps.length };
+  if (opts && opts.dry) return res;
+  const day = dateKey;
+  for (const st of plan.stamps) st.l.Notes = st.notes;   // green-count stamps first, so the close/reopen notes below append to them
+  for (const x of plan.close) {
+    try {
+      await updateQueueRowOrThrow(env, x.q.ID, { Status: 'done', Build_State: 'auto-closed', Build_Updated: new Date(nowMs).toISOString(), Held_Note: `Auto-closed ${day}: the check has been green for ${FAIL_RECON_GREEN_PASSES} daily passes (ledger row ${x.l.ID}, ${x.l.Fixed_In || 'fixed'}). Was ${x.was}.` });
+      x.l.Notes = (x.l.Notes || '') + ` | queue #${x.q.ID} auto-closed ${day}`; res.closed++;
+    } catch (e) { errors.push({ step: 'queue_auto_close', error: `#${x.q.ID}: ` + String((e && e.message) || e).slice(0, 200) }); }
+  }
+  for (const x of plan.reopen) {
+    try {
+      await updateQueueRowOrThrow(env, x.q.ID, { Status: x.to, Build_State: 'reopened', Build_Updated: new Date(nowMs).toISOString(), Held_Note: `${x.q.Held_Note || ''} Reopened ${day}: the failure came back (count ${x.l.Count}).`.trim() });
+      x.l.Notes = (x.l.Notes || '') + ` | queue #${x.q.ID} reopened ${day}`; res.reopened++;
+    } catch (e) { errors.push({ step: 'queue_reopen', error: `#${x.q.ID}: ` + String((e && e.message) || e).slice(0, 200) }); }
+  }
+  for (const x of plan.note) {
+    try {
+      await updateQueueRowOrThrow(env, x.q.ID, { Held_Note: `${x.q.Held_Note || ''} ${day}: the check is already green (ledger row ${x.l.ID}); this row is being worked on, so it was not closed.`.trim() });
+      res.noted++;
+    } catch (e) { errors.push({ step: 'queue_green_note', error: `#${x.q.ID}: ` + String((e && e.message) || e).slice(0, 200) }); }
+  }
+  const lastCol = col(FAIL_LEDGER_COLS.length - 1);
+  const stampRows = new Map();
+  for (const st of plan.stamps) stampRows.set(st.l._row, st.l);   // Notes already hold the stamp (applied before the queue writes below)
+  for (const x of plan.close.concat(plan.reopen)) if (x.l._row) stampRows.set(x.l._row, x.l);
+  const data = [...stampRows.values()].filter(r => r._row).map(r => ({ range: `${FAIL_LEDGER_TAB}!A${r._row}:${lastCol}${r._row}`, values: [FAIL_LEDGER_COLS.map(c => (r[c] === undefined || r[c] === null) ? '' : String(r[c]))] }));
+  if (data.length) { try { await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data }); } catch (e) { errors.push({ step: 'queue_reconcile_stamps', error: String((e && e.message) || e).slice(0, 200) }); } }
+  return res;
+}
+
+// IO (#247). Admin dry run: returns the plan, writes nothing (the daily pass does the real work).
+async function adminFailQueueReconcile(env) {
+  try {
+    const vals = (await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}`)).values || [];
+    const ledger = failRowsToObjects(vals.slice(1), FAIL_LEDGER_COLS, 2).filter(r => r.ID);
+    const errors = [];
+    const r = await failQueueReconcileRun(env, ledger, Date.now(), errors, { dry: true });
+    return json({ ok: errors.length === 0, dry: true, plan: r.plan, errors });
+  } catch (e) { return json({ ok: false, error: 'could not build the plan: ' + String((e && e.message) || e).slice(0, 200) }, 503); }
 }
 
 // ── A3b: summary for the Apps Script watcher (GET /cron/status carries it) ────────────────────────────────────────────

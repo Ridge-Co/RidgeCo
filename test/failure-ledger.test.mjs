@@ -57,7 +57,9 @@ const SCHED_TOKEN_MIN_LEN = 24, SCHED_TOKEN_KEY = 'Scheduler_Token';
 const schedEffective = () => ({ jobs: [] });
 const schedStatus = () => ({ overdue: OVERDUE.map(o => o.name), jobs: Object.fromEntries(OVERDUE.map(o => [o.name, { overdue_reason: o.reason }])), tick_age_min: 3 });
 const SCHED_STATE_KEY = 'Scheduler_State';
-const OPS_QUEUE_TAB = 'Ops_Build_Queue', OPS_QUEUE_COLS = ['ID', 'Timestamp', 'Title', 'Rank', 'Problem', 'Impact', 'Effort', 'Tag', 'First_Step', 'Review_TS', 'Status', 'Approved_By', 'Risk_Class', 'Lens', 'Requires_Spend', 'Spend_Note', 'Workaround'];
+const OPS_QUEUE_TAB = 'Ops_Build_Queue', OPS_QUEUE_COLS = ['ID', 'Timestamp', 'Title', 'Rank', 'Problem', 'Impact', 'Effort', 'Tag', 'First_Step', 'Review_TS', 'Status', 'Approved_By', 'Risk_Class', 'Lens', 'Requires_Spend', 'Spend_Note', 'Workaround', 'PR_Number', 'Build_State', 'Build_Updated', 'Held_Note'];
+let QUEUE_WRITE_FAIL = false;   // #247: fake of updateQueueRowOrThrow (writes by header name, like the real one)
+const updateQueueRowOrThrow = async (env, id, fields) => { if (QUEUE_WRITE_FAIL) throw new Error('queue row #' + id + ' could not be updated (HTTP 500)'); const t = SHEET[OPS_QUEUE_TAB]; const ri = t.findIndex((r, i) => i > 0 && String(r[0]) === String(id)); if (ri < 0) throw new Error('queue row #' + id + ' could not be updated (HTTP 404)'); for (const [k, v] of Object.entries(fields)) { const ci = t[0].indexOf(k); if (ci < 0) throw new Error('no column ' + k); t[ri][ci] = String(v); } };
 let TWILIO, QUEUE_FAIL;
 let GH = null, GH_CALLS = [];   // #239: fake GitHub; GH(path) returns { status, body } or null
 const fetch = async (url) => { if (/api\.github\.com/.test(url)) { const p = String(url).split('/contents/')[1]; GH_CALLS.push(p); const g = GH ? GH(p) : null; if (!g) throw new Error('no fake github'); return { ok: g.status < 400, status: g.status, text: async () => typeof g.body === 'string' ? g.body : JSON.stringify(g.body) }; }
@@ -66,9 +68,9 @@ const ensureColumns = async () => {};
 const addRow = async (env, tab, obj) => { if (QUEUE_FAIL) return { status: 500, clone() { return this; }, async json() { return {}; } }; const t = SHEET[tab] || (SHEET[tab] = [OPS_QUEUE_COLS.slice()]); const id = String(t.length); t.push(OPS_QUEUE_COLS.map(c => c === 'ID' ? id : (obj[c] === undefined ? '' : String(obj[c])))); return { status: 200, clone() { return this; }, async json() { return { id }; } }; };
 const constLine = (n) => { const m = new RegExp('^const ' + n + ' = .*;$', 'm').exec(src); if (!m) throw new Error('missing const ' + n); return m[0]; };
 const pieces = [constLine('AI_CREDIT_KEYS'), constLine('AI_CREDIT_FIX'), grab('schedTokenOk'), grab('schedFindRow'), grab('schedCell'), grab('buildScoutQueueRow'), grab('col'), grab('configFromValues'), grab('appendedRowNumber'), grab('schedEtParts')].join('\n');
-const L = new Function('SCHED_TOKEN_MIN_LEN', 'SCHED_TOKEN_KEY', 'MSG_QUEUE_TAB', 'fetch', 'ensureColumns', 'addRow', 'OPS_QUEUE_TAB', 'OPS_QUEUE_COLS', 'sheetsRequest', 'ensureTab', 'isMissingTabError', 'json', 'sendSMS', 'setConfigKey', 'schedReadConfigRows', 'schedParseState', 'schedEffective', 'schedStatus', 'SCHED_STATE_KEY',
-  pieces + '\n' + block + '\nreturn { failSevRank, failNormalizeMessage, failFingerprint, failSeverity, failBuildEvent, failRollupPlan, failFormatP0Sms, failDigestPlan, failLegacyAlerted, reportFailure, failRollupRun, failOpenList, failUpdate, failReportEndpoint, failConditions, failInvariantItems, watchHealthPlan, watchHealthCollect, watchScoutNewest, failDuplicateIds, failMessageQueueStats, failInvariantConditions, failQueuePlan, failQueueItem, failStatusSummary, failStatusForScheduler, __reset: () => { _failTabsReady = false; for (const w of [_failWin, _failAnonWin]) { w.start = 0; w.n = 0; w.dropped = 0; } }, FAIL_EVENT_COLS, FAIL_LEDGER_COLS, FAIL_P0_REPEAT_MS, FAIL_P0_REMIND_MS };')(
-  SCHED_TOKEN_MIN_LEN, SCHED_TOKEN_KEY, 'Message_Queue', fetch, ensureColumns, addRow, OPS_QUEUE_TAB, OPS_QUEUE_COLS, sheetsRequest, ensureTab, isMissingTabError, json, sendSMS, setConfigKey, schedReadConfigRows, schedParseState, schedEffective, schedStatus, SCHED_STATE_KEY);
+const L = new Function('SCHED_TOKEN_MIN_LEN', 'SCHED_TOKEN_KEY', 'MSG_QUEUE_TAB', 'fetch', 'ensureColumns', 'addRow', 'OPS_QUEUE_TAB', 'OPS_QUEUE_COLS', 'sheetsRequest', 'ensureTab', 'isMissingTabError', 'updateQueueRowOrThrow', 'json', 'sendSMS', 'setConfigKey', 'schedReadConfigRows', 'schedParseState', 'schedEffective', 'schedStatus', 'SCHED_STATE_KEY',
+  pieces + '\n' + block + '\nreturn { failSevRank, failNormalizeMessage, failFingerprint, failSeverity, failBuildEvent, failRollupPlan, failFormatP0Sms, failDigestPlan, failLegacyAlerted, reportFailure, failRollupRun, failOpenList, failUpdate, failReportEndpoint, failConditions, failInvariantItems, failQueueReconcilePlan, failQueueReconcileRun, watchHealthPlan, watchHealthCollect, watchScoutNewest, failDuplicateIds, failMessageQueueStats, failInvariantConditions, failQueuePlan, failQueueItem, failStatusSummary, failStatusForScheduler, __reset: () => { _failTabsReady = false; for (const w of [_failWin, _failAnonWin]) { w.start = 0; w.n = 0; w.dropped = 0; } }, FAIL_EVENT_COLS, FAIL_LEDGER_COLS, FAIL_P0_REPEAT_MS, FAIL_P0_REMIND_MS };')(
+  SCHED_TOKEN_MIN_LEN, SCHED_TOKEN_KEY, 'Message_Queue', fetch, ensureColumns, addRow, OPS_QUEUE_TAB, OPS_QUEUE_COLS, sheetsRequest, ensureTab, isMissingTabError, updateQueueRowOrThrow, json, sendSMS, setConfigKey, schedReadConfigRows, schedParseState, schedEffective, schedStatus, SCHED_STATE_KEY);
 const reset = (cfg) => {
   SHEET = { Config: [['failure_alert_enabled', 'TRUE'], ['admin_phone', '+15550001111'], ['dead_man_switch_enabled', 'TRUE']].concat(cfg || []) };
   L.__reset(); TWILIO = new Error('no twilio'); QUEUE_FAIL = false; SMS = []; SMS_RESULT = { sid: 'SM1' }; OVERDUE = []; FAIL_APPEND = false; ERR = [];
@@ -365,6 +367,88 @@ ok(sres.ok && sres.p0_unack.length >= 1 && sres.p0_unack[0].where === 'receipt_p
 { const keep = SHEET; SHEET = null; sres = await L.failStatusForScheduler(env); SHEET = keep; ok(sres.ok === false && /could not read the failure ledger/.test(sres.error), 'if the ledger cannot be read the summary says so (the watcher then emails about it; never a quiet "nothing wrong")'); }
 ok(/function failStatusForScheduler/.test(src) && /failures: await failStatusForScheduler\(env\)/.test(grab('schedStatusHandler', 'async')), '/cron/status carries the ledger summary');
 
+console.log('\n#247: "Fix:" queue rows close when the check stays green, reopen when it comes back');
+{
+  const D1 = '2026-11-29', D0 = '2026-11-28';
+  const led = (id, status, notes, extra) => Object.assign({ ID: id, Status: status, Notes: notes, Fixed_In: 'cleared automatically', Count: 3, _row: 2 }, extra || {});
+  const q = (id, status, extra) => Object.assign({ ID: id, Approved_By: 'failure-ledger', Status: status, Problem: 'Seen 3 time(s). Needs Attention ID F-1.', PR_Number: '', Build_State: '', Held_Note: '', Title: 'Fix: x' }, extra || {});
+  const link = 'queued: Ops_Build_Queue #';
+  let p = L.failQueueReconcilePlan([led('F-1', 'fixed', '2026-11-20 ' + link + '7')], [q('7', 'greenlit')], D1);
+  ok(p.close.length === 0 && p.stamps.length === 1 && /green 1\/2 2026-11-29/.test(p.stamps[0].notes), 'plan: first green pass only stamps "green 1/2"');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 1/2 ' + D0)], [q('7', 'greenlit')], D1);
+  ok(p.close.length === 1 && p.close[0].was === 'greenlit' && /green 2\/2 2026-11-29/.test(p.stamps[0].notes), 'plan: second daily pass closes the greenlit row');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 1/2 ' + D1)], [q('7', 'greenlit')], D1);
+  ok(p.close.length === 0 && p.stamps.length === 0, 'plan: a second run on the same day changes nothing (the pass counts once a day)');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [q('7', 'proposed')], D1);
+  ok(p.close.length === 1 && p.close[0].was === 'proposed', 'plan: already 2/2 closes a proposed row too');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [q('7', 'prepared'), ], D1);
+  ok(p.close.length === 0 && p.note.length === 1, 'plan: a prepared row is NOT closed, it only gets a note');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [q('7', 'prepared', { Held_Note: 'x already green' })], D1);
+  ok(p.note.length === 0, 'plan: the green note is added once');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [q('7', 'building')], D1);
+  ok(p.close.length === 0 && p.note.length === 1, 'plan: a building row is note-only');
+  for (const [name, row] of [['PR number', q('7', 'greenlit', { PR_Number: '412' })], ['closed by hand (done)', q('7', 'done')], ['dropped', q('7', 'dropped')], ['not filed by the ledger', q('7', 'greenlit', { Approved_By: 'Brett' })], ['points at another ledger row', q('7', 'greenlit', { Problem: 'Needs Attention ID F-99.' })]]) {
+    p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [row], D1);
+    ok(p.close.length === 0 && p.note.length === 0 && p.reopen.length === 0, 'plan: ' + name + ' is never closed');
+  }
+  p = L.failQueueReconcilePlan([led('F-1', 'open', link + '7 | green 1/2 ' + D0)], [q('7', 'greenlit')], D1);
+  ok(p.stamps.length === 1 && !/green/.test(p.stamps[0].notes) && p.close.length === 0, 'plan: red again wipes the green count');
+  const closedRow = (extra) => q('7', 'done', Object.assign({ Build_State: 'auto-closed', Held_Note: 'Auto-closed 2026-11-28 ... Was proposed.' }, extra || {}));
+  p = L.failQueueReconcilePlan([led('F-1', 'open', link + '7')], [closedRow()], D1);
+  ok(p.reopen.length === 1 && p.reopen[0].to === 'proposed', 'plan: a failure that came back reopens the auto-closed row to its saved status');
+  p = L.failQueueReconcilePlan([led('F-1', 'open', link + '7')], [closedRow({ PR_Number: '9' })], D1);
+  ok(p.reopen.length === 0, 'plan: a row with a PR is never reopened');
+  p = L.failQueueReconcilePlan([led('F-1', 'open', link + '7')], [q('7', 'done', { Build_State: 'live' })], D1);
+  ok(p.reopen.length === 0, 'plan: a row closed by hand or by a merged PR is never reopened');
+  p = L.failQueueReconcilePlan([led('F-1', 'acknowledged', link + '7')], [closedRow({ Held_Note: 'no marker' })], D1);
+  ok(p.reopen.length === 1 && p.reopen[0].to === 'greenlit', 'plan: acknowledged counts as back; no saved status falls back to greenlit');
+  const many = [], qs = [];
+  for (let i = 1; i <= 14; i++) { many.push(led('F-' + i, 'fixed', link + i + ' | green 2/2 ' + D0, { _row: i + 1 })); qs.push(q(String(i), 'greenlit', { Problem: 'Needs Attention ID F-' + i + '.' })); }
+  p = L.failQueueReconcilePlan(many, qs, D1);
+  ok(p.close.length === 10, 'plan: at most 10 queue changes per run (the rest wait for tomorrow)');
+
+  // full run through failRollupRun with the fake sheet
+  const setup = (qStatus) => {
+    reset(); SHEET.Message_Queue = [['ID', 'Status', 'Active', 'Send_After', 'Created_Date']];
+    SHEET.Config.push(['failure_invariants_json', JSON.stringify({ at: Date.UTC(2026, 10, 29, 12), items: [], balance: null })]);
+    SHEET.Failures = [L.FAIL_LEDGER_COLS.slice()];
+    const row = { ID: 'F-1', Fingerprint: 'hub|x|y', Severity: 'P1', System: 'hub', Where: 'x', Message: 'y', Source: 'event', First_Seen: '2026-11-10T00:00:00.000Z', Last_Seen: '2026-11-10T00:00:00.000Z', Count: '3', Status: 'fixed', Fixed_In: 'quiet - closed automatically', Notes: '2026-11-11 queued: Ops_Build_Queue #1' };
+    SHEET.Failures.push(L.FAIL_LEDGER_COLS.map(c => row[c] === undefined ? '' : String(row[c])));
+    SHEET.Ops_Build_Queue = [OPS_QUEUE_COLS.slice(), OPS_QUEUE_COLS.map(c => ({ ID: '1', Title: 'Fix: x - y', Status: qStatus, Approved_By: 'failure-ledger', Problem: 'Needs Attention ID F-1.' }[c] || ''))];
+    QUEUE_WRITE_FAIL = false;
+  };
+  const qv = (c) => SHEET.Ops_Build_Queue[1][OPS_QUEUE_COLS.indexOf(c)];
+  const notesOf = () => SHEET.Failures[1][L.FAIL_LEDGER_COLS.indexOf('Notes')];
+  const DAY = 86400000, T1 = Date.UTC(2026, 10, 29, 12, 0);
+  setup('greenlit');
+  let rr = await L.failRollupRun({}, { nowMs: T1 });
+  ok(qv('Status') === 'greenlit' && /green 1\/2 2026-11-29/.test(notesOf()), 'run 1: stamped green 1/2, queue row untouched');
+  await L.failRollupRun({}, { nowMs: T1 + 900000 });
+  ok(qv('Status') === 'greenlit' && /green 1\/2 2026-11-29/.test(notesOf()), 'same day again (Config date gate): nothing changes');
+  rr = await L.failRollupRun({}, { nowMs: T1 + DAY });
+  ok(qv('Status') === 'done' && qv('Build_State') === 'auto-closed' && /Was greenlit\./.test(qv('Held_Note')) && /green for 2 daily passes/.test(qv('Held_Note')) && /auto-closed 2026-11-30/.test(notesOf()) && rr.ok, 'run 2: queue row done / auto-closed with the dated note; ledger notes say so');
+  const snap = JSON.stringify(SHEET.Ops_Build_Queue);
+  await L.failRollupRun({}, { nowMs: T1 + 2 * DAY });
+  ok(JSON.stringify(SHEET.Ops_Build_Queue) === snap, 'run 3: a closed row is left alone (idempotent)');
+  // the failure comes back
+  SHEET.Failures[1][L.FAIL_LEDGER_COLS.indexOf('Status')] = 'open';
+  SHEET.Failures[1][L.FAIL_LEDGER_COLS.indexOf('Last_Seen')] = new Date(T1 + 3 * DAY - 3600000).toISOString();   // it just fired again, so the ledger's own quiet-close does not shut it
+  rr = await L.failRollupRun({}, { nowMs: T1 + 3 * DAY });
+  ok(qv('Status') === 'greenlit' && qv('Build_State') === 'reopened' && /Reopened 2026-12-02: the failure came back/.test(qv('Held_Note')), 'failure back: queue row returns to greenlit with the reopen note');
+  // write failure is reported, not swallowed
+  setup('greenlit'); await L.failRollupRun({}, { nowMs: T1 });
+  QUEUE_WRITE_FAIL = true; rr = await L.failRollupRun({}, { nowMs: T1 + DAY });
+  ok(rr.ok === false && rr.errors.some(e => e.step === 'queue_auto_close' && /HTTP 500/.test(e.error)) && qv('Status') === 'greenlit', 'a queue write failure lands in errors and the row stays as it was');
+  QUEUE_WRITE_FAIL = false; rr = await L.failRollupRun({}, { nowMs: T1 + 2 * DAY });
+  ok(qv('Status') === 'done', 'the next day retries and closes it (date gate was not set after the failed pass)');
+  // staging: only TEST- rows
+  setup('greenlit'); await L.failRollupRun({ STAGING: '1' }, { nowMs: T1 }); await L.failRollupRun({ STAGING: '1' }, { nowMs: T1 + DAY });
+  ok(qv('Status') === 'greenlit', 'staging: a non-TEST- row is never touched');
+  // dry run
+  setup('greenlit'); await L.failRollupRun({}, { nowMs: T1 });
+  const errs = []; const dry = await L.failQueueReconcileRun({}, [{ ID: 'F-1', Status: 'fixed', Notes: '2026-11-11 queued: Ops_Build_Queue #1 | green 1/2 2026-11-29', _row: 2, Fixed_In: 'x', Count: 3 }], T1 + DAY, errs, { dry: true });
+  ok(dry.plan.close.join() === '1' && qv('Status') === 'greenlit' && errs.length === 0, 'dry run: returns the plan and writes nothing');
+}
 console.log('\n#239: idea-pipeline health (watch_pipeline)');
 {
   const N = Date.UTC(2026, 10, 29, 12, 0), D = 86400000, iso = (t) => new Date(t).toISOString();
