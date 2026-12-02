@@ -44340,6 +44340,7 @@ async function trashLogVisit(env, body) {
   const weekKey = trashWeekKey(visitDate);
   const photoIds = Array.isArray(body.photo_file_ids) ? body.photo_file_ids.filter(Boolean).join(',') : String(body.photo_file_ids || '');
   const extraAmt = +(Number(body.extra_amount || 0) || 0).toFixed(2);
+  const draftId = String(body.draft_id || '').trim().slice(0, 80);
 
   const visits = await fetchTab(env, 'Trash_Visits');
   const existing = visits.find(v => v.Active !== 'FALSE' && v.Property_ID === String(body.property_id) && v.Visit_Date === visitDate);
