@@ -43024,6 +43024,7 @@ async function qbSendCombinedInvoice(env, ctx) {
       } else if (rb.vendorInHouse && rb.vendorCost > 0) {
         warnings.push(`No vendor bill created — ${rb.vendDisplay} is marked in-house, so there's no payable.`);
       }
+      await bcReleaseUnposted(rb);   // this vendor's bill never posted: put its reserved back-charges back to pending
       rb.billId = billId;
       // Attach this row's own receipts: all → the shared invoice, reimbursable → this row's own bill.
       if (invoiceId || billId) { try { await qbAttachReceipts(env, token, invoiceId, billId, rb.billRow, warnings); } catch (e) { warnings.push('Attachments error (' + rb.vendDisplay + '): ' + (e.message || '')); } }
