@@ -17080,6 +17080,37 @@ async function addEstimateVersion(env, body) {
   return json({ success: true, version: nextVersion, subtotal: subtotal.toFixed(2) });
 }
 
+// POST /backcharge/resolve { id, action: 'applied'|'pending', qb_bill_id?, qb_bill_number? } (admin) — settles a row stuck in 'applying' after someone checked QuickBooks.
+//   applied: the negative line IS on a QuickBooks bill (qb_bill_id required)  ·  pending: it is NOT, so release it for the next bill. Every write is read back.
+async function backchargeResolve(env, body) {
+  try {
+    const id = String((body && body.id) || '').trim();
+    const action = String((body && body.action) || '').trim();
+    if (!id) return json({ ok: false, error: 'id required' }, 400);
+    if (action !== 'applied' && action !== 'pending') return json({ ok: false, error: "action must be 'applied' or 'pending'" }, 400);
+    await backchargeTab(env);
+    const row = (await fetchTab(env, BACKCHARGE_TAB)).find(r => String(r.ID) === id && r.Active !== 'FALSE');
+    if (!row) return json({ ok: false, error: 'Back-charge not found' }, 404);
+    if (row.Status !== 'applying') return json({ ok: false, error: `Back-charge ${id} is "${row.Status}", not stuck mid-apply — nothing to resolve.` }, 409);
+    let failures;
+    if (action === 'applied') {
+      const billId = String((body && body.qb_bill_id) || '').trim();
+      if (!billId) return json({ ok: false, error: 'qb_bill_id required: the QuickBooks bill that carries the back-charge line.' }, 400);
+      const billNo = String((body && body.qb_bill_number) || '').trim();
+      const today = new Date().toISOString().split('T')[0];
+      failures = await backchargeWriteVerified(env, [id], () => ({ Status: 'applied', QB_Bill_ID: billId, QB_Bill_Number: billNo, Applied_Date: today }),
+        r => r.Status === 'applied' && String(r.QB_Bill_ID) === billId, 'backcharge_resolve');
+    } else {
+      failures = await backchargeRelease(env, [{ id, applied: 1 }]);
+    }
+    if (failures.length) return json({ ok: false, error: `Could not settle back-charge ${id}: ${backchargeFailureText(failures)}. It is still stuck — check the ${BACKCHARGE_TAB} tab.`, failures }, 500);
+    return json({ ok: true, id, status: action });
+  } catch (e) {
+    await softFail(env, 'backchargeResolve', e, { severity: 'P1', ref: String((body && body.id) || ''), source: 'write', context: 'a stuck back-charge could not be settled' });
+    return json({ ok: false, error: String((e && e.message) || e) }, 500);
+  }
+}
+
 // POST /backcharge/apply-to-qb { id, qb_bill_id?, preview_only? } (admin)
 // Adds this back-charge to a vendor bill that is ALREADY in QuickBooks, as a negative line on the
 // same expense account as the bill's own line. Only a bill with NOTHING paid against it (Balance
