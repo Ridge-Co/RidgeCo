@@ -3900,7 +3900,7 @@ async function listBilledReceipts(env, url) {
   } catch (e) { return json({ ok: false, error: e.message, billed: {} }); }
 }
 
-async function listReceipts(env, url) {
+async function listReceipts(env, url, callerRole) {
   const woId = url.searchParams.get('wo_id') || '', vendorId = url.searchParams.get('vendor_id') || '';
   if (!woId) return json({ error: 'wo_id required' }, 400);
   try {
