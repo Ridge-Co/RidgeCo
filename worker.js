@@ -18581,7 +18581,8 @@ async function uploadAttachRoute(env, body, role, sid) {
     // F7: an intent POST that timed out on the phone but landed, plus the attach's own create, can leave two rows for one Client_Row_ID. None may stay pending.
     invalidateTabCache('Upload_Intents');
     for (const dupe of (await fetchTab(env, 'Upload_Intents')).filter(r => r.Client_Row_ID === f.client_row_id && String(r.ID) !== String(it.ID) && r.Status !== 'done')) {
-      await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields));
+      try { await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields)); }
+      catch (e) { await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_dupe_done_retry', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `intent=${dupe.ID} ${String((e && e.message) || e).slice(0, 300)}` }); await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields)); }   // once more; a second failure throws to the route (500, the phone retries)
     }
     return uploadIntentJson(Object.assign({}, it, { Status: 'done', Record_ID: recordId || it.Record_ID }), Object.assign({ already: false }, warnings.length ? { warnings } : {}));
   } catch (e) { return await uploadFail(env, PATH, e, body, e && e.status === 404 ? 404 : 500); }
