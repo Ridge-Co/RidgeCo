@@ -18516,6 +18516,9 @@ async function uploadRaceRebind(env, it) {
   if (!sib) return null;
   const res = await uploadBindDraft(env, sib.Record_ID, it.Draft_ID);
   if (res.errors.length) throw new Error('could not bind the photo to the saved visit: ' + res.errors[0]);
+  invalidateTabCache('Upload_Intents');
+  const now = (await fetchTab(env, 'Upload_Intents')).find(r => String(r.ID) === String(it.ID));
+  if (!now || now.Status !== 'done') { const e = new Error('this photo belongs to a draft older than 24 hours, so it was not attached to the visit'); e.status = 409; throw e; }   // never tell the phone "done" for a photo that was skipped
   return Object.assign({}, it, { Status: 'done', Record_ID: String(sib.Record_ID) });
 }
 
