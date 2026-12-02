@@ -15032,7 +15032,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     Truck_Stock: calc.truck.toFixed(2), Truck_Desc: String(body.Truck_Desc || ''),
     Receipts_JSON: JSON.stringify(calc.receiptsJson), Receipts_Total: calc.receiptsTotal.toFixed(2), Receipts_Reimburse_Total: calc.reimburseTotal.toFixed(2), Total: calc.total.toFixed(2),
     Notes: String(body.Notes || ''), Invoice_Description: String(body.Invoice_Description || '').trim(), Entered_By: hub ? 'hub' : String(body.Entered_By || ''),
-    Status: status, Submitted_At: now.toISOString(), Created_Date: now.toISOString().split('T')[0],
+    Status: status, Submitted_At: now.toISOString(), Created_Date: etDateString(now),
     Receipt_IDs: pickR.map(r => String(r.ID)).join(','),
     Estimate_Items_JSON: JSON.stringify(type === 'flat' ? lines.map((l, idx) => ({ desc: l.desc, amount: l.amount, done: !!(Array.isArray(body.estimate_items) && body.estimate_items[idx] && body.estimate_items[idx].done === true) })) : []),
     Increase_Reason: check.needsReview ? String(body.increase_reason || '').trim() : '', Review_Decision: '', Review_Note: '', Reviewed_At: '',
