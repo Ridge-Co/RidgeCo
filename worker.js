@@ -35281,7 +35281,7 @@ async function hubTestWriteAllowed(env, path, body) {
     if (!wo) return false;
     return await isTestRecord(env, 'Properties', wo.Property_ID);
   }
-  if (path === '/vendor-bill/edit-receipts') {
+  if (path === '/vendor-bill/edit-receipts' || path === '/vendor-bill/replace' || path === '/vendor-bill/withdraw' || path === '/vendor-bill/review') {
     // Edits an existing Vendor_Bills row by bill_id. Resolve bill -> WO_ID -> Work_Orders ->
     // Property_ID, same chain as /vendor-bill/add above, so this token can only ever touch a
     // bill sitting on a TEST- fixture WO/Property, never a real one.
