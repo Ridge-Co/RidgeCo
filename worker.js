@@ -41778,12 +41778,29 @@ async function qbSendInvoice(env, body) {
         warnings.push('Could not read the instant-pay fee-credit ledger — any credit owed to this vendor is not shown here.');
       }
     }
-    const buildAdj = (loanDed, forceFee) => vendorBillAdjustments({
-      payable: money2(vendorCostGross - (loanDed || 0)), lang: vendorLang, feeOn: (forceFee === true || feeOn) && !vendorInHousePre && vendorCostGross > 0, cfg: feeCfg,
-      feeOverride: storedFee && storedFee.on ? storedFee.amount : undefined, pad: irPad, feeCredit: feeCreditAvail,
-      credits: (creditVend > 0 ? [{ type: 'proposal_credit', amount: creditVend, desc: applied.plan.vendor_label_en, desc_es: applied.plan.vendor_label_es }] : [])
-        .concat(depCredit ? [{ type: 'deposit_credit', amount: depCredit.amount, desc: depCredit.desc, desc_es: depCredit.desc_es }] : []),
-    });
+    // Vendor back-charges (Oct 11 2026, re-cut Dec 2): PENDING rows for this WO + vendor come off a bill that is still to be created, each as its own
+    // visible negative line. A failed READ stops a real send (posting the full amount would quietly overpay the vendor); a preview just says so.
+    let bcRows = [];
+    if (!haveBill && !vendorInHousePre && vendorCost > 0 && (vendor.ID || ir.Vendor_ID)) {
+      try { bcRows = await backchargeRowsFor(env, ir.WO_ID, vendor.ID || ir.Vendor_ID); }
+      catch (e) {
+        if (!previewOnly) return json({ ok: false, error: 'Back-charges could not be read (' + String((e && e.message) || e).slice(0, 160) + ') — nothing was sent to QuickBooks, so ' + (vendor.Name || 'the vendor') + ' is not paid in full by mistake. Retry.', warnings }, 503);
+        warnings.push('⚠ Could not read this vendor\'s back-charges (' + String((e && e.message) || e).slice(0, 120) + ') — this preview may be missing a deduction, and a real send will refuse until it reads cleanly.');
+      }
+    }
+    const buildAdj = (loanDed, forceFee) => {
+      // Back-charges come off what is LEFT after the loan deduction, proposal credit and deposit credit; the bill is floored at $0 (the rest stays on the row).
+      const bc = planBackchargeLines(money2(vendorCostGross - (loanDed || 0) - creditVend - (depCredit ? depCredit.amount : 0)), bcRows, trade.expense);
+      const a = vendorBillAdjustments({
+        payable: money2(vendorCostGross - (loanDed || 0)), lang: vendorLang, feeOn: (forceFee === true || feeOn) && !vendorInHousePre && vendorCostGross > 0, cfg: feeCfg,
+        feeOverride: storedFee && storedFee.on ? storedFee.amount : undefined, pad: irPad, feeCredit: feeCreditAvail,
+        credits: (creditVend > 0 ? [{ type: 'proposal_credit', amount: creditVend, desc: applied.plan.vendor_label_en, desc_es: applied.plan.vendor_label_es }] : [])
+          .concat(depCredit ? [{ type: 'deposit_credit', amount: depCredit.amount, desc: depCredit.desc, desc_es: depCredit.desc_es }] : [])
+          .concat(backchargeCredits(bc)),
+      });
+      a.bc = bc;
+      return a;
+    };
 
     const custDisplay = owner ? (owner.Billing_Name || owner.Company || ((owner.First_Name || '') + ' ' + (owner.Last_Name || '')).trim()) : '';
     const vendDisplay = vendor.Name || ir.Vendor_Name || ('Vendor ' + (ir.Vendor_ID || ''));
