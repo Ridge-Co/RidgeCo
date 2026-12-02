@@ -357,7 +357,7 @@ const files3 = () => [bytesOf('a.jpg'), bytesOf('b.jpg'), bytesOf('c.jpg')];
     const sb = P.sandbox, containers = {};
     sb.document.getElementById = (id) => (containers[id] = containers[id] || makeEl('div'));
     Object.assign(sb, { t: s => s, esc: s => String(s), esT: s => s, session: { vendor_id: 'V1' }, _activeUploads: 0 });
-    vm.runInContext([wire, grab('_upCardUpdate'), grab('_upQueuedCards'), grab('portalUploadFiles')].join('\n'), sb);
+    vm.runInContext([wire, grab('_upCardUpdate'), grab('_upQueuedCards'), grab('_upRedrawQueued'), grab('portalUploadFiles')].join('\n'), sb);
     return Object.assign(P, { containers, input: (n) => ({ files: Array.from({ length: n }, (_, i) => bytesOf('p' + i + '.jpg')), value: 'C:\\fakepath' }) });
   };
   const V = page({}); await V.RC.ready;
