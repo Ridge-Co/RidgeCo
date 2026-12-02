@@ -107,7 +107,7 @@ function seed(extraWo) {
     [{ ID: '9', WO_ID: 'WO-1253', Vendor_ID: '3', Vendor_Name: 'Cesar Diaz', Active: 'TRUE', Bill_Type: 'flat', Flat_Rate: '460' }]);
   tab('Invoice_Review', ['ID', 'Bill_ID', 'WO_ID', 'Vendor_ID', 'Vendor_Name', 'Vendor_Cost', 'Customer_Total', 'Active', 'QB_Invoice_ID', 'QB_Bill_ID', 'QB_Invoice_Status', 'Approved_Date', 'Own_Material_IDs'],
     [{ ID: '5', Bill_ID: '9', WO_ID: 'WO-1253', Vendor_ID: '3', Vendor_Name: 'Cesar Diaz', Vendor_Cost: '460', Customer_Total: '655', Active: 'TRUE', QB_Invoice_Status: 'pending', Approved_Date: '2026-10-26' }]);
-  for (const n of ['Time_Entries', 'Receipts', 'Scopes', 'Scope_Signatures', 'Payment_Milestones', 'Instant_Fee_Credit']) tab(n, ['ID', 'WO_ID', 'Vendor_ID', 'Scope_ID', 'Active'], []);
+  for (const n of ['Time_Entries', 'Receipts', 'Scopes', 'Scope_Signatures', 'Payment_Milestones', 'Instant_Fee_Credit', 'Vendor_Backcharges']) tab(n, ['ID', 'WO_ID', 'Vendor_ID', 'Scope_ID', 'Active'], []);
 }
 const wo = () => read('Work_Orders').find(r => r.ID === 'WO-1253');
 const billLines = (i) => qb.posts.filter(p => p.kind === 'bill')[i].body.Line;
