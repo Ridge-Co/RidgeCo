@@ -127,5 +127,5 @@
     if (base() && token()) { clearInterval(t); try { if (localStorage.getItem(LS_HIDE) !== '1') showFab(); } catch (e) { showFab(); } a2hsMount(); }
     else if (tries > 7200) clearInterval(t);
   }, 1000);
-  window.RidgePush = { open: openPanel, platform: detectPlatform };
+  window.RidgePush = { open: openPanel, platform: detectPlatform, a2hs: { shouldShow: a2hsShouldShow, notifShouldShow: a2hsNotifShouldShow, mount: a2hsMount, close: a2hsClose } };
 })();
