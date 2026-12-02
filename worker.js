@@ -15124,15 +15124,20 @@ async function invoiceV2Replace(env, body) {
   const fresh = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === billId);
   if (!fresh || String(fresh.Status) !== String(bill.Status) || String(fresh.Review_Decision || '') !== String(bill.Review_Decision || '')) return invoiceV2Refuse(409, 'bill_changed', 'This invoice just changed. Reload the page.', 'Esta factura acaba de cambiar. Recargue la página.');
   const fields = Object.assign({}, plan.fields); delete fields.WO_ID; delete fields.Vendor_ID;
+  const oldLinked = (await fetchTab(env, 'Time_Entries')).filter(r => String(r.Bill_ID || '').trim() === billId).map(r => String(r.ID));
   let problem = '';
-  try {
+  try {   // new set linked and checked FIRST; hours the vendor dropped are released only after that, so a failure never leaves a live bill's hours offered again
     await updateRowVerified(env, 'Vendor_Bills', billId, fields);
-    await invoiceV2Unlink(env, billId, plan.timeIds);
     if (plan.timeIds.length) { await linkTimeEntriesToBill(env, plan.timeIds, billId, String(bill.WO_ID)); const bad = await invoiceV2VerifyLinks(env, plan.timeIds, billId); if (bad.length) problem = 'hours not linked: ' + bad.join(','); }
+    if (!problem) await invoiceV2Unlink(env, billId, plan.timeIds);
   } catch (e) { problem = String((e && e.message) || e).slice(0, 200); }
   if (problem) {
     let restored = true;
-    try { const old = {}; Object.keys(fields).forEach(k => { old[k] = before[k]; }); await updateRowVerified(env, 'Vendor_Bills', billId, old); } catch (e) { restored = false; }
+    try {
+      const old = {}; Object.keys(fields).forEach(k => { old[k] = before[k]; }); await updateRowVerified(env, 'Vendor_Bills', billId, old);
+      for (const id of plan.timeIds) if (oldLinked.indexOf(id) < 0) await updateRowVerified(env, 'Time_Entries', id, { Bill_ID: '' });   // newly added hours go back out
+      for (const id of oldLinked) await updateRowVerified(env, 'Time_Entries', id, { Bill_ID: billId });                                  // the old hours stay on the old bill
+    } catch (e) { restored = false; }
     await softFail(env, 'invoiceV2Replace:verify', new Error(problem), { severity: restored ? 'P1' : 'P0', ref: billId, source: 'write', context: 'an edit of a v2 invoice failed (' + (restored ? 'the old invoice was put back' : 'COULD NOT PUT THE OLD INVOICE BACK: check bill ' + billId) + ')' });
     return invoiceV2Refuse(500, 'save_failed', 'The change was not saved. Try again.', 'El cambio no se guardó. Intente de nuevo.');
   }
