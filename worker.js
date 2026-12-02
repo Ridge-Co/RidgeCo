@@ -1150,6 +1150,8 @@ const _hubWorkerCore = {
         if (path === '/generate-estimate-text')   return await generateEstimateText(env, body);
         if (path === '/create-upload-session')    return await createUploadSession(env, body);
         if (path === '/log-attachment')           return await logAttachment(env, body);
+        if (path === '/upload/intent')            return await uploadIntentRoute(env, body, callerRole, callerSessionId);   // Dec 2 2026: background photo uploads, Phase 1
+        if (path === '/upload/attach')            return await uploadAttachRoute(env, body, callerRole, callerSessionId);
         if (path === '/vendor-bill/add')          return await addVendorBill(env, body);
         if (path === '/vendor-loan/add')          return await vendorLoanAdd(env, body);
         if (path === '/vendor-fee-credit/add')    return await vendorFeeCreditAdd(env, body);
