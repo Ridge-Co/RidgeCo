@@ -15465,6 +15465,7 @@ async function editVendorBillReceipts(env, body) {
   const bill = bills.find(b => String(b.ID) === billId);
   if (!bill) return json({ error: `No vendor bill ${billId}` }, 404);
   if (bill.Active === 'FALSE') return json({ error: `Bill ${billId} is voided — nothing to edit. Submit a new bill instead.` }, 409);
+  if (['waiting_review', 'declined'].includes(String(bill.Status || '').toLowerCase())) return json({ error: `Bill ${billId} is ${bill.Status}: its receipts change through the invoice edit (or Approve / Decline), not here.`, code: 'bill_not_editable_here' }, 409);   // Dec 1 2026, invoice v2
 
   // Hard stop: already sent to QuickBooks. Same check moveVendorBillToNewWO/vendorBillReassignLock
   // use — a live Invoice_Review row for this bill carrying a QB_Invoice_ID.
