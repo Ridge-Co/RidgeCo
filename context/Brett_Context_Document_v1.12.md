@@ -81,11 +81,11 @@ Claude uses Drive MCP as `info@bmoremanagement.com`.
 
 **Brett AI Context folder ID:** `1iFFIwzUN4EKhJEgfCAqlUdkt8cyMNClX`
 
-**Current live files (July 2026):**
+**Current live files (updated Dec 2 2026; superseded versions are kept on branch archive/context-docs-dec2026):**
 | File | Status |
 |---|---|
-| Brett_Context_Document_v1.8 | CURRENT (this file) |
-| Brett_Cowork_Best_Practices_v1.3 | CURRENT |
+| Brett_Context_Document_v1.12 | CURRENT (this file) |
+| Brett_Cowork_Best_Practices_v1.4 | CURRENT |
 | RidgeCo_Markup_Formula_v1.0 | KEEP |
 | Master_DevLog | KEEP |
 
