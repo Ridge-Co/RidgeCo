@@ -1575,7 +1575,7 @@ function buildPhotoSection(woId, propAddr, opts) {
       var n = 0; Object.keys(dTouched).forEach(function(k){ if (dTouched[k] && dTouched[k] !== '0') n++; });
       if (n) localStorage.setItem(DKEY, JSON.stringify({t: Date.now(), f: dTouched}));
       else localStorage.removeItem(DKEY);
-    } catch (e) { /* silent-ok: storage blocked or full, the draft just is not kept; the update banner and busy check still protect the page */ }
+    } catch (e) {} // silent-ok: storage blocked or full, so the draft is just not kept
   }
   document.addEventListener('input', dNote, true);
   document.addEventListener('change', dNote, true);
