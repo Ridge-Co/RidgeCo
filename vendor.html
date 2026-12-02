@@ -2600,7 +2600,38 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo, attemp
   });
 }
 
-// Main entry — called by all portal file inputs
+// Main entry — called by all portal file inputs.
+// Dec 2 2026 (background photo uploads, Phase 1): the photos are written to THIS PHONE first (rc-upload-queue.js), then uploaded and attached to the work order in the
+// background, so tapping away, closing the page or reloading never loses them. A failed photo stays on screen (the bar at the bottom and its card) until it is retried.
+// The additional-work flow still uses _uploadOneFile directly (it holds File objects until Submit); that is later work.
+var _upCards = {};   // queue row id -> the card on screen
+if (window.RCUpload) {
+  RCUpload.configure({
+    worker: function() { return WORKER; }, token: function() { return SECRET; },
+    uploader: function() { return (window.session && session.vendor_id) ? String(session.vendor_id) : ''; },
+    t: function(s) { return esT(s); },
+  });
+  RCUpload.onChange(function(ev) {
+    var r = ev && ev.row, card = r && _upCards[r.id];
+    if (card) _upCardUpdate(card, r);
+  });
+}
+function _upCardUpdate(card, row) {
+  if (row.state === 'done') {
+    var isVideo = /^video\//.test(row.mime || '');
+    var icon = row.file_type === 'after' ? '✅' : row.file_type === 'receipt' ? '🧾' : row.file_type === 'report' ? '⚠️' : isVideo ? '🎥' : '📷';
+    card.style.borderColor = 'var(--accent2)'; card.style.color = 'var(--text)';
+    card.innerHTML = icon + ' <a href="' + esc(row.file_url || '#') + '" target="_blank" style="color:var(--info);text-decoration:none">' + esc(String(row.file_name || '').substring(0, 16)) + '</a>';
+  } else if (row.state === 'failed') {
+    card.style.borderColor = 'var(--danger)'; card.style.color = 'var(--danger)';
+    card.innerHTML = '⚠ ' + esc(t(row.err || 'Upload failed')) + ' <span data-retry-btn style="text-decoration:underline;cursor:pointer">' + esc(t('Retry')) + '</span>';
+    var rb = card.querySelector('[data-retry-btn]');
+    if (rb) rb.onclick = function(ev) { ev.stopPropagation(); RCUpload.retry(row.id); };
+  } else {
+    card.style.borderColor = 'var(--border)'; card.style.color = 'var(--muted)';
+    card.textContent = (row.state === 'uploading' ? '↑ ' + t('Uploading…') : '⏳ ' + t('Saved on this phone. Waiting to upload…'));
+  }
+}
 function portalUploadFiles(input, woId, propAddr, fileType, containerId) {
   var files = Array.from(input.files);
   if (!files.length) return;
