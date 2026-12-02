@@ -320,6 +320,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
 <script src="vendor-i18n.js"></script>
 <script src="vendor-job-order.js"></script>
 <script src="vendor-home.js"></script>
+<script src="rc-upload-queue.js"></script>
 <script>
 var WORKER = (function(){
   // Staging deploy gate (Sept 2026): ?api=staging points this page at the isolated
@@ -559,6 +560,7 @@ function onLoginSuccess(data, persist) {
   if (window.VendorHome) VendorHome.init(data);   // Nov 18 2026: new vendor home list, only when switched on for this vendor (vendor-home.js)
   loadWorkOrders();
   loadVendorTaskAlerts();
+  if (window.RCUpload) RCUpload.pump({ retryAuth: true });   // photos queued on this phone earlier finish now that the vendor is signed in
   if (persist && data.token) { try { localStorage.setItem(SESS_KEY, JSON.stringify(data)); } catch(e){} }
 }
 
@@ -2575,7 +2577,7 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo, attemp
       // Additional-work photos carry the item they belong to; every other upload is unchanged.
       if (opts && opts.addonItem !== undefined && opts.addonItem !== null) logBody.addon_item = opts.addonItem;
       var logP = api('POST', '/log-attachment', logBody);
-      logP.catch(function(){});
+      logP.catch(function(e){ if (window.hubReportFailure) window.hubReportFailure('vendor_additional_work_photo_attach', String((e && e.message) || e), { wo_id: woId, file_name: file.name }); });   // the additional-work flow (awUploadAll) still uses this path; it also hears about it through opts.onDone
 
       var isVideo = file.type.startsWith('video/');
       var icon = fileType === 'after' ? '\u2705' : fileType === 'before' ? '📷' :
@@ -2598,31 +2600,100 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo, attemp
   });
 }
 
-// Main entry — called by all portal file inputs
+// Main entry — called by all portal file inputs.
+// Dec 2 2026 (background photo uploads, Phase 1): the photos are written to THIS PHONE first (rc-upload-queue.js), then uploaded and attached to the work order in the
+// background, so tapping away, closing the page or reloading never loses them. A failed photo stays on screen (the bar at the bottom and its card) until it is retried.
+// The additional-work flow still uses _uploadOneFile directly (it holds File objects until Submit); that is later work.
+var _UP_CARD_CSS = 'display:inline-flex;align-items:center;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:3px 7px;font-size:11px;color:var(--muted)';   // one look for every upload card
+var _upCards = {};   // queue row id -> the card on screen
+if (window.RCUpload) {
+  RCUpload.configure({
+    worker: function() { return WORKER; }, token: function() { return SECRET; },
+    uploader: function() { return (window.session && session.vendor_id) ? String(session.vendor_id) : ''; },
+    t: function(s) { return esT(s); },
+  });
+  RCUpload.ready.then(_upRedrawQueued);   // the saved photos are known now: put their cards back on the lists already on screen
+  RCUpload.onChange(function(ev) {
+    var r = ev && ev.row, card = r && _upCards[r.id];
+    if (card) _upCardUpdate(card, r);
+  });
+}
+function _upCardUpdate(card, row) {
+  if (row.state === 'done') {
+    var isVideo = /^video\//.test(row.mime || '');
+    var icon = row.file_type === 'after' ? '✅' : row.file_type === 'receipt' ? '🧾' : row.file_type === 'report' ? '⚠️' : isVideo ? '🎥' : '📷';
+    card.style.borderColor = 'var(--accent2)'; card.style.color = 'var(--text)';
+    card.innerHTML = icon + ' <a href="' + esc(row.file_url || '#') + '" target="_blank" style="color:var(--info);text-decoration:none">' + esc(String(row.file_name || '').substring(0, 16)) + '</a>';
+  } else if (row.state === 'failed') {
+    card.style.borderColor = 'var(--danger)'; card.style.color = 'var(--danger)';
+    card.innerHTML = '⚠ ' + esc(t(row.err || 'Upload failed')) + ' <span data-retry-btn style="text-decoration:underline;cursor:pointer">' + esc(t('Retry')) + '</span>';
+    var rb = card.querySelector('[data-retry-btn]');
+    if (rb) rb.onclick = function(ev) { ev.stopPropagation(); RCUpload.retry(row.id); };
+  } else {
+    card.style.borderColor = 'var(--border)'; card.style.color = 'var(--muted)';
+    card.textContent = (row.state === 'uploading' ? '↑ ' + t('Uploading…') : '⏳ ' + t('Saved on this phone. Waiting to upload…'));
+  }
+}
+// A photo still waiting in the phone queue must show on its work order after the list is rebuilt or the page reloaded, or the vendor picks it again and
+// makes a duplicate. Called by the attachments renderer for each photo container: draws one card per queued (not done) row that has no live card in it.
+function _upQueuedCards(el, woId, type) {
+  if (!window.RCUpload || !el) return;
+  RCUpload.list({ record_type: 'wo', record_id: woId, file_type: type }).forEach(function(r) {
+    if (r.state === 'done') return;
+    var have = _upCards[r.id];
+    if (have && el.contains(have)) return;
+    var c = document.createElement('div');
+    c.style.cssText = _UP_CARD_CSS;
+    el.appendChild(c);
+    _upCards[r.id] = c;
+    _upCardUpdate(c, r);
+    var ph = el.querySelector('.upload-ph'); if (ph) ph.remove();
+  });
+}
+// After a reload the attachments list can come back before the queue has loaded its saved rows; redraw the queued cards on every photo container once it has.
+function _upRedrawQueued() {
+  if (!window.RCUpload) return;
+  var seen = {};
+  RCUpload.list({ record_type: 'wo' }).forEach(function(r) {
+    if (r.state === 'done') return;
+    var k = r.file_type + '|' + r.record_id; if (seen[k]) return; seen[k] = 1;
+    _upQueuedCards(document.getElementById('uploads-' + r.file_type + '-' + r.record_id), r.record_id, r.file_type);
+  });
+}
 function portalUploadFiles(input, woId, propAddr, fileType, containerId) {
   var files = Array.from(input.files);
   if (!files.length) return;
-  _activeUploads += files.length; // each settles (success or terminal failure) inside _uploadOneFile
   var container = document.getElementById(containerId || ('uploads-' + fileType + '-' + woId));
   if (!container) container = document.getElementById('wo-uploads-' + woId);
 
   // Create placeholder cards
   var cards = files.map(function(file) {
     var c = document.createElement('div');
-    c.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:3px 7px;font-size:11px;color:var(--muted)';
+    c.style.cssText = _UP_CARD_CSS;
     c.textContent = '\u23f3 ' + file.name.substring(0,18);
     if (container) container.appendChild(c);
     return c;
   });
-
-  // Chain sequentially — first call creates folder, rest reuse it
-  var chain = Promise.resolve(null);
-  files.forEach(function(file, i) {
-    chain = chain.then(function(folderInfo) {
-      return _uploadOneFile(file, cards[i], woId, propAddr, fileType, folderInfo);
+  input.value = '';   // the File objects in `files` stay valid; the picker is free for the next pick
+  function showFailure(msg, detail) {
+    cards.forEach(function(c) { c.style.borderColor = 'var(--danger)'; c.style.color = 'var(--danger)'; c.textContent = '⚠ ' + t(msg); });
+    if (window.hubReportFailure) window.hubReportFailure('vendor_photo_upload_not_queued', detail, { wo_id: woId, file_type: fileType });
+  }
+  if (!window.RCUpload) { showFailure('The upload tool did not load. Reload the page and try again.', 'rc-upload-queue.js is not loaded'); return; }
+  _activeUploads += files.length;   // the page must not refresh itself while the photos are being saved on the phone
+  RCUpload.enqueue(files, {
+    record_type: 'wo', record_id: woId, file_type: fileType, uploader_role: 'vendor',
+    uploader_id: (window.session && session.vendor_id) ? String(session.vendor_id) : '', property: propAddr || '', label: woId,
+  }).then(function(rows) {
+    rows.forEach(function(r, i) {
+      _upCards[r.id] = cards[i];
+      var now = RCUpload.list({ id: r.id })[0] || r;
+      cards[i].textContent = '⏳ ' + t('Saved on this phone. Waiting to upload…');
+      _upCardUpdate(cards[i], now);
     });
-  });
-  input.value = '';
+  }).catch(function(e) {
+    showFailure('Could not save this photo. Pick it again.', String((e && e.message) || e));
+  }).then(function() { _activeUploads -= files.length; });
 }
 
 // Load and display attachments grouped by type
@@ -2696,6 +2767,7 @@ function loadPortalAttachments(woId, opts) {
       // error would be written into a node that is no longer on the page. A vendor whose
       // chip vanishes mid-upload uploads again, which is the duplicate we're here to stop.
       Array.prototype.slice.call(el.querySelectorAll('[data-att-chip]')).forEach(function(n) { n.remove(); });
+      _upQueuedCards(el, woId, type);   // photos still in the phone queue get their card back (background uploads)
       var ph = el.querySelector('.upload-ph');
       if (!typeCount) { runningIdx += typeCount; return; }
       if (ph) ph.remove();

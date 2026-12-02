@@ -1156,6 +1156,8 @@ const _hubWorkerCore = {
         if (path === '/generate-estimate-text')   return await generateEstimateText(env, body);
         if (path === '/create-upload-session')    return await createUploadSession(env, body);
         if (path === '/log-attachment')           return await logAttachment(env, body);
+        if (path === '/upload/intent')            return await uploadIntentRoute(env, body, callerRole, callerSessionId);   // Dec 2 2026: background photo uploads, Phase 1
+        if (path === '/upload/attach')            return await uploadAttachRoute(env, body, callerRole, callerSessionId);
         if (path === '/vendor-bill/add')          return await addVendorBill(env, body);
         if (path === '/vendor-loan/add')          return await vendorLoanAdd(env, body);
         if (path === '/vendor-fee-credit/add')    return await vendorFeeCreditAdd(env, body);
@@ -3388,7 +3390,7 @@ async function ownerWriteScopeDenied(env, path, body, ownerId) {
 // (`vendor_write_scope_denied`) - never silent. Routes that check the vendor themselves are left alone: additional work,
 // /vendor-task-request/mark-done, /vendor/update-contact, bill-with-no-job, self-serve work orders, property-access requests.
 const VENDOR_WO_WRITE_PATHS = ['/estimate', '/status', '/wo/checklist', '/schedule', '/wo/en-route', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/wo/after-photo-skip'];   // a work order is REQUIRED
-const VENDOR_WO_OPTIONAL_PATHS = ['/upload-photo', '/create-upload-session', '/log-attachment', '/vendor-bill/reconcile-receipts'];          // checked when a work order is named
+const VENDOR_WO_OPTIONAL_PATHS = ['/upload-photo', '/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach', '/vendor-bill/reconcile-receipts'];          // checked when a work order is named
 const VENDOR_OWN_ROW_DELETE_PATHS = { '/time-entry/delete': { tab: 'Time_Entries', by: 'Entered_By_ID', what: 'time entry' }, '/receipt/delete': { tab: 'Receipts', by: 'Added_By_ID', what: 'receipt' } };
 const VENDOR_NOT_YOURS_MSG = 'This work order is not assigned to you, so nothing was saved. Contact Ridge Co if this is a mistake. / Esta orden de trabajo no está asignada a usted, así que no se guardó nada. Comuníquese con Ridge Co si es un error.';
 // PURE. May this vendor write to this work order row?
@@ -19225,6 +19227,291 @@ async function logAttachment(env, body) {
   } catch(e){return json({error:e.message},500);}
 }
 
+// ═══ BACKGROUND PHOTO UPLOADS, PHASE 1 (Dec 2 2026): POST /upload/intent + POST /upload/attach ═══════════════════════════════
+// Brief: context/BACKGROUND_PHOTO_UPLOADS_BUILD_BRIEF_v1.0.md (section 5, Phase 1); map: context/notes/20261202-bg-uploads-phase0.md.
+// The phone queue (rc-upload-queue.js) tells the server a file is coming (intent), uploads the bytes straight to Drive, then asks the server to attach
+// the Drive file to the record. Both calls are IDEMPOTENT: the same client_row_id, or the same Drive file id, twice adds nothing. A retry after a
+// half-finished attach resumes from what is stored on the intent (File_ID), never from the client's word.
+//   record types: 'wo' (a work order; reuses logAttachment, so job media is shared anyone-with-link EXCEPT NON_SHARE_FILE_TYPES) and
+//   'trash_visit' (appends to Trash_Visits.Photo_File_IDs, deduped; a visit that does not exist yet is a DRAFT: the file waits as
+//   status uploaded_unbound until /trash/log-visit saves the visit with the same draft_id).
+// Auth: admin (WORKER_SECRET) may do any. A vendor session only for a WO whose Vendor_ID is the session id (vendorOwnsWO). Tenant / owner: 403.
+// No money fields anywhere in a response. No texts, no QuickBooks, no cron. Every catch logs to Ops_Telemetry and returns the failure.
+const UPLOAD_INTENT_HEADERS = ['ID', 'Client_Row_ID', 'Record_Type', 'Record_ID', 'Draft_ID', 'File_Name', 'File_Type', 'Size', 'Uploader_Role', 'Uploader_ID', 'Status', 'File_ID', 'File_URL', 'Mime_Type', 'Created_At', 'Done_At', 'Issue_ID'];
+const UPLOAD_RECORD_TYPES = ['wo', 'trash_visit'];
+const UPLOAD_FILE_TYPES = ['photo', 'before', 'after', 'receipt', 'report', 'video', 'document'];   // canonical (brief section 2); bill / invoice / tax_id_doc are NOT queue types in this build
+const UPLOAD_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+const __uploadTabsReady = new Set();
+
+async function ensureUploadTabs(env) {
+  const key = String((env && env.SHEET_ID) || '');
+  if (__uploadTabsReady.has(key)) return;
+  const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
+  const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
+  if (!titles.includes('Upload_Intents')) await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: 'Upload_Intents' } } }] });
+  await ensureColumns(env, 'Upload_Intents', UPLOAD_INTENT_HEADERS);
+  __uploadTabsReady.add(key);
+}
+
+function uploadClean(v, max) { return String(v == null ? '' : v).trim().slice(0, max || 200); }
+function uploadSplitIds(s) { return String(s || '').split(',').map(x => x.trim()).filter(Boolean); }
+
+// PURE. Validates and normalises the body shared by both routes. Returns { error } or { f }.
+function uploadFields(body) {
+  const b = (body && typeof body === 'object') ? body : {};
+  const f = {
+    client_row_id: uploadClean(b.client_row_id, 80), record_type: uploadClean(b.record_type, 30), record_id: uploadClean(b.record_id, 80),
+    draft_id: uploadClean(b.draft_id, 80), file_name: uploadClean(b.file_name, 200), file_type: uploadClean(b.file_type || 'photo', 20).toLowerCase(),
+    mime_type: uploadClean(b.mime_type, 100), size: (b.size === undefined || b.size === null || b.size === '' || !isFinite(Number(b.size))) ? '' : String(Math.max(0, Math.round(Number(b.size)))),
+  };
+  if (!f.client_row_id) return { error: 'client_row_id required' };
+  if (/^draft:/i.test(f.client_row_id)) return { error: 'client_row_id may not start with "draft:" (reserved for draft bindings)' };
+  if (!UPLOAD_RECORD_TYPES.includes(f.record_type)) return { error: 'record_type must be one of: ' + UPLOAD_RECORD_TYPES.join(', ') };
+  if (!UPLOAD_FILE_TYPES.includes(f.file_type)) return { error: 'file_type "' + f.file_type + '" is not allowed for background uploads (allowed: ' + UPLOAD_FILE_TYPES.join(', ') + ')' };
+  if (f.record_type === 'wo') {
+    if (!f.record_id) return { error: 'record_id (the work order id) required' };
+    if (f.draft_id) return { error: 'a work order upload cannot use a draft_id' };
+  } else if (!f.record_id && !f.draft_id && !(uploadClean(b.property_id, 80) && uploadClean(b.visit_date, 10))) return { error: 'a trash upload needs record_id (the visit), draft_id, or property_id + visit_date' };
+  return { f };
+}
+
+async function uploadDeny(env, path, role, sid, why) {
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `${role || 'admin'}=${String(sid || '')} ${why}`.slice(0, 480) });
+  return json({ ok: false, error: 'Forbidden', code: 'upload_scope_denied' }, 403);
+}
+// Returns a Response when this caller may NOT touch this record, otherwise null. Admin (no role) may do any; a vendor only a WO assigned to them.
+async function uploadCallerGuard(env, path, role, sid, recordType, recordId) {
+  if (!role) return null;
+  if (role !== 'vendor') return await uploadDeny(env, path, role, sid, 'role may not use /upload/* yet');
+  if (recordType !== 'wo') return await uploadDeny(env, path, role, sid, 'vendors may only upload to a work order, not ' + String(recordType).slice(0, 30));
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), String(recordId || ''));
+  if (!vendorOwnsWO(wo, sid)) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, 'wo=' + String(recordId || '').slice(0, 40));
+  return null;
+}
+async function uploadFail(env, path, e, body, status) {
+  const msg = String((e && e.message) || e).slice(0, 300);
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_route_failed', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `client_row_id=${uploadClean(body && body.client_row_id, 80)} record=${uploadClean(body && body.record_type, 20)}:${uploadClean(body && (body.record_id || body.draft_id), 60)} ${msg}`.slice(0, 480) });
+  return json({ ok: false, error: msg, code: 'upload_failed' }, status || 500);
+}
+function uploadIntentJson(it, extra) {
+  return json(Object.assign({ ok: true, success: true, intent_id: String(it.ID), client_row_id: it.Client_Row_ID, status: it.Status || 'pending', record_type: it.Record_Type, record_id: it.Record_ID || '', file_id: it.File_ID || '' }, extra || {}));
+}
+async function uploadIntentCreate(env, f, role, sid, status) {
+  const r = await addRow(env, 'Upload_Intents', {
+    Client_Row_ID: f.client_row_id, Record_Type: f.record_type, Record_ID: f.record_id, Draft_ID: f.draft_id, File_Name: f.file_name, File_Type: f.file_type, Size: f.size,
+    Uploader_Role: role || 'admin', Uploader_ID: role ? String(sid || '') : 'admin', Status: status || 'pending', File_ID: '', File_URL: '', Mime_Type: f.mime_type,
+    Created_At: new Date().toISOString(), Done_At: status === 'bound' ? new Date().toISOString() : '', Issue_ID: '',
+  });
+  let j = null; try { j = await r.clone().json(); } catch (e) { throw new Error('the upload intent write returned no id (' + ((e && e.message) || e) + ')'); }
+  if (!r.ok || !j || !j.id) throw new Error('the upload intent was not saved: ' + ((j && j.error) || r.status));
+  return String(j.id);
+}
+
+// POST /upload/intent  { client_row_id, record_type, record_id | draft_id, file_name, file_type, size, mime_type }
+async function uploadIntentRoute(env, body, role, sid) {
+  const PATH = '/upload/intent';
+  try {
+    const v = uploadFields(body); if (v.error) return json({ ok: false, error: v.error, code: 'bad_request' }, 400);
+    const f = v.f;
+    const denied = await uploadCallerGuard(env, PATH, role, sid, f.record_type, f.record_id); if (denied) return denied;
+    if (f.record_type === 'wo' && !findWO(await fetchTab(env, 'Work_Orders'), f.record_id)) return json({ ok: false, error: 'work order not found', code: 'not_found' }, 404);
+    await ensureUploadTabs(env);
+    const ex = (await fetchTab(env, 'Upload_Intents')).find(r => r.Client_Row_ID === f.client_row_id);
+    if (ex) {
+      if (role && String(ex.Uploader_ID) !== String(sid)) return await uploadDeny(env, PATH, role, sid, 'client_row_id belongs to another uploader');
+      return uploadIntentJson(ex, { already: true });
+    }
+    const id = await uploadIntentCreate(env, f, role, sid);
+    return uploadIntentJson({ ID: id, Client_Row_ID: f.client_row_id, Status: 'pending', Record_Type: f.record_type, Record_ID: f.record_id }, { already: false });
+  } catch (e) { return await uploadFail(env, PATH, e, body); }
+}
+
+// Appends file ids to a visit's Photo_File_IDs, each once. Read, write, read back, then read AGAIN (cache dropped) and check every id we added is still there:
+// another writer that read before our write can overwrite the cell right after it (a lost update). A missing id throws, which loops back to a fresh read (3 attempts).
+async function uploadAppendTrashPhotos(env, visitId, fileIds, folder) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    invalidateTabCache('Trash_Visits');
+    const v = (await fetchTab(env, 'Trash_Visits')).find(x => String(x.ID) === String(visitId) && x.Active !== 'FALSE');
+    if (!v) { const e = new Error('trash visit ' + visitId + ' not found'); e.status = 404; throw e; }
+    const cur = uploadSplitIds(v.Photo_File_IDs);
+    const add = []; for (const id of fileIds) if (!cur.includes(id) && !add.includes(id)) add.push(id);
+    const fields = {};
+    if (add.length) fields.Photo_File_IDs = cur.concat(add).join(',');
+    if (folder && folder.id && !v.Photo_Folder_ID) fields.Photo_Folder_ID = folder.id;
+    if (folder && folder.url && !v.Photo_Folder_URL) fields.Photo_Folder_URL = folder.url;
+    if (!Object.keys(fields).length) return { added: 0 };
+    try {
+      const back = await updateRowVerified(env, 'Trash_Visits', visitId, fields);
+      const now = uploadSplitIds(back.Photo_File_IDs);
+      const dup = add.filter(id => now.filter(x => x === id).length > 1);
+      if (dup.length) {   // two writers added the same id at once: keep legacy ids as they were, keep each new id once
+        const seen = {}; const fixed = now.filter(id => { if (!dup.includes(id)) return true; if (seen[id]) return false; seen[id] = 1; return true; });
+        await updateRowVerified(env, 'Trash_Visits', visitId, { Photo_File_IDs: fixed.join(',') });
+      }
+      invalidateTabCache('Trash_Visits');
+      const chk = (await fetchTab(env, 'Trash_Visits')).find(x => String(x.ID) === String(visitId));
+      const have = uploadSplitIds(chk && chk.Photo_File_IDs), missing = add.filter(id => !have.includes(id));
+      if (missing.length) throw new Error('photo id(s) ' + missing.join(',') + ' were overwritten by another writer on trash visit ' + visitId);
+      return { added: add.length };
+    } catch (e) { lastErr = e; await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_trash_append_retry', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `visit=${visitId} attempt=${attempt} ${String((e && e.message) || e).slice(0, 300)}` }); }
+  }
+  throw lastErr || new Error('photo ids did not stick on trash visit ' + visitId);
+}
+
+// Writes the draft -> visit binding down for good (F2): one marker row in Upload_Intents, Client_Row_ID 'draft:<id>', Record_ID = the visit, Status 'bound'.
+// An intent or attach for this draft that reaches the server AFTER /trash/log-visit finds it (the same sibling lookup as before) and goes straight onto the visit.
+async function uploadWriteDraftMarker(env, visitId, draftId) {
+  invalidateTabCache('Upload_Intents');
+  const key = 'draft:' + draftId;
+  const ex = (await fetchTab(env, 'Upload_Intents')).find(r => r.Client_Row_ID === key);
+  if (ex) {
+    if (String(ex.Record_ID) === String(visitId)) return;
+    // The same draft saved to a DIFFERENT visit (date edited between two saves). Refuse: moving the marker would split the draft's photos across two visits unnoticed.
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_draft_visit_conflict', Skill_Or_Endpoint: '/trash/log-visit', Success: 'FALSE', Notes: `draft=${draftId} already on visit ${ex.Record_ID}, save made visit ${visitId}`.slice(0, 480) });
+    throw new Error('this photo draft is already attached to visit ' + ex.Record_ID + '; its photos stay there (this save made visit ' + visitId + ')');
+  }
+  await uploadIntentCreate(env, { client_row_id: key, record_type: 'trash_visit', record_id: String(visitId), draft_id: draftId, file_name: '', file_type: 'photo', size: '', mime_type: '' }, '', '', 'bound');
+}
+
+// Binds every intent of a draft to a saved visit: uploaded files are appended once, still-uploading ones are pointed at the visit so their
+// own attach goes straight to it. Intents older than 24 h are ignored (a draft nobody saved): no issue, no delete. Never throws: a failure is
+// logged and returned in errors, because the visit itself is already saved.
+async function uploadBindDraft(env, visitId, draftId) {
+  const out = { bound: 0, attached: 0, ignored_stale: 0, errors: [] };
+  try {
+    await ensureUploadTabs(env);
+    await uploadWriteDraftMarker(env, visitId, draftId);
+    invalidateTabCache('Upload_Intents');
+    const mine = (await fetchTab(env, 'Upload_Intents')).filter(r => r.Record_Type === 'trash_visit' && r.Draft_ID === draftId && !r.Record_ID);
+    const now = Date.now(), ready = [], waiting = [];
+    for (const r of mine) {
+      const at = Date.parse(r.Created_At || '');
+      if (!isFinite(at) || now - at > UPLOAD_DRAFT_TTL_MS) { out.ignored_stale++; continue; }
+      if (r.Status === 'done' || r.Status === 'failed') continue;
+      (r.File_ID ? ready : waiting).push(r);
+    }
+    if (ready.length) await uploadAppendTrashPhotos(env, visitId, ready.map(r => r.File_ID), null);
+    for (const r of ready) { await updateRowVerified(env, 'Upload_Intents', r.ID, { Status: 'done', Record_ID: String(visitId), Done_At: new Date().toISOString() }); out.attached++; out.bound++; }
+    for (const r of waiting) { await updateRowVerified(env, 'Upload_Intents', r.ID, { Record_ID: String(visitId) }); out.bound++; }
+  } catch (e) {
+    out.errors.push(String((e && e.message) || e).slice(0, 300));
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_draft_bind_failed', Skill_Or_Endpoint: '/trash/log-visit', Success: 'FALSE', Notes: `draft=${draftId} visit=${visitId} ${out.errors[0]}`.slice(0, 480) });
+  }
+  return out;
+}
+
+// An unbound draft file whose draft got a visit in the meantime (the save raced the upload): bind it now. Returns the updated intent or null.
+async function uploadRaceRebind(env, it) {
+  if (!it.Draft_ID || it.Record_ID) return null;
+  const sib = (await fetchTab(env, 'Upload_Intents')).find(r => r.Draft_ID === it.Draft_ID && r.Record_Type === 'trash_visit' && r.Record_ID);
+  if (!sib) return null;
+  const res = await uploadBindDraft(env, sib.Record_ID, it.Draft_ID);
+  if (res.errors.length) throw new Error('could not bind the photo to the saved visit: ' + res.errors[0]);
+  invalidateTabCache('Upload_Intents');
+  const now = (await fetchTab(env, 'Upload_Intents')).find(r => String(r.ID) === String(it.ID));
+  if (!now || now.Status !== 'done') { const e = new Error('this photo belongs to a draft older than 24 hours, so it was not attached to the visit'); e.status = 409; throw e; }   // never tell the phone "done" for a photo that was skipped
+  return Object.assign({}, it, { Status: 'done', Record_ID: String(sib.Record_ID) });
+}
+
+// POST /upload/attach { client_row_id, record_type, record_id | draft_id, file_id, file_url, file_name, file_type, mime_type, drive_name, wo_folder_id, wo_folder_url, property_id?, visit_date? }
+async function uploadAttachRoute(env, body, role, sid) {
+  const PATH = '/upload/attach';
+  try {
+    const v = uploadFields(body); if (v.error) return json({ ok: false, error: v.error, code: 'bad_request' }, 400);
+    const f = v.f, b = body;
+    const fileId = uploadClean(b.file_id, 200); if (!fileId) return json({ ok: false, error: 'file_id required', code: 'bad_request' }, 400);
+    await ensureUploadTabs(env);
+    const intents = await fetchTab(env, 'Upload_Intents');
+    let it = intents.find(r => r.Client_Row_ID === f.client_row_id);
+    if (it) {
+      if (it.Record_Type !== f.record_type) return json({ ok: false, error: 'this upload was registered for a different kind of record', code: 'mismatch' }, 409);
+      if (f.record_id && it.Record_ID && f.record_id !== it.Record_ID) return json({ ok: false, error: 'this upload was registered for a different record', code: 'mismatch' }, 409);
+      if (role && String(it.Uploader_ID) !== String(sid)) return await uploadDeny(env, PATH, role, sid, 'client_row_id belongs to another uploader');
+      const denied = await uploadCallerGuard(env, PATH, role, sid, it.Record_Type, it.Record_ID); if (denied) return denied;
+    } else {
+      const denied = await uploadCallerGuard(env, PATH, role, sid, f.record_type, f.record_id); if (denied) return denied;
+      if (f.record_type === 'wo' && !findWO(await fetchTab(env, 'Work_Orders'), f.record_id)) return json({ ok: false, error: 'work order not found', code: 'not_found' }, 404);
+      const id = await uploadIntentCreate(env, f, role, sid);   // the intent call never arrived (phone offline at the time): create it now
+      it = { ID: id, Client_Row_ID: f.client_row_id, Record_Type: f.record_type, Record_ID: f.record_id, Draft_ID: f.draft_id, File_Name: f.file_name, File_Type: f.file_type, Status: 'pending', File_ID: '' };
+    }
+    if (it.Status === 'uploaded_unbound') { const rb = await uploadRaceRebind(env, it); return uploadIntentJson(rb || it, { already: true }); }
+    if (it.Status === 'done') return uploadIntentJson(it, { already: true });
+    // Claim the Drive file on the intent first: from here a retry (even from a different file id) attaches THIS file and nothing else.
+    if (!it.File_ID) {
+      await updateRowVerified(env, 'Upload_Intents', it.ID, { File_ID: fileId, File_URL: uploadClean(b.file_url, 500), Mime_Type: f.mime_type || '' });
+      it.File_ID = fileId;
+    }
+    const theFile = it.File_ID;
+    let recordId = it.Record_ID;
+    let warnings = [];
+    if (it.Record_Type === 'wo') {
+      warnings = (await uploadAttachWO(env, it, b, theFile)).warnings;
+    } else {
+      if (!recordId && it.Draft_ID) {   // already bound by a /trash/log-visit that ran after this intent was made?
+        const sib = (await fetchTab(env, 'Upload_Intents')).find(r => r.Draft_ID === it.Draft_ID && r.Record_ID && r.Record_Type === 'trash_visit');
+        if (sib) recordId = sib.Record_ID;
+      }
+      if (!recordId && !it.Draft_ID) {   // no id and no draft: the visit is named by property + date
+        const pid = uploadClean(b.property_id, 80), vd = uploadClean(b.visit_date, 10);
+        if (!pid || !vd) return json({ ok: false, error: 'a trash upload needs a visit id, a draft_id, or property_id + visit_date', code: 'bad_request' }, 400);
+        const vis = (await fetchTab(env, 'Trash_Visits')).find(x => x.Active !== 'FALSE' && x.Property_ID === pid && x.Visit_Date === vd);
+        if (!vis) return json({ ok: false, error: 'no trash visit for that property and date', code: 'not_found' }, 404);
+        recordId = String(vis.ID);
+      }
+      if (!recordId) {   // a draft that has not been saved yet
+        await updateRowVerified(env, 'Upload_Intents', it.ID, { Status: 'uploaded_unbound' });
+        const unbound = Object.assign({}, it, { Status: 'uploaded_unbound' });
+        const rb = await uploadRaceRebind(env, unbound);   // /trash/log-visit may have saved the visit while this request ran
+        return uploadIntentJson(rb || unbound, { already: false });
+      }
+      await uploadAppendTrashPhotos(env, recordId, [theFile], { id: uploadClean(b.wo_folder_id || b.photo_folder_id, 200), url: uploadClean(b.wo_folder_url || b.photo_folder_url, 500) });
+    }
+    const fields = { Status: 'done', Done_At: new Date().toISOString() };
+    if (recordId && recordId !== it.Record_ID) fields.Record_ID = String(recordId);
+    await updateRowVerified(env, 'Upload_Intents', it.ID, fields);
+    // F7: an intent POST that timed out on the phone but landed, plus the attach's own create, can leave two rows for one Client_Row_ID. None may stay pending.
+    invalidateTabCache('Upload_Intents');
+    for (const dupe of (await fetchTab(env, 'Upload_Intents')).filter(r => r.Client_Row_ID === f.client_row_id && String(r.ID) !== String(it.ID) && r.Status !== 'done')) {
+      try { await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields)); }
+      catch (e) { await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_dupe_done_retry', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `intent=${dupe.ID} ${String((e && e.message) || e).slice(0, 300)}` }); await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields)); }   // once more; a second failure throws to the route (500, the phone retries)
+    }
+    return uploadIntentJson(Object.assign({}, it, { Status: 'done', Record_ID: recordId || it.Record_ID }), Object.assign({ already: false }, warnings.length ? { warnings } : {}));
+  } catch (e) { return await uploadFail(env, PATH, e, body, e && (e.status === 404 || e.status === 409) ? e.status : 500); }
+}
+
+// WO route: reuses logAttachment (so the sharing rule, NON_SHARE_FILE_TYPES, and the WO Drive folder link are exactly today's), but never adds a second
+// Attachments row for the same Drive file, and removes the extra if two attaches raced.
+async function uploadAttachWO(env, it, b, fileId) {
+  const woId = String(it.Record_ID);
+  const same = async () => { invalidateTabCache('Attachments'); return (await fetchTab(env, 'Attachments')).filter(a => a.Active !== 'FALSE' && String(a.WO_ID) === woId && String(a.Drive_File_ID) === fileId); };
+  if ((await same()).length) return { warnings: [] };
+  const r = await logAttachment(env, {
+    wo_id: woId, file_id: fileId, file_url: uploadClean(b.file_url, 500), file_name: it.File_Name || uploadClean(b.file_name, 200), file_type: it.File_Type,
+    mime_type: uploadClean(b.mime_type, 100), drive_name: uploadClean(b.drive_name, 200), wo_folder_id: uploadClean(b.wo_folder_id, 200), wo_folder_url: uploadClean(b.wo_folder_url, 500),
+  });
+  let j = null; try { j = await r.clone().json(); } catch (e) { throw new Error('the attachment write returned no JSON (' + ((e && e.message) || e) + ')'); }
+  if (!r.ok || !j || j.success !== true) throw new Error('the attachment was not saved: ' + ((j && j.error) || r.status));
+  const rows = await same();
+  if (!rows.length) throw new Error('the attachment did not read back');
+  if (rows.length > 1) {
+    rows.sort((x, y) => (parseInt(x.ID, 10) || 0) - (parseInt(y.ID, 10) || 0));
+    for (const extra of rows.slice(1)) await updateRowVerified(env, 'Attachments', extra.ID, { Active: 'FALSE' });
+  }
+  // logAttachment writes the WO's Drive folder link with a write that swallows its own failure; the Hub invoice's photo link depends on it, so check it landed.
+  const wantUrl = uploadClean(b.wo_folder_url, 500);
+  if (wantUrl) {
+    invalidateTabCache('Work_Orders');
+    const w = findWO(await fetchTab(env, 'Work_Orders'), woId);
+    if (!w || String(w.Drive_Folder_URL || '') !== wantUrl) {
+      const msg = 'the photo was attached, but the job folder link could not be saved on ' + woId;
+      await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_folder_link_not_saved', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `wo=${woId} file=${fileId} ${msg}`.slice(0, 480) });
+      return { warnings: [msg] };
+    }
+  }
+  return { warnings: [] };
+}
+
 // One-time backfill: share every existing job-media attachment anyone-with-link so photos/videos on
 // past work orders open in the portal without a Google login. Skips vendor cost docs (receipt/bill/
 // invoice — FEATURE_LOG rule 13). Idempotent: re-sharing an already-public file is harmless.
@@ -34303,7 +34590,7 @@ async function smsGatePreviewHandler(env, url) {
 }
 
 const ROLE_SCOPES = {
-  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/wo/after-photo-skip','/upload-photo','/wishlist/add','/schedule','/wo/en-route','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
+  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/wo/after-photo-skip','/upload-photo','/wishlist/add','/schedule','/wo/en-route','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/upload/intent','/upload/attach','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
     // Vendor Additional Work (Sep 30 2026): ownership of the parent / child WO is re-checked server-side in each handler.
     '/wo/additional-work','/wo/additional-work/start','/wo/additional-work/submit','/wo/additional-work/withdraw',
     // Vendor Standalone Billing + Self-Serve Work Orders (Sep 24 2026 build brief §2-4):
@@ -36402,6 +36689,12 @@ async function hubTestWriteAllowed(env, path, body) {
     const _irs = await fetchTab(env, 'Invoice_Review');
     const _ir = _irs.find(r => (_key && String(r.ID) === String(_key)) || (_b.bill_id && String(r.Bill_ID) === String(_b.bill_id)));
     return !!_ir && !!_ir.WO_ID && await isTestWO(env, _ir.WO_ID);
+  }
+  // Dec 2 2026 (background photo uploads, Phase 1): the staging token may only queue / attach a file for a TEST- work order. A trash draft never resolves to a TEST record, so it is refused.
+  if (path === '/upload/intent' || path === '/upload/attach') {
+    if (String(_b.record_type || '') !== 'wo') return false;
+    const _uw = _b.record_id || _b.wo_id;
+    return !!_uw && await isTestWO(env, _uw);
   }
   const _WO_KEYED = ['/status/preview', '/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip', '/wo/notify-mode',
     '/wo/owner-update', '/wo/set-tenant-visibility', '/wo/admin-update', '/wo/tenant-update-manual', '/workorder/notes', '/log-attachment',
@@ -45515,6 +45808,7 @@ async function trashLogVisit(env, body) {
   const weekKey = trashWeekKey(visitDate);
   const photoIds = Array.isArray(body.photo_file_ids) ? body.photo_file_ids.filter(Boolean).join(',') : String(body.photo_file_ids || '');
   const extraAmt = +(Number(body.extra_amount || 0) || 0).toFixed(2);
+  const draftId = String(body.draft_id || '').trim().slice(0, 80);
 
   const visits = await fetchTab(env, 'Trash_Visits');
   const existing = visits.find(v => v.Active !== 'FALSE' && v.Property_ID === String(body.property_id) && v.Visit_Date === visitDate);
@@ -45528,10 +45822,12 @@ async function trashLogVisit(env, body) {
       if (body.extra_reason) fields.Extra_Reason = [existing.Extra_Reason, body.extra_reason].filter(Boolean).join('; ');
     }
     if (Object.keys(fields).length) await updateRow(env, 'Trash_Visits', existing.ID, fields);
-    return json({ success: true, visit_id: existing.ID, week_key: weekKey, merged: true });
+    // Background uploads (Dec 2 2026): files picked in this sheet before Save carry draft_id; bind them to THIS visit by id (never by the date, which may have been edited).
+    const bound = draftId ? await uploadBindDraft(env, existing.ID, draftId) : null;
+    return json(Object.assign({ success: true, visit_id: existing.ID, week_key: weekKey, merged: true }, bound ? { draft: bound } : {}));
   }
 
-  await addRow(env, 'Trash_Visits', {
+  const addResp = await addRow(env, 'Trash_Visits', {
     Property_ID: String(body.property_id), Label: p.Label,
     Visit_Date: visitDate, Week_Key: weekKey,
     Photo_Folder_ID: body.photo_folder_id || '', Photo_Folder_URL: body.photo_folder_url || '',
@@ -45542,7 +45838,11 @@ async function trashLogVisit(env, body) {
     QB_Invoice_ID: '', QB_Invoice_Number: '', Invoice_Status: 'unbilled',
     Created_Date: new Date().toISOString(), Active: 'TRUE',
   });
-  return json({ success: true, week_key: weekKey, merged: false });
+  if (!draftId) return json({ success: true, week_key: weekKey, merged: false });
+  let newId = '';
+  try { newId = String(((await addResp.clone().json()) || {}).id || ''); } catch (e) { await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_draft_bind_failed', Skill_Or_Endpoint: '/trash/log-visit', Success: 'FALSE', Notes: 'draft=' + draftId + ' the new visit id could not be read: ' + String((e && e.message) || e).slice(0, 200) }); }
+  if (!newId) return json({ success: true, week_key: weekKey, merged: false, draft: { bound: 0, attached: 0, ignored_stale: 0, errors: ['the saved visit id could not be read, so its photos were not bound; save again to retry'] } });
+  return json({ success: true, visit_id: newId, week_key: weekKey, merged: false, draft: await uploadBindDraft(env, newId, draftId) });
 }
 
 // GET /trash/week?week=YYYY-MM-DD&property_id= — per-property status for one week.

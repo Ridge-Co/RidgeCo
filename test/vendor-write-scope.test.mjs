@@ -145,10 +145,12 @@ const BODIES = {
   '/wo/after-photo-skip': (wo) => ({ wo_id: wo, skip: true, reason: 'Phone or camera problem', updated_by: 'Vee One', updated_by_role: 'vendor' }),
   '/create-upload-session': (wo) => ({ wo_id: wo, property: '1 Main', file_name: 'TEST.jpg', file_type: 'before', mime_type: 'image/jpeg' }),
   '/log-attachment': (wo) => ({ wo_id: wo, file_id: 'F-TEST', file_url: 'https://d/F-TEST', file_name: 'TEST.jpg', file_type: 'before', mime_type: 'image/jpeg' }),
+  '/upload/intent': (wo) => ({ client_row_id: 'scope-i-' + wo, record_type: 'wo', record_id: wo, wo_id: wo, file_name: 'TEST.jpg', file_type: 'before', size: 10, mime_type: 'image/jpeg' }),
+  '/upload/attach': (wo) => ({ client_row_id: 'scope-a-' + wo, record_type: 'wo', record_id: wo, wo_id: wo, file_name: 'TEST.jpg', file_type: 'before', file_id: 'F-SCOPE', file_url: 'https://d/F-SCOPE', mime_type: 'image/jpeg' }),
   '/vendor-bill/reconcile-receipts': (wo) => ({ wo_id: wo, image_b64: 'AAAA', mime: 'image/jpeg' }),
 };
 const REQUIRED = ['/estimate', '/status', '/wo/checklist', '/schedule', '/wo/en-route', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/wo/after-photo-skip'];
-const OPTIONAL = ['/create-upload-session', '/log-attachment', '/vendor-bill/reconcile-receipts'];
+const OPTIONAL = ['/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach', '/vendor-bill/reconcile-receipts'];   // /upload/* added Dec 2 2026 (background photo uploads; test/bg-upload-server.test.mjs covers their own behaviour)
 const upload = async (token, woId) => {
   skew += 10000;
   const fd = new FormData(); fd.append('file', new Blob(['x'], { type: 'image/jpeg' }), 'TEST.jpg'); if (woId !== null) fd.append('wo_id', woId);
