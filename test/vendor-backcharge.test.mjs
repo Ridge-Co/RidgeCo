@@ -21,7 +21,8 @@ function grabRange(src, a, b) {
 let pass = 0, fail = 0;
 const t = (n, c) => { if (c) pass++; else { fail++; console.log('  ✗ FAIL:', n); } };
 
-const bcBlock = grabRange(wsrc, 'const BACKCHARGE_TAB', 'async function addEstimateVersion');
+// (backchargeApplyToQb lives after addEstimateVersion so test/milestone-amount-and-deposit-link.test.mjs, which scans depositLink..addEstimateVersion for QuickBooks POSTs, stays about its own code)
+const bcBlock = grabRange(wsrc, 'const BACKCHARGE_TAB', 'async function addEstimateVersion') + '\n' + grab(wsrc, 'async function backchargeApplyToQb(');
 const parts = [
   grabRange(wsrc, 'const __tabCache = new Map();', '// Google throttles Sheets reads'),
   grab(wsrc, 'async function sheetsRequest('), grab(wsrc, 'async function ensureColumns('), grab(wsrc, 'async function ensureColumnsInner('),
