@@ -60,7 +60,9 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
   ok(up.includes('logBody.addon_item = opts.addonItem;') && (up.match(/addon_item/g) || []).length === 1, 'addon_item is set in exactly one guarded place');
   ok(!/wo_id: woId, file_id: fileData\.id[^}]*addon_item/.test(up), 'addon_item is not in the literal log-attachment body');
   ok(vendor.includes('function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo, attempt, opts)'), 'extra arg is an optional trailing opts');
-  ok(vendor.includes("_uploadOneFile(file, cards[i], woId, propAddr, fileType, folderInfo)"), 'portalUploadFiles call is unchanged');
+  // Dec 2 2026 (background photo uploads, Phase 1): portalUploadFiles now goes through the phone queue (test/bg-upload-queue.test.mjs); the additional-work flow keeps _uploadOneFile unchanged.
+  ok(grabFn(vendor, 'portalUploadFiles').includes('RCUpload.enqueue(') && !grabFn(vendor, 'portalUploadFiles').includes('_uploadOneFile('), 'portalUploadFiles hands the photos to the queue');
+  ok(grabFn(vendor, 'awUploadAll').includes('_uploadOneFile('), 'additional work still uses _uploadOneFile directly');
 }
 // ── vendor.html: i18n ──
 {
