@@ -18503,6 +18503,17 @@ function bcVoid(hostId, id) {   // first tap only asks (inline, no browser pop-u
   s.voidAsk = id; bcRender(hostId);
 }
 function bcVoidNo(hostId) { var s = window._bc[hostId]; if (!s) return; s.voidAsk = null; bcRender(hostId); }
+function bcResolve(hostId, id, action) {   // settles a back-charge stuck in 'applying' (admin-only route)
+  var s = window._bc[hostId]; if (!s) return;
+  var inp = document.getElementById('bcres-' + id); var billId = inp ? String(inp.value || '').trim() : '';
+  if (action === 'applied' && !billId) { s.msg = '<span style="color:var(--danger)">⚠ Type the QuickBooks bill ID that carries the back-charge line first.</span>'; bcRender(hostId); return; }
+  api('POST', '/backcharge/resolve', { id: id, action: action, qb_bill_id: billId }).then(function(res) {
+    if (!res || !res.ok) { s.msg = '<span style="color:var(--danger)">⚠ ' + esc((res && res.error) || 'Not settled') + '</span>'; bcRender(hostId); return; }
+    toast(action === 'applied' ? 'Marked applied' : 'Released to pending', 'success');
+    s.msg = '';
+    return bcLoad(hostId).then(function() { bcRender(hostId); bcSummary(hostId); });
+  }).catch(function(e) { s.msg = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; bcRender(hostId); });
+}
 function bcVoidYes(hostId, id) {
   var s = window._bc[hostId]; if (!s) return;
   s.voidAsk = null;
