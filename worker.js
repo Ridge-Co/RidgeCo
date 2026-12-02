@@ -18373,6 +18373,7 @@ function uploadFields(body) {
     mime_type: uploadClean(b.mime_type, 100), size: (b.size === undefined || b.size === null || b.size === '' || !isFinite(Number(b.size))) ? '' : String(Math.max(0, Math.round(Number(b.size)))),
   };
   if (!f.client_row_id) return { error: 'client_row_id required' };
+  if (/^draft:/i.test(f.client_row_id)) return { error: 'client_row_id may not start with "draft:" (reserved for draft bindings)' };
   if (!UPLOAD_RECORD_TYPES.includes(f.record_type)) return { error: 'record_type must be one of: ' + UPLOAD_RECORD_TYPES.join(', ') };
   if (!UPLOAD_FILE_TYPES.includes(f.file_type)) return { error: 'file_type "' + f.file_type + '" is not allowed for background uploads (allowed: ' + UPLOAD_FILE_TYPES.join(', ') + ')' };
   if (f.record_type === 'wo') {
