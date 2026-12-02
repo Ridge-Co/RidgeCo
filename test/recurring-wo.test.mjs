@@ -1,6 +1,7 @@
 // Recurring / scheduled work orders (Sep 28 2026). Pure date math is executed for real;
 // wiring (quiet-hours exception, vendor-only notify, owner suppression, cron hook) is checked structurally.
 import fs from 'fs';
+import './_wo-status-global.mjs';   // WOStatus for the sandboxed worker.js functions (queue #140)
 const src = fs.readFileSync('worker.js', 'utf8');
 function grab(name) {
   let i = src.indexOf('async function ' + name + '('); if (i < 0) i = src.indexOf('function ' + name + '(');
@@ -12,7 +13,9 @@ function grab(name) {
 function grabConst(name) { const m = new RegExp('const ' + name + ' = [^;]*;').exec(src); if (!m) throw new Error('missing const ' + name); return m[0]; }
 const names = ['recurParseISO','recurDayNum','recurISOFromDayNum','recurAddDays','recurWeekday','recurDaysInMonth','recurInSeason','recurInt','recurIsOccurrence','recurLatestDue','recurNextOccurrences','recurTargets','recurTargetKey','recurWOIsOpen','recurIsTrue','recurSanitizeTemplateFields'];
 const code = [grabConst('RECUR_CLOSED_STATUSES'), grabConst('RECUR_LOOKBACK_DAYS'), ...names.map(grab)].join('\n') + '\nreturn {' + names.join(',') + '};';
-const R = new Function(code)();
+const parseNotes = [];
+const parseJsonCell = (c, fb, o) => { o = o || {}; if (c === undefined || c === null || String(c).trim() === '') return fb; try { return JSON.parse(c); } catch (e) { parseNotes.push(o.where + '|' + o.severity + '|' + o.ref); return fb; } };
+const R = new Function('parseJsonCell', code)(parseJsonCell);
 let pass = 0, fail = 0;
 const t = (n, c) => { if (c) pass++; else { fail++; console.log('FAIL:', n); } };
 const eq = (n, a, b) => t(n + ' -> ' + JSON.stringify(a), JSON.stringify(a) === JSON.stringify(b));
@@ -63,6 +66,10 @@ t('invalid date rejected', R.recurParseISO('2026-02-30') === null);
 // targets
 eq('targets parse+dedupe', R.recurTargets({ Targets: '[{"p":"1","u":"2"},{"p":"1","u":"2"},{"p":"3"},{"x":1}]' }), [{ p: '1', u: '2' }, { p: '3', u: '' }]);
 eq('targets bad json', R.recurTargets({ Targets: '{oops' }), []);
+eq('targets bad json is reported once at P1 with the template id', (R.recurTargets({ ID: 'T-9', Targets: '{oops' }, {}), parseNotes.slice(-1)[0]), 'recurTargets:Targets|P1|T-9');
+parseNotes.length = 0;
+eq('targets blank cell: empty, nothing reported', (R.recurTargets({ ID: 'T-1', Targets: '' }, {}), parseNotes.length), 0);
+eq('targets not a list: empty (as before)', R.recurTargets({ Targets: '{"p":"1"}' }), []);
 // open detection
 t('Assigned is open', R.recurWOIsOpen({ Status: 'Assigned' }));
 t('Complete is closed', !R.recurWOIsOpen({ Status: 'Complete' }));
@@ -75,8 +82,8 @@ t('sanitize blanks bad dates', sf.Start_Date === '' && sf.Season_Start === '');
 t('sanitize bools', sf.Recurrence_Enabled === 'TRUE' && sf.Notify_Tenant === 'FALSE' && sf.Name === 'x');
 
 // ── structural wiring ──
-const proc = grab('processRecurringWorkOrders'), post = grab('recurPostWO'), sms = grab('smsGatedSend'), assign = grab('assignVendor'), sweep = grab('cronSweep'), hubw = grab('hubTestWriteAllowed');
-t('sweep runs recurring poster', /processRecurringWorkOrders\(env\)/.test(sweep));
+const proc = grab('processRecurringWorkOrders'), post = grab('recurPostWO'), sms = grab('smsGatedSend'), assign = grab('assignVendor'), sweep = grab('schedRunSweepWork'), hubw = grab('hubTestWriteAllowed');
+t('scheduler sweep_work job (no cron) runs the recurring poster', /processRecurringWorkOrders\(env\)/.test(sweep));
 t('poster gated to 8am-7pm ET', /h < RECUR_POST_START_HOUR_ET \|\| h >= QUIET_HOURS_START_ET/.test(proc) && /RECUR_POST_START_HOUR_ET = 8/.test(src));
 t('skip when previous still open', /recurWOIsOpen/.test(proc) && /skipped_open/.test(proc));
 t('idempotent per occurrence', /Recurring_Due === due/.test(proc));

@@ -6,6 +6,7 @@
 // prove Ridge Co's materials COST never reaches the customer payload.
 import fs from 'fs';
 import assert from 'node:assert';
+globalThis.parseJsonCell = globalThis.parseJsonCell || ((c, fb) => { if (c === undefined || c === null || String(c).trim() === '') return fb; try { return JSON.parse(c); } catch (e) { return fb; } });   // fake of the worker helper (the report itself is covered by json-cells-money-failure-reports.test.mjs)
 const src = fs.readFileSync(new URL('../worker.js', import.meta.url), 'utf8');
 function grab(name, isAsync) {
   const sig = (isAsync ? 'async function ' : 'function ') + name + '(';
@@ -23,7 +24,7 @@ function grabConst(name) {
 const H = new Function(
   [grab('calcTieredEstimate'), grab('scopeItemsPricing'), grab('scopeCleanVariants'), grab('scopeCleanItems'),
    grabConst('SCOPE_MATERIALS_MODES'), grab('scopeCleanMaterialsPricing'), grab('scopeParseMaterialsPricing'),
-   grab('scopeComputeMilestoneAmounts'), grab('scopeMaterialsBudgetSummary'), grab('scopeCoveringSignature'),
+   grab('scopeComputeMilestoneAmounts'), grab('receiptIsNonBilling'), grab('scopeMaterialsBudgetSummary'), grab('scopeCoveringSignature'),
    grab('gmailRefreshCandidates'), grab('gmailIdTokenEmail'), grab('findVendorPricingLeak')].join('\n') +
   '\nreturn { calcTieredEstimate, scopeItemsPricing, scopeCleanVariants, scopeCleanItems, scopeCleanMaterialsPricing, scopeParseMaterialsPricing, scopeComputeMilestoneAmounts, scopeMaterialsBudgetSummary, scopeCoveringSignature, gmailRefreshCandidates, gmailIdTokenEmail, findVendorPricingLeak };'
 )();
@@ -209,7 +210,7 @@ const r2 = x => Math.round(x * 100) / 100;
     scopeValidatePaymentSchedule: (m) => ({ schedule: m }), scopeMaxUpfrontPct: async () => 33.34,
     scopeComputeMilestoneAmounts: H.scopeComputeMilestoneAmounts, scopeDefaultPaymentSchedule: () => [],
     scopeSigTab: async () => {}, fetchTab: async () => [], paymentMilestonesTab: async () => {},
-    json: (o) => o,
+    json: (o) => o, proposalRecordHit: async () => {},
   };
   const view = new Function(...Object.keys(stubs), viewSrc + '\nreturn scopeProposalView;')(...Object.values(stubs));
   const out = await view({}, { searchParams: { get: () => 't' } });

@@ -2,6 +2,8 @@
 // combined-invoice.test.mjs: pure helpers are executed for real, handlers are executed against stubbed
 // Sheets helpers, and the money / plumbing edits are asserted structurally.
 import fs from 'fs';
+globalThis.parseJsonCell = globalThis.parseJsonCell || ((c, fb) => { if (c === undefined || c === null || String(c).trim() === '') return fb; try { return JSON.parse(c); } catch (e) { return fb; } });   // fake of the worker helper (the report itself is covered by json-cells-money-failure-reports.test.mjs)
+import './_wo-status-global.mjs';   // WOStatus for the sandboxed worker.js functions (queue #140)
 const src = fs.readFileSync('worker.js', 'utf8');
 
 function grabAny(prefix, name) {
@@ -296,13 +298,13 @@ t('qbSendInvoice reads Estimates for the gate', /'Time_Entries','Estimates',\s*\
   t('nudge hold: normal WOs are never held (any stage)', hold({ Type: 'manual', Approval_Stage: '' }) === false && hold({ Type: 'estimate', Approval_Stage: 'Estimated' }) === false);
   // executed sweep: only the nudge decision path is exercised (stubs record what happens)
   const sweepSrc = grabAsync('processVendorNudges');
-  const mkSweep = new Function('ensureVendorReqTab', 'fetchTab', 'fetchConfig', 'findWO', 'updateRow', 'addRow', 'addonNudgeHold', 'VENDOR_REQ_TAB', 'WO_STATUS_COMPLETE_OR_LATER', 'WO_STATUS_INVOICED_OR_LATER', 'VENDOR_NUDGE_MAX', 'VENDOR_NUDGE_REPEAT_HOURS', 'VENDOR_MANUAL_REPEAT_HOURS', 'smsGatedSend', 'sendTemplatedSms', 'notifyVendorTemplated', sweepSrc + '\nreturn processVendorNudges;');
+  const mkSweep = new Function('ensureVendorReqTab', 'fetchTab', 'fetchConfig', 'findWO', 'updateRow', 'addRow', 'addonNudgeHold', 'VENDOR_REQ_TAB', 'woIsSilent', 'WO_STATUS_COMPLETE_OR_LATER', 'WO_STATUS_INVOICED_OR_LATER', 'VENDOR_NUDGE_MAX', 'VENDOR_NUDGE_REPEAT_HOURS', 'VENDOR_MANUAL_REPEAT_HOURS', 'smsGatedSend', 'sendTemplatedSms', 'notifyVendorTemplated', sweepSrc + '\nreturn processVendorNudges;');
   const sweep = async (wo) => {
     const rec = { updates: [], sms: 0 };
     const rows = [{ ID: 'R1', WO_ID: wo.ID, Vendor_ID: 'V1', Request_Type: 'status_update', Status: 'open', Next_Nudge_At: '2000-01-01T00:00:00Z', Nudge_Count: '0' }];
     const tabs = { Vendor_Requests: rows, Work_Orders: [wo], Vendors: [{ ID: 'V1', Name: 'V' }], Properties: [], Units: [] };
     const f = mkSweep(async () => {}, async (env, tab) => tabs[tab] || [], async () => ({}), (l, id) => l.find(w => w.ID === id) || null,
-      async (env, tab, id, fields) => { rec.updates.push(fields); }, async () => {}, hold, 'Vendor_Requests', ['Complete', 'Pending Invoice', 'Invoiced', 'Paid', 'Closed'], ['Invoiced', 'Paid'], 5, 24, 48,
+      async (env, tab, id, fields) => { rec.updates.push(fields); }, async () => {}, hold, 'Vendor_Requests', () => false, ['Complete', 'Pending Invoice', 'Invoiced', 'Paid', 'Closed'], ['Invoiced', 'Paid'], 5, 24, 48,
       async () => { rec.sms++; return { sent: true }; }, async () => { rec.sms++; return { sent: true }; }, async () => { rec.sms++; return { sent: true }; });
     let res; try { res = await f({}); } catch (e) { res = { err: String(e.message || e) }; }
     return { rec, res };
@@ -321,7 +323,7 @@ t('qbSendInvoice reads Estimates for the gate', /'Time_Entries','Estimates',\s*\
 
 // ── D. owner-notice email gates ──────────────────────────────────────────────────
 {
-  const gate = new Function(grab('smsGateDecision') + grab('addonEmailGate') + '\nreturn addonEmailGate;')();
+  const gate = new Function('const propertyOwnerEmailOn = () => true;\n' + grab('smsGateDecision') + grab('addonEmailGate') + '\nreturn addonEmailGate;')();
   const cfgOn = { TWILIO_ENABLED: 'TRUE', TWILIO_TEST_MODE: 'FALSE' };
   t('email gate: all gates open + live mode -> allowed', gate({ cfg: cfgOn, property: {}, owner: { Notify_Method: 'sms' } }).ok === true);
   t('email gate: Global OFF blocks', gate({ cfg: { TWILIO_ENABLED: 'FALSE', TWILIO_TEST_MODE: 'FALSE' }, property: {}, owner: {} }).ok === false);
