@@ -42902,6 +42902,7 @@ async function qbSendCombinedInvoice(env, ctx) {
           error: `Not sent: couldn't check QuickBooks for an existing customer/vendor (${checkFailed}). Use Preview & Send for this job so nothing gets created twice.` });
       }
       if (unmapped.length) {
+        for (const rb of rowBuilds) await bcReleaseUnposted(rb);
         return json({ ok: false, needs_mapping: true, warnings,
           error: `Not sent: ${unmapped.join(' and ')} may already exist in QuickBooks. Link ${unmapped.length > 1 ? 'them' : 'it'} on the QB Mapping screen, or use Preview & Send to decide.` });
       }
