@@ -70,7 +70,7 @@
     box.appendChild(el('div', { text: 'This device: ' + name, style: 'font-weight:600;margin-bottom:6px' }));
     var already = (state.devices || []).some(function(d){ return d.this_device; });
     if (!supported()) {
-      box.appendChild(el('div', { text: p === 'iphone' && !standalone() ? 'On iPhone, push only works from the Home Screen. Tap the Share button, choose Add to Home Screen, then open Ridge Co from that new icon and come back here.' : 'This browser does not support push notifications. Try Chrome, Edge, Firefox or Safari (iPhone: add this page to the Home Screen first).' }));
+      box.appendChild(el('div', { text: p === 'iphone' && !standalone() ? tx().homeNeed : 'This browser does not support push notifications. Try Chrome, Edge, Firefox or Safari (iPhone: add this page to the Home Screen first).' }));
     } else if (p === 'iphone' && !standalone()) {
       box.appendChild(el('div', { text: 'On iPhone, push only works from the Home Screen. Tap the Share button, choose Add to Home Screen, then open Ridge Co from that new icon and come back here.' }));
     } else if (Notification.permission === 'denied') {
