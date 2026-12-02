@@ -365,7 +365,7 @@
   function finishPump() {
     pumping = false;
     render();
-    if (pumpAgain) { pumpAgain = false; return pump(); }
+    if (pumpAgain) { pumpAgain = false; var o = pendingOpts; pendingOpts = null; return pump(o || undefined); }
     var soonest = 0;
     Object.keys(rows).forEach(function (id) { var r = rows[id]; if (r.state === 'pending' && !r.auth && r.next_at && (!soonest || r.next_at < soonest)) soonest = r.next_at; });
     if (soonest) timer = setTimeout(function () { timer = null; pump(); }, Math.max(1000, soonest - now()));
