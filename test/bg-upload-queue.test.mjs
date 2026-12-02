@@ -395,7 +395,7 @@ const files3 = () => [bytesOf('a.jpg'), bytesOf('b.jpg'), bytesOf('c.jpg')];
   const grab = (name) => { const i = vend.indexOf('function ' + name + '('); let d = 0, j = vend.indexOf('{', i); for (let k = j; k < vend.length; k++) { if (vend[k] === '{') d++; else if (vend[k] === '}' && --d === 0) return vend.slice(i, k + 1); } };
   const box = makeEl('div'); sb.document.getElementById = () => box;
   Object.assign(sb, { t: s => s, esc: s => String(s), esT: s => s, session: { vendor_id: 'V1' }, _activeUploads: 0 });
-  vm.runInContext([wire, grab('_upCardUpdate'), grab('portalUploadFiles')].join('\n'), sb);
+  vm.runInContext([wire, grab('_upCardUpdate'), grab('_upQueuedCards'), grab('_upRedrawQueued'), grab('portalUploadFiles')].join('\n'), sb);
   sb.RCUpload = undefined;
   sb.portalUploadFiles({ files: [bytesOf('m.jpg')], value: 'x' }, 'WO-1', '1 Main St', 'before', 'x');
   t('page: with no queue script the card says so in red and the failure is reported', /did not load/.test(box.children[0]._text) && box.children[0].style.color === 'var(--danger)' && V3.reports.some(r => r.where === 'vendor_photo_upload_not_queued'), { c: box.children[0] && box.children[0]._text, r: V3.reports });
