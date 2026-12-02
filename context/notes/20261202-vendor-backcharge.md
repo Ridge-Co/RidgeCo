@@ -1,4 +1,4 @@
-# Vendor back-charges, re-cut of #202 — Dec 2 2026 — PR #TBD into main, head `recut/vendor-backcharge-dec2` (cut from main tip 8e1594e5), merged: no
+# Vendor back-charges, re-cut of #202 — Dec 2 2026 — PR #698 into main, head `recut/vendor-backcharge-dec2` (cut from main tip 8e1594e5), merged: no
 
 ## CURRENT
 **Status: built, unit-tested and tested end to end over fakes, NOT verified on staging, NOT merged. GATED (money + QuickBooks): no session merges it; Brett decides.**
