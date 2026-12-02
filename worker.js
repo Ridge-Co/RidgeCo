@@ -44370,7 +44370,11 @@ async function trashLogVisit(env, body) {
     QB_Invoice_ID: '', QB_Invoice_Number: '', Invoice_Status: 'unbilled',
     Created_Date: new Date().toISOString(), Active: 'TRUE',
   });
-  return json({ success: true, week_key: weekKey, merged: false });
+  if (!draftId) return json({ success: true, week_key: weekKey, merged: false });
+  let newId = '';
+  try { newId = String(((await addResp.clone().json()) || {}).id || ''); } catch (e) { await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_draft_bind_failed', Skill_Or_Endpoint: '/trash/log-visit', Success: 'FALSE', Notes: 'draft=' + draftId + ' the new visit id could not be read: ' + String((e && e.message) || e).slice(0, 200) }); }
+  if (!newId) return json({ success: true, week_key: weekKey, merged: false, draft: { bound: 0, attached: 0, ignored_stale: 0, errors: ['the saved visit id could not be read, so its photos were not bound; save again to retry'] } });
+  return json({ success: true, visit_id: newId, week_key: weekKey, merged: false, draft: await uploadBindDraft(env, newId, draftId) });
 }
 
 // GET /trash/week?week=YYYY-MM-DD&property_id= — per-property status for one week.
