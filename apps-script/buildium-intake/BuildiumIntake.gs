@@ -185,7 +185,7 @@ function dryRunLatest() {
       }
     }
   }
-  Logger.log('No "Work order" email found to test with.');
+  Logger.log('No Buildium work-order email found to test with.');
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────────────────────
