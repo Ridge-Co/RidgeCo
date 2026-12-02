@@ -161,7 +161,7 @@ const upload = async (token, woId) => {
 };
 
 
-// ─────────────────────── fixtures for this test ───────────────────────
+// ───────────────────────── fixtures for this test ─────────────────────────
 const TPH = ['ID','Label','QBO_Customer_ID','Customer_Name','QBO_Item_ID','Item_Name','Flat_Rate','Visits_Per_Week','Nudge_Day','Grace_Days','Active','Created_Date'];
 tab('Trash_Properties', TPH, [{ ID: 'TP1', Label: '12 Main St', Flat_Rate: '40', Visits_Per_Week: '2', Active: 'TRUE' }]);
 const VEN2 = mint('vendor', 'V2'), TEN = mint('tenant', 'T1'), OWN = mint('owner', 'O1');
