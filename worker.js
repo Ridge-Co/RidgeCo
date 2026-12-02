@@ -38486,7 +38486,7 @@ async function qbLinkVendorBills(env, body) {
 
     const woById = {}; for (const w of (workorders || [])) woById[String(w.ID)] = w;
     const propById = {}; for (const p of (properties || [])) propById[String(p.ID)] = p;
-    const myBills = (bills || []).filter(b => b.Active !== 'FALSE' && String(b.Vendor_ID || '') === vid);
+    const myBills = (bills || []).filter(b => vendorBillBillable(b) && String(b.Vendor_ID || '') === vid);   // Dec 1 2026: never link a QuickBooks bill to a waiting / declined invoice
     const hubBills = myBills.map(b => {
       const wo = woById[String(b.WO_ID || '')];
       const prop = wo ? propById[String(wo.Property_ID || '')] : null;
