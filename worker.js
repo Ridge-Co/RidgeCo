@@ -28368,6 +28368,7 @@ async function w9WeeklyStep(env) {
   return { sent: true, over: r.over_count || 0, failed_check: r.ok === false };
 }
 
+// ── VENDOR ONBOARDING — Phase 1 (Sep 23 2026, VENDOR_ONBOARDING_BANKING_BUILD_BRIEF_v1.0) ──
 // Phase 1 ONLY: the non-banking required fields, Submit-Bill gating, and an admin gap report.
 // Banking capture/encryption (Phase 2) and the automatic nudge sweep (Phase 3) are NOT built
 // here — both stay GATED per the brief until Brett's own live walkthrough.
