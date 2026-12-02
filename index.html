@@ -5834,6 +5834,7 @@ function paSummary(types) {
 }
 function renderVendorsPage() {
   renderVendorsPendingSection();
+  renderVendorsW9Section();
   loadPortalAccess();
   var el = document.getElementById('vendors-list');
   var onlyUnwelcomed = !!((document.getElementById('vendor-filter-unwelcomed')||{}).checked);
