@@ -22,6 +22,7 @@ function grab(name, kind = 'function') {
 
 const judgeSrc = grab('judge');
 const floorSrc = grab('JUDGE_CONFIDENCE_FLOOR', 'const');
+const promptSrc = grab('judgePromptText');   // queue #291: judge() builds its prompt through this shared pure function (the AI bench measures the same text)
 
 // Build judge() with routeAI/logTelemetry as injectable mocks (free variables
 // inside judge() resolve to these Function parameters via the scope chain).
