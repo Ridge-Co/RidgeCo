@@ -123,7 +123,7 @@ function seed(extraWo) {
     [{ ID: '5', Bill_ID: '9', WO_ID: 'WO-1253', Vendor_ID: '3', Vendor_Name: 'Cesar Diaz', Vendor_Cost: '460', Customer_Total: '655', Active: 'TRUE', QB_Invoice_Status: 'pending', Approved_Date: '2026-10-26' }]);
   for (const n of ['Time_Entries', 'Receipts', 'Scopes', 'Scope_Signatures', 'Payment_Milestones', 'Instant_Fee_Credit', 'Vendor_Backcharges']) tab(n, ['ID', 'WO_ID', 'Vendor_ID', 'Scope_ID', 'Active'], []);
 }
-const BC_H = ['ID','WO_ID','Vendor_ID','Vendor_Name','Hours','Rate','Amount','Description','Private_Note','Time_Entry_IDs','Status','Applied_Amount','Unapplied_Amount','QB_Bill_ID','QB_Bill_Number','Created_By','Created_Date','Applied_Date','Voided_Date','Active'];
+const BC_H = ['ID','WO_ID','Vendor_ID','Vendor_Name','Hours','Rate','Amount','Description','Private_Note','Time_Entry_IDs','Status','Applied_Amount','Unapplied_Amount','QB_Bill_ID','QB_Bill_Number','Created_By','Created_Date','Applied_Date','Voided_Date','Active','Claim_Ref','Claim_Date'];
 const seedBc = (rows) => tab('Vendor_Backcharges', BC_H, rows.map(r => Object.assign({ WO_ID: 'WO-1253', Vendor_ID: '3', Vendor_Name: 'Cesar Diaz', Status: 'pending', Active: 'TRUE', Description: 'Work completed by Brett, included in estimate' }, r)));
 const wo = () => read('Work_Orders').find(r => r.ID === 'WO-1253');
 const billLines = (i) => qb.posts.filter(p => p.kind === 'bill')[i].body.Line;
