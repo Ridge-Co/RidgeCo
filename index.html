@@ -319,6 +319,8 @@ window.addEventListener('pageshow', function(e){
   @media (hover: hover) { select[size] option:hover { background: var(--accent) !important; color: #fff !important; } }
   select[size] option { padding: 6px 10px; }
   @media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } .stats-row { grid-template-columns: repeat(2, 1fr); } .wo-right { flex-direction: column; gap: 4px; } }
+  .w9-open{flex:1 1 140px}
+  @media (min-width:700px){.w9-open{flex:0 0 180px}}
 </style>
 <style id="mobile-input-font">
 /* Ops_Build_Queue #96 (Oct 9 2026): inputs must be >=16px on touch screens or Android/iOS zoom the page on focus. Mouse/desktop density unchanged. */
