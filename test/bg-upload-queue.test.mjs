@@ -315,6 +315,92 @@ const files3 = () => [bytesOf('a.jpg'), bytesOf('b.jpg'), bytesOf('c.jpg')];
   t('types: enqueue with no record is refused', !!err);
 }
 
+// ── F1 (review round 1): pump() or enqueue() BEFORE the IndexedDB load finishes must not stall the queue ──
+{
+  const P = loadPage({});                              // no await RC.ready: the page hooks (login, online) can fire this early
+  const early = P.RC.pump({ retryAuth: true });
+  await early; await P.RC.ready; await settle(40);
+  t('F1: an early pump() settles (no promise cycle)', true);
+  const made = await P.RC.enqueue([bytesOf('e1.jpg')], wo());
+  await P.RC.pump(); await settle(20);
+  t('F1: after an early pump, a later enqueue still uploads', P.RC.list().every(r => r.state === 'done') && P.srv.attached.size === 1, P.RC.list());
+}
+{
+  const P = loadPage({});                              // enqueue before ready
+  const pr = P.RC.enqueue(files3(), wo());
+  await pr; await P.RC.ready; await P.RC.pump(); await settle(20);
+  t('F1: enqueue before ready uploads all 3', P.RC.list().length === 3 && P.RC.list().every(r => r.state === 'done') && P.srv.attached.size === 3, P.RC.list().map(r => r.state));
+}
+{
+  const data = {}; const A = loadPage({ data, online: false }); await A.RC.ready; await A.RC.enqueue([bytesOf('r.jpg')], wo());
+  const B = loadPage({ data }); B.RC.pump({ retryAuth: true });   // pump while B is still loading the saved rows
+  await settle(60);
+  t('F1: a page that pumps while still loading finishes the saved photo', B.srv.attached.size === 1 && B.RC.list()[0].state === 'done', B.RC.list());
+}
+
+// ── F4: the bar's sub line goes through the page's translator ──
+{
+  const P = loadPage({}); await P.RC.ready;
+  P.RC.configure({ t: (x) => '«' + x + '»' });
+  P.srv.sessionFn = () => ({ status: 500, json: { error: 'boom' } });
+  await P.RC.enqueue([bytesOf('t.jpg')], wo()); await P.RC.pump();
+  t('F4: the "Next try in" line is translated too', /«Next try in \d+s: boom/.test(P.bar()), P.bar());
+}
+
+// ── the REAL portalUploadFiles / _upCardUpdate / _upQueuedCards from vendor.html, run against the real queue (not source greps) ──
+{
+  const vend = fs.readFileSync(new URL('../vendor.html', import.meta.url), 'utf8');
+  const grab = (name) => { const i = vend.indexOf('function ' + name + '('); if (i < 0) throw new Error('vendor.html has no ' + name); let d = 0, j = vend.indexOf('{', i); for (let k = j; k < vend.length; k++) { if (vend[k] === '{') d++; else if (vend[k] === '}' && --d === 0) return vend.slice(i, k + 1); } throw new Error('unbalanced ' + name); };
+  const wire = vend.slice(vend.indexOf('var _UP_CARD_CSS'), vend.indexOf('function _upCardUpdate'));
+  const page = (o) => {
+    const P = loadPage(o || {});
+    const sb = P.sandbox, containers = {};
+    sb.document.getElementById = (id) => (containers[id] = containers[id] || makeEl('div'));
+    Object.assign(sb, { t: s => s, esc: s => String(s), esT: s => s, session: { vendor_id: 'V1' }, _activeUploads: 0 });
+    vm.runInContext([wire, grab('_upCardUpdate'), grab('_upQueuedCards'), grab('portalUploadFiles')].join('\n'), sb);
+    return Object.assign(P, { containers, input: (n) => ({ files: Array.from({ length: n }, (_, i) => bytesOf('p' + i + '.jpg')), value: 'C:\\fakepath' }) });
+  };
+  const V = page({}); await V.RC.ready;
+  const inp = V.input(3);
+  V.sandbox.portalUploadFiles(inp, 'WO-1', '1 Main St', 'before', 'uploads-before-WO-1');
+  const box = V.containers['uploads-before-WO-1'];
+  t('page: three placeholder cards appear at once and the picker is freed', box.children.length === 3 && inp.value === '', { n: box.children.length, v: inp.value });
+  t('page: the page is held (no auto refresh) while the photos are being saved', V.sandbox._activeUploads === 3);
+  await settle(30);
+  t('page: after saving, the 3 rows are queued for WO-1 as "before" by V1 and the hold is released', V.sandbox._activeUploads === 0 && V.RC.list().length === 3 && V.RC.list().every(r => r.record_id === 'WO-1' && r.file_type === 'before' && r.uploader_id === 'V1'), V.RC.list());
+  await V.RC.pump(); await settle(30);
+  t('page: each card ends as a finished link once uploaded', V.RC.list().every(r => r.state === 'done') && box.children.every(c => /p\d\.jpg/.test(c.innerHTML || '') && c.style.borderColor === 'var(--accent2)'), box.children.map(c => c.innerHTML));
+  t('page: nothing but the queue was used (no direct /upload-photo or old _uploadOneFile path)', V.kinds().every(k => /^\/(upload\/intent|create-upload-session|put|upload\/attach)$/.test(k)), V.kinds());
+}
+{ // F5: a rebuilt list gets the queued card back, once
+  const V2 = (() => { const P = loadPage({ online: false }); return P; })();
+  const vend = fs.readFileSync(new URL('../vendor.html', import.meta.url), 'utf8');
+  const wire = vend.slice(vend.indexOf('var _UP_CARD_CSS'), vend.indexOf('function _upCardUpdate'));
+  const grab = (name) => { const i = vend.indexOf('function ' + name + '('); let d = 0, j = vend.indexOf('{', i); for (let k = j; k < vend.length; k++) { if (vend[k] === '{') d++; else if (vend[k] === '}' && --d === 0) return vend.slice(i, k + 1); } };
+  const sb = V2.sandbox, boxes = {}; sb.document.getElementById = (id) => (boxes[id] = boxes[id] || makeEl('div'));
+  Object.assign(sb, { t: s => s, esc: s => String(s), esT: s => s, session: { vendor_id: 'V1' }, _activeUploads: 0 });
+  vm.runInContext([wire, grab('_upCardUpdate'), grab('_upQueuedCards'), grab('portalUploadFiles')].join('\n'), sb);
+  await V2.RC.ready;
+  sb.portalUploadFiles({ files: [bytesOf('q.jpg')], value: 'x' }, 'WO-1', '1 Main St', 'before', 'uploads-before-WO-1'); await settle(30);
+  const fresh = makeEl('div'); fresh.appendChild(Object.assign(makeEl('span'), { className: 'upload-ph' }));   // the list was rebuilt: a new, empty container
+  sb._upQueuedCards(fresh, 'WO-1', 'before'); sb._upQueuedCards(fresh, 'WO-1', 'before');
+  t('F5: after a rebuild the queued photo has a card again, exactly one', fresh.children.filter(c => !/upload-ph/.test(c.className)).length === 1, fresh.children.length);
+  const other = makeEl('div'); sb._upQueuedCards(other, 'WO-1', 'after'); sb._upQueuedCards(other, 'WO-9', 'before');
+  t('F5: other work orders and other photo types get no card', other.children.length === 0);
+}
+{ // the queue script missing: a visible failure and a report, not a silent drop
+  const V3 = (() => { const P = loadPage({}); return P; })();
+  const sb = V3.sandbox; const vend = fs.readFileSync(new URL('../vendor.html', import.meta.url), 'utf8');
+  const wire = vend.slice(vend.indexOf('var _UP_CARD_CSS'), vend.indexOf('function _upCardUpdate'));
+  const grab = (name) => { const i = vend.indexOf('function ' + name + '('); let d = 0, j = vend.indexOf('{', i); for (let k = j; k < vend.length; k++) { if (vend[k] === '{') d++; else if (vend[k] === '}' && --d === 0) return vend.slice(i, k + 1); } };
+  const box = makeEl('div'); sb.document.getElementById = () => box;
+  Object.assign(sb, { t: s => s, esc: s => String(s), esT: s => s, session: { vendor_id: 'V1' }, _activeUploads: 0 });
+  vm.runInContext([wire, grab('_upCardUpdate'), grab('portalUploadFiles')].join('\n'), sb);
+  sb.RCUpload = undefined;
+  sb.portalUploadFiles({ files: [bytesOf('m.jpg')], value: 'x' }, 'WO-1', '1 Main St', 'before', 'x');
+  t('page: with no queue script the card says so in red and the failure is reported', /did not load/.test(box.children[0]._text) && box.children[0].style.color === 'var(--danger)' && V3.reports.some(r => r.where === 'vendor_photo_upload_not_queued'), { c: box.children[0] && box.children[0]._text, r: V3.reports });
+}
+
 // ── a second tab's lease ──
 {
   const data = {}; const A = loadPage({ data, online: false }); await A.RC.ready;
