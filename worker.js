@@ -29208,7 +29208,7 @@ function vendorPerfRows(vendors, wos, bills, times) {
   const rows = activeVendors.map(v => {
     const vid = String(v.ID);
     const myWos   = wos.filter(w => String(w.Vendor_ID) === vid && w.Voided !== 'TRUE');
-    const myBills = bills.filter(b => String(b.Vendor_ID) === vid && b.Active !== 'FALSE');
+    const myBills = bills.filter(b => String(b.Vendor_ID) === vid && vendorBillBillable(b));
     const done    = myWos.filter(w => DONE.has(w.Status) || w.Completed_Date);
     const open    = myWos.filter(w => OPEN_WO_STATUSES.includes(w.Status) && !DONE.has(w.Status));
     const cycle   = done.map(w => daysBetween(w.Created_Date, w.Completed_Date)).filter(n => n != null);
