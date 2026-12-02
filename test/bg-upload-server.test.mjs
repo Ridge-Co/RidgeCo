@@ -379,6 +379,47 @@ const ATT = (o) => Object.assign(INT(), { file_id: 'F1', file_url: 'https://d/F1
   t('F7: and only one attachment was made', attRows().filter(a => a.Drive_File_ID === 'F-DUP').length === 1);
 }
 
+// ── FIX-2 (re-review): a draft already bound to one visit must not be split across a second visit (date edited between two saves) ──
+{
+  const D = 'draft-split';
+  const s1 = await call('POST', '/trash/log-visit', SECRET, { property_id: 'TP1', visit_date: '2026-12-11', draft_id: D });
+  const v1 = s1.json.visit_id;
+  await call('POST', '/upload/intent', SECRET, { client_row_id: 'sp-1', record_type: 'trash_visit', draft_id: D, file_name: 's.jpg', file_type: 'photo' });
+  const tele0 = teleRows('upload_draft_visit_conflict').length;
+  const s2 = await call('POST', '/trash/log-visit', SECRET, { property_id: 'TP1', visit_date: '2026-12-12', draft_id: D });   // date edited, same draft
+  const v2 = s2.json.visit_id;
+  t('FIX-2: the second save still saves its visit but SAYS the draft stays with the first visit', s2.status === 200 && s2.json.success === true && v2 && v2 !== v1 && s2.json.draft.errors.length === 1 && /already attached to visit/.test(s2.json.draft.errors[0]) && s2.json.draft.bound === 0, s2.json);
+  t('FIX-2: the conflict is in Ops_Telemetry', teleRows('upload_draft_visit_conflict').length === tele0 + 1);
+  t('FIX-2: the marker was NOT moved', intents().filter(i => i.Client_Row_ID === 'draft:' + D).length === 1 && intents().find(i => i.Client_Row_ID === 'draft:' + D).Record_ID === v1);
+  const a = await call('POST', '/upload/attach', SECRET, { client_row_id: 'sp-1', record_type: 'trash_visit', draft_id: D, file_name: 's.jpg', file_type: 'photo', file_id: 'SPF' });
+  t('FIX-2: the draft\'s photo goes to the FIRST visit only (never split across two)', a.status === 200 && ids(visit(v1)).join(',') === 'SPF' && ids(visit(v2)).length === 0, { v1: visit(v1).Photo_File_IDs, v2: visit(v2).Photo_File_IDs });
+}
+
+// ── re-review N2: a stale unbound photo is not reported done to the phone ──
+{
+  const D = 'draft-stale-rebind';
+  const sv = await call('POST', '/trash/log-visit', SECRET, { property_id: 'TP1', visit_date: '2026-12-13', draft_id: D });
+  const tabRows = store.tabs.get('Upload_Intents'), h = tabRows[0];
+  const row = h.map(k => ({ ID: '9001', Client_Row_ID: 'stale-1', Record_Type: 'trash_visit', Draft_ID: D, File_Name: 'o.jpg', File_Type: 'photo', Uploader_Role: 'admin', Uploader_ID: 'admin', Status: 'uploaded_unbound', File_ID: 'STF', Created_At: new Date(Date.now() - 25 * 3600 * 1000).toISOString() })[k] ?? '');
+  tabRows.push(row);
+  const r = await call('POST', '/upload/attach', SECRET, { client_row_id: 'stale-1', record_type: 'trash_visit', draft_id: D, file_name: 'o.jpg', file_type: 'photo', file_id: 'STF' });
+  t('N2: a stale unbound photo gets a visible refusal (409), not "done"', r.status === 409 && r.json.ok === false && /older than 24 hours/.test(r.json.error), r);
+  t('N2: and it was not attached to the visit', !ids(visit(sv.json.visit_id)).includes('STF'));
+}
+
+// ── re-review optional: the F7 duplicate-row write is retried once ──
+{
+  await call('POST', '/upload/intent', SECRET, INT({ client_row_id: 'dup-2', record_id: 'WO-1', wo_id: 'WO-1' }));
+  const tabRows = store.tabs.get('Upload_Intents'), h = tabRows[0];
+  const copy = tabRows.find(r => r[h.indexOf('Client_Row_ID')] === 'dup-2').slice(); copy[h.indexOf('ID')] = String(Math.max(...tabRows.slice(1).map(r => +r[h.indexOf('ID')] || 0)) + 1); tabRows.push(copy);
+  const dupeRow = tabRows.length;            // 1-based sheet row of the duplicate
+  const keep = store.failWhen; let injected = 0;
+  store.failWhen = (method, path, body) => method === 'POST' && path === '/values:batchUpdate' && injected < 1 && body.data.some(d => new RegExp('^Upload_Intents![A-Z]+' + dupeRow + '$').test(d.range)) && ++injected;
+  const r = await call('POST', '/upload/attach', SECRET, ATT({ client_row_id: 'dup-2', file_id: 'F-DUP2' }));
+  store.failWhen = keep;
+  t('optional: the duplicate-row write failed once and was retried (both rows done)', injected === 1 && r.status === 200 && intents().filter(i => i.Client_Row_ID === 'dup-2').every(x => x.Status === 'done'), { injected, r: r.status });
+}
+
 // ── 7b. the portal money firewall never fired on a vendor /upload/* answer ──
 t('money firewall: no portal_money_firewall failure was filed for any /upload/* answer', !JSON.stringify([...(store.tabs.get('Failures') || []), ...(store.tabs.get('Failure_Ledger') || []), ...(store.tabs.get('Ops_Telemetry') || [])]).includes('portal_money_firewall'));
 
