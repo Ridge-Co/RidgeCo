@@ -8840,6 +8840,8 @@ async function addTimeEntry(env, body) {
   if (start_datetime && end_datetime) { durationMinutes = roundUpTo15((new Date(end_datetime) - new Date(start_datetime)) / 60000); }
   else if (duration_minutes_raw) { durationMinutes = roundUpTo15(parseFloat(duration_minutes_raw) || 0); }
   if (durationMinutes <= 0) return json({ error: 'Could not calculate duration' }, 400);
+  // Dec 1 2026 (vendor invoice v2): for a listed vendor "what I did" is required, it becomes the customer-facing line on the invoice.
+  if (role === 'vendor' && String(invoice_description || '').trim().length < 3 && await isInvoiceV2(env, entered_by_id)) return invoiceV2Refuse(422, 'what_i_did_required', 'Write what you did on this visit.', 'Escriba lo que hizo en esta visita.');
   let rate = parseFloat(hourly_rate || 0);
   // Brett's own (hub) time bills at a per-customer rate. When the Hub sends no explicit rate,
   // resolve it from the job's owner (Owners.Hourly_Rate, else the default). Vendor entries
