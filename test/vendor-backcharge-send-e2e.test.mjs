@@ -10,6 +10,8 @@
 // back-charge line next to the instant-pay fee (fee sized on what is left), the back-charge is marked applied only after
 // QuickBooks returns the bill id, the customer invoice is untouched, a failed bill leaves it pending, a retry deducts exactly once,
 // the $0 floor leaves the remainder on the row, and an unreadable back-charge tab REFUSES the send with nothing written.
+// Dec 2 2026 (two-phase claim): sections 8-11 prove a back-charge is 'applying' before QuickBooks is written, released if the bill fails, never taken twice if the
+// final 'applied' marking fails, never sent when the claim cannot be saved, and that the admin-only /backcharge/resolve settles a stuck row both ways.
 // Run: node test/vendor-backcharge-send-e2e.test.mjs
 import fs from 'fs';
 import crypto from 'node:crypto';
