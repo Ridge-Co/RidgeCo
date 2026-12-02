@@ -16969,6 +16969,9 @@ async function backchargeVoid(env, body) {
   if (row.Status === 'applied') {
     return json({ error: `This back-charge is already a line on QuickBooks bill ${row.QB_Bill_Number || row.QB_Bill_ID}. Edit that bill in QuickBooks to remove the line — the Hub does not reverse it.`, applied: true }, 409);
   }
+  if (row.Status === 'applying') {
+    return json({ error: `Back-charge ${id} is stuck mid-apply (claimed by review row ${row.Claim_Ref || '?'}). Check QuickBooks, then resolve it first: mark it applied with the bill id, or release it back to pending.`, applying: true }, 409);
+  }
   const warnings = [], failures = [];
   const entryIds = String(row.Time_Entry_IDs || '').split(',').map(x => x.trim()).filter(Boolean);
   for (const eid of entryIds) {
