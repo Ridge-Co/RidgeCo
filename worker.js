@@ -15038,7 +15038,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     Receipts_JSON: JSON.stringify(calc.receiptsJson), Receipts_Total: calc.receiptsTotal.toFixed(2), Receipts_Reimburse_Total: calc.reimburseTotal.toFixed(2), Total: calc.total.toFixed(2),
     Notes: String(body.Notes || ''), Invoice_Description: String(body.Invoice_Description || '').trim(), Entered_By: hub ? 'hub' : String(body.Entered_By || ''),
     Status: status, Submitted_At: now.toISOString(), Created_Date: etDateString(now),
-    Receipt_IDs: pickR.map(r => String(r.ID)).join(','),
+    Receipt_IDs: pickR.filter(r => invoiceV2PayMode(r.Payment_Source) === 'reimburse').map(r => String(r.ID)).join(','),   // Brett Dec 2: only the vendor's OWN-money receipts count as billed; Ridge Co card receipts stay offered for the customer invoice
     Estimate_Items_JSON: JSON.stringify(type === 'flat' ? lines.map((l, idx) => ({ desc: l.desc, amount: l.amount, done: !!(Array.isArray(body.estimate_items) && body.estimate_items[idx] && body.estimate_items[idx].done === true) })) : []),
     Increase_Reason: check.needsReview ? String(body.increase_reason || '').trim() : '', Review_Decision: '', Review_Note: '', Reviewed_At: '',
     Photo_Skip_JSON: check.skip ? JSON.stringify({ side: check.skip.side, reason: check.skip.reason, note: String(check.skip.note).trim() }) : '', Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
