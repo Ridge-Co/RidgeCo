@@ -46,6 +46,10 @@ D-items: D1 one `fetchTab` of Vendor_Backcharges per send (plus WO/vendor reads 
 
 Companion actions included: void/undo (B5), duplicate guard (B17), preview before QuickBooks write (B19), time taken off the customer's billable hours and restored on void, summary of pending back-charges where Brett already looks (vendor bill card, Review Bills card, QuickBooks send preview).
 
+## Independent review (Dec 2 2026, Opus, separate from the builder)
+Re-ran on the merged head d3d5a29: vendor-backcharge 83, vendor-backcharge-send-e2e 29, wo-deposit-e2e 36, wo-deposit 76, instant-fee-pad-credit-sweep 80, proposal-netting-instant-fee 83, external-money-strip 15, billing-log-not-notes 8, portal-money-firewall 26, pre-build-gate 299, all passing; node --check OK.
+Open risk for Brett before merging: back-charges are marked applied only AFTER the QuickBooks bill is written. If that marking write fails, the row stays "pending" and a LATER bill for the same work order and vendor would deduct it again. The failure is returned and logged (not silent), but nothing blocks the second deduction. Suggested follow-up: record the QuickBooks bill ID on the row before the bill write, or refuse a second bill while a failed marking is unresolved.
+
 ## Late requests
 None yet (first delivery of the re-cut).
 
