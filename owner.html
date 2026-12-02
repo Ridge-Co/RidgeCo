@@ -1550,9 +1550,17 @@ function buildPhotoSection(woId, propAddr, opts) {
 (function(){
   var VER_URL = WORKER + '/version', booted = null;
   var LAST_KEY = 'rc_build_ver';
+  // Dec 2 2026: busy also means any field edited in the last 20 minutes or an open modal, so a deploy never reloads work in progress (banner instead).
+  var lastEdit = 0;
+  function noteEdit(e){ var t = e && e.target; if (t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT') && t.type!=='search') lastEdit = Date.now(); }
+  document.addEventListener('input', noteEdit, true);
+  document.addEventListener('change', noteEdit, true);
   function dirty(){
     var el = document.activeElement;
     if (el && (el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT') && el.value) return true;
+    if (Date.now() - lastEdit < 20*60*1000) return true;
+    var mo = document.querySelectorAll('.modal-overlay');
+    for (var i = 0; i < mo.length; i++) { if (mo[i].classList.contains('open') || mo[i].style.display==='flex' || mo[i].style.display==='block') return true; }
     return !!document.querySelector('[data-unsaved="1"]');
   }
   function reloadFresh(){
