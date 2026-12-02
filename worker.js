@@ -16804,6 +16804,113 @@ async function backchargeMarkApplied(env, items, bill) {
 }
 function backchargeFailureText(failures) { return (failures || []).map(f => (f.ref ? f.ref + ': ' : '') + f.error).join('; '); }
 
+// GET /backcharges?wo_id=  (admin)
+async function backchargeList(env, url) {
+  const woId = url.searchParams.get('wo_id') || '';
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  try {
+    await backchargeTab(env);
+    const rows = (await fetchTab(env, BACKCHARGE_TAB)).filter(r => r.Active !== 'FALSE' && String(r.WO_ID) === String(woId));
+    return json({ backcharges: rows, default_rate: DEFAULT_BACKCHARGE_RATE, default_description: DEFAULT_BACKCHARGE_DESC });
+  } catch (e) { return json({ error: 'Could not read back-charges: ' + (e.message || e) }, 500); }
+}
+
+// POST /backcharge/add { wo_id, vendor_id?, hours?, rate?, amount?, description?, private_note?, time_entry_ids?, created_by? }
+async function backchargeAdd(env, body) {
+  body = body || {};
+  const woId = String(body.wo_id || '').trim();
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  await backchargeTab(env);
+  const [wos, vendors, timeRows, billRows, irRows, existing] = await fetchTabs(env, ['Work_Orders', 'Vendors', 'Time_Entries', 'Vendor_Bills', 'Invoice_Review', BACKCHARGE_TAB]);
+  const wo = findWO(wos, woId);
+  if (!wo) return json({ error: `No work order ${woId} found` }, 404);
+  const vendorId = String(body.vendor_id || wo.Vendor_ID || '').trim();
+  if (!vendorId) return json({ error: 'No vendor on this work order and none passed — vendor_id required' }, 400);
+  const vendor = vendors.find(v => String(v.ID) === vendorId);
+  if (!vendor) return json({ error: `Vendor ${vendorId} not found` }, 404);
+  if (String(vendor.In_House || '').toUpperCase() === 'TRUE') {
+    return json({ error: `${vendor.Name || 'This vendor'} is marked in-house — there is no vendor bill to deduct from.` }, 400);
+  }
+
+  // Brett's own logged time that this back-charge covers. Validated server-side: it must be an
+  // active hub entry on THIS work order, not already inside a live vendor bill, not already on
+  // another back-charge.
+  const ids = (Array.isArray(body.time_entry_ids) ? body.time_entry_ids : []).map(x => String(x).trim()).filter(Boolean);
+  const liveBills = new Set(billRows.filter(b => b.Active !== 'FALSE').map(b => String(b.ID)));
+  const taken = new Set();
+  existing.filter(r => r.Active !== 'FALSE' && r.Status !== 'void').forEach(r => String(r.Time_Entry_IDs || '').split(',').map(x => x.trim()).filter(Boolean).forEach(x => taken.add(x)));
+  let entryMinutes = 0;
+  for (const id of ids) {
+    const e = timeRows.find(r => String(r.ID) === id);
+    if (!e || String(e.WO_ID) !== woId || e.Active === 'FALSE') return json({ error: `Time entry ${id} is not an active entry on ${woId}` }, 400);
+    if (String(e.Role || '').toLowerCase() !== 'hub') return json({ error: `Time entry ${id} is not your own time` }, 400);
+    if (taken.has(id)) return json({ error: `Time entry ${id} is already on another back-charge` }, 409);
+    const eb = String(e.Bill_ID || '').trim();
+    if (eb && liveBills.has(eb)) return json({ error: `Time entry ${id} is already inside vendor bill #${eb} — it can't also be back-charged` }, 409);
+    entryMinutes += parseFloat(e.Duration_Minutes) || 0;
+  }
+
+  const rate = Number(body.rate) > 0 ? Number(body.rate) : DEFAULT_BACKCHARGE_RATE;
+  let hours = (body.hours !== undefined && body.hours !== null && body.hours !== '') ? Number(body.hours) : (entryMinutes > 0 ? entryMinutes / 60 : 0);
+  if (!Number.isFinite(hours) || hours < 0) return json({ error: 'hours must be a number' }, 400);
+  hours = Math.round(hours * 100) / 100;
+  const hasAmount = body.amount !== undefined && body.amount !== null && body.amount !== '';
+  const amount = backchargeRound(hasAmount ? Number(body.amount) : hours * rate);
+  if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'Enter hours (or an amount) — a back-charge has to be more than $0.' }, 400);
+  if (amount > 50000) return json({ error: 'That amount looks wrong (over $50,000) — nothing was recorded.' }, 400);
+  const description = (String(body.description || '').trim() || DEFAULT_BACKCHARGE_DESC).slice(0, 500);
+  const privateNote = String(body.private_note || '').trim().slice(0, 1000);
+
+  const sig = { WO_ID: woId, Vendor_ID: vendorId, Amount: amount.toFixed(2), Description: description, Status: 'pending' };
+  const dupe = await findRecentDuplicate(env, BACKCHARGE_TAB, sig, 30);
+  if (dupe) return json({ success: true, duplicate: true, id: String(dupe.ID), amount: amount.toFixed(2) });
+
+  const addRes = await addRow(env, BACKCHARGE_TAB, {
+    WO_ID: woId, Vendor_ID: vendorId, Vendor_Name: vendor.Name || vendor.Company || '', Hours: hours ? String(hours) : '', Rate: String(rate),
+    Amount: amount.toFixed(2), Description: description, Private_Note: privateNote, Time_Entry_IDs: ids.join(','),
+    Status: 'pending', Applied_Amount: '', Unapplied_Amount: '', QB_Bill_ID: '', QB_Bill_Number: '',
+    Created_By: String(body.created_by || 'brett'), Created_Date: new Date().toISOString(), Active: 'TRUE',
+  });
+  let newId = '';
+  try {
+    const parsed = await addRes.clone().json();
+    if (parsed && parsed.error) return json({ error: 'Back-charge was NOT recorded: ' + parsed.error }, 500);
+    newId = String((parsed && parsed.id) || '');
+  } catch (e) { return json({ error: 'Back-charge may not have been recorded (unreadable response): ' + e.message }, 500); }
+  if (!newId) return json({ error: 'Back-charge was NOT recorded (no id came back).' }, 500);
+
+  // Read it back — success:true with an unchanged sheet is a failure.
+  const warnings = [];
+  const back = (await fetchTab(env, BACKCHARGE_TAB)).find(r => String(r.ID) === newId);
+  if (!back || backchargeRound(back.Amount) !== amount) {
+    return json({ error: `Back-charge ${newId} did not read back correctly from the sheet — check the ${BACKCHARGE_TAB} tab before relying on it.` }, 500);
+  }
+
+  // Take Brett's own time off the customer's billable time (reversible via /backcharge/void).
+  const failures = [];
+  for (const id of ids) {
+    try {
+      const res = await updateRow(env, 'Time_Entries', id, { Billable: 'FALSE' });
+      const j = await res.clone().json();
+      if (!j || !j.success || j.message) throw new Error((j && (j.error || j.message)) || 'the update did not apply');
+    } catch (e) { await logAndCollectError(env, failures, 'backcharge_time_exclude', '/backcharge/add', `time entry ${id}`, e); }
+  }
+  if (ids.length) {
+    try {
+      const after = await fetchTab(env, 'Time_Entries');
+      for (const id of ids) {
+        const r = after.find(x => String(x.ID) === id);
+        if (!r || String(r.Billable).toUpperCase() !== 'FALSE') warnings.push(`⚠ Time entry ${id} is still marked billable — untick it on the Review Bills screen, or the customer is charged for hours the vendor is also being charged for.`);
+      }
+    } catch (e) { await logAndCollectError(env, failures, 'backcharge_time_exclude', '/backcharge/add', 'read-back', e); }
+  }
+  if (failures.length) warnings.push('⚠ Could not take your logged time off the customer invoice (' + backchargeFailureText(failures) + ') — untick it on Review Bills so the customer is not charged twice.');
+
+  const bs = backchargeBillState(irRows, woId, vendorId);
+  return json({ success: true, id: newId, amount: amount.toFixed(2), hours, rate, status: 'pending', description,
+                bill_state: bs.state, qb_bills: bs.qb_bills, warnings });
+}
+
 async function addEstimateVersion(env, body) {
   const woId = body.wo_id; if (!woId) return json({ error: 'wo_id required' }, 400);
   if (!Array.isArray(body.line_items) || !body.line_items.length) return json({ error: 'line_items required' }, 400);
