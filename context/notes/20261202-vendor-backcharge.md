@@ -6,7 +6,7 @@
 - PR #698 -> `main` (base verified with get_pull_request after opening). Head `recut/vendor-backcharge-dec2`, cut from main tip 8e1594e5. Supersedes #202 (old branch `feat/vendor-backcharge`, 1,400+ commits behind, left open and untouched).
 - No staging twin PR was opened. Staging was not touched. BUILD_VERSION untouched. No cron, no new scheduler job.
 - What it does: when a vendor skips part of a job and Brett does it himself, his time comes off THAT vendor's bill as its own visible negative line on the QuickBooks vendor bill ("Back-charge — Work completed by Brett, included in estimate (1.5 hr x $85.00/hr)"). The vendor's own invoice entry, the customer's invoice and the estimate are unchanged. Brett's logged time that is back-charged is taken off the customer's billable time so the customer is not charged for the same hours.
-- Routes (all admin-only: in no ROLE_SCOPES list, not in PUBLIC_PATHS, not in HUB_PROD_WRITE_PATHS): `GET /backcharges?wo_id=`, `POST /backcharge/add`, `/backcharge/void`, `/backcharge/apply-to-qb` (preview_only first; only edits a QuickBooks bill with nothing paid on it).
+- Routes (all admin-only: in no ROLE_SCOPES list, not in PUBLIC_PATHS, not in HUB_PROD_WRITE_PATHS): `GET /backcharges?wo_id=`, `POST /backcharge/add`, `/backcharge/void`, `/backcharge/apply-to-qb` (preview_only first; only edits a QuickBooks bill with nothing paid on it), `/backcharge/resolve` (settles a row stuck mid-apply: mark applied with a bill id, or release to pending).
 - New sheet tab `Vendor_Backcharges` (created on first use with ensureTab + ensureColumns, by header name).
 - UI (index.html): a "Charge vendor" panel on the vendor bill card in the work order and on the Review Bills card; pending total shown under the button.
 
