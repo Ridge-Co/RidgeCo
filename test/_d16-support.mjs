@@ -25,6 +25,8 @@ export function d16Real(world) {
     normalizePhone, COLS_OK_MS: 600000, isStaging: () => false, isMissingTabError: () => false,
     ensureColumns: async () => {}, ensureTab: async () => {}, sheetsRequest: async () => ({ values: [['ID']], updates: { updatedRange: 'x' } }),
     reportFailure: async (env, o) => { rec.reports.push(o); }, fetch: async () => { throw new Error('fetch not stubbed'); },
+    demoGuardSend: async () => null,   // Nov 11 2026: the demo safety guard is driven by test/demo-guard.test.mjs; this suite exercises the transport itself
+    fetchTab: async () => [], findWO: () => null, addRow: async () => ({ json: async () => ({ id: '' }) }), logMessageAudit: async () => {},   // Nov 30 2026: the Silent work order gate looks the job up; these suites have no Silent job
   }, world);
   const names = Object.keys(stubs);
   const fns = new Function(...names, D16_BLOCK + '\n' + D16_GATED + '\nreturn {' + NAMES.join(',') + '};')(...names.map(k => stubs[k]));
@@ -42,6 +44,7 @@ export function d16Deps(over) {
     smsReportRegionBlocked: async (env, rowId, check) => { rec.reports.push({ where: 'sms_destination_region', rowId, check }); },
     reportFailure: async (env, o) => { rec.reports.push(o); },
     invalidateTabCache: () => {},
+    woSilentCheck: async () => ({ blocked: false }), woSilentSkipRecord: async () => ({}),   // Nov 30 2026: no Silent job in these harnesses; test/wo-silent-mode.test.mjs drives the real gate
     // Oct 24 2026 (rule 231): smsGatedSend now also reads the per-property send switches. These are the harness defaults ("no switch is OFF", the
     // exact behavior before that build); test/property-toggles.test.mjs drives the REAL ones.
     smsPropertyGateFlags: () => ({}), ppResolveGateProperty: async () => null, propertyOwnerEmailOn: () => true,

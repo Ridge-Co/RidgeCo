@@ -30,6 +30,7 @@ function makeWorld(opts) {
   const stubs = {
     fetchConfig: async () => Object.assign({}, W.cfg), fetchTab: async (env, tab) => objs(tab), fetchTabs: async (env, ts) => ts.map(x => objs(x)),
     invalidateTabCache: () => {}, json,
+    parseJsonCell: (c, fb) => { if (c === undefined || c === null || String(c).trim() === '') return fb; try { return JSON.parse(c); } catch (e) { return fb; } },   // same contract as the worker helper, minus the report
     sheetsRequest: async (env, method, path, body) => {
       let m;
       if (method === 'GET' && path.startsWith('?fields=')) return { sheets: [...tabs.keys()].map(title => ({ properties: { title } })) };
@@ -66,8 +67,8 @@ function makeWorld(opts) {
   W.stubs = stubs;
   return W;
 }
-const names = ['fetchConfig', 'fetchTab', 'fetchTabs', 'invalidateTabCache', 'json', 'sheetsRequest', 'ensureColumns', 'addRow', 'updateRow', 'setConfigKey', 'logTelemetry', 'getMessageTemplate', 'smsGatedSend', 'sendSMS', 'gmailSendEmail', 'gmailSendEmailWithAttachment', 'inspCalStaged', 'getCalendarAccessToken', 'inspStrReadIcs', 'inspStrReadGoogle', 'schedStep', 'schedErrText', 'isStaging', 'normalizePhone', 'inspRandToken', '_utf8B64url', 'BUILD_VERSION', 'PORTAL_BASE', 'CORS', 'fetch'];
-const exportsList = ['strBuildTasks', 'strReplyWindow', 'strReplyDeadlineMs', 'strInSendWindow', 'strBrettSmsOk', 'strNextCleaner', 'strDesiredCalendar', 'strPlanCalendar', 'strCalBody', 'strIcs', 'strExternalCover', 'strSettings', 'strDaysBetween', 'strFmtDate', 'strNextDate', 'strTick', 'strCleanerPage', 'strOfferRespond', 'strCleanerMark', 'strCleanerCancel', 'strCleanerIcs', 'strAdminState', 'strAdminCleanerSave', 'strAdminAssign', 'strAdminOfferNow', 'strAdminConfig', 'strAdminAlertAck', 'strAdminPreview', 'strRunDigest', 'strBackupLine', 'strBackupPicture', 'schedRunStrCleaning', 'schedRunStrDigest', 'STR_DEFAULT_TEXTS', 'STR_BLOCK_TITLE', 'inspStrCleaningKind', 'inspEtWallToMs', 'inspEtDate', 'inspAddDays', 'strSystemAlert', 'strAdminCancelDecision', 'strPreLookback', 'strIsHeld', 'strWhyGone'];
+const names = ['parseJsonCell', 'fetchConfig', 'fetchTab', 'fetchTabs', 'invalidateTabCache', 'json', 'sheetsRequest', 'ensureColumns', 'addRow', 'updateRow', 'setConfigKey', 'logTelemetry', 'getMessageTemplate', 'smsGatedSend', 'sendSMS', 'gmailSendEmail', 'gmailSendEmailWithAttachment', 'inspCalStaged', 'getCalendarAccessToken', 'inspStrReadIcs', 'inspStrReadGoogle', 'schedStep', 'schedErrText', 'isStaging', 'normalizePhone', 'inspRandToken', '_utf8B64url', 'BUILD_VERSION', 'PORTAL_BASE', 'CORS', 'fetch'];
+const exportsList = ['strBuildTasks', 'strReplyWindow', 'strReplyDeadlineMs', 'strInSendWindow', 'strBrettSmsOk', 'strNextCleaner', 'strDesiredCalendar', 'strPlanCalendar', 'strCalBody', 'strIcs', 'strExternalCover', 'strSettings', 'strDaysBetween', 'strFmtDate', 'strNextDate', 'strTick', 'strCleanerPage', 'strOfferRespond', 'strCleanerMark', 'strCleanerCancel', 'strCleanerIcs', 'strAdminState', 'strAdminCleanerSave', 'strAdminAssign', 'strAdminOfferNow', 'strAdminConfig', 'strAdminAlertAck', 'strAdminPreview', 'strRunDigest', 'strBackupLine', 'strBackupPicture', 'schedRunStrCleaning', 'schedRunStrDigest', 'STR_DEFAULT_TEXTS', 'STR_BLOCK_TITLE', 'inspStrCleaningKind', 'inspEtWallToMs', 'inspEtDate', 'inspAddDays', 'strSystemAlert', 'strAdminCancelDecision', 'strPreLookback', 'strIsHeld', 'strWhyGone', 'strAdminMoveDate', 'strChangePreview'];
 function build(W) {
   const F = new Function(...names, realFns + '\n' + realConsts + '\n' + block + '\nreturn {' + exportsList.join(',') + '};');
   return F(...names.map(n => W.stubs[n]));
@@ -539,6 +540,51 @@ function strHeldNote(r) { return /^CANCEL HELD/.test(String((r && r.Note) || '')
   t("promo: the offer shows on Kayla's page", pg.ok && pg.offers.some(o => String(o.id) === String(po.ID)), pg.offers);
   d = await resJson(E.strOfferRespond({}, { k: KAYLA, offer_id: po.ID, action: 'accept' }));
   t('promo: Kayla accepts and is assigned', d.ok && d.result === 'accepted' && rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === o21.Task_Key).Assigned_Cleaner_ID === '2', d);
+}
+{
+  // ── Nov 30 2026: move ONE clean to another day inside its window (Kayla took Wed Dec 16, Gina can do Thu Dec 17 = arrival day) ──
+  const KEY = 'milam-ridge|prearrival|2026-12-17', PREV = { start: '2026-12-09', end: '2026-12-13', guest: 'Prev' }, NEXT = { start: '2026-12-17', end: '2026-12-20', guest: 'Next' };
+  const fx = stays => JSON.stringify({ stays, cleaning: [] });
+  const setRow = (W, tab, pred, f) => { const [h, ...rows] = W.tabs.get(tab); const i = rows.findIndex(r => pred(Object.fromEntries(h.map((k, j) => [k, r[j] || ''])))); for (const [k, v] of Object.entries(f)) W.tabs.get(tab)[i + 1][h.indexOf(k)] = v; };
+  const row = W => rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === KEY);
+  const mk = async (asg) => { const W = makeWorld(); seed(W, { STR_GUARD_FIXTURE: fx([PREV, NEXT]) }); const E = build(W); clock = at(E, '2026-11-30', '10:00'); await E.strTick({}, {}); if (asg) setRow(W, 'STR_Turnovers', x => x.Task_Key === KEY, { Status: 'covered', Assigned_Cleaner_ID: asg, Assigned_Via: 'offer' }); return { W, E }; };
+  const { W, E } = await mk('2');
+  t('move: the pre-arrival clean for the Dec 17 arrival starts on Wed Dec 16 with Kayla on it', row(W) && row(W).Date === '2026-12-16' && row(W).Status === 'covered' && row(W).Assigned_Cleaner_ID === '2', row(W));
+  const sms0 = W.sms.length, em0 = W.emails.length, br0 = W.brett.length;
+  let m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-17', preview: true }));
+  t('move preview: says what would change, warns Kayla is not told, writes nothing', m.ok && m.preview && m.from === '2026-12-16' && m.to === '2026-12-17' && m.warnings.some(w => /Kayla has NOT been told/.test(w)) && row(W).Date === '2026-12-16', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-18' }));
+  t('move: a day outside the empty-house window is refused', !m.ok && m.error === 'out_of_window' && row(W).Date === '2026-12-16', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-15' }));
+  t('move: the day before the window starts (a guest may be in the house) is refused', !m.ok && m.error === 'out_of_window', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-16' }));
+  t('move: same date changes nothing', m.ok && m.already === true && row(W).Date === '2026-12-16', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: 'milam-ridge|prearrival|2099-01-01', new_date: '2026-12-17' }));
+  t('move: unknown turnover is a clean 404', !m.ok && m.error === 'not_found', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: 'tomorrow' }));
+  t('move: a bad date is refused', !m.ok && m.error === 'bad_date', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-17' }));
+  t('move: applied - row is now Thu Dec 17, window and cleaner untouched, Note says where it came from', m.ok && !m.preview && row(W).Date === '2026-12-17' && row(W).Win_Start === '2026-12-16' && row(W).Status === 'covered' && row(W).Assigned_Cleaner_ID === '2' && /moved from Wed, Dec 16/.test(row(W).Note), { m, r: row(W) });
+  t('move: NOBODY is texted, emailed or alerted by the move itself', W.sms.length === sms0 && W.emails.length === em0 && W.brett.length === br0, { sms: W.sms.slice(sms0), em: W.emails.slice(em0) });
+  t('move: the change is in the log', rowsOf(W, 'STR_Log').some(l => l.Event === 'date_moved' && /Dec 16 -> Thu, Dec 17/.test(l.Detail)), rowsOf(W, 'STR_Log').slice(-3));
+  for (let i = 0; i < 4; i++) { clock += 20 * 60000; await E.strTick({}, {}); }
+  clock = at(E, '2026-12-01', '10:00'); await E.strTick({}, {}); clock += 20 * 60000; await E.strTick({}, {});
+  t('move: later scheduler runs do NOT put the date back, and Kayla stays assigned', row(W).Date === '2026-12-17' && row(W).Status === 'covered' && row(W).Assigned_Cleaner_ID === '2', row(W));
+  const st = await resJson(E.strAdminState({}, {}));
+  const tk = (st.tasks || []).find(x => x.key === KEY);
+  t('move: the board state shows Dec 17 and the window the date picker needs', tk && tk.date === '2026-12-17' && tk.label === 'Thu, Dec 17' && tk.win_start === '2026-12-16' && tk.win_end === '2026-12-17', tk);
+  const pv = await resJson(E.strChangePreview({}, { action: 'swap', cleaner_id: '1', task_keys: [KEY] }));
+  const texts = (pv.recipients || []).map(r => r.text).join(' || ');
+  t('then Swap to Gina: both texts say Dec 17 and never Dec 16', pv.ok && (pv.recipients || []).length === 2 && /Dec 17/.test(texts) && !/Dec 16/.test(texts), texts);
+  t('swap preview: Gina gets the assignment and Kayla the backup text', (pv.recipients || []).some(r => r.kind === 'new' && r.name === 'Regina Seville') && (pv.recipients || []).some(r => r.kind === 'back' && r.first === 'Kayla'), (pv.recipients || []).map(r => r.kind + ':' + r.name));
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-16' }));
+  t('move back to Dec 16 works the same way', m.ok && row(W).Date === '2026-12-16', m);
+  setRow(W, 'STR_Turnovers', x => x.Task_Key === KEY, { Note: 'CANCEL HELD - waiting for Brett: test' });
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-17' }));
+  t('move: a clean waiting on a keep-or-cancel answer is not moved', !m.ok && m.error === 'held' && row(W).Date === '2026-12-16', m);
+  setRow(W, 'STR_Turnovers', x => x.Task_Key === KEY, { Note: '', Status: 'cancelled' });
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-17' }));
+  t('move: a cancelled clean is not moved', !m.ok && m.error === 'cancelled', m);
 }
 Date.now = realNow;
 console.log(`\nstr-cleaning: ${pass} passed, ${fail} failed`);
