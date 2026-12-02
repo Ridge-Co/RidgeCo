@@ -105,6 +105,11 @@
     return fetch(API + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' }).then(function (r) { return r.text().then(function (t) { var j = null; try { j = JSON.parse(t); } catch (e) { j = null; } return { status: r.status, j: j }; }); });
   }
   function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 120); banner(); }
+  /** Background syncs must never redraw the page under someone who is typing (Dec 2 2026): a redraw replaces every input, so the text, cursor and keyboard were lost.
+   *  While a field has focus the redraw waits; it runs shortly after the person leaves the field (the delay lets a tap on a button land first). Nothing is skipped: the data is already saved. */
+  function editing() { var a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || !!(a && a.isContentEditable); }
+  function softRender() { if (editing()) { S.renderPending = true; return; } S.renderPending = false; render(); }
+  document.addEventListener('focusout', function () { if (S.renderPending) setTimeout(function () { if (S.renderPending && !editing()) { S.renderPending = false; render(); } }, 700); });
   function push() {
     if (pushing || !S.outbox.length || !S.session) return Promise.resolve();
     if (!navigator.onLine) { banner(); return Promise.resolve(); }
