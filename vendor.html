@@ -2577,7 +2577,7 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo, attemp
       // Additional-work photos carry the item they belong to; every other upload is unchanged.
       if (opts && opts.addonItem !== undefined && opts.addonItem !== null) logBody.addon_item = opts.addonItem;
       var logP = api('POST', '/log-attachment', logBody);
-      logP.catch(function(){});
+      logP.catch(function(e){ if (window.hubReportFailure) window.hubReportFailure('vendor_additional_work_photo_attach', String((e && e.message) || e), { wo_id: woId, file_name: file.name }); });   // the additional-work flow (awUploadAll) still uses this path; it also hears about it through opts.onDone
 
       var isVideo = file.type.startsWith('video/');
       var icon = fileType === 'after' ? '\u2705' : fileType === 'before' ? '📷' :
