@@ -626,6 +626,7 @@ const _hubWorkerCore = {
         if (path === '/units')                  return await getSheet(env, 'Units');
         if (path === '/tenants')                return await getSheet(env, 'Tenants');
         if (path === '/owners')                 return await getSheet(env, 'Owners');
+        if (path === '/vendors/w9-check')       return await w9CheckRoute(env, url);   // queue #263: admin only (in no PUBLIC_PATHS / ROLE_SCOPES list)
         if (path === '/vendors')                return await getSheet(env, 'Vendors');
         if (path === '/workorders')             return await getWorkOrdersList(env, url);
         if (path === '/wo-tenants')             return await listWOTenants(env, url);
@@ -22936,6 +22937,7 @@ async function schedRunDailyQbSync(env, jobCtx, opts) {
 async function schedRunWeeklyReview(env, deliver) {
   const errors = [];
   const r = await schedStep('weekly_review', () => runWeeklyReview(env, { deliver: !!deliver, trigger: 'cron' }), errors);
+  if (deliver) await schedStep('w9_check', () => w9WeeklyStep(env), errors);   // queue #263: its own step, so the review still runs and sends if this one fails
   if (r && r.logged === false) errors.push({ step: 'weekly_review', error: 'review ran but its Ops_Review_Log history row did not save' + (r.logged_error ? ': ' + r.logged_error : '') });
   if (r && r.delivery && r.delivery.reason === 'error') errors.push({ step: 'weekly_review', error: 'delivery failed: ' + (r.delivery.error || 'unknown') });
   return { ok: !errors.length, errors, detail: r ? { logged: r.logged, delivery: r.delivery } : null };
@@ -28248,6 +28250,108 @@ async function ownerSummarySend(env, body) {
   try { await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_summary_send', Skill_Or_Endpoint: '/owner-summary/send', Success: 'TRUE', Notes: `summary=${row.ID} owner=${row.Owner_ID}`.slice(0, 300) }); }
   catch (e) { return json({ ok: true, id: row.ID, status: 'Sent', warnings: ['sent, but the telemetry row failed: ' + schedErrText(e)] }); }
   return json({ ok: true, id: row.ID, status: 'Sent', sent_at: sentAt });
+}
+
+// ── W-9 CHECK (queue #263, Phase 1, Dec 2 2026) ──────────────────────────────────────────────────────────────────────────
+// Which vendors were paid enough this year to need a 1099-NEC but have no W-9 / tax ID on file? READ ONLY: two to a few QuickBooks reads (the vendor list and this
+// year's BillPayments), the Hub's Vendors tab, one Config read. Nothing is written, nothing is sent to a vendor (Phase 2, GATED). A tax ID VALUE is never read into
+// the answer, logged or emailed: only on_file true/false and WHERE the evidence is (hub_typed / hub_document / quickbooks).
+// QuickBooks does not reliably return TaxIdentifier on read (see vendorOnboardingComplete). So the check handles all three cases: if QuickBooks returns it (even masked),
+// that counts as on file; if it returns it for NO vendor, a vendor with no Hub evidence is labelled "check QuickBooks" instead of "missing".
+// Settings (Config): w9_threshold (default 2000 for 2026 and later, 600 before; confirm with the accountant), w9_check_enabled (blank or TRUE = on, FALSE = off).
+const W9_CLOSE_RATIO = 0.75;
+const W9_QB_PAGE = 1000, W9_QB_MAX_PAGES = 10;
+// PURE
+function w9Threshold(cfg, year) {
+  const n = Number(String((cfg && cfg.w9_threshold) || '').replace(/[^0-9.]/g, ''));
+  if (isFinite(n) && n > 0) return n;
+  return Number(year) >= 2026 ? 2000 : 600;
+}
+function w9Enabled(cfg) { return String((cfg && cfg.w9_check_enabled) || '').trim().toUpperCase() !== 'FALSE'; }
+// PURE. hubVendors: Vendors rows. qbVendors: QuickBooks Vendor objects. payments: [{ vendor, amount, date, pay_type }] (BillPayments).
+// Returns { rows, close_count, over_count, qb_tax_visible, not_linked }. A card payment is left out (the card company reports it).
+function w9CheckCompute(hubVendors, qbVendors, payments, opts) {
+  opts = opts || {};
+  const year = String(opts.year), threshold = Number(opts.threshold), closeAt = threshold * W9_CLOSE_RATIO;
+  const filled = (x) => String(x == null ? '' : x).trim() !== '';
+  const qbById = new Map(); for (const q of (qbVendors || [])) qbById.set(String(q.Id), q);
+  const qbTaxVisible = (qbVendors || []).some(q => filled(q && q.TaxIdentifier));
+  const paid = new Map();
+  for (const p of (payments || [])) {
+    if (!p || String(p.date || '').slice(0, 4) !== year) continue;
+    if (String(p.pay_type || '').toLowerCase() === 'creditcard') continue;
+    const amt = Number(p.amount); if (!isFinite(amt) || amt <= 0) continue;
+    paid.set(String(p.vendor), (paid.get(String(p.vendor)) || 0) + amt);
+  }
+  const linked = new Set(), rows = [];
+  for (const v of (hubVendors || [])) {
+    const qid = String(v.QBO_Vendor_ID || '').trim(); if (!qid) continue;
+    linked.add(qid);
+    const total = Math.round((paid.get(qid) || 0) * 100) / 100;
+    if (total < closeAt) continue;
+    const q = qbById.get(qid);
+    const evidence = { hub_typed: filled(v.Tax_ID), hub_document: filled(v.Tax_ID_Document_URL), quickbooks: !!(q && filled(q.TaxIdentifier)) };
+    if (evidence.hub_typed || evidence.hub_document || evidence.quickbooks) continue;
+    rows.push({ vendor_id: String(v.ID || ''), name: String(v.Name || v.Company || ('Vendor ' + v.ID)), active: String(v.Active || '').toUpperCase() !== 'FALSE', paid: total,
+      group: total >= threshold ? 'over' : 'close', status: qbTaxVisible ? 'missing' : 'check_quickbooks', on_file: false, evidence });
+  }
+  rows.sort((a, b) => b.paid - a.paid);
+  const notLinked = [];
+  for (const [vid, total] of paid) if (!linked.has(vid) && total >= threshold) { const q = qbById.get(vid); notLinked.push({ name: String((q && q.DisplayName) || ('QuickBooks vendor ' + vid)), paid: Math.round(total * 100) / 100 }); }
+  notLinked.sort((a, b) => b.paid - a.paid);
+  return { rows, over_count: rows.filter(r => r.group === 'over').length, close_count: rows.filter(r => r.group === 'close').length, qb_tax_visible: qbTaxVisible, not_linked: notLinked };
+}
+// IO. One QuickBooks query, all pages. A QuickBooks error or a runaway row count THROWS: a failed read is never "nobody missing".
+async function w9QbQueryAll(env, token, sql, key) {
+  const out = [];
+  for (let page = 0; page < W9_QB_MAX_PAGES; page++) {
+    const r = await qbApi(env, `query?query=${encodeURIComponent(sql + ` startposition ${page * W9_QB_PAGE + 1} maxresults ${W9_QB_PAGE}`)}&minorversion=73`, 'GET', null, token);
+    if (!r || r.Fault) throw new Error('QuickBooks refused the ' + key + ' query' + (r && r.Fault && r.Fault.Error && r.Fault.Error[0] ? ': ' + String(r.Fault.Error[0].Message || r.Fault.Error[0].Detail || '').slice(0, 160) : ''));
+    const rows = (r.QueryResponse && r.QueryResponse[key]) || [];
+    out.push(...rows);
+    if (rows.length < W9_QB_PAGE) return out;
+  }
+  throw new Error('QuickBooks returned more than ' + (W9_QB_PAGE * W9_QB_MAX_PAGES) + ' ' + key + ' rows; the check stopped rather than show a partial list');
+}
+// IO. -> { ok, enabled, year, threshold, as_of, ...compute } or { ok:false, error }. Never throws.
+async function w9Check(env, year) {
+  const y = /^\d{4}$/.test(String(year || '')) ? String(year) : etDateString(new Date()).slice(0, 4);
+  try {
+    const cfg = await fetchConfig(env);
+    const threshold = w9Threshold(cfg, y);
+    if (!w9Enabled(cfg)) return { ok: true, enabled: false, year: y, threshold, rows: [], over_count: 0, close_count: 0, not_linked: [], as_of: new Date().toISOString() };
+    const vendors = await fetchTab(env, 'Vendors');
+    const token = await qbAccessToken(env);
+    const qbVendors = await w9QbQueryAll(env, token, 'select Id, DisplayName, Vendor1099, TaxIdentifier, Active from Vendor', 'Vendor');
+    const bp = await w9QbQueryAll(env, token, `select Id, VendorRef, TotalAmt, TxnDate, PayType from BillPayment where TxnDate >= '${y}-01-01' and TxnDate <= '${y}-12-31'`, 'BillPayment');
+    const payments = bp.map(p => ({ vendor: p.VendorRef && p.VendorRef.value, amount: p.TotalAmt, date: p.TxnDate, pay_type: p.PayType }));
+    return { ok: true, enabled: true, year: y, threshold, as_of: new Date().toISOString(), ...w9CheckCompute(vendors, qbVendors, payments, { year: y, threshold }) };
+  } catch (e) { return { ok: false, year: y, error: schedErrText(e), as_of: new Date().toISOString() }; }
+}
+// GET /vendors/w9-check?year=YYYY  Admin only (in no PUBLIC_PATHS / ROLE_SCOPES list). Returns presence only, never a tax ID value.
+async function w9CheckRoute(env, url) {
+  const r = await w9Check(env, url && url.searchParams && url.searchParams.get('year'));
+  return json(r, r.ok ? 200 : 502);
+}
+// PURE. The Monday email text, or '' when there is nothing to say.
+function w9EmailText(r) {
+  if (!r) return '';
+  if (r.ok === false) return `W-9 check could not run: ${String(r.error || 'unknown reason').slice(0, 200)}. Open Vendors > Missing W-9 in the Hub and tap Retry.`;
+  if (!r.enabled || !r.over_count) return '';
+  const over = r.rows.filter(x => x.group === 'over');
+  const names = over.slice(0, 8).map(x => x.name).join(', ') + (over.length > 8 ? ` and ${over.length - 8} more` : '');
+  return `${over.length} vendor${over.length === 1 ? '' : 's'} paid $${r.threshold} or more in ${r.year} ${over.length === 1 ? 'has' : 'have'} no W-9 on file: ${names}. Open Vendors > Missing W-9 in the Hub.`;
+}
+// Scheduler step (inside review_mon). Sends ONE email to Brett only when there is something to say; a failed check says so (and is a telemetry row), it never goes quiet.
+async function w9WeeklyStep(env) {
+  const r = await w9Check(env, null);
+  const text = w9EmailText(r);
+  if (r.ok === false) { try { await logTelemetry(env, { Source: 'worker', Job_Type: 'w9_check', Skill_Or_Endpoint: 'w9WeeklyStep', Success: 'FALSE', Notes: 'W-9 check could not run: ' + String(r.error).slice(0, 200) }); } catch (e) { console.error('w9 telemetry row failed', e); } }
+  if (!text) return { sent: false, reason: r.enabled === false ? 'disabled' : 'nothing to report' };
+  const cfg = await fetchConfig(env);
+  const sent = await gmailSendEmail(env, { to: cfg.admin_email || SMS_DC_DEFAULT_TO, subject: 'Ridge Co: W-9 check', html: '<p>' + _escHtml(text) + '</p>' });
+  if (!sent || !sent.sent) throw new Error('W-9 email did not send: ' + String((sent && (sent.reason || sent.error)) || 'unknown'));
+  return { sent: true, over: r.over_count || 0, failed_check: r.ok === false };
 }
 
 // ── VENDOR ONBOARDING — Phase 1 (Sep 23 2026, VENDOR_ONBOARDING_BANKING_BUILD_BRIEF_v1.0) ──
