@@ -101,6 +101,7 @@ t('locked: a live Invoice_Review row locks it', F.invoiceV2LockedReason({ ID: 'B
 // pins
 const minDescJs = /var MIN_DESC = (\d+)/.exec(jsrc);
 t('MIN_DESC is the same in the portal and the Worker', minDescJs && /const INVOICE_V2_MIN_DESC = (\d+)/.exec(wsrc)[1] === minDescJs[1]);
+const src = (name) => grab(wsrc, name);
 t('route: replace / withdraw / review are wired', ['/vendor-bill/replace', '/vendor-bill/withdraw', '/vendor-bill/review'].every(p => wsrc.includes("path === '" + p + "'")));
 t('review is in no portal role scope', !/ROLE_SCOPES[\s\S]{0,6000}'\/vendor-bill\/review'/.test(wsrc.slice(wsrc.indexOf('const ROLE_SCOPES'), wsrc.indexOf('const ROLE_SCOPES') + 6000)));
 t('addVendorBill hands off to v2 first', /async function addVendorBill\(env, body\) \{[^]{0,400}invoiceV2Add\(env, body\)/.test(wsrc));
