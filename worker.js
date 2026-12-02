@@ -43002,6 +43002,7 @@ async function qbSendCombinedInvoice(env, ctx) {
           if (!billId) errors.push('Bill (' + rb.vendDisplay + '): ' + (qbFault(br) || 'unknown error'));
           else {
             rb.billDocAssigned = (br.Bill && br.Bill.DocNumber) || '';
+            rb.bcPosted = true;   // the back-charge line IS on a QuickBooks bill now: never release it
             if (rb.dep) await woDepositMarkApplied(env, wo.WO_ID || wo.ID || rb.row.WO_ID, rb.dep, { id: billId, number: rb.billDocAssigned }, warnings, '/qb/send-invoice');
             if (rb.bcPlan.appliedTotal > 0) {
               const bcFail = await backchargeMarkApplied(env, rb.bcPlan.items, { id: billId, number: rb.billDocAssigned });
