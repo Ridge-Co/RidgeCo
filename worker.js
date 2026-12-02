@@ -42378,7 +42378,7 @@ async function qbSendCombinedInvoice(env, ctx) {
       }
       rb.pad = money2(+rb.row.Instant_Pad || 0);
       rb.creditAvail = creditLeft.get(String(rb.row.Vendor_ID)) || 0;
-      rb.bcPlan = planBackchargeLines(money2(rb.vendorCost - (rb.credit || 0) - (rb.dep ? rb.dep.amount : 0)), rb.bcRows, trade.expense);
+      rb.bcPlan = planBackchargeLines(money2(rb.vendorCost - (rb.credit || 0) - (rb.dep ? rb.dep.amount : 0)), rb.bcRows.filter(r => !bcClaimed.has(String(r.ID))), trade.expense);   // rows an earlier bill in this group already took are skipped
       rb.bcPlan.items.forEach(it => { if (it.applied > 0) bcClaimed.add(String(it.id)); });
       if (rb.bcPlan.appliedTotal > 0) warnings.push(`Back-charge: $${rb.bcPlan.appliedTotal.toFixed(2)} will come off ${rb.vendDisplay}'s bill as a negative line.`);
       if (rb.bcPlan.unappliedTotal > 0) warnings.push(`⚠ $${rb.bcPlan.unappliedTotal.toFixed(2)} of ${rb.vendDisplay}'s back-charges won't fit — the bill is floored at $0. The rest stays on the back-charge as "not recovered".`);
