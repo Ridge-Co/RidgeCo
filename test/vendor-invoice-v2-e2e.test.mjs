@@ -163,6 +163,8 @@ t('flat double tap returns the first bill (no second payable bill)', r.status ==
 const flatBill = rowsOf('Vendor_Bills').find(b => b.WO_ID === 'WO-2' && b.Active !== 'FALSE');
 r = await call('POST', '/vendor-bill/replace', V1, Object.assign(flatB({ Flat_Rate: '250' }), { bill_id: flatBill.ID }));
 t('lowering a flat amount edits in place', r.status === 200 && rowsOf('Vendor_Bills').find(b => b.ID === flatBill.ID).Total === '250.00', r.json);
+r = await call('POST', '/time-entry/add', V1, { wo_id: 'WO-1', entered_by: 'Vee One', entered_by_id: 'V1', role: 'vendor', start_datetime: '2026-11-22T14:00:00Z', duration_minutes_raw: 60, invoice_description: 'Checked the valve', billable: 'TRUE', hourly_rate: 900 });
+t('a v2 vendor cannot set their own pay rate', r.status === 200 && Number(r.json.hourly_rate) === 50, r.json);
 // receipt cap
 r = await call('POST', '/receipt/add', V1, { wo_id: 'WO-1', amount: 30, receipt_total: 20, description: 'x', store: 'HD', date: '2026-11-16', added_by: 'Vee One', added_by_id: 'V1', role: 'vendor', payment_source: 'company_card' });
 t('charge over the receipt total is refused with Spanish', r.status === 422 && r.json.error_es, r.json);
