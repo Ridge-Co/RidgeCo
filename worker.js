@@ -42846,6 +42846,28 @@ async function qbSendCombinedInvoice(env, ctx) {
       return json({ ok: false, error: 'Could not save the billing decision on this review row (' + String((e && e.message) || e).slice(0, 140) + ') — nothing was sent to QuickBooks.', warnings }, 500);
     }
 
+    // Two-phase claim (Dec 2 2026), per vendor bill: reserve every planned back-charge ('applying' + that review row) and read it back BEFORE anything is
+    // written to QuickBooks. A claim that cannot be saved refuses the whole send (503, nothing written). A bill that never posts releases its rows; a bill that
+    // posts but whose final marking fails leaves them 'applying' so no later bill takes them again.
+    const bcReleaseUnposted = async (rb) => {
+      if (!rb.bcClaimItems || !rb.bcClaimItems.length || rb.bcPosted) return;
+      const rf = await backchargeRelease(env, rb.bcClaimItems);
+      if (rf.length) warnings.push(`⚠ The back-charge reservation for ${rb.vendDisplay}'s bill could not be released (${backchargeFailureText(rf)}). Back-charge ${rb.bcClaimItems.map(it => '#' + it.id).join(', ')} stays "applying" — nothing else will take it; release it with POST /backcharge/resolve once you have checked QuickBooks.`);
+    };
+    for (const rb of rowBuilds) {
+      rb.bcClaimItems = (rb.bcPlan && rb.bcPlan.appliedTotal > 0) ? rb.bcPlan.items.filter(it => it.applied > 0) : [];
+      rb.bcPosted = false;
+    }
+    for (const rb of rowBuilds) {
+      if (!rb.bcClaimItems.length) continue;
+      const cf = await backchargeClaim(env, rb.bcClaimItems, rb.row.ID);
+      if (cf.length) {
+        const undoFail = [];
+        for (const rb2 of rowBuilds) { if (rb2.bcClaimItems.length) undoFail.push(...await backchargeRelease(env, rb2.bcClaimItems)); }
+        return json({ ok: false, error: 'Back-charges could not be reserved (' + backchargeFailureText(cf).slice(0, 200) + ') — nothing was sent to QuickBooks, so no vendor is paid in full by mistake. Retry.' + (undoFail.length ? ' ⚠ The reservation could not be fully undone (' + backchargeFailureText(undoFail).slice(0, 200) + '); a row may show as "applying" — resolve it from the back-charge panel.' : ''), warnings }, 503);
+      }
+    }
+
     const token = await qbAccessToken(env);
     const errors = [];
 
