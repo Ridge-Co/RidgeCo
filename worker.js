@@ -15141,6 +15141,7 @@ async function invoiceV2Replace(env, body) {
     await softFail(env, 'invoiceV2Replace:verify', new Error(problem), { severity: restored ? 'P1' : 'P0', ref: billId, source: 'write', context: 'an edit of a v2 invoice failed (' + (restored ? 'the old invoice was put back' : 'COULD NOT PUT THE OLD INVOICE BACK: check bill ' + billId) + ')' });
     return invoiceV2Refuse(500, 'save_failed', 'The change was not saved. Try again.', 'El cambio no se guardó. Intente de nuevo.');
   }
+  if (plan.status === 'submitted' && String(bill.Status || '').toLowerCase() !== 'submitted') await invoiceV2AfterPayable(env, vendorId, plan.fields, '/vendor-bill/replace');
   return json({ success: true, id: billId, replaced: true, status: plan.status, waiting_review: plan.status === 'waiting_review', reasons: plan.check.reasons, total: plan.fields.Total });
 }
 // PURE-ish: why a bill can no longer be edited by the vendor ('' = editable). Locked once Brett approved it or it sits in Invoice_Review.
