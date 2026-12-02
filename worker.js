@@ -16189,6 +16189,7 @@ async function approveInvoiceReviewBulk(env, body) {
     if (bill_id) {
       const rowIndex = vbBody.findIndex(r => r[_idcVB] === String(bill_id));
       if (rowIndex === -1) { results.push({ bill_id, wo_id, success: false, error: 'Vendor bill not found' }); continue; }
+      { const _bo = {}; vbHeaders.forEach((h, i) => { _bo[h] = vbBody[rowIndex][i]; }); if (!vendorBillBillable(_bo)) { results.push({ bill_id, wo_id, success: false, error: 'Bill ' + bill_id + ' is ' + (_bo.Status || 'not submitted') + ' and cannot be approved (waiting invoices need Approve / Decline first).', code: 'bill_not_approvable' }); continue; } }   // Dec 1 2026, invoice v2
       const sheetRow = rowIndex + 2;
       const fields = {
         Status: 'reviewed', Job_Type: a.job_type || 'standard', Own_Materials: a.own_materials || '0',
