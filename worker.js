@@ -15097,8 +15097,7 @@ async function invoiceV2Add(env, body) {
     if (WOStatus.sets.FIELD_OPEN.includes(plan.wo.Status)) await updateWOFields(env, woId, { Status: 'Complete', Completed_Date: plan.wo.Completed_Date || new Date().toISOString().split('T')[0] });
   } catch (e) { await softFail(env, 'invoiceV2Add:markComplete', e, { severity: 'P1', ref: woId, source: 'write', context: 'the bill saved but the Work Order was not moved to Complete' }); }
   if (plan.status === 'submitted') {   // a bill waiting on Brett is not payable yet, so no QuickBooks match and no "received" email until he approves
-    try { await autoMatchVendorToQbo(env, vendorId, '/vendor-bill/add'); } catch (e) { await softFail(env, 'invoiceV2Add:qboMatch', e, { severity: 'P1', ref: vendorId, source: 'qbo', context: 'the bill saved but the vendor could not be matched to QuickBooks' }); }
-    try { await sendVendorInvoiceConfirmationEmail(env, plan.fields); } catch (e) { /* silent-ok: the confirmation email reports its own failure at P0 */ }
+    await invoiceV2AfterPayable(env, vendorId, plan.fields, '/vendor-bill/add');
   }
   return json({ success: true, id: billId, status: plan.status, waiting_review: plan.status === 'waiting_review', reasons: plan.check.reasons, total: plan.fields.Total, photo_check_failed: plan.check.photoCheckFailed });
 }
