@@ -2612,6 +2612,7 @@ if (window.RCUpload) {
     uploader: function() { return (window.session && session.vendor_id) ? String(session.vendor_id) : ''; },
     t: function(s) { return esT(s); },
   });
+  RCUpload.ready.then(_upRedrawQueued);   // the saved photos are known now: put their cards back on the lists already on screen
   RCUpload.onChange(function(ev) {
     var r = ev && ev.row, card = r && _upCards[r.id];
     if (card) _upCardUpdate(card, r);
