@@ -107,9 +107,9 @@ r = await L.hbFetchHome({ GITHUB_READ_TOKEN: 'x'.repeat(20) }, async () => ({ ok
 t('fetch: HTTP 404 = error naming the status', r.ok === false && /404/.test(r.error), r);
 r = await L.hbFetchHome({ GITHUB_READ_TOKEN: 'x'.repeat(20) }, async () => ({ ok: true, status: 200, text: async () => 'not json' }));
 t('fetch: invalid JSON = error', r.ok === false && /JSON/.test(r.error), r);
-let seenHdr;
-r = await L.hbFetchHome({ GITHUB_READ_TOKEN: 'tok' }, async (u, o) => { seenHdr = o.headers; return { ok: true, status: 200, text: async () => JSON.stringify(done) }; });
-t('fetch: good answer parsed; token sent as Bearer', r.ok === true && r.status.state === 'done' && seenHdr.Authorization === 'Bearer tok');
+let seenHdr, seenUrl;
+r = await L.hbFetchHome({ GITHUB_READ_TOKEN: 'tok' }, async (u, o) => { seenHdr = o.headers; seenUrl = u; return { ok: true, status: 200, text: async () => JSON.stringify(done) }; });
+t('fetch: good answer parsed; token sent as Bearer', r.ok === true && r.status.state === 'done' && seenHdr.Authorization === 'Bearer tok' && seenUrl === 'https://api.github.com/repos/brett332/data/contents/home/status.json');
 r = await L.hbFetchHome({ GITHUB_READ_TOKEN: 'tok' }, async () => { throw new Error('network down'); });
 t('fetch: thrown error is returned, not thrown', r.ok === false && /network down/.test(r.error));
 
