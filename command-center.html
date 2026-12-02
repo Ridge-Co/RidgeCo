@@ -2,9 +2,15 @@
 <html lang="en">
 <head>
 <script src="test-login.js"></script>
+<script src="failure-reporter.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>BrettOS — Command Center</title>
+<script src="wo-status.js"></script>
+<script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
+<link rel="stylesheet" href="rc-ui.css?v=1" onerror="document.documentElement.setAttribute('data-rc-css-failed','1')">
+<script src="rc-ui.js?v=1"></script>
+<script data-rc-ui-guard>if (typeof RC === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div role="alert" style="background:#b42318;color:#fff;padding:12px 16px;font:600 15px sans-serif;position:relative;z-index:99999">A shared file (rc-ui.js) did not load, so this page cannot run. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <style>
   :root{
     --bg:#e9ebef;--card:#fff;--ink:#0e1621;--muted:#5b6672;--line:#d8dce2;
@@ -49,6 +55,13 @@
   .rtag{display:inline-block;font-size:10px;font-weight:800;padding:2px 7px;border-radius:6px;margin:0 5px 3px 0;white-space:nowrap}
   .rtag.wait{background:var(--bluebg);color:var(--blue)} .rtag.due{background:var(--redbg);color:var(--red)}
   .rtag.cash{background:var(--greenbg);color:var(--green)} .rtag.cost{background:var(--amberbg);color:var(--amber)}
+  /* tenant RSVP badge on the Today's deliveries card: Declined is the loudest */
+  .rsvp{display:inline-block;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px;margin:0 5px 3px 0;white-space:nowrap;background:#eef1f5;color:var(--muted)}
+  .rsvp.yes{background:var(--greenbg);color:#14532d} .rsvp.unsure{background:var(--amberbg);color:#7a4b00}
+  .rsvp.no{background:var(--red);color:#fff;font-size:12px;padding:3px 10px}
+  .rsvp.no.past{background:var(--redbg);color:#8a1f14;font-size:11px;padding:2px 8px}
+  .row2.rsvp-declined{border-left:4px solid var(--red);padding-left:8px;background:#fff5f4}
+  .rsvp-note{display:block;margin-top:3px;padding:4px 8px;border-left:3px solid #d5dae1;background:#f8f9fb;border-radius:0 6px 6px 0;font-size:12px;color:var(--ink,#222);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
   .vtag{font-size:10px;font-weight:800;color:#42505e;background:#eef0f3;padding:3px 8px;border-radius:20px;flex:none;margin-top:1px}
   .btns{display:flex;gap:8px;margin-top:12px}
   .btn{flex:1;border:none;border-radius:11px;padding:11px;font-size:13.5px;font-weight:700}
@@ -68,10 +81,33 @@
   .sheet .r{display:flex;gap:8px}.sheet .r button{flex:1;border:none;border-radius:11px;padding:12px;font-weight:700}
   .cancel{background:#eef0f3;color:#42505e}.confirm{background:var(--red);color:#fff}.confirm:disabled{opacity:.4;cursor:not-allowed}
 </style>
+<style id="aging-card-css">
+/* Queue #181 aging card: shared parts (.rc-card, .rc-chip, .rc-btn) plus these few layout rules, written with rc-ui tokens only (no new color, size, radius or shadow). */
+#aging-slot{margin:10px 0}
+.aging-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--rc-s2)}
+.aging-chip{min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:var(--rc-s2) var(--rc-s1)}
+.aging-chip b{font-size:var(--rc-fs-lg);line-height:1.2}
+.aging-row{display:block;min-height:44px;padding:var(--rc-s2) 0;border-top:1px solid var(--rc-border);color:var(--rc-text);text-decoration:none;font-size:var(--rc-fs-body);overflow-wrap:anywhere}
+.aging-row small{display:block;font-size:var(--rc-fs-sm);color:var(--rc-muted)}
+.aging-row:focus-visible{outline:2px solid var(--rc-accent);outline-offset:2px}
+.aging-more{display:none}
+</style>
 <style id="mobile-input-font">
 /* Ops_Build_Queue #96 (Oct 9 2026): inputs must be >=16px on touch screens or Android/iOS zoom the page on focus. Mouse/desktop density unchanged. */
 @media (hover:none) and (pointer:coarse){
   input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=submit]):not([type=button]):not([type=image]),select,textarea{font-size:16px !important}
+}
+</style>
+<style id="mobile-tap-targets">
+/* Ops_Build_Queue #111 (Oct 29 2026): tap targets >=44px + scrollable wide tables on touch phones only (same gate as mobile-input-font, so mouse/desktop density is unchanged).
+   min-height/min-width only (never a fixed height) so labels wrap instead of overflowing; !important so page rules like .btn.small{min-height:34px} cannot win. Documented exceptions: checkboxes/radios/file inputs and plain text links inside a sentence. */
+@media (hover:none) and (pointer:coarse){
+  button,input[type=button],input[type=submit],select,summary,.btn,.btn-sm,.filter-btn,#rc-navbar a{min-height:44px !important}
+  button,input[type=button],input[type=submit],.btn,.btn-sm,.filter-btn,#rc-navbar a{min-width:44px !important}
+  .modal-close{font-size:1.6rem;line-height:1;margin:-8px -10px -8px 0}
+  div.tab{min-height:44px !important;min-width:44px;display:flex;align-items:center;justify-content:center}
+  .table-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  *:has(> table):not(body):not(html){overflow-x:auto;-webkit-overflow-scrolling:touch}
 }
 </style>
 </head>
@@ -84,6 +120,7 @@
     <optgroup label="Dashboards">
       <option value="command-center.html">Command Center</option>
       <option value="action-center.html">Action Center</option>
+      <option value="failures.html">⚠ Needs Attention</option>
     </optgroup>
     <optgroup label="Money">
       <option value="vendor-reconcile.html">Vendor reconciliation</option>
@@ -187,11 +224,80 @@ async function load(){
   const arP=loadAR();           // best-effort AR aging (QuickBooks)
   const staleP=loadStale();     // best-effort stuck-WO alert (greenlit #2)
   const tasksP=loadTasks();     // best-effort BrettOS Tasks Sheet summary (TASK_LINKING_BUILD_BRIEF #2)
+  const delP=loadDeliveries();  // today's deliveries; NEVER throws, but a failure comes back as {ok:false,error} and is shown on screen
   try{
     const [wos,inv,bills,vendors,props,units]=await Promise.all(
       ['/workorders','/invoices','/vendor-bills?status=submitted','/vendors','/properties','/units'].map(getJSON));
-    render({wos,inv,bills,vendors,props,units,live:true,opt:await optP,ar:await arP,stale:await staleP,tasks:await tasksP});
+    render({wos,inv,bills,vendors,props,units,live:true,opt:await optP,ar:await arP,stale:await staleP,tasks:await tasksP,deliveries:await delP});
   }catch(e){ sampleMode('DIAGNOSTIC → '+e.message, await optP, null, await tasksP); }
+}
+// Today's deliveries (delivery watcher Phase 0/1, Oct 23 2026) — READ-ONLY, reuses GET /deliveries (no new endpoint).
+// Unlike the best-effort cards around it, a failure here is NOT swallowed: it comes back as {ok:false,error} and
+// deliveriesCard() renders a visible "couldn't load" card (a missed delivery is a real cost: someone has to open the door).
+async function loadDeliveries(){
+  try{
+    const d=await getJSON('/deliveries');
+    if(!d||!Array.isArray(d.deliveries)) throw new Error('/deliveries → unexpected response');
+    return {ok:true,today:d.today||new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'}),rows:d.deliveries};
+  }catch(e){ return {ok:false,error:(e&&e.message)||String(e)}; }
+}
+function deliveriesCard(x){
+  if(!x) return '';
+  const link='<a class="deliv-all" href="deliveries.html" style="display:inline-block;margin-top:8px;color:var(--blue);font-weight:800;font-size:13px;text-decoration:none">Open Deliveries →</a>';
+  if(!x.ok){
+    return '<div class="card" id="deliv-card" data-kind="error" style="border-color:#ecc3c3;background:var(--redbg)"><h2>🚚 Today’s deliveries</h2>'
+      +'<p class="note" style="color:var(--red);font-weight:700;overflow-wrap:anywhere">⚠ Couldn’t load deliveries: '+h(x.error)+'</p>'
+      +'<p class="note">Check Deliveries directly so nothing is missed today.</p>'+link+'</div>';
+  }
+  const rows=x.rows||[];
+  const today=rows.filter(r=>r.expected_date===x.today).sort((a,b)=>String(a.expected_window||'zzz').localeCompare(String(b.expected_window||'zzz')));
+  const review=rows.filter(r=>r.status==='Needs Review');
+  const reviewElse=review.filter(r=>r.expected_date!==x.today);
+  const cap=s=>{s=String(s||'');return s.charAt(0).toUpperCase()+s.slice(1);};
+  const contact=r=>{const c=r.onsite_contact||'tenant'; return c==='tenant'?(r.tenant_name?'Tenant: '+r.tenant_name:'Tenant'):'Meets: '+cap(c);};
+  const where=r=>r.delivery_address||[r.property_address,r.unit_label?'Unit '+r.unit_label:''].filter(Boolean).join(' ')||'(no address)';
+  // Tenant RSVP (fields from /deliveries: tenant_rsvp ''|Confirmed|Declined|Unsure, tenant_rsvp_at, tenant_rsvp_note)
+  const rsvpOf=r=>{const v=String(r.tenant_rsvp||'').trim().toLowerCase();return (v==='confirmed'||v==='yes')?'yes':(v==='declined'||v==='no')?'no':v==='unsure'?'unsure':'';};
+  const rsvpWhen=sv=>{sv=String(sv||'').trim();if(!sv)return '';const t=/^\d{4}-\d{2}-\d{2}T/.test(sv)?new Date(sv):null;if(!t||isNaN(t.getTime()))return sv;try{return t.toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});}catch(e){return sv;}};
+  const rsvpOpen=r=>['Delivered','Cancelled','Needs Review'].indexOf(r.status)<0;
+  const rsvpHtml=r=>{
+    const st=rsvpOf(r);
+    if(!st){
+      if(!rsvpOpen(r)) return '';
+      if(('tenant_notice_sent_at' in r)||('tenant_notice_status' in r)){const asked=!!r.tenant_notice_sent_at||/^sent/i.test(String(r.tenant_notice_status||''));return '<span class="rsvp" data-rsvp="'+(asked?'none':'not-asked')+'">'+(asked?'Tenant: No answer yet':'Tenant: not asked yet')+'</span>';}
+      return r.tenant_name?'<span class="rsvp" data-rsvp="none">Tenant: No answer yet</span>':'';
+    }
+    const label=st==='yes'?'✓ Tenant: Confirmed':(st==='no'?'✕ Tenant: Declined':'? Tenant: Unsure');
+    const when=rsvpWhen(r.tenant_rsvp_at), note=String(r.tenant_rsvp_note||'').trim();
+    return '<span class="rsvp '+st+(st==='no'&&!rsvpOpen(r)?' past':'')+'" data-rsvp="'+st+'">'+h(label)+'</span>'+(when?'<small style="display:inline">'+h(when)+'</small>':'')
+      +(note?'<span class="rsvp-note" data-rsvp-note>“'+h(note)+'”</span>':'');
+  };
+  const dotOf=st=>st==='Delivered'?'g':(st==='Needs Review'||st==='Cancelled'||st==='Exception'?'r':(st==='En-Route'||st==='Approaching'||st==='Arrived'?'a':'b'));
+  const reviewLine=reviewElse.length?'<p class="note" style="color:var(--red);font-weight:700">⚠ '+reviewElse.length+' delivery email'+(reviewElse.length>1?'s':'')+' the watcher couldn’t place — open Deliveries to fix '+(reviewElse.length>1?'them':'it')+'.</p>':'';
+  if(!today.length){
+    if(!reviewElse.length) return '';   // nothing today and nothing to review: hide the card
+    return '<div class="card" id="deliv-card" data-kind="review-only" style="border-color:#ecc3c3;background:var(--redbg)"><h2>🚚 Deliveries <small style="font-weight:600;color:var(--muted)">· needs review</small></h2>'
+      +'<p class="note" style="color:var(--red);font-weight:700">⚠ '+reviewElse.length+' delivery email'+(reviewElse.length>1?'s':'')+' the watcher couldn’t place.</p>'+link+'</div>';
+  }
+  let html='<div class="card" id="deliv-card" data-kind="today"><h2>🚚 Today’s deliveries <small style="font-weight:600;color:var(--muted)">· '+today.length+'</small></h2>';
+  today.forEach(r=>{
+    const item=[r.item_type,r.make_model].filter(Boolean).join(' ')||'(item?)';
+    const woIds=String(r.linked_wo_ids||'').split(',').map(v=>v.trim()).filter(Boolean);
+    const woLinks=woIds.map(id=>'<a class="deliv-wo" href="index.html?wo='+encodeURIComponent(id)+'" target="_blank" rel="noopener" style="color:var(--blue);font-weight:800;text-decoration:none">'+h(id)+'</a>').join(', ');
+    const order=[r.store,r.order_number?'#'+r.order_number:''].filter(Boolean).join(' ');
+    const driver=/Driver calls Brett/i.test(r.notes||'')?'<small style="color:var(--amber);font-weight:700">📞 Driver calls: Brett</small>':'';
+    html+='<div class="row2 deliv-row'+(rsvpOf(r)==='no'&&rsvpOpen(r)?' rsvp-declined':'')+'" data-id="'+h(r.id)+'"><span class="pdot '+dotOf(r.status)+'"></span><div class="t" style="min-width:0;overflow-wrap:anywhere">'
+      +'<span class="rtag '+(r.status==='Delivered'?'cash':(dotOf(r.status)==='r'?'due':'wait'))+'">'+h(r.status||'Ordered')+'</span>'
+      +(r.expected_window?'<span class="rtag cost">'+h(r.expected_window)+'</span>':'')
+      +'<br>'+h(item)
+      +'<small>'+h(where(r))+'</small>'
+      +'<small>'+h(contact(r))+(order?' · '+h(order):'')+'</small>'
+      +(rsvpHtml(r)?'<small class="rsvp-row">'+rsvpHtml(r)+'</small>':'')
+      +(woLinks?'<small>Work order: '+woLinks+'</small>':'')+driver
+      +'</div></div>';
+  });
+  html+=reviewLine+link+'</div>';
+  return html;
 }
 // BrettOS Tasks Sheet summary (read-only) — see TASK_LINKING_BUILD_BRIEF_v1.0.md decision #1.
 // The Sheet stays canonical; this is a glance card only. Best-effort: any failure (including the
@@ -395,6 +501,65 @@ function sampleMode(reason,opt,ar,tasks){
   render({wos,inv,bills,vendors,props,units,live:false,reason,opt,ar,tasks});
 }
 
+// ── Aging buckets + SLA targets (Ops_Build_Queue #181, Nov 16 2026). READ-ONLY: computed from the work orders this page already loaded; no new request, no write. ──
+// Population = WOStatus.sets.OPEN_WORK (the same "open work" the Hub's aging badge uses; it leaves out finished work that is only waiting on billing).
+// SLA_DAYS are PLACEHOLDER targets (days from Created_Date before a still-open job is "past target"). Brett confirms; changing them is this one line.
+const SLA_DAYS={urgent:1,high:3,normal:7,low:14};
+const AGING_BUCKETS=[{k:'b0_2',label:'0-2 days',kind:'p-normal'},{k:'b3_7',label:'3-7 days',kind:'p-low'},{k:'b8_14',label:'8-14 days',kind:'p-high'},{k:'b15p',label:'15+ days',kind:'p-urgent'}];
+// PURE. work = open work orders, nowMs = "now". Never drops a row silently: an unreadable Created_Date is counted in nodate, a blank/unknown priority is counted in nopri (and treated as normal).
+function agingModel(work,nowMs){
+  const b={b0_2:0,b3_7:0,b8_14:0,b15p:0}; let nodate=0,nopri=0; const past=[];
+  (work||[]).forEach(function(w){
+    if(!w) return;
+    const t=Date.parse(w.Created_Date);
+    if(isNaN(t)){nodate++;return;}
+    const age=Math.max(0,Math.floor((nowMs-t)/86400000));
+    if(age<=2)b.b0_2++;else if(age<=7)b.b3_7++;else if(age<=14)b.b8_14++;else b.b15p++;
+    let p=String(w.Priority||'').trim().toLowerCase();
+    if(!Object.prototype.hasOwnProperty.call(SLA_DAYS,p)){nopri++;p='normal';}
+    if(w.Status!=='On Hold'&&age>SLA_DAYS[p]) past.push({id:w.ID,pri:p,age:age,target:SLA_DAYS[p],over:age-SLA_DAYS[p],wo:w});   // On Hold is a deliberate pause, same reasoning as the stuck-work card
+  });
+  past.sort(function(x,y){return y.over-x.over||y.age-x.age;});
+  return {total:(work||[]).length,counted:(work||[]).length-nodate,b:b,nodate:nodate,nopri:nopri,past:past};
+}
+function agingCardHtml(m,addr){
+  const SHOWN=5;
+  const chips=AGING_BUCKETS.map(function(x){return '<div class="rc-chip rc-chip--'+x.kind+' aging-chip" data-bucket="'+x.k+'"><b>'+m.b[x.k]+'</b><span>'+x.label+'</span></div>';}).join('');
+  const row=function(p){
+    const w=p.wo;
+    return '<a class="aging-row" href="index.html?wo='+encodeURIComponent(p.id||'')+'" target="_blank" rel="noopener" data-past="'+h(p.id)+'">'
+      +'<b>'+h(p.id||'WO')+'</b> · '+h(w.Trade||w.Description||'work order')+' · '+RC.chip.priorityHtml(p.pri)
+      +'<small>'+h(addr(w))+' · '+p.age+' days old, target '+p.target+' · <span style="color:var(--rc-accent);font-weight:600">open →</span></small></a>';
+  };
+  let html='<h2 class="rc-card-title">Aging and targets <span class="rc-small rc-muted">· '+m.total+' open</span></h2>'
+    +'<p class="rc-small rc-muted">Work still to do, by days since it was created. Finished jobs that are only waiting on billing are not counted.</p>'
+    +'<div class="aging-grid" data-aging-chips>'+chips+'</div>';
+  if(m.nodate) html+='<p class="rc-small" data-nodate style="color:var(--rc-warn-text)">'+m.nodate+' work order'+(m.nodate===1?' has':'s have')+' no readable created date, so '+(m.nodate===1?'it is':'they are')+' not in the buckets above.</p>';
+  if(m.nopri) html+='<p class="rc-small rc-muted" data-nopri>'+m.nopri+' work order'+(m.nopri===1?' has':'s have')+' no priority; '+(m.nopri===1?'it is':'they are')+' checked against the normal target.</p>';
+  html+=m.past.length
+    ?'<p style="margin:0;font-size:var(--rc-fs-md);font-weight:700;color:var(--rc-danger)" data-pastcount>'+m.past.length+' past target</p>'
+      +m.past.slice(0,SHOWN).map(row).join('')
+      +(m.past.length>SHOWN?'<div class="aging-more" id="aging-more">'+m.past.slice(SHOWN).map(row).join('')+'</div>'
+        +'<button type="button" class="rc-btn rc-btn--secondary" id="aging-more-btn" onclick="document.getElementById(\'aging-more\').style.display=\'block\';this.style.display=\'none\'">Show '+(m.past.length-SHOWN)+' more</button>':'')
+    :'<p style="margin:0;font-size:var(--rc-fs-md);font-weight:700;color:var(--rc-success)" data-pastcount>0 past target</p><p class="rc-small rc-muted">Nothing open is over its target.</p>';
+  html+='<p class="rc-small rc-muted" data-sla-note>Targets are placeholders until Brett confirms them: urgent '+SLA_DAYS.urgent+' day, high '+SLA_DAYS.high+', normal '+SLA_DAYS.normal+', low '+SLA_DAYS.low+'. A job on hold is never counted as past target.</p>';
+  return html;
+}
+// Fills #aging-slot. Three states: empty (nothing open), error (with Retry, which reloads the Hub data), and the card. A bug here shows an error box, never a blank gap and never a broken page.
+function renderAging(d,addr){
+  const slot=document.getElementById('aging-slot'); if(!slot) return;
+  try{
+    const work=(d.wos||[]).filter(function(w){return WOStatus.sets.OPEN_WORK.includes(w.Status);});
+    if(!work.length){ RC.empty(slot,{title:'No open work to age',text:'Nothing is open right now, so there is nothing to measure against the targets.'}); return; }
+    const m=agingModel(work,Date.now());
+    slot.innerHTML='<section class="rc-card rc-card--raised rc-stack" id="aging-card" aria-label="Aging and targets">'+agingCardHtml(m,addr)+'</section>';
+  }catch(e){
+    try{ console.error('aging card failed:',e); }catch(_){}
+    try{ RC.error(slot,{title:'Could not work out aging',text:'The aging numbers failed to build ('+String((e&&e.message)||e).slice(0,120)+'). The rest of this page is fine.',onRetry:function(){return load();}}); }
+    catch(e2){ slot.innerHTML='<div class="card" style="border-color:#ecc3c3;background:var(--redbg)"><p class="note" style="color:var(--red);font-weight:700">⚠ Could not work out aging. Reload the page; if it stays, tell Brett.</p></div>'; }   // rc-ui itself did not load: still never a blank gap
+  }
+}
+
 function render(d){
   const idx=(arr,k)=>{const m={};(arr||[]).forEach(r=>m[r[k]]=r);return m};
   const P=idx(d.props,'ID'),U=idx(d.units,'ID'),V=idx(d.vendors,'ID');
@@ -430,6 +595,8 @@ function render(d){
   html+='<div class="card hero"><div class="kick">'+h(hero.k)+'</div><h2 style="margin-top:5px">'+h(hero.t)+'</h2><p class="plain">'+h(hero.b)+'</p>'
       +'<div class="btns"><button class="btn off" disabled>Open (soon)</button><button class="btn off" disabled>Mark done (soon)</button></div></div>';
 
+  html+=deliveriesCard(d.deliveries);   // time-sensitive (someone has to open the door), so right under the hero
+
   // On-demand action list — who to pay / invoices to process / overdue / receipts. Lives on its
   // own page (action-center.html) so it's reachable from here AND the Hub Dev Log; each item there
   // deep-links into the right gated tool. Read-only nav — no money moves from this link.
@@ -445,6 +612,7 @@ function render(d){
       +'<p class="note">Ranked by who’s waiting on you, then priority, then how long it’s been sitting.</p></div>';
 
   html+=staleCard(d.stale);
+  html+='<div id="aging-slot"></div>';   // queue #181, filled by renderAging() below
   html+=optCard(d.opt);
   html+=tasksCard(d.tasks);
 
@@ -491,6 +659,7 @@ function render(d){
     +'<p class="note">These come from your backlog. Once the BrettOS sheet is wired (Phase 2) they’ll be live too.</p></div>';
 
   document.getElementById('body').innerHTML=html;
+  renderAging(d,addr);
 }
 
 function saveTok(){const v=document.getElementById('tok').value.trim();if(!v)return;TOKEN=v;try{localStorage.setItem(AUTH_KEY,v)}catch(e){}document.getElementById('body').innerHTML='<div class="spin">Connecting…</div>';load();}
@@ -512,9 +681,78 @@ load();
 <script>
 (function(){
   var VER_URL = WORKER + '/version', booted = null;
+  // Dec 2 2026: busy also means any field edited in the last 20 minutes, so a deploy never reloads work in progress (banner instead).
+  var lastEdit = 0;
+  function noteEdit(e){ var t = e && e.target; if (t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT') && t.type!=='search') lastEdit = Date.now(); }
+  document.addEventListener('input', noteEdit, true);
+  document.addEventListener('change', noteEdit, true);
+  // Dec 2 2026 draft autosave: anything typed into a field with an id is copied to this device a moment after you type it. If the page
+  // reloads (an update, a phone dropping the tab) a "Recovered unsaved entries" bar offers to put it all back. Drafts expire after 30 minutes
+  // and never include PINs, passwords, card or bank fields.
+  var DKEY = 'rc_draft:' + location.pathname, DMAX = 30*60*1000, dTouched = {}, dTimer = null;
+  function dSkip(t){
+    var ty = (t.type||'').toLowerCase();
+    if (!t.id || ty==='password' || ty==='file' || ty==='hidden' || ty==='search' || ty==='submit' || ty==='button') return true;
+    return /pin|pass|card|cvc|cvv|ssn|routing|account/i.test(t.id + ' ' + (t.name||''));
+  }
+  function dNote(e){
+    var t = e && e.target;
+    if (!t || !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || dSkip(t)) return;
+    dTouched[t.id] = (t.type==='checkbox'||t.type==='radio') ? (t.checked ? '1' : '0') : t.value;
+    clearTimeout(dTimer); dTimer = setTimeout(dSave, 700);
+  }
+  function dSave(){
+    try {
+      var n = 0; Object.keys(dTouched).forEach(function(k){ if (dTouched[k] && dTouched[k] !== '0') n++; });
+      if (n) localStorage.setItem(DKEY, JSON.stringify({t: Date.now(), f: dTouched}));
+      else localStorage.removeItem(DKEY);
+    } catch (e) {} // silent-ok: storage blocked or full, so the draft is just not kept
+  }
+  document.addEventListener('input', dNote, true);
+  document.addEventListener('change', dNote, true);
+  window.addEventListener('pagehide', dSave);
+  function dApply(id, v){
+    var el = document.getElementById(id);
+    if (!el || el.__rcRestored) return !!el;
+    if ((el.type==='checkbox'||el.type==='radio')) { el.checked = (v==='1'); el.dispatchEvent(new Event('change', {bubbles:true})); }
+    else { el.value = v; el.dispatchEvent(new Event('input', {bubbles:true})); if (el.tagName==='SELECT') el.dispatchEvent(new Event('change', {bubbles:true})); }
+    el.__rcRestored = true;
+    return true;
+  }
+  function dOffer(){
+    var d = null;
+    try { d = JSON.parse(localStorage.getItem(DKEY) || 'null'); } catch (e) { d = null; } // silent-ok: unreadable draft is treated as no draft
+    if (!d || !d.f || Date.now() - d.t > DMAX) { try { localStorage.removeItem(DKEY); } catch (e) {} return; } // silent-ok: storage blocked, nothing to clean
+    var ids = Object.keys(d.f).filter(function(k){ return d.f[k] && d.f[k] !== '0'; });
+    if (!ids.length) return;
+    var b = document.createElement('div');
+    b.id = 'rc-draft-bar';
+    b.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99998;background:#92400e;color:#fff;padding:10px 14px;font:600 14px system-ui,-apple-system,sans-serif;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;box-shadow:0 2px 10px rgba(0,0,0,.25)';
+    var msg = document.createElement('span');
+    msg.textContent = 'Recovered ' + ids.length + ' unsaved ' + (ids.length === 1 ? 'entry' : 'entries') + ' from before the refresh.';
+    function btn(label, fn){ var x = document.createElement('button'); x.textContent = label; x.style.cssText = 'background:#fff;color:#92400e;border:0;border-radius:6px;padding:7px 14px;font:700 14px system-ui;cursor:pointer'; x.onclick = fn; return x; }
+    b.appendChild(msg);
+    b.appendChild(btn('Restore', function(){
+      var left = ids.filter(function(k){ return !dApply(k, d.f[k]); });
+      if (left.length) {
+        // Entries inside a form that is not open yet are filled in the moment it opens (for 5 minutes).
+        var mo = new MutationObserver(function(){ left = left.filter(function(k){ return !dApply(k, d.f[k]); }); if (!left.length) mo.disconnect(); });
+        mo.observe(document.body, {childList:true, subtree:true});
+        setTimeout(function(){ mo.disconnect(); }, 5*60*1000);
+        msg.textContent = 'Restored. ' + left.length + ' more will fill in when you open that form.';
+      } else { msg.textContent = 'Restored.'; }
+      b.removeChild(b.querySelectorAll('button')[0]);
+      setTimeout(function(){ if (b.parentNode) b.parentNode.removeChild(b); }, left.length ? 8000 : 2500);
+    }));
+    b.appendChild(btn('Discard', function(){ try { localStorage.removeItem(DKEY); } catch (e) {} if (b.parentNode) b.parentNode.removeChild(b); })); // silent-ok: storage blocked, nothing to discard
+    document.body.appendChild(b);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(dOffer, 1500); });
+  else setTimeout(dOffer, 1500);
   function dirty(){
     var el = document.activeElement;
     if (el && (el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT') && el.value) return true;
+    if (Date.now() - lastEdit < 20*60*1000) return true;
     var s = document.getElementById('sheet');
     if (s && s.classList.contains('on')) return true;
     return false;

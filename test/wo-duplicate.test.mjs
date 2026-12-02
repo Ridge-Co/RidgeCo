@@ -4,6 +4,9 @@
 // The clock is PINNED (a fake Date is injected into the evaluated code) so the quiet-hours cases do
 // not depend on what time of day the suite runs.
 import fs from 'fs';
+import { D16_BLOCK, D16_GATED, D16_QUEUED } from './_d16-support.mjs';
+const D16_WORLD = D16_BLOCK + '\n' + D16_GATED + '\n' + D16_QUEUED + '\nasync function reportFailure() {}\n';   // D-16: the real cost-control code + a no-op ledger
+
 import './_wo-status-global.mjs';   // WOStatus for the sandboxed worker.js functions (queue #140)
 const wsrc = fs.readFileSync(new URL('../worker.js', import.meta.url), 'utf8');
 
@@ -44,7 +47,7 @@ const S = {
   addonLive: grab(wsrc, 'function addonLiveChildren(') + '\n' + grab(wsrc, 'function addonLiveChildrenMessage('),
   isTenantCurrent: grab(wsrc, 'function isTenantCurrent('), currentTenant: grab(wsrc, 'function currentTenantForDispatch('), tenantsFor: grab(wsrc, 'function tenantsForDispatch('),
   isBackground: grab(wsrc, 'function isBackgroundWO('), isNotifiable: grab(wsrc, 'function isTenantNotifiable('),
-  smsGate: grab(wsrc, 'function smsGateDecision('), smsToggle: grabConst(wsrc, 'const smsToggleOn'), normPhone: grab(wsrc, 'function normalizePhone('),
+  tenantMovedOut: grab(wsrc, 'function tenantMovedOut('), smsGate: grab(wsrc, 'function smsGateDecision('), smsToggle: grabConst(wsrc, 'const smsToggleOn'), normPhone: grab(wsrc, 'function normalizePhone('),
   mqTab: grabConst(wsrc, "const MSG_QUEUE_TAB = 'Message_Queue';"), mqCols: grabConst(wsrc, 'const MSG_QUEUE_COLS'),
   smsInfraState: grabRange(wsrc, 'const SMS_TOGGLE_TABS', 'async function ensureSmsInfra'), smsInfra: grab(wsrc, 'async function ensureSmsInfra('),
   etHour: grab(wsrc, 'function etHour('), nyOff: grab(wsrc, 'function nyOffsetMinutes('),
@@ -54,7 +57,7 @@ const S = {
   smsGated: grab(wsrc, 'async function smsGatedSend(').replace('async function smsGatedSend(', 'async function __realSmsGatedSend('),
   quietQueue: grab(wsrc, 'async function processQuietHoursQueue('),
   notifyConsts: grabConst(wsrc, 'const OWNER_NOTIFY_DEFAULTS') + '\n' + grabConst(wsrc, 'const NOTIFY_TIERS'), shouldNotify: grab(wsrc, 'async function shouldNotifyOwner('),
-  portalLink: grab(wsrc, 'function vendorPortalLink('), unitLabel: grab(wsrc, 'function formatUnitLabel('), phoneDisp: grab(wsrc, 'function formatPhoneDisplay('), jobLabel: grab(wsrc, 'function woJobLabel('),
+  portalLink: grab(wsrc, 'function vendorPortalLink('), unitLabel: grab(wsrc, 'function formatUnitLabel('), phoneDisp: grab(wsrc, 'function formatPhoneDisplay('), jobLabel: grab(wsrc, 'function smsShort(') + '\n' + grab(wsrc, 'function woJobLabel('),
   ownerWOs: grab(wsrc, 'async function ownerWorkorders('), woCombine: grab(wsrc, 'async function woCombine('), woSplit: grab(wsrc, 'async function woSplit('),
   voidCols: grabConst(wsrc, 'const WO_VOID_COLUMNS'), splitMax: grabConst(wsrc, 'const WO_SPLIT_MAX_NEW'), splitFields: grabConst(wsrc, 'const WO_SPLIT_ORIGINAL_FIELDS'),
   hubGuard: grab(wsrc, 'async function hubTestWriteAllowed('), isTestWO: grab(wsrc, 'async function isTestWO('), isTestRecord: grab(wsrc, 'async function isTestRecord('),
@@ -130,9 +133,9 @@ function makeFetch(db, opts, log) {
     if (method === 'POST' && m2) {
       const body = JSON.parse(fopts.body);
       if (!db[m2[1]]) db[m2[1]] = { headers: [], rows: [] };
-      db[m2[1]].rows.push(...body.values);
+      const __first = db[m2[1]].rows.length + 2; db[m2[1]].rows.push(...body.values);
       if (opts.onAppend) opts.onAppend(m2[1], body.values, db);
-      return { json: async () => ({}) };
+      return { json: async () => ({ updates: { updatedRange: m2[1] + '!A' + __first } }) };
     }
     if (method === 'GET' && path.startsWith('?fields=')) return { json: async () => ({ sheets: [] }) };
     throw new Error('unhandled mock path: ' + method + ' ' + path);
@@ -147,12 +150,12 @@ function build(db, o = {}) {
   const log = { twilio: [], sms: [] };   // sms = every smsGatedSend call (the gate), recorded by the spy wrapper below
   const fixed = o.now || NOON_ET;
   const src = [
-    'const CORS = {};', S.cache, S.isMissing, S.sr, S.ensureInner, S.ensure, S.ensureTab, S.idc, S.col, S.json, S.fetchTab, S.fetchTabs, S.findWO,
-    S.updateWOFields, S.nextSafeId, S.logAudit, S.logAuditMany, S.logMsgAudit, S.auditCols, S.addRow, S.invalidate, S.telemetry, S.nonShare, S.block,
-    S.addonLive, S.isTenantCurrent, S.currentTenant, S.tenantsFor, S.isBackground, S.isNotifiable, S.smsGate, S.smsToggle, S.normPhone, S.mqTab, S.mqCols,
-    S.smsInfraState, S.smsInfra, S.etHour, S.nyOff, S.quietConsts, S.isQuiet, S.nextQuiet, S.sendRaw, S.updMq, S.fetchConfig, S.smsGated,
+    'const CORS = {};', ['function appendedRowNumber(','function mintNextNumericId(','async function guardAppendedIds(','async function mqReportFailure('].map(s => grab(wsrc, s)).join('\n'), S.cache, S.isMissing, S.sr, S.ensureInner, S.ensure, S.ensureTab, S.idc, S.col, S.json, S.fetchTab, S.fetchTabs, S.findWO,
+    S.updateWOFields, S.nextSafeId, S.logAudit, S.logAuditMany, S.logMsgAudit, S.auditCols, S.addRow, S.invalidate, 'async function reportFailure() { return { ok: true }; }', S.telemetry, S.nonShare, S.block,
+    S.addonLive, S.isTenantCurrent, S.currentTenant, S.tenantsFor, S.isBackground, S.isNotifiable, S.tenantMovedOut, 'const demoGuardSend = async () => null; /* Nov 11 2026: the demo safety guard is driven by test/demo-guard.test.mjs; this suite exercises the send path itself */', 'const smsPropertyGateFlags = () => ({}); const ppResolveGateProperty = async () => null; /* Oct 24 2026 (rule 231): real ones are driven by test/property-toggles.test.mjs */', S.smsGate, S.smsToggle, S.normPhone, S.mqTab, S.mqCols,
+    S.smsInfraState, S.smsInfra, S.etHour, S.nyOff, S.quietConsts, S.isQuiet, S.nextQuiet, D16_WORLD, S.updMq, S.fetchConfig, S.smsGated,
     'async function smsGatedSend(env, o) { __spy.push({ wo_id: o.wo_id, message_type: o.message_type, recipient_type: o.recipient_type, vendor_id: o.vendor && o.vendor.ID, vendor_name: o.vendor && o.vendor.Name, body: o.message_body, already_localized: o.already_localized, original_body: o.original_body, bypassQuietHours: o.bypassQuietHours === true }); return await __realSmsGatedSend(env, o); }',
-    S.quietQueue, S.portalLink, S.unitLabel, S.phoneDisp, S.jobLabel, S.voidCols, S.splitMax, S.splitFields, S.testMarker, S.openStatuses,
+    S.quietQueue, S.portalLink, S.unitLabel, S.phoneDisp, S.jobLabel, wsrc.slice(wsrc.indexOf('const SMS_MSG = {'), wsrc.indexOf('function smsShort(s, n)')) /* Nov 12 2026: the texts are built by the shared SMS_MSG builders */, S.voidCols, S.splitMax, S.splitFields, S.testMarker, S.openStatuses,
     // stubs for unrelated collaborators (not under test here)
     'async function createVendorNudgeClock() {}', 'async function resetVendorNudgeClock() {}',
     'async function translateForVendorDetailed(env, vendor, text) { return { translated: false, text }; }',
@@ -617,7 +620,7 @@ async function groupOf4() {
   t('routes wired: POST /wo/duplicate, /wo/bid-group/unlink, /wo/bid-group/cancel and GET /wo/bid-group', /path === '\/wo\/duplicate'\)\s+return await woDuplicate/.test(rt) && /path === '\/wo\/bid-group\/unlink'\)\s+return await woBidGroupUnlink/.test(rt) && /path === '\/wo\/bid-group\/cancel'\)\s+return await woBidGroupCancel/.test(wsrc) && /path === '\/wo\/bid-group'\)\s+return await woBidGroupGet/.test(wsrc));
   t('admin-only: none of the new paths is in any ROLE_SCOPES list (vendor/tenant/owner sessions are refused)', !/ROLE_SCOPES[\s\S]{0,4000}\/wo\/(duplicate|bid-group)/.test(wsrc.slice(wsrc.indexOf('const ROLE_SCOPES'), wsrc.indexOf('function isPathAllowedForRole'))));
   t('the HTTP body cannot set Bid_Group_ID/Duplicated_From through createWorkOrder (not touched)', !/Bid_Group_ID|Duplicated_From/.test(grab(wsrc, 'async function createWorkOrder(')));
-  t('BUILD_VERSION bumped for this feature', /const BUILD_VERSION = '2026-10-1[2-9]\.\d+-[a-z-]+'/.test(wsrc));
+  t('BUILD_VERSION bumped for this feature', /const BUILD_VERSION = '2026-10-(1[2-9]|2\d|3[01])\.\d+-[a-z-]+'/.test(wsrc));   // widened Oct 20 2026: a pinned date range broke on every later build
   t('no swallowing catch in the new block', !/catch\s*\(\s*\w*\s*\)\s*\{\s*\}/.test(S.block) && !/\.catch\(\s*\(\)\s*=>\s*\{\s*\}\s*\)/.test(S.block));
 }
 

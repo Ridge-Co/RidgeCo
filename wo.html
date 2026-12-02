@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <script src="test-login.js"></script>
+<script src="failure-reporter.js"></script>
 <script src="wo-status.js"></script>
 <script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <meta charset="UTF-8">
@@ -38,6 +39,13 @@
   .btn.block{display:block;width:100%}
   .btn.sec{background:#fff;color:var(--ink);border:1px solid var(--line);font-weight:500}
   .btn.nav{background:var(--navy)}
+  /* Nov 5 2026 (Brett): job checklist boxes were tiny browser defaults. Big 32px box, thick dark border, green fill + white check when done, whole row is the tap target. */
+  .clrow{display:flex;align-items:center;gap:14px;padding:12px;margin:0;min-height:56px;border-radius:10px;cursor:pointer;background:#f3f5f8;border:2px solid #b8c0cc;font-size:16px;color:#1b1f24}
+  .clrow.on{background:#e7f6ec;border-color:#166534}
+  input.clbox{-webkit-appearance:none;appearance:none;flex:0 0 32px;width:32px;height:32px;margin:0;padding:0;border:3px solid #1b1f24;border-radius:8px;background:#fff;cursor:pointer;display:inline-block}
+  input.clbox:checked{background:#166534 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round' d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E") center/24px no-repeat;border-color:#166534}
+  input.clbox:focus-visible{outline:3px solid #1d4ed8;outline-offset:2px}
+  .cltxt{font-size:16px;font-weight:600;line-height:1.35}
   .gate-msg{min-height:20px;margin-top:12px;font-size:13px}
   .err-red{color:var(--danger)}
 
@@ -118,6 +126,17 @@
 /* Ops_Build_Queue #96 (Oct 9 2026): inputs must be >=16px on touch screens or Android/iOS zoom the page on focus. Mouse/desktop density unchanged. */
 @media (hover:none) and (pointer:coarse){
   input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=submit]):not([type=button]):not([type=image]),select,textarea{font-size:16px !important}
+}
+</style>
+<style id="mobile-tap-targets">
+/* Ops_Build_Queue #111 (Oct 29 2026): tap targets >=44px + scrollable wide tables on touch phones only (same gate as mobile-input-font, so mouse/desktop density is unchanged).
+   min-height/min-width only (never a fixed height) so labels wrap instead of overflowing; !important so page rules like .btn.small{min-height:34px} cannot win. Documented exceptions: checkboxes/radios/file inputs and plain text links inside a sentence. */
+@media (hover:none) and (pointer:coarse){
+  button,input[type=button],input[type=submit],select,summary,.btn,.btn-sm,.filter-btn,#rc-navbar a{min-height:44px !important}
+  button,input[type=button],input[type=submit],.btn,.btn-sm,.filter-btn,#rc-navbar a{min-width:44px !important}
+  .modal-close{font-size:1.6rem;line-height:1;margin:-8px -10px -8px 0}
+  div.tab{min-height:44px !important;min-width:44px;display:flex;align-items:center;justify-content:center}
+  .table-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 }
 </style>
 </head>
@@ -296,7 +315,7 @@ var WORKER = (function(){
     // Oct 5 2026: per-tab (sessionStorage) so a staging test can never leave a real browser pointed at the
     // blank test Sheet. Retire any leftover persistent flag from the old localStorage behaviour.
     var qs = new URLSearchParams(location.search);
-    try { localStorage.removeItem('mh_api_staging'); } catch (e2) {}
+    try { localStorage.removeItem('mh_api_staging'); } catch (e2) {} // silent-ok: storage blocked, nothing stored to clear
     if (qs.get('api') === 'staging') sessionStorage.setItem('mh_api_staging', '1');
     else if (qs.get('api') === 'prod') sessionStorage.removeItem('mh_api_staging');
     return sessionStorage.getItem('mh_api_staging') === '1' ? STAGING : PROD;
@@ -329,6 +348,7 @@ var ES = {
   'Add Note':'Agregar Nota','Print / Save PDF':'Imprimir / Guardar PDF','Refresh':'Actualizar',
   'Property':'Propiedad','Unit':'Unidad','Tenant / Contact':'Inquilino / Contacto',
   'Access':'Acceso','Job Description':'Descripción del Trabajo','Trade':'Oficio',
+  'Max price':'Precio máximo','The most you can bill for this job. To go over it, contact the office for a new estimate first.':'Lo máximo que puede cobrar por este trabajo. Para pasarse, comuníquese primero con la oficina para un nuevo presupuesto.',
   'Scheduled':'Programado','Photos & Files':'Fotos y Archivos','Recent Notes':'Notas Recientes',
   'Billing':'Facturación','No photos yet.':'Aún no hay fotos.','No access codes on file — contact the office.':'No hay códigos de acceso — contacte a la oficina.',
   'Call / Text':'Llamar / Mensaje','Tap where the job stands right now.':'Toque dónde está el trabajo ahora.',
@@ -368,7 +388,7 @@ function setLang(l){
   document.getElementById('lang-en').className = l==='en'?'on':'';
   document.getElementById('lang-es').className = l==='es'?'on':'';
   document.querySelectorAll('[data-i18n]').forEach(function(el){ el.textContent = t(el.getAttribute('data-i18n')); });
-  try{ localStorage.setItem('mh_wo_lang', l); }catch(e){}
+  try{ localStorage.setItem('mh_wo_lang', l); }catch(e){} // silent-ok: storage blocked or full, the value is just not remembered
   if(DATA) renderDoc();
 }
 
@@ -380,7 +400,7 @@ function open_(id){ document.getElementById(id).classList.add('open'); }
 
 // ── boot ──────────────────────────────────────────────────────
 (function boot(){
-  try{ var sl=localStorage.getItem('mh_wo_lang'); if(sl==='es') setLang('es'); }catch(e){}
+  try{ var sl=localStorage.getItem('mh_wo_lang'); if(sl==='es') setLang('es'); }catch(e){} // silent-ok: storage blocked or unavailable, falls back to the default
   if(!WO || !LINK){ showErr(t('Link problem'), 'This link is missing information. Please ask for a new one.'); return; }
   // existing 24h session?
   var saved=null; try{ saved=JSON.parse(localStorage.getItem(SESS_KEY)||'null'); }catch(e){}
@@ -444,7 +464,6 @@ function loadDoc(){
 }
 function reload(){ loadDoc(); }
 
-var STATUS_COLORS = {'New':'#6b7280','Assigned':'#1d4ed8','Accepted':'#1d4ed8','In Progress':'#b45309','On Hold':'#b42318','Complete':'#1d4ed8','Pending Invoice':'#1d4ed8','Invoiced':'#1d4ed8','Paid':'#1d4ed8','Cancelled':'#6b7280','Declined':'#b42318'};
 var PRIO_COLORS = {'Urgent':'#b42318','High':'#b45309','Normal':'#1d4ed8','Low':'#6b7280'};
 
 function renderDoc(){
@@ -454,7 +473,7 @@ function renderDoc(){
   var dt = wo.Scheduled_Date || (wo.Created_Date||'').split('T')[0] || '';
   document.getElementById('d-date').textContent = dt;
   var sb=document.getElementById('d-status');
-  sb.textContent=t(wo.Status||'—'); sb.style.background=(STATUS_COLORS[wo.Status]||'#6b7280'); sb.style.color='#fff';
+  sb.textContent=t(wo.Status||'—'); sb.style.background=WOStatus.color(wo.Status); sb.style.color='#fff';
   var pr=document.getElementById('d-prio');
   if(wo.Priority){ pr.textContent='• '+t(wo.Priority); pr.style.color=(PRIO_COLORS[wo.Priority]||'#6b7280'); } else pr.textContent='';
   document.getElementById('d-actas').textContent = DATA.vendor_name ? (t('Prepared for')||'Prepared for')+' '+DATA.vendor_name : '';
@@ -490,6 +509,10 @@ function renderDoc(){
   // job
   h += row(t('Trade'), '<span class="v">'+esc(trTrade(wo.Trade)||'—')+'</span>');
   h += row(t('Job Description'), '<div class="v desc">'+esc(wo.Description||'—')+'</div>');
+  // Max price (Nov 5 2026): only sent to the assigned vendor's own link; the server also refuses a bill over it.
+  var _mp=parseFloat(String(wo.Max_Price||'').replace(/[$,\s]/g,''));
+  if(_mp>0) h += row(t('Max price'), '<div class="v" style="background:#fff4e5;border:2px solid #d97706;border-radius:8px;padding:10px 12px;color:#7c3a00"><div style="font-size:22px;font-weight:bold;line-height:1.2">$'+_mp.toLocaleString('en-US',{minimumFractionDigits:0,maximumFractionDigits:2})+'</div><div style="font-size:13px;margin-top:2px">'+esc(t('The most you can bill for this job. To go over it, contact the office for a new estimate first.'))+'</div></div>');
+  h += clRow(wo);
   if(wo.Scheduled_Date) h += row(t('Scheduled'), '<span class="v">'+esc(wo.Scheduled_Date)+(wo.Scheduled_Window?(' · '+esc(wo.Scheduled_Window)):'')+'</span>');
 
   // photos
@@ -528,6 +551,45 @@ function renderPhotos(){
   return out;
 }
 
+// ── JOB CHECKLIST (Nov 2 2026) ────────────────────────────────
+// Every item must be checked off, or given a reason, before the job can be marked Complete or a bill
+// submitted. The Worker enforces the same rule; this just says so up front, in the vendor's language.
+var CL=[];
+var CL_REASONS=[['na','Not applicable'],['separate','Save for separate work order'],['estimate','Needs an estimate first'],['access',"Couldn't access / blocked"],['parts','Needs parts / materials']];
+function clLoad(wo){ try{ CL=JSON.parse(wo.Checklist||'[]')||[]; }catch(e){ CL=[]; } if(!Array.isArray(CL)) CL=[]; }
+function clOpenCount(){ return CL.filter(function(it){ return !it.done && !it.code; }).length; }
+function clBlockMsg(n,action){
+  var inv=(action==='invoice');
+  if(LANG==='es') return 'Todavía no puede '+(inv?'enviar una factura':'marcar este trabajo como completo')+': '+n+' elemento'+(n===1?'':'s')+' de la lista de verificación '+(n===1?'no está marcado':'no están marcados')+'. Marque cada uno como completado, o elija un motivo (no aplica, orden de trabajo aparte, necesita presupuesto, no pude acceder, necesita materiales) para los que no pudo hacer.';
+  return "You can't "+(inv?'submit an invoice':'mark this job complete')+' yet: '+n+' checklist item'+(n===1?' is':'s are')+" not checked off. Check each one off as complete, or pick a reason (not applicable, separate work order, needs estimate, couldn't access, needs parts) for any you couldn't do.";
+}
+var CL_ES={'Not applicable':'No aplica','Save for separate work order':'Guardar para una orden de trabajo aparte','Needs an estimate first':'Necesita un presupuesto primero',"Couldn't access / blocked":'No pude acceder / bloqueado','Needs parts / materials':'Necesita piezas / materiales','JOB CHECKLIST':'LISTA DE VERIFICACIÓN','Why not done? (pick one)':'¿Por qué no se hizo? (elija uno)','Add a note (optional)':'Agregue una nota (opcional)','Save checklist':'Guardar lista','Checklist saved ✓':'Lista guardada ✓','Could not save the checklist. Try again.':'No se pudo guardar la lista de verificación. Inténtelo de nuevo.','Check off each item as you finish. To complete the job or send a bill, every item must be checked, or marked with a reason if you could not do it.':'Marque cada elemento al terminar. Para completar el trabajo o enviar una factura, todos deben estar marcados, o tener un motivo si no pudo hacerlos.'};
+function clT(s){ return (LANG==='es' && CL_ES[s]!==undefined) ? CL_ES[s] : s; }
+function clRow(wo){
+  clLoad(wo);
+  if(!CL.length) return '';
+  var rows=CL.map(function(it,i){
+    var opts='<option value="">'+esc(clT('Why not done? (pick one)'))+'</option>'+CL_REASONS.map(function(r){ return '<option value="'+r[0]+'"'+(it.code===r[0]?' selected':'')+'>'+esc(clT(r[1]))+'</option>'; }).join('');
+    return '<div style="padding:8px 0;border-bottom:1px solid var(--line,#ddd)">'+
+      '<label id="cl-lbl-'+i+'" class="clrow'+(it.done?' on':'')+'"><input type="checkbox" class="clbox" '+(it.done?'checked':'')+' onchange="clTick('+i+',this.checked)"><span class="v cltxt">'+esc(it.t||'')+'</span></label>'+
+      '<div id="cl-r-'+i+'" style="display:'+(it.done?'none':'block')+';margin:6px 0 0 12px"><select onchange="clReason('+i+',this.value)" style="width:100%;padding:6px">'+opts+'</select>'+
+      '<input type="text" value="'+esc(it.why||'')+'" oninput="clWhy('+i+',this.value)" placeholder="'+esc(clT('Add a note (optional)'))+'" style="width:100%;margin-top:6px;padding:6px"></div></div>';
+  }).join('');
+  return row(clT('JOB CHECKLIST'), '<div class="v" style="font-size:12px;color:var(--muted);margin-bottom:6px">'+esc(clT('Check off each item as you finish. To complete the job or send a bill, every item must be checked, or marked with a reason if you could not do it.'))+'</div>'+rows+
+    '<button class="btn sec" style="margin-top:10px" onclick="clSave()">'+esc(clT('Save checklist'))+'</button><div id="cl-msg" class="sheet-msg"></div>');
+}
+function clTick(i,on){ var lb=document.getElementById('cl-lbl-'+i); if(lb) lb.classList.toggle('on',!!on); CL[i].done=on; if(on){ CL[i].code=''; CL[i].why=''; } var r=document.getElementById('cl-r-'+i); if(r) r.style.display=on?'none':'block'; }
+function clReason(i,v){ CL[i].code=v; }
+function clWhy(i,v){ CL[i].why=v; }
+function clSave(){
+  var el=document.getElementById('cl-msg');
+  return post('/wo/shared/checklist',{st:VIEW,wo:WO,checklist:CL}).then(function(res){
+    var ok=!!(res&&res.success);
+    if(el){ el.textContent=ok?clT('Checklist saved ✓'):((res&&(res.error||res.message))||clT('Could not save the checklist. Try again.')); el.className='sheet-msg '+(ok?'ok':'bad'); }
+    return ok;
+  }).catch(function(){ if(el){ el.textContent=clT('Could not save the checklist. Try again.'); el.className='sheet-msg bad'; } return false; });
+}
+
 // ── STATUS ────────────────────────────────────────────────────
 var STATUSES=WOStatus.sets.VENDOR_SETTABLE;
 var _stPick='';
@@ -539,11 +601,14 @@ function openStatus(){
 }
 function saveStatus(){
   if(!_stPick){ msg('st-msg',t('Tap where the job stands right now.'),'bad'); return; }
+  if((_stPick==='Complete'||_stPick==='Pending Invoice') && CL.length && clOpenCount()){ msg('st-msg',clBlockMsg(clOpenCount(),'complete'),'bad'); return; }
   var btn=document.getElementById('st-save'); btn.disabled=true;
-  post('/wo/shared/status',{st:VIEW,wo:WO,status:_stPick,notes:document.getElementById('st-note').value.trim()}).then(function(res){
+  var pre=(CL.length && (_stPick==='Complete'||_stPick==='Pending Invoice')) ? clSave() : Promise.resolve(true);   // the Worker re-checks the saved checklist
+  pre.then(function(saved){ if(!saved) return null; return post('/wo/shared/status',{st:VIEW,wo:WO,status:_stPick,notes:document.getElementById('st-note').value.trim()}); }).then(function(res){
     btn.disabled=false;
+    if(res===null){ msg('st-msg',clT('Could not save the checklist. Try again.'),'bad'); return; }
     if(res && res.success){ msg('st-msg',t('Saved ✓'),'ok'); setTimeout(function(){ close_('ov-status'); reload(); },900); }
-    else msg('st-msg', (res&&res.message)||t('Something went wrong. Try again.'),'bad');
+    else msg('st-msg', (res&&(res.message||res.error))||t('Something went wrong. Try again.'),'bad');
   }).catch(function(){ btn.disabled=false; msg('st-msg',t('Something went wrong. Try again.'),'bad'); });
 }
 
@@ -579,7 +644,7 @@ function shareUpload(file,fileType){
         .then(function(r){return r.json();})
         .then(function(fd){
           if(!fd||!fd.id) throw new Error('upload');
-          return post('/wo/shared/log-attachment',{st:VIEW,wo:WO,file_id:fd.id,file_url:fd.webViewLink||'',file_name:file.name,file_type:fileType,mime_type:file.type||'',wo_folder_id:res.wo_folder_id,wo_folder_url:res.wo_folder_url})
+          return post('/wo/shared/log-attachment',{st:VIEW,wo:WO,file_id:fd.id,file_url:fd.webViewLink||'',file_name:file.name,file_type:fileType,mime_type:file.type||'',wo_folder_id:res.wo_folder_id,wo_folder_url:res.wo_folder_url,drive_name:res.drive_name||''})
             .then(function(){ return {id:fd.id,url:fd.webViewLink||''}; });
         });
     });
@@ -588,6 +653,7 @@ function shareUpload(file,fileType){
 // ── BILL ──────────────────────────────────────────────────────
 var _btype='hourly', _rc=0, _rpay={}, _rurl={}, _btypeUserPicked=false;
 function openBill(){
+  if(CL.length && clOpenCount()){ var gm=clBlockMsg(clOpenCount(),'invoice'); var cm=document.getElementById('cl-msg'); if(cm){ cm.textContent=gm; cm.className='sheet-msg bad'; cm.scrollIntoView({block:'center'}); } else { alert(gm); } return; }
   _btype='hourly'; _rc=0; _rpay={}; _rurl={}; _btypeUserPicked=false;
   document.getElementById('b-hours').value=''; document.getElementById('b-flat').value='';
   document.getElementById('b-truck-desc').value=''; document.getElementById('b-truck-amt').value='';

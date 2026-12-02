@@ -6,6 +6,9 @@
 // the endpoint actually runs, not a re-implementation.
 import './_midday-clock.mjs';
 import fs from 'fs';
+import { D16_BLOCK, D16_GATED, D16_QUEUED } from './_d16-support.mjs';
+const D16_WORLD = D16_BLOCK + '\n' + D16_GATED + '\n' + D16_QUEUED + '\nasync function reportFailure() {}\n';   // D-16: the real cost-control code + a no-op ledger
+
 const wsrc = fs.readFileSync('worker.js', 'utf8');
 
 // Robust against a destructured first parameter (e.g. `function f({ a, b }) {`) — walks the
@@ -260,8 +263,8 @@ function makeFetch(db, opts = {}) {
     if (method === 'POST' && m2) {
       const body = JSON.parse(fopts.body);
       if (!db[m2[1]]) db[m2[1]] = { headers: [], rows: [] };
-      db[m2[1]].rows.push(...body.values);
-      return { json: async () => ({}) };
+      const __first = db[m2[1]].rows.length + 2; db[m2[1]].rows.push(...body.values);
+      return { json: async () => ({ updates: { updatedRange: m2[1] + '!A' + __first } }) };
     }
     throw new Error('unhandled mock path: ' + method + ' ' + path);
   };
@@ -269,7 +272,7 @@ function makeFetch(db, opts = {}) {
 
 function build(db, fetchOpts) {
   const src = [
-    'const CORS = {};',
+    'const CORS = {};', ['function appendedRowNumber(','function mintNextNumericId(','async function guardAppendedIds(','async function mqReportFailure('].map(s => grab(wsrc, s)).join('\n'),
     cacheSrc, isMissingTabSrc, srSrc, ensureInnerSrc, ensureSrc, ensureTabSrc,
     idcSrc, colSrc, jsonSrc, fetchTabSrc, findWOSrc,
     updateWOFieldsSrc, nextSafeIdSrc, logAuditSrc, logAuditManySrc, logMsgAuditSrc,
@@ -277,9 +280,12 @@ function build(db, fetchOpts) {
     vendorBillLockSrc, findLockedVendorBillSrc,
     combineFieldsConstSrc, combineMergeConstSrc, mergeTextFieldSrc, resolveCombineSrc, woCombineSrc,
     isTenantCurrentSrc, currentTenantSrc, tenantsForDispatchSrc, isBackgroundWOSrc, isTenantNotifiableSrc,
-    smsGateDecisionSrc, smsToggleOnSrc, normalizePhoneSrc,
+    'const demoGuardSend = async () => null; /* Nov 11 2026: the demo safety guard is driven by test/demo-guard.test.mjs; this suite exercises the send path itself */',
+    'const smsPropertyGateFlags = () => ({}); const ppResolveGateProperty = async () => null; /* Oct 24 2026 (rule 231): real ones are driven by test/property-toggles.test.mjs */',
+    smsGateDecisionSrc, smsToggleOnSrc, normalizePhoneSrc, grab(wsrc, 'function tenantMovedOut('),
     msgQueueTabSrc, msgQueueColsSrc, smsInfraStateSrc, ensureSmsInfraSrc,
-    etHourSrc, nyOffsetMinutesSrc, quietHoursConstsSrc, isQuietHoursSrc, nextQuietHoursSrc, sendSMSRawSrc, updateMsgQueueRowSrc, fetchConfigSrc, smsGatedSendSrc,
+    etHourSrc, nyOffsetMinutesSrc, quietHoursConstsSrc, isQuietHoursSrc, nextQuietHoursSrc, D16_WORLD, updateMsgQueueRowSrc, fetchConfigSrc, smsGatedSendSrc,
+    grab(wsrc, 'function woJobLabel('), grab(wsrc, 'function propUnitText('), grab(wsrc, 'function formatUnitLabel('),
     getWorkOrdersListSrc,
     'return { woVoid, woUnvoid, woCombine, resolveCombineFields, getWorkOrdersList, smsGatedSend };',
   ].join('\n');

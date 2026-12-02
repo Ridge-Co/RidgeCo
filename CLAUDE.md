@@ -10,8 +10,26 @@ Mobile-first (Samsung Galaxy S23 Ultra, Android Chrome). Brett does NOT paste co
 pushes to GitHub. Deliver complete files, never snippets. Scannable, direct, next concrete
 action — no cheerleading. When corrected, change approach; never restate a refuted plan.
 
+## UI and process skills (always)
+Skills live in `.claude/skills/`. These rules apply to every session, scheduled or not (added Nov 16 2026).
+- **Any change to an `.html` or `.css` file:** follow the `ridgeco-ui-review` skill. In short:
+  1. Read `DESIGN.md` first. It is the design standard (`context/HUB_UX_DESIGN_FOUNDATION_v1.1.md` is where it came from).
+  2. Use the shared parts and tokens it names. Do not invent a new button, chip, color or size.
+  3. Run `node scripts/ui-check.mjs <changed pages>` and fix anything it says got worse.
+  4. Look at the screenshots at 412 and 1366 (and 1920 for Hub pages) before opening a PR, and say in the PR what you saw.
+- **Any new feature:** start with the `pre-build-grill` skill (it runs `context/PRE_BUILD_GATE_v1.0.md`), unless the brief
+  already answers the questions.
+- **Never say done, fixed or passing** before the `verification-before-completion` skill: run the check, read the output, then claim.
+- Other skills: `impeccable` (design review rules), `playwright-cli` (drive a browser), `brainstorming`, `writing-plans`,
+  `systematic-debugging`, `office-hours` (new venture ideas), `public-site-taste` (public marketing pages ONLY, never the Hub
+  or the portals).
+- Outside skills are vetted and pinned in `context/THIRD_PARTY_SKILLS.md`. Never install or update one without re-vetting it there.
+
 ## MANDATORY: load context before writing code
-1. Read ALL files in `/context/`, starting with `/context/CURRENT.md` (it names the active
+1. Read `/context/CURRENT.md` (a short index since Nov 17 2026), **then the recent files in `/context/notes/`** (newest
+   first, about the last two weeks; grep older notes for your topic; see `context/notes/README.md`). **The old 446 KB log is on branch
+   `archive/current-md-history`: never read it whole, grep it.** Other context files: the ALWAYS-LOAD set CURRENT.md lists, the rest on demand (grep
+   first; SESSION_EFFICIENCY_PROTOCOL_v1.0 governs) (CURRENT.md names the active
    versions of the Context Document, Best Practices, CREDENTIALS_MAP, VENTURES, FEATURE_LOG,
    BACKLOG, CAPTURE_INBOX, HANDWRITING_KEY). Read every file it lists. **Exception:**
    `CREDENTIALS_MAP.md` itself now lives in `brett332/data/CREDENTIALS_MAP.md` (private repo,
@@ -30,10 +48,11 @@ action — no cheerleading. When corrected, change approach; never restate a ref
 When Brett says "update context" (or anything equivalent — end of session, wrapping up, log this),
 that means updating **both** of the following, not just one:
 1. **This repo's `context/` files** (and `brett332/data/business-context/` for cross-venture
-   topics) — `FEATURE_LOG.md` (numbered/tagged rule entry), `CURRENT.md` (status section), the
-   relevant `*_BUILD_BRIEF_v1.0.md` if one exists or is warranted, `SESSION_STATE.md` checkpoint.
-   Use `commit_patch` (old_str/new_str) for the large files (`FEATURE_LOG.md`, `CURRENT.md`) —
-   never try to round-trip their full content through `commit_file`.
+   topics) — **since Oct 21 2026 a PR writes ONE new note file `context/notes/YYYYMMDD-<branch-slug>.md`
+   (CURRENT status + FEATURE_LOG rule entry in one file, format in `context/notes/README.md`) and does
+   NOT edit `CURRENT.md` or `FEATURE_LOG.md`** (editing those shared files is what made every pair of
+   open PRs conflict), plus the relevant `*_BUILD_BRIEF_v1.0.md` if one exists or is warranted.
+   Create the note with `commit_file` (it is a small new file).
 2. **The claude.ai Project "Continuous Improvement"** (`Projects` tool, `project_write`) — the
    matching doc there, if one exists for this topic.
 
@@ -51,6 +70,14 @@ needing this treatment.
   real goal, constraints, and the smallest change that achieves it — then confirm the plan.
 - Typical split: **plan in Cowork (conversational), implement in Claude Code (repo + tests).**
 - PAT-024 (verify before build) + PAT-025 (ask clarifying questions first) are mandatory.
+
+## MANDATORY: pre-build design gate (Brett, Nov 3 2026)
+Before writing code for any feature, run `context/PRE_BUILD_GATE_v1.0.md`: tag the feature's shape, walk every matching item
+(plus the always-on standing parameters), pre-answer each from the file's default column, and ask Brett ONLY where the default is
+unknown (one batch, not a drip). The result goes in the PR note under `## Pre-build gate` (what was N or overridden, and the companion
+actions included). After the first delivery, anything Brett still asks for goes under `## Late requests` and becomes a new gate item
+or a changed default. Purpose: ~85% complete on the first build, fewer questions every month. `test/pre-build-gate.test.mjs` enforces the
+file and the note heading (notes dated 20261104 or later).
 
 ## Stack (non-negotiable)
 - Frontend: single `index.html` + `vendor.html` on GitHub Pages. No subfolders, no build tools.
@@ -106,8 +133,11 @@ this session's own test. `main` and `gh-broker` both auto-deploy on push (confir
 session — Brett has never had to open the dashboard for this and shouldn't be asked to):**
 1. `workers_get_worker_code(scriptName: "maintenance-hub-staging")` — pulls the ACTUAL deployed
    source directly from Cloudflare's API (the ground truth, not `hub_test_get('/health')`'s
-   `build_version`, which is just as reliable but slower to grep through). Grep it for
-   `BUILD_VERSION =` and compare against the `staging` branch's own current value. This is the
+   `build_version`, which is just as reliable but slower to grep through). Since Oct 21 2026
+   `BUILD_VERSION` in the source is a FROZEN base label that PRs must not edit; the real per-deploy
+   version is `GET /version` (`version_id`, `deployed_at`, `stamped`). To tell whether the deployed
+   code is current, grep the deployed source for a string only your change adds (or compare `base`),
+   not for a bumped `BUILD_VERSION`. This is the
    right first move whenever a staging test isn't showing an expected change — before assuming
    the code push failed, before asking Brett anything.
 2. `workers_list()` / `workers_get_worker(scriptName: ...)` for basic metadata (a recent
@@ -126,6 +156,12 @@ issues unless you have already checked, and know why the issue is happening, and
 it without my direct intervention."* Treat that as the standing bar for anything infrastructure-
 shaped, not staging-specific — diagnose with the tools already in the session before naming an
 issue to Brett, and when it does need him, name the exact narrow gap, not the whole symptom.
+
+## NO MONEY IN ANY PORTAL, EVER — BUILD FAILS OTHERWISE (permanent, Brett, Nov 24 2026)
+- Vendors, tenants, owners and shared work-order links never see markup, margin, profit or the hidden materials fee. Vendors, tenants and shared links never see what the customer is charged. Owners and tenants never see what the vendor is paid. Brett: "no possibility of sharing markup information with anyone. Ever, ever, ever. ... Make that a part of every single build ... or else the build fails."
+- Two walls, both required: (1) `stripExternalMoney` inside `enrichWO` for work orders; (2) `firewallPortalMoney` at the Worker's front door, which deep-scrubs EVERY JSON response to a portal session or `/wo/shared*`, files a P1 `portal_money_firewall` failure naming the leaking endpoint, and fails closed.
+- `test/portal-money-firewall.test.mjs` + `test/external-money-strip.test.mjs` run in the Unit tests workflow on every PR and every push to main. Never skip, weaken or delete them, never move a portal response around the firewall, and never add a forbidden field to a portal page. A new field a portal needs that the firewall blocks = ask Brett first; do not loosen the pattern on your own.
+- Every build review (ridgeco-validate) checks this explicitly. An open `portal_money_firewall` failure is fixed at the source endpoint before any other work.
 
 ## NO CRON ANYWHERE (permanent, Brett, Oct 12 2026)
 - Never add a Cloudflare Cron Trigger, a wrangler.toml `crons` entry, or a GitHub Actions `schedule:` for anything that must run. Keep `[triggers] crons = []`.
@@ -192,6 +228,16 @@ For every build and every PR, no exceptions:
 - **QB refresh token rotates** — don't treat `QB_REFRESH_TOKEN` env as permanent; `invalid_grant` = re-auth.
 - Never change `Vendor_Bills` / `Invoice_Review` column order without updating `worker.js` refs.
 - Void re-render uses a full `loadAll()+openWODetail()` refresh, not fragile DOM removal.
+- **Never ask Brett to share a calendar (or anything) with the service account with edit rights; use delegation** (Oct 21 2026, FEATURE_LOG 227): his Google Workspace only allows view-details sharing outside the domain, so the service account can read but never write a shared calendar. The Hub acts as him instead (Config `STR_CAL_IMPERSONATE=brett@bmoremanagement.com`, domain-wide delegation, scope `calendar.events`). Any new cleaning-calendar call must stay an `/events` call (a test enforces it).
+
+## MANDATORY: related tools link to each other (Brett, Oct 30 2026)
+Pages that belong together must link to each other from the blue top bar, so nobody has to go back to the Hub in between
+(first pair: Field Inspection `field-inspect.html` <-> Inspection Scheduler `inspect.html`). This is the DEFAULT for anything new:
+- Shared script `rc-related.js`: add `<script src="rc-related.js" data-group="<group>"></script>` right after the page's `#rc-navbar`,
+  and list the page in the `RC_RELATED` registry at the top of `rc-related.js` (start a new group if none fits).
+- A new page that is directly related to existing ones (same job, same people, one feeds the other) joins their group in the same PR.
+  If you are not sure whether it is related, ask. `test/rc-related.test.mjs` fails if a page uses the script without being registered, or a registered page lacks it.
+- Also add the page to the "Jump to…" menu in `inspect.html`'s RC-NAV copy (and the others) when it is a new top-level tool.
 
 ## Security note (in progress)
 `worker.js` currently gates the whole API with one shared secret that ships to the browser —

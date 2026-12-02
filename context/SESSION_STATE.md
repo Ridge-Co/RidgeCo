@@ -2,6 +2,12 @@
 
 **Read this on any `resume ridgeco` (light load first, then this file, then continue from "Next step").**
 
+## Checkpoint: Oct 19, 2026 (evening) — vendor Paid tab, estimate skip-text, padded fee, fee credits, credit-aware reprice/Who To Pay, sweep built on `feat/estimate-skip-sms-vendor-paid-tab-oct19`
+**State:** code + tests + docs done; next: staging verification (staging PR), Brett's go/no-go on the `main` PR. Details: FEATURE_LOG "VENDOR PORTAL PAID TAB ...".
+
+## Earlier checkpoint: Oct 19, 2026 — proposal netting + instant-pay fee + property/unit texts built on `feat/proposal-netting-instant-fee-oct19`
+**State:** code, UI (Review Bills preview, Who To Pay text button, Vendors Instant pay checkbox), 83 tests and context docs done. Next: staging verification, then Brett's go/no-go to merge the `main` PR. Details: FEATURE_LOG "PROPOSAL NETTING + INSTANT-PAY FEE", CURRENT.md top block, Continuous Improvement Project doc `claude/final-billing-after-deposit-netting-instant-fee-oct19.md`.
+
 ## Last checkpoint: Sep 26, 2026 (~18:20 ET) — BrettOS Tasks Manager quick-link shipped (PR #76 → staging, PR #77 → main)
 
 **What happened:** Session's main work was on the separate `brett332/BrettOS` Apps Script project
@@ -274,3 +280,46 @@ No pending build mid-flight. When Brett's back: confirm the 3 verify-items above
 "how'd it go" is enough — don't re-verify code that's already tested and pushed), then either pick up
 **B-127** (its own focused session) or take whatever new ask he brings, classified under the Session
 Efficiency Protocol as usual.
+
+## Checkpoint Oct 14 2026 — Owner tenant roster + Amanda Ireland (Phoenix) cutover
+**UPDATE (evening): PR #304 MERGED (51d9c89), prod build .22 live, Phoenix cutover DONE (batch RB-20261014-H3FD: properties 89-92 added, 4 old tenants + placeholder moved out, 3 name fixes, 12 new tenants IDs 125-136 with SMS off / consent pending). Open: verify daily flip, /tenant/add no-date refusal, moved-out SMS gate, `attested` flag (BACKLOG B-241); Brett sends consent/welcome texts by hand.**
+PR #304 -> main (head `feat/owner-tenant-roster-oct14c`, cut from main 0f5e6fe; main synced in via #302/#306). Staging copy #305 merged; BUILD_VERSION `2026-10-14.22-owner-tenant-roster-slices` verified on staging. The branch had to be re-cut three times (#287 -> #290 -> #304) because main kept moving; the fast fix for a lone BUILD_VERSION conflict was: patch the branch line to main's value, merge main into the branch with a PR (base = branch, head = main), then re-bump. Staging found the ~50-calls-per-request cap, so apply saves in slices and the page resumes. Brief: `context/OWNER_TENANT_ROSTER_BUILD_BRIEF_v1.0.md`; FEATURE_LOG rule 216; BACKLOG B-241. Project doc: `claude/ridgeco-owner-tenant-roster-oct14.md` (Continuous Improvement). Brett (Oct 14): merge, add the 4 properties, run the cutover himself-via-Claude; Jenelle and Jonelle Floyd are sisters (Jenelle is a new tenant at 3805 Harlem Ave, ID 92 untouched).
+
+## Checkpoint Oct 14 2026 — STR cleaning scheduler
+Branch `feat/str-cleaning-scheduler` (rebased on main twice; staging is reset to main on every main push, so a staging test can be wiped mid-run). Built and offline-tested. Live-tested on staging except the offer loop. Open decision for Brett: let the staging test token switch `TWILIO_ENABLED` on (an edit to the test guard; blocked in-session as a security widening) so the offer loop can be live-tested, or accept first live check on prod with Twilio test mode ON. Brett's setup list: enter the 3 cleaners (phones, emails) on the board, share the cleaning calendar with the service account (Make changes to events), re-paste the Apps Script JOBS table, then flip switches in brief order.
+
+### Oct 14 2026 (afternoon) — STR scheduler on prod, test-mode PR
+- Pages + Worker `.14` live. Cleaners added on prod through the board (Vendors 19-21, Trade "Short-Term Rental Cleaner", Service_Area "Milam Ridge"); Gina's email is the one the Make digest uses; Kayla has no email on file; Rachel is Rachel Twigg. Phones/emails are NOT recorded here (public repo).
+- Preview on prod: 10 turnovers, 7 already on the calendar, 3 uncovered, nothing sent.
+- Prod `TWILIO_TEST_MODE` is FALSE, so turning on cleaner texts would have texted real cleaners. Built `STR_SMS_TEST_MODE` (PR #285, staging-verified) as the cleaning-only safety. NEXT: Brett's go on the main PR, then turn Scheduler + Texts ON (test mode stays ON), tap the test links, then build the calendar sync on the existing calendar (Apps Script as Brett; Google blocks the service account).
+
+### Oct 14 2026 (2:50 pm ET) — live in test mode, three fixes shipped
+- Scheduler + Texts turned ON (test mode ON). No texts at first: the daily self-test (`sweep_checks`) hung every tick and starved `str_cleaning`. Brett switched `sweep_checks` off in the Apps Script JOBS table by hand (the permission system blocks me from editing the live script), I shipped the dispatcher + sliced self-test fix (PRs #295/#298, rule 214) and the canary fixture/trigger fix (#297); Brett switched `sweep_checks` back on and its first slice finished OK.
+- First tick made 7 turnovers `ext_covered` (already on the calendar), then offers went to Gina; the tick was being cut off mid-write, so PRs #299/#300/#301 (rule 215) added a per-tick time budget with visible deferral and the "(subject to change with new bookings)" next-guest wording. Prod build `2026-10-14.21-str-next-guest-note`.
+- Brett's phone tests passed: Nov 8 accepted -> covered via offer; Nov 11/12 pre-arrival declined -> Kayla asked; Nov 15 still to be offered.
+- Open: scopes 4 and 6 (WO-1180/WO-1183) need deposit invoices or an exclusion decision (`sweep_work` fails every tick until then); duplicate STR_Log ID race (cosmetic); calendar sync, Mon/Wed/Fri digest and going live are still ahead. `sweep_checks` self-test should write its first `Selftest_Results` row after its slices finish (check `selftest_progress` Config row).
+- Note: `main` now requires the `guard` status check, so context commits go through a PR (branch `context/...`), not a direct `commit_patch` to main.
+
+## Checkpoint - Oct 14 2026 (3:30 pm ET) scheduler: daily/weekly first, scopes 4/6 skipped
+- Brett: "skip the scopes four and six ... do the daily, weekly runs first", then "Merge to main". Live on prod: `.23-sched-daily-first` (PR #310) and `.24-sched-no-repick` (PR #311).
+- Config `DEPOSIT_SWEEP_SKIP_SCOPES` = `4,6` added on the prod Config sheet (row 43). Remove the row/value to alarm on them again.
+- First catch-up (19:03 UTC): daily_digest, daily_receipts, daily_receipts_post, daily_turnover ran OK. `daily_qb_sync` timed out and stayed "running"; found it would be re-picked every call, fixed in #311.
+- OPEN: `daily_qb_sync` needs time-slicing to ever finish (see FEATURE_LOG 216). `sms_delivery_check`, `review_wed`, `hub_impr_daily`, `str_digest_wed` had not run yet at 19:30 UTC; check next ticks.
+- Cleaning scheduler unchanged: ON, test mode ON, calendar sync not built, Mon/Wed/Fri email OFF.
+
+## Checkpoint - Oct 14 2026 (5:10 pm ET) daily_qb_sync fix live
+- Brett: "build the fix", then "merge it". Live on prod: `.25-qb-sync-sliced` (PR #316; staging PR #315). FEATURE_LOG rule 217.
+- `daily_qb_sync` had used its 3 tries for Oct 14 before the deploy, so it shows overdue ("started N min ago and never finished") until its first run on the new code, Oct 15 after 07:00 ET. Check `/cron/status`; the job result carries `detail.qb_sync.timings_ms` (payables / write / rows / sweep) and slice number.
+- If it ever stays partial: Config row `qb_sync_progress` holds today's progress (delete the row to restart the day). 13th slice in a day = loud failure.
+- `hub_impr_daily` went OK at 21:01 UTC (the GitHub 403 was transient). Overdue list now only `daily_qb_sync`.
+- Still open: STR_Log duplicate ID race (cosmetic), calendar sync, Mon/Wed/Fri digest, going live (Cleaning test mode OFF - Brett's approval only), first `Selftest_Results` row check.
+
+## Checkpoint - Oct 14 2026 (8:45 pm ET) daily_qb_sync finished
+- Brett: "clear the tries, do a run now, and close this out". Cleared `attempts` for daily_qb_sync in Scheduler_State (Config row 36, one cell, verified), the next tick ran it on `.25-qb-sync-sliced`.
+- Result: COMPLETE in exactly 12 slices (the daily cap) at 00:31 UTC; 108 stored rows written + verified, 0 failed, 46 WOs auto-closed Invoiced -> Paid (backlog from the job never completing since the cron move; each has a WO audit row), deposit-paid sweep ran. `/cron/status` overdue list is EMPTY.
+- Why so slow: about 4 WO closes per slice (each close = paced Sheets reads + write), and the 30 s slice includes the QuickBooks payables read. Tomorrow's run should be 1-2 slices. If a backlog ever returns: raise `QB_SYNC_SLICE_MS` or batch the WO status writes (not built).
+- Progress row `qb_sync_progress` (Config row 45) holds Oct 14's finished pass; a new ET day starts fresh automatically.
+
+## Checkpoint - Oct 23 2026 (evening) invoice 1767 detail fix
+- Brett: owner said invoice 1767 (WO-1169, $638.75) lacked detail; he wanted the invoice corrected, the cause fixed going forward, and a draft reply to the owner. Fix is on `fix/invoice-labor-detail-oct23`, merged to staging (PR #440, staging serves `.04-invoice-labor-detail`), NOT on main. FEATURE_LOG rule 230, CURRENT.md top section.
+- Waiting on Brett: merge to main yes/no; then he runs "Fix Invoices Already in QuickBooks" for 1767 and resends from QuickBooks; then sends the Gmail draft to the owner (standalone draft, not threaded).
