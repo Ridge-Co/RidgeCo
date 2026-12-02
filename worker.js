@@ -3883,6 +3883,8 @@ async function listBilledReceipts(env, url) {
       String(r.Own_Material_IDs || '').split(',').map(x => x.trim()).filter(Boolean)
         .forEach(id => { billed[id] = String(r.ID); });
     });
+    // Dec 1 2026 (invoice v2, Done #6): a receipt inside a LIVE vendor bill (Vendor_Bills.Receipt_IDs) is already on that bill and is never offered again.
+    (await fetchTab(env, 'Vendor_Bills')).filter(b => String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.WO_ID) === String(woId)).forEach(b => { parseIdList(b.Receipt_IDs).forEach(id => { if (!billed[id]) billed[id] = 'vendor bill ' + b.ID; }); });
     // Signed scope proposal WITH Ridge Co materials priced in (Sep 22 2026): the owner already
     // pays for those materials through the proposal's payment milestones — so every receipt on
     // this job counts as billed. index.html's invoice picker already renders any id in
