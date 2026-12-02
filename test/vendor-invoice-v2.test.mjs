@@ -99,6 +99,13 @@ t('shared photo: one job only is fine', F.invoiceV2SharedReceiptWarnings([rr('1'
 t('locked: submitted+approved is locked, waiting is editable', F.invoiceV2LockedReason({ ID: 'B', Status: 'waiting_review' }, []) === '' && F.invoiceV2LockedReason({ ID: 'B', Status: 'submitted', Review_Decision: 'approve' }, []) === 'approved' && F.invoiceV2LockedReason({ ID: 'B', Status: 'reviewed' }, []) !== '');
 t('locked: a live Invoice_Review row locks it', F.invoiceV2LockedReason({ ID: 'B', Status: 'submitted' }, [{ Bill_ID: 'B', Active: 'TRUE' }]) === 'in_invoice_review');
 
+// double tap
+const nowIso = new Date().toISOString();
+const twinB = { ID: '5', WO_ID: 'W1', Vendor_ID: 'V1', Bill_Type: 'flat', Total: '300.00', Submitted_At: nowIso, Estimate_Items_JSON: '[]', Active: 'TRUE' };
+t('twin: same vendor/job/type/total in the last 2 minutes', !!F.invoiceV2RecentTwin([twinB], 'V1', 'W1', 'flat', 300, '', null));
+t('twin: different total, other vendor, voided or old is not a twin', !F.invoiceV2RecentTwin([twinB], 'V1', 'W1', 'flat', 250, '', null) && !F.invoiceV2RecentTwin([twinB], 'V2', 'W1', 'flat', 300, '', null) && !F.invoiceV2RecentTwin([Object.assign({}, twinB, { Active: 'FALSE' })], 'V1', 'W1', 'flat', 300, '', null) && !F.invoiceV2RecentTwin([Object.assign({}, twinB, { Submitted_At: '2026-01-01T00:00:00Z' })], 'V1', 'W1', 'flat', 300, '', null));
+t('twin: only the one sent second backs out', !F.invoiceV2RecentTwin([twinB], 'V1', 'W1', 'flat', 300, '9', { at: new Date(Date.now() - 5000).toISOString(), id: '9' }) && !!F.invoiceV2RecentTwin([twinB], 'V1', 'W1', 'flat', 300, '9', { at: new Date(Date.now() + 5000).toISOString(), id: '9' }));
+
 // pins
 const minDescJs = /var MIN_DESC = (\d+)/.exec(jsrc);
 t('MIN_DESC is the same in the portal and the Worker', minDescJs && /const INVOICE_V2_MIN_DESC = (\d+)/.exec(wsrc)[1] === minDescJs[1]);
