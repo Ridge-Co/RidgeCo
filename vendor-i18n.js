@@ -441,7 +441,25 @@ var ES_EXTRA = {
 "Could not calculate duration": "No se pudo calcular la duración",
 "amount must be a positive number": "El monto debe ser un número positivo",
 "amount required": "Se requiere el monto",
-"line_items required": "Agregue al menos un artículo"
+"line_items required": "Agregue al menos un artículo",
+// ── Background photo uploads (Dec 2 2026, rc-upload-queue.js and the vendor photo cards) ──
+"This phone can't hold the photo; stay on this page until it finishes.": "Este teléfono no puede guardar la foto; quédese en esta página hasta que termine.",
+"Your photos are still being saved on this phone.": "Sus fotos todavía se están guardando en este teléfono.",
+"Try again": "Intentar de nuevo",
+"Saved on this phone. Uploading…": "Guardada en este teléfono. Subiendo…",
+"Saved on this phone. Waiting to upload…": "Guardada en este teléfono. Esperando para subir…",
+"Waiting to upload…": "Esperando para subir…",
+"Uploading…": "Subiendo…",
+"Could not save this photo. Pick it again.": "No se pudo guardar esta foto. Elíjala de nuevo.",
+"The upload tool did not load. Reload the page and try again.": "La herramienta de carga no se cargó. Vuelva a cargar la página e intente de nuevo.",
+"The photo is no longer stored on this phone": "La foto ya no está guardada en este teléfono",
+"no connection to the server": "sin conexión con el servidor",
+"the server did not answer in time": "el servidor no respondió a tiempo",
+"the connection dropped during the upload": "se cortó la conexión durante la carga",
+"the upload to Drive timed out": "la carga a Drive se agotó el tiempo",
+"the server is busy": "el servidor está ocupado",
+"the server gave no upload address": "el servidor no dio la dirección de carga",
+"Reason: this browser has no IndexedDB": "Motivo: este navegador no puede guardar fotos en el teléfono"
 };
 var ES_RULES = [
   [/^(\d+) work orders?$/, function(m){ return m[1] + (m[1] === '1' ? ' orden de trabajo' : ' órdenes de trabajo'); }],
