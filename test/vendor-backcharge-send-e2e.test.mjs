@@ -12,6 +12,7 @@
 // the $0 floor leaves the remainder on the row, and an unreadable back-charge tab REFUSES the send with nothing written.
 // Dec 2 2026 (two-phase claim): sections 8-11 prove a back-charge is 'applying' before QuickBooks is written, released if the bill fails, never taken twice if the
 // final 'applied' marking fails, never sent when the claim cannot be saved, and that the admin-only /backcharge/resolve settles a stuck row both ways.
+// Section 12 (POST /backcharge/apply-to-qb on an EXISTING bill, same claim): a failed marking never lets a later normal send deduct it again; a refused edit puts it back to pending; an unsaved claim means no QuickBooks call.
 // Run: node test/vendor-backcharge-send-e2e.test.mjs
 import fs from 'fs';
 import crypto from 'node:crypto';
