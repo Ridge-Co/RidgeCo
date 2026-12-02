@@ -18421,6 +18421,12 @@ function bcRender(hostId) {
     return '<div style="padding:6px 0;border-bottom:1px solid var(--border);font-size:12px">' +
       '<div style="display:flex;justify-content:space-between;gap:8px"><span>−' + bcMoney(b.Amount) + ' · ' + esc(b.Hours || '') + ' hr × $' + esc(b.Rate || '') + '</span>' + badge + '</div>' +
       '<div style="color:var(--muted)">' + esc(b.Description || '') + '</div>' + unap +
+      (b.Status === 'applying'
+        ? '<div style="margin-top:6px;font-size:12px;color:var(--danger)">⚠ Stuck mid-apply on review row ' + esc(b.Claim_Ref || '?') + '. Check the vendor bill in QuickBooks, then tell the Hub what you found. No other bill will take it meanwhile.</div>' +
+          '<div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><input id="bcres-' + esc(b.ID) + '" placeholder="QuickBooks bill ID" style="width:140px;font-size:12px;padding:4px 6px"/> ' +
+          '<button onclick="bcResolve(\'' + hostId + '\',\'' + esc(b.ID) + '\',\'applied\')" style="' + BC_BTN + ';padding:4px 10px;font-size:12px">It IS on that bill: mark applied</button> ' +
+          '<button onclick="bcResolve(\'' + hostId + '\',\'' + esc(b.ID) + '\',\'pending\')" style="' + BC_BTN + ';padding:4px 10px;font-size:12px">It is NOT on a bill: release</button></div>'
+        : '') +
       (b.Status === 'pending' && String(s.voidAsk) === String(b.ID)
         ? '<div style="margin-top:6px;font-size:12px;color:var(--danger)">Void this back-charge? Your time goes back to billable and the vendor is no longer charged.</div>' +
           '<div style="margin-top:4px"><button onclick="bcVoidYes(\'' + hostId + '\',\'' + esc(b.ID) + '\')" style="' + BC_BTN + ';padding:4px 10px;font-size:12px;color:var(--danger);border-color:var(--danger)">Yes, void it</button> ' +
