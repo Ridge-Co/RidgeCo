@@ -15160,7 +15160,10 @@ async function invoiceV2Withdraw(env, body) {
   if (!bill) return json({ error: 'No vendor bill ' + billId }, 404);
   const vendorId = String(body.Vendor_ID || body.vendor_id || bill.Vendor_ID || '').trim();
   if (String(bill.Vendor_ID) !== vendorId) return invoiceV2Refuse(403, 'not_yours', 'This invoice is not yours.', 'Esta factura no es suya.');
-  if (String(bill.Active || '').toUpperCase() === 'FALSE') return json({ success: true, id: billId, unchanged: true });
+  if (String(bill.Active || '').toUpperCase() === 'FALSE') {   // a retry after a half-finished withdraw: release anything still linked
+    try { await invoiceV2Unlink(env, billId, []); } catch (e) { await softFail(env, 'invoiceV2Withdraw:retry', e, { severity: 'P1', ref: billId, source: 'write', context: 'a withdrawn invoice still has hours linked and they could not be released' }); return invoiceV2Refuse(500, 'save_failed', 'The invoice was not withdrawn. Try again.', 'La factura no se retiró. Intente de nuevo.'); }
+    return json({ success: true, id: billId, unchanged: true });
+  }
   if (String(bill.Status || '').toLowerCase() !== 'declined' || !invoiceV2IsV2Bill(bill)) return invoiceV2Refuse(409, 'not_declined', 'Only a declined invoice can be withdrawn.', 'Solo se puede retirar una factura rechazada.');
   try { await updateRowVerified(env, 'Vendor_Bills', billId, { Active: 'FALSE' }); await invoiceV2Unlink(env, billId, []); }
   catch (e) { await softFail(env, 'invoiceV2Withdraw', e, { severity: 'P1', ref: billId, source: 'write', context: 'a declined invoice could not be fully withdrawn' }); return invoiceV2Refuse(500, 'save_failed', 'The invoice was not withdrawn. Try again.', 'La factura no se retiró. Intente de nuevo.'); }
