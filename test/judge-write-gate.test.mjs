@@ -28,7 +28,7 @@ const promptSrc = grab('judgePromptText');   // queue #291: judge() builds its p
 // inside judge() resolve to these Function parameters via the scope chain).
 function makeJudge({ routeAI, logTelemetry }) {
   const factory = new Function('routeAI', 'logTelemetry',
-    floorSrc + '\n' + judgeSrc + '\nreturn judge;');
+    floorSrc + '\n' + promptSrc + '\n' + judgeSrc + '\nreturn judge;');
   return factory(
     routeAI || (async () => { throw new Error('routeAI mock not provided'); }),
     logTelemetry || (async () => {}),
