@@ -379,7 +379,7 @@ const files3 = () => [bytesOf('a.jpg'), bytesOf('b.jpg'), bytesOf('c.jpg')];
   const grab = (name) => { const i = vend.indexOf('function ' + name + '('); let d = 0, j = vend.indexOf('{', i); for (let k = j; k < vend.length; k++) { if (vend[k] === '{') d++; else if (vend[k] === '}' && --d === 0) return vend.slice(i, k + 1); } };
   const sb = V2.sandbox, boxes = {}; sb.document.getElementById = (id) => (boxes[id] = boxes[id] || makeEl('div'));
   Object.assign(sb, { t: s => s, esc: s => String(s), esT: s => s, session: { vendor_id: 'V1' }, _activeUploads: 0 });
-  vm.runInContext([wire, grab('_upCardUpdate'), grab('_upQueuedCards'), grab('portalUploadFiles')].join('\n'), sb);
+  vm.runInContext([wire, grab('_upCardUpdate'), grab('_upQueuedCards'), grab('_upRedrawQueued'), grab('portalUploadFiles')].join('\n'), sb);
   await V2.RC.ready;
   sb.portalUploadFiles({ files: [bytesOf('q.jpg')], value: 'x' }, 'WO-1', '1 Main St', 'before', 'uploads-before-WO-1'); await settle(30);
   const fresh = makeEl('div'); fresh.appendChild(Object.assign(makeEl('span'), { className: 'upload-ph' }));   // the list was rebuilt: a new, empty container
