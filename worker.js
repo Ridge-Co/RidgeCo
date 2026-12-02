@@ -41900,6 +41900,9 @@ async function qbSendInvoice(env, body) {
         } catch (e) { await softFail(env, 'qbSendInvoice:loanPreview', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'read', context: 'the loan-repayment preview could not be calculated; confirm still applies the real deduction' }); }
       }
 
+      const _bcPre = buildAdj(previewLoanDeduction).bc;
+      if (_bcPre.appliedTotal > 0) warnings.push(`Back-charge: $${_bcPre.appliedTotal.toFixed(2)} will come off ${vendDisplay}'s bill as a negative line.`);
+      if (_bcPre.unappliedTotal > 0) warnings.push(`⚠ $${_bcPre.unappliedTotal.toFixed(2)} of back-charges won't fit — the bill is floored at $0. The rest stays on the back-charge as "not recovered".`);
       return json({ preview: {
         ir_id: ir.ID, wo_id: ir.WO_ID, trade: tradeName,
         bill_to: { level: billTo.level, qb_id: billTo.qb_id, display: billTo.display,
