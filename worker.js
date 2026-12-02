@@ -16911,6 +16911,94 @@ async function backchargeAdd(env, body) {
                 bill_state: bs.state, qb_bills: bs.qb_bills, warnings });
 }
 
+// POST /backcharge/void { id, reason? } — only while still pending (not yet on a QuickBooks bill).
+async function backchargeVoid(env, body) {
+  const id = String((body && body.id) || '').trim();
+  if (!id) return json({ error: 'id required' }, 400);
+  await backchargeTab(env);
+  const row = (await fetchTab(env, BACKCHARGE_TAB)).find(r => String(r.ID) === id && r.Active !== 'FALSE');
+  if (!row) return json({ error: 'Back-charge not found' }, 404);
+  if (row.Status === 'applied') {
+    return json({ error: `This back-charge is already a line on QuickBooks bill ${row.QB_Bill_Number || row.QB_Bill_ID}. Edit that bill in QuickBooks to remove the line — the Hub does not reverse it.`, applied: true }, 409);
+  }
+  const warnings = [], failures = [];
+  const entryIds = String(row.Time_Entry_IDs || '').split(',').map(x => x.trim()).filter(Boolean);
+  for (const eid of entryIds) {
+    try {
+      const res = await updateRow(env, 'Time_Entries', eid, { Billable: 'TRUE' });
+      const j = await res.clone().json();
+      if (!j || !j.success || j.message) throw new Error((j && (j.error || j.message)) || 'the update did not apply');
+    } catch (e) { await logAndCollectError(env, failures, 'backcharge_time_restore', '/backcharge/void', `time entry ${eid}`, e); }
+  }
+  if (failures.length) warnings.push('⚠ Could not make your logged time billable again (' + backchargeFailureText(failures) + ') — tick it back on manually in Time Entries.');
+  const reason = String((body && body.reason) || '').trim();
+  const res = await updateRow(env, BACKCHARGE_TAB, id, {
+    Status: 'void', Active: 'FALSE', Voided_Date: new Date().toISOString().split('T')[0],
+    Private_Note: ((row.Private_Note ? row.Private_Note + ' | ' : '') + 'Voided' + (reason ? ': ' + reason : '')).slice(0, 1000),
+  });
+  const j = await res.clone().json();
+  if (!j || !j.success || j.message) return json({ error: 'The back-charge was NOT voided: ' + ((j && (j.error || j.message)) || 'update did not apply'), warnings }, 500);
+  const back = (await fetchTab(env, BACKCHARGE_TAB)).find(r => String(r.ID) === id);
+  if (back && back.Active !== 'FALSE') return json({ error: 'The back-charge still reads as active after voiding — check the sheet.', warnings }, 500);
+  return json({ success: true, id, warnings });
+}
+
+// POST /backcharge/apply-to-qb { id, qb_bill_id?, preview_only? } (admin)
+// Adds this back-charge to a vendor bill that is ALREADY in QuickBooks, as a negative line on the
+// same expense account as the bill's own line. Only a bill with NOTHING paid against it (Balance
+// == TotalAmt) is edited. Preview-first; AUTONOMY_GUARDRAILS Rung 3 — Brett's own tap confirms.
+async function backchargeApplyToQb(env, body) {
+  try {
+    const id = String((body && body.id) || '').trim();
+    if (!id) return json({ ok: false, error: 'id required' }, 400);
+    await backchargeTab(env);
+    const [bcRows, irRows] = await fetchTabs(env, [BACKCHARGE_TAB, 'Invoice_Review']);
+    const row = bcRows.find(r => String(r.ID) === id && r.Active !== 'FALSE');
+    if (!row) return json({ ok: false, error: 'Back-charge not found' }, 404);
+    if (row.Status !== 'pending') return json({ ok: false, error: `This back-charge is already ${row.Status}${row.QB_Bill_ID ? ' (QuickBooks bill ' + (row.QB_Bill_Number || row.QB_Bill_ID) + ')' : ''}.` }, 409);
+
+    const bs = backchargeBillState(irRows, row.WO_ID, row.Vendor_ID);
+    if (!bs.qb_bills.length) return json({ ok: false, error: 'This vendor has no bill in QuickBooks for this work order yet. Nothing to edit — the back-charge will be applied automatically when that bill is sent to QuickBooks.' }, 400);
+    let target = null;
+    if (body.qb_bill_id) target = bs.qb_bills.find(b => String(b.bill_id) === String(body.qb_bill_id));
+    else if (bs.qb_bills.length === 1) target = bs.qb_bills[0];
+    if (!target) return json({ ok: false, error: 'More than one QuickBooks bill exists for this vendor on this work order — say which one to edit.', candidates: bs.qb_bills }, 409);
+
+    const token = await qbAccessToken(env);
+    const got = await qbApi(env, `bill/${encodeURIComponent(target.bill_id)}?minorversion=73`, 'GET', null, token);
+    const bill = got && got.Bill;
+    if (!bill) return json({ ok: false, error: qbFault(got) || 'Could not read that bill from QuickBooks.' }, 502);
+    const curTotal = Number(bill.TotalAmt) || 0;
+    const curBalance = bill.Balance != null ? Number(bill.Balance) : curTotal;
+    if (Math.abs(curBalance - curTotal) > 0.005) {
+      return json({ ok: false, error: `QuickBooks bill ${bill.DocNumber || bill.Id} already has a payment applied (balance $${curBalance.toFixed(2)} of $${curTotal.toFixed(2)}). The Hub only edits completely unpaid bills — the back-charge stays pending so it keeps showing.` }, 409);
+    }
+    const expenseLine = (bill.Line || []).find(l => l.DetailType === 'AccountBasedExpenseLineDetail');
+    const acct = expenseLine && expenseLine.AccountBasedExpenseLineDetail && expenseLine.AccountBasedExpenseLineDetail.AccountRef && expenseLine.AccountBasedExpenseLineDetail.AccountRef.value;
+    if (!acct) return json({ ok: false, error: 'Could not find an expense account on the bill\'s existing line to match.' }, 500);
+
+    const plan = planBackchargeLines(curTotal, [row], acct);
+    if (!plan.lines.length) return json({ ok: false, error: `QuickBooks bill ${bill.DocNumber || bill.Id} is already $0 — there is nothing left to deduct from.` }, 409);
+    const newTotal = backchargeRound(curTotal - plan.appliedTotal);
+    const preview = { backcharge_id: row.ID, qb_bill_id: String(bill.Id), qb_bill_number: bill.DocNumber || '', current_total: curTotal,
+                      deduction: plan.appliedTotal, new_total: newTotal, unapplied: plan.unappliedTotal, line_description: plan.lines[0].Description };
+    if (body.preview_only) return json({ ok: true, preview });
+
+    const patch = { Id: bill.Id, SyncToken: bill.SyncToken, sparse: true, VendorRef: bill.VendorRef, Line: [...(bill.Line || []), plan.lines[0]] };
+    const upd = await qbApi(env, 'bill?minorversion=73', 'POST', patch, token);
+    const updated = upd && upd.Bill;
+    if (!updated) return json({ ok: false, error: 'QuickBooks did not accept the change: ' + (qbFault(upd) || 'unknown error') + '. Nothing was recorded.' }, 502);
+    if (Math.abs(Number(updated.TotalAmt) - newTotal) > 0.005) {
+      return json({ ok: false, error: `QuickBooks bill ${updated.DocNumber || updated.Id} now totals $${Number(updated.TotalAmt).toFixed(2)}, not the expected $${newTotal.toFixed(2)} — check it in QuickBooks. The back-charge was NOT marked applied.` }, 502);
+    }
+    const failures = await backchargeMarkApplied(env, plan.items, { id: String(updated.Id), number: updated.DocNumber || '' });
+    if (failures.length) {
+      return json({ ok: false, error: `The line IS on QuickBooks bill ${updated.DocNumber || updated.Id} (now $${newTotal.toFixed(2)}), but the Hub could not mark the back-charge applied (${backchargeFailureText(failures)}). Do NOT apply it again.`, qb_bill_id: String(updated.Id) }, 500);
+    }
+    return json({ ok: true, qb_bill_id: String(updated.Id), qb_bill_number: updated.DocNumber || '', new_total: newTotal, deduction: plan.appliedTotal, unapplied: plan.unappliedTotal });
+  } catch (e) { return json({ ok: false, error: e.message || String(e) }, 500); }
+}
+
 async function addEstimateVersion(env, body) {
   const woId = body.wo_id; if (!woId) return json({ error: 'wo_id required' }, 400);
   if (!Array.isArray(body.line_items) || !body.line_items.length) return json({ error: 'line_items required' }, 400);
