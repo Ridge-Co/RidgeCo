@@ -1,0 +1,56 @@
+# Work awareness phase 1 (Dec 2 2026): for each pull request into main, records which FUNCTIONS it touches and whether it textually conflicts with every
+# other open PR (git merge-tree trial merge), then appends touches/<pr>.json to the branch `pr-touches`. That branch is separate from `index-data`
+# because index-refresh force-pushes index-data; pr-touches is append-only (plain push, fetch-and-retry up to 5 tries, then the run goes red).
+# This is information only: it is NOT a required check and never blocks a PR. No timer: it runs when a PR is opened, updated or reopened.
+# PRs whose base is not main (staging twins) and PRs sharing this PR's head branch are skipped, with the reason written into the file.
+name: PR touches
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Pull request number to (re)compute'
+        required: true
+concurrency:
+  group: pr-touches-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+jobs:
+  touches:
+    name: Record touched functions and trial merges
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number || inputs.pr_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fetch main and every open PR head
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
+            --jq '.[] | {number: .number, head_sha: .head.sha, head_ref: .head.ref, base_ref: .base.ref}' | jq -s '.' > "$RUNNER_TEMP/open-prs.json"
+          jq -e --argjson pr "$PR" 'map(select(.number == $pr)) | length == 1' "$RUNNER_TEMP/open-prs.json" > /dev/null || { echo "PR $PR is not an open PR"; exit 1; }
+          refspecs=$(jq -r '.[].number | "+refs/pull/\(.)/head:refs/remotes/pr/\(.)"' "$RUNNER_TEMP/open-prs.json")
+          git fetch --no-tags origin $refspecs
+      - name: Compute touches for this PR
+        run: |
+          set -euo pipefail
+          HEAD_SHA=$(jq -r --argjson pr "$PR" '.[] | select(.number == $pr) | .head_sha' "$RUNNER_TEMP/open-prs.json")
+          HEAD_REF=$(jq -r --argjson pr "$PR" '.[] | select(.number == $pr) | .head_ref' "$RUNNER_TEMP/open-prs.json")
+          BASE_REF=$(jq -r --argjson pr "$PR" '.[] | select(.number == $pr) | .base_ref' "$RUNNER_TEMP/open-prs.json")
+          echo "PR $PR head $HEAD_SHA ($HEAD_REF) base $BASE_REF"
+          node scripts/pr-touches.mjs --repo . --base "$(git rev-parse origin/main)" --head "$HEAD_SHA" --pr "$PR" \
+            --head-ref "$HEAD_REF" --base-ref "$BASE_REF" --others "$RUNNER_TEMP/open-prs.json" --out "$RUNNER_TEMP/pt"
+      - name: Append touches/<pr>.json to branch pr-touches (no force, retry up to 5)
+        run: |
+          node scripts/wa-publish.mjs --mode append --branch pr-touches --dir "$RUNNER_TEMP/pt" --max-tries 5 --message "PR touches for PR number ${PR}"
