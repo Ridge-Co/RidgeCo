@@ -22936,6 +22936,7 @@ async function schedRunDailyQbSync(env, jobCtx, opts) {
 async function schedRunWeeklyReview(env, deliver) {
   const errors = [];
   const r = await schedStep('weekly_review', () => runWeeklyReview(env, { deliver: !!deliver, trigger: 'cron' }), errors);
+  if (deliver) await schedStep('w9_check', () => w9WeeklyStep(env), errors);   // queue #263: its own step, so the review still runs and sends if this one fails
   if (r && r.logged === false) errors.push({ step: 'weekly_review', error: 'review ran but its Ops_Review_Log history row did not save' + (r.logged_error ? ': ' + r.logged_error : '') });
   if (r && r.delivery && r.delivery.reason === 'error') errors.push({ step: 'weekly_review', error: 'delivery failed: ' + (r.delivery.error || 'unknown') });
   return { ok: !errors.length, errors, detail: r ? { logged: r.logged, delivery: r.delivery } : null };
