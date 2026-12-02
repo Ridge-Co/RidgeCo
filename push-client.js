@@ -5,6 +5,23 @@
 (function(){
   'use strict';
   var LS_HIDE = 'rp_hide_fab';
+  // Queue #265 (Dec 2 2026): the Add-to-Home-Screen card. RELEASE SWITCH: shipped OFF on purpose. No real Hub message goes out by push yet (queue #225), so asking an
+  // iPhone user to install something that then stays silent would be a bad first impression. Flip to true in the same release that wires the first real push message.
+  var A2HS_CARD_ON = false;
+  var LS_A2HS_DONE = 'rp_a2hs_dismissed', LS_A2HS_SNOOZE = 'rp_a2hs_snooze_until', LS_A2HS_NOTIF_SNOOZE = 'rp_a2hs_notif_snooze_until';
+  var A2HS_SNOOZE_MS = 14 * 24 * 3600 * 1000;
+  var TXT = {
+    en: { homeNeed: 'On iPhone, push only works from the Home Screen. Tap the Share button, choose Add to Home Screen, then open Ridge Co from that new icon and come back here.',
+      title: 'Get Ridge Co updates on this iPhone', safari: 'Open this page in Safari first.',
+      steps: ['1. Tap the Share button (the square with an arrow) at the bottom of Safari.', '2. Scroll down and tap Add to Home Screen.', '3. Open Ridge Co from the new icon and tap the bell to turn on notifications.'],
+      gotIt: 'Got it', notNow: 'Not now', notifTitle: 'Turn on notifications', notifBody: 'Ridge Co is on your Home Screen. Tap the button to allow notifications on this iPhone.', turnOn: 'Turn on' },
+    es: { homeNeed: 'En iPhone, los avisos solo funcionan desde la pantalla de inicio. Toque el boton Compartir, elija Agregar a inicio, abra Ridge Co desde el icono nuevo y regrese aqui.',
+      title: 'Reciba avisos de Ridge Co en este iPhone', safari: 'Primero abra esta pagina en Safari.',
+      steps: ['1. Toque el boton Compartir (el cuadro con una flecha) en la parte de abajo de Safari.', '2. Baje y toque Agregar a inicio.', '3. Abra Ridge Co desde el icono nuevo y toque la campana para activar los avisos.'],
+      gotIt: 'Entendido', notNow: 'Ahora no', notifTitle: 'Active los avisos', notifBody: 'Ridge Co esta en su pantalla de inicio. Toque el boton para permitir avisos en este iPhone.', turnOn: 'Activar' }
+  };
+  // The vendor portal keeps its chosen language in the page global LANG ('en' | 'es'); the other portals have none, so they stay English.
+  function tx(){ return TXT[(window.LANG === 'es') ? 'es' : 'en']; }
   var PLATFORM_NAME = { android: 'Android phone', iphone: 'iPhone', chromebook: 'Chromebook', desktop: 'Windows / desktop computer' };
   var state = { open: false, devices: null, endpoint: '', busy: false, msg: '', bad: false, key: '' };
   var fab, panel;
