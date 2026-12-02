@@ -23178,7 +23178,6 @@ async function schedRunSmsDeliveryCheck(env) { return smsDeliveryCheckPass(env);
 // so a build session can read it first thing). Nothing here is swallowed: a step that cannot run is named in the report AND returned as an error.
 const HB_JOB = 'overnight_heartbeat';
 const HB_CFG_KEY = 'heartbeat_last';
-const HB_HOME_API = 'https://api.github.com/repos/' + WATCH_REPO + '/contents/home/status.json';   // same private data repo and read token the idea-pipeline check uses (WATCH_REPO)
 const HB_HOME_MAX_AGE_H = 30;        // the home runner goes nightly; no finish in 30 h = it missed a night
 const HB_HOME_RUNNING_MAX_H = 8;     // "running" for longer than this = stuck
 function hbAgo(iso, nowMs) {
