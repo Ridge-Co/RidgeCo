@@ -42353,7 +42353,7 @@ async function qbSendCombinedInvoice(env, ctx) {
     for (const rb of rowBuilds) {
       rb.bcRows = []; rb.bcReadFailed = false;
       if (rb.vendorInHouse || !(rb.vendorCost > 0) || !(rb.vendor && rb.vendor.ID) || (rb.row.QB_Bill_ID && String(rb.row.QB_Bill_ID).trim())) continue;
-      try { rb.bcRows = await backchargeRowsFor(env, rb.row.WO_ID, rb.vendor.ID, bcClaimed); }
+      try { rb.bcRows = await backchargeRowsFor(env, rb.row.WO_ID, rb.vendor.ID); }
       catch (e) { rb.bcReadFailed = true; bcReadError = bcReadError || e; }
     }
     if (bcReadError && !previewOnly) {
