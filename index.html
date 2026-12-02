@@ -18303,6 +18303,127 @@ function voidVendorBill(billId, woId) {
 // ══════════════════════════════════════════════════════════════
 window._billReceiptsEdit = window._billReceiptsEdit || {};
 
+// ── Vendor back-charges (Oct 11 2026) ─────────────────────────────────────────
+// Work Ridge Co/Brett did that was in the vendor's estimate/invoice. Becomes a visible NEGATIVE line on
+// the vendor's QuickBooks bill (floored at $0). Admin-only, vendor never told, customer never sees it.
+// One panel per host element (hostId) so the same code serves the WO bill card and the Review Bills card.
+window._bc = window._bc || {};
+var BC_BTN = 'background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;font-family:var(--font);font-size:12px;padding:6px 14px;cursor:pointer';
+var BC_INP = 'background:var(--surface);border:1px solid var(--border);color:var(--text);font-family:var(--font);font-size:13px;padding:7px;border-radius:5px;width:100%;box-sizing:border-box';
+
+function bcHostHtml(hostId, woId, vendorId, vendorName) {
+  window._bc[hostId] = window._bc[hostId] || { woId: woId, vendorId: vendorId, vendorName: vendorName || '', open: false };
+  return '<button onclick="bcToggle(\'' + hostId + '\')" style="' + BC_BTN + '">💸 Charge vendor</button>' +
+         '<div id="' + hostId + '-sum" style="font-size:12px;color:var(--warn);margin-top:6px"></div>' +
+         '<div id="' + hostId + '"></div>';
+}
+
+function bcMoney(n) { return '$' + (parseFloat(n) || 0).toFixed(2); }
+
+function bcLoad(hostId) {
+  var s = window._bc[hostId]; if (!s) return Promise.resolve();
+  s.loading = true; s.err = '';
+  return Promise.all([
+    api('GET', '/backcharges?wo_id=' + encodeURIComponent(s.woId)),
+    api('GET', '/time-entries?wo_id=' + encodeURIComponent(s.woId))
+  ]).then(function(r) {
+    s.loading = false;
+    if (!r[0] || r[0].error) { s.err = 'Could not load back-charges: ' + ((r[0] && r[0].error) || 'no response'); return; }
+    s.data = r[0];
+    if (!Array.isArray(r[1])) { s.err = 'Could not load your time entries: ' + ((r[1] && r[1].error) || 'unexpected response'); s.time = []; return; }
+    s.time = r[1].filter(function(e) {
+      return e.Active !== 'FALSE' && String(e.Role || '').toLowerCase() === 'hub' && String(e.Billable).toUpperCase() !== 'FALSE' && !e.Billed_Bill_ID;
+    });
+  }).catch(function(e) { s.loading = false; s.err = 'Could not load back-charges: ' + e.message; });
+}
+
+function bcPending(s) {
+  return safeArray(s.data && s.data.backcharges).filter(function(b) { return String(b.Vendor_ID) === String(s.vendorId) && b.Status === 'pending'; });
+}
+
+function bcSummary(hostId) {
+  var s = window._bc[hostId]; var el = document.getElementById(hostId + '-sum'); if (!s || !el) return;
+  var p = s.data ? bcPending(s) : [];
+  var tot = p.reduce(function(a, b) { return a + (parseFloat(b.Amount) || 0); }, 0);
+  el.textContent = p.length ? ('💸 ' + bcMoney(tot) + ' back-charge pending — comes off this vendor\'s bill (never shown to the customer)') : '';
+}
+
+function bcInit(hostId) { // loads just the pending summary without opening the panel
+  var s = window._bc[hostId]; if (!s) return;
+  bcLoad(hostId).then(function() { bcSummary(hostId); });
+}
+
+function bcToggle(hostId) {
+  var s = window._bc[hostId]; if (!s) return;
+  s.open = !s.open;
+  if (!s.open) { var h = document.getElementById(hostId); if (h) h.innerHTML = ''; return; }
+  s.picked = {}; s.msg = ''; s.confirm = null;
+  bcRender(hostId);
+  bcLoad(hostId).then(function() { bcRender(hostId); bcSummary(hostId); });
+}
+
+function bcRender(hostId) {
+  var s = window._bc[hostId]; var host = document.getElementById(hostId); if (!s || !host || !s.open) return;
+  if (s.loading && !s.data) { host.innerHTML = '<div style="margin-top:10px;color:var(--muted);font-size:12px">Loading…</div>'; return; }
+  var mine = safeArray(s.data && s.data.backcharges).filter(function(b) { return String(b.Vendor_ID) === String(s.vendorId); });
+  var rate = (s.data && s.data.default_rate) || 85;
+  var desc = (s.data && s.data.default_description) || 'Work completed by Brett, included in estimate';
+  var list = mine.map(function(b) {
+    var badge = b.Status === 'applied' ? '<span style="color:var(--accent2)">on QB bill ' + esc(b.QB_Bill_Number || b.QB_Bill_ID || '') + '</span>'
+              : b.Status === 'void' ? '<span style="color:var(--muted)">voided</span>' : '<span style="color:var(--warn)">pending</span>';
+    var unap = parseFloat(b.Unapplied_Amount) > 0 ? '<div style="color:var(--warn);font-size:12px">' + bcMoney(b.Unapplied_Amount) + ' could not be deducted (bill hit $0)</div>' : '';
+    var btns = b.Status === 'pending'
+      ? '<button onclick="bcApplyPreview(\'' + hostId + '\',\'' + esc(b.ID) + '\')" style="' + BC_BTN + ';padding:4px 10px;font-size:12px">Edit QB bill now</button> ' +
+        '<button onclick="bcVoid(\'' + hostId + '\',\'' + esc(b.ID) + '\')" style="' + BC_BTN + ';padding:4px 10px;font-size:12px;color:var(--danger);border-color:var(--danger)">Void</button>' : '';
+    return '<div style="padding:6px 0;border-bottom:1px solid var(--border);font-size:12px">' +
+      '<div style="display:flex;justify-content:space-between;gap:8px"><span>−' + bcMoney(b.Amount) + ' · ' + esc(b.Hours || '') + ' hr × $' + esc(b.Rate || '') + '</span>' + badge + '</div>' +
+      '<div style="color:var(--muted)">' + esc(b.Description || '') + '</div>' + unap +
+      (b.Status === 'pending' && String(s.voidAsk) === String(b.ID)
+        ? '<div style="margin-top:6px;font-size:12px;color:var(--danger)">Void this back-charge? Your time goes back to billable and the vendor is no longer charged.</div>' +
+          '<div style="margin-top:4px"><button onclick="bcVoidYes(\'' + hostId + '\',\'' + esc(b.ID) + '\')" style="' + BC_BTN + ';padding:4px 10px;font-size:12px;color:var(--danger);border-color:var(--danger)">Yes, void it</button> ' +
+          '<button onclick="bcVoidNo(\'' + hostId + '\')" style="' + BC_BTN + ';padding:4px 10px;font-size:12px">Keep it</button></div>'
+        : (b.Status === 'pending' ? '<div style="margin-top:4px">' + btns + '</div>' : '')) + '</div>';
+  }).join('');
+  var times = safeArray(s.time).map(function(e) {
+    var mins = parseFloat(e.Duration_Minutes) || 0;
+    return '<label style="display:flex;gap:8px;align-items:center;font-size:12px;padding:3px 0"><input type="checkbox" ' + (s.picked[e.ID] ? 'checked ' : '') +
+      'onchange="bcPick(\'' + hostId + '\',\'' + esc(e.ID) + '\',this.checked)"> ' + esc((e.Date || e.Created_Date || '').split('T')[0]) + ' · ' + (mins / 60).toFixed(2) + ' hr' + (e.Notes ? ' · ' + esc(e.Notes) : '') + '</label>';
+  }).join('') || '<div style="color:var(--muted);font-size:12px">No unbilled time logged by you on this job — enter hours below.</div>';
+  var conf = s.confirm
+    ? '<div style="margin-top:10px;background:#fdf2e2;border:1px solid var(--warn);border-radius:6px;padding:10px;font-size:12px;line-height:1.6">' +
+      '<b>Edit QuickBooks bill ' + esc(s.confirm.qb_bill_number || s.confirm.qb_bill_id) + '?</b><br>' +
+      'Adds one negative line of −' + bcMoney(s.confirm.deduction) + '. Bill goes ' + bcMoney(s.confirm.current_total) + ' → <b>' + bcMoney(s.confirm.new_total) + '</b>.' +
+      (s.confirm.unapplied > 0 ? '<br>⚠ ' + bcMoney(s.confirm.unapplied) + ' can\'t come off (bill would go below $0).' : '') +
+      '<div style="display:flex;gap:8px;margin-top:8px"><button onclick="bcApplyConfirm(\'' + hostId + '\')" style="flex:2;background:var(--accent2);color:#fff;border:none;border-radius:6px;font-family:var(--font);font-size:12px;font-weight:bold;padding:8px;cursor:pointer">Confirm — edit QB bill</button>' +
+      '<button onclick="bcCancelConfirm(\'' + hostId + '\')" style="flex:1;' + BC_BTN + '">Not now</button></div></div>' : '';
+  host.innerHTML =
+    '<div style="margin-top:10px;background:var(--surface);border:1px dashed var(--accent2);border-radius:8px;padding:12px">' +
+      '<div style="color:var(--accent2);font-size:12px;letter-spacing:.08em;text-transform:uppercase;font-weight:bold;margin-bottom:6px">💸 Back-charge — ' + esc(s.vendorName || 'vendor') + '</div>' +
+      '<div style="color:var(--muted);font-size:12px;margin-bottom:8px">Comes off this vendor\'s payable as a visible negative line on their QuickBooks bill. Customer never sees it.</div>' +
+      (s.err ? '<div style="color:var(--danger);font-size:12px;margin-bottom:8px">⚠ ' + esc(s.err) + '</div>' : '') +
+      list + conf +
+      '<div style="margin-top:10px;font-size:12px;color:var(--muted)">Your time on this job (tick what you covered):</div>' + times +
+      '<div style="display:flex;gap:8px;margin-top:8px"><div style="flex:1"><div style="font-size:12px;color:var(--muted)">Hours</div><input id="' + hostId + '-hrs" type="number" min="0" step="0.25" value="' + bcPickedHours(s) + '" style="' + BC_INP + '"></div>' +
+      '<div style="flex:1"><div style="font-size:12px;color:var(--muted)">Rate $/hr</div><input id="' + hostId + '-rate" type="number" min="0" step="1" value="' + rate + '" style="' + BC_INP + '"></div>' +
+      '<div style="flex:1"><div style="font-size:12px;color:var(--muted)">Or flat $</div><input id="' + hostId + '-amt" type="number" min="0" step="0.01" placeholder="optional" style="' + BC_INP + '"></div></div>' +
+      '<div style="margin-top:8px"><div style="font-size:12px;color:var(--muted)">Line text on the vendor\'s bill</div><input id="' + hostId + '-desc" type="text" value="' + esc(desc) + '" style="' + BC_INP + '"></div>' +
+      '<div style="margin-top:8px"><div style="font-size:12px;color:var(--muted)">Private note (only you see this)</div><input id="' + hostId + '-note" type="text" style="' + BC_INP + '"></div>' +
+      '<div style="display:flex;gap:8px;margin-top:10px"><button onclick="bcToggle(\'' + hostId + '\')" style="flex:1;' + BC_BTN + '">Close</button>' +
+      '<button id="' + hostId + '-save" onclick="bcSave(\'' + hostId + '\')" style="flex:2;background:var(--accent2);border:none;color:#fff;border-radius:6px;font-family:var(--font);font-size:12px;font-weight:bold;padding:8px;cursor:pointer">Add back-charge</button></div>' +
+      '<div style="font-size:12px;margin-top:8px;line-height:1.5">' + (s.msg || '') + '</div>' +
+    '</div>';
+}
+
+function bcPickedHours(s) {
+  var m = 0; safeArray(s.time).forEach(function(e) { if (s.picked && s.picked[e.ID]) m += parseFloat(e.Duration_Minutes) || 0; });
+  return m > 0 ? (Math.round(m / 60 * 100) / 100) : '';
+}
+function bcPick(hostId, id, on) {
+  var s = window._bc[hostId]; if (!s) return;
+  if (on) s.picked[id] = true; else delete s.picked[id];
+  var h = document.getElementById(hostId + '-hrs'); if (h) h.value = bcPickedHours(s);
+}
+
 function openEditReceiptsPanel(billId, woId) {
   var bill = (window._billCache || {})[billId];
   if (!bill) { toast('Bill data not loaded — reopen the work order and try again.', 'error'); return; }
