@@ -41,6 +41,8 @@ function handle(method, path, body) {
     if (m[2] && /^(1:1|A1:[A-Z]+1)$/.test(m[2])) return { values: rows.slice(0, 1).map(r => r.slice()) };
     return { range: n, values: rows.map(r => r.slice()) };
   }
+  if (failWrite && method === 'PUT' && (m = /^\/values\/([^!:?]+)!/.exec(path)) && failWrite(decodeURIComponent(m[1]), [].concat(...body.values))) return gerr(500, 'fake sheets: write refused');
+  if (failWrite && method === 'POST' && path === '/values:batchUpdate' && body.data.some(d => failWrite(d.range.split('!')[0], [].concat(...d.values)))) return gerr(500, 'fake sheets: write refused');
   if (method === 'POST' && (m = /^\/values\/([^!:?]+):append/.exec(path))) {
     const n = decodeURIComponent(m[1]); if (!tabs.has(n)) return missing(n);
     const first = tabs.get(n).length + 1; for (const r of body.values) tabs.get(n).push(r.slice());
