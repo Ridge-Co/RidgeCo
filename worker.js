@@ -42361,6 +42361,7 @@ async function qbSendInvoice(env, body) {
       // not verify whether these already exist, the next step would create them with
       // nobody watching. Stop and let Brett send this one through Preview & Send.
       if (checkFailed && (needsCust || needsVend)) {
+        await bcReleaseUnposted();
         return json({ ok: false, needs_mapping: true, warnings,
           error: `Not sent: couldn't check QuickBooks for an existing customer/vendor (${checkFailed}). Use Preview & Send for this one so nothing gets created twice.` });
       }
