@@ -39,7 +39,7 @@ const code = [grab('receiptIsNonBilling'), grab('nonBillingReceiptIdsAmong', tru
   grab('listReceipts', true), grab('invoiceV2SharedReceiptWarnings'), grab('invoiceV2Round'), grab('scopeMaterialsBudgetSummary'), grab('receiptReconSearch', true)].join('\n');
 const W = new Function('json', 'fetchTab', 'addRow', 'updateRow', 'ensureColumns', 'findRecentDuplicate', 'appendReceiptToInvoiceReview', 'sendReceiptsToQBEmail', 'scopeCoveringSignatureForWO', 'logTelemetry', '_rcNorm', 'softFail',
   code + '\nreturn { receiptIsNonBilling, nonBillingReceiptIdsAmong, addReceipt, receiptAttachOnly, receiptReconConfirm, listReceipts, scopeMaterialsBudgetSummary, receiptReconSearch };')(
-  json, fetchTab, addRow, updateRow, ensureColumns, findRecentDuplicate, appendReceiptToInvoiceReview, sendReceiptsToQBEmail, scopeCoveringSignatureForWO, logTelemetry, _rcNorm);
+  json, fetchTab, addRow, updateRow, ensureColumns, findRecentDuplicate, appendReceiptToInvoiceReview, sendReceiptsToQBEmail, scopeCoveringSignatureForWO, logTelemetry, _rcNorm, softFail);
 const env = {};
 const q = (o) => ({ ID: '1', Status: 'pending', Vendor: "Lowe's", Total: '43.23', Receipt_Date: '2026-11-10', PO_Reference: '', Invoice_Number: '99431', Source_File_ID: 'drv1', Source_File_URL: 'https://drive/x', Suggestion: JSON.stringify({ category: 'customer_paid', action: 'exclude' }), Manual_Customer_Card: 'TRUE', ...o });
 
