@@ -15186,7 +15186,14 @@ async function invoiceV2Review(env, body) {
     return json({ error: 'Bill ' + billId + ' is not waiting for review (status ' + (bill.Status || 'blank') + ').', code: 'not_waiting' }, 409);
   }
   const fields = { Status: decision === 'approve' ? 'submitted' : 'declined', Review_Decision: decision, Review_Note: note, Reviewed_At: new Date().toISOString() };
-  try { await ensureColumns(env, 'Vendor_Bills', INVOICE_V2_BILL_COLUMNS); await updateRowVerified(env, 'Vendor_Bills', billId, fields); }
+  try { await ensureColumns(env, 'Vendor_Bills', INVOICE_V2_BILL_COLUMNS); } catch (e) { await softFail(env, 'invoiceV2Review:columns', e, { severity: 'P1', ref: billId, source: 'write', context: 'the sheet could not be prepared for a decision; no text was sent' }); return json({ error: 'The decision did not save. Nothing was sent. Try again.' }, 500); }
+  invalidateTabCache('Vendor_Bills');   // D26: look again right before writing, so a second click or a vendor edit that landed meanwhile changes nothing and sends nothing
+  const fresh = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === billId);
+  if (!fresh || String(fresh.Status || '').toLowerCase() !== 'waiting_review') {
+    if (fresh && String(fresh.Review_Decision || '').toLowerCase() === decision) return json({ success: true, id: billId, status: String(fresh.Status || ''), unchanged: true, sms_sent: false });
+    return json({ error: 'Bill ' + billId + ' changed while you were deciding (status ' + ((fresh && fresh.Status) || 'unknown') + '). Reload and look again.', code: 'not_waiting' }, 409);
+  }
+  try { await updateRowVerified(env, 'Vendor_Bills', billId, fields); }
   catch (e) { await softFail(env, 'invoiceV2Review:write', e, { severity: 'P1', ref: billId, source: 'write', context: 'the decision on a waiting invoice did not save; no text was sent' }); return json({ error: 'The decision did not save. Nothing was sent. Try again.' }, 500); }
   let sms = { sent: false, reason: 'not attempted' };
   try { sms = await notifyVendorTemplated(env, decision === 'approve' ? 'vendor_bill_review_approved' : 'vendor_bill_review_declined', String(bill.WO_ID), String(bill.Vendor_ID)); }
