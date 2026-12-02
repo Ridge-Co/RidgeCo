@@ -15597,6 +15597,7 @@ async function moveVendorBillToNewWO(env, body) {
   const bill = bills.find(b => String(b.ID) === billId);
   if (!bill) return json({ error: `No vendor bill ${billId}` }, 404);
   if (bill.Active === 'FALSE') return json({ error: `Bill ${billId} is inactive/voided — nothing to move.` }, 409);
+  if (['waiting_review', 'declined'].includes(String(bill.Status || '').toLowerCase())) return json({ error: `Bill ${billId} is ${bill.Status}: decide it first (Approve / Decline) before moving it to another job.`, code: 'bill_not_movable' }, 409);   // Dec 1 2026, invoice v2
 
   const oldWoId = bill.WO_ID;
   if (!oldWoId) return json({ error: `Bill ${billId} has no WO_ID to split from.` }, 400);
