@@ -42509,7 +42509,7 @@ async function qbSendInvoice(env, body) {
           if (depCredit) await woDepositMarkApplied(env, ir.WO_ID, depCredit, { id: billId, number: billDocAssigned }, warnings, '/qb/send-invoice');
           if (adjFinal.bc.appliedTotal > 0) {
             const bcFail = await backchargeMarkApplied(env, adjFinal.bc.items, { id: billId, number: billDocAssigned });
-            if (bcFail.length) warnings.push(`⚠ The bill posted with a $${adjFinal.bc.appliedTotal.toFixed(2)} back-charge line, but the Hub could not mark the back-charge applied (${backchargeFailureText(bcFail)}). Do NOT apply it again — fix the Vendor_Backcharges row by hand.`);
+            if (bcFail.length) warnings.push(`⚠ The bill (${billDocAssigned || billId}) posted with a $${adjFinal.bc.appliedTotal.toFixed(2)} back-charge line, but the Hub could not mark the back-charge applied (${backchargeFailureText(bcFail)}). It stays "applying" so no other bill takes it again — settle it with POST /backcharge/resolve (applied, bill ${billId}).`);
             else warnings.push(`Back-charge: $${adjFinal.bc.appliedTotal.toFixed(2)} deducted from ${vendDisplay}'s bill as a negative line.`);
           }
           if (adjFinal.credit_applied > 0) {
