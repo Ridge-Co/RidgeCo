@@ -42378,9 +42378,14 @@ async function qbSendCombinedInvoice(env, ctx) {
       }
       rb.pad = money2(+rb.row.Instant_Pad || 0);
       rb.creditAvail = creditLeft.get(String(rb.row.Vendor_ID)) || 0;
+      rb.bcPlan = planBackchargeLines(money2(rb.vendorCost - (rb.credit || 0) - (rb.dep ? rb.dep.amount : 0)), rb.bcRows, trade.expense);
+      rb.bcPlan.items.forEach(it => { if (it.applied > 0) bcClaimed.add(String(it.id)); });
+      if (rb.bcPlan.appliedTotal > 0) warnings.push(`Back-charge: $${rb.bcPlan.appliedTotal.toFixed(2)} will come off ${rb.vendDisplay}'s bill as a negative line.`);
+      if (rb.bcPlan.unappliedTotal > 0) warnings.push(`⚠ $${rb.bcPlan.unappliedTotal.toFixed(2)} of ${rb.vendDisplay}'s back-charges won't fit — the bill is floored at $0. The rest stays on the back-charge as "not recovered".`);
       const mk = (forceOn) => vendorBillAdjustments({ payable: rb.vendorCost, lang: rb.vendorLang, feeOn: (forceOn === true || rb.feeOn) && !rb.vendorInHouse && rb.vendorCost > 0, cfg: feeCfg, pad: rb.pad, feeCredit: rb.creditAvail,
         credits: (rb.credit > 0 ? [{ type: 'proposal_credit', amount: rb.credit, desc: applied.plan.vendor_label_en, desc_es: applied.plan.vendor_label_es }] : [])
-          .concat(rb.dep ? [{ type: 'deposit_credit', amount: rb.dep.amount, desc: rb.dep.desc, desc_es: rb.dep.desc_es }] : []) });
+          .concat(rb.dep ? [{ type: 'deposit_credit', amount: rb.dep.amount, desc: rb.dep.desc, desc_es: rb.dep.desc_es }] : [])
+          .concat(backchargeCredits(rb.bcPlan)) });
       rb.adj = mk(false); rb.adjIfOn = mk(true);
       if (rb.adj.credit_applied > 0) creditLeft.set(String(rb.row.Vendor_ID), money2(rb.creditAvail - rb.adj.credit_applied));
     }
