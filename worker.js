@@ -626,6 +626,7 @@ const _hubWorkerCore = {
         if (path === '/units')                  return await getSheet(env, 'Units');
         if (path === '/tenants')                return await getSheet(env, 'Tenants');
         if (path === '/owners')                 return await getSheet(env, 'Owners');
+        if (path === '/vendors/w9-check')       return await w9CheckRoute(env, url);   // queue #263: admin only (in no PUBLIC_PATHS / ROLE_SCOPES list)
         if (path === '/vendors')                return await getSheet(env, 'Vendors');
         if (path === '/workorders')             return await getWorkOrdersList(env, url);
         if (path === '/wo-tenants')             return await listWOTenants(env, url);
