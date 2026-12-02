@@ -1,12 +1,15 @@
 /**
- * BUILDIUM EMAIL → HUB WORK ORDERS  (v1.0, Oct 12 2026 — backlog B-103)
+ * BUILDIUM EMAIL → HUB WORK ORDERS  (v1.1, Oct 12 2026 — backlog B-103)
  * ---------------------------------------------------------------------------------------------
  * When a customer on Buildium (Phoenix Estate Rentals, LLC today) posts a work order to you,
- * Buildium emails brett@ twice from donotreply@managebuilding.com:
- *     1. "New work order: <address>"                  ← link-only notice. This script IGNORES it.
- *     2. "Phoenix Estate Rentals, LLC: Work order N"  ← the detailed email. THIS is the one used.
- * Every minute this script finds new detailed emails and hands each one to the Hub
- * (POST /intake/email). The Hub reads it, matches the property/unit, creates the Work Order, and
+ * Buildium emails brett@ from donotreply@managebuilding.com, in one or both of two forms:
+ *     1. "New work order: <address>"                  ← link-only notice (no number/description: those
+ *                                                        are behind Buildium's login). The Hub makes a STUB
+ *                                                        work order and texts you the Buildium link.
+ *     2. "Phoenix Estate Rentals, LLC: Work order N"  ← the detailed email. Full work order. If a stub already
+ *                                                        exists for the same job it is filled in, not duplicated.
+ * Every minute this script finds new emails of either form and hands each one to the Hub
+ * (POST /intake/email). The Hub matches the property/unit, creates the Work Order, and
  * texts you straight away (any hour). If it can't place the job with certainty it does NOT create
  * a junk work order; it parks it in the Hub's Intake_Queue tab and texts you instead.
  *
