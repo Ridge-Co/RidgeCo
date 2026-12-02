@@ -3863,7 +3863,10 @@ async function listTimeEntries(env, url) {
     });
 
     return json(results.sort((a, b) => new Date(a.Created_Date) - new Date(b.Created_Date)));
-  } catch(e) { return json([]); }
+  } catch(e) {   // Dec 1 2026 (D25): a failed read is an error the page shows, never an empty list that reads as "no hours".
+    await softFail(env, 'listTimeEntries', e, { severity: 'P1', ref: woId, source: 'read', context: 'the hours list for a job could not be read' });
+    return json({ error: 'The hours list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de horas. Recargue e intente de nuevo.', code: 'time_entries_unreadable' }, 500);
+  }
 }
 
 // GET /receipts-billed?wo_id=  — receipt ids already committed to an approved invoice on
