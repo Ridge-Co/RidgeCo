@@ -42541,6 +42541,8 @@ async function qbSendInvoice(env, body) {
       }
     }
 
+    await bcReleaseUnposted();   // no bill went out (vendor not found, QuickBooks refused it): put the reserved back-charges back to pending
+
     // Attach receipts: ALL to the customer invoice; reimburse-the-vendor ones also to the bill.
     if (invoiceId || billId) { try { await qbAttachReceipts(env, token, invoiceId, billId, billRow, warnings); } catch (e) { warnings.push('Attachments error: ' + (e.message || '')); } }
 
