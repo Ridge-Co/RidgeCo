@@ -447,7 +447,7 @@
     while (bar.firstChild) bar.removeChild(bar.firstChild);
     bar.appendChild(el('span', 'rcu-msg', T(s.msg)));
     s.buttons.forEach(function (b) { var btn = el('button', 'rc-btn rc-btn--secondary', T(b.label)); btn.setAttribute('type', 'button'); btn.addEventListener('click', b.fn); bar.appendChild(btn); });
-    if (s.sub) bar.appendChild(el('span', 'rcu-sub', s.sub));
+    if (s.sub) bar.appendChild(el('span', 'rcu-sub', T(s.sub)));
     if (!bar.parentNode) {
       if (barPrevPad === null) { barPrevPad = document.body.style.paddingBottom || ''; document.body.style.paddingBottom = '80px'; }
       document.body.appendChild(bar);
