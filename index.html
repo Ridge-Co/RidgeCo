@@ -13831,6 +13831,9 @@ function renderIRCard(b, i) {
     // Vendor already has a deposit paid on this WO — say so before the number gets typed.
     depositHtml +
 
+    // Back-charge: Brett did work that was in this vendor's estimate — comes off their bill.
+    '<div style="margin-bottom:12px">' + (b.WO_ID && b.Vendor_ID ? bcHostHtml('bc-ir-'+i, b.WO_ID, b.Vendor_ID, b.Vendor_Name) : '') + '</div>' +
+
     // What the job actually was — joined from Work_Orders
     jobHtml +
 
