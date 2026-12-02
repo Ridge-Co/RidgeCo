@@ -68,8 +68,9 @@ function handle(method, path, body) {
 }
 
 // ── fake QuickBooks ──
-const qb = { posts: [], seq: 700, failBill: false };
+const qb = { posts: [], seq: 700, failBill: false, failUpdate: false, bills: {} };
 function qbHandle(method, url, body) {
+  let m;
   const path = url.replace(/^https:\/\/[^/]+\/v3\/company\/[^/]+\//, '');
   if (method === 'POST' && path.startsWith('bill')) {
     qb.posts.push({ kind: 'bill', body });
