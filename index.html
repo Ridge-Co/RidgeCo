@@ -11767,6 +11767,8 @@ function renderHubEstimateView(woId, estimates, holder) {
     // Oct 26 2026: an estimate already pushed into a signed proposal reads 'Converted', and the deposit panel used to disappear with it. A vendor deposit
     // can be added at any time after the fact, so the panel shows for Approved OR Converted estimates.
     var isConverted = current.Status === 'Converted';
+    // Oct 5 2026 (return to work order): the proposal this estimate was pushed into, so "Return to work order" can find it.
+    var convScopeId = isConverted ? String(current.Converted_Scope_ID || '') : '';
     // Vendor text is shown exactly as written; when the worker stored an English copy (desc_en /
     // Change_Reason_EN — Sep 28 2026) it is shown beneath, only when it differs.
     var rows = current.Line_Items.map(function(li) {
