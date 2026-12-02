@@ -13356,6 +13356,7 @@ function loadInvoiceReview() {
       return;
     }
     el.innerHTML = _irBills.map(function(b, i) { return renderIRCard(b, i); }).join('');
+    _irBills.forEach(function(b, i) { if (b.WO_ID && b.Vendor_ID) bcInit('bc-ir-' + i); });
     // Card indexes are reused across renders, so clear panel state first — otherwise
     // 'ir0' could still be holding the bill or IR row from a previous load.
     _invBill = {}; _invPreferBill = {}; _invIRRow = {}; _invWO = {}; _invTime = {}; _invTimePicked = {}; _invTimeSeen = {}; _invTimeGen = {}; _invTimeMulti = {}; _invAutoPrice = {}; _invMode = {}; _invPass5 = {}; _invMat = {}; _invMatPicked = {}; _invMatSeen = {}; _invMatGen = {}; _invMatBilled = {}; _invMatMulti = {}; _invMatUnknown = {}; _qbAllPromise = null;
