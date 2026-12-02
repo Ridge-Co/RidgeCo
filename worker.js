@@ -18483,6 +18483,8 @@ async function uploadBindDraft(env, visitId, draftId) {
   const out = { bound: 0, attached: 0, ignored_stale: 0, errors: [] };
   try {
     await ensureUploadTabs(env);
+    await uploadWriteDraftMarker(env, visitId, draftId);
+    invalidateTabCache('Upload_Intents');
     const mine = (await fetchTab(env, 'Upload_Intents')).filter(r => r.Record_Type === 'trash_visit' && r.Draft_ID === draftId && !r.Record_ID);
     const now = Date.now(), ready = [], waiting = [];
     for (const r of mine) {
