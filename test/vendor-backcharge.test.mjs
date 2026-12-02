@@ -290,7 +290,7 @@ async function seedPending(db, q, amount) {
   const q = { getResult: qbBill(), postResult: () => ({ Bill: { Id: '555', DocNumber: 'B-5', TotalAmt: 1000 } }) };
   const { api, id } = await seedPending(db, q, 100);
   const r = await api.backchargeApplyToQb(env, { id });
-  t('QB total does not match expected → NOT marked applied, loud error', r.status === 502 && bcRows(db)[0].Status === 'pending');
+  t('QB total does not match expected → NOT marked applied, left applying (the bill may have changed), loud error', r.status === 502 && bcRows(db)[0].Status === 'applying');
 }
 {
   const db = makeDb(); const q = { getResult: qbBill(), postResult: () => ({}) };
