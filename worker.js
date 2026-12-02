@@ -42122,6 +42122,7 @@ async function qbSendInvoice(env, body) {
             AccountBasedExpenseLineDetail: { AccountRef: { value: trade.expense } } });
         }
         adjFinal.notes.forEach(n => warnings.push(n));
+        if (adjFinal.bc.unappliedTotal > 0) warnings.push(`⚠ $${adjFinal.bc.unappliedTotal.toFixed(2)} of back-charges did not fit — the bill is floored at $0. It stays on the back-charge as "not recovered".`);
         billPayload.VendorRef = { value: vendorId };
         // Terms, so the bill reads "Due on receipt" rather than showing a blank term
         // alongside a same-day due date.
