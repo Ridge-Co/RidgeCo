@@ -18407,8 +18407,8 @@ function uploadIntentJson(it, extra) {
 async function uploadIntentCreate(env, f, role, sid, status) {
   const r = await addRow(env, 'Upload_Intents', {
     Client_Row_ID: f.client_row_id, Record_Type: f.record_type, Record_ID: f.record_id, Draft_ID: f.draft_id, File_Name: f.file_name, File_Type: f.file_type, Size: f.size,
-    Uploader_Role: role || 'admin', Uploader_ID: role ? String(sid || '') : 'admin', Status: 'pending', File_ID: '', File_URL: '', Mime_Type: f.mime_type,
-    Created_At: new Date().toISOString(), Done_At: '', Issue_ID: '',
+    Uploader_Role: role || 'admin', Uploader_ID: role ? String(sid || '') : 'admin', Status: status || 'pending', File_ID: '', File_URL: '', Mime_Type: f.mime_type,
+    Created_At: new Date().toISOString(), Done_At: status === 'bound' ? new Date().toISOString() : '', Issue_ID: '',
   });
   let j = null; try { j = await r.clone().json(); } catch (e) { throw new Error('the upload intent write returned no id (' + ((e && e.message) || e) + ')'); }
   if (!r.ok || !j || !j.id) throw new Error('the upload intent was not saved: ' + ((j && j.error) || r.status));
