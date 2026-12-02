@@ -19112,7 +19112,7 @@ async function ensureVendorReqTab(env) {
 }
 async function vendorBillExistsForWO(env, woId) {
   const bills = await fetchTab(env, 'Vendor_Bills');
-  return bills.some(b => b.WO_ID === woId && b.Active !== 'FALSE');
+  return bills.some(b => b.WO_ID === woId && b.Active !== 'FALSE' && String(b.Status || '').toLowerCase() !== 'declined');   // a declined v2 invoice does not count as billed (the vendor re-sends)
 }
 
 // Called from assignVendor on every successful assignment (notify or silent — the clock
