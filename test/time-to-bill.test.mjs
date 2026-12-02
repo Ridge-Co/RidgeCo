@@ -144,6 +144,11 @@ const harness = new Function('sheet', 'ensured', `
     return { success: true };
   };
   const json = (body) => ({ body });
+  const softFail = async () => {};
+  ${grab(wsrc, 'function etDateString(')}
+  ${grab(wsrc, 'function invoiceV2Day(')}
+  ${grab(wsrc, 'function invoiceV2IsV2Bill(')}
+  ${grab(wsrc, 'function invoiceV2OldBillFor(')}
   ${grab(wsrc, 'function parseIdList(')}
   ${grab(wsrc, 'async function linkTimeEntriesToBill(')}
   ${grab(wsrc, 'async function listTimeEntries(')}
