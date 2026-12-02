@@ -72,7 +72,7 @@
     if (!supported()) {
       box.appendChild(el('div', { text: p === 'iphone' && !standalone() ? tx().homeNeed : 'This browser does not support push notifications. Try Chrome, Edge, Firefox or Safari (iPhone: add this page to the Home Screen first).' }));
     } else if (p === 'iphone' && !standalone()) {
-      box.appendChild(el('div', { text: 'On iPhone, push only works from the Home Screen. Tap the Share button, choose Add to Home Screen, then open Ridge Co from that new icon and come back here.' }));
+      box.appendChild(el('div', { text: tx().homeNeed }));
     } else if (Notification.permission === 'denied') {
       box.appendChild(el('div', { text: 'Notifications are blocked for this site in your browser settings. Allow them for this site, then reload this page.' }));
     } else if (already) {
