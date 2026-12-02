@@ -380,6 +380,52 @@ twoRows(100, 300); seedBc([{ ID: '1', Amount: '100.00' }, { ID: '2', Amount: '15
   t('11 combined, QuickBooks refuses the bills: every back-charge released to pending', r.json.ok === false && read('Vendor_Backcharges').every(x => x.Status === 'pending' && x.Claim_Ref === ''), { ok: r.json.ok, rows: read('Vendor_Backcharges') });
 }
 
+// ═══ 12. apply-to-qb on an EXISTING QuickBooks bill uses the same two-phase claim ═══
+base(); seedBc([]);
+let existingBill = '';
+{
+  await call('POST', '/qb/send-invoice', { id: '5', preview_only: true });
+  const first = await call('POST', '/qb/send-invoice', { id: '5' });
+  existingBill = first.json.bill_id;
+  t('12 setup: a normal bill is already in QuickBooks ($450 after the fee), review row 5 holds its id', first.json.ok === true && !!existingBill && qb.bills[existingBill].TotalAmt === 450, first.json);
+}
+seedBc([{ ID: '1', Amount: '100.00' }]);
+{   // (c) the claim cannot be saved: no QuickBooks call at all
+  const posts0 = qb.posts.length;
+  failWrite = (n, vals) => n === 'Vendor_Backcharges' && vals.includes('applying');
+  const r = await call('POST', '/backcharge/apply-to-qb', { id: '1' });
+  failWrite = null;
+  t('12c claim cannot be saved: refused 503 and QuickBooks untouched (no update POST)', r.status === 503 && r.json.ok === false && /could not be reserved/.test(r.json.error) && qb.posts.length === posts0 && qb.bills[existingBill].TotalAmt === 450, { r, posts: qb.posts.length - posts0 });
+  t('12c the row is still pending, claim cleared', bcRow(1).Status === 'pending' && bcRow(1).Claim_Ref === '', bcRow(1));
+}
+{   // (b) QuickBooks refuses the edit: back to pending, bill unchanged, and a retry then works once
+  qb.failUpdate = true;
+  const r = await call('POST', '/backcharge/apply-to-qb', { id: '1' });
+  qb.failUpdate = false;
+  t('12b refused edit is reported and the bill is unchanged', r.json.ok === false && r.status === 502 && qb.bills[existingBill].TotalAmt === 450, r);
+  t('12b the row went back to pending with the claim cleared', bcRow(1).Status === 'pending' && bcRow(1).Claim_Ref === '' && bcRow(1).Claim_Date === '' && bcRow(1).Applied_Amount === '', bcRow(1));
+  const ok = await call('POST', '/backcharge/apply-to-qb', { id: '1' });
+  t('12b the retry edits the bill once (-$100) and marks the row applied', ok.json.ok === true && qb.bills[existingBill].TotalAmt === 350 && bcRow(1).Status === 'applied' && bcRow(1).QB_Bill_ID === existingBill && bcRow(1).Claim_Ref === 'edit:' + existingBill, { ok, row: bcRow(1) });
+}
+{   // (a) the edit lands but marking 'applied' fails: stays 'applying', and a LATER NORMAL SEND does not deduct it again
+  qb.bills[existingBill].Line = qb.bills[existingBill].Line.filter(l => !/^Back-charge/.test(l.Description || '')); qb.bills[existingBill].TotalAmt = 450; qb.bills[existingBill].Balance = 450;
+  seedBc([{ ID: '1', Amount: '100.00' }]);
+  failWrite = (n, vals) => n === 'Vendor_Backcharges' && vals.includes('applied');
+  const r = await call('POST', '/backcharge/apply-to-qb', { id: '1' });
+  failWrite = null;
+  t('12a the bill IS edited ($350) and the failed marking is reported loudly, not silently', r.json.ok === false && r.status === 500 && qb.bills[existingBill].TotalAmt === 350 && /applying/.test(r.json.error) && /backcharge\/resolve/.test(r.json.error), { r, total: qb.bills[existingBill].TotalAmt });
+  t('12a the row stays "applying" with Claim_Ref edit:<bill id>', bcRow(1).Status === 'applying' && bcRow(1).Claim_Ref === 'edit:' + existingBill, bcRow(1));
+  setRow('Vendor_Bills', 2, { ID: '10', WO_ID: 'WO-1253', Vendor_ID: '3', Vendor_Name: 'Cesar Diaz', Active: 'TRUE', Bill_Type: 'flat', Flat_Rate: '300' });
+  setRow('Invoice_Review', 2, { ID: '6', Bill_ID: '10', WO_ID: 'WO-1253', Vendor_ID: '3', Vendor_Name: 'Cesar Diaz', Vendor_Cost: '300', Customer_Total: '350', Active: 'TRUE', QB_Invoice_Status: 'pending', Approved_Date: '2026-10-26' });
+  const before = qb.posts.filter(p => p.kind === 'bill').length;
+  const r2 = await call('POST', '/qb/send-invoice', { id: '6' });
+  const l2 = qb.posts.filter(p => p.kind === 'bill').slice(before)[0].body.Line;
+  t('12a a later NORMAL bill for the same WO + vendor does NOT deduct it again, and warns the row is stuck', r2.json.ok === true && !l2.some(l => /^Back-charge/.test(l.Description || '')) && stuckW(r2.json.warnings), { lines: l2, w: r2.json.warnings });
+  t('12a the stuck row is untouched', bcRow(1).Status === 'applying', bcRow(1));
+  const rs = await call('POST', '/backcharge/resolve', { id: '1', action: 'applied', qb_bill_id: existingBill });
+  t('12a the resolve route settles it as applied', rs.json.ok === true && bcRow(1).Status === 'applied' && bcRow(1).QB_Bill_ID === existingBill, { rs, row: bcRow(1) });
+}
+
 console.error = origErr; console.warn = origWarn;
 globalThis.fetch = realFetch; globalThis.setTimeout = _realSetTimeout; Date.now = _realNow;
 console.log(`\nvendor-backcharge-send-e2e: ${pass} passed, ${fail} failed`);
