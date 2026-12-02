@@ -42309,6 +42309,24 @@ async function qbSendInvoice(env, body) {
       return json({ ok: false, error: 'Could not save the billing decision on this review row (' + String((e && e.message) || e).slice(0, 140) + ') — nothing was sent to QuickBooks.', warnings }, 500);
     }
 
+    // Two-phase claim (Dec 2 2026): reserve the back-charges ('applying' + this review row) and read it back BEFORE anything is written to QuickBooks. If the
+    // claim cannot be saved, nothing is sent; if the bill then never posts, the rows are released; if the bill posts but the final marking fails, they stay
+    // 'applying' so a later bill can never take them a second time.
+    const bcClaimItems = (adjPre.bc && adjPre.bc.appliedTotal > 0) ? adjPre.bc.items.filter(it => it.applied > 0) : [];
+    let bcPosted = false;
+    const bcReleaseUnposted = async () => {
+      if (!bcClaimItems.length || bcPosted) return;
+      const rf = await backchargeRelease(env, bcClaimItems);
+      if (rf.length) warnings.push(`⚠ The back-charge reservation for this bill could not be released (${backchargeFailureText(rf)}). Back-charge ${bcClaimItems.map(it => '#' + it.id).join(', ')} stays "applying" — nothing else will take it; release it with POST /backcharge/resolve once you have checked QuickBooks.`);
+    };
+    if (bcClaimItems.length) {
+      const cf = await backchargeClaim(env, bcClaimItems, ir.ID);
+      if (cf.length) {
+        const rf = await backchargeRelease(env, bcClaimItems);
+        return json({ ok: false, error: 'Back-charges could not be reserved for this bill (' + backchargeFailureText(cf).slice(0, 200) + ') — nothing was sent to QuickBooks, so the vendor is not paid in full by mistake. Retry.' + (rf.length ? ' ⚠ The reservation could not be fully undone (' + backchargeFailureText(rf).slice(0, 200) + '); a row may show as "applying" — resolve it from the back-charge panel.' : ''), warnings }, 503);
+      }
+    }
+
     const token = await qbAccessToken(env);
     const errors = [];
     let invoiceId = ir.QB_Invoice_ID || '';
