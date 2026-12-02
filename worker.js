@@ -23262,7 +23262,8 @@ async function hbFetchHome(env, fetchFn) {
     const hdrs = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github.raw' };
     if (env && env.GITHUB_READ_TOKEN) hdrs['Authorization'] = 'Bearer ' + env.GITHUB_READ_TOKEN;
     else return { ok: false, error: 'the Hub has no GITHUB_READ_TOKEN secret, and brett332/data is private' };
-    const r = await (fetchFn || fetch)(HB_HOME_API, { headers: hdrs });
+    const homeUrl = 'https://api.github.com/repos/' + WATCH_REPO + '/contents/home/status.json';   // same private data repo and read token the idea-pipeline check uses (WATCH_REPO); built here so the scheduler-block tests need no extra stub
+    const r = await (fetchFn || fetch)(homeUrl, { headers: hdrs });
     if (!r.ok) return { ok: false, error: `GitHub answered HTTP ${r.status}` };
     let status; try { status = JSON.parse(await r.text()); } catch (e) { return { ok: false, error: 'status file is not valid JSON' }; }
     if (!status || typeof status !== 'object') return { ok: false, error: 'status file is empty' };
