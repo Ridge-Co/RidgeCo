@@ -470,6 +470,6 @@
     enqueue: enqueue, pump: pump, status: status, list: list, retry: retry,
     configure: function (o) { o = o || {}; ['worker', 'token', 'uploader', 't'].forEach(function (k) { if (typeof o[k] === 'function') cfg[k] = o[k]; }); render(); },
     onChange: function (fn) { listeners.push(fn); return function () { listeners = listeners.filter(function (x) { return x !== fn; }); }; },
-    ready: readyP, noIdb: function () { return noIdb; }
+    ready: startP, noIdb: function () { return noIdb; }
   };
 })();
