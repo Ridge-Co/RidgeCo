@@ -42326,6 +42326,7 @@ async function qbSendCombinedInvoice(env, ctx) {
     for (const r of groupRows) {
       const vendor = vendors.find(v => v.ID === r.Vendor_ID) || {};
       const billRow = bills.find(b => b.ID === r.Bill_ID) || {};
+      if (['waiting_review', 'declined'].includes(String(billRow.Status || '').toLowerCase())) throw new Error('Bill ' + r.Bill_ID + ' is ' + billRow.Status + ': nothing is sent to QuickBooks for it.');   // Dec 1 2026, invoice v2 (nothing was sent yet; the caller reports the error)
       const custTotal = Number(r.Customer_Total) || 0;
       const vendorCost = Number(r.Vendor_Cost) || 0;
       if (custTotal <= 0) warnings.push(`Bill ${r.Bill_ID || r.ID}: Customer_Total is 0 — nothing to invoice for this line.`);
