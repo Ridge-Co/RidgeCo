@@ -560,6 +560,7 @@ function onLoginSuccess(data, persist) {
   if (window.VendorHome) VendorHome.init(data);   // Nov 18 2026: new vendor home list, only when switched on for this vendor (vendor-home.js)
   loadWorkOrders();
   loadVendorTaskAlerts();
+  if (window.RCUpload) RCUpload.pump({ retryAuth: true });   // photos queued on this phone earlier finish now that the vendor is signed in
   if (persist && data.token) { try { localStorage.setItem(SESS_KEY, JSON.stringify(data)); } catch(e){} }
 }
 
