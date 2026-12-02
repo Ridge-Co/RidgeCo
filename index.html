@@ -18424,6 +18424,67 @@ function bcPick(hostId, id, on) {
   var h = document.getElementById(hostId + '-hrs'); if (h) h.value = bcPickedHours(s);
 }
 
+function bcSave(hostId) {
+  var s = window._bc[hostId]; if (!s) return;
+  var v = function(x) { var el = document.getElementById(hostId + '-' + x); return el ? el.value : ''; };
+  var body = { wo_id: s.woId, vendor_id: s.vendorId, hours: v('hrs'), rate: v('rate'), amount: v('amt'), description: v('desc'), private_note: v('note'),
+               time_entry_ids: Object.keys(s.picked || {}), created_by: 'Brett' };
+  var btn = document.getElementById(hostId + '-save'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  api('POST', '/backcharge/add', body).then(function(res) {
+    if (!res || res.error || !res.success) { s.msg = '<span style="color:var(--danger)">⚠ ' + esc((res && res.error) || 'Not recorded — no response') + '</span>'; bcRender(hostId); return; }
+    var warn = safeArray(res.warnings).length ? '<br><span style="color:var(--warn)">⚠ ' + safeArray(res.warnings).map(esc).join('<br>⚠ ') + '</span>' : '';
+    toast('Back-charge of ' + bcMoney(res.amount) + ' recorded', 'success');
+    s.picked = {};
+    var after = function() {
+      if (res.bill_state === 'in_qb' && safeArray(res.qb_bills).length) {
+        s.msg = '<span style="color:var(--accent2)">✓ Recorded ' + bcMoney(res.amount) + '.</span> This vendor\'s bill is already in QuickBooks — checking the edit…' + warn;
+        bcRender(hostId); bcApplyPreview(hostId, res.id);
+      } else {
+        s.msg = '<span style="color:var(--accent2)">✓ Recorded ' + bcMoney(res.amount) + '.</span> It comes off automatically when this vendor\'s bill is sent to QuickBooks.' + warn;
+        bcRender(hostId);
+      }
+      bcSummary(hostId);
+    };
+    bcLoad(hostId).then(after);
+  }).catch(function(e) { s.msg = '<span style="color:var(--danger)">⚠ Not recorded: ' + esc(e.message) + '</span>'; bcRender(hostId); });
+}
+
+function bcVoid(hostId, id) {   // first tap only asks (inline, no browser pop-up); bcVoidYes does it
+  var s = window._bc[hostId]; if (!s) return;
+  s.voidAsk = id; bcRender(hostId);
+}
+function bcVoidNo(hostId) { var s = window._bc[hostId]; if (!s) return; s.voidAsk = null; bcRender(hostId); }
+function bcVoidYes(hostId, id) {
+  var s = window._bc[hostId]; if (!s) return;
+  s.voidAsk = null;
+  api('POST', '/backcharge/void', { id: id }).then(function(res) {
+    if (!res || res.error || !res.success) { s.msg = '<span style="color:var(--danger)">⚠ ' + esc((res && res.error) || 'Not voided') + '</span>'; bcRender(hostId); return; }
+    toast('Back-charge voided', 'success');
+    s.msg = safeArray(res.warnings).length ? '<span style="color:var(--warn)">⚠ ' + safeArray(res.warnings).map(esc).join('<br>⚠ ') + '</span>' : '';
+    return bcLoad(hostId).then(function() { bcRender(hostId); bcSummary(hostId); });
+  }).catch(function(e) { s.msg = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; bcRender(hostId); });
+}
+
+function bcApplyPreview(hostId, id) {
+  var s = window._bc[hostId]; if (!s) return;
+  s.confirmId = id; s.msg = 'Checking the QuickBooks bill…'; bcRender(hostId);
+  api('POST', '/backcharge/apply-to-qb', { id: id, preview_only: true }, 30000).then(function(res) {
+    if (!res || !res.ok) { s.confirm = null; s.msg = '<span style="color:var(--warn)">⚠ ' + esc((res && res.error) || 'Could not preview') + '</span>'; bcRender(hostId); return; }
+    s.confirm = res.preview; s.msg = ''; bcRender(hostId);
+  }).catch(function(e) { s.confirm = null; s.msg = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; bcRender(hostId); });
+}
+function bcCancelConfirm(hostId) { var s = window._bc[hostId]; if (!s) return; s.confirm = null; s.msg = 'Left pending — it will still come off the bill when it is next sent, or use “Edit QB bill now”.'; bcRender(hostId); }
+function bcApplyConfirm(hostId) {
+  var s = window._bc[hostId]; if (!s || !s.confirm) return;
+  var pv = s.confirm; s.msg = 'Editing the QuickBooks bill…'; s.confirm = null; bcRender(hostId);
+  api('POST', '/backcharge/apply-to-qb', { id: pv.backcharge_id, qb_bill_id: pv.qb_bill_id }, 45000).then(function(res) {
+    if (!res || !res.ok) { s.msg = '<span style="color:var(--danger)">⚠ ' + esc((res && res.error) || 'QuickBooks was not changed') + '</span>'; bcRender(hostId); return; }
+    toast('QuickBooks bill now ' + bcMoney(res.new_total), 'success');
+    s.msg = '<span style="color:var(--accent2)">✓ QuickBooks bill ' + esc(res.qb_bill_number || res.qb_bill_id) + ' is now ' + bcMoney(res.new_total) + '.</span>';
+    return bcLoad(hostId).then(function() { bcRender(hostId); bcSummary(hostId); });
+  }).catch(function(e) { s.msg = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + ' — check the bill in QuickBooks before retrying.</span>'; bcRender(hostId); });
+}
+
 function openEditReceiptsPanel(billId, woId) {
   var bill = (window._billCache || {})[billId];
   if (!bill) { toast('Bill data not loaded — reopen the work order and try again.', 'error'); return; }
