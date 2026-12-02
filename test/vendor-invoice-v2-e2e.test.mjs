@@ -158,6 +158,8 @@ r = await call('POST', '/vendor-bill/withdraw', V1, { bill_id: wb.ID, WO_ID: 'WO
 t('withdraw voids a declined bill', r.status === 200 && rowsOf('Vendor_Bills').find(b => b.ID === wb.ID).Active === 'FALSE', r.json);
 r = await call('POST', '/vendor-bill/add', V1, flatB());
 t('flat at the estimate sends', r.status === 200 && r.json.status === 'submitted', r.json);
+r = await call('POST', '/vendor-bill/add', V1, flatB());
+t('flat double tap returns the first bill (no second payable bill)', r.status === 200 && r.json.duplicate === true && rowsOf('Vendor_Bills').filter(b => b.WO_ID === 'WO-2' && b.Active !== 'FALSE').length === 1, r.json);
 const flatBill = rowsOf('Vendor_Bills').find(b => b.WO_ID === 'WO-2' && b.Active !== 'FALSE');
 r = await call('POST', '/vendor-bill/replace', V1, Object.assign(flatB({ Flat_Rate: '250' }), { bill_id: flatBill.ID }));
 t('lowering a flat amount edits in place', r.status === 200 && rowsOf('Vendor_Bills').find(b => b.ID === flatBill.ID).Total === '250.00', r.json);
