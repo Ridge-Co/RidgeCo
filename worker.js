@@ -15556,7 +15556,7 @@ async function listVendorBills(env, url, callerRole) {
 async function vendorBillsTruckStock(env) {
   try {
     const [bills, wos, vendors, properties] = await fetchTabs(env, ['Vendor_Bills', 'Work_Orders', 'Vendors', 'Properties']);
-    const rows = bills.filter(b => b.Active !== 'FALSE' && Number(b.Truck_Stock) > 0).map(b => {
+    const rows = bills.filter(b => b.Active !== 'FALSE' && String(b.Status || '').toLowerCase() !== 'declined' && Number(b.Truck_Stock) > 0).map(b => {
       const wo = wos.find(w => String(w.ID) === String(b.WO_ID)) || {};
       const vendor = vendors.find(v => String(v.ID) === String(b.Vendor_ID)) || {};
       const prop = wo.Property_ID ? properties.find(p => String(p.ID) === String(wo.Property_ID)) : null;
