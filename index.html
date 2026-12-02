@@ -3123,6 +3123,7 @@ function openWODetail(woId) {
         '<button onclick="voidVendorBill(\''+bill.ID+'\',\''+woId+'\')" style="background:var(--surface);color:var(--danger);border:1px solid var(--danger);border-radius:6px;font-family:var(--font);font-size:12px;padding:6px 14px;cursor:pointer">✕ Void</button>' +
         '</div>' +
         '<div id="bill-receipts-edit-'+bill.ID+'"></div>' +
+        '<div style="margin-top:10px;border-top:1px solid var(--border);padding-top:10px">' + (bill.Vendor_ID ? bcHostHtml('bc-bill-'+bill.ID, woId, bill.Vendor_ID, bill.Vendor_Name) : '') + '</div>' +
       '</div>';
     }).join('');
     var db = document.getElementById('detail-body');
