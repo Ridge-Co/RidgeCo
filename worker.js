@@ -35773,6 +35773,33 @@ async function qbRepairInvoice(env, body) {
     const updated = r && r.Invoice;
     if (!updated) return json({ error: qbFault(r) || 'QuickBooks refused the update.' }, 500);
 
+    let emailSent = false, emailError = '';
+    if (raise) {
+      // Read it back: total must be the new total and the balance must have gone up by exactly the increase (payments untouched).
+      const wantBal = money2(bal + raiseDelta);
+      if (Math.abs(Number(updated.TotalAmt || 0) - owedTotal) > 0.005 || isNaN(Number(updated.Balance)) || Math.abs(Number(updated.Balance) - wantBal) > 0.005) {
+        const msg = `QuickBooks now shows total $${Number(updated.TotalAmt || 0).toFixed(2)} and balance $${Number(updated.Balance).toFixed(2)}, expected $${owedTotal.toFixed(2)} and $${wantBal.toFixed(2)}. Check invoice ${updated.DocNumber || qbInvId} in QuickBooks before doing anything else; nothing was emailed.`;
+        await softFail(env, 'qbRepairInvoice:raiseReadBack', new Error(msg), { severity: 'P1', ref: String(ir.ID || ''), source: 'qbo', context: 'a raised invoice did not read back as expected' });
+        return json({ ok: false, applied: true, readback_mismatch: true, error: msg }, 502);
+      }
+      try { await logWOAudit(env, ir.WO_ID || '', body.set_by || 'Brett', 'admin', 'Invoice_Raised', '$' + existingTotal.toFixed(2), '$' + owedTotal.toFixed(2),
+        `Raised sent invoice ${updated.DocNumber || qbInvId} by $${raiseDelta.toFixed(2)} for a receipt added after send (already paid $${money2(existingTotal - bal).toFixed(2)}).`); }
+      catch (e) { await softFail(env, 'qbRepairInvoice:raiseAudit', e, { severity: 'P3', ref: String(ir.ID || ''), source: 'write', context: 'the raise landed in QuickBooks but its audit line did not write' }); }
+      // Emailing the customer is a separate, explicit yes per invoice (send_email:true). Never automatic.
+      if (body.send_email === true) {
+        try {
+          if (!(existing.BillEmail && existing.BillEmail.Address)) throw new Error('that invoice has no customer email on it in QuickBooks');
+          const rr = await fetch(`${qbBase(env)}/${env.QB_REALM_ID}/invoice/${encodeURIComponent(qbInvId)}/send?minorversion=73`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json', 'Content-Type': 'application/octet-stream' } });
+          const sres = await rr.json().catch(() => null);
+          if (!rr.ok || !sres || sres.Fault || !sres.Invoice) throw new Error('QuickBooks did not confirm the email');
+          emailSent = true;
+        } catch (e) {
+          emailError = String((e && e.message) || e);
+          await softFail(env, 'qbRepairInvoice:raiseEmail', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'qbo', context: 'the invoice was raised but the customer email did not go' });
+        }
+      }
+    }
+
     if (String(ir.Repair_Flagged || '').toUpperCase() === 'TRUE') {
       try { await updateRow(env, 'Invoice_Review', ir.ID, { Repair_Flagged: 'FALSE', Repair_Reason: '' }); } catch (e) { await softFail(env, 'qbRepairInvoice:clearFlag', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'write', context: 'the invoice was repaired but the Repair_Flagged mark was not cleared' }); }
     }
