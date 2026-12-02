@@ -41928,7 +41928,8 @@ async function qbSendInvoice(env, body) {
                     doc_number: qbBillDocNumber(billRow, ir, 0).number,
                     doc_from: qbBillDocNumber(billRow, ir, 0).source,
                     skipped: vendorCost <= 0 || previewInHouse, in_house: previewInHouse, attach_receipts: reimburseWithUrl,
-                    loan_deduction: +previewLoanDeduction.toFixed(2), loan_balance: +previewLoanBalance.toFixed(2) },
+                    loan_deduction: +previewLoanDeduction.toFixed(2), loan_balance: +previewLoanBalance.toFixed(2),
+                    backcharges: _bcPre.items, backcharge_total: _bcPre.appliedTotal, backcharge_unapplied: _bcPre.unappliedTotal },
         photo_link: photoFolderUrl,
         already:  { invoice: haveInv ? ir.QB_Invoice_ID : '', bill: haveBill ? ir.QB_Bill_ID : '' },
         can_draft_summary: invoiceSummaryNeeded(_inEn.billRow, _inEn.timeEntries, wo, env),   // queue #266: the Hub shows "Draft a summary" under the generic-text warning
