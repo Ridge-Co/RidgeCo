@@ -148,7 +148,7 @@ const BODIES = {
   '/vendor-bill/reconcile-receipts': (wo) => ({ wo_id: wo, image_b64: 'AAAA', mime: 'image/jpeg' }),
 };
 const REQUIRED = ['/estimate', '/status', '/wo/checklist', '/schedule', '/wo/en-route', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/wo/after-photo-skip'];
-const OPTIONAL = ['/create-upload-session', '/log-attachment', '/vendor-bill/reconcile-receipts'];
+const OPTIONAL = ['/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach', '/vendor-bill/reconcile-receipts'];   // /upload/* added Dec 2 2026 (background photo uploads; test/bg-upload-server.test.mjs covers their own behaviour)
 const upload = async (token, woId) => {
   skew += 10000;
   const fd = new FormData(); fd.append('file', new Blob(['x'], { type: 'image/jpeg' }), 'TEST.jpg'); if (woId !== null) fd.append('wo_id', woId);
