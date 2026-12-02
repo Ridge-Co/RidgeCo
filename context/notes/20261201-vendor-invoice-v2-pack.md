@@ -79,7 +79,7 @@ Job Log, visit, receipt total, charge to this job, truck stock, Create invoice, 
 Follow-up: owner approval card for bill increases. Check #672 and #202 overlap. Brett: merge PR 1-3 (explained first); say yes to adding Oscar to `vendor_invoice_v2`; one phone check; approve the video.
 
 ## CURRENT
-Plan only (docs). No code changed.
+Plan approved by Brett Dec 1 2026 19:45 ET. The build brief that supersedes this pack is `context/VENDOR_INVOICE_V2_BUILD_BRIEF_v1.0.md` (goldfish-checked; adds D23-D28 and the task-by-task plan). Build from the brief, not this note. No code changed.
 ## Pre-build gate
 Shapes: ui write endpoint money message role. Questions asked 24, settled by defaults, memory or repo 14. Reader-checked Dec 1.
 ## Late requests
