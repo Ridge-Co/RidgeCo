@@ -744,7 +744,7 @@ load();
   // Dec 2 2026 draft autosave: anything typed into a field with an id is copied to this device a moment after you type it. If the page
   // reloads (an update, a phone dropping the tab) a "Recovered unsaved entries" bar offers to put it all back. Drafts expire after 30 minutes
   // and never include PINs, passwords, card or bank fields.
-  var DKEY = 'rc_draft:' + location.pathname, DMAX = 30*60*1000, dTouched = {}, dTimer = null;
+  var DKEY = 'rc_draft:' + location.pathname, DMAX = 30*60*1000, dTouched = {}, dTimer = null, dFail = false;
   function dSkip(t){
     var ty = (t.type||'').toLowerCase();
     if (!t.id || ty==='password' || ty==='file' || ty==='hidden' || ty==='search' || ty==='submit' || ty==='button') return true;
