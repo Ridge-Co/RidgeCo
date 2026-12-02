@@ -35327,6 +35327,12 @@ async function hubTestWriteAllowed(env, path, body) {
     const _ir = _irs.find(r => (_key && String(r.ID) === String(_key)) || (_b.bill_id && String(r.Bill_ID) === String(_b.bill_id)));
     return !!_ir && !!_ir.WO_ID && await isTestWO(env, _ir.WO_ID);
   }
+  // Dec 2 2026 (background photo uploads, Phase 1): the staging token may only queue / attach a file for a TEST- work order. A trash draft never resolves to a TEST record, so it is refused.
+  if (path === '/upload/intent' || path === '/upload/attach') {
+    if (String(_b.record_type || '') !== 'wo') return false;
+    const _uw = _b.record_id || _b.wo_id;
+    return !!_uw && await isTestWO(env, _uw);
+  }
   const _WO_KEYED = ['/status/preview', '/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip', '/wo/notify-mode',
     '/wo/owner-update', '/wo/set-tenant-visibility', '/wo/admin-update', '/wo/tenant-update-manual', '/workorder/notes', '/log-attachment',
     '/create-upload-session', '/receipt/add', '/time-entry/add', '/time-entry/use-notes', '/wo-tenant/add', '/wo-tenant/remove', '/vendor-task-request/create'];
