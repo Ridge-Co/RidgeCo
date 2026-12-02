@@ -2633,6 +2633,22 @@ function _upCardUpdate(card, row) {
     card.textContent = (row.state === 'uploading' ? '↑ ' + t('Uploading…') : '⏳ ' + t('Saved on this phone. Waiting to upload…'));
   }
 }
+// A photo still waiting in the phone queue must show on its work order after the list is rebuilt or the page reloaded, or the vendor picks it again and
+// makes a duplicate. Called by the attachments renderer for each photo container: draws one card per queued (not done) row that has no live card in it.
+function _upQueuedCards(el, woId, type) {
+  if (!window.RCUpload || !el) return;
+  RCUpload.list({ record_type: 'wo', record_id: woId, file_type: type }).forEach(function(r) {
+    if (r.state === 'done') return;
+    var have = _upCards[r.id];
+    if (have && el.contains(have)) return;
+    var c = document.createElement('div');
+    c.style.cssText = _UP_CARD_CSS;
+    el.appendChild(c);
+    _upCards[r.id] = c;
+    _upCardUpdate(c, r);
+    var ph = el.querySelector('.upload-ph'); if (ph) ph.remove();
+  });
+}
 function portalUploadFiles(input, woId, propAddr, fileType, containerId) {
   var files = Array.from(input.files);
   if (!files.length) return;
