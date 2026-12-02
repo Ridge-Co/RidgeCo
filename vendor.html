@@ -2756,6 +2756,7 @@ function loadPortalAttachments(woId, opts) {
       // error would be written into a node that is no longer on the page. A vendor whose
       // chip vanishes mid-upload uploads again, which is the duplicate we're here to stop.
       Array.prototype.slice.call(el.querySelectorAll('[data-att-chip]')).forEach(function(n) { n.remove(); });
+      _upQueuedCards(el, woId, type);   // photos still in the phone queue get their card back (background uploads)
       var ph = el.querySelector('.upload-ph');
       if (!typeCount) { runningIdx += typeCount; return; }
       if (ph) ph.remove();
