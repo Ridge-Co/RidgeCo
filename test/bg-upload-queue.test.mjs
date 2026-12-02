@@ -401,6 +401,42 @@ const files3 = () => [bytesOf('a.jpg'), bytesOf('b.jpg'), bytesOf('c.jpg')];
   t('page: with no queue script the card says so in red and the failure is reported', /did not load/.test(box.children[0]._text) && box.children[0].style.color === 'var(--danger)' && V3.reports.some(r => r.where === 'vendor_photo_upload_not_queued'), { c: box.children[0] && box.children[0]._text, r: V3.reports });
 }
 
+// ── FIX-1 (re-review): after a reload the queued cards must come back once the queue has loaded, even when the attachments request wins the race ──
+{
+  const vend = fs.readFileSync(new URL('../vendor.html', import.meta.url), 'utf8');
+  const grab = (name) => { const i = vend.indexOf('function ' + name + '('); let d = 0, j = vend.indexOf('{', i); for (let k = j; k < vend.length; k++) { if (vend[k] === '{') d++; else if (vend[k] === '}' && --d === 0) return vend.slice(i, k + 1); } };
+  t('FIX-1: the attachments renderer (loadPortalAttachments) still calls _upQueuedCards for every container', /_upQueuedCards\(el, woId, type\)/.test(grab('loadPortalAttachments')));
+  const wire = vend.slice(vend.indexOf('var _UP_CARD_CSS'), vend.indexOf('function _upCardUpdate'));
+  const data = {}; const A = loadPage({ data, online: false }); await A.RC.ready; await A.RC.enqueue([bytesOf('s1.jpg'), bytesOf('s2.jpg')], wo());
+  let release; const gate = new Promise(r => { release = r; });
+  const B = loadPage({ data, online: false, idbOpts: { gate } });           // slow phone: the saved rows are not loaded yet
+  const sb = B.sandbox, boxes = {};
+  for (const id of ['uploads-before-WO-1', 'uploads-after-WO-1']) { const c = makeEl('div'); c.appendChild(Object.assign(makeEl('span'), { className: 'upload-ph' })); boxes[id] = c; }
+  sb.document.getElementById = (id) => boxes[id] || null;
+  Object.assign(sb, { t: s => s, esc: s => String(s), esT: s => s, session: { vendor_id: 'V1' }, _activeUploads: 0 });
+  vm.runInContext([wire, grab('_upCardUpdate'), grab('_upQueuedCards'), grab('_upRedrawQueued')].join('\n'), sb);
+  sb._upQueuedCards(boxes['uploads-before-WO-1'], 'WO-1', 'before');          // the attachments reply arrives FIRST: nothing queued is known yet
+  t('FIX-1: before the queue has loaded there is nothing to draw', boxes['uploads-before-WO-1'].children.length === 1);
+  await settle(20); release(); await B.RC.ready; await settle(30);
+  const cards = boxes['uploads-before-WO-1'].children.filter(c => !/upload-ph/.test(c.className));
+  t('FIX-1: once the queue is ready the 2 saved photos get their cards back', cards.length === 2, boxes['uploads-before-WO-1'].children.length);
+  t('FIX-1: and a container for another photo type gets none', boxes['uploads-after-WO-1'].children.length === 1);
+  sb._upRedrawQueued(); sb._upQueuedCards(boxes['uploads-before-WO-1'], 'WO-1', 'before');
+  t('FIX-1: redrawing again adds no duplicate', boxes['uploads-before-WO-1'].children.filter(c => !/upload-ph/.test(c.className)).length === 2);
+}
+
+// ── re-review N3: a pump asked for while one is running keeps its options (force / retryAuth) ──
+{
+  const P = loadPage({}); await P.RC.ready;
+  P.srv.sessionFn = () => ({ status: 500, json: { error: 'boom' } });
+  await P.RC.enqueue([bytesOf('n3.jpg')], wo()); await P.RC.pump();          // now waiting 5 s for its next try
+  P.srv.sessionFn = null;
+  const first = P.RC.pump();                                                  // a pass that finds nothing due ...
+  const second = P.RC.pump({ force: true });                                  // ... and a forced one queued behind it
+  await first; await second; await settle(20);
+  t('N3: the forced pump queued behind a running one still runs forced (the waiting photo goes up)', P.RC.list()[0].state === 'done', P.RC.list()[0]);
+}
+
 // ── a second tab's lease ──
 {
   const data = {}; const A = loadPage({ data, online: false }); await A.RC.ready;
