@@ -14,6 +14,11 @@ function grab(kind, name) {
 }
 const constLine = src.split('\n').find(l => l.startsWith('const ATTACHMENT_COST_DOC_TYPES'));
 assert.ok(constLine, 'ATTACHMENT_COST_DOC_TYPES constant exists');
+// Nov 16 2026 (owner allow-list): getAttachments now also uses these two lists and ownerPick, so the sandbox needs them.
+const ownerConstLines = ['OWNER_ATTACHMENT_FIELDS', 'OWNER_ATTACHMENT_TYPES'].map(n => { const l = src.split('\n').find(x => x.startsWith('const ' + n + ' = ')); assert.ok(l, n + ' constant exists'); return l; }).join('\n');
+
+// Nov 24 2026: getAttachments now returns through scrubPortalMoney (the portal money firewall's patterns), so the sandbox needs them.
+const moneyConstLines = ['PORTAL_MARKUP_KEYS', 'PORTAL_PRICE_KEYS', 'PORTAL_PRICE_KEYS_PASCAL', 'PORTAL_VENDOR_COST_KEYS'].map(n => { const l = src.split('\n').find(x => x.startsWith('const ' + n + ' = ')); assert.ok(l, n + ' constant exists'); return l; }).join('\n');
 
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 
@@ -25,10 +30,16 @@ const json = (body, status = 200) => ({ body, status });
 const env = {};
 const factory = new Function('json', 'fetchTab', 'fetchTabs', 'logTelemetry', 'findWO', `
   ${constLine}
+  ${ownerConstLines}
+  ${grab('function', 'ownerPick')}
   ${grab('function', 'isBackgroundWO')}
   ${grab('function', 'isHiddenBidCopy')}
   ${grab('function', 'tenantCanSeeWO')}
   ${grab('function', 'attachmentScopeAllows')}
+  ${moneyConstLines}
+  ${grab('function', 'portalMoneyKeyForbidden')}
+  ${grab('function', 'scrubPortalMoneyDeep')}
+  ${grab('function', 'scrubPortalMoney')}
   ${grab('async function', 'getAttachments')}
   return { getAttachments, attachmentScopeAllows, tenantCanSeeWO };
 `);

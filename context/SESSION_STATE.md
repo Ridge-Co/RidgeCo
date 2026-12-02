@@ -2,6 +2,12 @@
 
 **Read this on any `resume ridgeco` (light load first, then this file, then continue from "Next step").**
 
+## Checkpoint: Oct 19, 2026 (evening) — vendor Paid tab, estimate skip-text, padded fee, fee credits, credit-aware reprice/Who To Pay, sweep built on `feat/estimate-skip-sms-vendor-paid-tab-oct19`
+**State:** code + tests + docs done; next: staging verification (staging PR), Brett's go/no-go on the `main` PR. Details: FEATURE_LOG "VENDOR PORTAL PAID TAB ...".
+
+## Earlier checkpoint: Oct 19, 2026 — proposal netting + instant-pay fee + property/unit texts built on `feat/proposal-netting-instant-fee-oct19`
+**State:** code, UI (Review Bills preview, Who To Pay text button, Vendors Instant pay checkbox), 83 tests and context docs done. Next: staging verification, then Brett's go/no-go to merge the `main` PR. Details: FEATURE_LOG "PROPOSAL NETTING + INSTANT-PAY FEE", CURRENT.md top block, Continuous Improvement Project doc `claude/final-billing-after-deposit-netting-instant-fee-oct19.md`.
+
 ## Last checkpoint: Sep 26, 2026 (~18:20 ET) — BrettOS Tasks Manager quick-link shipped (PR #76 → staging, PR #77 → main)
 
 **What happened:** Session's main work was on the separate `brett332/BrettOS` Apps Script project
@@ -313,3 +319,7 @@ Branch `feat/str-cleaning-scheduler` (rebased on main twice; staging is reset to
 - Result: COMPLETE in exactly 12 slices (the daily cap) at 00:31 UTC; 108 stored rows written + verified, 0 failed, 46 WOs auto-closed Invoiced -> Paid (backlog from the job never completing since the cron move; each has a WO audit row), deposit-paid sweep ran. `/cron/status` overdue list is EMPTY.
 - Why so slow: about 4 WO closes per slice (each close = paced Sheets reads + write), and the 30 s slice includes the QuickBooks payables read. Tomorrow's run should be 1-2 slices. If a backlog ever returns: raise `QB_SYNC_SLICE_MS` or batch the WO status writes (not built).
 - Progress row `qb_sync_progress` (Config row 45) holds Oct 14's finished pass; a new ET day starts fresh automatically.
+
+## Checkpoint - Oct 23 2026 (evening) invoice 1767 detail fix
+- Brett: owner said invoice 1767 (WO-1169, $638.75) lacked detail; he wanted the invoice corrected, the cause fixed going forward, and a draft reply to the owner. Fix is on `fix/invoice-labor-detail-oct23`, merged to staging (PR #440, staging serves `.04-invoice-labor-detail`), NOT on main. FEATURE_LOG rule 230, CURRENT.md top section.
+- Waiting on Brett: merge to main yes/no; then he runs "Fix Invoices Already in QuickBooks" for 1767 and resends from QuickBooks; then sends the Gmail draft to the owner (standalone draft, not threaded).

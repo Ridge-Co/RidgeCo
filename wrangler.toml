@@ -30,6 +30,53 @@ workers_dev = true
 [triggers]
 crons = []
 
+# ── Deploy-stamped version (Oct 21 2026) ──
+# Cloudflare fills this binding in on every deploy (version id + deploy time). worker.js builds GET /version from it, so every deploy
+# gets a new version automatically and nobody edits BUILD_VERSION in a PR any more (that one line was the #1 cause of PR conflicts).
+# If this binding is ever missing, GET /version says "+unstamped" and files a failure-ledger row; see buildVersion() in worker.js.
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
+# ── Read Meter shared store (Oct 20 2026) ──
+# Cloudflare runs many instances of this Worker at once and each has its own memory, but the Google Sheets read quota is shared by all
+# of them. Each instance saves its recent per-minute read counts into ONE small Durable Object (class ReadMeterStore, exported from
+# worker.js) and GET /read-meter adds them together. Durable Objects work on the Workers Free plan (KV does not: 1,000 writes/day) but
+# only the SQLite kind, hence new_sqlite_classes. Staging and production each get their own copy. The code works without the binding
+# (the Read Meter page says so), it just shows one instance at a time.
+[[durable_objects.bindings]]
+name = "READ_METER_STORE"
+class_name = "ReadMeterStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReadMeterStore"]
+
+# ── Activity Log buffer (queue #283, Nov 25 2026) ──
+# Rows describing Hub actions (who / which route / which record / ok or error, never values) wait here until the scheduler job
+# activity_flush writes them to the Activity_Log tab. SQLite-kind Durable Object (Workers Free plan), same as the Read Meter store.
+# Migrations v1 and v2 above are NEVER edited: v3 only adds the new class (v2 is the Tasks store already live on main). Without this binding the Hub works normally and files one P2 per 30 minutes.
+[[durable_objects.bindings]]
+name = "ACTIVITY_BUFFER"
+class_name = "ActivityBuffer"
+
+
+# ── Tasks app store (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0) ──
+# One SQLite Durable Object (class TasksStore, exported from worker.js) holds the Tasks app's lists, projects, tasks, notes, login and Google bridge state.
+# Staging and production are separate Workers, so each gets its own copy (idFromName "tasks-v1"). Only PRODUCTION is ever connected to Google.
+# !! ROLLBACK WARNING: migration v2 creates the class. The class must stay exported from worker.js FOREVER; rolling back to code from before v2 is not allowed
+# (Cloudflare would refuse the deploy, and the stored tasks would be unreachable).
+[[durable_objects.bindings]]
+name = "TASKS_STORE"
+class_name = "TasksStore"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["TasksStore"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["ActivityBuffer"]
+
 # Git auto-deploy connected via Cloudflare Workers Builds (July 19, 2026).
 
 # ── Environment variables & secrets (managed in the Cloudflare dashboard) ──

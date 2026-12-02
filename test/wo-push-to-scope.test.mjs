@@ -3,6 +3,8 @@
 // endpoint against an in-memory fake Sheets backend, same convention as test/wo-void.test.mjs /
 // test/wo-deposit.test.mjs — this proves the actual shipped logic, not a re-implementation.
 import fs from 'fs';
+import { aiCreditGuardPrelude } from './_ai-credit-guard.mjs';   // the REAL AI-credit-pause block (anthropicMessages, aiCreditIsPausedError, ...) for translateBatchToEnglish
+globalThis.parseJsonCell = globalThis.parseJsonCell || ((c, fb) => { if (c === undefined || c === null || String(c).trim() === '') return fb; try { return JSON.parse(c); } catch (e) { return fb; } });   // fake of the worker helper (the report itself is covered by json-cells-money-failure-reports.test.mjs)
 const wsrc = fs.readFileSync(new URL('../worker.js', import.meta.url), 'utf8');
 
 function grab(sig) {
@@ -144,12 +146,13 @@ function makeFetch(db) {
 
 function build(db) {
   const src = [
-    'const CORS = {};', ['function appendedRowNumber(','function mintNextNumericId(','async function guardAppendedIds(','async function mqReportFailure('].map(s => grab(s)).join('\n'),
+    'const CORS = {};', aiCreditGuardPrelude(), ['function appendedRowNumber(','function mintNextNumericId(','async function guardAppendedIds(','async function mqReportFailure('].map(s => grab(s)).join('\n'),
     cacheSrc, srSrc, ensureColumnsSrc, ensureColumnsInnerSrc, ensureTabSrc, idcSrc, colSrc, jsonSrc,
     isMissingTabErrorSrc, missingTabResponseSrc, fetchTabSrc, findWOSrc, addRowSrc, updateRowSrc,
     updateWOFieldsSrc, scopesHeadersSrc, scopeParseItemsSrc, grab('function englishOnly('), grab('function estimateLinesEnglish('), grab('function plausiblyNonEnglish('), grab('async function translateBatchToEnglish('), scopeItemsFromEstimateSrc, scopesTabSrc,
     "const APPROVAL_STAGES = ['Estimated', 'Proposed', 'Pre-approved', 'Approved'];",
     grabRange('async function setApprovalStage(', '// POST /admin/backfill-approval-stage'),
+    grab('function looksLikeAccessDetail('), grab('function sanitizeCustomerText('),
     woPushToScopeSrc,
     'return { woPushToScope };',
   ].join('\n');
