@@ -38214,7 +38214,7 @@ async function qbVendorReconcile(env, body) {
       const wo = String(ir.WO_ID || ''); if (!wo) continue;
       if (String(ir.QB_In_House || '').toUpperCase() === 'TRUE') irInHouseByWO[wo] = true;
     }
-    const activeBills = (bills || []).filter(b => b.Active !== 'FALSE');
+    const activeBills = (bills || []).filter(b => vendorBillBillable(b));   // Dec 1 2026: waiting / declined v2 invoices are not Hub bills to reconcile
     const woById = {}; for (const w of (workorders || [])) woById[String(w.ID)] = w;
     const propById = {}; for (const p of (properties || [])) propById[String(p.ID)] = p;
     const unitById = {}; for (const u of (units || [])) unitById[String(u.ID)] = u;
