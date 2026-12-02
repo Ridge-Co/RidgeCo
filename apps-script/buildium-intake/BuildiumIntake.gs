@@ -130,12 +130,26 @@ function eligible_(m, cutoff) {
   if (m.getDate().getTime() < cutoff) return false;
   if (!senderOk_(m.getFrom())) return false;
   var s = m.getSubject();
-  return /Work order\s+#?\d+\s*$/i.test(s) && !/^\s*New work order/i.test(s);
+  return isDetail_(s) || isNotice_(s);
+}
+function isDetail_(s) { return /Work order\s+#?\d+\s*$/i.test(s) && !/^\s*New work order/i.test(s); }
+function isNotice_(s) { return /^\s*New work order\s*:\s*\S/i.test(s); }
+
+// The notice's "View work order details" button is a login-protected managebuilding.com link that the plain-text
+// body can drop. Pull it from the HTML and append it so the Hub can put it in the text to Brett.
+function noticeLink_(m) {
+  try {
+    var html = String(m.getBody() || '').replace(/&amp;/g, '&');
+    var x = /https?:\/\/[A-Za-z0-9.-]{1,80}\.managebuilding\.com\/vendor\/requests\/[A-Za-z0-9-]{8,64}\?[^\s"'<>)\]]{0,600}/i.exec(html);
+    return x ? x[0] : '';
+  } catch (e) { return ''; }
 }
 
 function send_(m, token, dry) {
+  var body = m.getPlainBody();
+  if (isNotice_(m.getSubject())) body += '\nBUILDIUM_LINK: ' + noticeLink_(m);
   var payload = {
-    subject: m.getSubject(), body: m.getPlainBody(), from: m.getFrom(),
+    subject: m.getSubject(), body: body, from: m.getFrom(),
     message_id: (dry ? 'DRYRUN-' : '') + m.getId(), received_at: m.getDate().toISOString(), dry_run: !!dry
   };
   var resp;
