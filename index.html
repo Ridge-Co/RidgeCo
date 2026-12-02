@@ -19602,7 +19602,7 @@ function submitScheduleMoveOut() {
     var el = document.activeElement;
     if (el && (el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT') && el.value) return true;
     if (Date.now() - lastEdit < 20*60*1000) return true;
-    if (document.querySelector('dialog[open], [role="dialog"]:not([hidden]), .modal.open, .modal.show, .modal-bg.open, .modal-bg.show')) return true;
+    if (document.querySelector('.modal-overlay.open')) return true;
     return !!document.querySelector('[data-unsaved="1"]');
   }
   function reloadFresh(){
