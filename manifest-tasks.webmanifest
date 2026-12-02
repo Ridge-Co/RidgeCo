@@ -1,0 +1,11 @@
+{
+  "name": "Tasks",
+  "short_name": "Tasks",
+  "id": "./tasks.html",
+  "start_url": "./tasks.html",
+  "scope": "./tasks",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#253562",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

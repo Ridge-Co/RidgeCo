@@ -57,16 +57,20 @@ const SCHED_TOKEN_MIN_LEN = 24, SCHED_TOKEN_KEY = 'Scheduler_Token';
 const schedEffective = () => ({ jobs: [] });
 const schedStatus = () => ({ overdue: OVERDUE.map(o => o.name), jobs: Object.fromEntries(OVERDUE.map(o => [o.name, { overdue_reason: o.reason }])), tick_age_min: 3 });
 const SCHED_STATE_KEY = 'Scheduler_State';
-const OPS_QUEUE_TAB = 'Ops_Build_Queue', OPS_QUEUE_COLS = ['ID', 'Timestamp', 'Title', 'Rank', 'Problem', 'Impact', 'Effort', 'Tag', 'First_Step', 'Review_TS', 'Status', 'Approved_By', 'Risk_Class', 'Lens', 'Requires_Spend', 'Spend_Note', 'Workaround'];
+const OPS_QUEUE_TAB = 'Ops_Build_Queue', OPS_QUEUE_COLS = ['ID', 'Timestamp', 'Title', 'Rank', 'Problem', 'Impact', 'Effort', 'Tag', 'First_Step', 'Review_TS', 'Status', 'Approved_By', 'Risk_Class', 'Lens', 'Requires_Spend', 'Spend_Note', 'Workaround', 'PR_Number', 'Build_State', 'Build_Updated', 'Held_Note'];
+let QUEUE_WRITE_FAIL = false;   // #247: fake of updateQueueRowOrThrow (writes by header name, like the real one)
+const updateQueueRowOrThrow = async (env, id, fields) => { if (QUEUE_WRITE_FAIL) throw new Error('queue row #' + id + ' could not be updated (HTTP 500)'); const t = SHEET[OPS_QUEUE_TAB]; const ri = t.findIndex((r, i) => i > 0 && String(r[0]) === String(id)); if (ri < 0) throw new Error('queue row #' + id + ' could not be updated (HTTP 404)'); for (const [k, v] of Object.entries(fields)) { const ci = t[0].indexOf(k); if (ci < 0) throw new Error('no column ' + k); t[ri][ci] = String(v); } };
 let TWILIO, QUEUE_FAIL;
-const fetch = async (url) => { if (TWILIO instanceof Error) throw TWILIO; return { ok: TWILIO.status === undefined ? true : TWILIO.status < 400, status: TWILIO.status || 200, text: async () => JSON.stringify(TWILIO.body) }; };
+let GH = null, GH_CALLS = [];   // #239: fake GitHub; GH(path) returns { status, body } or null
+const fetch = async (url) => { if (/api\.github\.com/.test(url)) { const p = String(url).split('/contents/')[1]; GH_CALLS.push(p); const g = GH ? GH(p) : null; if (!g) throw new Error('no fake github'); return { ok: g.status < 400, status: g.status, text: async () => typeof g.body === 'string' ? g.body : JSON.stringify(g.body) }; }
+  if (TWILIO instanceof Error) throw TWILIO; return { ok: TWILIO.status === undefined ? true : TWILIO.status < 400, status: TWILIO.status || 200, text: async () => JSON.stringify(TWILIO.body) }; };
 const ensureColumns = async () => {};
 const addRow = async (env, tab, obj) => { if (QUEUE_FAIL) return { status: 500, clone() { return this; }, async json() { return {}; } }; const t = SHEET[tab] || (SHEET[tab] = [OPS_QUEUE_COLS.slice()]); const id = String(t.length); t.push(OPS_QUEUE_COLS.map(c => c === 'ID' ? id : (obj[c] === undefined ? '' : String(obj[c])))); return { status: 200, clone() { return this; }, async json() { return { id }; } }; };
 const constLine = (n) => { const m = new RegExp('^const ' + n + ' = .*;$', 'm').exec(src); if (!m) throw new Error('missing const ' + n); return m[0]; };
 const pieces = [constLine('AI_CREDIT_KEYS'), constLine('AI_CREDIT_FIX'), grab('schedTokenOk'), grab('schedFindRow'), grab('schedCell'), grab('buildScoutQueueRow'), grab('col'), grab('configFromValues'), grab('appendedRowNumber'), grab('schedEtParts')].join('\n');
-const L = new Function('SCHED_TOKEN_MIN_LEN', 'SCHED_TOKEN_KEY', 'MSG_QUEUE_TAB', 'fetch', 'ensureColumns', 'addRow', 'OPS_QUEUE_TAB', 'OPS_QUEUE_COLS', 'sheetsRequest', 'ensureTab', 'isMissingTabError', 'json', 'sendSMS', 'setConfigKey', 'schedReadConfigRows', 'schedParseState', 'schedEffective', 'schedStatus', 'SCHED_STATE_KEY',
-  pieces + '\n' + block + '\nreturn { failSevRank, failNormalizeMessage, failFingerprint, failSeverity, failBuildEvent, failRollupPlan, failFormatP0Sms, failDigestPlan, failLegacyAlerted, reportFailure, failRollupRun, failOpenList, failUpdate, failReportEndpoint, failConditions, failInvariantItems, failDuplicateIds, failMessageQueueStats, failInvariantConditions, failQueuePlan, failQueueItem, failStatusSummary, failStatusForScheduler, __reset: () => { _failTabsReady = false; for (const w of [_failWin, _failAnonWin]) { w.start = 0; w.n = 0; w.dropped = 0; } }, FAIL_EVENT_COLS, FAIL_LEDGER_COLS, FAIL_P0_REPEAT_MS, FAIL_P0_REMIND_MS };')(
-  SCHED_TOKEN_MIN_LEN, SCHED_TOKEN_KEY, 'Message_Queue', fetch, ensureColumns, addRow, OPS_QUEUE_TAB, OPS_QUEUE_COLS, sheetsRequest, ensureTab, isMissingTabError, json, sendSMS, setConfigKey, schedReadConfigRows, schedParseState, schedEffective, schedStatus, SCHED_STATE_KEY);
+const L = new Function('SCHED_TOKEN_MIN_LEN', 'SCHED_TOKEN_KEY', 'MSG_QUEUE_TAB', 'fetch', 'ensureColumns', 'addRow', 'OPS_QUEUE_TAB', 'OPS_QUEUE_COLS', 'sheetsRequest', 'ensureTab', 'isMissingTabError', 'updateQueueRowOrThrow', 'json', 'sendSMS', 'setConfigKey', 'schedReadConfigRows', 'schedParseState', 'schedEffective', 'schedStatus', 'SCHED_STATE_KEY',
+  pieces + '\n' + block + '\nreturn { failSevRank, failNormalizeMessage, failFingerprint, failSeverity, failBuildEvent, failRollupPlan, failFormatP0Sms, failDigestPlan, failLegacyAlerted, reportFailure, failRollupRun, failOpenList, failUpdate, failReportEndpoint, failConditions, failInvariantItems, failQueueReconcilePlan, failQueueReconcileRun, watchHealthPlan, watchHealthCollect, watchScoutNewest, failDuplicateIds, failMessageQueueStats, failInvariantConditions, failQueuePlan, failQueueItem, failStatusSummary, failStatusForScheduler, __reset: () => { _failTabsReady = false; for (const w of [_failWin, _failAnonWin]) { w.start = 0; w.n = 0; w.dropped = 0; } }, FAIL_EVENT_COLS, FAIL_LEDGER_COLS, FAIL_P0_REPEAT_MS, FAIL_P0_REMIND_MS };')(
+  SCHED_TOKEN_MIN_LEN, SCHED_TOKEN_KEY, 'Message_Queue', fetch, ensureColumns, addRow, OPS_QUEUE_TAB, OPS_QUEUE_COLS, sheetsRequest, ensureTab, isMissingTabError, updateQueueRowOrThrow, json, sendSMS, setConfigKey, schedReadConfigRows, schedParseState, schedEffective, schedStatus, SCHED_STATE_KEY);
 const reset = (cfg) => {
   SHEET = { Config: [['failure_alert_enabled', 'TRUE'], ['admin_phone', '+15550001111'], ['dead_man_switch_enabled', 'TRUE']].concat(cfg || []) };
   L.__reset(); TWILIO = new Error('no twilio'); QUEUE_FAIL = false; SMS = []; SMS_RESULT = { sid: 'SM1' }; OVERDUE = []; FAIL_APPEND = false; ERR = [];
@@ -144,6 +148,42 @@ ok(p.updates.length === 1 && p.updates[0].Count === 1 && p.updates[0].Message ==
 p = plan([], [crow], { conditions: [] });
 ok(p.updates[0].Status === 'fixed' && /cleared/.test(p.updates[0].Notes), 'a condition that stops being true clears itself');
 
+// ── Oct 21 2026: ledger self-healing (the 32 open problems on Needs Attention) ──
+console.log('\nSelf-healing (Oct 21 2026)');
+const DAY = 86400000;
+const old = (sev, days, extra) => Object.assign({}, row, { _row: 7, Severity: sev, Source: 'worker', Last_Seen: new Date(T0 - days * DAY).toISOString(), Notified_At: new Date(T0 - days * DAY).toISOString(), Notified_Count: 1 }, extra || {});
+p = plan([], [old('P1', 4)]);
+ok(p.updates.length === 1 && p.updates[0].Status === 'fixed' && /quiet/.test(p.updates[0].Fixed_In) && /reopens if it happens again/.test(p.updates[0].Notes), 'a P1 that has not recurred for 4 days closes itself and says it will reopen');
+p = plan([], [old('P1', 2)]); ok(p.updates.length === 0, 'a P1 quiet for only 2 days stays open');
+p = plan([], [old('P2', 4)]); ok(p.updates.length === 1 && p.updates[0].Status === 'fixed', 'a quiet P2 closes after 3 days');
+p = plan([], [old('P0', 5)]); ok(p.updates.length === 0, 'a P0 is NOT closed after 5 quiet days (money/door/text failures wait 7)');
+p = plan([], [old('P0', 8)]); ok(p.updates.length === 1 && p.updates[0].Status === 'fixed', 'a P0 quiet for 8 days closes');
+p = plan([], [old('P1', 9, { Status: 'acknowledged' })]); ok(p.updates.length === 1 && p.updates[0].Status === 'fixed', 'an acknowledged row also closes when quiet');
+p = plan([], [old('P1', 9, { Status: 'wontfix' })]); ok(p.updates.length === 0, "won't-fix rows are left alone");
+p = plan([], [old('P1', 9, { Source: 'condition', Fingerprint: 'cond|x' })], { conditions: [{ key: 'x', where: 'w', severity: 'P1', message: 'still true' }] });
+ok(p.updates.every(u => u.Status !== 'fixed'), 'condition rows are never quiet-closed (they follow whether they are still true)');
+const closed = plan([], [old('P1', 4)]).updates[0];
+p = plan([evt('900-z', 'sms', 'twilio down', 'P0')], [Object.assign({}, closed, { Last_Event_ID: '100-a' })]);
+ok(p.updates[0].Status === 'open' && /reopened/.test(p.updates[0].Notes) && p.sms.length === 1, 'a quiet-closed problem that happens again reopens and alerts again');
+p = plan([evt('950-q', 'qb_payables_payment_date_missing', 'WO-1246 err=1 paid invoice(s) have no QuickBooks Payment', 'P2')], [Object.assign({}, row, { Severity: 'P0', Where: 'qb_payables_payment_date_missing', Fingerprint: L.failFingerprint('hub', 'qb_payables_payment_date_missing', 'WO-1246 err=1 paid invoice(s) have no QuickBooks Payment'), Last_Event_ID: '900-a' })]);
+ok(p.updates.length === 1 && p.updates[0].Severity === 'P2' && /severity P0 -> P2/.test(p.updates[0].Notes), 'a row that is a P0 only because it was classed P0 when first seen drops to P2 once the latest events are P2 (F-1792452838483)');
+ok(L.failSeverity('qb_payables_payment_date_missing', 'WO-1246 err=1 paid invoice(s) have no QuickBooks Payment with a usable date') === 'P2', 'the code classes the display-only QuickBooks date warning as P2');
+p = plan([evt('960-q', 'sms', 'twilio down', 'P0')], [Object.assign({}, row, { Severity: 'P2', Last_Event_ID: '900-a' })]);
+ok(p.updates[0].Severity === 'P0', 'escalation still works');
+// the two switches Brett controls
+reset([]); SHEET.Config[0][1] = 'FALSE'; SHEET.Config.push(['dead_man_switch_enabled', 'FALSE']);
+await L.failRollupRun(env, { nowMs: T0 });
+const sw = SHEET.Failures.slice(1);
+ok(sw.find(x => x[1] === 'cond|alerts_off')[2] === 'P2' && sw.find(x => x[1] === 'cond|dead_man_off')[2] === 'P2', 'alerts-off and dead-man-off appear in the ledger as P2 (F-c1792189002339-1 / -2), not as red P0/P1');
+ok(SMS.length === 0, '... and cause no text');
+// end to end: a quota failure recorded as an event, quiet for 4 days, then closes in the real rollup
+reset();
+await L.reportFailure(env, { where: 'insp_guard', message: "Sheets API error on GET /values/Insp_Bookings: Quota exceeded for quota metric 'Read requests'" });
+await L.failRollupRun(env, { nowMs: T0 });
+ok(SHEET.Failures.slice(1).some(x => x[4] === 'insp_guard' && x[10] === 'open'), 'a Sheets quota failure shows up in the ledger as open');
+await L.failRollupRun(env, { nowMs: Date.now() + 4 * DAY });
+ok(SHEET.Failures.slice(1).find(x => x[4] === 'insp_guard')[10] === 'fixed', '... and closes itself after 4 quiet days in the real rollup');
+
 console.log('\nTexts');
 ok(/Hub problem \(3x\)/.test(L.failFormatP0Sms([{ Count: 3, Where: 'scheduler_job', Message: 'deposit' }])), 'single-problem text includes the count');
 const multi = L.failFormatP0Sms([1, 2, 3, 4, 5].map(i => ({ Count: 1, Where: 'w' + i, Message: 'm' + i })));
@@ -171,21 +211,25 @@ ok(led.filter(x => x[2] === 'P0' && x[10] === 'open').every(x => x[11]), 'texted
 const smsAfter1 = SMS.length;
 res = await L.failRollupRun(env, { nowMs: T0 + 15 * 60000 });
 ok(res.events_in === 0 && SMS.length === smsAfter1, 'a second run with nothing new reads nothing and texts nothing');
+// Event IDs are `<ms>-<4 random chars>` and the rollup skips ID <= Last_Event_ID, so a new event that lands in the SAME millisecond as the
+// previous one (this fake sheet is instant) can sort below it and be skipped. Real appends are never that close; let the clock tick here.
+await new Promise(r => setTimeout(r, 5));
 await L.reportFailure(env, { where: 'scheduler_job', message: 'deposit_paid: ok:false []' });
 res = await L.failRollupRun(env, { nowMs: T0 + 30 * 60000 });
 ok(res.events_in === 1 && SHEET.Failures.slice(1).find(x => x[4] === 'scheduler_job')[9] === '3' && SMS.length === smsAfter1, 'a new occurrence bumps the count without re-texting inside 6 h');
 // alerts off: recorded, not texted, and the condition tells Brett why
-reset([]); SHEET.Config[0][1] = 'FALSE';
+const quietInv = () => SHEET.Config.push(['failure_invariants_json', JSON.stringify({ at: T0, items: [], balance: null })]);   // #239: no GitHub token in this fake world, so the real check would add a watch_unreadable row; these two tests are about alert texting
+reset([]); SHEET.Config[0][1] = 'FALSE'; quietInv();
 await L.reportFailure(env, { where: 'scheduler_job', message: 'boom' });
 res = await L.failRollupRun(env, { nowMs: T0 });
 ok(SMS.length === 0 && res.alerts_on === false, 'alerts switched off: nothing texted');
-ok(SHEET.Failures.slice(1).some(x => x[1] === 'cond|alerts_off' && x[2] === 'P0'), '... but a P0 "alerts are OFF" row explains why on screen');
+ok(SHEET.Failures.slice(1).some(x => x[1] === 'cond|alerts_off' && x[2] === 'P2'), '... but a P2 "alerts are OFF" row explains why on screen (Oct 21 2026: OFF is Brett\'s standing choice, not an emergency)');
 SHEET.Config[0][1] = 'TRUE';
 res = await L.failRollupRun(env, { nowMs: T0 + 900000 });
 ok(SMS.length === 1, 'when Brett switches alerts on, the backlog of urgent problems is texted (once)');
 ok(SHEET.Failures.slice(1).find(x => x[1] === 'cond|alerts_off')[10] === 'fixed', 'and the "alerts are OFF" row clears itself');
 // SMS failure retried
-reset(); SMS_RESULT = { code: 21608, message: 'unverified' };
+reset(); SMS_RESULT = { code: 21608, message: 'unverified' }; quietInv();
 await L.reportFailure(env, { where: 'scheduler_job', message: 'boom' });
 res = await L.failRollupRun(env, { nowMs: T0 });
 ok(res.ok === false && res.errors.some(e => e.step === 'notify_p0') && !SHEET.Failures.slice(1).find(x => x[4] === 'scheduler_job')[11], 'a failed alert text is reported as a job error and the row stays un-notified');
@@ -323,6 +367,160 @@ ok(sres.ok && sres.p0_unack.length >= 1 && sres.p0_unack[0].where === 'receipt_p
 { const keep = SHEET; SHEET = null; sres = await L.failStatusForScheduler(env); SHEET = keep; ok(sres.ok === false && /could not read the failure ledger/.test(sres.error), 'if the ledger cannot be read the summary says so (the watcher then emails about it; never a quiet "nothing wrong")'); }
 ok(/function failStatusForScheduler/.test(src) && /failures: await failStatusForScheduler\(env\)/.test(grab('schedStatusHandler', 'async')), '/cron/status carries the ledger summary');
 
+console.log('\n#247: "Fix:" queue rows close when the check stays green, reopen when it comes back');
+{
+  const D1 = '2026-11-29', D0 = '2026-11-28';
+  const led = (id, status, notes, extra) => Object.assign({ ID: id, Status: status, Notes: notes, Fixed_In: 'cleared automatically', Count: 3, _row: 2 }, extra || {});
+  const q = (id, status, extra) => Object.assign({ ID: id, Approved_By: 'failure-ledger', Status: status, Problem: 'Seen 3 time(s). Needs Attention ID F-1.', PR_Number: '', Build_State: '', Held_Note: '', Title: 'Fix: x' }, extra || {});
+  const link = 'queued: Ops_Build_Queue #';
+  let p = L.failQueueReconcilePlan([led('F-1', 'fixed', '2026-11-20 ' + link + '7')], [q('7', 'greenlit')], D1);
+  ok(p.close.length === 0 && p.stamps.length === 1 && /green 1\/2 2026-11-29/.test(p.stamps[0].notes), 'plan: first green pass only stamps "green 1/2"');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 1/2 ' + D0)], [q('7', 'greenlit')], D1);
+  ok(p.close.length === 1 && p.close[0].was === 'greenlit' && /green 2\/2 2026-11-29/.test(p.stamps[0].notes), 'plan: second daily pass closes the greenlit row');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 1/2 ' + D1)], [q('7', 'greenlit')], D1);
+  ok(p.close.length === 0 && p.stamps.length === 0, 'plan: a second run on the same day changes nothing (the pass counts once a day)');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [q('7', 'proposed')], D1);
+  ok(p.close.length === 1 && p.close[0].was === 'proposed', 'plan: already 2/2 closes a proposed row too');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [q('7', 'prepared'), ], D1);
+  ok(p.close.length === 0 && p.note.length === 1, 'plan: a prepared row is NOT closed, it only gets a note');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [q('7', 'prepared', { Held_Note: 'x already green' })], D1);
+  ok(p.note.length === 0, 'plan: the green note is added once');
+  p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [q('7', 'building')], D1);
+  ok(p.close.length === 0 && p.note.length === 1, 'plan: a building row is note-only');
+  for (const [name, row] of [['PR number', q('7', 'greenlit', { PR_Number: '412' })], ['closed by hand (done)', q('7', 'done')], ['dropped', q('7', 'dropped')], ['not filed by the ledger', q('7', 'greenlit', { Approved_By: 'Brett' })], ['points at another ledger row', q('7', 'greenlit', { Problem: 'Needs Attention ID F-99.' })]]) {
+    p = L.failQueueReconcilePlan([led('F-1', 'fixed', link + '7 | green 2/2 ' + D0)], [row], D1);
+    ok(p.close.length === 0 && p.note.length === 0 && p.reopen.length === 0, 'plan: ' + name + ' is never closed');
+  }
+  p = L.failQueueReconcilePlan([led('F-1', 'open', link + '7 | green 1/2 ' + D0)], [q('7', 'greenlit')], D1);
+  ok(p.stamps.length === 1 && !/green/.test(p.stamps[0].notes) && p.close.length === 0, 'plan: red again wipes the green count');
+  const closedRow = (extra) => q('7', 'done', Object.assign({ Build_State: 'auto-closed', Held_Note: 'Auto-closed 2026-11-28 ... Was proposed.' }, extra || {}));
+  p = L.failQueueReconcilePlan([led('F-1', 'open', link + '7')], [closedRow()], D1);
+  ok(p.reopen.length === 1 && p.reopen[0].to === 'proposed', 'plan: a failure that came back reopens the auto-closed row to its saved status');
+  p = L.failQueueReconcilePlan([led('F-1', 'open', link + '7')], [closedRow({ PR_Number: '9' })], D1);
+  ok(p.reopen.length === 0, 'plan: a row with a PR is never reopened');
+  p = L.failQueueReconcilePlan([led('F-1', 'open', link + '7')], [q('7', 'done', { Build_State: 'live' })], D1);
+  ok(p.reopen.length === 0, 'plan: a row closed by hand or by a merged PR is never reopened');
+  p = L.failQueueReconcilePlan([led('F-1', 'acknowledged', link + '7')], [closedRow({ Held_Note: 'no marker' })], D1);
+  ok(p.reopen.length === 1 && p.reopen[0].to === 'greenlit', 'plan: acknowledged counts as back; no saved status falls back to greenlit');
+  const many = [], qs = [];
+  for (let i = 1; i <= 14; i++) { many.push(led('F-' + i, 'fixed', link + i + ' | green 2/2 ' + D0, { _row: i + 1 })); qs.push(q(String(i), 'greenlit', { Problem: 'Needs Attention ID F-' + i + '.' })); }
+  p = L.failQueueReconcilePlan(many, qs, D1);
+  ok(p.close.length === 10, 'plan: at most 10 queue changes per run (the rest wait for tomorrow)');
+
+  // full run through failRollupRun with the fake sheet
+  const setup = (qStatus) => {
+    reset(); SHEET.Message_Queue = [['ID', 'Status', 'Active', 'Send_After', 'Created_Date']];
+    SHEET.Config.push(['failure_invariants_json', JSON.stringify({ at: Date.UTC(2026, 10, 29, 12), items: [], balance: null })]);
+    SHEET.Failures = [L.FAIL_LEDGER_COLS.slice()];
+    const row = { ID: 'F-1', Fingerprint: 'hub|x|y', Severity: 'P1', System: 'hub', Where: 'x', Message: 'y', Source: 'event', First_Seen: '2026-11-10T00:00:00.000Z', Last_Seen: '2026-11-10T00:00:00.000Z', Count: '3', Status: 'fixed', Fixed_In: 'quiet - closed automatically', Notes: '2026-11-11 queued: Ops_Build_Queue #1' };
+    SHEET.Failures.push(L.FAIL_LEDGER_COLS.map(c => row[c] === undefined ? '' : String(row[c])));
+    SHEET.Ops_Build_Queue = [OPS_QUEUE_COLS.slice(), OPS_QUEUE_COLS.map(c => ({ ID: '1', Title: 'Fix: x - y', Status: qStatus, Approved_By: 'failure-ledger', Problem: 'Needs Attention ID F-1.' }[c] || ''))];
+    QUEUE_WRITE_FAIL = false;
+  };
+  const qv = (c) => SHEET.Ops_Build_Queue[1][OPS_QUEUE_COLS.indexOf(c)];
+  const notesOf = () => SHEET.Failures[1][L.FAIL_LEDGER_COLS.indexOf('Notes')];
+  const DAY = 86400000, T1 = Date.UTC(2026, 10, 29, 12, 0);
+  setup('greenlit');
+  let rr = await L.failRollupRun({}, { nowMs: T1 });
+  ok(qv('Status') === 'greenlit' && /green 1\/2 2026-11-29/.test(notesOf()), 'run 1: stamped green 1/2, queue row untouched');
+  await L.failRollupRun({}, { nowMs: T1 + 900000 });
+  ok(qv('Status') === 'greenlit' && /green 1\/2 2026-11-29/.test(notesOf()), 'same day again (Config date gate): nothing changes');
+  rr = await L.failRollupRun({}, { nowMs: T1 + DAY });
+  ok(qv('Status') === 'done' && qv('Build_State') === 'auto-closed' && /Was greenlit\./.test(qv('Held_Note')) && /green for 2 daily passes/.test(qv('Held_Note')) && /auto-closed 2026-11-30/.test(notesOf()) && rr.ok, 'run 2: queue row done / auto-closed with the dated note; ledger notes say so');
+  const snap = JSON.stringify(SHEET.Ops_Build_Queue);
+  await L.failRollupRun({}, { nowMs: T1 + 2 * DAY });
+  ok(JSON.stringify(SHEET.Ops_Build_Queue) === snap, 'run 3: a closed row is left alone (idempotent)');
+  // the failure comes back
+  SHEET.Failures[1][L.FAIL_LEDGER_COLS.indexOf('Status')] = 'open';
+  SHEET.Failures[1][L.FAIL_LEDGER_COLS.indexOf('Last_Seen')] = new Date(T1 + 3 * DAY - 3600000).toISOString();   // it just fired again, so the ledger's own quiet-close does not shut it
+  rr = await L.failRollupRun({}, { nowMs: T1 + 3 * DAY });
+  ok(qv('Status') === 'greenlit' && qv('Build_State') === 'reopened' && /Reopened 2026-12-02: the failure came back/.test(qv('Held_Note')), 'failure back: queue row returns to greenlit with the reopen note');
+  // write failure is reported, not swallowed
+  setup('greenlit'); await L.failRollupRun({}, { nowMs: T1 });
+  QUEUE_WRITE_FAIL = true; rr = await L.failRollupRun({}, { nowMs: T1 + DAY });
+  ok(rr.ok === false && rr.errors.some(e => e.step === 'queue_auto_close' && /HTTP 500/.test(e.error)) && qv('Status') === 'greenlit', 'a queue write failure lands in errors and the row stays as it was');
+  QUEUE_WRITE_FAIL = false; rr = await L.failRollupRun({}, { nowMs: T1 + 2 * DAY });
+  ok(qv('Status') === 'done', 'the next day retries and closes it (date gate was not set after the failed pass)');
+  // staging: only TEST- rows
+  setup('greenlit'); await L.failRollupRun({ STAGING: '1' }, { nowMs: T1 }); await L.failRollupRun({ STAGING: '1' }, { nowMs: T1 + DAY });
+  ok(qv('Status') === 'greenlit', 'staging: a non-TEST- row is never touched');
+  // dry run
+  setup('greenlit'); await L.failRollupRun({}, { nowMs: T1 });
+  const errs = []; const dry = await L.failQueueReconcileRun({}, [{ ID: 'F-1', Status: 'fixed', Notes: '2026-11-11 queued: Ops_Build_Queue #1 | green 1/2 2026-11-29', _row: 2, Fixed_In: 'x', Count: 3 }], T1 + DAY, errs, { dry: true });
+  ok(dry.plan.close.join() === '1' && qv('Status') === 'greenlit' && errs.length === 0, 'dry run: returns the plan and writes nothing');
+}
+console.log('\n#239: idea-pipeline health (watch_pipeline)');
+{
+  const N = Date.UTC(2026, 10, 29, 12, 0), D = 86400000, iso = (t) => new Date(t).toISOString();
+  const fresh = { digest_at: N - D, state_seen: true, radar_at: N - D, radar_nights: [{ items: 40 }, { items: 30 }, { items: 20 }], home: { last_event: 'COMPLETE', detail: '3 items' }, scout_at: N - 2 * D };
+  let w = L.watchHealthPlan(fresh, N);
+  ok(w.length === 0, 'plan: everything fresh raises nothing');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { digest_at: N - 4 * D }), N);
+  ok(w.length === 1 && w[0].key === 'watch_videos' && w[0].severity === 'P1' && w[0].where === 'watch_pipeline' && /since 2026-11-25 \(4 days\)/.test(w[0].message), 'plan: videos stale 4 days -> one P1 watch_videos naming the date and age');
+  ok(L.watchHealthPlan(Object.assign({}, fresh, { digest_at: N - 3 * D + 1000 }), N).length === 0, 'plan: just under 3 days is still fine');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { radar_at: N - 5 * D, home: { last_event: 'ERROR', detail: 'PC asleep' } }), N);
+  ok(w.length === 1 && w[0].key === 'watch_radar' && /PC asleep/.test(w[0].message), 'plan: radar stale -> watch_radar with the home runner text as the cause');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { radar_nights: [{ items: 3 }, { items: 1 }, { items: 0 }] }), N);
+  ok(w.length === 1 && w[0].key === 'watch_radar' && /almost nothing \(4 items/.test(w[0].message), 'plan: low-yield radar (4 items over 3 nights) is flagged');
+  ok(L.watchHealthPlan(Object.assign({}, fresh, { radar_nights: [{ items: 3 }] }), N).length === 0, 'plan: only one night of history known -> low-yield rule stays quiet');
+  ok(L.watchHealthPlan(Object.assign({}, fresh, { scout_at: N - 4 * D }), N).length === 0, 'plan: Scout 4 days old (Monday case) does NOT alarm: its limit is 5 days');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { scout_at: N - 6 * D }), N);
+  ok(w.length === 1 && w[0].key === 'watch_scout', 'plan: Scout 6 days old -> watch_scout');
+  w = L.watchHealthPlan({ unreadable: { file: 'home/status.json', why: 'GitHub answered HTTP 403' } }, N);
+  ok(w.length === 1 && w[0].key === 'watch_unreadable' && w[0].severity === 'P1' && /403/.test(w[0].message) && /GITHUB_READ_TOKEN/.test(w[0].message), 'plan: unreadable repo -> ONE watch_unreadable, P1, says how to fix');
+  w = L.watchHealthPlan({}, N);
+  ok(w.map(x => x.key).sort().join() === 'watch_radar,watch_scout,watch_videos', 'plan: missing fields are reported, never treated as healthy');
+  w = L.watchHealthPlan(Object.assign({}, fresh, { digest_at: N - 9 * D, radar_at: N - 9 * D, scout_at: N - 9 * D }), N);
+  ok(w.length === 3, 'plan: all three stale -> three separate conditions');
+  ok(L.watchScoutNewest(['2026-11-20T00:00:00Z', '2026-11-27T00:00:00Z', '2026-11-28T00:00:00Z', 'junk'], ['scout-reuse-radar', 'scout-reuse-radar', 'Brett', 'scout-reuse-radar']) === Date.parse('2026-11-27T00:00:00Z'), 'scoutNewest: only Scout-filed rows count, newest wins, junk dates ignored');
+  ok(L.watchScoutNewest([], []) === null, 'scoutNewest: no rows -> null');
+
+  const files = (over) => (p) => {
+    const m = Object.assign({
+      'video-digests/state.json': { status: 200, body: { done: { a: iso(N - 5 * D), b: iso(N - 2 * D) } } },
+      'home/status.json': { status: 200, body: { last_event: 'COMPLETE', last_seen: iso(N - D), detail: 'ok' } },
+      'radar/shortlist/latest.json': { status: 200, body: { generated: iso(N - D), items: [1, 2, 3] } },
+      'radar/shortlist': { status: 200, body: [{ name: 'latest.json' }, { name: '2026-11-27.json' }, { name: '2026-11-28.json' }, { name: '2026-11-26.json' }] },
+      'radar/shortlist/2026-11-28.json': { status: 200, body: { generated: iso(N - 2 * D), items: [1] } },
+      'radar/shortlist/2026-11-27.json': { status: 200, body: { generated: iso(N - 3 * D), items: [] } },
+    }, over || {});
+    return m[p] || { status: 404, body: 'nf' };
+  };
+  const envG = { GITHUB_READ_TOKEN: 'ghp_abc123' };
+  GH = files(); GH_CALLS = [];
+  let c = await L.watchHealthCollect(envG, N, N - D);
+  ok(!c.unreadable && c.digest_at === N - 2 * D && c.radar_nights.length === 3 && c.radar_nights[0].items === 3 && c.scout_at === N - D, 'collect: reads newest digest, radar history (latest + 2 dated files) and passes the Scout time through');
+  ok(L.watchHealthPlan(c, N).length === 1 && L.watchHealthPlan(c, N)[0].key === 'watch_radar', 'collect+plan: 3+1+0 = 4 items over 3 nights -> low-yield flagged end to end');
+  GH = files({ 'home/status.json': { status: 403, body: 'no' } });
+  c = await L.watchHealthCollect(envG, N, null);
+  ok(c.unreadable && c.unreadable.file === 'home/status.json' && /HTTP 403/.test(c.unreadable.why), 'collect: a 403 becomes an unreadable result naming the file and status (never a quiet pass)');
+  c = await L.watchHealthCollect({}, N, null);
+  ok(c.unreadable && /no GITHUB_READ_TOKEN/.test(c.unreadable.why), 'collect: no token -> unreadable, not healthy');
+  GH = files({ 'radar/shortlist': { status: 404, body: 'nf' } });
+  c = await L.watchHealthCollect(envG, N, null);
+  ok(!c.unreadable && c.radar_nights.length === 1, 'collect: a missing history folder only turns off the low-yield rule');
+
+  // full path: cache, call counter, rows appear and clear themselves, no Fix: queue row
+  reset(); GH = files({ 'video-digests/state.json': { status: 200, body: { done: { a: iso(N - 6 * D) } } } }); GH_CALLS = [];
+  SHEET.Ops_Build_Queue = [['ID', 'Timestamp', 'Approved_By'], ['1', iso(N - 2 * D), 'scout-reuse-radar']];
+  SHEET.Message_Queue = [['ID', 'Status', 'Active', 'Send_After', 'Created_Date']];
+  const envF = { GITHUB_READ_TOKEN: 'ghp_abc123' };
+  let r1 = await L.failRollupRun(envF, { nowMs: N });
+  const callsAfterFirst = GH_CALLS.length;
+  let rowV = SHEET.Failures.slice(1).find(x => x[1] === 'cond|watch_videos');
+  ok(rowV && rowV[2] === 'P1' && rowV[10] === 'open' && /since 2026-11-23/.test(rowV[5]), 'rollup: stale videos open one P1 Needs Attention row with the cause text');
+  ok(callsAfterFirst > 0, 'rollup: GitHub was read on the first pass');
+  await L.failRollupRun(envF, { nowMs: N + 900000 }); await L.failRollupRun(envF, { nowMs: N + 1800000 });
+  ok(GH_CALLS.length === callsAfterFirst, 'rollup: later 15-minute passes reuse the 20 h cache (no more GitHub calls)');
+  ok(L.failQueuePlan(SHEET.Failures.slice(1).map(x => ({ ID: x[0], Fingerprint: x[1], Severity: x[2], Status: x[10], First_Seen: iso(N - 3 * D), Notes: '' })), N + 2 * D).every(x => !/^cond\|watch_/.test(x.Fingerprint)), 'queue plan: watch rows never become "Fix:" build rows');
+  GH = files(); GH_CALLS = [];
+  await L.failRollupRun(envF, { nowMs: N + 21 * 3600000 });
+  ok(SHEET.Failures.slice(1).find(x => x[1] === 'cond|watch_videos')[10] === 'fixed', 'rollup: once the data is fresh the next daily pass closes the row by itself');
+  GH = files({ 'video-digests/state.json': { status: 403, body: 'x' } }); SHEET.Config = SHEET.Config.filter(x => x[0] !== 'failure_invariants_json');
+  let rr = await L.failRollupRun(envF, { nowMs: N + 50 * 3600000 });
+  ok(SHEET.Failures.slice(1).some(x => x[1] === 'cond|watch_unreadable' && x[2] === 'P1' && x[10] === 'open') && rr.ok !== false, 'rollup: a GitHub 403 raises watch_unreadable and does not fail the job');
+  GH = null;
+}
 console.log('\nWiring (static) + telemetry bridge');
 const lt = grab('logTelemetry', 'async');
 ok(/Success == null \? '' : rec\.Success\)\.toUpperCase\(\) === 'FALSE'/.test(lt) && /reportFailure\(env/.test(lt), 'logTelemetry mirrors every Success=FALSE row into the ledger');

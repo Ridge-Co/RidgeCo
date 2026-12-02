@@ -18,7 +18,7 @@ t('STR block markers exist', bi > 0 && be > bi);
 const block = src.slice(bi, be);
 
 // ── pieces of the real worker the engine leans on (pure helpers, taken verbatim) ──
-const realFns = ['nyOffsetMinutes', 'inspParseHHMM', 'inspEtWallToMs', 'inspEtDate', 'inspEtMinutes', 'inspAddDays', 'inspStrCleaningKind', 'inspStrEvDay', 'inspStrEventDays', 'inspStrStays', 'inspStrFromApi', 'inspIcsEsc', 'renderTemplate', 'idColIndex', 'inspErr', 'inspStrMask', 'inspStrConfig', 'inspClassifyCalError', 'appendedRowNumber', 'mintNextNumericId', 'col'].map(n => grab(n)).join('\n') + '\n' + grab('guardAppendedIds', 'async');
+const realFns = ['nyOffsetMinutes', 'inspParseHHMM', 'inspEtWallToMs', 'inspEtDate', 'inspEtMinutes', 'inspAddDays', 'inspStrCleaningKind', 'inspStrEvDay', 'inspStrEventDays', 'inspStrStays', 'inspStrFromApi', 'inspIcsEsc', 'renderTemplate', 'idColIndex', 'inspErr', 'inspStrMask', 'inspStrConfig', 'inspClassifyCalError', 'appendedRowNumber', 'mintNextNumericId', 'col', 'sheetsQuotaBusyError'].map(n => grab(n)).join('\n') + '\n' + grab('guardAppendedIds', 'async');
 const realConsts = ['INSP_TZ'].map(n => grab(n, 'const')).join('\n');
 
 function makeWorld(opts) {
@@ -30,6 +30,7 @@ function makeWorld(opts) {
   const stubs = {
     fetchConfig: async () => Object.assign({}, W.cfg), fetchTab: async (env, tab) => objs(tab), fetchTabs: async (env, ts) => ts.map(x => objs(x)),
     invalidateTabCache: () => {}, json,
+    parseJsonCell: (c, fb) => { if (c === undefined || c === null || String(c).trim() === '') return fb; try { return JSON.parse(c); } catch (e) { return fb; } },   // same contract as the worker helper, minus the report
     sheetsRequest: async (env, method, path, body) => {
       let m;
       if (method === 'GET' && path.startsWith('?fields=')) return { sheets: [...tabs.keys()].map(title => ({ properties: { title } })) };
@@ -66,8 +67,8 @@ function makeWorld(opts) {
   W.stubs = stubs;
   return W;
 }
-const names = ['fetchConfig', 'fetchTab', 'fetchTabs', 'invalidateTabCache', 'json', 'sheetsRequest', 'ensureColumns', 'addRow', 'updateRow', 'setConfigKey', 'logTelemetry', 'getMessageTemplate', 'smsGatedSend', 'sendSMS', 'gmailSendEmail', 'gmailSendEmailWithAttachment', 'inspCalStaged', 'getCalendarAccessToken', 'inspStrReadIcs', 'inspStrReadGoogle', 'schedStep', 'schedErrText', 'isStaging', 'normalizePhone', 'inspRandToken', '_utf8B64url', 'BUILD_VERSION', 'PORTAL_BASE', 'CORS', 'fetch'];
-const exportsList = ['strBuildTasks', 'strReplyWindow', 'strReplyDeadlineMs', 'strInSendWindow', 'strBrettSmsOk', 'strNextCleaner', 'strDesiredCalendar', 'strPlanCalendar', 'strCalBody', 'strIcs', 'strExternalCover', 'strSettings', 'strDaysBetween', 'strFmtDate', 'strNextDate', 'strTick', 'strCleanerPage', 'strOfferRespond', 'strCleanerMark', 'strCleanerCancel', 'strCleanerIcs', 'strAdminState', 'strAdminCleanerSave', 'strAdminAssign', 'strAdminOfferNow', 'strAdminConfig', 'strAdminAlertAck', 'strAdminPreview', 'strRunDigest', 'strBackupLine', 'strBackupPicture', 'schedRunStrCleaning', 'schedRunStrDigest', 'STR_DEFAULT_TEXTS', 'STR_BLOCK_TITLE', 'inspStrCleaningKind', 'inspEtWallToMs', 'inspEtDate', 'inspAddDays', 'strSystemAlert'];
+const names = ['parseJsonCell', 'fetchConfig', 'fetchTab', 'fetchTabs', 'invalidateTabCache', 'json', 'sheetsRequest', 'ensureColumns', 'addRow', 'updateRow', 'setConfigKey', 'logTelemetry', 'getMessageTemplate', 'smsGatedSend', 'sendSMS', 'gmailSendEmail', 'gmailSendEmailWithAttachment', 'inspCalStaged', 'getCalendarAccessToken', 'inspStrReadIcs', 'inspStrReadGoogle', 'schedStep', 'schedErrText', 'isStaging', 'normalizePhone', 'inspRandToken', '_utf8B64url', 'BUILD_VERSION', 'PORTAL_BASE', 'CORS', 'fetch'];
+const exportsList = ['strBuildTasks', 'strReplyWindow', 'strReplyDeadlineMs', 'strInSendWindow', 'strBrettSmsOk', 'strNextCleaner', 'strDesiredCalendar', 'strPlanCalendar', 'strCalBody', 'strIcs', 'strExternalCover', 'strSettings', 'strDaysBetween', 'strFmtDate', 'strNextDate', 'strTick', 'strCleanerPage', 'strOfferRespond', 'strCleanerMark', 'strCleanerCancel', 'strCleanerIcs', 'strAdminState', 'strAdminCleanerSave', 'strAdminAssign', 'strAdminOfferNow', 'strAdminConfig', 'strAdminAlertAck', 'strAdminPreview', 'strRunDigest', 'strBackupLine', 'strBackupPicture', 'schedRunStrCleaning', 'schedRunStrDigest', 'STR_DEFAULT_TEXTS', 'STR_BLOCK_TITLE', 'inspStrCleaningKind', 'inspEtWallToMs', 'inspEtDate', 'inspAddDays', 'strSystemAlert', 'strAdminCancelDecision', 'strPreLookback', 'strIsHeld', 'strWhyGone', 'strAdminMoveDate', 'strChangePreview'];
 function build(W) {
   const F = new Function(...names, realFns + '\n' + realConsts + '\n' + block + '\nreturn {' + exportsList.join(',') + '};');
   return F(...names.map(n => W.stubs[n]));
@@ -264,12 +265,79 @@ const resJson = async r => { const o = await r; return typeof o.json === 'functi
   await E.strTick({}, {});
   t('one miss does not cancel (feed blip protection)', rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === o21.Task_Key).Status !== 'cancelled');
   clock += 15 * 60000; await E.strTick({}, {});
-  t('second miss cancels the turnover and supersedes its pending offer', rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === o21.Task_Key).Status === 'cancelled' && !rowsOf(W, 'STR_Offers').some(o => o.Task_Key === o21.Task_Key && o.Status === 'pending'));
+  t('a second miss minutes later still does not cancel (3 h feed-glitch grace, Nov 9 2026)', rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === o21.Task_Key).Status !== 'cancelled');
+  clock += 3 * 3600000; await E.strTick({}, {});
+  t('still missing after 3 h: an UNASSIGNED turnover is cancelled and its pending offer superseded', rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === o21.Task_Key).Status === 'cancelled' && !rowsOf(W, 'STR_Offers').some(o => o.Task_Key === o21.Task_Key && o.Status === 'pending'));
   // anomaly: feed returns zero stays -> nothing cancelled, alert
   W.cfg.STR_GUARD_FIXTURE = JSON.stringify({ stays: [], cleaning: [] });
   const bf = W.brett.length; clock += 15 * 60000; r = await E.strTick({}, {});
   t('empty feed with turnovers on file: flagged, nothing cancelled', !r.ok && r.errors.some(e => e.step === 'feed_anomaly') && rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key.endsWith('checkout|2026-10-16')).Status === 'covered', r.errors);
 }
+{
+  // ── Nov 9 2026: (1) a pre-arrival clean must survive its previous checkout rolling into the past; (2) a clean with a cleaner on it is never cancelled by the engine ──
+  const KEY = 'milam-ridge|prearrival|2026-11-12', PREV = { start: '2026-11-05', end: '2026-11-08', guest: 'Prev' }, NEXT = { start: '2026-11-12', end: '2026-11-15', guest: 'Next' }, LATER = { start: '2026-11-18', end: '2026-11-21', guest: 'Later' };
+  const fx = stays => JSON.stringify({ stays, cleaning: [] });
+  const setRow = (W, tab, pred, f) => { const [h, ...rows] = W.tabs.get(tab); const i = rows.findIndex(r => pred(Object.fromEntries(h.map((k, j) => [k, r[j] || ''])))); for (const [k, v] of Object.entries(f)) W.tabs.get(tab)[i + 1][h.indexOf(k)] = v; };
+  const row = W => rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === KEY);
+  const mk = async () => { const W = makeWorld(); seed(W, { STR_GUARD_FIXTURE: fx([PREV, NEXT, LATER]) }); const E = build(W); clock = at(E, '2026-11-08', '10:00'); await E.strTick({}, {}); setRow(W, 'STR_Turnovers', x => x.Task_Key === KEY, { Status: 'covered', Assigned_Cleaner_ID: '1', Assigned_Via: 'offer' }); return { W, E }; };
+  { // (1) the rollover
+    const { W, E } = await mk();
+    t('pre-arrival clean for the Nov 12 arrival exists while the previous checkout is today', !!row(W));
+    clock = at(E, '2026-11-09', '00:16'); await E.strTick({}, {}); clock += 5 * 60000; await E.strTick({}, {});
+    t('Nov 9 00:16 (previous checkout now yesterday): the covered pre-arrival clean is NOT touched', row(W).Status === 'covered' && (row(W).Missing_Count || '0') === '0', row(W));
+    W.cfg.STR_GUARD_FIXTURE = fx([NEXT, LATER]); // previous stay has dropped out of the feed entirely
+    clock = at(E, '2026-11-10', '10:00'); await E.strTick({}, {}); clock += 5 * 60000; await E.strTick({}, {}); clock += 4 * 3600000; await E.strTick({}, {});
+    t('previous stay gone from the feed: the pre-arrival clean is still there and still covered', row(W).Status === 'covered' && !strHeldNote(row(W)), row(W));
+    t('and nobody was told it was cancelled', !W.sms.some(m => m.type === 'str_task_cancelled'), W.sms.map(m => m.type));
+  }
+  { // (2) the booking really disappears -> hold, ask Brett, tell nobody
+    const { W, E } = await mk();
+    W.cfg.STR_GUARD_FIXTURE = fx([PREV, LATER]); // the Nov 12 stay is gone
+    clock = at(E, '2026-11-09', '10:00'); W.sms.length = 0; const b0 = W.brett.length;
+    await E.strTick({}, {}); clock += 15 * 60000; await E.strTick({}, {});
+    t('booking gone for minutes: nothing happens yet (grace)', row(W).Status === 'covered' && !strHeldNote(row(W)), row(W));
+    clock += 3 * 3600000; await E.strTick({}, {});
+    t('booking gone for 3 h+: the covered clean is HELD, not cancelled', row(W).Status === 'covered' && strHeldNote(row(W)), row(W));
+    t('the cleaner is NOT texted while it is held', !W.sms.some(m => /cancel/i.test(m.type)), W.sms);
+    t('Brett is asked, with the reason and a plain statement that nothing was cancelled', W.brett.slice(b0).some(m => /Check the Wed, Nov 11 cleaning/.test(m.text) && /NOT told|NOT/.test(m.text)), W.brett.slice(b0));
+    const nB = W.brett.length; clock += 30 * 60000; await E.strTick({}, {});
+    t('further ticks keep it held without re-alerting or cancelling', row(W).Status === 'covered' && strHeldNote(row(W)) && W.brett.length === nB, row(W));
+    const keep = await resJson(E.strAdminCancelDecision({}, { task_key: KEY, action: 'keep' }));
+    t('Brett chooses Keep: clean stays covered, hold cleared', keep.ok && row(W).Status === 'covered' && !strHeldNote(row(W)) && /kept by Brett/.test(row(W).Note) && !!row(W).Manual_Until, { keep, r: row(W) });
+    clock += 60 * 60000; await E.strTick({}, {}); clock += 60 * 60000; await E.strTick({}, {});
+    t('after Keep the engine leaves it alone (manual hold)', row(W).Status === 'covered' && !strHeldNote(row(W)), row(W));
+    t('the unanswered-decision alert is resolved', !rowsOf(W, 'STR_Alerts').some(a => a.Alert_Key === 'cancelhold|' + KEY && !a.Resolved_At));
+  }
+  { // (3) Brett chooses Cancel -> cancelled, cleaner told
+    const { W, E } = await mk();
+    W.cfg.STR_GUARD_FIXTURE = fx([PREV, LATER]);
+    clock = at(E, '2026-11-09', '10:00'); await E.strTick({}, {}); clock += 15 * 60000; await E.strTick({}, {}); clock += 3 * 3600000; await E.strTick({}, {});
+    W.sms.length = 0;
+    const c = await resJson(E.strAdminCancelDecision({}, { task_key: KEY, action: 'cancel' }));
+    t('Brett chooses Cancel: turnover cancelled and Gina told', c.ok && row(W).Status === 'cancelled' && W.sms.some(m => m.type === 'str_task_cancelled' && m.to === 'Regina Seville'), { c, r: row(W), sms: W.sms });
+    t('deciding on a turnover that is not held changes nothing', (await resJson(E.strAdminCancelDecision({}, { task_key: 'milam-ridge|checkout|2026-11-15', action: 'cancel' }))).already === true);
+  }
+  { // (4) booking comes back while held -> hold dropped on its own
+    const { W, E } = await mk();
+    W.cfg.STR_GUARD_FIXTURE = fx([PREV, LATER]);
+    clock = at(E, '2026-11-09', '10:00'); await E.strTick({}, {}); clock += 15 * 60000; await E.strTick({}, {}); clock += 3 * 3600000; await E.strTick({}, {});
+    t('(setup) held', strHeldNote(row(W)));
+    W.cfg.STR_GUARD_FIXTURE = fx([NEXT, LATER]); clock += 15 * 60000; await E.strTick({}, {});
+    t('booking back: hold dropped, still covered, alert resolved', row(W).Status === 'covered' && !strHeldNote(row(W)) && !rowsOf(W, 'STR_Alerts').some(a => a.Alert_Key === 'cancelhold|' + KEY && !a.Resolved_At), row(W));
+  }
+  { // (5) the exact production state: engine already cancelled it and told Gina; booking is on the feed -> restored + Gina told
+    const { W, E } = await mk();
+    setRow(W, 'STR_Turnovers', x => x.Task_Key === KEY, { Status: 'cancelled', Missing_Count: '2', Note: 'booking no longer on the feed' });
+    clock = at(E, '2026-11-09', '10:00'); W.sms.length = 0; const b0 = W.brett.length;
+    await E.strTick({}, {});
+    t('cancelled-by-mistake clean is put back: covered by Gina again', row(W).Status === 'covered' && row(W).Assigned_Cleaner_ID === '1' && row(W).Missing_Count === '0', row(W));
+    t('Gina is told it is back on', W.sms.some(m => m.type === 'str_task_restored' && m.to === 'Regina Seville' && /back on/.test(m.text)), W.sms);
+    t('Brett is told it was restored', W.brett.slice(b0).some(m => /Restored: Wed, Nov 11 clean is back on/.test(m.text)), W.brett.slice(b0));
+    t('a clean Brett cancelled himself (different note) is NOT auto-restored to covered', await (async () => { const x = await mk(); setRow(x.W, 'STR_Turnovers', r => r.Task_Key === KEY, { Status: 'cancelled', Missing_Count: '2', Note: 'cancelled by Brett (x)' }); clock = at(x.E, '2026-11-09', '10:00'); await x.E.strTick({}, {}); return row(x.W).Status !== 'covered'; })());
+  }
+  t('look-back is at least 14 days and widens with the pre-arrival gap', (() => { const E = build(makeWorld()); return E.strPreLookback({ preGap: 3 }) === 14 && E.strPreLookback({ preGap: 20 }) === 22; })());
+}
+function strHeldNote(r) { return /^CANCEL HELD/.test(String((r && r.Note) || '')); }
 {
   // ── queue exhausted + alert, red block plan, hand-entered calendar entry ──
   const W = makeWorld(); seed(W, { STR_CAL_WRITE_ENABLED: 'TRUE', STR_GUARD_FIXTURE: JSON.stringify({ stays: [{ start: '2026-10-10', end: '2026-10-16', guest: 'A' }, { start: '2026-10-18', end: '2026-10-20', guest: 'B' }], cleaning: [] }) });
@@ -367,7 +435,7 @@ const resJson = async r => { const o = await r; return typeof o.json === 'functi
   const on = await resJson(E.strAdminOfferNow({}, { task_key: st.tasks.find(x => x.date === '2026-10-21').key, restart: true }));
   t('offer-now restarts the queue', on.ok, on);
   const pv = await resJson(E.strAdminPreview({}));
-  t('preview renders all 6 texts under 320 chars with no leftover {tokens}', pv.ok && pv.previews.length === 6 && pv.previews.every(p => p.length < 320 && !/\{/.test(p.text)), pv.previews);
+  t('preview renders all 15 texts (6 original + 4 swap/bulk + 4 pending-cleaning + 1 restored) under 320 chars with no leftover {tokens}', pv.ok && pv.previews.length === 15 && pv.previews.every(p => p.length < 320 && !/\{/.test(p.text)), pv.previews);
   const sv = await resJson(E.strAdminCleanerSave({}, { name: 'TEST-Cleaner', phone: '3045550142', email: 'a@b.co', nickname: 'T' }));
   t('save cleaner creates vendor (Short-Term Rental Cleaner / Milam Ridge), cleaner, pool entry with a link', sv.ok && rowsOf(W, 'Vendors').some(v => v.Name === 'TEST-Cleaner' && v.Trade === 'Short-Term Rental Cleaner' && v.Service_Area === 'Milam Ridge') && rowsOf(W, 'STR_Cleaner_Pool').length === 4 && /cleaner\.html\?k=/.test(sv.cleaner.link) && sv.cleaner.priority === 4, sv);
   const dup = await resJson(E.strAdminCleanerSave({}, { name: 'TEST-Dup', phone: '304-555-0142' }));
@@ -472,6 +540,51 @@ const resJson = async r => { const o = await r; return typeof o.json === 'functi
   t("promo: the offer shows on Kayla's page", pg.ok && pg.offers.some(o => String(o.id) === String(po.ID)), pg.offers);
   d = await resJson(E.strOfferRespond({}, { k: KAYLA, offer_id: po.ID, action: 'accept' }));
   t('promo: Kayla accepts and is assigned', d.ok && d.result === 'accepted' && rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === o21.Task_Key).Assigned_Cleaner_ID === '2', d);
+}
+{
+  // ── Nov 30 2026: move ONE clean to another day inside its window (Kayla took Wed Dec 16, Gina can do Thu Dec 17 = arrival day) ──
+  const KEY = 'milam-ridge|prearrival|2026-12-17', PREV = { start: '2026-12-09', end: '2026-12-13', guest: 'Prev' }, NEXT = { start: '2026-12-17', end: '2026-12-20', guest: 'Next' };
+  const fx = stays => JSON.stringify({ stays, cleaning: [] });
+  const setRow = (W, tab, pred, f) => { const [h, ...rows] = W.tabs.get(tab); const i = rows.findIndex(r => pred(Object.fromEntries(h.map((k, j) => [k, r[j] || ''])))); for (const [k, v] of Object.entries(f)) W.tabs.get(tab)[i + 1][h.indexOf(k)] = v; };
+  const row = W => rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === KEY);
+  const mk = async (asg) => { const W = makeWorld(); seed(W, { STR_GUARD_FIXTURE: fx([PREV, NEXT]) }); const E = build(W); clock = at(E, '2026-11-30', '10:00'); await E.strTick({}, {}); if (asg) setRow(W, 'STR_Turnovers', x => x.Task_Key === KEY, { Status: 'covered', Assigned_Cleaner_ID: asg, Assigned_Via: 'offer' }); return { W, E }; };
+  const { W, E } = await mk('2');
+  t('move: the pre-arrival clean for the Dec 17 arrival starts on Wed Dec 16 with Kayla on it', row(W) && row(W).Date === '2026-12-16' && row(W).Status === 'covered' && row(W).Assigned_Cleaner_ID === '2', row(W));
+  const sms0 = W.sms.length, em0 = W.emails.length, br0 = W.brett.length;
+  let m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-17', preview: true }));
+  t('move preview: says what would change, warns Kayla is not told, writes nothing', m.ok && m.preview && m.from === '2026-12-16' && m.to === '2026-12-17' && m.warnings.some(w => /Kayla has NOT been told/.test(w)) && row(W).Date === '2026-12-16', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-18' }));
+  t('move: a day outside the empty-house window is refused', !m.ok && m.error === 'out_of_window' && row(W).Date === '2026-12-16', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-15' }));
+  t('move: the day before the window starts (a guest may be in the house) is refused', !m.ok && m.error === 'out_of_window', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-16' }));
+  t('move: same date changes nothing', m.ok && m.already === true && row(W).Date === '2026-12-16', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: 'milam-ridge|prearrival|2099-01-01', new_date: '2026-12-17' }));
+  t('move: unknown turnover is a clean 404', !m.ok && m.error === 'not_found', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: 'tomorrow' }));
+  t('move: a bad date is refused', !m.ok && m.error === 'bad_date', m);
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-17' }));
+  t('move: applied - row is now Thu Dec 17, window and cleaner untouched, Note says where it came from', m.ok && !m.preview && row(W).Date === '2026-12-17' && row(W).Win_Start === '2026-12-16' && row(W).Status === 'covered' && row(W).Assigned_Cleaner_ID === '2' && /moved from Wed, Dec 16/.test(row(W).Note), { m, r: row(W) });
+  t('move: NOBODY is texted, emailed or alerted by the move itself', W.sms.length === sms0 && W.emails.length === em0 && W.brett.length === br0, { sms: W.sms.slice(sms0), em: W.emails.slice(em0) });
+  t('move: the change is in the log', rowsOf(W, 'STR_Log').some(l => l.Event === 'date_moved' && /Dec 16 -> Thu, Dec 17/.test(l.Detail)), rowsOf(W, 'STR_Log').slice(-3));
+  for (let i = 0; i < 4; i++) { clock += 20 * 60000; await E.strTick({}, {}); }
+  clock = at(E, '2026-12-01', '10:00'); await E.strTick({}, {}); clock += 20 * 60000; await E.strTick({}, {});
+  t('move: later scheduler runs do NOT put the date back, and Kayla stays assigned', row(W).Date === '2026-12-17' && row(W).Status === 'covered' && row(W).Assigned_Cleaner_ID === '2', row(W));
+  const st = await resJson(E.strAdminState({}, {}));
+  const tk = (st.tasks || []).find(x => x.key === KEY);
+  t('move: the board state shows Dec 17 and the window the date picker needs', tk && tk.date === '2026-12-17' && tk.label === 'Thu, Dec 17' && tk.win_start === '2026-12-16' && tk.win_end === '2026-12-17', tk);
+  const pv = await resJson(E.strChangePreview({}, { action: 'swap', cleaner_id: '1', task_keys: [KEY] }));
+  const texts = (pv.recipients || []).map(r => r.text).join(' || ');
+  t('then Swap to Gina: both texts say Dec 17 and never Dec 16', pv.ok && (pv.recipients || []).length === 2 && /Dec 17/.test(texts) && !/Dec 16/.test(texts), texts);
+  t('swap preview: Gina gets the assignment and Kayla the backup text', (pv.recipients || []).some(r => r.kind === 'new' && r.name === 'Regina Seville') && (pv.recipients || []).some(r => r.kind === 'back' && r.first === 'Kayla'), (pv.recipients || []).map(r => r.kind + ':' + r.name));
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-16' }));
+  t('move back to Dec 16 works the same way', m.ok && row(W).Date === '2026-12-16', m);
+  setRow(W, 'STR_Turnovers', x => x.Task_Key === KEY, { Note: 'CANCEL HELD - waiting for Brett: test' });
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-17' }));
+  t('move: a clean waiting on a keep-or-cancel answer is not moved', !m.ok && m.error === 'held' && row(W).Date === '2026-12-16', m);
+  setRow(W, 'STR_Turnovers', x => x.Task_Key === KEY, { Note: '', Status: 'cancelled' });
+  m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-17' }));
+  t('move: a cancelled clean is not moved', !m.ok && m.error === 'cancelled', m);
 }
 Date.now = realNow;
 console.log(`\nstr-cleaning: ${pass} passed, ${fail} failed`);

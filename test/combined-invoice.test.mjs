@@ -6,6 +6,7 @@
 // static shape check on qbSendCombinedInvoice/qbSendInvoice so the loop-over-every-group-row
 // write-back, the per-vendor Bill loop, and the batch-mapping guard can't quietly regress.
 import fs from 'fs';
+globalThis.parseJsonCell = globalThis.parseJsonCell || ((c, fb) => { if (c === undefined || c === null || String(c).trim() === '') return fb; try { return JSON.parse(c); } catch (e) { return fb; } });   // fake of the worker helper (the report itself is covered by json-cells-money-failure-reports.test.mjs)
 const src = fs.readFileSync('worker.js', 'utf8');
 
 function grab(name) {
@@ -82,7 +83,7 @@ t('a voided sibling is excluded', (() => {
 // ── buildInvoiceLines: combine arithmetic — sum-of-parts must equal the whole ──────────
 // buildInvoiceLines now calls buildLaborDescription — grab it too so the isolated eval has
 // the dependency in scope (same pattern as grabbing buildInvoiceLines itself).
-const { buildInvoiceLines } = new Function(grab('englishOnly') + '\n' + grab('buildLaborDescription') + '\n' + grab('buildInvoiceLines') + '\nreturn { buildInvoiceLines };')();
+const { buildInvoiceLines } = new Function(grab('englishOnly') + '\n' + grab('isTrueish') + '\n' + grab('laborEntryText') + '\n' + ['looksLikeAccessDetail', 'sanitizeCustomerText', 'parseChecklistItems', 'clPastTense', 'checklistItemPastTense', 'workDoneFromChecklist', 'workDoneBlock'].map(grab).join('\n') + '\n' + grab('buildLaborDescription') + '\n' + grab('hubVisitLaborLines') + '\n' + grab('buildInvoiceLines') + '\nreturn { buildInvoiceLines };')();
 const trade = { item: 'ITEM-1', expense: '55' };
 const wo = { Description: 'Rekey locks', ID: 'WO-100' };
 

@@ -3,11 +3,16 @@
 <head>
 <script src="test-login.js"></script>
 <script src="failure-reporter.js"></script>
+<script src="intake-flow.js"></script>
+<script src="admin-view.js"></script>
 <script src="wo-status.js"></script>
+<script src="photo-markup.js"></script>
+<script src="tenant-i18n.js"></script>
 <script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Ridge Co — Tenant Portal</title>
+<!-- uptime probe looks for this text in this page: "Tenant Portal" (apps-script/hub-scheduler PROBES). Change both together. -->
 <style>
 :root{
   --bg:#eceef1;--surface:#ffffff;--surface2:#f3f5f8;--border:#dce0e6;
@@ -73,10 +78,10 @@ textarea{resize:vertical;min-height:70px;}
 .badge{display:inline-block;padding:3px 9px;border-radius:4px;font-size:11px;font-weight:bold;letter-spacing:.05em;text-transform:uppercase;}
 .badge-new{background:#e8f0fb;color:var(--info);}
 .badge-assigned,.badge-accepted{background:#eaf6ee;color:var(--accent2);}
-.badge-in-progress,.badge-inprogress{background:#eaf6ee;color:#86efac;}
+.badge-in-progress,.badge-inprogress{background:var(--accent2);color:#fff;}
 .badge-onhold{background:#fdf2e2;color:var(--warn);}
-.badge-complete{background:#eaf6ee;color:#6ee7b7;}
-.badge-pendinginvoice,.badge-invoiced,.badge-paid{background:#eaf6ee;color:#6ee7b7;}
+.badge-complete{background:#eaf6ee;color:var(--accent2);}
+.badge-pendinginvoice,.badge-invoiced,.badge-paid{background:#eaf6ee;color:var(--accent2);}
 .badge-scheduled{color:var(--muted);font-size:11px;display:block;margin-top:4px;}
 .expand-icon{color:var(--muted);font-size:14px;margin-top:2px;transition:transform .2s;}
 .wo-card.expanded .expand-icon{transform:rotate(180deg);}
@@ -134,7 +139,29 @@ textarea{resize:vertical;min-height:70px;}
   input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=submit]):not([type=button]):not([type=image]),select,textarea{font-size:16px !important}
 }
 </style>
-</head>
+<style id="mobile-tap-targets">
+/* Ops_Build_Queue #111 (Oct 29 2026): tap targets >=44px + scrollable wide tables on touch phones only (same gate as mobile-input-font, so mouse/desktop density is unchanged).
+   min-height/min-width only (never a fixed height) so labels wrap instead of overflowing; !important so page rules like .btn.small{min-height:34px} cannot win. Documented exceptions: checkboxes/radios/file inputs and plain text links inside a sentence. */
+@media (hover:none) and (pointer:coarse){
+  button,input[type=button],input[type=submit],select,summary,.btn,.btn-sm,.filter-btn,#rc-navbar a{min-height:44px !important}
+  button,input[type=button],input[type=submit],.btn,.btn-sm,.filter-btn,#rc-navbar a{min-width:44px !important}
+  .modal-close{font-size:1.6rem;line-height:1;margin:-8px -10px -8px 0}
+  div.tab{min-height:44px !important;min-width:44px;display:flex;align-items:center;justify-content:center}
+  .table-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+}
+</style>
+<script>window.RC_PUSH_MOUNT='rc-bell-slot';</script>
+<link rel="stylesheet" href="rc-ui.css?v=1" onerror="document.documentElement.setAttribute('data-rc-css-failed','1')">
+<script src="rc-ui.js?v=1"></script>
+<script data-rc-ui-guard>if (typeof RC === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div role="alert" style="background:#b42318;color:#fff;padding:12px 16px;font:600 15px sans-serif;position:relative;z-index:99999">A shared file (rc-ui.js) did not load, so this page cannot run. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
+<style id="rc-phase0">
+/* UI Phase 0 (PR B): readable text. Body 15px, nothing under 13px, section labels in sentence case. Later in the page than the old rules so it wins. */
+body{font-size:15px}
+.logo-sub,label,.btn-sm,.msg,.app-header .sub,.stat-pill,.wo-date,.wo-desc-prev,.badge,.badge-scheduled,.detail-section-title,.detail-row,.tl-label,.note-thread,.spinner-msg,.load-error-msg,.feedback-btn,[style*="size:9px"],[style*="size:10px"],[style*="size:11px"],[style*="size:12px"]{font-size:13px !important}
+label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font-size:13px}
+@media (hover:hover){.filter-row select,.filter-row input{font-size:13px !important}}
+</style>
+<link rel="manifest" href="manifest-tenant.webmanifest"><script src="push-client.js" defer></script></head>
 <body>
 
 <!-- LOGIN -->
@@ -144,6 +171,7 @@ textarea{resize:vertical;min-height:70px;}
       <svg width="48" height="48" viewBox="0 0 48 48" fill="none" style="display:block;margin:0 auto 12px"><rect x="2" y="2" width="44" height="44" rx="8" fill="#f3f5f8" stroke="#1d4ed8" stroke-width="2"/><polygon points="24,8 40,38 8,38" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round"/><polygon points="24,18 33,38 15,38" fill="#1d4ed8" fill-opacity="0.4"/></svg>
       <div class="logo">RIDGE CO</div>
       <div class="logo-sub">TENANT PORTAL</div>
+      <div class="tenant-lang-toggle" style="display:flex;justify-content:center;margin:6px 0 12px"></div>
       <div style="margin-bottom:14px">
         <label>FIRST NAME <span style="font-weight:normal;color:var(--muted)">(e.g. Janice, Troy)</span></label>
         <input type="text" id="nameInput" placeholder="Your first name" style="margin-bottom:10px;width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:var(--font);font-size:13px;padding:9px 12px;border-radius:6px" autocorrect="off" spellcheck="false">
@@ -164,6 +192,9 @@ textarea{resize:vertical;min-height:70px;}
       <div class="name" id="tenantName">—</div>
       <div class="sub" id="tenantAddr"></div>
     </div>
+    <span id="rc-bell-slot" style="display:contents"></span>
+    <button class="btn btn-sm btn-muted" onclick="openModal('modalFeedback')" id="feedbackFloatBtn" style="display:none">💬 Feedback</button>
+    <span class="tenant-lang-toggle" style="display:inline-flex"></span>
     <button class="btn btn-sm btn-muted" onclick="doLogout()">LOG OUT</button>
   </div>
 
@@ -211,19 +242,26 @@ textarea{resize:vertical;min-height:70px;}
 <div class="modal-overlay" id="modalSubmitRequest">
   <div class="modal">
     <div class="modal-title">SUBMIT A NEW REQUEST</div>
-    <p style="color:var(--muted);font-size:11px;margin-bottom:10px">This is for issues Ridge Co handles at your property. Your property manager is notified as soon as you submit.</p>
-    <div style="margin-bottom:12px">
+    <p style="color:var(--muted);font-size:11px;margin-bottom:10px" id="srIntro">This is for issues Ridge Co handles at your property. Your property manager is notified as soon as you submit.</p>
+    <div id="srIntakeRoot"></div>
+    <div style="margin-bottom:12px" id="srTradeField">
       <label style="display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">Type of Issue</label>
       <select id="srTrade" style="width:100%">
         <option value="">Select…</option>
         <option>Plumbing</option><option>Electrical</option><option>HVAC</option><option>Appliance</option><option>General</option><option>Carpentry</option><option>Painting</option><option>Flooring</option><option>Roofing</option><option>Windows</option><option>Locks</option><option>Landscaping</option><option>Cleaning</option><option>Pest Control</option>
       </select>
     </div>
-    <div style="margin-bottom:12px">
+    <div style="margin-bottom:12px" id="srDescField">
       <label style="display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">Describe the Issue</label>
       <textarea id="srDesc" placeholder="What's happening? When did it start? Is it getting worse?" style="min-height:90px"></textarea>
     </div>
-    <div style="margin-bottom:12px">
+    <div class="emergency-guide" id="emergencyGuide" data-notranslate style="background:#fdecea;border:1px solid var(--danger);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;line-height:1.5;color:var(--text)">
+        <strong style="font-size:15px">Is this an emergency? / &iquest;Es una emergencia?</strong>
+        <p style="margin:6px 0 0"><b>Call 911 first</b> for fire, smoke, a gas smell, a carbon monoxide alarm, or anyone in danger. / <b>Llame al 911 primero</b> si hay fuego, humo, olor a gas, alarma de mon&oacute;xido de carbono o alguien en peligro.</p>
+        <p style="margin:6px 0 0"><b>Choose &ldquo;Urgent&rdquo;</b> for: an active leak or flooding, no heat in freezing weather, no power in the whole unit, a sewage backup, or a door or lock you cannot secure. Everything else (a dripping faucet, a slow drain, one light or outlet, an appliance) is &ldquo;Normal&rdquo; or &ldquo;Low&rdquo;. / <b>Elija &ldquo;Urgent&rdquo;</b> si hay: una fuga activa o inundaci&oacute;n, sin calefacci&oacute;n con helada, sin electricidad en toda la unidad, aguas negras, o una puerta o cerradura que no se puede asegurar. Lo dem&aacute;s (un grifo que gotea, un desag&uuml;e lento, una luz o enchufe, un electrodom&eacute;stico) es &ldquo;Normal&rdquo; o &ldquo;Low&rdquo;.</p>
+        <p style="margin:6px 0 0"><b>While you wait:</b> water leak: close the valve under the sink or toilet, or the main shutoff, and move belongings away from the water. Sparks or a burning smell: turn off that breaker and stay back. Gas smell: leave the building, then call 911 from outside. Do not use switches or flames. / <b>Mientras espera:</b> fuga de agua: cierre la llave bajo el lavabo o inodoro, o la llave principal, y aparte sus cosas del agua. Chispas u olor a quemado: apague ese interruptor (breaker) y al&eacute;jese. Olor a gas: salga del edificio y llame al 911 desde afuera. No use interruptores ni llamas.</p>
+      </div>
+    <div style="margin-bottom:12px" id="srPriField">
       <label style="display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">How Urgent Is This?</label>
       <select id="srPriority" style="width:100%">
         <option value="normal">Normal — schedule when available</option>
@@ -231,13 +269,14 @@ textarea{resize:vertical;min-height:70px;}
         <option value="low">Low — no rush</option>
       </select>
     </div>
-    <div style="margin-bottom:8px">
+    <div style="margin-bottom:8px" id="srPhotoField">
       <label style="display:block;color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:6px">Photos / Video <span style="font-weight:normal;text-transform:none">(optional — helps us fix it faster)</span></label>
       <input type="file" id="srFiles" accept="image/*,video/*" multiple onchange="srHandleFiles(this.files)">
       <div id="srPreview" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>
     </div>
+    <div id="srDupPanel" style="display:none"></div>
     <div id="srMsg"></div>
-    <div class="modal-actions">
+    <div class="modal-actions" id="srActions">
       <button class="btn btn-sm btn-muted" onclick="closeModal('modalSubmitRequest')">Cancel</button>
       <button class="btn btn-sm btn-green" id="srSubmitBtn" onclick="submitNewRequest()">SUBMIT</button>
     </div>
@@ -262,12 +301,12 @@ textarea{resize:vertical;min-height:70px;}
   </div>
 </div>
 
-<button class="feedback-btn" onclick="openModal('modalFeedback')" id="feedbackFloatBtn" style="display:none">💬 Feedback</button>
 
 <script>
 var WORKER = 'https://maintenance-hub.brett-2f8.workers.dev';
 var SECRET = '';                 // session token from PIN login — NO hardcoded admin secret (SEC-1)
 var SESS_KEY = 'mh_tenant_sess'; // persisted so a reload / auto-refresh stays logged in
+if (window.RC_ADMIN_VIEW) SESS_KEY = window.RCAdminView.shadowKey;   // Nov 24 2026 admin "Open as": never touch this person's real saved login on this device
 var session = null;
 var allWOs = [];
 var activeNoteWOId = null;
@@ -275,23 +314,11 @@ var activeNoteWOId = null;
 var OPEN_STATUSES = WOStatus.sets.TENANT_OPEN;
 // Sep 17 2026 (Brett): tenants don't need or want billing-lifecycle stages exposed — Completed
 // is the last stage a tenant should ever see. STATUS_TIMELINE stops there (kept only for the
-// STATUS_LABELS lookup below; the per-WO detail view computes its own steps in buildDetail).
+// tenantStatusLabel (WOStatus.label) below; the per-WO detail view computes its own steps in buildDetail).
 // Pending Invoice/Invoiced/Paid all fold into a plain "Completed" label rather than surfacing
 // "Invoice submitted" / "Closed" / billing jargon a tenant has no reason to parse.
 var STATUS_TIMELINE = WOStatus.sets.TENANT_TIMELINE;
-var STATUS_LABELS = {
-  'New':'Request received',
-  'Assigned':'Technician assigned',
-  'Accepted':'Technician confirmed',
-  'In Progress':'Work in progress',
-  'On Hold':'On hold',
-  'Complete':'Completed',
-  'Pending Invoice':'Completed',
-  'Invoiced':'Completed',
-  'Paid':'Completed',
-  'Declined':'Request declined',
-  'Cancelled':'Cancelled',
-};
+function tenantStatusLabel(s) { return WOStatus.label(s, 'tenant'); }
 
 function api(path, opts) {
   // Accept hub-style calls too: api('GET'|'POST', path, body). The photo code below (attachments list,
@@ -363,11 +390,58 @@ function doLogin() {
     .catch(function(){ btn.disabled=false; btn.textContent='SIGN IN'; showLoginMsg('Connection error.','error'); });
 }
 
+// Phase 2b (Nov 11 2026): demo logins get a visible DEMO strip at the top of the page and a DEMO tag in the header, so nobody mistakes the sample data for real.
+function demoBanner(on) {
+  var old = document.getElementById('demoBanner'); if (old) old.parentNode.removeChild(old);
+  if (!on) return;
+  var b = document.createElement('div'); b.id = 'demoBanner';
+  b.style.cssText = 'background:#b45309;color:#fff;text-align:center;padding:8px 12px;font:700 13px/1.35 system-ui,-apple-system,sans-serif;letter-spacing:.04em';
+  b.textContent = 'DEMO — sample data only. Nothing here is a real property, tenant, bill or message.';
+  document.body.insertBefore(b, document.body.firstChild);
+  demoTestPanel('tenant');
+}
+// Phase 3b (Nov 12 2026): the demo "text me a test" panel. Only demo logins get it (demoBanner calls it), right under the DEMO strip. The server decides everything
+// (which phone, which slot, the 2-text limit): the browser sends only which message to try.
+function demoTestPanel(role) {
+  var old = document.getElementById('demoTest'); if (old) old.parentNode.removeChild(old);
+  var bar = document.getElementById('demoBanner'); if (!bar) return;
+  var box = document.createElement('div'); box.id = 'demoTest';
+  box.style.cssText = 'background:#fffbeb;color:#78350f;border-bottom:1px solid #f59e0b;padding:10px 12px;font:14px/1.4 system-ui,-apple-system,sans-serif;text-align:center';
+  var title = document.createElement('div'); title.style.cssText = 'font-weight:700;margin-bottom:6px'; title.textContent = 'Want to see what you would get by text?';
+  var sel = document.createElement('select'); sel.style.cssText = 'font-size:14px;padding:6px;max-width:100%;margin-right:6px';
+  var btn = document.createElement('button'); btn.type = 'button'; btn.textContent = 'Text me this'; btn.disabled = true; btn.style.cssText = 'font-size:14px;padding:6px 12px;font-weight:700;cursor:pointer';
+  var msg = document.createElement('div'); msg.style.cssText = 'margin-top:6px;font-weight:600';
+  var count = document.createElement('div'); count.style.cssText = 'margin-top:2px;font-size:13px';
+  var fine = document.createElement('div'); fine.style.cssText = 'margin-top:4px;font-size:12px;opacity:.85';
+  fine.textContent = 'By tapping the button you agree to receive demo texts at the number you gave us. Reply STOP to stop. Message and data rates may apply.';
+  box.appendChild(title); box.appendChild(sel); box.appendChild(btn); box.appendChild(msg); box.appendChild(count); box.appendChild(fine);
+  bar.parentNode.insertBefore(box, bar.nextSibling);
+  var filled = false;
+  function refresh() {
+    return api('GET', '/demo/test-status').then(function(d) {
+      if (!d || d.error || !d.events) { msg.textContent = 'Test texts are unavailable right now.'; btn.disabled = true; return; }
+      if (!filled) { filled = true; d.events.forEach(function(e) { var o = document.createElement('option'); o.value = e.key; o.textContent = e.label; sel.appendChild(o); }); }
+      count.textContent = 'Texts used: ' + d.texts_used + ' of ' + d.texts_cap;
+      fine.textContent = 'By tapping the button you agree to receive up to ' + d.texts_cap + ' demo texts at the number you gave us. Reply STOP to stop. Message and data rates may apply.';
+      btn.disabled = !!d.limit_reached;
+      if (d.limit_reached) msg.textContent = 'Test limit reached: you have used all ' + d.texts_cap + ' of your test texts.';
+    }).catch(function() { msg.textContent = 'Test texts are unavailable right now.'; btn.disabled = true; });
+  }
+  btn.onclick = function() {
+    btn.disabled = true; msg.textContent = 'Sending...';
+    api('POST', '/demo/test-send', { event: sel.value }).then(function(d) {
+      msg.textContent = (d && (d.message || d.error)) || 'The text could not be sent. Please try again.';
+      return refresh();
+    }).catch(function() { msg.textContent = 'The text could not be sent. Please try again.'; btn.disabled = false; });
+  };
+  refresh();
+}
 function onLoginSuccess(data, persist){
   session = data;
   if (data.token) SECRET = data.token;
   var n=document.getElementById('tenantName'); if(n) n.textContent = data.tenant_name || '';
-  var a=document.getElementById('tenantAddr'); if(a) a.textContent = (data.property_address||'') + (data.unit_label ? ' · Unit ' + data.unit_label : '');
+  var a=document.getElementById('tenantAddr'); if(a) a.textContent = (data.demo ? 'DEMO · ' : '') + (data.property_address||'') + (data.unit_label ? ' · Unit ' + data.unit_label : '');
+  demoBanner(!!data.demo);
   var fb=document.getElementById('feedbackFloatBtn'); if(fb) fb.style.display = '';
   // Tenant-work-order-submission toggle (built Aug 20 2026, wired into this portal Sep 16
   // 2026): server resolves the owner/property/unit hierarchy and hands back a plain boolean
@@ -380,12 +454,15 @@ function onLoginSuccess(data, persist){
   if (persist && data.token) { try { localStorage.setItem(SESS_KEY, JSON.stringify(data)); } catch(e){} }
 }
 (function restoreTenantSession(){
+  if (window.RC_ADMIN_VIEW) { window.RCAdminView.bar(); try { onLoginSuccess(window.RC_ADMIN_VIEW, false); } catch (e) { if (window.hubReportFailure) window.hubReportFailure('admin_view_open', 'Open-as view failed to draw: ' + ((e && e.message) || e)); } return; }
   try { var raw=localStorage.getItem(SESS_KEY); if(raw){ var d=JSON.parse(raw); if(d&&d.token) onLoginSuccess(d,false); } } catch(e){}
 })();
 
 function doLogout() {
   session = null; allWOs = [];
+  demoBanner(false);
   SECRET = ''; try { localStorage.removeItem(SESS_KEY); } catch(e){}
+  if (window.RCAdminView && window.RCAdminView.end()) setTimeout(function(){ showLoginMsg('Admin view ended. Open it again from the Hub.', 'error'); }, 0);   // admin view ended (Exit, sign out, or its 4 hours ran out)
   document.getElementById('pinInput').value = '';
   var ni = document.getElementById('nameInput'); if(ni) ni.value = '';
   document.getElementById('pinInput').disabled = false;
@@ -516,7 +593,7 @@ function renderWOs() {
     var pri = (wo.Priority||'normal').toLowerCase();
     var isHeld = wo.Managed_By === 'Owner';
     var sc = 'badge-' + (wo.Status||'new').toLowerCase().replace(/\s+/g,'');
-    var statusLabel = STATUS_LABELS[wo.Status] || wo.Status;
+    var statusLabel = tenantStatusLabel(wo.Status);
     var descPrev = (wo.Description||'').split('\n')[0].substring(0, 65);
     return '<div class="wo-card ' + pri + (isHeld ? ' owner-managed' : '') + '" id="tc-' + idx + '">' +
       '<div class="wo-head" onclick="toggleCard(' + idx + ')">' +
@@ -527,7 +604,7 @@ function renderWOs() {
         '</div>' +
         '<div class="status-block">' +
           '<span class="badge ' + sc + '">' + esc(statusLabel) + '</span>' +
-          (wo.Scheduled_Date ? '<span class="badge-scheduled">Scheduled: ' + esc(wo.Scheduled_Date) + '</span>' : '') +
+          (wo.Scheduled_Date ? '<span class="badge-scheduled">Scheduled: ' + esc(window.RC && RC.date ? RC.date(wo.Scheduled_Date, { fallback: wo.Scheduled_Date }) : wo.Scheduled_Date) + '</span>' : '') +
           '<div class="expand-icon" style="text-align:right;margin-top:6px">▾</div>' +
         '</div>' +
       '</div>' +
@@ -691,13 +768,19 @@ function noteRemoveFile(i) { noteFiles.splice(i, 1); renderNotePreview(); }
 
 // Upload one tenant photo to the Worker. Resolves true only when the Worker confirms it saved; never rejects.
 function uploadTenantPhoto(file, woId, fileType) {
+  return uploadTenantPhotoEx(file, woId, fileType, '').then(function(res){ return res.ok; });
+}
+// Same upload, but also hands back the Drive file id (needed to pair a marked-up copy, queue #163) and takes an optional markedFrom.
+// Resolves {ok, fileId}; never rejects. ok is true only when the Worker confirms it saved.
+function uploadTenantPhotoEx(file, woId, fileType, markedFrom) {
   var fd = new FormData();
   fd.append('file', file);
   fd.append('wo_id', woId);
   if (fileType) fd.append('file_type', fileType);
+  if (markedFrom) fd.append('marked_from', markedFrom);
   return fetch(WORKER + '/upload-photo', { method:'POST', headers:{'X-Auth-Token':SECRET}, body: fd })
-    .then(function(r){ return r.json().then(function(j){ return !!(r.ok && j && j.success); }, function(){ return false; }); })
-    .catch(function(){ return false; });
+    .then(function(r){ return r.json().then(function(j){ var ok = !!(r.ok && j && j.success); return { ok: ok, fileId: ok && j.fileId ? String(j.fileId) : '' }; }, function(){ return { ok:false, fileId:'' }; }); })
+    .catch(function(){ return { ok:false, fileId:'' }; });
 }
 
 function submitNote() {
@@ -743,6 +826,7 @@ function submitNote() {
 // Gated by can_submit_wo (set at login from the existing owner/property toggle hierarchy);
 // POST /workorder re-checks the same thing server-side.
 var srFiles = [];
+var srMarks = [];   // parallel to srFiles: a marked-up JPEG Blob (queue #163) or null. The original File in srFiles is never changed.
 function openSubmitRequest() {
   document.getElementById('srTrade').value = '';
   document.getElementById('srDesc').value = '';
@@ -751,24 +835,84 @@ function openSubmitRequest() {
   document.getElementById('srPreview').innerHTML = '';
   document.getElementById('srMsg').innerHTML = '';
   document.getElementById('srSubmitBtn').disabled = false;
-  srFiles = [];
+  document.getElementById('srDupPanel').style.display = 'none'; document.getElementById('srDupPanel').innerHTML = ''; document.getElementById('srActions').style.display = '';
+  srFiles = []; srMarks = [];
   openModal('modalSubmitRequest');
+  mountGuidedRequest();
+}
+// Guided request (queue #116). Only when the server said intake_guided at login (Config intake_guided_enabled, starts OFF) AND intake-flow.js mounts cleanly.
+// Anything else leaves the old single form, so a request can always be filed.
+function mountGuidedRequest() {
+  var root = document.getElementById('srIntakeRoot'); root.innerHTML = '';
+  var ids = ['srIntro', 'srTradeField', 'srDescField', 'srPriField', 'srSubmitBtn'];
+  ids.forEach(function (id) { var e = document.getElementById(id); if (e) e.style.display = ''; });
+  document.getElementById('srPhotoField').style.display = '';
+  if (!session || !session.intake_guided) return;
+  if (!window.RCIntake) { guidedFailure('intake_flow_missing', new Error('intake-flow.js did not load')); return; }
+  try {
+    RCIntake.mount({
+      root: root, phone: session.emergency_phone, lang: String(session.language || '').toLowerCase().indexOf('es') === 0 ? 'es' : '',
+      hide: ids.map(function (id) { return document.getElementById(id); }), photoSlot: document.getElementById('srPhotoField'), file: fileGuidedRequest, report: guidedFailure,
+      deflected: function (info) { return api('/intake/deflected', { method: 'POST', body: info }).then(function (r) { if (!r || r.error) throw new Error((r && r.error) || 'no answer'); }); },
+      reset: function () { srFiles = []; renderSrPreview(); loadWOs(); }
+    });
+  } catch (e) {
+    root.innerHTML = '';
+    ids.forEach(function (id) { var el = document.getElementById(id); if (el) el.style.display = ''; });
+    document.getElementById('srPhotoField').style.display = '';
+    guidedFailure('intake_flow_mount', e);
+  }
+}
+function guidedFailure(where, err) {
+  console.error(where, err);
+  if (window.hubReportFailure) window.hubReportFailure(where, String((err && err.message) || err));
+}
+function fileGuidedRequest(body) {
+  return api('/workorder', { method: 'POST', body: {
+    property_id: session.property_id, unit_id: session.unit_id, tenant_id: session.tenant_id, trade: body.trade, priority: body.priority,
+    description: body.description, type: 'tenant', created_by: session.tenant_name, intake: body.intake
+  } }).then(function (res) {
+    if (!res || !res.id) throw new Error((res && res.error) || 'Failed to create work order');
+    var files = srFiles.slice(), failed = 0;
+    var next = function (i) {
+      if (i >= files.length) { srFiles = []; renderSrPreview(); loadWOs(); return Promise.resolve({ id: res.id, intake: res.intake, photoFailures: failed }); }
+      return uploadTenantPhoto(files[i], res.id).then(function (ok) { if (!ok) failed++; return next(i + 1); });
+    };
+    return next(0);
+  });
 }
 function srHandleFiles(fileList) {
-  Array.from(fileList).forEach(function(f) { if (srFiles.length < 6) srFiles.push(f); });
+  Array.from(fileList).forEach(function(f) { if (srFiles.length < 6) { srFiles.push(f); srMarks.push(null); } });
   renderSrPreview();
 }
 function renderSrPreview() {
   document.getElementById('srPreview').innerHTML = srFiles.map(function(f, i) {
-    var url = URL.createObjectURL(f);
     var isVideo = f.type.startsWith('video/');
-    return '<div style="position:relative;width:56px;height:56px;border-radius:4px;overflow:hidden;background:var(--surface2)">' +
+    var url = URL.createObjectURL(srMarks[i] || f);
+    var isImg = f.type.startsWith('image/');
+    return '<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">' +
+      '<div style="position:relative;width:56px;height:56px;border-radius:4px;overflow:hidden;background:var(--surface2)">' +
       (isVideo ? '<video src="' + url + '" muted style="width:100%;height:100%;object-fit:cover"></video>' : '<img src="' + url + '" style="width:100%;height:100%;object-fit:cover">') +
-      '<button onclick="srRemoveFile(' + i + ')" style="position:absolute;top:1px;right:1px;background:rgba(0,0,0,.8);color:#fff;border:none;border-radius:50%;width:16px;height:16px;font-size:9px;cursor:pointer">&#x2715;</button>' +
+      '<button onclick="srRemoveFile(' + i + ')" aria-label="Remove" style="position:absolute;top:1px;right:1px;background:rgba(0,0,0,.8);color:#fff;border:none;border-radius:50%;width:16px;height:16px;font-size:9px;cursor:pointer">&#x2715;</button>' +
+      '</div>' +
+      (isImg ? '<button type="button" onclick="srMarkUp(' + i + ')" style="min-height:44px;min-width:56px;padding:0 8px;border-radius:6px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:13px;cursor:pointer">' + (srMarks[i] ? '&#x270E; Marked' : '&#x270E; Mark up') + '</button>' : '') +
+      (srMarks[i] ? '<button type="button" onclick="srResetMark(' + i + ')" style="min-height:44px;padding:0 8px;border-radius:6px;border:none;background:none;color:var(--muted);font-size:13px;cursor:pointer;text-decoration:underline">Use original</button>' : '') +
       '</div>';
   }).join('');
 }
-function srRemoveFile(i) { srFiles.splice(i, 1); renderSrPreview(); }
+function srRemoveFile(i) { srFiles.splice(i, 1); srMarks.splice(i, 1); renderSrPreview(); }
+function srResetMark(i) { srMarks[i] = null; renderSrPreview(); }
+function srMarkUp(i) {
+  var msgEl = document.getElementById('srMsg');
+  if (typeof rcMarkup === 'undefined') { msgEl.innerHTML = '<div class="msg error">The photo markup tool did not load. Reload the page. If this stays, tell Brett.</div>'; return; }
+  msgEl.innerHTML = '';
+  // Always starts from the ORIGINAL file, so marking twice never stacks drawings on a drawing.
+  rcMarkup.open(srFiles[i], {
+    lang: (typeof TLANG !== 'undefined' && TLANG === 'es') ? 'es' : 'en',
+    onDone: function(blob) { srMarks[i] = blob; renderSrPreview(); },
+    onError: function(m) { msgEl.innerHTML = '<div class="msg error">' + esc(m) + '</div>'; }
+  });
+}
 
 function submitNewRequest() {
   var trade = document.getElementById('srTrade').value;
@@ -777,22 +921,115 @@ function submitNewRequest() {
   msgEl.innerHTML = '';
   if (!trade) { msgEl.innerHTML = '<div class="msg error">Please select the type of issue.</div>'; return; }
   if (!desc)  { msgEl.innerHTML = '<div class="msg error">Please describe the issue.</div>'; return; }
+  var subBtn = document.getElementById('srSubmitBtn');
+  subBtn.disabled = true; subBtn.textContent = SR_T.checking;   // disabled before the first await, so a double tap cannot file two things
+  srSimilarCheck(trade, desc).then(function(matches) {
+    subBtn.textContent = 'SUBMIT';
+    if (matches.length) { srShowDup(matches, trade, desc); return; }
+    srCreateRequest(trade, desc, '');
+  });
+}
+
+// ── Possible-duplicate warning (queue #63, Nov 22 2026) ───────────────────────────────────────
+// Ships OFF: the Worker answers enabled:false until Config wo_similar_enabled is TRUE, and then this is skipped silently (nothing to see).
+// FAIL OPEN on purpose: if the check errors or takes over 3 seconds the request is filed exactly as before and the miss is reported.
+var SR_T = (navigator.language || '').toLowerCase().indexOf('es') === 0 ? {
+  checking: 'Revisando...', head: 'Esto se parece a una solicitud que ya tiene abierta', ask: '¿Es el mismo problema?', add: 'Agregar a esta solicitud',
+  diff: 'No, es un problema diferente', opened: 'Abierta el ', added: 'Agregado a su solicitud abierta ', added2: '. Nosotros nos encargamos.',
+  addFail: 'No pudimos agregarlo. Intente de nuevo, o toque "No, es un problema diferente" para enviarlo como solicitud nueva.' } : {
+  checking: 'Checking...', head: 'This looks like a request you already have open', ask: 'Is this the same problem?', add: 'Add to this request',
+  diff: 'No, this is a different problem', opened: 'Opened ', added: 'Added to your open request ', added2: ". We'll take it from here.",
+  addFail: "We could not add that. Try again, or tap 'No, this is a different problem' to send it as a new request." };
+function srSimilarCheck(trade, desc) {
+  var timedOut = false;
+  var timer = new Promise(function(resolve) { setTimeout(function() { timedOut = true; resolve({ __timeout: true }); }, 3000); });
+  var call = api('/workorder/similar-check', { method:'POST', body: { trade: trade, description: desc } });
+  return Promise.race([call, timer]).then(function(res) {
+    if (res && res.__timeout) { srReportMiss('check took over 3 seconds'); return []; }
+    if (!res || res.error) { srReportMiss((res && res.error) || 'no answer'); return []; }
+    return (res.enabled && res.matches) ? res.matches : [];
+  }).catch(function(e) { srReportMiss(String((e && e.message) || e)); return []; });
+}
+function srReportMiss(why) {
+  if (typeof window.hubReportFailure === 'function') window.hubReportFailure('wo_similar_check', 'duplicate check did not run, request filed anyway: ' + why);
+  else console.error('wo_similar_check did not run: ' + why);
+}
+function srShowDup(matches, trade, desc) {
+  var panel = document.getElementById('srDupPanel');
+  var cards = matches.map(function(m) {
+    return '<div style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;background:var(--surface2)">' +
+      '<div style="font-weight:bold;font-size:14px">' + esc(m.id) + ' &middot; ' + esc(m.trade) + ' &middot; ' + esc(m.status_label) + '</div>' +
+      '<div style="color:var(--muted);font-size:13px;margin:4px 0">' + SR_T.opened + esc(m.created) + '</div>' +
+      '<div style="font-size:14px;margin-bottom:10px">' + esc(m.snippet) + '</div>' +
+      '<button type="button" class="btn btn-green btn-full" data-wo="' + esc(m.id) + '" onclick="srAddToExisting(this.getAttribute(\'data-wo\'))">' + SR_T.add + '</button></div>';
+  }).join('');
+  panel.innerHTML = '<div style="font-weight:bold;font-size:15px;margin-bottom:4px">' + SR_T.head + '</div>' +
+    '<div style="color:var(--muted);font-size:14px;margin-bottom:10px">' + SR_T.ask + '</div>' + cards +
+    '<button type="button" class="btn btn-muted btn-full" id="srDupDiff" data-wo="' + esc(matches[0].id) + '" style="margin-bottom:12px">' + SR_T.diff + '</button>';
+  document.getElementById('srDupDiff').onclick = function() { srDupGo(function() { srCreateRequest(trade, desc, matches[0].id); }); };
+  panel.style.display = 'block';
+  document.getElementById('srActions').style.display = 'none';
+  panel._pending = { trade: trade, desc: desc };
+}
+function srDupGo(fn) {
+  var panel = document.getElementById('srDupPanel');
+  Array.prototype.forEach.call(panel.querySelectorAll('button'), function(b) { b.disabled = true; });
+  fn();
+}
+// A failed create after the warning: put the form back so the tenant can fix it and try again (the check runs again).
+function srBackToForm() { var p = document.getElementById('srDupPanel'); p.style.display = 'none'; p.innerHTML = ''; document.getElementById('srActions').style.display = ''; }
+function srDupRestore(msg) {
+  var panel = document.getElementById('srDupPanel');
+  Array.prototype.forEach.call(panel.querySelectorAll('button'), function(b) { b.disabled = false; });
+  if (msg) document.getElementById('srMsg').innerHTML = '<div class="msg error">' + esc(msg) + '</div>';
+}
+// "Add to this request": the text goes on the existing WO as an attributed note (Brett gets the existing tenant-note text), photos go to that WO, NO new WO is created.
+function srAddToExisting(woId) {
+  var panel = document.getElementById('srDupPanel'), pend = panel._pending || {}, msgEl = document.getElementById('srMsg');
+  msgEl.innerHTML = '';
+  srDupGo(function() {
+    var note = (pend.trade ? '[' + pend.trade + '] ' : '') + pend.desc;
+    api('/wo/add-note', { method:'POST', body: { wo_id: woId, note: note, author: session.tenant_name, author_role: 'tenant' } }).then(function(res) {
+      if (!res || !res.success) { srDupRestore(SR_T.addFail); return; }
+      var failed = 0, total = srFiles.length;
+      var next = function(i) {
+        if (i >= srFiles.length) {
+          loadWOs();
+          if (failed) { msgEl.innerHTML = '<div class="msg error">' + esc(SR_T.added + woId + SR_T.added2) + ' ' + failed + ' of ' + total + ' photo' + (total===1?'':'s') + ' did not upload. Close this window, open ' + esc(woId) + ', and add ' + (failed===1?'it':'them') + ' under REPORT ISSUE.</div>'; return; }
+          msgEl.innerHTML = '<div class="msg success">' + esc(SR_T.added + woId + SR_T.added2) + '</div>';
+          setTimeout(function() { closeModal('modalSubmitRequest'); }, 1800);
+          return;
+        }
+        uploadTenantPhoto(srFiles[i], woId).then(function(ok) { if (!ok) failed++; next(i + 1); });
+      };
+      next(0);
+    }).catch(function() { srDupRestore(SR_T.addFail); });
+  });
+}
+
+function srCreateRequest(trade, desc, dupOf) {
+  var msgEl = document.getElementById('srMsg');
   document.getElementById('srSubmitBtn').disabled = true;
   api('/workorder', { method:'POST', body: {
     property_id: session.property_id, unit_id: session.unit_id, tenant_id: session.tenant_id,
     trade: trade, priority: document.getElementById('srPriority').value, description: desc,
-    type: 'tenant', created_by: session.tenant_name,
+    type: 'tenant', created_by: session.tenant_name, possible_dup_of: dupOf || '',
   }}).then(function(res) {
     if (!res.id) {
-      document.getElementById('srSubmitBtn').disabled = false;
+      document.getElementById('srSubmitBtn').disabled = false; srBackToForm();
       msgEl.innerHTML = '<div class="msg error">' + esc(res.error || 'Error submitting request') + '</div>';
       return;
     }
     var woId = res.id;
-    var failedUploads = 0, totalUploads = srFiles.length;
+    var failedUploads = 0, totalUploads = srFiles.length, failedMarked = 0;
+    var marksToSend = srMarks.slice();
     var uploadNext = function(i) {
       if (i >= srFiles.length) {
         loadWOs();
+        if (!failedUploads && failedMarked) {
+          msgEl.innerHTML = '<div class="msg error">Your request was submitted with its photos, but ' + failedMarked + ' marked-up cop' + (failedMarked===1?'y':'ies') + ' did not upload. The original photo' + (failedMarked===1?' is':'s are') + ' on the request. Close this window.</div>';
+          return;
+        }
         if (failedUploads) {
           // The request itself was created. Keep Submit disabled so it cannot be filed twice.
           msgEl.innerHTML = '<div class="msg error">Your request was submitted, but ' + failedUploads + ' of ' + totalUploads + ' photo' + (totalUploads===1?'':'s') + ' did not upload. Close this window, open your new request, and add ' + (failedUploads===1?'it':'them') + ' under REPORT ISSUE.</div>';
@@ -802,10 +1039,16 @@ function submitNewRequest() {
         closeModal('modalSubmitRequest');
         return;
       }
-      uploadTenantPhoto(srFiles[i], woId).then(function(ok){ if (!ok) failedUploads++; uploadNext(i + 1); });
+      // The ORIGINAL always uploads first and unchanged; the marked copy follows, paired to it by the original's Drive id.
+      uploadTenantPhotoEx(srFiles[i], woId, '', '').then(function(res){
+        if (!res.ok) { failedUploads++; uploadNext(i + 1); return; }
+        if (!marksToSend[i]) { uploadNext(i + 1); return; }
+        var mf = new File([marksToSend[i]], (typeof rcMarkup !== 'undefined' ? rcMarkup.markedName(srFiles[i].name) : 'marked-photo.jpg'), { type: 'image/jpeg' });
+        uploadTenantPhotoEx(mf, woId, '', res.fileId).then(function(m){ if (!m.ok) failedMarked++; uploadNext(i + 1); });
+      });
     };
     uploadNext(0);
-  }).catch(function(){ document.getElementById('srSubmitBtn').disabled = false; msgEl.innerHTML = '<div class="msg error">Connection error.</div>'; });
+  }).catch(function(){ document.getElementById('srSubmitBtn').disabled = false; srBackToForm(); msgEl.innerHTML = '<div class="msg error">Connection error.</div>'; });
 }
 
 // ── Feedback ──────────────────────────────────────────────────
@@ -836,6 +1079,7 @@ function submitFeedback() {
 // ── Utils ─────────────────────────────────────────────────────
 function fmtDate(iso) {
   if (!iso) return '—';
+  if (window.RC && RC.date) { var rd = RC.date(iso, { year: true }); if (rd) return rd; }
   try { return new Date(iso).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}); }
   catch(e) { return iso.split('T')[0]; }
 }
@@ -893,7 +1137,7 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo) {
       return api('POST', '/log-attachment', {
         wo_id: woId, file_id: fileData.id, file_url: fileData.webViewLink || '',
         file_name: file.name, file_type: fileType || 'photo',
-        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url,
+        mime_type: file.type || '', wo_folder_id: res.wo_folder_id, wo_folder_url: res.wo_folder_url, drive_name: res.drive_name || '',
       }).then(function(lr){ return !!(lr && !lr.error); }, function(){ return false; }).then(function(logged){
       var isVideo = file.type.startsWith('video/');
       var icon = fileType === 'after' ? '\u2705' : fileType === 'before' ? '📷' :
@@ -983,9 +1227,9 @@ function loadPortalAttachments(woId, opts) {
 function buildPhotoSection(woId, propAddr, opts) {
   opts = opts || { canBefore: true, canAfter: true, canReport: false, canReceipt: true, viewAll: true };
   var TYPE_CONFIG = {
-    before:  { label: 'BEFORE',  icon: '📷', color: 'var(--warn)',     accept: 'image/*,video/*', cap: 'environment' },
-    after:   { label: 'AFTER',   icon: '\u2705',    color: 'var(--accent2)', accept: 'image/*,video/*', cap: 'environment' },
-    report:  { label: 'REPORT ISSUE', icon: '\u26a0\ufe0f', color: 'var(--danger)', accept: 'image/*,video/*', cap: 'environment' },
+    before:  { label: 'BEFORE',  icon: '📷', color: 'var(--warn)',     accept: 'image/*,video/*', cap: '' },
+    after:   { label: 'AFTER',   icon: '\u2705',    color: 'var(--accent2)', accept: 'image/*,video/*', cap: '' },
+    report:  { label: 'REPORT ISSUE', icon: '\u26a0\ufe0f', color: 'var(--danger)', accept: 'image/*,video/*', cap: '' },
     receipt: { label: 'RECEIPT', icon: '🧾', color: 'var(--muted)',    accept: 'image/*,application/pdf', cap: '' },
   };
 
@@ -1040,9 +1284,80 @@ function buildPhotoSection(woId, propAddr, opts) {
 (function(){
   var VER_URL = WORKER + '/version', booted = null;
   var LAST_KEY = 'rc_build_ver';
+  // Dec 2 2026: busy also means any field edited in the last 20 minutes or an open modal, so a deploy never reloads work in progress (banner instead).
+  var lastEdit = 0;
+  function noteEdit(e){ var t = e && e.target; if (t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT') && t.type!=='search') lastEdit = Date.now(); }
+  document.addEventListener('input', noteEdit, true);
+  document.addEventListener('change', noteEdit, true);
+  // Dec 2 2026 draft autosave: anything typed into a field with an id is copied to this device a moment after you type it. If the page
+  // reloads (an update, a phone dropping the tab) a "Recovered unsaved entries" bar offers to put it all back. Drafts expire after 30 minutes
+  // and never include PINs, passwords, card or bank fields.
+  var DKEY = 'rc_draft:' + location.pathname, DMAX = 30*60*1000, dTouched = {}, dTimer = null;
+  function dSkip(t){
+    var ty = (t.type||'').toLowerCase();
+    if (!t.id || ty==='password' || ty==='file' || ty==='hidden' || ty==='search' || ty==='submit' || ty==='button') return true;
+    return /pin|pass|card|cvc|cvv|ssn|routing|account/i.test(t.id + ' ' + (t.name||''));
+  }
+  function dNote(e){
+    var t = e && e.target;
+    if (!t || !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || dSkip(t)) return;
+    dTouched[t.id] = (t.type==='checkbox'||t.type==='radio') ? (t.checked ? '1' : '0') : t.value;
+    clearTimeout(dTimer); dTimer = setTimeout(dSave, 700);
+  }
+  function dSave(){
+    try {
+      var n = 0; Object.keys(dTouched).forEach(function(k){ if (dTouched[k] && dTouched[k] !== '0') n++; });
+      if (n) localStorage.setItem(DKEY, JSON.stringify({t: Date.now(), f: dTouched}));
+      else localStorage.removeItem(DKEY);
+    } catch (e) {} // silent-ok: storage blocked or full, so the draft is just not kept
+  }
+  document.addEventListener('input', dNote, true);
+  document.addEventListener('change', dNote, true);
+  window.addEventListener('pagehide', dSave);
+  function dApply(id, v){
+    var el = document.getElementById(id);
+    if (!el || el.__rcRestored) return !!el;
+    if ((el.type==='checkbox'||el.type==='radio')) { el.checked = (v==='1'); el.dispatchEvent(new Event('change', {bubbles:true})); }
+    else { el.value = v; el.dispatchEvent(new Event('input', {bubbles:true})); if (el.tagName==='SELECT') el.dispatchEvent(new Event('change', {bubbles:true})); }
+    el.__rcRestored = true;
+    return true;
+  }
+  function dOffer(){
+    var d = null;
+    try { d = JSON.parse(localStorage.getItem(DKEY) || 'null'); } catch (e) { d = null; } // silent-ok: unreadable draft is treated as no draft
+    if (!d || !d.f || Date.now() - d.t > DMAX) { try { localStorage.removeItem(DKEY); } catch (e) {} return; } // silent-ok: storage blocked, nothing to clean
+    var ids = Object.keys(d.f).filter(function(k){ return d.f[k] && d.f[k] !== '0'; });
+    if (!ids.length) return;
+    var b = document.createElement('div');
+    b.id = 'rc-draft-bar';
+    b.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99998;background:#92400e;color:#fff;padding:10px 14px;font:600 14px system-ui,-apple-system,sans-serif;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;box-shadow:0 2px 10px rgba(0,0,0,.25)';
+    var msg = document.createElement('span');
+    msg.textContent = 'Recovered ' + ids.length + ' unsaved ' + (ids.length === 1 ? 'entry' : 'entries') + ' from before the refresh.';
+    function btn(label, fn){ var x = document.createElement('button'); x.textContent = label; x.style.cssText = 'background:#fff;color:#92400e;border:0;border-radius:6px;padding:7px 14px;font:700 14px system-ui;cursor:pointer'; x.onclick = fn; return x; }
+    b.appendChild(msg);
+    b.appendChild(btn('Restore', function(){
+      var left = ids.filter(function(k){ return !dApply(k, d.f[k]); });
+      if (left.length) {
+        // Entries inside a form that is not open yet are filled in the moment it opens (for 5 minutes).
+        var mo = new MutationObserver(function(){ left = left.filter(function(k){ return !dApply(k, d.f[k]); }); if (!left.length) mo.disconnect(); });
+        mo.observe(document.body, {childList:true, subtree:true});
+        setTimeout(function(){ mo.disconnect(); }, 5*60*1000);
+        msg.textContent = 'Restored. ' + left.length + ' more will fill in when you open that form.';
+      } else { msg.textContent = 'Restored.'; }
+      b.removeChild(b.querySelectorAll('button')[0]);
+      setTimeout(function(){ if (b.parentNode) b.parentNode.removeChild(b); }, left.length ? 8000 : 2500);
+    }));
+    b.appendChild(btn('Discard', function(){ try { localStorage.removeItem(DKEY); } catch (e) {} if (b.parentNode) b.parentNode.removeChild(b); })); // silent-ok: storage blocked, nothing to discard
+    document.body.appendChild(b);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(dOffer, 1500); });
+  else setTimeout(dOffer, 1500);
   function dirty(){
     var el = document.activeElement;
     if (el && (el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT') && el.value) return true;
+    if (Date.now() - lastEdit < 20*60*1000) return true;
+    var mo = document.querySelectorAll('.modal-overlay');
+    for (var i = 0; i < mo.length; i++) { if (mo[i].classList.contains('open') || mo[i].style.display==='flex' || mo[i].style.display==='block') return true; }
     return !!document.querySelector('[data-unsaved="1"]');
   }
   function reloadFresh(){
@@ -1085,8 +1400,8 @@ function buildPhotoSection(woId, propAddr, opts) {
       if (booted === null){
         booted = d.version;
         var last = null;
-        try { last = localStorage.getItem(LAST_KEY); } catch(e){}
-        try { localStorage.setItem(LAST_KEY, d.version); } catch(e){}
+        try { last = localStorage.getItem(LAST_KEY); } catch(e){} // silent-ok: storage blocked or unavailable, falls back to the default
+        try { localStorage.setItem(LAST_KEY, d.version); } catch(e){} // silent-ok: storage blocked or full, the value is just not remembered
         // This page already loaded and ran successfully just now (we're executing at the
         // end of <body>) — if the version we booted with is already behind what the
         // server has right now, THIS load was a stale cached copy. Catch it here, after
@@ -1142,6 +1457,9 @@ function buildPhotoSection(woId, propAddr, opts) {
     session.unit_label       = d.unit_label;
     session.owner_id         = d.owner_id;
     session.can_submit_wo    = d.can_submit_wo;
+    session.intake_guided    = d.intake_guided;      // queue #116
+    session.emergency_phone  = d.emergency_phone;
+    if (d.language) session.language = d.language;
     try { localStorage.setItem(SESS_KEY, JSON.stringify(session)); } catch(e){}
     if (buttonChanged) {
       var nr = document.getElementById('newRequestBtn');
