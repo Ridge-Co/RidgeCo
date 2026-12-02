@@ -2658,7 +2658,7 @@ function portalUploadFiles(input, woId, propAddr, fileType, containerId) {
   // Create placeholder cards
   var cards = files.map(function(file) {
     var c = document.createElement('div');
-    c.style.cssText = 'display:inline-flex;align-items:center;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:3px 7px;font-size:11px;color:var(--muted)';
+    c.style.cssText = _UP_CARD_CSS;
     c.textContent = '\u23f3 ' + file.name.substring(0,18);
     if (container) container.appendChild(c);
     return c;
