@@ -124,7 +124,7 @@ t('missing description is refused with a list + error_es', r.status === 422 && r
 r = await call('POST', '/vendor-bill/add', V1, addB());
 t('hourly invoice saves', r.status === 200 && r.json.success && r.json.status === 'submitted', r.json);
 const bill = rowsOf('Vendor_Bills')[0];
-t('total = 2.5h x 50 + own-money receipt 20', bill && bill.Total === '145.00' && bill.Receipt_IDs === 'R1,R2', bill);
+t('total = 2.5h x 50 + own-money receipt 20', bill && bill.Total === '145.00' && bill.Receipt_IDs === 'R1', bill);
 t('hours are linked to the bill', rowsOf('Time_Entries').every(e => e.Bill_ID === bill.ID));
 r = await call('POST', '/vendor-bill/add', V1, addB());
 t('double tap returns the same bill, no second row', r.status === 200 && r.json.duplicate === true && rowsOf('Vendor_Bills').length === 1, r.json);
