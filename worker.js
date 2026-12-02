@@ -10524,7 +10524,9 @@ async function createWorkOrder(env, body) {
 // ── Buildium email → Work Order intake (B-103, Oct 12 2026) ──────────────────────────────────
 // Phoenix Estate Rentals (and any future customer on Buildium) posts a work order to Brett as a
 // vendor; Buildium emails brett@ from donotreply@managebuilding.com. Two emails arrive per post:
-//   1. "New work order: <address>"  — link-only notice. IGNORED (the Apps Script never sends it).
+//   1. "New work order: <address>"  — link-only notice (no number/description; those are behind Buildium's login).
+//                                     Since the Dec 2 2026 re-cut of PR #221 it makes a STUB work order + an immediate admin text with the
+//                                     Buildium link (intakeNotice). A detailed email for the same job then FILLS the stub (never a twin).
 //   2. "<Org>: Work order <n>"      — the DETAILED email (title, address, description, tenant
 //                                     contact, entry notes). This is the one we turn into a WO.
 // The Apps Script poller (apps-script/buildium-intake/) forwards (1-minute trigger) each detailed email
