@@ -15198,6 +15198,7 @@ async function invoiceV2Review(env, body) {
   let sms = { sent: false, reason: 'not attempted' };
   try { sms = await notifyVendorTemplated(env, decision === 'approve' ? 'vendor_bill_review_approved' : 'vendor_bill_review_declined', String(bill.WO_ID), String(bill.Vendor_ID)); }
   catch (e) { sms = { sent: false, error: String((e && e.message) || e) }; }
+  if (decision === 'approve') await invoiceV2AfterPayable(env, String(bill.Vendor_ID), Object.assign({}, bill, fields), '/vendor-bill/review');
   const smsFailed = !(sms && sms.sent);
   if (smsFailed) await softFail(env, 'invoiceV2Review:sms', new Error((sms && (sms.error || sms.reason)) || 'text not sent'), { severity: 'P1', ref: billId, source: 'send', context: 'the vendor was NOT texted about the ' + decision + ' of bill ' + billId + ' (they see it in the portal); it is not retried' });
   return json({ success: true, id: billId, status: fields.Status, sms_sent: !smsFailed, sms_failed: smsFailed, sms_reason: smsFailed ? String((sms && (sms.error || sms.reason)) || '') : '' });
