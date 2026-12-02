@@ -43,7 +43,7 @@
   var memBlobs = {};             // id -> blob, only for rows the phone could not store
   var folders = {};              // 'record_type:record_id|draft' -> { id, url } so a batch reuses one Drive folder
   var listeners = [];
-  var dbp = null, noIdb = false, idbFault = '', writing = 0, pumping = false, pumpAgain = false, pumpP = null, timer = null;
+  var pendingOpts = null, dbp = null, noIdb = false, idbFault = '', writing = 0, pumping = false, pumpAgain = false, pumpP = null, timer = null;
   var authBlockedToken = null, bar = null, barPrevPad = null, doneFlashUntil = 0, flashCount = 0, flashTimer = null, loaded = false;
 
   function now() { return Date.now(); }
