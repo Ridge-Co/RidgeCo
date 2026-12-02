@@ -5,6 +5,23 @@
 (function(){
   'use strict';
   var LS_HIDE = 'rp_hide_fab';
+  // Queue #265 (Dec 2 2026): the Add-to-Home-Screen card. RELEASE SWITCH: shipped OFF on purpose. No real Hub message goes out by push yet (queue #225), so asking an
+  // iPhone user to install something that then stays silent would be a bad first impression. Flip to true in the same release that wires the first real push message.
+  var A2HS_CARD_ON = false;
+  var LS_A2HS_DONE = 'rp_a2hs_dismissed', LS_A2HS_SNOOZE = 'rp_a2hs_snooze_until', LS_A2HS_NOTIF_SNOOZE = 'rp_a2hs_notif_snooze_until';
+  var A2HS_SNOOZE_MS = 14 * 24 * 3600 * 1000;
+  var TXT = {
+    en: { homeNeed: 'On iPhone, push only works from the Home Screen. Tap the Share button, choose Add to Home Screen, then open Ridge Co from that new icon and come back here.',
+      title: 'Get Ridge Co updates on this iPhone', safari: 'Open this page in Safari first.',
+      steps: ['1. Tap the Share button (the square with an arrow) at the bottom of Safari.', '2. Scroll down and tap Add to Home Screen.', '3. Open Ridge Co from the new icon and tap the bell to turn on notifications.'],
+      gotIt: 'Got it', notNow: 'Not now', notifTitle: 'Turn on notifications', notifBody: 'Ridge Co is on your Home Screen. Tap the button to allow notifications on this iPhone.', turnOn: 'Turn on' },
+    es: { homeNeed: 'En iPhone, los avisos solo funcionan desde la pantalla de inicio. Toque el boton Compartir, elija Agregar a inicio, abra Ridge Co desde el icono nuevo y regrese aqui.',
+      title: 'Reciba avisos de Ridge Co en este iPhone', safari: 'Primero abra esta pagina en Safari.',
+      steps: ['1. Toque el boton Compartir (el cuadro con una flecha) en la parte de abajo de Safari.', '2. Baje y toque Agregar a inicio.', '3. Abra Ridge Co desde el icono nuevo y toque la campana para activar los avisos.'],
+      gotIt: 'Entendido', notNow: 'Ahora no', notifTitle: 'Active los avisos', notifBody: 'Ridge Co esta en su pantalla de inicio. Toque el boton para permitir avisos en este iPhone.', turnOn: 'Activar' }
+  };
+  // The vendor portal keeps its chosen language in the page global LANG ('en' | 'es'); the other portals have none, so they stay English.
+  function tx(){ return TXT[(window.LANG === 'es') ? 'es' : 'en']; }
   var PLATFORM_NAME = { android: 'Android phone', iphone: 'iPhone', chromebook: 'Chromebook', desktop: 'Windows / desktop computer' };
   var state = { open: false, devices: null, endpoint: '', busy: false, msg: '', bad: false, key: '' };
   var fab, panel;
@@ -70,9 +87,9 @@
     box.appendChild(el('div', { text: 'This device: ' + name, style: 'font-weight:600;margin-bottom:6px' }));
     var already = (state.devices || []).some(function(d){ return d.this_device; });
     if (!supported()) {
-      box.appendChild(el('div', { text: p === 'iphone' && !standalone() ? 'On iPhone, push only works from the Home Screen. Tap the Share button, choose Add to Home Screen, then open Ridge Co from that new icon and come back here.' : 'This browser does not support push notifications. Try Chrome, Edge, Firefox or Safari (iPhone: add this page to the Home Screen first).' }));
+      box.appendChild(el('div', { text: p === 'iphone' && !standalone() ? tx().homeNeed : 'This browser does not support push notifications. Try Chrome, Edge, Firefox or Safari (iPhone: add this page to the Home Screen first).' }));
     } else if (p === 'iphone' && !standalone()) {
-      box.appendChild(el('div', { text: 'On iPhone, push only works from the Home Screen. Tap the Share button, choose Add to Home Screen, then open Ridge Co from that new icon and come back here.' }));
+      box.appendChild(el('div', { text: tx().homeNeed }));
     } else if (Notification.permission === 'denied') {
       box.appendChild(el('div', { text: 'Notifications are blocked for this site in your browser settings. Allow them for this site, then reload this page.' }));
     } else if (already) {
@@ -113,6 +130,44 @@
     if (!panel) { panel = el('div', { role: 'dialog', 'aria-label': 'Notifications', style: 'position:fixed;left:12px;right:12px;bottom:70px;max-width:460px;max-height:75vh;overflow:auto;background:#fff;color:#111;border:1px solid #c9cfdd;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.25);padding:14px;z-index:2147483000;font-family:inherit' }); document.body.appendChild(panel); }
     state.open = true; panel.style.display = 'block'; state.msg = ''; render(); refresh();
   }
+  // ---- Add-to-Home-Screen card (queue #265) ----
+  function a2hsStore(key, val){ try { if (val === undefined) return localStorage.getItem(key); localStorage.setItem(key, val); return val; } catch (e) { console.error('a2hs card: storage unavailable', e); return val === undefined ? null : val; } }   // silent-ok: logged to the console; private mode can throw and the card then shows once per page load and still works
+  function a2hsSnoozed(key){ var v = Number(a2hsStore(key)); return isFinite(v) && v > Date.now(); }
+  function inAppBrowser(){ return !/Safari\//.test(navigator.userAgent || ''); }
+  // True only for a signed-in tenant / owner / vendor on an iPhone who is not on the admin Hub (it has AUTH_TOKEN) and not in a demo session.
+  function a2hsPortalOk(){ return A2HS_CARD_ON && detectPlatform() === 'iphone' && !!token() && !window.AUTH_TOKEN && !document.getElementById('demoBanner'); }
+  function a2hsShouldShow(){ return a2hsPortalOk() && !standalone() && a2hsStore(LS_A2HS_DONE) !== '1' && !a2hsSnoozed(LS_A2HS_SNOOZE); }
+  // Second card: opened from the Home Screen icon, push is possible, permission not asked yet, and this device is not registered.
+  function a2hsNotifShouldShow(sub){ return a2hsPortalOk() && standalone() && supported() && Notification.permission === 'default' && !sub && !a2hsSnoozed(LS_A2HS_NOTIF_SNOOZE); }
+  var a2hsEl = null;
+  function a2hsClose(){ if (a2hsEl && a2hsEl.parentNode) a2hsEl.parentNode.removeChild(a2hsEl); a2hsEl = null; }
+  var A2HS_BOX = 'position:fixed;left:12px;right:12px;bottom:72px;max-height:45vh;overflow:auto;background:#fff;color:#111;border:1px solid #253562;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.25);padding:14px;z-index:2147482998;font-size:16px;line-height:1.4;font-family:inherit';
+  var A2HS_LINK = BTN + ';margin-top:8px;width:100%;border:0;background:transparent;text-decoration:underline';
+  function a2hsBuild(kind){
+    var T = tx(), kids = [];
+    if (kind === 'install') {
+      kids.push(el('div', { text: T.title, style: 'font-weight:700;font-size:17px;margin-bottom:8px' }));
+      if (inAppBrowser()) kids.push(el('div', { text: T.safari, style: 'font-weight:600;margin-bottom:6px' }));
+      T.steps.forEach(function(st){ kids.push(el('div', { text: st, style: 'margin:4px 0' })); });
+      kids.push(el('button', { type: 'button', text: T.gotIt, style: BTN_GO + ';margin-top:12px', onclick: function(){ a2hsStore(LS_A2HS_DONE, '1'); a2hsClose(); } }));
+      kids.push(el('button', { type: 'button', text: T.notNow, style: A2HS_LINK, onclick: function(){ a2hsStore(LS_A2HS_SNOOZE, String(Date.now() + A2HS_SNOOZE_MS)); a2hsClose(); } }));
+    } else {
+      kids.push(el('div', { text: T.notifTitle, style: 'font-weight:700;font-size:17px;margin-bottom:8px' }));
+      kids.push(el('div', { text: T.notifBody, style: 'margin:4px 0' }));
+      kids.push(el('button', { type: 'button', text: T.turnOn, style: BTN_GO + ';margin-top:12px', onclick: function(){ a2hsClose(); openPanel(); } }));
+      kids.push(el('button', { type: 'button', text: T.notNow, style: A2HS_LINK, onclick: function(){ a2hsStore(LS_A2HS_NOTIF_SNOOZE, String(Date.now() + A2HS_SNOOZE_MS)); a2hsClose(); } }));
+    }
+    return el('div', { role: 'region', 'aria-label': kind === 'install' ? T.title : T.notifTitle, style: A2HS_BOX }, kids);
+  }
+  function a2hsMount(){
+    try {
+      if (a2hsEl || !A2HS_CARD_ON) return;
+      if (a2hsShouldShow()) { a2hsEl = a2hsBuild('install'); document.body.appendChild(a2hsEl); return; }
+      if (!a2hsPortalOk() || !standalone() || !supported()) return;
+      currentSub().then(function(sub){ try { if (!a2hsEl && a2hsNotifShouldShow(sub)) { a2hsEl = a2hsBuild('notif'); document.body.appendChild(a2hsEl); } } catch (e) { console.error('a2hs card failed', e); } });   // silent-ok: logged to the console; a card error must never break the bell
+    } catch (e) { console.error('a2hs card failed', e); }   // silent-ok: logged to the console; a card error must never break the bell
+  }
+
   function showFab(){
     if (fab) return;
     // A page can set window.RC_PUSH_MOUNT = '<element id>' to have the bell sit inside its header instead of floating in the corner.
@@ -124,8 +179,8 @@
   var tries = 0;
   var t = setInterval(function(){
     tries++;
-    if (base() && token()) { clearInterval(t); try { if (localStorage.getItem(LS_HIDE) !== '1') showFab(); } catch (e) { showFab(); } }
+    if (base() && token()) { clearInterval(t); try { if (localStorage.getItem(LS_HIDE) !== '1') showFab(); } catch (e) { showFab(); } a2hsMount(); }
     else if (tries > 7200) clearInterval(t);
   }, 1000);
-  window.RidgePush = { open: openPanel, platform: detectPlatform };
+  window.RidgePush = { open: openPanel, platform: detectPlatform, a2hs: { shouldShow: a2hsShouldShow, notifShouldShow: a2hsNotifShouldShow, mount: a2hsMount, close: a2hsClose } };
 })();
