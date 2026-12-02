@@ -25480,22 +25480,7 @@ async function judge(env, call) {
   }
 
   const proposedText = typeof call.proposedChange === 'string' ? call.proposedChange : JSON.stringify(call.proposedChange, null, 2);
-  const prompt = [
-    'You are an independent verifier reviewing a proposed automated change. You did NOT propose',
-    'this change and have no stake in it being approved — judge it fresh, on its own merits, against',
-    'its stated intent and acceptance criteria. Be skeptical by default; scope creep or an unstated',
-    'side effect is grounds to reject even if the core change looks fine.',
-    '',
-    `ACTION: ${call.action}`,
-    `STATED INTENT: ${call.intent || '(none given)'}`,
-    `ACCEPTANCE CRITERIA: ${JSON.stringify(call.acceptanceCriteria || [])}`,
-    `PROPOSED CHANGE:\n${proposedText}`,
-    '',
-    'Does the proposed change fully satisfy the stated intent and EVERY acceptance criterion, with',
-    'no unstated side effects and no scope creep? Respond with ONLY this JSON, nothing else, no',
-    'markdown fence:',
-    '{"verdict":"approve"|"reject","confidence":<0.0-1.0>,"reason":"<one sentence>"}',
-  ].join('\n');
+  const prompt = judgePromptText(call);
 
   let attempt;
   try {
