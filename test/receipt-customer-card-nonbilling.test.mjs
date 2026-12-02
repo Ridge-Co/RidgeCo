@@ -32,6 +32,7 @@ const appendReceiptToInvoiceReview = async () => { spies.appendReceiptToInvoiceR
 const sendReceiptsToQBEmail = async () => { spies.sendReceiptsToQBEmail++; return json({ sent: 1 }); };
 const scopeCoveringSignatureForWO = async () => null;
 const logTelemetry = async () => {};
+const softFail = async () => {};
 const _rcNorm = s => String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 
 const code = [grab('receiptIsNonBilling'), grab('nonBillingReceiptIdsAmong', true), grab('addReceipt', true), grab('qbBatchQueuedNote'), grab('receiptRowIsCustomerCard'), grab('receiptAttachOnly', true), grab('receiptReconConfirm', true),
