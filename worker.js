@@ -42910,7 +42910,7 @@ async function qbSendCombinedInvoice(env, ctx) {
 
     let customerId = '';
     if (billTo.level !== 'owner' && billTo.qb_id) customerId = billTo.qb_id;
-    else { try { customerId = await qbFindOrCreateCustomer(env, owner, custDisplay, token); } catch (e) { return json({ ok: false, error: 'Customer: ' + e.message, warnings }); } }
+    else { try { customerId = await qbFindOrCreateCustomer(env, owner, custDisplay, token); } catch (e) { for (const rb of rowBuilds) await bcReleaseUnposted(rb); return json({ ok: false, error: 'Customer: ' + e.message, warnings }); } }
 
     invoicePayload.CustomerRef = { value: customerId };
     let billEmail = (owner && (owner.Billing_Email || owner.Email) || '').trim();
