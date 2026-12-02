@@ -44354,7 +44354,9 @@ async function trashLogVisit(env, body) {
       if (body.extra_reason) fields.Extra_Reason = [existing.Extra_Reason, body.extra_reason].filter(Boolean).join('; ');
     }
     if (Object.keys(fields).length) await updateRow(env, 'Trash_Visits', existing.ID, fields);
-    return json({ success: true, visit_id: existing.ID, week_key: weekKey, merged: true });
+    // Background uploads (Dec 2 2026): files picked in this sheet before Save carry draft_id; bind them to THIS visit by id (never by the date, which may have been edited).
+    const bound = draftId ? await uploadBindDraft(env, existing.ID, draftId) : null;
+    return json(Object.assign({ success: true, visit_id: existing.ID, week_key: weekKey, merged: true }, bound ? { draft: bound } : {}));
   }
 
   await addRow(env, 'Trash_Visits', {
