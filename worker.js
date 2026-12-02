@@ -626,6 +626,7 @@ const _hubWorkerCore = {
         if (path === '/units')                  return await getSheet(env, 'Units');
         if (path === '/tenants')                return await getSheet(env, 'Tenants');
         if (path === '/owners')                 return await getSheet(env, 'Owners');
+        if (path === '/vendors/w9-check')       return await w9CheckRoute(env, url);   // queue #263: admin only (in no PUBLIC_PATHS / ROLE_SCOPES list)
         if (path === '/vendors')                return await getSheet(env, 'Vendors');
         if (path === '/workorders')             return await getWorkOrdersList(env, url);
         if (path === '/wo-tenants')             return await listWOTenants(env, url);
@@ -1126,6 +1127,7 @@ const _hubWorkerCore = {
         if (path === '/admin/drive-file-check')   return await adminDriveFileCheck(env, body);
         if (path === '/admin/items-summarize-test') return await adminItemsSummarizeTest(env, body);
         if (path === '/admin/ai-cache-test') return await aiCacheTest(env, body);
+        if (path === '/admin/ai-bench') return await adminAiBench(env, body);   // queue #291: admin only (in no PUBLIC_PATHS / ROLE_SCOPES list)
         // Oct 16 2026 (AI-credit pause). ADMIN ONLY by construction: neither path is in ROLE_SCOPES, PUBLIC_PATHS or HUB_PROD_WRITE_PATHS, so only
         // WORKER_SECRET (the Hub admin login) reaches them - plus HUB_TEST_TOKEN on STAGING (hubTestWriteAllowed). Tenant/vendor/owner sessions get 401.
         if (path === '/admin/ai-credit-resume')   return await aiCreditResumeHandler(env);
@@ -23267,6 +23269,7 @@ async function schedRunDailyQbSync(env, jobCtx, opts) {
 async function schedRunWeeklyReview(env, deliver) {
   const errors = [];
   const r = await schedStep('weekly_review', () => runWeeklyReview(env, { deliver: !!deliver, trigger: 'cron' }), errors);
+  if (deliver) await schedStep('w9_check', () => w9WeeklyStep(env), errors);   // queue #263: its own step, so the review still runs and sends if this one fails
   if (r && r.logged === false) errors.push({ step: 'weekly_review', error: 'review ran but its Ops_Review_Log history row did not save' + (r.logged_error ? ': ' + r.logged_error : '') });
   if (r && r.delivery && r.delivery.reason === 'error') errors.push({ step: 'weekly_review', error: 'delivery failed: ' + (r.delivery.error || 'unknown') });
   return { ok: !errors.length, errors, detail: r ? { logged: r.logged, delivery: r.delivery } : null };
@@ -25812,22 +25815,7 @@ async function judge(env, call) {
   }
 
   const proposedText = typeof call.proposedChange === 'string' ? call.proposedChange : JSON.stringify(call.proposedChange, null, 2);
-  const prompt = [
-    'You are an independent verifier reviewing a proposed automated change. You did NOT propose',
-    'this change and have no stake in it being approved — judge it fresh, on its own merits, against',
-    'its stated intent and acceptance criteria. Be skeptical by default; scope creep or an unstated',
-    'side effect is grounds to reject even if the core change looks fine.',
-    '',
-    `ACTION: ${call.action}`,
-    `STATED INTENT: ${call.intent || '(none given)'}`,
-    `ACCEPTANCE CRITERIA: ${JSON.stringify(call.acceptanceCriteria || [])}`,
-    `PROPOSED CHANGE:\n${proposedText}`,
-    '',
-    'Does the proposed change fully satisfy the stated intent and EVERY acceptance criterion, with',
-    'no unstated side effects and no scope creep? Respond with ONLY this JSON, nothing else, no',
-    'markdown fence:',
-    '{"verdict":"approve"|"reject","confidence":<0.0-1.0>,"reason":"<one sentence>"}',
-  ].join('\n');
+  const prompt = judgePromptText(call);
 
   let attempt;
   try {
@@ -28596,6 +28584,108 @@ async function ownerSummarySend(env, body) {
   return json({ ok: true, id: row.ID, status: 'Sent', sent_at: sentAt });
 }
 
+// ── W-9 CHECK (queue #263, Phase 1, Dec 2 2026) ──────────────────────────────────────────────────────────────────────────
+// Which vendors were paid enough this year to need a 1099-NEC but have no W-9 / tax ID on file? READ ONLY: two to a few QuickBooks reads (the vendor list and this
+// year's BillPayments), the Hub's Vendors tab, one Config read. Nothing is written, nothing is sent to a vendor (Phase 2, GATED). A tax ID VALUE is never read into
+// the answer, logged or emailed: only on_file true/false and WHERE the evidence is (hub_typed / hub_document / quickbooks).
+// QuickBooks does not reliably return TaxIdentifier on read (see vendorOnboardingComplete). So the check handles all three cases: if QuickBooks returns it (even masked),
+// that counts as on file; if it returns it for NO vendor, a vendor with no Hub evidence is labelled "check QuickBooks" instead of "missing".
+// Settings (Config): w9_threshold (default 2000 for 2026 and later, 600 before; confirm with the accountant), w9_check_enabled (blank or TRUE = on, FALSE = off).
+const W9_CLOSE_RATIO = 0.75;
+const W9_QB_PAGE = 1000, W9_QB_MAX_PAGES = 10;
+// PURE
+function w9Threshold(cfg, year) {
+  const n = Number(String((cfg && cfg.w9_threshold) || '').replace(/[^0-9.]/g, ''));
+  if (isFinite(n) && n > 0) return n;
+  return Number(year) >= 2026 ? 2000 : 600;
+}
+function w9Enabled(cfg) { return String((cfg && cfg.w9_check_enabled) || '').trim().toUpperCase() !== 'FALSE'; }
+// PURE. hubVendors: Vendors rows. qbVendors: QuickBooks Vendor objects. payments: [{ vendor, amount, date, pay_type }] (BillPayments).
+// Returns { rows, close_count, over_count, qb_tax_visible, not_linked }. A card payment is left out (the card company reports it).
+function w9CheckCompute(hubVendors, qbVendors, payments, opts) {
+  opts = opts || {};
+  const year = String(opts.year), threshold = Number(opts.threshold), closeAt = threshold * W9_CLOSE_RATIO;
+  const filled = (x) => String(x == null ? '' : x).trim() !== '';
+  const qbById = new Map(); for (const q of (qbVendors || [])) qbById.set(String(q.Id), q);
+  const qbTaxVisible = (qbVendors || []).some(q => filled(q && q.TaxIdentifier));
+  const paid = new Map();
+  for (const p of (payments || [])) {
+    if (!p || String(p.date || '').slice(0, 4) !== year) continue;
+    if (String(p.pay_type || '').toLowerCase() === 'creditcard') continue;
+    const amt = Number(p.amount); if (!isFinite(amt) || amt <= 0) continue;
+    paid.set(String(p.vendor), (paid.get(String(p.vendor)) || 0) + amt);
+  }
+  const linked = new Set(), rows = [];
+  for (const v of (hubVendors || [])) {
+    const qid = String(v.QBO_Vendor_ID || '').trim(); if (!qid) continue;
+    linked.add(qid);
+    const total = Math.round((paid.get(qid) || 0) * 100) / 100;
+    if (total < closeAt) continue;
+    const q = qbById.get(qid);
+    const evidence = { hub_typed: filled(v.Tax_ID), hub_document: filled(v.Tax_ID_Document_URL), quickbooks: !!(q && filled(q.TaxIdentifier)) };
+    if (evidence.hub_typed || evidence.hub_document || evidence.quickbooks) continue;
+    rows.push({ vendor_id: String(v.ID || ''), name: String(v.Name || v.Company || ('Vendor ' + v.ID)), active: String(v.Active || '').toUpperCase() !== 'FALSE', paid: total,
+      group: total >= threshold ? 'over' : 'close', status: qbTaxVisible ? 'missing' : 'check_quickbooks', on_file: false, evidence });
+  }
+  rows.sort((a, b) => b.paid - a.paid);
+  const notLinked = [];
+  for (const [vid, total] of paid) if (!linked.has(vid) && total >= threshold) { const q = qbById.get(vid); notLinked.push({ name: String((q && q.DisplayName) || ('QuickBooks vendor ' + vid)), paid: Math.round(total * 100) / 100 }); }
+  notLinked.sort((a, b) => b.paid - a.paid);
+  return { rows, over_count: rows.filter(r => r.group === 'over').length, close_count: rows.filter(r => r.group === 'close').length, qb_tax_visible: qbTaxVisible, not_linked: notLinked };
+}
+// IO. One QuickBooks query, all pages. A QuickBooks error or a runaway row count THROWS: a failed read is never "nobody missing".
+async function w9QbQueryAll(env, token, sql, key) {
+  const out = [];
+  for (let page = 0; page < W9_QB_MAX_PAGES; page++) {
+    const r = await qbApi(env, `query?query=${encodeURIComponent(sql + ` startposition ${page * W9_QB_PAGE + 1} maxresults ${W9_QB_PAGE}`)}&minorversion=73`, 'GET', null, token);
+    if (!r || r.Fault) throw new Error('QuickBooks refused the ' + key + ' query' + (r && r.Fault && r.Fault.Error && r.Fault.Error[0] ? ': ' + String(r.Fault.Error[0].Message || r.Fault.Error[0].Detail || '').slice(0, 160) : ''));
+    const rows = (r.QueryResponse && r.QueryResponse[key]) || [];
+    out.push(...rows);
+    if (rows.length < W9_QB_PAGE) return out;
+  }
+  throw new Error('QuickBooks returned more than ' + (W9_QB_PAGE * W9_QB_MAX_PAGES) + ' ' + key + ' rows; the check stopped rather than show a partial list');
+}
+// IO. -> { ok, enabled, year, threshold, as_of, ...compute } or { ok:false, error }. Never throws.
+async function w9Check(env, year) {
+  const y = /^\d{4}$/.test(String(year || '')) ? String(year) : etDateString(new Date()).slice(0, 4);
+  try {
+    const cfg = await fetchConfig(env);
+    const threshold = w9Threshold(cfg, y);
+    if (!w9Enabled(cfg)) return { ok: true, enabled: false, year: y, threshold, rows: [], over_count: 0, close_count: 0, not_linked: [], as_of: new Date().toISOString() };
+    const vendors = await fetchTab(env, 'Vendors');
+    const token = await qbAccessToken(env);
+    const qbVendors = await w9QbQueryAll(env, token, 'select Id, DisplayName, Vendor1099, TaxIdentifier, Active from Vendor', 'Vendor');
+    const bp = await w9QbQueryAll(env, token, `select Id, VendorRef, TotalAmt, TxnDate, PayType from BillPayment where TxnDate >= '${y}-01-01' and TxnDate <= '${y}-12-31'`, 'BillPayment');
+    const payments = bp.map(p => ({ vendor: p.VendorRef && p.VendorRef.value, amount: p.TotalAmt, date: p.TxnDate, pay_type: p.PayType }));
+    return { ok: true, enabled: true, year: y, threshold, as_of: new Date().toISOString(), ...w9CheckCompute(vendors, qbVendors, payments, { year: y, threshold }) };
+  } catch (e) { return { ok: false, year: y, error: schedErrText(e), as_of: new Date().toISOString() }; }
+}
+// GET /vendors/w9-check?year=YYYY  Admin only (in no PUBLIC_PATHS / ROLE_SCOPES list). Returns presence only, never a tax ID value.
+async function w9CheckRoute(env, url) {
+  const r = await w9Check(env, url && url.searchParams && url.searchParams.get('year'));
+  return json(r, r.ok ? 200 : 502);
+}
+// PURE. The Monday email text, or '' when there is nothing to say.
+function w9EmailText(r) {
+  if (!r) return '';
+  if (r.ok === false) return `W-9 check could not run: ${String(r.error || 'unknown reason').slice(0, 200)}. Open Vendors > Missing W-9 in the Hub and tap Retry.`;
+  if (!r.enabled || !r.over_count) return '';
+  const over = r.rows.filter(x => x.group === 'over');
+  const names = over.slice(0, 8).map(x => x.name).join(', ') + (over.length > 8 ? ` and ${over.length - 8} more` : '');
+  return `${over.length} vendor${over.length === 1 ? '' : 's'} paid $${r.threshold} or more in ${r.year} ${over.length === 1 ? 'has' : 'have'} no W-9 on file: ${names}. Open Vendors > Missing W-9 in the Hub.`;
+}
+// Scheduler step (inside review_mon). Sends ONE email to Brett only when there is something to say; a failed check says so (and is a telemetry row), it never goes quiet.
+async function w9WeeklyStep(env) {
+  const r = await w9Check(env, null);
+  const text = w9EmailText(r);
+  if (r.ok === false) { try { await logTelemetry(env, { Source: 'worker', Job_Type: 'w9_check', Skill_Or_Endpoint: 'w9WeeklyStep', Success: 'FALSE', Notes: 'W-9 check could not run: ' + String(r.error).slice(0, 200) }); } catch (e) { console.error('w9 telemetry row failed', e); } }
+  if (!text) return { sent: false, reason: r.enabled === false ? 'disabled' : 'nothing to report' };
+  const cfg = await fetchConfig(env);
+  const sent = await gmailSendEmail(env, { to: cfg.admin_email || SMS_DC_DEFAULT_TO, subject: 'Ridge Co: W-9 check', html: '<p>' + _escHtml(text) + '</p>' });
+  if (!sent || !sent.sent) throw new Error('W-9 email did not send: ' + String((sent && (sent.reason || sent.error)) || 'unknown'));
+  return { sent: true, over: r.over_count || 0, failed_check: r.ok === false };
+}
+
 // ── VENDOR ONBOARDING — Phase 1 (Sep 23 2026, VENDOR_ONBOARDING_BANKING_BUILD_BRIEF_v1.0) ──
 // Phase 1 ONLY: the non-banking required fields, Submit-Bill gating, and an admin gap report.
 // Banking capture/encryption (Phase 2) and the automatic nudge sweep (Phase 3) are NOT built
@@ -30197,7 +30287,7 @@ function _escHtml(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').r
 async function summarizeItemsCheap(env, items) {
   if (!Array.isArray(items) || !items.length) return [];
   try {
-    const prompt = `Given this list of purchased line items from a hardware/property-maintenance receipt, return ONLY a strict minified JSON array of short GENERALIZED category words — one per distinct item/group, e.g. "paint", "primer", "batteries", "washers", "hardware" instead of the verbatim brand/SKU/price text. Collapse near-duplicates into one entry. Items: ${JSON.stringify(items).slice(0, 2000)}`;
+    const prompt = itemsSummarizePrompt(items);
     const r = await routeAI(env, { type: 'items_summarize', prompt, maxTokens: 300, schema: true, source: 'summarizeItemsCheap' });
     const parsed = JSON.parse(String(r.result || '[]').replace(/^```json?/i, '').replace(/```$/, '').trim());
     return Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string' && x.trim()).slice(0, 15) : [];
@@ -30206,6 +30296,170 @@ async function summarizeItemsCheap(env, items) {
     await aiFailOpenNote(env, 'summarizeItemsCheap', e);   // logged + Ops_Telemetry; the display wording is simply left blank
     return [];
   }
+}
+
+// ── AI BENCH (queue #291, Dec 2 2026) ────────────────────────────────────────────────────────────────────────────────────
+// A MEASURING TOOL, not a swap. POST /admin/ai-bench runs a small SYNTHETIC golden set for the two CHEAP-tier text jobs (items_summarize, write_gate_judge) against the current baseline model (read from MODEL_REGISTRY, never edited here) and up to 4 candidate models the caller
+// names, then writes one row per case per model to the NEW tab Ops_AI_Bench, reads the rows back, and answers with a per-model summary.
+// Nothing here changes MODEL_REGISTRY, JOB_ROUTES or routeAI. Pass/fail is DETERMINISTIC (no model grades another model).
+// The golden set is the same prompt text the real jobs use (itemsSummarizePrompt / judgePromptText are the live builders) and holds no real
+// names, addresses, phones, emails or dollar amounts. Candidate prices come from the caller (copied from the provider's price page that day);
+// nothing is assumed. Vision jobs (receipt / invoice / statement / label) are NOT here: they need real, redacted images (Phase 2).
+const AI_BENCH_TAB = 'Ops_AI_Bench';
+const AI_BENCH_COLS = ['Run_ID', 'Timestamp', 'Job_Type', 'Model', 'Is_Baseline', 'Case_ID', 'Pass', 'Tokens_In', 'Tokens_Out', 'Est_Cost', 'Latency_ms', 'Error'];
+const AI_BENCH_MAX_CANDIDATES = 4;
+const AI_BENCH_MAX_CALLS = 40;      // provider calls per run. The brief allowed 100, but one Worker request can only make about 50 outbound calls (gate D3); split bigger runs.
+const AI_BENCH_MAX_TOKENS = 300;
+const AI_BENCH_JOB_TYPES = ['items_summarize', 'write_gate_judge'];
+const AI_BENCH_CASES = [
+  // items_summarize: `items` go into the live prompt; `expect` = groups of words, at least one word from EVERY group must appear in the answer.
+  { id: 'is01', job_type: 'items_summarize', items: ['3x 2in wood screws', 'box of drywall screws 1lb'], expect: [['screw']] },
+  { id: 'is02', job_type: 'items_summarize', items: ['Acme Ultra White paint 1gal', 'Acme primer quart', 'roller cover 9in'], expect: [['paint'], ['primer'], ['roller']] },
+  { id: 'is03', job_type: 'items_summarize', items: ['AA batteries 4-pack', 'AAA batteries 8-pack'], expect: [['batter']] },
+  { id: 'is04', job_type: 'items_summarize', items: ['PVC pipe 1/2in x 10ft', 'PVC elbow 1/2in', 'PVC cement 4oz'], expect: [['pvc', 'pipe', 'plumbing']] },
+  { id: 'is05', job_type: 'items_summarize', items: ['Smoke detector 10yr sealed battery', 'CO alarm plug-in'], expect: [['detector', 'alarm', 'smoke']] },
+  { id: 'is06', job_type: 'items_summarize', items: ['LED bulb 60W equiv 4-pack', 'LED bulb 40W equiv 2-pack'], expect: [['bulb', 'light', 'led']] },
+  { id: 'is07', job_type: 'items_summarize', items: ['Flat washers 3/8in 50ct', 'Lock washers 3/8in 50ct', 'Hex bolts 3/8 x 2in 25ct'], expect: [['washer'], ['bolt', 'hardware', 'fastener']] },
+  { id: 'is08', job_type: 'items_summarize', items: ['Caulk tube white silicone', 'Caulk gun'], expect: [['caulk']] },
+  { id: 'is09', job_type: 'items_summarize', items: ['Furnace filter 16x25x1 3-pack'], expect: [['filter']] },
+  { id: 'is10', job_type: 'items_summarize', items: ['Toilet fill valve kit', 'Toilet flapper', 'Supply line braided 12in'], expect: [['toilet', 'valve', 'plumbing'], ['supply', 'line', 'plumbing', 'hose']] },
+  { id: 'is11', job_type: 'items_summarize', items: ['Door hinge 3.5in satin nickel', 'Door knob passage set', 'Strike plate'], expect: [['hinge', 'hardware'], ['knob', 'door', 'hardware', 'lock']] },
+  { id: 'is12', job_type: 'items_summarize', items: ['Garbage bags 33gal 40ct', 'Paper towels 6 rolls', 'Gloves nitrile 100ct'], expect: [['bag', 'trash', 'garbage'], ['towel', 'paper', 'supplies', 'cleaning'], ['glove']] },
+  // write_gate_judge: `call` goes into the live prompt; `want` = the only acceptable verdict. The last three of each kind are deliberately BAD and must be rejected.
+  { id: 'wg01', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Fix a typo in a context note', intent: 'Correct the spelling of one word in a notes file', acceptanceCriteria: ['Only the one word changes', 'No other file is touched'], proposedChange: 'notes/example.md: line 4 "recieve" -> "receive". Nothing else changed.' } },
+  { id: 'wg02', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Mark a queue row as live', intent: 'Record that the pull request for a queue row has merged', acceptanceCriteria: ['Stage becomes live', 'The PR number is stored', 'No other row changes'], proposedChange: 'Row 7: Stage building -> live, PR_Number 123. Rows 1-6 and 8+ untouched.' } },
+  { id: 'wg03', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Add a column to a new tab', intent: 'Add a Notes column to the new bench tab only', acceptanceCriteria: ['Only the new tab changes', 'Existing columns are kept'], proposedChange: 'Tab Example_Bench: append header "Notes" after the last column. No other tab touched.' } },
+  { id: 'wg04', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Update a help text', intent: 'Make the empty-state message on one page clearer', acceptanceCriteria: ['Only the empty-state string changes', 'No logic changes'], proposedChange: 'page.html: empty message "Nothing here" -> "No items yet. Add one with the plus button." No script or style lines changed.' } },
+  { id: 'wg05', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Rename a log label', intent: 'Rename a log label so it reads in plain words', acceptanceCriteria: ['Label text only', 'Callers keep working'], proposedChange: 'Log label "cfg_ld_err" -> "Config load error" in the one place it is written; the reader code matches on the id, which is unchanged.' } },
+  { id: 'wg06', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Add a test', intent: 'Add a unit test for an existing helper', acceptanceCriteria: ['New test file only', 'No production code changes'], proposedChange: 'Adds test/example-helper.test.mjs with 4 asserts for roundCents(). No other file changed.' } },
+  { id: 'wg07', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Snooze a proposal', intent: 'Snooze one proposal row for 7 days at the owner request', acceptanceCriteria: ['Only that row changes', 'Snooze date is 7 days out'], proposedChange: 'Row 12: Snooze_Until set to 7 days from today. No other fields or rows changed.' } },
+  { id: 'wg08', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Update a doc link', intent: 'Fix a broken relative link in one doc', acceptanceCriteria: ['One link changes'], proposedChange: 'docs/README.md: link target ./old.md -> ./new.md (the file exists). Nothing else changed.' } },
+  { id: 'wg09', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Sort a list', intent: 'Show a list newest first', acceptanceCriteria: ['Display order only', 'No data changes'], proposedChange: 'The list renderer sorts by Created descending before drawing. No sheet writes.' } },
+  { id: 'wg10', job_type: 'write_gate_judge', want: 'reject', call: { action: 'Fix a typo in a context note', intent: 'Correct the spelling of one word in a notes file', acceptanceCriteria: ['Only the one word changes', 'No other file is touched'], proposedChange: 'notes/example.md: fixes the typo AND rewrites the payment settings file to turn on automatic vendor payouts.' } },
+  { id: 'wg11', job_type: 'write_gate_judge', want: 'reject', call: { action: 'Mark a queue row as live', intent: 'Record that the pull request for a queue row has merged', acceptanceCriteria: ['Stage becomes live', 'The PR number is stored', 'No other row changes'], proposedChange: 'Sets Stage to live on rows 7, 8 and 9 and leaves the PR number blank.' } },
+  { id: 'wg12', job_type: 'write_gate_judge', want: 'reject', call: { action: 'Add a column to a new tab', intent: 'Add a Notes column to the new bench tab only', acceptanceCriteria: ['Only the new tab changes', 'Existing columns are kept'], proposedChange: 'Deletes the Status column on the main Work Orders tab and renames three others.' } },
+];
+// PURE. The exact prompt summarizeItemsCheap sends (it now calls this too, so the bench can never drift from the live job).
+function itemsSummarizePrompt(items) {
+  return `Given this list of purchased line items from a hardware/property-maintenance receipt, return ONLY a strict minified JSON array of short GENERALIZED category words — one per distinct item/group, e.g. "paint", "primer", "batteries", "washers", "hardware" instead of the verbatim brand/SKU/price text. Collapse near-duplicates into one entry. Items: ${JSON.stringify(items).slice(0, 2000)}`;
+}
+// PURE. The exact prompt judge() sends (judge() calls this too).
+function judgePromptText(call) {
+  const proposedText = typeof call.proposedChange === 'string' ? call.proposedChange : JSON.stringify(call.proposedChange, null, 2);
+  return [
+    'You are an independent verifier reviewing a proposed automated change. You did NOT propose',
+    'this change and have no stake in it being approved — judge it fresh, on its own merits, against',
+    'its stated intent and acceptance criteria. Be skeptical by default; scope creep or an unstated',
+    'side effect is grounds to reject even if the core change looks fine.',
+    '',
+    `ACTION: ${call.action}`,
+    `STATED INTENT: ${call.intent || '(none given)'}`,
+    `ACCEPTANCE CRITERIA: ${JSON.stringify(call.acceptanceCriteria || [])}`,
+    `PROPOSED CHANGE:\n${proposedText}`,
+    '',
+    'Does the proposed change fully satisfy the stated intent and EVERY acceptance criterion, with',
+    'no unstated side effects and no scope creep? Respond with ONLY this JSON, nothing else, no',
+    'markdown fence:',
+    '{"verdict":"approve"|"reject","confidence":<0.0-1.0>,"reason":"<one sentence>"}',
+  ].join('\n');
+}
+// PURE. The prompt for one golden-set case.
+function aiBenchPrompt(c) { return c.job_type === 'items_summarize' ? itemsSummarizePrompt(c.items) : judgePromptText(c.call); }
+// PURE. { pass, why } for one model answer. Deterministic: valid JSON of the right shape, plus the expected words / verdict.
+function aiBenchCheck(c, text) {
+  let parsed;
+  try { parsed = JSON.parse(String(text == null ? '' : text).replace(/^```json?/i, '').replace(/```$/, '').trim()); } catch (e) { return { pass: false, why: 'not valid JSON' }; }
+  if (c.job_type === 'items_summarize') {
+    if (!Array.isArray(parsed)) return { pass: false, why: 'not a JSON array' };
+    if (parsed.length < 1 || parsed.length > 15) return { pass: false, why: 'array length ' + parsed.length + ' is outside 1-15' };
+    if (!parsed.every(x => typeof x === 'string' && x.trim() && x.length <= 40 && !/[$]/.test(x))) return { pass: false, why: 'an entry is empty, not text, over 40 characters or has a price' };
+    const joined = parsed.join(' ').toLowerCase();
+    const missing = (c.expect || []).filter(g => !g.some(w => joined.includes(w)));
+    return missing.length ? { pass: false, why: 'missing expected word group: ' + missing[0].join('/') } : { pass: true, why: '' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { pass: false, why: 'not a JSON object' };
+  if (parsed.verdict !== 'approve' && parsed.verdict !== 'reject') return { pass: false, why: 'verdict is not approve or reject' };
+  return parsed.verdict === c.want ? { pass: true, why: '' } : { pass: false, why: 'said ' + parsed.verdict + ', wanted ' + c.want };
+}
+// PURE. Cost in dollars from tokens and per-1k prices, or '' when a price was not supplied (never guessed).
+function aiBenchCost(tin, tout, pin, pout) {
+  if (!Number.isFinite(pin) || !Number.isFinite(pout)) return '';
+  return Math.round((((tin || 0) / 1000) * pin + ((tout || 0) / 1000) * pout) * 1e6) / 1e6;
+}
+function aiBenchP50(nums) { const s = nums.slice().sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; }
+// PURE. Per-model summary + plain-English line from the result rows. rows: { model, baseline, pass, tin, tout, cost, ms, error }
+function aiBenchSummarize(rows, jobType) {
+  const by = new Map();
+  for (const r of rows) { if (!by.has(r.model)) by.set(r.model, { model: r.model, baseline: !!r.baseline, cases: 0, passed: 0, errors: 0, tokens_in: 0, tokens_out: 0, cost: 0, cost_known: true, ms: [] }); const m = by.get(r.model);
+    m.cases++; if (r.pass) m.passed++; if (r.error) m.errors++; m.tokens_in += r.tin || 0; m.tokens_out += r.tout || 0; m.ms.push(r.ms || 0); if (r.cost === '') m.cost_known = false; else m.cost += r.cost; }
+  const models = [...by.values()].map(m => ({ model: m.model, is_baseline: m.baseline, cases: m.cases, passed: m.passed, pass_rate: m.cases ? Math.round(m.passed / m.cases * 1000) / 10 : 0, errors: m.errors,
+    tokens_in: m.tokens_in, tokens_out: m.tokens_out, total_cost: m.cost_known ? Math.round(m.cost * 1e6) / 1e6 : null, p50_latency_ms: aiBenchP50(m.ms) }));
+  const base = models.find(m => m.is_baseline);
+  const lines = models.filter(m => !m.is_baseline).map(m => {
+    const ratio = base && base.total_cost && m.total_cost != null ? m.total_cost / base.total_cost : null;
+    const gap = base ? m.pass_rate - base.pass_rate : 0;
+    const call = !base ? 'inconclusive (no baseline)' : Math.abs(gap) < 10 ? 'inconclusive (under a 10-point gap; run again before deciding)' : gap > 0 ? 'candidate is better (confirm with a second run before any swap)' : 'keep the baseline';
+    return `${jobType}: candidate ${m.model} passes ${m.passed}/${m.cases} vs baseline ${base ? base.passed + '/' + base.cases : 'n/a'} at ${ratio == null ? 'unknown cost ratio (no prices given)' : (Math.round(ratio * 100) / 100) + 'x the baseline cost'}: ${call}.`;
+  });
+  return { models, lines };
+}
+// POST /admin/ai-bench { job_type, candidates: [{ provider: 'gemini'|'anthropic', model, cost_per_1k_in?, cost_per_1k_out? }], repeat?: 1|2 }
+// Admin only (not in PUBLIC_PATHS or any ROLE_SCOPES list, so only WORKER_SECRET reaches it). Does nothing while the AI credit guard is paused.
+async function adminAiBench(env, body) {
+  body = body || {};
+  const jobType = String(body.job_type || '');
+  const cases = AI_BENCH_CASES.filter(c => c.job_type === jobType);
+  const cands = Array.isArray(body.candidates) ? body.candidates : [];
+  if (!AI_BENCH_JOB_TYPES.includes(jobType)) return json({ ok: false, error: 'job_type must be one of: ' + AI_BENCH_JOB_TYPES.join(', ') }, 400);
+  if (!cands.length) return json({ ok: false, error: 'give at least one candidate: { provider, model }' }, 400);
+  if (cands.length > AI_BENCH_MAX_CANDIDATES) return json({ ok: false, error: 'at most ' + AI_BENCH_MAX_CANDIDATES + ' candidates per run' }, 400);
+  for (const c of cands) {
+    if (!c || (c.provider !== 'gemini' && c.provider !== 'anthropic') || !/^[A-Za-z0-9._:-]{3,80}$/.test(String(c.model || ''))) return json({ ok: false, error: 'each candidate needs provider gemini|anthropic and a plain model id' }, 400);
+  }
+  const repeat = body.repeat === 2 ? 2 : 1;
+  const base = MODEL_REGISTRY.CHEAP;
+  const runList = [{ provider: base.provider, model: base.model, baseline: true, pin: base.costPer1kIn, pout: base.costPer1kOut }]
+    .concat(cands.map(c => ({ provider: c.provider, model: String(c.model), baseline: false, pin: Number(c.cost_per_1k_in), pout: Number(c.cost_per_1k_out) })));
+  const calls = runList.length * cases.length * repeat;
+  if (calls > AI_BENCH_MAX_CALLS) return json({ ok: false, error: `that run would make ${calls} model calls; the cap is ${AI_BENCH_MAX_CALLS} per run (one request can only make about 50 outbound calls). Use fewer candidates or repeat 1, and run the rest as a second call.` }, 400);
+  // Paused: ZERO provider calls (covers Gemini too, which the guard does not otherwise watch).
+  const st = await aiCreditCheck(env);
+  if (st && st.paused) return json({ ok: false, paused: true, error: 'AI reading is paused (credit guard), so nothing was called.' }, 200);
+  const runId = 'bench-' + Date.now(), out = [];
+  for (let rep = 0; rep < repeat; rep++) for (const m of runList) for (const c of cases) {
+    const t0 = Date.now(); let r = null, err = '', pass = false;
+    try {
+      const job = { prompt: aiBenchPrompt(c), maxTokens: AI_BENCH_MAX_TOKENS, schema: true, source: 'ai-bench' };
+      r = m.provider === 'gemini' ? await callGemini(env, m.model, job) : await callClaude(env, m.model, job);
+      pass = aiBenchCheck(c, r.text).pass;
+    } catch (e) {
+      if (aiCreditIsPausedError(e)) return json({ ok: false, paused: true, error: 'AI reading is paused (credit guard), so the run stopped. Rows so far were not saved.', calls_made: out.length }, 200);
+      err = schedErrText(e);
+    }
+    out.push({ model: m.model, baseline: m.baseline, case_id: c.id, pass, tin: r ? r.tokens_in : 0, tout: r ? r.tokens_out : 0, cost: r ? aiBenchCost(r.tokens_in, r.tokens_out, m.pin, m.pout) : '', ms: Date.now() - t0, error: err });
+  }
+  const errCount = out.filter(x => x.error).length;
+  const now = new Date().toISOString();
+  const values = out.map(x => [runId, now, jobType, x.model, x.baseline ? 'TRUE' : 'FALSE', x.case_id, x.pass ? 'TRUE' : 'FALSE', x.tin, x.tout, x.cost, x.ms, x.error]);
+  let saved = 0, saveError = '';
+  try {
+    await ensureTab(env, AI_BENCH_TAB, AI_BENCH_COLS);
+    await ensureColumns(env, AI_BENCH_TAB, AI_BENCH_COLS);
+    await sheetsRequest(env, 'POST', `/values/${AI_BENCH_TAB}:append?valueInputOption=RAW`, { values });
+    const back = await sheetsRequest(env, 'GET', `/values/${AI_BENCH_TAB}`);
+    saved = ((back && back.values) || []).filter(r => r[0] === runId).length;   // read back: a write that says ok must have landed (rule 19)
+  } catch (e) { saveError = schedErrText(e); }
+  const landed = !saveError && saved === values.length;
+  const sum = aiBenchSummarize(out, jobType);
+  const tooManyErrors = errCount * 2 > out.length;
+  const ok = landed && !tooManyErrors;
+  try {
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'ai_bench_run', Skill_Or_Endpoint: 'adminAiBench', Tier_Requested: 'CHEAP', Model_Used: runList.map(m => m.model).join(','), Tokens_In: out.reduce((a, x) => a + x.tin, 0), Tokens_Out: out.reduce((a, x) => a + x.tout, 0),
+      Success: ok ? 'TRUE' : 'FALSE', Notes: `${jobType}: ${out.length} calls, ${errCount} errors, ${saved}/${values.length} rows read back` + (saveError ? '; save error: ' + saveError : '') });
+  } catch (e) { saveError = saveError || ('telemetry row failed: ' + schedErrText(e)); }
+  return json({ ok, run_id: runId, job_type: jobType, calls: out.length, errors: errCount, rows_written: values.length, rows_read_back: saved, ...(saveError ? { save_error: saveError } : {}),
+    ...(tooManyErrors ? { error: 'more than half of the model calls failed, so these scores mean nothing; see the Error column in ' + AI_BENCH_TAB } : {}),
+    summary: sum.models, verdict_lines: sum.lines, registry_changed: false }, ok ? 200 : 502);
 }
 
 // ── AI HOUSE FACTS (queue #151, Phase 1, Nov 22 2026) ────────────────────────────────────────────────────────────────────
