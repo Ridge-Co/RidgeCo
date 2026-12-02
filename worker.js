@@ -28266,7 +28266,6 @@ async function ownerSummarySend(env, body) {
   return json({ ok: true, id: row.ID, status: 'Sent', sent_at: sentAt });
 }
 
-// ── VENDOR ONBOARDING — Phase 1 (Sep 23 2026, VENDOR_ONBOARDING_BANKING_BUILD_BRIEF_v1.0) ──
 // ── W-9 CHECK (queue #263, Phase 1, Dec 2 2026) ──────────────────────────────────────────────────────────────────────────
 // Which vendors were paid enough this year to need a 1099-NEC but have no W-9 / tax ID on file? READ ONLY: two to a few QuickBooks reads (the vendor list and this
 // year's BillPayments), the Hub's Vendors tab, one Config read. Nothing is written, nothing is sent to a vendor (Phase 2, GATED). A tax ID VALUE is never read into
