@@ -2646,15 +2646,26 @@ function portalUploadFiles(input, woId, propAddr, fileType, containerId) {
     if (container) container.appendChild(c);
     return c;
   });
-
-  // Chain sequentially — first call creates folder, rest reuse it
-  var chain = Promise.resolve(null);
-  files.forEach(function(file, i) {
-    chain = chain.then(function(folderInfo) {
-      return _uploadOneFile(file, cards[i], woId, propAddr, fileType, folderInfo);
+  input.value = '';   // the File objects in `files` stay valid; the picker is free for the next pick
+  function showFailure(msg, detail) {
+    cards.forEach(function(c) { c.style.borderColor = 'var(--danger)'; c.style.color = 'var(--danger)'; c.textContent = '⚠ ' + t(msg); });
+    if (window.hubReportFailure) window.hubReportFailure('vendor_photo_upload_not_queued', detail, { wo_id: woId, file_type: fileType });
+  }
+  if (!window.RCUpload) { showFailure('The upload tool did not load. Reload the page and try again.', 'rc-upload-queue.js is not loaded'); return; }
+  _activeUploads += files.length;   // the page must not refresh itself while the photos are being saved on the phone
+  RCUpload.enqueue(files, {
+    record_type: 'wo', record_id: woId, file_type: fileType, uploader_role: 'vendor',
+    uploader_id: (window.session && session.vendor_id) ? String(session.vendor_id) : '', property: propAddr || '', label: woId,
+  }).then(function(rows) {
+    rows.forEach(function(r, i) {
+      _upCards[r.id] = cards[i];
+      var now = RCUpload.list({ id: r.id })[0] || r;
+      cards[i].textContent = '⏳ ' + t('Saved on this phone. Waiting to upload…');
+      _upCardUpdate(cards[i], now);
     });
-  });
-  input.value = '';
+  }).catch(function(e) {
+    showFailure('Could not save this photo. Pick it again.', String((e && e.message) || e));
+  }).then(function() { _activeUploads -= files.length; });
 }
 
 // Load and display attachments grouped by type
