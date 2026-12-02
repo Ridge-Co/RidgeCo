@@ -18569,6 +18569,11 @@ async function uploadAttachRoute(env, body, role, sid) {
     const fields = { Status: 'done', Done_At: new Date().toISOString() };
     if (recordId && recordId !== it.Record_ID) fields.Record_ID = String(recordId);
     await updateRowVerified(env, 'Upload_Intents', it.ID, fields);
+    // F7: an intent POST that timed out on the phone but landed, plus the attach's own create, can leave two rows for one Client_Row_ID. None may stay pending.
+    invalidateTabCache('Upload_Intents');
+    for (const dupe of (await fetchTab(env, 'Upload_Intents')).filter(r => r.Client_Row_ID === f.client_row_id && String(r.ID) !== String(it.ID) && r.Status !== 'done')) {
+      await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields));
+    }
     return uploadIntentJson(Object.assign({}, it, { Status: 'done', Record_ID: recordId || it.Record_ID }), Object.assign({ already: false }, warnings.length ? { warnings } : {}));
   } catch (e) { return await uploadFail(env, PATH, e, body, e && e.status === 404 ? 404 : 500); }
 }
