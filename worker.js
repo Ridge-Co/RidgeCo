@@ -15005,6 +15005,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
   if (body.Total !== undefined && body.Total !== null && body.Total !== '' && Math.abs(invoiceV2Round(body.Total) - calc.total) > 0.009) {
     return { response: invoiceV2Refuse(422, 'total_changed', 'The total changed since your page loaded. Reload the page and check the invoice.', 'El total cambió desde que cargó su página. Recargue y revise la factura.', { computed_total: calc.total }) };
   }
+  if (!replaceBill) { const twin = invoiceV2RecentTwin(bills, vendorId, woId, type, calc.total, '', null); if (twin) return { response: json({ success: true, duplicate: true, id: String(twin.ID), status: String(twin.Status || '') }) }; }
   if (type === 'hourly' && calc.rateMissing && pickT.length) await softFail(env, 'invoiceV2:rateMissing', new Error('vendor ' + vendorId + ' has no hourly rate'), { severity: 'P2', ref: vendorId, source: 'config', context: 'a v2 hourly invoice was blocked because neither the visit nor the vendor has an hourly rate' });
   const approved = invoiceV2NewestApproved(woId, estimates);
   const estLines = approved ? parseJsonCell(approved.Line_Items, [], { env, where: 'invoiceV2Plan:Line_Items', ref: String(approved.ID || ''), severity: 'P1' }) : [];
