@@ -122,7 +122,7 @@
       var byId = {}; r.j.results.forEach(function (x) { byId[x.client_id] = x; });
       S.outbox = S.outbox.filter(function (m) { var x = byId[m.client_id]; if (!x) return true; if (x.ok) { if (x.row && S.rows[m.table]) { var row = x.row; S.rows[m.table][row.id] = row; } return false; } m.error = x.error; m.tries = (m.tries || 0) + 1; return m.tries < 5; });   // a refused mutation is dropped after 5 tries and reported, never retried forever
       r.j.results.forEach(function (x) { if (!x.ok) report('push_refused', x.error); });
-      S.failures = 0; S.syncState = 'ok'; S.lastSync = Date.now(); persistNow(); persist(); banner(); render(); if (S.outbox.length) schedulePush();
+      S.failures = 0; S.syncState = 'ok'; S.lastSync = Date.now(); persistNow(); persist(); banner(); softRender(); if (S.outbox.length) schedulePush();
     }).catch(function (e) { pushing = false; S.failures++; S.syncState = 'bad'; S.lastError = String(e.message || e); banner(); if (S.failures === 3) report('push_failing', S.lastError); setTimeout(push, Math.min(60000, 2000 * Math.pow(2, S.failures))); });
   }
   function pull() {
