@@ -3909,6 +3909,11 @@ async function listReceipts(env, url, callerRole) {
     if (vendorId) results = results.filter(r => r.Role === 'vendor' && r.Added_By_ID === vendorId);
     // Nov 17 2026: pages never re-derive "is this billable" themselves — Non_Billing is computed here by receiptIsNonBilling.
     results = results.map(r => Object.assign({}, r, { Non_Billing: receiptIsNonBilling(r) ? 'TRUE' : 'FALSE' }));
+    // Dec 1 2026 (invoice v2, Done #8): ADMIN reads only (no portal role) get a warning on a receipt whose one photo is charged across jobs for more than its total.
+    if (!callerRole) {
+      try { const warns = invoiceV2SharedReceiptWarnings(rows); const bad = new Set(); warns.forEach(w => w.receipt_ids.forEach(id => bad.add(id))); results = results.map(r => bad.has(String(r.ID)) ? Object.assign({}, r, { Shared_Photo_Warning: warns.find(w => w.receipt_ids.includes(String(r.ID))) }) : r); }
+      catch (e) { await softFail(env, 'listReceipts:sharedWarning', e, { severity: 'P2', ref: woId, source: 'read' }); }
+    }
     return json(results.sort((a,b) => new Date(a.Created_Date)-new Date(b.Created_Date)));
   } catch(e) { return json([]); }
 }
