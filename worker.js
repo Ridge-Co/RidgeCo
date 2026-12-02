@@ -42346,6 +42346,20 @@ async function qbSendCombinedInvoice(env, ctx) {
         }
       }
     }
+    // Vendor back-charges (Oct 11 2026, re-cut Dec 2): planned ONCE per row for preview and confirm alike. `bcClaimed` stops two rows for the same WO + vendor
+    // taking the same pending back-charge. A read failure is carried on the row: preview warns loudly, the real send refuses before anything is written.
+    const bcClaimed = new Set();
+    let bcReadError = null;
+    for (const rb of rowBuilds) {
+      rb.bcRows = []; rb.bcReadFailed = false;
+      if (rb.vendorInHouse || !(rb.vendorCost > 0) || !(rb.vendor && rb.vendor.ID) || (rb.row.QB_Bill_ID && String(rb.row.QB_Bill_ID).trim())) continue;
+      try { rb.bcRows = await backchargeRowsFor(env, rb.row.WO_ID, rb.vendor.ID, bcClaimed); }
+      catch (e) { rb.bcReadFailed = true; bcReadError = bcReadError || e; }
+    }
+    if (bcReadError && !previewOnly) {
+      return json({ ok: false, error: 'Back-charges could not be read (' + String((bcReadError && bcReadError.message) || bcReadError).slice(0, 160) + ') — nothing was sent to QuickBooks, so no vendor is paid in full by mistake. Retry.', warnings }, 503);
+    }
+    if (bcReadError) warnings.push('⚠ Could not read back-charges (' + String((bcReadError && bcReadError.message) || bcReadError).slice(0, 120) + ') — previewed vendor bills may be missing a deduction, and a real send will refuse until it reads cleanly.');
     // Oct 26 2026: a vendor deposit recorded on this work order comes off the SAME vendor's bill, once (the first row for that vendor that still needs a bill).
     let depTaken = false;
     for (const rb of rowBuilds) {
