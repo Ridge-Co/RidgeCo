@@ -35759,6 +35759,8 @@ async function qbRepairInvoice(env, body) {
         current_number: existing.DocNumber || '',
         will_set_number: (docNumber && !existing.DocNumber) ? docNumber : '',
         total: owedTotal,
+        raise, old_total: existingTotal, increase: raiseDelta, paid_so_far: money2(existingTotal - bal), balance_now: money2(bal), balance_after: money2(bal + raiseDelta),
+        bill_email: (existing.BillEmail && existing.BillEmail.Address) ? '(on file)' : '',
         new_lines: rebuilt.lines.map(l => ({ desc: l.Description, amount: l.Amount })),
         item_warning: itemWarning,
         photo_url: folderUrl });
