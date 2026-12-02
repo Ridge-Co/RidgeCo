@@ -15,6 +15,7 @@ Companion actions included: none needed.
 - test/who-to-pay-clearing.test.mjs: 97 passed (6 new checks); the new checks fail without the fix (confirmed).
 - test/deposit-paid-who-to-pay.test.mjs 78 passed; test/who-to-pay-duplicate-guard.test.mjs 21 passed; test/pre-build-gate.test.mjs passed; node --check worker.js OK.
 - BUILD_VERSION not edited (frozen base label per CLAUDE.md).
+- Re-verified Dec 2 2026 ~11:45 AM ET after merging current main into the branch: who-to-pay-clearing 97, deposit-paid-who-to-pay 78, who-to-pay-duplicate-guard 21, pre-build-gate 299, all passed; node --check OK.
 Not verified: a live Who To Pay row with a real "QuickBooks Payments-Bank" payment (check after deploy).
 
 ## Late requests
