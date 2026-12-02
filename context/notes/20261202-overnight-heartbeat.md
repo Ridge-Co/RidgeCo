@@ -1,5 +1,5 @@
 # Overnight heartbeat (re-cut of #507): one morning report of what ran, failed or never ran (Dec 2, 2026)
-PR #696 -> `main` (verified with the PR's own base field; re-cut of #507, supersedes it). Head `recut/overnight-heartbeat-dec2`, cut from main tip 8e1594e5. Merged: no. Staging twin: none made (the old twin #509 is untouched; the brief says do not touch staging). Staging NOT verified. BUILD_VERSION untouched.
+PR #696 -> `main` (verified with the PR's own base field; re-cut of #507, supersedes it). Head `recut/overnight-heartbeat-dec2`, cut from main tip 8e1594e5 (main was merged back in once with update-branch because main moved to 973b8a09 while this was open). Merged: no. Staging twin: none made (the old twin #509 is untouched; the brief says do not touch staging). Staging NOT verified. BUILD_VERSION untouched.
 Risk class: SAFE (read-only report, one email, one Config key; no money, PII, auth, schema or customer text). Brett merges.
 
 ## CURRENT
