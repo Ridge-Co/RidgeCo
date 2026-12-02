@@ -35732,9 +35732,16 @@ async function qbRepairInvoice(env, body) {
     if (isNaN(bal)) {
       return json({ error: 'QuickBooks did not report a balance for that invoice, so there is no way to tell whether it has been paid. Not touching it.' }, 409);
     }
-    if (Math.abs(bal - Number(existing.TotalAmt || 0)) > 0.005) {
-      return json({ error: `That invoice has a payment against it (balance $${bal.toFixed(2)} of $${Number(existing.TotalAmt || 0).toFixed(2)}). Not touching a paid invoice.` }, 409);
+    if (raise) {
+      // Payments stay exactly as they are; only the amount owed goes up. A negative balance means a credit/overpayment sits on it - not guessing there.
+      if (bal < -0.005 || bal > existingTotal + 0.005) {
+        return json({ error: `QuickBooks shows a balance of $${bal.toFixed(2)} on a $${existingTotal.toFixed(2)} invoice (credit or overpayment). Not touching it - fix it in QuickBooks.` }, 409);
+      }
+    } else if (Math.abs(bal - Number(existing.TotalAmt || 0)) > 0.005) {
+      return json({ error: `That invoice has a payment against it (balance $${bal.toFixed(2)} of $${Number(existing.TotalAmt || 0).toFixed(2)}). Not touching a paid invoice.`,
+        has_payment: true, needs_raise: owedTotal > existingTotal + 0.004 }, 409);
     }
+    const raiseDelta = raise ? money2(owedTotal - existingTotal) : 0;
 
     const folderId  = wo.Drive_Folder_ID || '';
     const folderUrl = wo.Drive_Folder_URL || (folderId ? ('https://drive.google.com/drive/folders/' + folderId) : '');
