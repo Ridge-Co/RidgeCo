@@ -1,0 +1,32 @@
+# Work awareness phase 1 (Dec 2 2026): rebuilds the generated code index (scripts/build-index.mjs, plain node, no AI) after every push to main and
+# force-publishes it as ONE orphan commit on the branch `index-data` (no history, so the repo does not grow). Agents read TOC.md on that branch
+# instead of loading the 4 MB worker.js. No timer: it runs when main changes (or by hand from the Actions tab).
+# Note: pushes made with the built-in GITHUB_TOKEN (the context-sync job) do not start workflows, so the index can lag behind those docs-only
+# commits; staleness is judged per file with the blob shas in sources.json, never by commit.
+# If the build or the publish fails, THIS RUN GOES RED (parse failures name the file) and the previous index-data branch stays exactly as it was.
+name: Index refresh
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+concurrency:
+  group: index-refresh
+  cancel-in-progress: true
+jobs:
+  index:
+    name: Build and publish the code index
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # full history: the index records git blob shas and the main commit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build the index (fails on any parse error)
+        run: node scripts/build-index.mjs --out "$RUNNER_TEMP/index-out"
+      - name: Publish to branch index-data (single orphan commit, force-push)
+        run: node scripts/wa-publish.mjs --mode orphan --branch index-data --dir "$RUNNER_TEMP/index-out" --message "Code index for main ${GITHUB_SHA}"
