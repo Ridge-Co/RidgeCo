@@ -42897,6 +42897,7 @@ async function qbSendCombinedInvoice(env, ctx) {
 
       const anyVendorNeedsCheck = rowBuilds.some(rb => rb.vendorCost > 0 && !rb.vendorInHouse && !(rb.vendor.QBO_Vendor_ID || '').trim());
       if (checkFailed && (needsCust || anyVendorNeedsCheck)) {
+        for (const rb of rowBuilds) await bcReleaseUnposted(rb);
         return json({ ok: false, needs_mapping: true, warnings,
           error: `Not sent: couldn't check QuickBooks for an existing customer/vendor (${checkFailed}). Use Preview & Send for this job so nothing gets created twice.` });
       }
