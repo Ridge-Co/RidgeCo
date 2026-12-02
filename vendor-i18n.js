@@ -471,7 +471,7 @@ var ES_RULES = [
   [/^✓ (\d+) photos? uploaded$/, function(m){ return '✓ ' + m[1] + (m[1] === '1' ? ' foto subida' : ' fotos subidas'); }],
   [/^Next try in (\d+)s: (.+)$/, function(m){ return 'Próximo intento en ' + m[1] + ' s: ' + esT(m[2]); }],
   [/^Failed (\d+) times: (.+)$/, function(m){ return 'Falló ' + m[1] + ' veces: ' + esT(m[2]); }],
-  [/^Not signed in \((.+)\)$/, function(m){ return 'Sesión no iniciada (' + esT(m[1]) + ')'; }],
+  [/^Not signed in \((.+)\)$/, function(m){ return 'No ha iniciado sesión (' + esT(m[1]) + ')'; }],
   [/^(.+?): (Failed \d+ times: .+|Not signed in .+|the server .+|no connection .+)$/, function(m){ return m[1] + ': ' + esT(m[2]); }],
   [/^(\d+) work orders?$/, function(m){ return m[1] + (m[1] === '1' ? ' orden de trabajo' : ' órdenes de trabajo'); }],
   [/^VERSION (\d+)$/, function(m){ return 'VERSIÓN ' + m[1]; }],
