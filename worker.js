@@ -17152,16 +17152,34 @@ async function backchargeApplyToQb(env, body) {
                       deduction: plan.appliedTotal, new_total: newTotal, unapplied: plan.unappliedTotal, line_description: plan.lines[0].Description };
     if (body.preview_only) return json({ ok: true, preview });
 
+    // Two-phase claim (Dec 2 2026): reserve the row ('applying', Claim_Ref 'edit:<bill id>') and read it back BEFORE the QuickBooks edit, so a failed final marking can
+    // never let a later normal bill send deduct it a second time. Nothing has been changed in QuickBooks yet, so a claim that cannot be saved just refuses (503).
+    const claimItems = plan.items.filter(it => it.applied > 0);
+    const cf = await backchargeClaim(env, claimItems, 'edit:' + bill.Id);
+    if (cf.length) {
+      const rf = await backchargeRelease(env, claimItems);
+      return json({ ok: false, error: 'The back-charge could not be reserved (' + backchargeFailureText(cf).slice(0, 200) + ') — QuickBooks was not changed. Retry.' + (rf.length ? ' ⚠ The reservation could not be fully undone (' + backchargeFailureText(rf).slice(0, 200) + '); the row may show as "applying" — resolve it from the back-charge panel.' : '') }, 503);
+    }
+    const releaseClaim = async () => { const rf = await backchargeRelease(env, claimItems); return rf.length ? ` ⚠ The reservation could not be released (${backchargeFailureText(rf).slice(0, 200)}); back-charge ${row.ID} stays "applying" — release it with POST /backcharge/resolve.` : ''; };
     const patch = { Id: bill.Id, SyncToken: bill.SyncToken, sparse: true, VendorRef: bill.VendorRef, Line: [...(bill.Line || []), plan.lines[0]] };
-    const upd = await qbApi(env, 'bill?minorversion=73', 'POST', patch, token);
+    let upd;
+    try { upd = await qbApi(env, 'bill?minorversion=73', 'POST', patch, token); }
+    catch (e) {
+      // The edit may or may not have landed: leave the row 'applying' (no bill can take it) and say exactly what to check.
+      await logAndCollectError(env, [], 'backcharge_apply_qb', '/backcharge/apply-to-qb', 'backcharge ' + row.ID, e);
+      return json({ ok: false, error: `The QuickBooks edit did not return an answer (${String((e && e.message) || e).slice(0, 160)}). Check bill ${bill.DocNumber || bill.Id} in QuickBooks: back-charge ${row.ID} stays "applying" and no other bill will take it. Settle it with POST /backcharge/resolve.`, qb_bill_id: String(bill.Id) }, 502);
+    }
     const updated = upd && upd.Bill;
-    if (!updated) return json({ ok: false, error: 'QuickBooks did not accept the change: ' + (qbFault(upd) || 'unknown error') + '. Nothing was recorded.' }, 502);
+    if (!updated) {
+      const note = await releaseClaim();
+      return json({ ok: false, error: 'QuickBooks did not accept the change: ' + (qbFault(upd) || 'unknown error') + '. Nothing was recorded; the back-charge is back to pending.' + note }, 502);
+    }
     if (Math.abs(Number(updated.TotalAmt) - newTotal) > 0.005) {
-      return json({ ok: false, error: `QuickBooks bill ${updated.DocNumber || updated.Id} now totals $${Number(updated.TotalAmt).toFixed(2)}, not the expected $${newTotal.toFixed(2)} — check it in QuickBooks. The back-charge was NOT marked applied.` }, 502);
+      return json({ ok: false, error: `QuickBooks bill ${updated.DocNumber || updated.Id} now totals $${Number(updated.TotalAmt).toFixed(2)}, not the expected $${newTotal.toFixed(2)} — check it in QuickBooks. The back-charge was NOT marked applied: it stays "applying" so no other bill takes it; settle it with POST /backcharge/resolve.`, qb_bill_id: String(updated.Id) }, 502);
     }
     const failures = await backchargeMarkApplied(env, plan.items, { id: String(updated.Id), number: updated.DocNumber || '' });
     if (failures.length) {
-      return json({ ok: false, error: `The line IS on QuickBooks bill ${updated.DocNumber || updated.Id} (now $${newTotal.toFixed(2)}), but the Hub could not mark the back-charge applied (${backchargeFailureText(failures)}). Do NOT apply it again.`, qb_bill_id: String(updated.Id) }, 500);
+      return json({ ok: false, error: `The line IS on QuickBooks bill ${updated.DocNumber || updated.Id} (now $${newTotal.toFixed(2)}), but the Hub could not mark the back-charge applied (${backchargeFailureText(failures)}). It stays "applying" so no other bill takes it again — settle it with POST /backcharge/resolve (applied, bill ${updated.Id}).`, qb_bill_id: String(updated.Id) }, 500);
     }
     return json({ ok: true, qb_bill_id: String(updated.Id), qb_bill_number: updated.DocNumber || '', new_total: newTotal, deduction: plan.appliedTotal, unapplied: plan.unappliedTotal });
   } catch (e) { return json({ ok: false, error: e.message || String(e) }, 500); }
