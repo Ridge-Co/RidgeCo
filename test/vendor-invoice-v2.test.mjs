@@ -26,6 +26,7 @@ const F = new Function(`
   ${grab(wsrc, 'function invoiceV2Check(')}
   ${grab(wsrc, 'function invoiceV2SharedReceiptWarnings(')}
   ${grab(wsrc, 'function invoiceV2LockedReason(')}
+  ${grab(wsrc, 'function invoiceV2RecentTwin(')}
   const INVOICE_V2_EDITABLE_STATUSES = ['submitted', 'waiting_review', 'declined'];
   return { invoiceV2Listed, invoiceV2Day, vendorBillBillable, invoiceV2OldBillFor, invoiceV2Compute, invoiceV2Check, invoiceV2SharedReceiptWarnings, invoiceV2LockedReason };
 `)();
