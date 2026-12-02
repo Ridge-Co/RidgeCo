@@ -131,10 +131,10 @@
       if (r.status === 401) { S.session = ''; persist(); showLogin(); return; }
       if (r.status === 503 && r.j && r.j.store === false) { S.storeDown = true; render(); return; }
       if (!r.j || !r.j.tables) throw new Error('pull HTTP ' + r.status);
-      var pendingIds = {}; S.outbox.forEach(function (m) { pendingIds[m.table + ':' + m.id] = 1; });
-      TABLES.forEach(function (t) { (r.j.tables[t] || []).forEach(function (row) { if (!pendingIds[t + ':' + row.id]) S.rows[t][row.id] = row; }); });
-      (r.j.purged || []).forEach(function (p) { if (S.rows[p.table]) delete S.rows[p.table][p.id]; });
-      S.cursor = r.j.cursor; S.lastSync = Date.now(); S.syncState = 'ok'; S.failures = 0; persist(); banner(); render(); if (r.j.more) return pull();
+      var pendingIds = {}, changed = false; S.outbox.forEach(function (m) { pendingIds[m.table + ':' + m.id] = 1; });
+      TABLES.forEach(function (t) { (r.j.tables[t] || []).forEach(function (row) { if (!pendingIds[t + ':' + row.id]) { if (JSON.stringify(S.rows[t][row.id]) !== JSON.stringify(row)) changed = true; S.rows[t][row.id] = row; } }); });
+      (r.j.purged || []).forEach(function (p) { if (S.rows[p.table] && S.rows[p.table][p.id]) { changed = true; delete S.rows[p.table][p.id]; } });
+      S.cursor = r.j.cursor; S.lastSync = Date.now(); S.syncState = 'ok'; S.failures = 0; persist(); banner(); if (changed) softRender(); if (r.j.more) return pull();
     }).catch(function (e) { S.syncState = 'bad'; S.lastError = String(e.message || e); banner(); });
   }
   function pullLoop() {   // R27: 8 s while visible and active, 60 s while visible but idle, never while hidden
