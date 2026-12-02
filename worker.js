@@ -42116,7 +42116,7 @@ async function qbSendInvoice(env, body) {
     // visible negative line. A failed READ stops a real send (posting the full amount would quietly overpay the vendor); a preview just says so.
     let bcRows = [];
     if (!haveBill && !vendorInHousePre && vendorCost > 0 && (vendor.ID || ir.Vendor_ID)) {
-      try { bcRows = await backchargeRowsFor(env, ir.WO_ID, vendor.ID || ir.Vendor_ID); }
+      try { bcRows = await backchargeRowsFor(env, ir.WO_ID, vendor.ID || ir.Vendor_ID); backchargeStuckWarnings(bcRows).forEach(w => warnings.push(w)); }
       catch (e) {
         if (!previewOnly) return json({ ok: false, error: 'Back-charges could not be read (' + String((e && e.message) || e).slice(0, 160) + ') — nothing was sent to QuickBooks, so ' + (vendor.Name || 'the vendor') + ' is not paid in full by mistake. Retry.', warnings }, 503);
         warnings.push('⚠ Could not read this vendor\'s back-charges (' + String((e && e.message) || e).slice(0, 120) + ') — this preview may be missing a deduction, and a real send will refuse until it reads cleanly.');
