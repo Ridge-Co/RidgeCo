@@ -42378,7 +42378,7 @@ async function qbSendInvoice(env, body) {
       customerId = billTo.qb_id;
     } else {
       try { customerId = await qbFindOrCreateCustomer(env, owner, custDisplay, token); }
-      catch (e) { return json({ ok: false, error: 'Customer: ' + e.message, warnings }); }
+      catch (e) { await bcReleaseUnposted(); return json({ ok: false, error: 'Customer: ' + e.message, warnings }); }
     }
 
     if (!haveInv) {
