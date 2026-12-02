@@ -23,7 +23,14 @@ Shape: new sheet tab + new routes + role-scope change + shared client script + o
 - Overridden / added: `Upload_Intents` also has `File_URL` and `Mime_Type` (needed to attach a draft file later) beyond the brief's list; a vendor 403 "not yours" is fatal on the phone instead of "sign in again".
 
 ## Late requests
-(none yet)
+(none)
+
+## Reviewer fixes (round 1, `/tmp/ridgeco/phase1-review.md`)
+- F1 `rc-upload-queue.js`: `readyP` only loads the saved rows; the first pass runs in a separate `.then` (`RCUpload.ready` = loaded AND first pass done). A pump() or enqueue() before the IndexedDB load no longer deadlocks.
+- F2 `worker.js`: draft -> visit binding is stored for good as a MARKER ROW in `Upload_Intents` (Client_Row_ID `draft:<id>`, Record_Type trash_visit, Draft_ID, Record_ID = visit, Status `bound`). Chosen over a Draft_ID column on Trash_Visits because it needs no change to a live billing tab (least invasive). `uploadBindDraft` writes it on every save with a draft_id; the existing sibling lookups in attach and rebind find it, so an intent or attach that arrives after Save goes straight onto the visit. `draft:` is reserved: a client_row_id starting with it is refused.
+- F3 `uploadAppendTrashPhotos`: after the write and its read-back it re-reads Trash_Visits (cache dropped) and checks every id it added; a missing id throws and loops (3 attempts, each logged to Ops_Telemetry as upload_trash_append_retry). Comment corrected.
+- F4 the bar's sub line goes through the translator. F5 `_upQueuedCards` in vendor.html draws a card for each queued, not-done photo when the attachments list is rebuilt (registered in `_upCards`). F6 two Spanish strings fixed. F7 attach marks every Upload_Intents row with that Client_Row_ID done.
+- Tests added first and seen failing: pump/enqueue before ready, F4 translation, F2 intent after Save, F3 racing writer, F7 duplicate rows, and a fake-DOM test that runs the REAL `portalUploadFiles`, `_upCardUpdate`, `_upQueuedCards` and the vendor.html queue wiring (extracted from vendor.html) against the real queue.
 
 ## FEATURE_LOG
 **[FL-20261202-bg-uploads-phase1]** Shared phone upload queue `rc-upload-queue.js` + `POST /upload/intent` / `POST /upload/attach` + `Upload_Intents`. Regression rules: (1) `/upload/attach` is idempotent on `client_row_id` and on the Drive file id; never add an Attachments row or a trash photo id without checking both; (2) it applies `NON_SHARE_FILE_TYPES` by going through `logAttachment`, never share a `receipt` and never accept `bill` / `invoice` / `tax_id_doc` as queue types; (3) a vendor session may only use `/upload/*` for a WO whose Vendor_ID is the session id; tenant/owner stay out until their Phase 4 PRs add their own ownership checks; (4) the client keeps ONE persisted try counter per row, and after a good PUT retries only the attach (a Drive upload session is single use); (5) `/trash/log-visit` still accepts `photo_file_ids` unchanged and now also `draft_id`; (6) a `draft_id` binds by visit id after save, drafts older than 24 h are ignored. Tests: `test/bg-upload-queue.test.mjs`, `test/bg-upload-server.test.mjs`.
