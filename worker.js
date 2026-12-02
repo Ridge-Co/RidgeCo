@@ -16762,6 +16762,12 @@ async function backchargeRowsFor(env, woId, vendorId, claimed) {
   const mine = rows.filter(r => r.Active !== 'FALSE' && String(r.WO_ID) === String(woId) && String(r.Vendor_ID) === String(vendorId));
   const pending = mine.filter(r => String(r.Status || '') === 'pending' && !(claimed && claimed.has(String(r.ID))))
     .sort((a, b) => Number(a.ID) - Number(b.ID));
+  // A row in 'applying' is NEVER taken by another bill (only 'pending' is). It rides along as .stuck so every preview and send can warn loudly.
+  pending.stuck = mine.filter(r => String(r.Status || '') === 'applying').sort((a, b) => Number(a.ID) - Number(b.ID));
+  return pending;
+}
+function backchargeStuckWarnings(rows) {
+  return ((rows && rows.stuck) || []).map(r => `⚠ Back-charge #${r.ID} is stuck mid-apply on bill ${r.QB_Bill_Number || r.QB_Bill_ID || ('for review row ' + (r.Claim_Ref || '?'))}; check QuickBooks, then mark it applied or release it (Back-charge panel, or POST /backcharge/resolve). It is NOT being taken off any other bill.`);
 }
 
 // Where this vendor's bill for the WO stands: not billed yet / approved but not in QuickBooks /
