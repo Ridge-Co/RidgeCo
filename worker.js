@@ -16759,9 +16759,8 @@ function backchargeCredits(plan) {
 async function backchargeRowsFor(env, woId, vendorId, claimed) {
   await backchargeTab(env);
   const rows = await fetchTab(env, BACKCHARGE_TAB);
-  return rows.filter(r => r.Active !== 'FALSE' && String(r.Status || '') === 'pending' &&
-      String(r.WO_ID) === String(woId) && String(r.Vendor_ID) === String(vendorId) &&
-      !(claimed && claimed.has(String(r.ID))))
+  const mine = rows.filter(r => r.Active !== 'FALSE' && String(r.WO_ID) === String(woId) && String(r.Vendor_ID) === String(vendorId));
+  const pending = mine.filter(r => String(r.Status || '') === 'pending' && !(claimed && claimed.has(String(r.ID))))
     .sort((a, b) => Number(a.ID) - Number(b.ID));
 }
 
