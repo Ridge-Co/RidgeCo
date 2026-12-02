@@ -42622,6 +42622,11 @@ async function qbSendCombinedInvoice(env, ctx) {
           else {
             rb.billDocAssigned = (br.Bill && br.Bill.DocNumber) || '';
             if (rb.dep) await woDepositMarkApplied(env, wo.WO_ID || wo.ID || rb.row.WO_ID, rb.dep, { id: billId, number: rb.billDocAssigned }, warnings, '/qb/send-invoice');
+            if (rb.bcPlan.appliedTotal > 0) {
+              const bcFail = await backchargeMarkApplied(env, rb.bcPlan.items, { id: billId, number: rb.billDocAssigned });
+              if (bcFail.length) warnings.push(`⚠ ${rb.vendDisplay}'s bill posted with a $${rb.bcPlan.appliedTotal.toFixed(2)} back-charge line, but the Hub could not mark it applied (${backchargeFailureText(bcFail)}). Do NOT apply it again — fix the Vendor_Backcharges row by hand.`);
+              else warnings.push(`Back-charge: $${rb.bcPlan.appliedTotal.toFixed(2)} deducted from ${rb.vendDisplay}'s bill as a negative line.`);
+            }
             if (rb.adj.credit_applied > 0) {
               try {
                 const used = await feeCreditApplyOnce(env, { vendorId: rb.vendor.ID, vendorName: rb.vendDisplay, amount: rb.adj.credit_applied, irId: rb.row.ID, qbBillId: billId, woId: rb.row.WO_ID });
