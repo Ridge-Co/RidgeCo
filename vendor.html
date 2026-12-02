@@ -2650,6 +2650,16 @@ function _upQueuedCards(el, woId, type) {
     var ph = el.querySelector('.upload-ph'); if (ph) ph.remove();
   });
 }
+// After a reload the attachments list can come back before the queue has loaded its saved rows; redraw the queued cards on every photo container once it has.
+function _upRedrawQueued() {
+  if (!window.RCUpload) return;
+  var seen = {};
+  RCUpload.list({ record_type: 'wo' }).forEach(function(r) {
+    if (r.state === 'done') return;
+    var k = r.file_type + '|' + r.record_id; if (seen[k]) return; seen[k] = 1;
+    _upQueuedCards(document.getElementById('uploads-' + r.file_type + '-' + r.record_id), r.record_id, r.file_type);
+  });
+}
 function portalUploadFiles(input, woId, propAddr, fileType, containerId) {
   var files = Array.from(input.files);
   if (!files.length) return;
