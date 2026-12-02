@@ -3858,7 +3858,7 @@ async function listTimeEntries(env, url) {
       return Object.assign({}, r, {
         // null (couldn't read the bills) is deliberately different from '' (read them, not
         // billed) — the panel must not treat "don't know" as "safe to charge again".
-        Billed_Bill_ID: live === null ? null : (billId && live.has(billId) ? billId : ''),
+        Billed_Bill_ID: live === null ? null : (billId && live.has(billId) ? billId : oldBill),
       });
     });
 
