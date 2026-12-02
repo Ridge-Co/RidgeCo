@@ -82,7 +82,9 @@ function qbHandle(method, url, body) {
   if (method === 'POST' && path.startsWith('bill')) {
     qb.posts.push({ kind: 'bill', body });
     if (qb.failBill) return { Fault: { Error: [{ Message: 'fake bill failure' }] } };
-    const id = String(++qb.seq); return { Bill: { Id: id, DocNumber: 'BILL-' + id } };
+    const id = String(++qb.seq); const tot = Math.round(body.Line.reduce((a, l) => a + l.Amount, 0) * 100) / 100;
+    qb.bills[id] = { Id: id, DocNumber: 'BILL-' + id, SyncToken: '0', TotalAmt: tot, Balance: tot, VendorRef: body.VendorRef, Line: body.Line };
+    return { Bill: JSON.parse(JSON.stringify(qb.bills[id])) };
   }
   if (method === 'POST' && path.startsWith('invoice')) { qb.posts.push({ kind: 'invoice', body }); const id = String(++qb.seq); return { Invoice: { Id: id, DocNumber: 'INV-' + id } }; }
   if (method === 'POST') { qb.posts.push({ kind: 'other:' + path, body }); return {}; }
