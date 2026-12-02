@@ -456,13 +456,13 @@
   }
 
   // ---- startup ----
+  // readyP ONLY loads the saved rows. pump() waits on it, so it must never call pump() itself (that was a promise cycle: review F1).
   var readyP = loadAll().then(function () {
     loaded = true;
     Object.keys(rows).forEach(function (id) { var r = rows[id]; if (r.state === 'uploading') r.state = 'pending'; });
     render();
-    return pump({ retryAuth: true });
   });
-  readyP = readyP.then(function () { return undefined; });
+  var startP = readyP.then(function () { return pump({ retryAuth: true }); });   // RCUpload.ready = rows loaded AND the first pass finished
   window.addEventListener('online', function () { pump({ force: true }); });
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') pump(); });
 
