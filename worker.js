@@ -18585,7 +18585,7 @@ async function uploadAttachRoute(env, body, role, sid) {
       catch (e) { await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_dupe_done_retry', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `intent=${dupe.ID} ${String((e && e.message) || e).slice(0, 300)}` }); await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields)); }   // once more; a second failure throws to the route (500, the phone retries)
     }
     return uploadIntentJson(Object.assign({}, it, { Status: 'done', Record_ID: recordId || it.Record_ID }), Object.assign({ already: false }, warnings.length ? { warnings } : {}));
-  } catch (e) { return await uploadFail(env, PATH, e, body, e && e.status === 404 ? 404 : 500); }
+  } catch (e) { return await uploadFail(env, PATH, e, body, e && (e.status === 404 || e.status === 409) ? e.status : 500); }
 }
 
 // WO route: reuses logAttachment (so the sharing rule, NON_SHARE_FILE_TYPES, and the WO Drive folder link are exactly today's), but never adds a second
