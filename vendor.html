@@ -2619,7 +2619,7 @@ if (window.RCUpload) {
 function _upCardUpdate(card, row) {
   if (row.state === 'done') {
     var isVideo = /^video\//.test(row.mime || '');
-    var icon = row.file_type === 'after' ? '\\u2705' : row.file_type === 'receipt' ? '🧾' : row.file_type === 'report' ? '\\u26a0\\ufe0f' : isVideo ? '🎥' : '📷';
+    var icon = row.file_type === 'after' ? '✅' : row.file_type === 'receipt' ? '🧾' : row.file_type === 'report' ? '⚠️' : isVideo ? '🎥' : '📷';
     card.style.borderColor = 'var(--accent2)'; card.style.color = 'var(--text)';
     card.innerHTML = icon + ' <a href="' + esc(row.file_url || '#') + '" target="_blank" style="color:var(--info);text-decoration:none">' + esc(String(row.file_name || '').substring(0, 16)) + '</a>';
   } else if (row.state === 'failed') {
