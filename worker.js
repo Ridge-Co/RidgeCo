@@ -1141,6 +1141,9 @@ const _hubWorkerCore = {
         if (path === '/estimate/decline')         return await estimateDecline(env, body);
         if (path === '/wo/deposit-approve')       return await depositApprove(env, body);
         if (path === '/wo/deposit-clear')         return await depositClear(env, body);
+        if (path === '/backcharge/add')           return await backchargeAdd(env, body);          // Oct 11 2026 — admin-only (not in any ROLE_SCOPES list, PUBLIC_PATHS or HUB_PROD_WRITE_PATHS)
+        if (path === '/backcharge/void')          return await backchargeVoid(env, body);
+        if (path === '/backcharge/apply-to-qb')   return await backchargeApplyToQb(env, body);
         if (path === '/wo/deposit-link')          return await depositLink(env, body);
         if (path === '/geocode-property')         return await geocodeProperty(env, body);
         if (path === '/save-property-clusters')   return await savePropertyClusters(env, body);
