@@ -14749,7 +14749,400 @@ async function recordVendorLoanDeduction(env, { vendorId, vendorName, deduction,
   });
 }
 
+// ── VENDOR INVOICE V2 (Dec 1 2026; brief context/VENDOR_INVOICE_V2_BUILD_BRIEF_v1.0.md, PR 1 of 3) ─────────────────────────────────────
+// One invoice workflow for a vendor: a Job Log (visits + receipts + truck stock) feeds a 4-step invoice. Everything here is OFF for a vendor
+// until their id is in Config `vendor_invoice_v2` (comma list). A vendor not listed gets today's /vendor-bill/add exactly.
+// Rules the Worker enforces for a listed vendor: hours and receipts are linked to the bill (nothing offered twice), flat needs an approved
+// estimate with every line ticked Done, any increase / ceiling breach / own-money receipt on a flat job waits for Brett (Status waiting_review),
+// photos (before + after, one may be skipped with a reason), and the totals are recomputed here, never trusted from the page.
+const INVOICE_V2_BILL_COLUMNS = ['Receipt_IDs', 'Estimate_Items_JSON', 'Increase_Reason', 'Review_Decision', 'Review_Note', 'Reviewed_At', 'Photo_Skip_JSON', 'Photo_Check_Failed'];
+const INVOICE_V2_EDITABLE_STATUSES = ['submitted', 'waiting_review', 'declined'];
+const INVOICE_V2_SKIP_REASONS = ['hidden', 'denied', 'phone', 'other'];   // same codes as vendor-job-order.js SKIP_REASONS
+const INVOICE_V2_MIN_DESC = 10;   // keep equal to MIN_DESC in vendor-job-order.js (a test pins the two together)
+const INVOICE_V2_TEXT = {
+  complete: { en: 'Mark the job Complete first.', es: 'Marque el trabajo como Completo primero.' },
+  checklist: { en: 'Every task on the checklist must be checked off.', es: 'Cada tarea de la lista debe estar marcada.' },
+  photos_unreadable: { en: 'We could not read your photos. Try again.', es: 'No pudimos leer sus fotos. Intente de nuevo.' },
+  photos_none: { en: 'Add at least 1 BEFORE photo and 1 AFTER photo. You can skip only one of them.', es: 'Agregue al menos 1 foto de ANTES y 1 de DESPUES. Solo puede omitir una.' },
+  before: { en: 'Add at least 1 BEFORE photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de ANTES (o omítala con un motivo).' },
+  after: { en: 'Add at least 1 AFTER photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de DESPUES (o omítala con un motivo).' },
+  skip_invalid: { en: 'To skip a photo, pick a reason and write a short note.', es: 'Para omitir una foto, elija un motivo y escriba una nota corta.' },
+  desc: { en: 'Write what you did (a short description).', es: 'Escriba lo que hizo (una descripción corta).' },
+  receipt: { en: 'Upload the receipt picture for a receipt you paid yourself.', es: 'Suba la foto del recibo que pagó usted.' },
+  no_visits: { en: 'Add at least one visit to the Job Log first.', es: 'Agregue al menos una visita al Registro del trabajo.' },
+  rate: { en: 'Your hourly rate is not set. Message Brett.', es: 'Su tarifa por hora no está definida. Escríbale a Brett.' },
+  no_estimate: { en: 'Flat price needs an approved estimate. Propose one first.', es: 'El precio fijo necesita un presupuesto aprobado. Proponga uno primero.' },
+  est_item: { en: 'This estimate item is not marked Done.', es: 'Este punto del presupuesto no está marcado como Hecho.' },
+  flat_amount: { en: 'Enter the flat price.', es: 'Escriba el precio fijo.' },
+  reason: { en: 'Type a reason. Brett will review this invoice before it is paid.', es: 'Escriba un motivo. Brett revisará esta factura antes de pagarla.' },
+};
+function invoiceV2Round(n) { return Math.round((parseFloat(n) || 0) * 100) / 100; }
+// PURE. Config `vendor_invoice_v2` is a comma list of vendor ids. Missing / blank = nobody (today's behaviour).
+function invoiceV2Listed(value, vendorId) {
+  const id = String(vendorId == null ? '' : vendorId).trim();
+  if (!id) return false;
+  return String(value == null ? '' : value).split(',').map(s => s.trim()).filter(Boolean).indexOf(id) >= 0;
+}
+// A Config read failure reports itself (fetchConfig, P1) and reads as "not listed" = today's behaviour for that call.
+async function isInvoiceV2(env, vendorId) { const cfg = await fetchConfig(env); return invoiceV2Listed(cfg && cfg.vendor_invoice_v2, vendorId); }
+// PURE. The Eastern calendar day (D28) of a timestamp or a date-only string; '' if it cannot be read.
+function invoiceV2Day(s) {
+  const v = String(s == null ? '' : s).trim();
+  if (!v) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const d = new Date(v);
+  return isNaN(d.getTime()) ? '' : etDateString(d);
+}
+// PURE. A bill the money paths may act on: live, and Status submitted / reviewed (blank = a legacy row, treated as submitted).
+function vendorBillBillable(b) {
+  if (!b || String(b.Active || '').toUpperCase() === 'FALSE') return false;
+  const s = String(b.Status || '').trim().toLowerCase();
+  return s === '' || s === 'submitted' || s === 'reviewed';
+}
+// PURE. A v2 bill always stores Estimate_Items_JSON ('[]' for hourly), which is how it is told apart from an old bill.
+function invoiceV2IsV2Bill(b) { return String((b && b.Estimate_Items_JSON) || '').trim() !== ''; }
+// PURE (Done #7). Old vendor time (no Bill_ID) on a WO where the SAME vendor has a live OLD-style bill created on or after the entry's day
+// reads as billed. Returns that bill's id or ''. Dates compare as Eastern days. An unreadable date reads as billed (never "safe to charge again").
+// v2 bills are skipped: they link their hours explicitly, so an unlinked entry is simply not on them.
+function invoiceV2OldBillFor(entry, bills) {
+  if (!entry || String(entry.Role || '') !== 'vendor' || String(entry.Bill_ID || '').trim()) return '';
+  const eDay = invoiceV2Day(entry.Start_DateTime) || invoiceV2Day(entry.Created_Date);
+  let hit = '';
+  for (const b of bills || []) {
+    if (String(b.Active || '').toUpperCase() === 'FALSE') continue;
+    if (String(b.WO_ID) !== String(entry.WO_ID) || String(b.Vendor_ID) !== String(entry.Entered_By_ID)) continue;
+    if (invoiceV2IsV2Bill(b)) continue;
+    const bDay = invoiceV2Day(b.Submitted_At) || invoiceV2Day(b.Created_Date);
+    if (!eDay || !bDay || bDay >= eDay) hit = String(b.ID);
+  }
+  return hit;
+}
+function invoiceV2PayMode(src) { return String(src || '') === 'vendor_reimburse' ? 'reimburse' : 'account'; }   // card pay value -> bill pay value (D23)
+// PURE. Totals from the linked rows, never from the page (Done #1). type 'hourly' | 'flat'.
+function invoiceV2Compute(o) {
+  const entries = o.entries || [], receipts = o.receipts || [];
+  const vRate = parseFloat(o.vendorRate) > 0 ? parseFloat(o.vendorRate) : 0;
+  let minutes = 0, labor = 0, rateMissing = false;
+  for (const e of entries) {
+    const m = parseFloat(e.Duration_Minutes) || 0;
+    const r = parseFloat(e.Hourly_Rate) > 0 ? parseFloat(e.Hourly_Rate) : vRate;
+    if (!(r > 0)) rateMissing = true;
+    minutes += m; labor += (m / 60) * r;
+  }
+  labor = o.type === 'flat' ? 0 : invoiceV2Round(labor);
+  const hours = o.type === 'flat' ? 0 : Math.round(minutes / 60 * 100) / 100;
+  const rate = hours > 0 ? invoiceV2Round(labor / hours) : 0;
+  const receiptsJson = receipts.map(r => ({
+    id: String(r.ID), amount: invoiceV2Round(r.Amount), pay: invoiceV2PayMode(r.Payment_Source),
+    desc: [String(r.Store || '').trim(), String(r.Description || '').trim()].filter(Boolean).join(' - '), url: String(r.Source_File_URL || ''),
+  }));
+  const receiptsTotal = invoiceV2Round(receiptsJson.reduce((t, r) => t + r.amount, 0));
+  const reimburseTotal = invoiceV2Round(receiptsJson.filter(r => r.pay === 'reimburse').reduce((t, r) => t + r.amount, 0));
+  const flat = o.type === 'flat' ? invoiceV2Round(o.flat) : 0;
+  const truck = invoiceV2Round(o.truck);
+  const total = invoiceV2Round((o.type === 'flat' ? flat : labor) + truck + reimburseTotal);   // same formula the old bill uses: labor-or-flat + truck stock + what the vendor paid out of pocket
+  return { minutes, hours, labor, rate, rateMissing, receiptsJson, receiptsTotal, reimburseTotal, flat, truck, total };
+}
+// PURE. The newest approved (or converted) estimate on a WO, by Version, ignoring voided rows. null if none.
+function invoiceV2NewestApproved(woId, estimates) {
+  const list = (estimates || []).filter(e => String(e.WO_ID) === String(woId) && String(e.Active || '').toUpperCase() !== 'FALSE' && ['approved', 'converted'].includes(String(e.Status || '').trim().toLowerCase()))
+    .sort((a, b) => (parseInt(b.Version || '0') || 0) - (parseInt(a.Version || '0') || 0));
+  return list[0] || null;
+}
+// PURE (D18). Ceiling for a v2 vendor: the max price (raised to the newest approved estimate if that is higher); with no max price, the newest approved estimate total; none of either = 0 (no ceiling).
+function vendorBillCeilingV2(wo, estimates, env) {
+  const max = maxPriceNum(wo && wo.Max_Price);
+  const est = invoiceV2NewestApproved(wo && wo.ID, estimates);
+  const estTotal = est ? invoiceV2Round(estimateSubtotalOf(est, env)) : 0;
+  return max ? Math.max(max, estTotal) : estTotal;
+}
+// PURE. Every rule a v2 invoice must pass (Done #2, #3, #5, #8, #9). Returns { ok, missing:[{key,en,es,...}], needsReview, reasons:[], photoCheckFailed, skip }.
+//  i: { type, total, flat, estTotal, hasApprovedEstimate, estLines:[{desc}], estItems (what the page ticked), ceiling, reason, entryCount, rateMissing, description,
+//       receipts:[{amount,pay,hasImage,id}], photos:{before,after}|null, afterSkippedOnWO, skip:{side,reason,note}|null, photoCheckFailedFlag, openChecklist:[], jobDone }
+function invoiceV2Check(i) {
+  const missing = [], reasons = [];
+  const add = (key, extra) => missing.push(Object.assign({ key }, INVOICE_V2_TEXT[key] || {}, extra || {}));
+  if (!i.jobDone) add('complete');
+  if (i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
+  let photoCheckFailed = false, skipOut = null;
+  if (i.photos === null || i.photos === undefined) {
+    if (i.photoCheckFailedFlag === true) photoCheckFailed = true; else add('photos_unreadable');
+  } else {
+    const b = Number(i.photos.before) || 0, a = Number(i.photos.after) || 0;
+    const sk = i.skip && typeof i.skip === 'object' ? i.skip : null;
+    const skOk = sk && INVOICE_V2_SKIP_REASONS.indexOf(sk.reason) >= 0 && (sk.side === 'before' || sk.side === 'after') && String(sk.note || '').trim().length >= 3 ? sk : null;
+    if (sk && !skOk) add('skip_invalid');
+    if (b < 1 && a < 1) add('photos_none');   // no photos at all is blocked; a skip can only stand in for ONE of the two
+    else if (b < 1) { if (skOk && skOk.side === 'before' && !i.afterSkippedOnWO) skipOut = skOk; else add('before'); }
+    else if (a < 1) { if (skOk && skOk.side === 'after') skipOut = skOk; else if (!i.afterSkippedOnWO) add('after'); }
+  }
+  if (String(i.description || '').replace(/\s+/g, ' ').trim().length < INVOICE_V2_MIN_DESC) add('desc');
+  (i.receipts || []).forEach((r, idx) => { if (r.pay === 'reimburse' && r.amount > 0 && !r.hasImage) add('receipt', { n: idx + 1, id: r.id }); });
+  if (i.type === 'hourly') {
+    if (!i.entryCount) add('no_visits');
+    if (i.rateMissing) add('rate');
+  } else {
+    if (!i.hasApprovedEstimate) add('no_estimate');
+    else {
+      (i.estLines || []).forEach((ln, idx) => { const it = Array.isArray(i.estItems) ? i.estItems[idx] : null; if (!it || it.done !== true) add('est_item', { n: idx + 1, desc: String((ln && ln.desc) || '') }); });
+      if (!(parseFloat(i.flat) > 0)) add('flat_amount');
+    }
+    if (i.hasApprovedEstimate && i.estTotal > 0 && parseFloat(i.flat) > i.estTotal + 0.004) reasons.push('raise');
+    if ((i.receipts || []).some(r => r.pay === 'reimburse' && r.amount > 0)) reasons.push('own_money_flat');
+  }
+  if (i.ceiling > 0 && i.total > i.ceiling + 0.004) reasons.push('ceiling');
+  const needsReview = reasons.length > 0;
+  if (needsReview && String(i.reason || '').trim().length < 3) add('reason');
+  return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skip: skipOut };
+}
+// PURE (Done #8, last clause). Receipt rows that share one photo (Source_File_ID) and are charged on 2+ jobs for more than the photo's receipt total.
+function invoiceV2SharedReceiptWarnings(receiptRows) {
+  const groups = {};
+  for (const r of receiptRows || []) {
+    const f = String(r.Source_File_ID || '').trim();
+    if (!f || String(r.Active || '').toUpperCase() === 'FALSE') continue;
+    (groups[f] = groups[f] || []).push(r);
+  }
+  const out = [];
+  for (const f of Object.keys(groups)) {
+    const g = groups[f];
+    const total = Math.max(0, ...g.map(r => parseFloat(r.Receipt_Total) || 0));
+    const wos = [...new Set(g.map(r => String(r.WO_ID || '')).filter(Boolean))];
+    const charged = invoiceV2Round(g.reduce((t, r) => t + (parseFloat(r.Amount) || 0), 0));
+    if (total > 0 && wos.length >= 2 && charged > total + 0.004) out.push({ source_file_id: f, receipt_total: total, charged, wo_ids: wos, receipt_ids: g.map(r => String(r.ID)) });
+  }
+  return out;
+}
+function invoiceV2Refuse(status, code, en, es, extra) { return json(Object.assign({ error: en, error_es: es, code }, extra || {}), status); }
+function invoiceV2MissingResponse(missing) {
+  return invoiceV2Refuse(422, 'invoice_incomplete', 'This invoice is not ready: ' + missing.map(m => m.en + (m.desc ? ' (' + m.desc + ')' : '')).join(' '), 'Esta factura no está lista: ' + missing.map(m => m.es + (m.desc ? ' (' + m.desc + ')' : '')).join(' '), { missing });
+}
+const INVOICE_V2_RELOAD = ['Your page is out of date. Reload it and send the invoice again.', 'Su página está desactualizada. Recárguela y envíe la factura otra vez.'];
+// Reads everything, validates, and returns { response } (a refusal) or { fields, timeIds, receiptIds, status, check, wo, vendor, bills, hub }.
+// replaceBill = the existing bill row when this is an edit (its own hours / receipts are not "taken").
+async function invoiceV2Plan(env, body, replaceBill) {
+  const vendorId = String(body.Vendor_ID || body.vendor_id || '').trim(), woId = String(body.WO_ID || body.wo_id || '').trim();
+  const hub = String(body.Entered_By || '').toLowerCase() === 'hub';
+  const type = String(body.Bill_Type || '').toLowerCase();
+  if (type !== 'hourly' && type !== 'flat') return { response: invoiceV2Refuse(422, 'bill_type', 'Choose Hourly or Flat.', 'Elija Por hora o Precio fijo.') };
+  const [wos, vendors, estimates, entries, receipts, bills] = await fetchTabs(env, ['Work_Orders', 'Vendors', 'Estimates', 'Time_Entries', 'Receipts', 'Vendor_Bills']);
+  const wo = findWO(wos, woId);
+  if (!wo) return { response: json({ error: 'WO not found' }, 404) };
+  const vendor = vendors.find(v => String(v.ID) === vendorId);
+  if (!vendor) return { response: json({ error: 'Vendor not found' }, 404) };
+  const selfId = replaceBill ? String(replaceBill.ID) : '';
+  const wantT = parseIdList(body.time_entry_ids), wantR = parseIdList(body.receipt_ids);
+  const liveOther = bills.filter(b => String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.ID) !== selfId);
+  const takenReceipt = {};
+  liveOther.forEach(b => parseIdList(b.Receipt_IDs).forEach(id => { takenReceipt[id] = String(b.ID); }));
+  const pickT = [], pickR = [], conflicts = [];
+  for (const id of wantT) {
+    const e = entries.find(x => String(x.ID) === id);
+    if (!e || String(e.WO_ID) !== woId || String(e.Role) !== 'vendor' || String(e.Entered_By_ID) !== vendorId || String(e.Active || '').toUpperCase() === 'FALSE') { conflicts.push({ id, why: 'not_found' }); continue; }
+    const bid = String(e.Bill_ID || '').trim();
+    if (bid && bid !== selfId) { const owner = bills.find(b => String(b.ID) === bid); if (owner && String(owner.Active || '').toUpperCase() !== 'FALSE') { conflicts.push({ id, why: 'in_bill', bill_id: bid }); continue; } }
+    if (!bid && invoiceV2OldBillFor(e, bills)) { conflicts.push({ id, why: 'old_bill' }); continue; }
+    pickT.push(e);
+  }
+  for (const id of wantR) {
+    const r = receipts.find(x => String(x.ID) === id);
+    if (!r || String(r.WO_ID) !== woId || String(r.Role) !== 'vendor' || String(r.Added_By_ID) !== vendorId || String(r.Active || '').toUpperCase() === 'FALSE' || receiptIsNonBilling(r)) { conflicts.push({ id, why: 'not_found', kind: 'receipt' }); continue; }
+    if (takenReceipt[id]) { conflicts.push({ id, why: 'in_bill', bill_id: takenReceipt[id], kind: 'receipt' }); continue; }
+    pickR.push(r);
+  }
+  if (conflicts.length) {
+    // A double-tap: every conflict sits in one bill this vendor sent in the last 2 minutes with the same total -> that bill is the answer.
+    const ids = [...new Set(conflicts.map(c => c.bill_id || ''))];
+    if (!replaceBill && ids.length === 1 && ids[0] && conflicts.every(c => c.why === 'in_bill')) {
+      const prior = bills.find(b => String(b.ID) === ids[0]);
+      if (prior && String(prior.Vendor_ID) === vendorId && Date.now() - (Date.parse(prior.Submitted_At || '') || 0) < 120000) return { response: json({ success: true, duplicate: true, id: String(prior.ID), status: String(prior.Status || '') }) };
+    }
+    return { response: invoiceV2Refuse(409, 'items_unavailable', 'Some hours or receipts on this invoice are not available any more (already on another invoice, or removed). Reload the page.', 'Algunas horas o recibos de esta factura ya no están disponibles (ya están en otra factura, o se quitaron). Recargue la página.', { conflicts }) };
+  }
+  const calc = invoiceV2Compute({ type, entries: pickT, receipts: pickR, vendorRate: vendor.Hourly_Rate, flat: body.Flat_Rate, truck: body.Truck_Stock });
+  if (body.Total !== undefined && body.Total !== null && body.Total !== '' && Math.abs(invoiceV2Round(body.Total) - calc.total) > 0.009) {
+    return { response: invoiceV2Refuse(422, 'total_changed', 'The total changed since your page loaded. Reload the page and check the invoice.', 'El total cambió desde que cargó su página. Recargue y revise la factura.', { computed_total: calc.total }) };
+  }
+  if (type === 'hourly' && calc.rateMissing && pickT.length) await softFail(env, 'invoiceV2:rateMissing', new Error('vendor ' + vendorId + ' has no hourly rate'), { severity: 'P2', ref: vendorId, source: 'config', context: 'a v2 hourly invoice was blocked because neither the visit nor the vendor has an hourly rate' });
+  const approved = invoiceV2NewestApproved(woId, estimates);
+  const estLines = approved ? parseJsonCell(approved.Line_Items, [], { env, where: 'invoiceV2Plan:Line_Items', ref: String(approved.ID || ''), severity: 'P1' }) : [];
+  const lines = Array.isArray(estLines) ? estLines.map(l => ({ desc: String((l && (l.desc || l.description || l.name)) || ''), amount: invoiceV2Round(l && l.amount) })) : [];
+  let photos = null;
+  try { const att = (await fetchTab(env, 'Attachments')).filter(a => String(a.WO_ID) === woId && String(a.Active || '').toUpperCase() !== 'FALSE'); photos = { before: att.filter(a => String(a.File_Type || '').toLowerCase() === 'before').length, after: att.filter(a => String(a.File_Type || '').toLowerCase() === 'after').length }; }
+  catch (e) { await softFail(env, 'invoiceV2Plan:Attachments', e, { severity: 'P1', ref: woId, source: 'read', context: 'the photo list could not be read for a v2 invoice' }); photos = null; }
+  const skipIn = body.photo_skip && typeof body.photo_skip === 'object' ? body.photo_skip : null;
+  const check = invoiceV2Check({
+    type, total: calc.total, flat: body.Flat_Rate, estTotal: approved ? invoiceV2Round(estimateSubtotalOf(approved, env)) : 0, hasApprovedEstimate: !!approved, estLines: lines,
+    estItems: Array.isArray(body.estimate_items) ? body.estimate_items : [], ceiling: vendorBillCeilingV2(wo, estimates, env), reason: body.increase_reason,
+    entryCount: pickT.length, rateMissing: calc.rateMissing, description: body.Invoice_Description,
+    receipts: calc.receiptsJson.map((r, idx) => ({ id: r.id, amount: r.amount, pay: r.pay, hasImage: !!(String(pickR[idx].Source_File_ID || '').trim() || String(pickR[idx].Source_File_URL || '').trim()) })),
+    photos, afterSkippedOnWO: String(wo.After_Photo_Skip || '').trim() !== '', skip: skipIn, photoCheckFailedFlag: body.photo_check_failed === true,
+    openChecklist: checklistUnresolvedItems(wo.Checklist, env, wo.ID), jobDone: WOStatus.inSet('DONE_THROUGH_PAID', wo.Status),
+  });
+  // Brett's own entries (Hub) are never hard-blocked when he says "Save anyway", and he never waits on himself.
+  if (!check.ok && !(hub && body.save_anyway === true)) return { response: invoiceV2MissingResponse(check.missing) };
+  const status = check.needsReview && !hub ? 'waiting_review' : 'submitted';
+  const now = new Date();
+  const fields = {
+    WO_ID: woId, Vendor_ID: vendorId, Vendor_Name: String(body.Vendor_Name || vendor.Company || vendor.Name || [vendor.First_Name, vendor.Last_Name].filter(Boolean).join(' ') || ('Vendor ' + vendorId)),
+    Bill_Type: type, Hours: String(calc.hours), Rate: String(calc.rate), Labor_Total: calc.labor.toFixed(2), Flat_Rate: calc.flat.toFixed(2),
+    Truck_Stock: calc.truck.toFixed(2), Truck_Desc: String(body.Truck_Desc || ''),
+    Receipts_JSON: JSON.stringify(calc.receiptsJson), Receipts_Total: calc.receiptsTotal.toFixed(2), Receipts_Reimburse_Total: calc.reimburseTotal.toFixed(2), Total: calc.total.toFixed(2),
+    Notes: String(body.Notes || ''), Invoice_Description: String(body.Invoice_Description || '').trim(), Entered_By: hub ? 'hub' : String(body.Entered_By || ''),
+    Status: status, Submitted_At: now.toISOString(), Created_Date: now.toISOString().split('T')[0],
+    Receipt_IDs: pickR.map(r => String(r.ID)).join(','),
+    Estimate_Items_JSON: JSON.stringify(type === 'flat' ? lines.map((l, idx) => ({ desc: l.desc, amount: l.amount, done: !!(Array.isArray(body.estimate_items) && body.estimate_items[idx] && body.estimate_items[idx].done === true) })) : []),
+    Increase_Reason: check.needsReview ? String(body.increase_reason || '').trim() : '', Review_Decision: '', Review_Note: '', Reviewed_At: '',
+    Photo_Skip_JSON: check.skip ? JSON.stringify({ side: check.skip.side, reason: check.skip.reason, note: String(check.skip.note).trim() }) : '', Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
+  };
+  ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method'].forEach(k => { if (body[k]) fields[k] = String(body[k]); });
+  return { fields, timeIds: pickT.map(e => String(e.ID)), receiptIds: pickR.map(r => String(r.ID)), status, check, wo, vendor, bills, hub };
+}
+// Re-read Time_Entries and confirm each id carries `billId` (or '' when releasing).
+async function invoiceV2VerifyLinks(env, ids, billId) {
+  if (!ids.length) return [];
+  invalidateTabCache('Time_Entries');
+  const rows = await fetchTab(env, 'Time_Entries');
+  return ids.filter(id => { const r = rows.find(x => String(x.ID) === String(id)); return !r || String(r.Bill_ID || '').trim() !== String(billId || ''); });
+}
+async function invoiceV2Unlink(env, billId, keepIds) {
+  const rows = await fetchTab(env, 'Time_Entries');
+  const drop = rows.filter(r => String(r.Bill_ID || '').trim() === String(billId) && keepIds.indexOf(String(r.ID)) < 0).map(r => String(r.ID));
+  for (const id of drop) await updateRowVerified(env, 'Time_Entries', id, { Bill_ID: '' });
+  return drop;
+}
+// The v2 branch of POST /vendor-bill/add. Returns null when this call is not a v2 call (today's path runs), else a Response.
+async function invoiceV2Add(env, body) {
+  const vendorId = String(body.Vendor_ID || body.vendor_id || '').trim(), woId = String(body.WO_ID || body.wo_id || '').trim();
+  if (!vendorId || !woId) return null;
+  const hub = String(body.Entered_By || '').toLowerCase() === 'hub';
+  if (!(await isInvoiceV2(env, vendorId))) return null;
+  if (hub && body.invoice_v2 !== true) return null;                                   // Brett's old-style Hub entry keeps today's path
+  if (!hub && body.invoice_v2 !== true) return invoiceV2Refuse(422, 'stale_page', INVOICE_V2_RELOAD[0], INVOICE_V2_RELOAD[1]);   // D27: an old page posting an old-style bill
+  const gate = await bidGroupWriteBlock(env, woId, 'vendor bills', 'facturas', '/vendor-bill/add');
+  if (gate) return json({ error: gate.message, code: 'bid_group_cancelled', refusal_logged: gate.logged }, 409);
+  const plan = await invoiceV2Plan(env, body, null);
+  if (plan.response) return plan.response;
+  try { await ensureColumns(env, 'Vendor_Bills', INVOICE_V2_BILL_COLUMNS.concat(['Submitted_At', 'Receipts_Reimburse_Total'], Object.keys(plan.fields).filter(k => ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method', 'Invoice_Description'].includes(k)))); }
+  catch (e) { return invoiceV2Refuse(500, 'columns', 'The invoice was not saved (the sheet could not be prepared). Try again.', 'La factura no se guardó (no se pudo preparar la hoja). Intente de nuevo.'); }
+  const res = await addRow(env, 'Vendor_Bills', plan.fields);
+  let billId = '';
+  try { const j = await res.clone().json(); billId = String((j && j.id) || ''); } catch (e) { await softFail(env, 'invoiceV2Add:newId', e, { severity: 'P1', ref: woId, source: 'parse' }); }
+  if (!billId) return invoiceV2Refuse(500, 'save_failed', 'The invoice was not saved. Try again.', 'La factura no se guardó. Intente de nuevo.');
+  // D26: bill row, then hours, then re-read. Any failure takes the new bill back out so nothing live keeps hours that are still offered.
+  let problem = '';
+  try {
+    if (plan.timeIds.length) { await linkTimeEntriesToBill(env, plan.timeIds, billId, woId); const bad = await invoiceV2VerifyLinks(env, plan.timeIds, billId); if (bad.length) problem = 'hours not linked: ' + bad.join(','); }
+    if (!problem) {
+      invalidateTabCache('Vendor_Bills');
+      const back = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === billId);
+      if (!back || String(back.Status) !== plan.status || String(back.Receipt_IDs || '') !== plan.fields.Receipt_IDs || Math.abs(invoiceV2Round(back.Total) - invoiceV2Round(plan.fields.Total)) > 0.004) problem = 'the saved bill does not match what was sent';
+    }
+  } catch (e) { problem = String((e && e.message) || e).slice(0, 200); }
+  if (problem) {
+    let undone = true;
+    try { await updateRowVerified(env, 'Vendor_Bills', billId, { Active: 'FALSE' }); await invoiceV2Unlink(env, billId, []); } catch (e) { undone = false; await softFail(env, 'invoiceV2Add:rollback', e, { severity: 'P0', ref: billId, source: 'write', context: 'a v2 invoice failed to save cleanly AND could not be taken back out: bill ' + billId + ' needs a manual check' }); }
+    await softFail(env, 'invoiceV2Add:verify', new Error(problem), { severity: 'P1', ref: billId, source: 'write', context: 'a v2 invoice was rolled back (' + (undone ? 'bill voided, hours released' : 'ROLLBACK FAILED') + ')' });
+    return invoiceV2Refuse(500, 'save_failed', 'The invoice was not saved. Nothing was billed. Try again.', 'La factura no se guardó. No se cobró nada. Intente de nuevo.');
+  }
+  try {   // same as today: sending an invoice moves a not-yet-complete job to Complete (a Hub "Save anyway" can reach here)
+    if (WOStatus.sets.FIELD_OPEN.includes(plan.wo.Status)) await updateWOFields(env, woId, { Status: 'Complete', Completed_Date: plan.wo.Completed_Date || new Date().toISOString().split('T')[0] });
+  } catch (e) { await softFail(env, 'invoiceV2Add:markComplete', e, { severity: 'P1', ref: woId, source: 'write', context: 'the bill saved but the Work Order was not moved to Complete' }); }
+  if (plan.status === 'submitted') {   // a bill waiting on Brett is not payable yet, so no QuickBooks match and no "received" email until he approves
+    try { await autoMatchVendorToQbo(env, vendorId, '/vendor-bill/add'); } catch (e) { await softFail(env, 'invoiceV2Add:qboMatch', e, { severity: 'P1', ref: vendorId, source: 'qbo', context: 'the bill saved but the vendor could not be matched to QuickBooks' }); }
+    try { await sendVendorInvoiceConfirmationEmail(env, plan.fields); } catch (e) { /* silent-ok: the confirmation email reports its own failure at P0 */ }
+  }
+  return json({ success: true, id: billId, status: plan.status, waiting_review: plan.status === 'waiting_review', reasons: plan.check.reasons, total: plan.fields.Total, photo_check_failed: plan.check.photoCheckFailed });
+}
+// POST /vendor-bill/replace { bill_id, ...same body as /vendor-bill/add }. Rewrites the SAME row (never a second bill), re-links hours and receipts, re-runs the rules.
+async function invoiceV2Replace(env, body) {
+  const billId = String((body && body.bill_id) || '').trim();
+  if (!billId) return json({ error: 'bill_id required' }, 400);
+  invalidateTabCache('Vendor_Bills');
+  const bill = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === billId);
+  if (!bill) return json({ error: 'No vendor bill ' + billId }, 404);
+  const vendorId = String(body.Vendor_ID || body.vendor_id || bill.Vendor_ID || '').trim();
+  if (String(bill.Vendor_ID) !== vendorId || String(bill.WO_ID) !== String(body.WO_ID || body.wo_id || bill.WO_ID)) return invoiceV2Refuse(403, 'not_yours', 'This invoice is not yours.', 'Esta factura no es suya.');
+  if (!(await isInvoiceV2(env, vendorId)) || !invoiceV2IsV2Bill(bill)) return invoiceV2Refuse(409, 'not_v2', 'This invoice cannot be edited here.', 'Esta factura no se puede editar aquí.');
+  if (body.invoice_v2 !== true) return invoiceV2Refuse(422, 'stale_page', INVOICE_V2_RELOAD[0], INVOICE_V2_RELOAD[1]);
+  const locked = invoiceV2LockedReason(bill, await fetchTab(env, 'Invoice_Review'));
+  if (locked) return invoiceV2Refuse(409, 'bill_locked', 'Message Brett to change this.', 'Escríbale a Brett para cambiar esto.', { reason: locked });
+  body.WO_ID = String(bill.WO_ID); body.Vendor_ID = vendorId;
+  const plan = await invoiceV2Plan(env, body, bill);
+  if (plan.response) return plan.response;
+  const before = {}; Object.keys(plan.fields).forEach(k => { before[k] = String(bill[k] == null ? '' : bill[k]); });
+  try { await ensureColumns(env, 'Vendor_Bills', INVOICE_V2_BILL_COLUMNS); } catch (e) { return invoiceV2Refuse(500, 'columns', 'The change was not saved. Try again.', 'El cambio no se guardó. Intente de nuevo.'); }
+  // Re-read the status right before writing (D26): if Brett decided while the vendor was editing, nothing is overwritten.
+  invalidateTabCache('Vendor_Bills');
+  const fresh = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === billId);
+  if (!fresh || String(fresh.Status) !== String(bill.Status) || String(fresh.Review_Decision || '') !== String(bill.Review_Decision || '')) return invoiceV2Refuse(409, 'bill_changed', 'This invoice just changed. Reload the page.', 'Esta factura acaba de cambiar. Recargue la página.');
+  const fields = Object.assign({}, plan.fields); delete fields.WO_ID; delete fields.Vendor_ID;
+  let problem = '';
+  try {
+    await updateRowVerified(env, 'Vendor_Bills', billId, fields);
+    await invoiceV2Unlink(env, billId, plan.timeIds);
+    if (plan.timeIds.length) { await linkTimeEntriesToBill(env, plan.timeIds, billId, String(bill.WO_ID)); const bad = await invoiceV2VerifyLinks(env, plan.timeIds, billId); if (bad.length) problem = 'hours not linked: ' + bad.join(','); }
+  } catch (e) { problem = String((e && e.message) || e).slice(0, 200); }
+  if (problem) {
+    let restored = true;
+    try { const old = {}; Object.keys(fields).forEach(k => { old[k] = before[k]; }); await updateRowVerified(env, 'Vendor_Bills', billId, old); } catch (e) { restored = false; }
+    await softFail(env, 'invoiceV2Replace:verify', new Error(problem), { severity: restored ? 'P1' : 'P0', ref: billId, source: 'write', context: 'an edit of a v2 invoice failed (' + (restored ? 'the old invoice was put back' : 'COULD NOT PUT THE OLD INVOICE BACK: check bill ' + billId) + ')' });
+    return invoiceV2Refuse(500, 'save_failed', 'The change was not saved. Try again.', 'El cambio no se guardó. Intente de nuevo.');
+  }
+  return json({ success: true, id: billId, replaced: true, status: plan.status, waiting_review: plan.status === 'waiting_review', reasons: plan.check.reasons, total: plan.fields.Total });
+}
+// PURE-ish: why a bill can no longer be edited by the vendor ('' = editable). Locked once Brett approved it or it sits in Invoice_Review.
+function invoiceV2LockedReason(bill, invoiceReviewRows) {
+  if (INVOICE_V2_EDITABLE_STATUSES.indexOf(String(bill.Status || '').toLowerCase()) < 0) return 'status ' + String(bill.Status || '');
+  if (String(bill.Review_Decision || '').toLowerCase() === 'approve') return 'approved';
+  if ((invoiceReviewRows || []).some(r => String(r.Bill_ID) === String(bill.ID) && String(r.Active || '').toUpperCase() !== 'FALSE')) return 'in_invoice_review';
+  return '';
+}
+// POST /vendor-bill/withdraw { bill_id, WO_ID, Vendor_ID } — a DECLINED bill only: void it and release its hours and receipts.
+async function invoiceV2Withdraw(env, body) {
+  const billId = String((body && body.bill_id) || '').trim();
+  if (!billId) return json({ error: 'bill_id required' }, 400);
+  invalidateTabCache('Vendor_Bills');
+  const bill = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === billId);
+  if (!bill) return json({ error: 'No vendor bill ' + billId }, 404);
+  const vendorId = String(body.Vendor_ID || body.vendor_id || bill.Vendor_ID || '').trim();
+  if (String(bill.Vendor_ID) !== vendorId) return invoiceV2Refuse(403, 'not_yours', 'This invoice is not yours.', 'Esta factura no es suya.');
+  if (String(bill.Active || '').toUpperCase() === 'FALSE') return json({ success: true, id: billId, unchanged: true });
+  if (String(bill.Status || '').toLowerCase() !== 'declined' || !invoiceV2IsV2Bill(bill)) return invoiceV2Refuse(409, 'not_declined', 'Only a declined invoice can be withdrawn.', 'Solo se puede retirar una factura rechazada.');
+  try { await updateRowVerified(env, 'Vendor_Bills', billId, { Active: 'FALSE' }); await invoiceV2Unlink(env, billId, []); }
+  catch (e) { await softFail(env, 'invoiceV2Withdraw', e, { severity: 'P1', ref: billId, source: 'write', context: 'a declined invoice could not be fully withdrawn' }); return invoiceV2Refuse(500, 'save_failed', 'The invoice was not withdrawn. Try again.', 'La factura no se retiró. Intente de nuevo.'); }
+  return json({ success: true, id: billId, withdrawn: true });
+}
+// POST /vendor-bill/review { bill_id, decision:'approve'|'decline', note } — ADMIN ONLY (in no ROLE_SCOPES list).
+// approve -> Status submitted (flows as today); decline -> Status declined + note (the vendor sees it). One text to the vendor per decision, in their language.
+async function invoiceV2Review(env, body) {
+  const billId = String((body && body.bill_id) || '').trim(), decision = String((body && body.decision) || '').toLowerCase(), note = String((body && body.note) || '').trim();
+  if (!billId) return json({ error: 'bill_id required' }, 400);
+  if (decision !== 'approve' && decision !== 'decline') return json({ error: "decision must be 'approve' or 'decline'" }, 400);
+  if (decision === 'decline' && note.length < 3) return json({ error: 'A note is required when declining (the vendor reads it).' }, 400);
+  invalidateTabCache('Vendor_Bills');
+  const bill = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === billId);
+  if (!bill) return json({ error: 'No vendor bill ' + billId }, 404);
+  if (String(bill.Active || '').toUpperCase() === 'FALSE') return json({ error: 'Bill ' + billId + ' is voided.' }, 409);
+  const st = String(bill.Status || '').toLowerCase(), dec = String(bill.Review_Decision || '').toLowerCase();
+  if (st !== 'waiting_review') {
+    if (dec === decision && (st === 'submitted' || st === 'declined')) return json({ success: true, id: billId, status: st, unchanged: true, sms_sent: false });   // already decided: nothing written, nothing sent
+    return json({ error: 'Bill ' + billId + ' is not waiting for review (status ' + (bill.Status || 'blank') + ').', code: 'not_waiting' }, 409);
+  }
+  const fields = { Status: decision === 'approve' ? 'submitted' : 'declined', Review_Decision: decision, Review_Note: note, Reviewed_At: new Date().toISOString() };
+  try { await ensureColumns(env, 'Vendor_Bills', INVOICE_V2_BILL_COLUMNS); await updateRowVerified(env, 'Vendor_Bills', billId, fields); }
+  catch (e) { await softFail(env, 'invoiceV2Review:write', e, { severity: 'P1', ref: billId, source: 'write', context: 'the decision on a waiting invoice did not save; no text was sent' }); return json({ error: 'The decision did not save. Nothing was sent. Try again.' }, 500); }
+  let sms = { sent: false, reason: 'not attempted' };
+  try { sms = await notifyVendorTemplated(env, decision === 'approve' ? 'vendor_bill_review_approved' : 'vendor_bill_review_declined', String(bill.WO_ID), String(bill.Vendor_ID)); }
+  catch (e) { sms = { sent: false, error: String((e && e.message) || e) }; }
+  const smsFailed = !(sms && sms.sent);
+  if (smsFailed) await softFail(env, 'invoiceV2Review:sms', new Error((sms && (sms.error || sms.reason)) || 'text not sent'), { severity: 'P1', ref: billId, source: 'send', context: 'the vendor was NOT texted about the ' + decision + ' of bill ' + billId + ' (they see it in the portal); it is not retried' });
+  return json({ success: true, id: billId, status: fields.Status, sms_sent: !smsFailed, sms_failed: smsFailed, sms_reason: smsFailed ? String((sms && (sms.error || sms.reason)) || '') : '' });
+}
+
 async function addVendorBill(env, body) {
+  // Dec 1 2026 (vendor invoice v2): a vendor listed in Config vendor_invoice_v2 gets the v2 rules; everyone else falls straight through to the code below, unchanged.
+  { const _v2 = await invoiceV2Add(env, body); if (_v2) return _v2; }
   { const _blk = await bidGroupWriteBlock(env, body.WO_ID || body.wo_id, 'vendor bills', 'facturas', '/vendor-bill/add'); if (_blk) return json({ error: _blk.message, code: 'bid_group_cancelled', refusal_logged: _blk.logged }, 409); }
   // Vendor_Bills stores Created_Date as a date only, so the finest duplicate window
   // available here is the same day: same job, same vendor, same total, same day, still
