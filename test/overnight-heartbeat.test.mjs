@@ -181,7 +181,7 @@ t('wiring: GET /heartbeat/latest is routed', /path === '\/heartbeat\/latest'\)\s
 t('wiring: NOT in the staging-safe list (staging never emails a heartbeat)', !/SCHED_STAGING_SAFE_JOBS = \[[^\]]*overnight_heartbeat/.test(wsrc));
 const gs = fs.readFileSync(root + 'apps-script/hub-scheduler/HubScheduler.gs', 'utf8');
 t('wiring: Apps Script JOBS table has the row', /name: 'overnight_heartbeat',\s+run: 'hub', at: '06:45'/.test(gs));
-t('wiring: the home status file is read from the private data repo (WATCH_REPO) at home/status.json, the file the home runner writes', /const HB_HOME_API = 'https:\/\/api\.github\.com\/repos\/' \+ WATCH_REPO \+ '\/contents\/home\/status\.json'/.test(wsrc) && /const WATCH_REPO = 'brett332\/data'/.test(wsrc));
+t('wiring: the home status file is read from the private data repo (WATCH_REPO) at home/status.json, the file the home runner writes', /'https:\/\/api\.github\.com\/repos\/' \+ WATCH_REPO \+ '\/contents\/home\/status\.json'/.test(block) && /const WATCH_REPO = 'brett332\/data'/.test(wsrc));
 t('wiring: the heartbeat names no portal role scope (admin / read-only token only, like /failures/open)', (() => { const i = wsrc.indexOf('const ROLE_SCOPES'); return i < 0 ? true : !wsrc.slice(i, wsrc.indexOf('};', i) + 2).includes('heartbeat'); })());
 t('wiring: scheduler describes the job in the dry-run list (SCHED_PF_WHAT)', /overnight_heartbeat: 'builds the one morning report/.test(wsrc));
 t('wiring: the report text carries no money words (portal money rule)', !/markup|profit|profit margin|invoice amount/i.test(block));
