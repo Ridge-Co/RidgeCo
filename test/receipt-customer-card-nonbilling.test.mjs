@@ -37,7 +37,7 @@ const _rcNorm = s => String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').r
 
 const code = [grab('receiptIsNonBilling'), grab('nonBillingReceiptIdsAmong', true), grab('addReceipt', true), grab('qbBatchQueuedNote'), grab('receiptRowIsCustomerCard'), grab('receiptAttachOnly', true), grab('receiptReconConfirm', true),
   grab('listReceipts', true), grab('invoiceV2SharedReceiptWarnings'), grab('invoiceV2Round'), grab('scopeMaterialsBudgetSummary'), grab('receiptReconSearch', true)].join('\n');
-const W = new Function('json', 'fetchTab', 'addRow', 'updateRow', 'ensureColumns', 'findRecentDuplicate', 'appendReceiptToInvoiceReview', 'sendReceiptsToQBEmail', 'scopeCoveringSignatureForWO', 'logTelemetry', '_rcNorm',
+const W = new Function('json', 'fetchTab', 'addRow', 'updateRow', 'ensureColumns', 'findRecentDuplicate', 'appendReceiptToInvoiceReview', 'sendReceiptsToQBEmail', 'scopeCoveringSignatureForWO', 'logTelemetry', '_rcNorm', 'softFail',
   code + '\nreturn { receiptIsNonBilling, nonBillingReceiptIdsAmong, addReceipt, receiptAttachOnly, receiptReconConfirm, listReceipts, scopeMaterialsBudgetSummary, receiptReconSearch };')(
   json, fetchTab, addRow, updateRow, ensureColumns, findRecentDuplicate, appendReceiptToInvoiceReview, sendReceiptsToQBEmail, scopeCoveringSignatureForWO, logTelemetry, _rcNorm);
 const env = {};
