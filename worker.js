@@ -10543,7 +10543,7 @@ async function createWorkOrder(env, body) {
 // 500 (the poller keeps retrying + emails Brett), and an SMS that did not go out is recorded and
 // returned as sms_sent:false (the poller emails Brett on that too).
 const INTAKE_TAB = 'Intake_Queue';
-const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At','Tenant_ID','From_Last4','Media_JSON','Suggested_Trade','Reviewed_By','Reviewed_At','Possible_Dup_Of'];   // the last seven: queue #109 (tenant texts), added additively by ensureColumns
+const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At','Tenant_ID','From_Last4','Media_JSON','Suggested_Trade','Reviewed_By','Reviewed_At','Possible_Dup_Of','Kind','Pair_ID'];   // the seven after Processed_At: queue #109 (tenant texts), added additively by ensureColumns; Kind, Pair_ID: Buildium notice pairing (B-103)
 let _intakeTabReady = false;
 const INTAKE_MAX_BODY = 60000;   // a real Buildium email is ~3-8KB; anything bigger is parked, never run through the parsers
 
