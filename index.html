@@ -319,6 +319,8 @@ window.addEventListener('pageshow', function(e){
   @media (hover: hover) { select[size] option:hover { background: var(--accent) !important; color: #fff !important; } }
   select[size] option { padding: 6px 10px; }
   @media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } .stats-row { grid-template-columns: repeat(2, 1fr); } .wo-right { flex-direction: column; gap: 4px; } }
+  .w9-open{flex:1 1 140px}
+  @media (min-width:700px){.w9-open{flex:0 0 180px}}
 </style>
 <style id="mobile-input-font">
 /* Ops_Build_Queue #96 (Oct 9 2026): inputs must be >=16px on touch screens or Android/iOS zoom the page on focus. Mouse/desktop density unchanged. */
@@ -575,6 +577,7 @@ window.addEventListener('pageshow', function(e){
       <button class="btn secondary" onclick="window.open('vendor-setup.html','_blank')" title="Opens a full page with a contact-card upload — same link you can send to a new vendor">+ Add Vendor (full page / shareable link)</button>
     </div>
     <div id="vendors-pending-section"></div>
+    <div id="vendors-w9-section"></div>
     <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-bottom:10px"><input type="checkbox" id="vendor-filter-stuck" onchange="renderVendorsPage()"> Only show vendors sent a link+PIN who never logged in (follow-ups)</label>
     <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-bottom:10px"><input type="checkbox" id="vendor-filter-unwelcomed" onchange="renderVendorsPage()"> Only show vendors who haven't received a welcome message</label>
     <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-bottom:10px"><input type="checkbox" id="vendor-filter-inactive" onchange="renderVendorsPage()"> Show inactive (deactivated) vendors instead of active ones</label>
@@ -5735,6 +5738,40 @@ function openUnitDetail(propId, unitId) {
 
 
 // ── Vendors ──────────────────────────────────────────────────
+// Queue #263 (Dec 2 2026): "Missing W-9" card. Vendors paid enough this year to need a 1099-NEC but with no tax ID or W-9 on file. Read only; the worker returns presence
+// (true/false) and never a tax ID value. A failed QuickBooks read shows the error with Retry; it is never shown as "nobody missing".
+var _w9 = { loading: false, data: null, err: '' };
+function loadVendorsW9() {
+  if (_w9.loading) return;
+  _w9.loading = true; _w9.err = ''; renderVendorsW9Section();
+  api('GET', '/vendors/w9-check?t=' + Date.now()).then(function(r) {
+    _w9.loading = false;
+    if (!r || r.ok === false || r.error) { _w9.err = (r && r.error) || 'no answer'; _w9.data = null; } else { _w9.data = r; }
+    renderVendorsW9Section();
+  }).catch(function(e) { _w9.loading = false; _w9.err = e && e.message || 'request failed'; _w9.data = null; renderVendorsW9Section(); });
+}
+function renderVendorsW9Section() {
+  var el = document.getElementById('vendors-w9-section');
+  if (!el) return;
+  var wrap = function(inner) { return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px;margin-bottom:12px">' + inner + '</div>'; };
+  var title = '<div style="font-size:17px;font-weight:600;margin-bottom:6px">Missing W-9</div>';
+  if (_w9.loading) { el.innerHTML = wrap(title + '<div style="font-size:15px;color:var(--muted)"><span class="spinner"></span>Checking QuickBooks payments...</div>'); return; }
+  if (_w9.err) { el.innerHTML = wrap(title + '<div style="font-size:15px;color:var(--danger);margin-bottom:8px">Could not read QuickBooks: ' + esc(_w9.err) + '</div><button class="btn" style="min-height:44px" onclick="loadVendorsW9()">Retry</button>'); return; }
+  if (!_w9.data) { loadVendorsW9(); return; }
+  var d = _w9.data;
+  if (d.enabled === false) { el.innerHTML = ''; return; }
+  var money = function(n) { return '$' + Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 }); };
+  var meta = '<div style="font-size:13px;color:var(--muted);margin-top:8px">Counting ' + esc(String(d.year)) + ' payments of ' + money(d.threshold) + ' or more (close to the line = 75%). As of ' + esc(new Date(d.as_of).toLocaleString()) + '. Card payments are left out.</div>';
+  var extra = (d.not_linked && d.not_linked.length) ? '<div style="font-size:13px;color:var(--warn-text,#8a4b00);background:var(--warn-bg,#fdf2e2);border-radius:6px;padding:8px;margin-top:8px">Paid in QuickBooks but not linked to a Hub vendor (not checked here): ' + d.not_linked.slice(0, 6).map(function(x) { return esc(x.name) + ' ' + money(x.paid); }).join(', ') + (d.not_linked.length > 6 ? ' and ' + (d.not_linked.length - 6) + ' more' : '') + '</div>' : '';
+  if (!safeArray(d.rows).length) { el.innerHTML = wrap(title + '<div style="font-size:15px">Every vendor paid ' + money(d.threshold) + ' or more this year has a W-9 on file.</div>' + extra + meta); return; }
+  el.innerHTML = wrap(title + safeArray(d.rows).map(function(r) {
+    var what = r.status === 'check_quickbooks' ? 'not in the Hub; check QuickBooks' : 'no W-9 on file';
+    return '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--border)">' +
+      '<div style="flex:1 1 200px;min-width:0"><div style="font-size:15px;font-weight:600">' + esc(r.name) + (r.active ? '' : ' <span style="font-size:13px;color:var(--muted)">(inactive)</span>') + '</div>' +
+      '<div style="font-size:13px;color:' + (r.group === 'over' ? 'var(--danger)' : 'var(--warn-text,#8a4b00)') + '">Paid ' + money(r.paid) + ' this year - ' + what + (r.group === 'close' ? ' (close to the line)' : '') + '</div></div>' +
+      '<button class="btn secondary w9-open" style="min-height:44px" onclick="openEditVendorModal(\'' + esc(r.vendor_id) + '\')">Open vendor</button></div>';
+  }).join('') + extra + meta);
+}
 function renderVendorsPendingSection() {
   var el = document.getElementById('vendors-pending-section');
   if (!el) return;
@@ -5833,6 +5870,7 @@ function paSummary(types) {
 }
 function renderVendorsPage() {
   renderVendorsPendingSection();
+  renderVendorsW9Section();
   loadPortalAccess();
   var el = document.getElementById('vendors-list');
   var onlyUnwelcomed = !!((document.getElementById('vendor-filter-unwelcomed')||{}).checked);
