@@ -18404,7 +18404,7 @@ async function uploadFail(env, path, e, body, status) {
 function uploadIntentJson(it, extra) {
   return json(Object.assign({ ok: true, success: true, intent_id: String(it.ID), client_row_id: it.Client_Row_ID, status: it.Status || 'pending', record_type: it.Record_Type, record_id: it.Record_ID || '', file_id: it.File_ID || '' }, extra || {}));
 }
-async function uploadIntentCreate(env, f, role, sid) {
+async function uploadIntentCreate(env, f, role, sid, status) {
   const r = await addRow(env, 'Upload_Intents', {
     Client_Row_ID: f.client_row_id, Record_Type: f.record_type, Record_ID: f.record_id, Draft_ID: f.draft_id, File_Name: f.file_name, File_Type: f.file_type, Size: f.size,
     Uploader_Role: role || 'admin', Uploader_ID: role ? String(sid || '') : 'admin', Status: 'pending', File_ID: '', File_URL: '', Mime_Type: f.mime_type,
