@@ -35711,8 +35711,18 @@ async function qbRepairInvoice(env, body) {
     if (Math.abs(rebuiltTotal - owedTotal) > 0.005) {
       return json({ error: `Rebuilt lines total $${rebuiltTotal.toFixed(2)} but the invoice is for $${owedTotal.toFixed(2)}. Not touching it.` }, 409);
     }
-    if (Math.abs(Number(existing.TotalAmt || 0) - owedTotal) > 0.005) {
-      return json({ error: `The QuickBooks invoice is $${Number(existing.TotalAmt || 0).toFixed(2)} but this row says $${owedTotal.toFixed(2)}. It may have been edited in QuickBooks — sort that out first.` }, 409);
+    // Dec 2 2026, Brett: a receipt applied AFTER the invoice went out raises Customer_Total on the row (appendReceiptToInvoiceReview) but
+    // QuickBooks still shows the old total, and the invoice may already be paid or part-paid. `raise:true` is the deliberate, previewed way
+    // to bring QuickBooks up to the row. It only ever INCREASES an invoice; payments already on it are left alone and read back afterwards.
+    const raise = body.raise === true || String(body.raise).toUpperCase() === 'TRUE';
+    const existingTotal = money2(Number(existing.TotalAmt || 0));
+    if (raise) {
+      if (!(owedTotal > existingTotal + 0.004)) {
+        return json({ error: `Nothing to raise: QuickBooks shows $${existingTotal.toFixed(2)} and this row says $${owedTotal.toFixed(2)}. Raise only ever increases an invoice.` }, 409);
+      }
+    } else if (Math.abs(existingTotal - owedTotal) > 0.005) {
+      return json({ error: `The QuickBooks invoice is $${existingTotal.toFixed(2)} but this row says $${owedTotal.toFixed(2)}. It may have been edited in QuickBooks — sort that out first.`,
+        needs_raise: owedTotal > existingTotal + 0.004, qb_total: existingTotal, row_total: owedTotal }, 409);
     }
     // A paid invoice keeps its TotalAmt — only the Balance drops — so neither check above
     // catches one. Replacing the lines on a transaction that already has a payment against
