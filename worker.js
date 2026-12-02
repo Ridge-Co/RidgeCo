@@ -29865,7 +29865,7 @@ function _escHtml(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').r
 async function summarizeItemsCheap(env, items) {
   if (!Array.isArray(items) || !items.length) return [];
   try {
-    const prompt = `Given this list of purchased line items from a hardware/property-maintenance receipt, return ONLY a strict minified JSON array of short GENERALIZED category words — one per distinct item/group, e.g. "paint", "primer", "batteries", "washers", "hardware" instead of the verbatim brand/SKU/price text. Collapse near-duplicates into one entry. Items: ${JSON.stringify(items).slice(0, 2000)}`;
+    const prompt = itemsSummarizePrompt(items);
     const r = await routeAI(env, { type: 'items_summarize', prompt, maxTokens: 300, schema: true, source: 'summarizeItemsCheap' });
     const parsed = JSON.parse(String(r.result || '[]').replace(/^```json?/i, '').replace(/```$/, '').trim());
     return Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string' && x.trim()).slice(0, 15) : [];
