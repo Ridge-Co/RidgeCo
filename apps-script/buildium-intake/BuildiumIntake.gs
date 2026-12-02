@@ -177,7 +177,7 @@ function dryRunLatest() {
   for (var i = 0; i < threads.length; i++) {
     var msgs = threads[i].getMessages();
     for (var k = msgs.length - 1; k >= 0; k--) {
-      if (/Work order\s+#?\d+\s*$/i.test(msgs[k].getSubject())) {
+      if (isDetail_(msgs[k].getSubject()) || isNotice_(msgs[k].getSubject())) {
         var r = send_(msgs[k], token, true);
         Logger.log('Email: ' + msgs[k].getSubject() + ' (' + msgs[k].getDate() + ')');
         Logger.log('Hub says: ' + (r.ok ? JSON.stringify(r.json) : 'FAILED ' + r.raw));
