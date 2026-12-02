@@ -2604,6 +2604,7 @@ function _uploadOneFile(file, card, woId, propAddr, fileType, folderInfo, attemp
 // Dec 2 2026 (background photo uploads, Phase 1): the photos are written to THIS PHONE first (rc-upload-queue.js), then uploaded and attached to the work order in the
 // background, so tapping away, closing the page or reloading never loses them. A failed photo stays on screen (the bar at the bottom and its card) until it is retried.
 // The additional-work flow still uses _uploadOneFile directly (it holds File objects until Submit); that is later work.
+var _UP_CARD_CSS = 'display:inline-flex;align-items:center;gap:4px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:3px 7px;font-size:11px;color:var(--muted)';   // one look for every upload card
 var _upCards = {};   // queue row id -> the card on screen
 if (window.RCUpload) {
   RCUpload.configure({
