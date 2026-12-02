@@ -16698,7 +16698,7 @@ async function depositLink(env, body) {
 // (Time_Entries.Billable → FALSE). Review Bills pre-ticks his logged time, so without this the
 // customer would be charged for the same hours the vendor is also being charged for.
 const BACKCHARGE_TAB = 'Vendor_Backcharges';
-const BACKCHARGE_HEADERS = ['ID','WO_ID','Vendor_ID','Vendor_Name','Hours','Rate','Amount','Description','Private_Note','Time_Entry_IDs','Status','Applied_Amount','Unapplied_Amount','QB_Bill_ID','QB_Bill_Number','Created_By','Created_Date','Applied_Date','Voided_Date','Active'];
+const BACKCHARGE_HEADERS = ['ID','WO_ID','Vendor_ID','Vendor_Name','Hours','Rate','Amount','Description','Private_Note','Time_Entry_IDs','Status','Applied_Amount','Unapplied_Amount','QB_Bill_ID','QB_Bill_Number','Created_By','Created_Date','Applied_Date','Voided_Date','Active','Claim_Ref','Claim_Date'];
 const DEFAULT_BACKCHARGE_RATE = 85;
 const DEFAULT_BACKCHARGE_DESC = 'Work completed by Brett, included in estimate';
 let _backchargeTabReady = false;
