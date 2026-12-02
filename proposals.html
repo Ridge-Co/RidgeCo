@@ -799,7 +799,7 @@ load();
       b.removeChild(b.querySelectorAll('button')[0]);
       setTimeout(function(){ if (b.parentNode) b.parentNode.removeChild(b); }, left.length ? 8000 : 2500);
     }));
-    b.appendChild(btn('Discard', function(){ try { localStorage.removeItem(DKEY); } catch (e) {} if (b.parentNode) b.parentNode.removeChild(b); })); // silent-ok: storage blocked, nothing to discard
+    b.appendChild(btn('Discard', function(){ try { localStorage.removeItem(DKEY); } catch (e) { dFail = true; } if (b.parentNode) b.parentNode.removeChild(b); })); // silent-ok: storage blocked, nothing to discard
     document.body.appendChild(b);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(dOffer, 1500); });
