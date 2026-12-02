@@ -3845,13 +3845,16 @@ async function listTimeEntries(env, url) {
     // Hours rolled into a vendor bill are already being charged as that bill's labour.
     // Say so, so the billing panel doesn't add them a second time on top. A VOIDED bill
     // releases them again — otherwise voiding a mistake would strand the time forever.
-    let live = null;
+    let live = null, allBills = [];
     try {
       const bills = await fetchTab(env, 'Vendor_Bills');
+      allBills = bills;
       live = new Set(bills.filter(b => b.Active !== 'FALSE').map(b => String(b.ID)));
     } catch (e) { live = null; }
     results = results.map(r => {
       const billId = String(r.Bill_ID || '').trim();
+      // Dec 1 2026 (invoice v2, Done #7): old vendor time with no Bill_ID, where that vendor already has a live (old-style) bill on this job dated on/after the entry, reads as billed.
+      const oldBill = live === null ? '' : invoiceV2OldBillFor(r, allBills);
       return Object.assign({}, r, {
         // null (couldn't read the bills) is deliberately different from '' (read them, not
         // billed) — the panel must not treat "don't know" as "safe to charge again".
