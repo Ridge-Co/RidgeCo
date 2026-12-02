@@ -379,7 +379,7 @@ async function seedPending(db, q, amount) {
   t('single send preview warns about the deduction and about any part that did not fit', /_bcPre\.appliedTotal > 0/.test(single) && /_bcPre\.unappliedTotal > 0/.test(single) && /backcharge_total: _bcPre\.appliedTotal/.test(single));
   t('single send only looks for back-charges on a bill still to be created', /if \(!haveBill && !vendorInHousePre && vendorCost > 0 && \(vendor\.ID \|\| ir\.Vendor_ID\)\)/.test(single));
   t('combined send REFUSES (503) on an unreadable back-charge read, before the confirm writes anything', /bcReadError && !previewOnly/.test(combined) && combined.indexOf('bcReadError && !previewOnly') < combined.indexOf('// ---- CONFIRM (writes to QuickBooks) ----'));
-  t('combined send de-dupes claimed back-charges across rows', /bcClaimed/.test(combined) && /backchargeRowsFor\(env, rb\.row\.WO_ID, rb\.vendor\.ID, bcClaimed\)/.test(combined));
+  t('combined send de-dupes claimed back-charges across rows', /rb\.bcRows\.filter\(r => !bcClaimed\.has\(String\(r\.ID\)\)\)/.test(combined) && /bcClaimed\.add\(String\(it\.id\)\)/.test(combined));
   t('combined send builds back-charge lines through the same adjustments builder and marks them applied after the bill id', /\.concat\(backchargeCredits\(rb\.bcPlan\)\)/.test(combined) && combined.indexOf('backchargeMarkApplied(env, rb.bcPlan.items') > combined.indexOf("rb.billDocAssigned = (br.Bill && br.Bill.DocNumber) || '';"));
   t('combined send previews back-charges per bill', /backcharges: rb\.bcPlan\.items/.test(combined));
   const rs = wsrc.slice(wsrc.indexOf('const ROLE_SCOPES'), wsrc.indexOf('const ROLE_SCOPES') + 8000);
