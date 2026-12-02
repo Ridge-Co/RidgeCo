@@ -14943,6 +14943,25 @@ function invoiceV2MissingResponse(missing) {
 const INVOICE_V2_RELOAD = ['Your page is out of date. Reload it and send the invoice again.', 'Su página está desactualizada. Recárguela y envíe la factura otra vez.'];
 // Reads everything, validates, and returns { response } (a refusal) or { fields, timeIds, receiptIds, status, check, wo, vendor, bills, hub }.
 // replaceBill = the existing bill row when this is an edit (its own hours / receipts are not "taken").
+// PURE. A live v2 bill by the same vendor on the same job with the same type and total, sent in the last 2 minutes = a double tap (D26). `before` limits it to bills that were sent first.
+function invoiceV2RecentTwin(bills, vendorId, woId, type, total, selfId, before) {
+  const mineAt = before ? (Date.parse(before.at) || 0) : 0;
+  for (const b of bills || []) {
+    if (String(b.ID) === String(selfId || '') || String(b.Active || '').toUpperCase() === 'FALSE' || !invoiceV2IsV2Bill(b)) continue;
+    if (String(b.Vendor_ID) !== String(vendorId) || String(b.WO_ID) !== String(woId) || String(b.Bill_Type || '').toLowerCase() !== type) continue;
+    if (Math.abs(invoiceV2Round(b.Total) - invoiceV2Round(total)) > 0.004) continue;
+    const at = Date.parse(b.Submitted_At || '') || 0;
+    if (Date.now() - at > 120000) continue;
+    if (before && !(at < mineAt || (at === mineAt && String(b.ID) < String(before.id)))) continue;
+    return b;
+  }
+  return null;
+}
+// After a bill becomes payable (sent, approved by Brett, or an edit that lands on submitted): match the vendor to QuickBooks and send the "received" email. Each step reports its own failure.
+async function invoiceV2AfterPayable(env, vendorId, row, route) {
+  try { await autoMatchVendorToQbo(env, vendorId, route); } catch (e) { await softFail(env, 'invoiceV2:qboMatch', e, { severity: 'P1', ref: vendorId, source: 'qbo', context: 'the bill saved but the vendor could not be matched to QuickBooks' }); }
+  try { await sendVendorInvoiceConfirmationEmail(env, row); } catch (e) { /* silent-ok: the confirmation email reports its own failure at P0 */ }
+}
 async function invoiceV2Plan(env, body, replaceBill) {
   const vendorId = String(body.Vendor_ID || body.vendor_id || '').trim(), woId = String(body.WO_ID || body.wo_id || '').trim();
   const hub = String(body.Entered_By || '').toLowerCase() === 'hub';
