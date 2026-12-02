@@ -44359,7 +44359,7 @@ async function trashLogVisit(env, body) {
     return json(Object.assign({ success: true, visit_id: existing.ID, week_key: weekKey, merged: true }, bound ? { draft: bound } : {}));
   }
 
-  await addRow(env, 'Trash_Visits', {
+  const addResp = await addRow(env, 'Trash_Visits', {
     Property_ID: String(body.property_id), Label: p.Label,
     Visit_Date: visitDate, Week_Key: weekKey,
     Photo_Folder_ID: body.photo_folder_id || '', Photo_Folder_URL: body.photo_folder_url || '',
