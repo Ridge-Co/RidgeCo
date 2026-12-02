@@ -42505,6 +42505,7 @@ async function qbSendInvoice(env, body) {
           if (loanAdj.deduction > 0) vendorCost = +(vendorCost + loanAdj.deduction).toFixed(2);
         } else {
           billDocAssigned = (r.Bill && r.Bill.DocNumber) || '';
+          bcPosted = true;   // from here the back-charge line IS on a QuickBooks bill: never release it
           if (depCredit) await woDepositMarkApplied(env, ir.WO_ID, depCredit, { id: billId, number: billDocAssigned }, warnings, '/qb/send-invoice');
           if (adjFinal.bc.appliedTotal > 0) {
             const bcFail = await backchargeMarkApplied(env, adjFinal.bc.items, { id: billId, number: billDocAssigned });
