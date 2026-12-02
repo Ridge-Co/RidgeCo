@@ -18457,6 +18457,10 @@ async function uploadAppendTrashPhotos(env, visitId, fileIds, folder) {
         const seen = {}; const fixed = now.filter(id => { if (!dup.includes(id)) return true; if (seen[id]) return false; seen[id] = 1; return true; });
         await updateRowVerified(env, 'Trash_Visits', visitId, { Photo_File_IDs: fixed.join(',') });
       }
+      invalidateTabCache('Trash_Visits');
+      const chk = (await fetchTab(env, 'Trash_Visits')).find(x => String(x.ID) === String(visitId));
+      const have = uploadSplitIds(chk && chk.Photo_File_IDs), missing = add.filter(id => !have.includes(id));
+      if (missing.length) throw new Error('photo id(s) ' + missing.join(',') + ' were overwritten by another writer on trash visit ' + visitId);
       return { added: add.length };
     } catch (e) { lastErr = e; await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_trash_append_retry', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `visit=${visitId} attempt=${attempt} ${String((e && e.message) || e).slice(0, 300)}` }); }
   }
