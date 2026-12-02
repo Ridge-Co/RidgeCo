@@ -16781,6 +16781,46 @@ function backchargeBillState(irRows, woId, vendorId) {
   };
 }
 
+// Two-phase claim (Dec 2 2026): a back-charge is set to 'applying' (with the review row it is for) and READ BACK before the QuickBooks bill is
+// written; 'applied' only after QuickBooks returns the bill id. If the final marking fails, the row stays 'applying' and no other bill takes it.
+// One writer for claim / release / resolve: every update is checked, then the whole set is read back. Failures are returned AND logged to Ops_Telemetry.
+async function backchargeWriteVerified(env, ids, fieldsFor, verify, job) {
+  const failures = [];
+  if (!ids.length) return failures;
+  try { await backchargeTab(env); }
+  catch (e) { await logAndCollectError(env, failures, job, '/backcharge', 'tab', e); return failures; }
+  const failedIds = new Set();
+  for (const id of ids) {
+    try {
+      const res = await updateRow(env, BACKCHARGE_TAB, id, fieldsFor(id));
+      const j = await res.clone().json();
+      if (!j || !j.success || j.message) throw new Error((j && (j.error || j.message)) || 'the update did not apply');
+    } catch (e) { failedIds.add(String(id)); await logAndCollectError(env, failures, job, '/backcharge', 'backcharge ' + id, e); }
+  }
+  try {
+    const rows = await fetchTab(env, BACKCHARGE_TAB);
+    for (const id of ids) {
+      if (failedIds.has(String(id))) continue;
+      const r = rows.find(x => String(x.ID) === String(id));
+      if (!r || !verify(r)) await logAndCollectError(env, failures, job, '/backcharge', 'backcharge ' + id, new Error('read-back shows the row did not change as intended'));
+    }
+  } catch (e) { await logAndCollectError(env, failures, job, '/backcharge', 'read-back', e); }
+  return failures;
+}
+async function backchargeClaim(env, items, claimRef) {
+  const toClaim = (items || []).filter(it => it.applied > 0);
+  const byId = new Map(toClaim.map(it => [String(it.id), it]));
+  const now = new Date().toISOString();
+  return backchargeWriteVerified(env, toClaim.map(it => it.id),
+    id => { const it = byId.get(String(id)); return { Status: 'applying', Claim_Ref: String(claimRef), Claim_Date: now, Applied_Amount: it.applied.toFixed(2), Unapplied_Amount: it.unapplied.toFixed(2) }; },
+    r => r.Status === 'applying' && String(r.Claim_Ref) === String(claimRef), 'backcharge_claim');
+}
+async function backchargeRelease(env, items) {
+  const ids = (items || []).filter(it => it.applied > 0).map(it => it.id);
+  return backchargeWriteVerified(env, ids, () => ({ Status: 'pending', Claim_Ref: '', Claim_Date: '', Applied_Amount: '', Unapplied_Amount: '' }),
+    r => r.Status === 'pending' && !String(r.Claim_Ref || ''), 'backcharge_release');
+}
+
 // Marks back-charges applied AFTER their negative line is on a QuickBooks bill. Every failure is
 // returned (and logged to Ops_Telemetry) — never swallowed — and each write is read back.
 async function backchargeMarkApplied(env, items, bill) {
