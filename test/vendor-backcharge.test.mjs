@@ -389,6 +389,14 @@ async function seedPending(db, q, amount) {
   const router = wsrc.slice(wsrc.indexOf("if (path === '/backcharge/add')           return await backchargeAdd"), wsrc.indexOf("if (path === '/backcharge/add')           return await backchargeAdd") + 500);
   t('router dispatches the three POST routes to handlers', /return await backchargeAdd/.test(router) && /return await backchargeVoid/.test(router) && /return await backchargeApplyToQb/.test(router));
   t('GET /backcharges is routed', /path === '\/backcharges'\)\s+return await backchargeList/.test(wsrc));
+  // Dec 2 2026 two-phase claim (behaviour is proven end to end in test/vendor-backcharge-send-e2e.test.mjs; these pin the wiring)
+  t('claim columns exist: Claim_Ref + Claim_Date', /'Active','Claim_Ref','Claim_Date'\];/.test(wsrc));
+  t('only PENDING rows are ever picked up; applying rows ride along as .stuck for loud warnings', /String\(r\.Status \|\| ''\) === 'pending'/.test(wsrc) && /pending\.stuck = mine\.filter\(r => String\(r\.Status \|\| ''\) === 'applying'\)/.test(wsrc) && /is stuck mid-apply on bill/.test(wsrc));
+  t('single send claims BEFORE the QuickBooks token/writes and refuses 503 when the claim cannot be saved', single.indexOf('backchargeClaim(env, bcClaimItems, ir.ID)') > 0 && single.indexOf('backchargeClaim(env, bcClaimItems, ir.ID)') < single.indexOf('const token = await qbAccessToken(env)') && /could not be reserved for this bill/.test(single));
+  t('combined send claims every planned row BEFORE the QuickBooks token and refuses 503', combined.indexOf('backchargeClaim(env, rb.bcClaimItems, rb.row.ID)') > 0 && combined.indexOf('backchargeClaim(env, rb.bcClaimItems, rb.row.ID)') < combined.indexOf('const token = await qbAccessToken(env)') && /could not be reserved \(/.test(combined));
+  t('both sends release an unposted bill\'s claim and never release a posted one', /bcPosted = true;/.test(single) && /await bcReleaseUnposted\(\);/.test(single) && /rb\.bcPosted = true;/.test(combined) && /await bcReleaseUnposted\(rb\);/.test(combined));
+  t('resolve route is dispatched, admin-only (no scope / public / prod-write listing)', /return await backchargeResolve/.test(router + wsrc.slice(wsrc.indexOf("'/backcharge/resolve'") - 100, wsrc.indexOf("'/backcharge/resolve'") + 200)) && !/backcharge\/resolve/.test(rs) && !/backcharge\/resolve/.test(prodPaths));
+  t('void refuses a stuck (applying) row', /row\.Status === 'applying'/.test(wsrc.slice(wsrc.indexOf('async function backchargeVoid('), wsrc.indexOf('async function backchargeVoid(') + 1500)));
   t('BUILD_VERSION was not touched by this change', /const BUILD_VERSION = '(?!.*backcharge)/.test(wsrc));
 }
 
