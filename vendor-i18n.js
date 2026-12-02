@@ -456,7 +456,7 @@ var ES_EXTRA = {
 "no connection to the server": "sin conexión con el servidor",
 "the server did not answer in time": "el servidor no respondió a tiempo",
 "the connection dropped during the upload": "se cortó la conexión durante la carga",
-"the upload to Drive timed out": "la carga a Drive se agotó el tiempo",
+"the upload to Drive timed out": "se agotó el tiempo de la carga a Drive",
 "the server is busy": "el servidor está ocupado",
 "the server gave no upload address": "el servidor no dio la dirección de carga",
 "Reason: this browser has no IndexedDB": "Motivo: este navegador no puede guardar fotos en el teléfono"
