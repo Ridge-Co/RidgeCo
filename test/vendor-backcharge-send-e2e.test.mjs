@@ -72,6 +72,13 @@ const qb = { posts: [], seq: 700, failBill: false, failUpdate: false, bills: {} 
 function qbHandle(method, url, body) {
   let m;
   const path = url.replace(/^https:\/\/[^/]+\/v3\/company\/[^/]+\//, '');
+  if (method === 'GET' && (m = /^bill\/(\d+)/.exec(path))) return qb.bills[m[1]] ? { Bill: JSON.parse(JSON.stringify(qb.bills[m[1]])) } : { Fault: { Error: [{ Message: 'no such bill' }] } };
+  if (method === 'POST' && path.startsWith('bill') && body && body.Id) {   // a sparse edit of an existing bill (apply-to-qb)
+    qb.posts.push({ kind: 'bill_update', body });
+    if (qb.failUpdate) return { Fault: { Error: [{ Message: 'fake bill update refused' }] } };
+    const b = qb.bills[String(body.Id)]; b.Line = body.Line; b.TotalAmt = Math.round(b.Line.reduce((a, l) => a + l.Amount, 0) * 100) / 100; b.Balance = b.TotalAmt; b.SyncToken = String(+b.SyncToken + 1);
+    return { Bill: JSON.parse(JSON.stringify(b)) };
+  }
   if (method === 'POST' && path.startsWith('bill')) {
     qb.posts.push({ kind: 'bill', body });
     if (qb.failBill) return { Fault: { Error: [{ Message: 'fake bill failure' }] } };
