@@ -18467,6 +18467,15 @@ async function uploadAppendTrashPhotos(env, visitId, fileIds, folder) {
   throw lastErr || new Error('photo ids did not stick on trash visit ' + visitId);
 }
 
+// Writes the draft -> visit binding down for good (F2): one marker row in Upload_Intents, Client_Row_ID 'draft:<id>', Record_ID = the visit, Status 'bound'.
+// An intent or attach for this draft that reaches the server AFTER /trash/log-visit finds it (the same sibling lookup as before) and goes straight onto the visit.
+async function uploadWriteDraftMarker(env, visitId, draftId) {
+  invalidateTabCache('Upload_Intents');
+  const key = 'draft:' + draftId;
+  if ((await fetchTab(env, 'Upload_Intents')).some(r => r.Client_Row_ID === key)) return;
+  await uploadIntentCreate(env, { client_row_id: key, record_type: 'trash_visit', record_id: String(visitId), draft_id: draftId, file_name: '', file_type: 'photo', size: '', mime_type: '' }, '', '', 'bound');
+}
+
 // Binds every intent of a draft to a saved visit: uploaded files are appended once, still-uploading ones are pointed at the visit so their
 // own attach goes straight to it. Intents older than 24 h are ignored (a draft nobody saved): no issue, no delete. Never throws: a failure is
 // logged and returned in errors, because the visit itself is already saved.
