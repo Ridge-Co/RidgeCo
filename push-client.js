@@ -124,7 +124,7 @@
   var tries = 0;
   var t = setInterval(function(){
     tries++;
-    if (base() && token()) { clearInterval(t); try { if (localStorage.getItem(LS_HIDE) !== '1') showFab(); } catch (e) { showFab(); } }
+    if (base() && token()) { clearInterval(t); try { if (localStorage.getItem(LS_HIDE) !== '1') showFab(); } catch (e) { showFab(); } a2hsMount(); }
     else if (tries > 7200) clearInterval(t);
   }, 1000);
   window.RidgePush = { open: openPanel, platform: detectPlatform };
