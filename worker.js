@@ -18472,7 +18472,13 @@ async function uploadAppendTrashPhotos(env, visitId, fileIds, folder) {
 async function uploadWriteDraftMarker(env, visitId, draftId) {
   invalidateTabCache('Upload_Intents');
   const key = 'draft:' + draftId;
-  if ((await fetchTab(env, 'Upload_Intents')).some(r => r.Client_Row_ID === key)) return;
+  const ex = (await fetchTab(env, 'Upload_Intents')).find(r => r.Client_Row_ID === key);
+  if (ex) {
+    if (String(ex.Record_ID) === String(visitId)) return;
+    // The same draft saved to a DIFFERENT visit (date edited between two saves). Refuse: moving the marker would split the draft's photos across two visits unnoticed.
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_draft_visit_conflict', Skill_Or_Endpoint: '/trash/log-visit', Success: 'FALSE', Notes: `draft=${draftId} already on visit ${ex.Record_ID}, save made visit ${visitId}`.slice(0, 480) });
+    throw new Error('this photo draft is already attached to visit ' + ex.Record_ID + '; its photos stay there (this save made visit ' + visitId + ')');
+  }
   await uploadIntentCreate(env, { client_row_id: key, record_type: 'trash_visit', record_id: String(visitId), draft_id: draftId, file_name: '', file_type: 'photo', size: '', mime_type: '' }, '', '', 'bound');
 }
 
