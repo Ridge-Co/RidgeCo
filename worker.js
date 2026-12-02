@@ -3937,10 +3937,13 @@ async function nonBillingReceiptIdsAmong(env, ids, rows) {
   return all.filter(r => want.has(String(r.ID)) && receiptIsNonBilling(r)).map(r => String(r.ID));
 }
 async function addReceipt(env, body) {
-  const { wo_id, property_id, amount, description, store, date, added_by, added_by_id, role, category, source_file_id, source_file_url, payment_source, allow_negative, non_billable, receipt_number, non_billable_reason } = body;
+  const { wo_id, property_id, amount, description, store, date, added_by, added_by_id, role, category, source_file_id, source_file_url, payment_source, allow_negative, non_billable, receipt_number, non_billable_reason, receipt_total } = body;
   if (!amount && amount !== 0) return json({ error: 'amount required' }, 400);
   const amt = parseFloat(amount);
   if (isNaN(amt) || amt === 0) return json({ error: 'amount must be non-zero' }, 400);
+  // Dec 1 2026 (vendor invoice v2): the job log sends the whole receipt total and what is charged to THIS job; charging more than the receipt is refused.
+  const rcptTotal = (receipt_total === undefined || receipt_total === null || receipt_total === '') ? null : parseFloat(receipt_total);
+  if (rcptTotal !== null && (!(rcptTotal > 0) || (amt > 0 && amt > rcptTotal + 0.004))) return invoiceV2Refuse(422, 'charge_over_total', 'The amount charged to this job cannot be more than the receipt total.', 'El monto cargado a este trabajo no puede ser mayor que el total del recibo.');
   // Part 3 (Sep 22 2026 brief): a refund posts as a genuine NEGATIVE amount — money coming back,
   // not a charge (never a positive number silently standing in for it). Every other caller of
   // addReceipt (vendor portal, manual entry, ordinary WO receipts) still gets the original
