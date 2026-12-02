@@ -356,7 +356,7 @@
     return intents().then(function () { todo = todo.filter(function (r) { return r.state === 'pending'; }); return nextRow(); });
   }
   function pump(opts) {
-    if (pumping) { pumpAgain = true; return pumpP; }
+    if (pumping) { pumpAgain = true; pendingOpts = Object.assign(pendingOpts || {}, opts || {}); return pumpP; }   // keep what the queued pass was asked for (force / retryAuth)
     pumping = true; pumpAgain = false;
     if (timer) { clearTimeout(timer); timer = null; }
     pumpP = ready().then(function () { return runPass(opts); }).then(finishPump, function (e) { report('upload queue pass failed', String((e && e.message) || e)); return finishPump(); });
