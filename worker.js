@@ -13726,6 +13726,8 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
   // Nov 6 2026 (Brett: Cesar's portal showed English job descriptions): the portal translated its buttons but never the job text.
   const vendorRow = vendors.find(v => String(v.ID) === vendorId);
   if (vendorWantsSpanish(vendorRow)) await localizeVendorDescriptions(env, vendorRow, enriched);
+  const _v2on = invoiceV2Listed(config && config.vendor_invoice_v2, vendorId);   // Dec 1 2026: the per-vendor switch rides on each job (D10); the login response is not touched
+  enriched.forEach(w => { w.invoice_v2 = _v2on; });
   return json(enriched);
 }
 
