@@ -8856,6 +8856,11 @@ async function addTimeEntry(env, body) {
   // Dec 1 2026 (vendor invoice v2): for a listed vendor "what I did" is required, it becomes the customer-facing line on the invoice.
   if (role === 'vendor' && String(invoice_description || '').trim().length < 3 && await isInvoiceV2(env, entered_by_id)) return invoiceV2Refuse(422, 'what_i_did_required', 'Write what you did on this visit.', 'Escriba lo que hizo en esta visita.');
   let rate = parseFloat(hourly_rate || 0);
+  if (role === 'vendor' && await isInvoiceV2(env, entered_by_id)) {   // v2: the pay rate comes from the vendor's own record, never from the page
+    const _vr = parseFloat(((await fetchTab(env, 'Vendors')).find(v => String(v.ID) === String(entered_by_id)) || {}).Hourly_Rate || 0);
+    if (!(_vr > 0)) return invoiceV2Refuse(422, 'rate_missing', 'Your hourly rate is not set yet. Message Brett.', 'Su tarifa por hora aún no está fijada. Escríbale a Brett.');
+    rate = _vr;
+  }
   // Brett's own (hub) time bills at a per-customer rate. When the Hub sends no explicit rate,
   // resolve it from the job's owner (Owners.Hourly_Rate, else the default). Vendor entries
   // always carry their own rate and are left untouched.
