@@ -462,6 +462,17 @@ var ES_EXTRA = {
 "Reason: this browser has no IndexedDB": "Motivo: este navegador no puede guardar fotos en el teléfono"
 };
 var ES_RULES = [
+  // Background photo uploads (Dec 2 2026): the bar at the bottom of the screen (rc-upload-queue.js)
+  [/^(\d+) photos? uploading · safe to leave this page$/, function(m){ return m[1] + (m[1] === '1' ? ' foto subiendo' : ' fotos subiendo') + ' · puede salir de esta página'; }],
+  [/^(\d+) photos? waiting to upload · safe to leave this page$/, function(m){ return m[1] + (m[1] === '1' ? ' foto esperando para subir' : ' fotos esperando para subir') + ' · puede salir de esta página'; }],
+  [/^No internet · (\d+) photos? will upload when you are back online · safe to leave this page$/, function(m){ return 'Sin internet · ' + (m[1] === '1' ? '1 foto se subirá' : m[1] + ' fotos se subirán') + ' cuando vuelva la conexión · puede salir de esta página'; }],
+  [/^(\d+) photos? failed · tap Retry$/, function(m){ return m[1] + (m[1] === '1' ? ' foto falló' : ' fotos fallaron') + ' · toque Reintentar'; }],
+  [/^(\d+) photos? waiting · sign in again to finish$/, function(m){ return m[1] + (m[1] === '1' ? ' foto esperando' : ' fotos esperando') + ' · inicie sesión de nuevo para terminar'; }],
+  [/^✓ (\d+) photos? uploaded$/, function(m){ return '✓ ' + m[1] + (m[1] === '1' ? ' foto subida' : ' fotos subidas'); }],
+  [/^Next try in (\d+)s: (.+)$/, function(m){ return 'Próximo intento en ' + m[1] + ' s: ' + esT(m[2]); }],
+  [/^Failed (\d+) times: (.+)$/, function(m){ return 'Falló ' + m[1] + ' veces: ' + esT(m[2]); }],
+  [/^Not signed in \((.+)\)$/, function(m){ return 'Sesión no iniciada (' + esT(m[1]) + ')'; }],
+  [/^(.+?): (Failed \d+ times: .+|Not signed in .+|the server .+|no connection .+)$/, function(m){ return m[1] + ': ' + esT(m[2]); }],
   [/^(\d+) work orders?$/, function(m){ return m[1] + (m[1] === '1' ? ' orden de trabajo' : ' órdenes de trabajo'); }],
   [/^VERSION (\d+)$/, function(m){ return 'VERSIÓN ' + m[1]; }],
   [/^(Morning|Afternoon|Evening) \((.+)\)$/, function(m){ return ({Morning:'Mañana',Afternoon:'Tarde',Evening:'Noche'})[m[1]] + ' (' + m[2] + ')'; }],
