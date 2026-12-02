@@ -18434,10 +18434,12 @@ async function uploadIntentRoute(env, body, role, sid) {
   } catch (e) { return await uploadFail(env, PATH, e, body); }
 }
 
-// Appends file ids to a visit's Photo_File_IDs, each once. Read, write, read back; a lost update (another writer between our read and write) is retried.
+// Appends file ids to a visit's Photo_File_IDs, each once. Read, write, read back, then read AGAIN (cache dropped) and check every id we added is still there:
+// another writer that read before our write can overwrite the cell right after it (a lost update). A missing id throws, which loops back to a fresh read (3 attempts).
 async function uploadAppendTrashPhotos(env, visitId, fileIds, folder) {
   let lastErr = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
+    invalidateTabCache('Trash_Visits');
     const v = (await fetchTab(env, 'Trash_Visits')).find(x => String(x.ID) === String(visitId) && x.Active !== 'FALSE');
     if (!v) { const e = new Error('trash visit ' + visitId + ' not found'); e.status = 404; throw e; }
     const cur = uploadSplitIds(v.Photo_File_IDs);
