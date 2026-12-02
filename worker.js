@@ -35806,7 +35806,9 @@ async function qbRepairInvoice(env, body) {
 
     return json({ ok: true, applied: true, invoice_id: qbInvId, wo_id: ir.WO_ID,
       doc_number: updated.DocNumber || '', total: updated.TotalAmt,
-      photo_linked: !!folderUrl });
+      photo_linked: !!folderUrl,
+      raised: raise, increase: raiseDelta, balance_after: raise ? Number(updated.Balance) : undefined,
+      email_sent: emailSent, email_error: emailError });
   } catch (e) { return json({ ok: false, error: e.message }, 500); }
 }
 
