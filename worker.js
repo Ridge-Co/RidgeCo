@@ -16671,6 +16671,139 @@ async function depositLink(env, body) {
   return json({ ok: true, success: true, ...summary });
 }
 
+// ══════════════════════════════════════════════════════════════
+//  VENDOR BACK-CHARGES (Oct 11 2026)
+// ══════════════════════════════════════════════════════════════
+// Brett: a vendor estimated 10 items and did 9, so he did the last one himself (or dropped off
+// materials, or went back on a Sunday). His time has to come OFF that vendor's bill — as a
+// visible NEGATIVE line on the QuickBooks vendor bill ("invoiced $1,000, Ridge Co completed part
+// of it, net $900"), not a silently reduced total — while the vendor's own invoice entry, the
+// customer's invoice and the estimate are all untouched, and nothing the vendor can read lectures
+// them about how to avoid it.
+//
+// One row per back-charge in Vendor_Backcharges. ADMIN-ONLY: ROLE_SCOPES never lists these paths,
+// so vendor / owner / tenant sessions cannot reach them (isPathAllowedForRole is default-deny).
+// Lifecycle: pending → applied (the negative line is on the QuickBooks bill) | void.
+//   • qbSendInvoice / qbSendCombinedInvoice fold every PENDING row for the same WO + vendor into
+//     the bill they create (preview shows it first).
+//   • POST /backcharge/apply-to-qb does the same for a bill that already exists in QuickBooks and
+//     is still completely unpaid (preview-first; money write, so Brett's own tap confirms it).
+// The payable is floored at $0: whatever cannot fit stays on the row as Unapplied_Amount and is
+// shown to Brett — never dropped.
+//
+// Brett's own time that becomes a back-charge is taken out of the CUSTOMER's billable time
+// (Time_Entries.Billable → FALSE). Review Bills pre-ticks his logged time, so without this the
+// customer would be charged for the same hours the vendor is also being charged for.
+const BACKCHARGE_TAB = 'Vendor_Backcharges';
+const BACKCHARGE_HEADERS = ['ID','WO_ID','Vendor_ID','Vendor_Name','Hours','Rate','Amount','Description','Private_Note','Time_Entry_IDs','Status','Applied_Amount','Unapplied_Amount','QB_Bill_ID','QB_Bill_Number','Created_By','Created_Date','Applied_Date','Voided_Date','Active'];
+const DEFAULT_BACKCHARGE_RATE = 85;
+const DEFAULT_BACKCHARGE_DESC = 'Work completed by Brett, included in estimate';
+let _backchargeTabReady = false;
+
+async function backchargeTab(env) {
+  if (_backchargeTabReady) return;
+  await ensureTab(env, BACKCHARGE_TAB, BACKCHARGE_HEADERS);
+  await ensureColumns(env, BACKCHARGE_TAB, BACKCHARGE_HEADERS);
+  _backchargeTabReady = true;
+}
+
+function backchargeRound(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+// The text the VENDOR reads on the negative bill line. Never includes Private_Note.
+function backchargeLineDescription(b) {
+  const hrs = Number(b && b.Hours) || 0, rate = Number(b && b.Rate) || 0;
+  const amt = backchargeRound(b && b.Amount);
+  const base = String((b && b.Description) || '').trim() || DEFAULT_BACKCHARGE_DESC;
+  const calc = (hrs > 0 && rate > 0 && Math.abs(backchargeRound(hrs * rate) - amt) < 0.01) ? ` (${hrs} hr × $${rate.toFixed(2)}/hr)` : '';
+  return ('Back-charge — ' + base + calc).slice(0, 4000);
+}
+
+// PURE. Sizes the negative bill lines for one vendor bill. `positiveTotal` is what the bill would
+// otherwise post at; `backcharges` are the PENDING rows, oldest first. The bill is floored at $0:
+// a back-charge that does not fit is split, and the remainder is reported as `unapplied`.
+function planBackchargeLines(positiveTotal, backcharges, expenseAccount) {
+  const start = backchargeRound(Math.max(0, Number(positiveTotal) || 0));
+  let room = start, appliedTotal = 0, unappliedTotal = 0;
+  const items = [], lines = [];
+  for (const b of (Array.isArray(backcharges) ? backcharges : [])) {
+    const want = backchargeRound(b && b.Amount);
+    if (!(want > 0)) continue;
+    const take = backchargeRound(Math.min(want, room));
+    const rest = backchargeRound(want - take);
+    room = backchargeRound(room - take);
+    appliedTotal = backchargeRound(appliedTotal + take);
+    unappliedTotal = backchargeRound(unappliedTotal + rest);
+    items.push({ id: String(b.ID), amount: want, applied: take, unapplied: rest,
+                 description: String(b.Description || DEFAULT_BACKCHARGE_DESC), hours: Number(b.Hours) || 0, rate: Number(b.Rate) || 0 });
+    if (take > 0) {
+      lines.push({ DetailType: 'AccountBasedExpenseLineDetail', Amount: -take,
+                   Description: backchargeLineDescription(Object.assign({}, b, { Amount: take })),
+                   AccountBasedExpenseLineDetail: { AccountRef: { value: expenseAccount } } });
+    }
+  }
+  return { lines, items, appliedTotal, unappliedTotal, netTotal: backchargeRound(start - appliedTotal) };
+}
+
+// Back-charge lines as `credits` for vendorBillAdjustments (the one place the vendor bill's extra lines are built), so each stays its own visible
+// negative line and the instant-pay fee is sized on what is really left. Amounts are the part that FITS (the bill is floored at $0 upstream).
+function backchargeCredits(plan) {
+  return ((plan && plan.items) || []).filter(it => it.applied > 0).map(it => ({ type: 'backcharge', amount: it.applied,
+    desc: backchargeLineDescription({ Description: it.description, Hours: it.hours, Rate: it.rate, Amount: it.applied }) }));
+}
+
+// Pending back-charges for one WO + vendor, oldest first. THROWS on a read failure — callers decide
+// (a real send must refuse rather than pay the vendor in full by mistake).
+async function backchargeRowsFor(env, woId, vendorId, claimed) {
+  await backchargeTab(env);
+  const rows = await fetchTab(env, BACKCHARGE_TAB);
+  return rows.filter(r => r.Active !== 'FALSE' && String(r.Status || '') === 'pending' &&
+      String(r.WO_ID) === String(woId) && String(r.Vendor_ID) === String(vendorId) &&
+      !(claimed && claimed.has(String(r.ID))))
+    .sort((a, b) => Number(a.ID) - Number(b.ID));
+}
+
+// Where this vendor's bill for the WO stands: not billed yet / approved but not in QuickBooks /
+// already a QuickBooks bill (candidates listed — a WO can carry more than one bill per vendor).
+function backchargeBillState(irRows, woId, vendorId) {
+  const mine = (irRows || []).filter(r => r.Active !== 'FALSE' && String(r.WO_ID) === String(woId) && String(r.Vendor_ID) === String(vendorId));
+  const inQb = mine.filter(r => String(r.QB_Bill_ID || '').trim());
+  return {
+    state: inQb.length ? 'in_qb' : (mine.length ? 'in_review' : 'not_billed_yet'),
+    qb_bills: inQb.map(r => ({ ir_id: r.ID, bill_id: String(r.QB_Bill_ID).trim(), bill_number: r.QB_Bill_Number || '' })),
+  };
+}
+
+// Marks back-charges applied AFTER their negative line is on a QuickBooks bill. Every failure is
+// returned (and logged to Ops_Telemetry) — never swallowed — and each write is read back.
+async function backchargeMarkApplied(env, items, bill) {
+  const failures = [];
+  const toMark = (items || []).filter(it => it.applied > 0);
+  if (!toMark.length) return failures;
+  const today = new Date().toISOString().split('T')[0];
+  const failedIds = new Set();
+  try { await backchargeTab(env); }
+  catch (e) { await logAndCollectError(env, failures, 'backcharge_mark_applied', '/backcharge', 'tab', e); return failures; }
+  for (const it of toMark) {
+    try {
+      const res = await updateRow(env, BACKCHARGE_TAB, it.id, {
+        Status: 'applied', Applied_Amount: it.applied.toFixed(2), Unapplied_Amount: it.unapplied.toFixed(2),
+        QB_Bill_ID: String(bill.id || ''), QB_Bill_Number: String(bill.number || ''), Applied_Date: today });
+      const j = await res.clone().json();
+      if (!j || !j.success || j.message) throw new Error((j && (j.error || j.message)) || 'the update did not apply');
+    } catch (e) { failedIds.add(String(it.id)); await logAndCollectError(env, failures, 'backcharge_mark_applied', '/backcharge', 'backcharge ' + it.id, e); }
+  }
+  try {
+    const rows = await fetchTab(env, BACKCHARGE_TAB);
+    for (const it of toMark) {
+      if (failedIds.has(String(it.id))) continue;
+      const r = rows.find(x => String(x.ID) === String(it.id));
+      if (!r || r.Status !== 'applied') await logAndCollectError(env, failures, 'backcharge_mark_applied', '/backcharge', 'backcharge ' + it.id, new Error('read-back shows it is NOT marked applied'));
+    }
+  } catch (e) { await logAndCollectError(env, failures, 'backcharge_mark_applied', '/backcharge', 'read-back', e); }
+  return failures;
+}
+function backchargeFailureText(failures) { return (failures || []).map(f => (f.ref ? f.ref + ': ' : '') + f.error).join('; '); }
+
 async function addEstimateVersion(env, body) {
   const woId = body.wo_id; if (!woId) return json({ error: 'wo_id required' }, 400);
   if (!Array.isArray(body.line_items) || !body.line_items.length) return json({ error: 'line_items required' }, 400);
