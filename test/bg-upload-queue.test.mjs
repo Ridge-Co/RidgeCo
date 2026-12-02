@@ -49,6 +49,7 @@ function makeEl(tag) {
     appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
     removeChild(c) { this.children = this.children.filter(x => x !== c); c.parentNode = null; return c; },
     setAttribute(k, v) { this.attrs[k] = String(v); }, addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
+    querySelector() { return null; }, querySelectorAll() { return []; }, contains(c) { return this.children.includes(c) || this.children.some(k => k.contains && k.contains(c)); }, remove() { if (this.parentNode) this.parentNode.removeChild(this); },
     click() { (this.listeners.click || []).forEach(f => f()); } };
   return e;
 }
