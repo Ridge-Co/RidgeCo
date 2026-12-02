@@ -15945,6 +15945,11 @@ async function approveInvoiceReview(env, body) {
   // account with no labor bill) has NO vendor bill — so bill_id is optional, but we still need
   // a work order to anchor the review row to.
   if (!customer_total || (!bill_id && !wo_id)) return json({ error: 'customer_total and a bill_id or wo_id are required' }, 400);
+  // Dec 1 2026 (invoice v2, Done #3): a bill waiting on Brett, declined, or otherwise not submitted/reviewed can never be approved or priced.
+  if (bill_id) {
+    const _bs = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === String(bill_id));
+    if (_bs && !vendorBillBillable(_bs)) return json({ error: 'Bill ' + bill_id + ' is ' + (String(_bs.Active).toUpperCase() === 'FALSE' ? 'voided' : (_bs.Status || 'not submitted')) + ' and cannot be approved. A waiting invoice needs Approve / Decline on the work order first.', code: 'bill_not_approvable' }, 409);
+  }
   // A cancelled/voided bid-group copy can never be approved for customer billing (Oct 12 2026).
   {
     let _wid = wo_id;
