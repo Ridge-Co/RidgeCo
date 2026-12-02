@@ -19602,7 +19602,8 @@ function submitScheduleMoveOut() {
     var el = document.activeElement;
     if (el && (el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT') && el.value) return true;
     if (Date.now() - lastEdit < 20*60*1000) return true;
-    if (document.querySelector('.modal-overlay.open')) return true;
+    var mo = document.querySelectorAll('.modal-overlay');
+    for (var i = 0; i < mo.length; i++) { if (mo[i].classList.contains('open') || mo[i].style.display==='flex' || mo[i].style.display==='block') return true; }
     return !!document.querySelector('[data-unsaved="1"]');
   }
   function reloadFresh(){
