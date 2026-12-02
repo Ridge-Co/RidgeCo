@@ -15072,6 +15072,11 @@ async function invoiceV2Add(env, body) {
   let billId = '';
   try { const j = await res.clone().json(); billId = String((j && j.id) || ''); } catch (e) { await softFail(env, 'invoiceV2Add:newId', e, { severity: 'P1', ref: woId, source: 'parse' }); }
   if (!billId) return invoiceV2Refuse(500, 'save_failed', 'The invoice was not saved. Try again.', 'La factura no se guardó. Intente de nuevo.');
+  try {   // two taps at the same moment both passed the check: the one sent second takes itself back out, before it links anything
+    invalidateTabCache('Vendor_Bills');
+    const twin = invoiceV2RecentTwin(await fetchTab(env, 'Vendor_Bills'), vendorId, woId, String(plan.fields.Bill_Type), plan.fields.Total, billId, { at: plan.fields.Submitted_At, id: billId });
+    if (twin) { await updateRowVerified(env, 'Vendor_Bills', billId, { Active: 'FALSE' }); return json({ success: true, duplicate: true, id: String(twin.ID), status: String(twin.Status || '') }); }
+  } catch (e) { await softFail(env, 'invoiceV2Add:twinCheck', e, { severity: 'P1', ref: billId, source: 'write', context: 'could not check a new v2 invoice for a double tap' }); }
   // D26: bill row, then hours, then re-read. Any failure takes the new bill back out so nothing live keeps hours that are still offered.
   let problem = '';
   try {
