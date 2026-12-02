@@ -18673,11 +18673,34 @@ function repairScopeInvoice(invoiceId, apply, allowPaid) {
   }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; });
 }
 
-function repairInvoice(irId, apply, docNumber) {
+function repairInvoice(irId, apply, docNumber, raise, sendEmail) {
   var el = document.getElementById('admin-tool-result');
-  api('POST', '/qb/repair-invoice', { ir_id: irId, apply: !!apply, doc_number: docNumber || '' }).then(function(res) {
+  api('POST', '/qb/repair-invoice', { ir_id: irId, apply: !!apply, doc_number: docNumber || '', raise: !!raise, send_email: !!sendEmail }).then(function(res) {
     if (!res || res.ok === false || res.error) {
+      // Dec 2 2026: a receipt was added after the invoice went out, so QuickBooks is short. Offer the previewed Raise instead of a dead end.
+      if (res && res.needs_raise && !raise) {
+        if (el) el.innerHTML = '<div style="line-height:1.6;font-size:11.5px;color:var(--warn)">⚠ This invoice is short in QuickBooks (a receipt was added after it was sent)' + (res.has_payment ? ' and the customer has already paid part or all of it' : '') + '. ' +
+          '<br><button class="btn small" onclick="repairInvoice(\'' + esc(irId) + '\',false,\'\',true)" style="background:var(--accent2);color:#fff;margin-top:6px">Preview raising it</button></div>';
+        return;
+      }
       if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc((res && res.error) || 'failed') + '</span>';
+      return;
+    }
+    if (res.raise && !apply) {
+      if (el) el.innerHTML = '<div style="line-height:1.6;font-size:11.5px">Invoice for <b>' + esc(res.wo_id || '') + '</b> goes from $' + (parseFloat(res.old_total) || 0).toFixed(2) + ' to <b>$' + (parseFloat(res.total) || 0).toFixed(2) + '</b> (+$' + (parseFloat(res.increase) || 0).toFixed(2) + ').<br>' +
+        'Already paid: $' + (parseFloat(res.paid_so_far) || 0).toFixed(2) + ' (kept as is). Customer will owe <b>$' + (parseFloat(res.balance_after) || 0).toFixed(2) + '</b> after this.' +
+        safeArray(res.new_lines).map(function(l) { return '<div>· ' + esc(l.desc) + ' — $' + (parseFloat(l.amount) || 0).toFixed(2) + '</div>'; }).join('') +
+        (res.item_warning ? '<div style="color:var(--warn);margin-top:4px">⚠ ' + esc(res.item_warning) + '</div>' : '') +
+        '<div style="color:var(--muted);margin-top:4px">Nothing is emailed unless you pick the second button.</div>' +
+        '<button class="btn small" onclick="repairInvoice(\'' + esc(irId) + '\',true,\'\',true,false)" style="background:var(--accent2);color:#fff;margin-top:7px">Raise it in QuickBooks (no email)</button> ' +
+        (res.bill_email ? '<button class="btn small" onclick="repairInvoice(\'' + esc(irId) + '\',true,\'\',true,true)" style="background:var(--warn);color:#fff;margin-top:7px">Raise it and email the customer</button>' : '<span style="color:var(--warn)">No customer email on this invoice, so it cannot be emailed from here.</span>') + '</div>';
+      return;
+    }
+    if (apply && res.raised) {
+      toast('Invoice raised in QuickBooks', 'success');
+      if (el) el.innerHTML = '<span style="color:var(--accent2)">✓ ' + esc(res.wo_id || '') + ' raised by $' + (parseFloat(res.increase) || 0).toFixed(2) + ' — customer now owes $' + (parseFloat(res.balance_after) || 0).toFixed(2) + '. ' +
+        (res.email_sent ? 'Customer emailed.' : (res.email_error ? '<span style="color:var(--warn)">Email did NOT go: ' + esc(res.email_error) + '.</span>' : 'No email sent.')) +
+        ' <button class="btn small" onclick="findRepairableInvoices()" style="background:var(--surface2);color:var(--text);font-size:10.5px;margin-left:6px">Next</button></span>';
       return;
     }
     if (apply) {
