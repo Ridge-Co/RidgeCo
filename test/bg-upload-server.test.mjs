@@ -328,6 +328,57 @@ const ATT = (o) => Object.assign(INT(), { file_id: 'F1', file_url: 'https://d/F1
   t('legacy: second call merges and appends exactly as before', r2.status === 200 && r2.json.merged === true && rowsOf('Trash_Visits').find(v => v.Visit_Date === '2026-12-05').Photo_File_IDs === 'L1,L2,L3', r2.json);
 }
 
+// ── F2 (review round 1): Save reaches the server BEFORE the draft's intent/attach (slow or flaky network). The binding is written down for good. ──
+{
+  const D = 'draft-late';
+  const save = await call('POST', '/trash/log-visit', SECRET, { property_id: 'TP1', visit_date: '2026-12-09', draft_id: D });
+  const vid = save.json && save.json.visit_id;
+  t('F2: Save with a draft that has no intents yet still succeeds and says nothing was bound', save.status === 200 && vid && save.json.draft && save.json.draft.bound === 0 && save.json.draft.errors.length === 0, save.json);
+  const marker = intents().find(i => i.Client_Row_ID === 'draft:' + D);
+  t('F2: the draft -> visit binding is stored (marker row in Upload_Intents, status bound)', marker && marker.Record_Type === 'trash_visit' && marker.Draft_ID === D && marker.Record_ID === vid && marker.Status === 'bound', marker);
+  const i1 = await call('POST', '/upload/intent', SECRET, { client_row_id: 'late-1', record_type: 'trash_visit', draft_id: D, file_name: 'l1.jpg', file_type: 'photo' });
+  const a1 = await call('POST', '/upload/attach', SECRET, { client_row_id: 'late-1', record_type: 'trash_visit', draft_id: D, file_name: 'l1.jpg', file_type: 'photo', file_id: 'LF1' });
+  t('F2: intent + attach AFTER Save: the file goes straight onto the visit (not stuck unbound)', a1.status === 200 && a1.json.status === 'done' && a1.json.record_id === vid && ids(visit(vid)).join(',') === 'LF1', { a1: a1.json, v: visit(vid) });
+  const a2 = await call('POST', '/upload/attach', SECRET, { client_row_id: 'late-2', record_type: 'trash_visit', draft_id: D, file_name: 'l2.jpg', file_type: 'photo', file_id: 'LF2' });
+  t('F2: an attach whose intent never arrived (created by the attach) also lands on the visit', a2.status === 200 && a2.json.status === 'done' && ids(visit(vid)).join(',') === 'LF1,LF2', { a2: a2.json, v: visit(vid) });
+  await call('POST', '/upload/attach', SECRET, { client_row_id: 'late-1', record_type: 'trash_visit', draft_id: D, file_name: 'l1.jpg', file_type: 'photo', file_id: 'LF1' });
+  const save2 = await call('POST', '/trash/log-visit', SECRET, { property_id: 'TP1', visit_date: '2026-12-09', draft_id: D });
+  t('F2: each file is on the visit exactly once, saving again adds no second marker', ids(visit(vid)).join(',') === 'LF1,LF2' && intents().filter(i => i.Client_Row_ID === 'draft:' + D).length === 1 && save2.json.merged === true, { v: visit(vid), m: intents().filter(i => i.Client_Row_ID === 'draft:' + D).length });
+}
+
+// ── F3 (review round 1): a racing writer wipes our id after our write; the append must notice and retry ──
+{
+  const vid = (await call('POST', '/trash/log-visit', SECRET, { property_id: 'TP1', visit_date: '2026-12-10', photo_file_ids: ['K1'] })) && rowsOf('Trash_Visits').find(v => v.Visit_Date === '2026-12-10').ID;
+  const realHandle = store.handle; let armed = 0, raced = 0;
+  store.handle = async (method, path, body) => {
+    const r = await realHandle(method, path, body);
+    if (!raced && method === 'POST' && path === '/values:batchUpdate' && body.data.some(d => /^Trash_Visits!/.test(d.range))) armed = 1;
+    else if (armed === 1 && method === 'GET' && /^\/values\/Trash_Visits$/.test(path)) {   // updateRowVerified's own read-back: let it pass, THEN the other writer wins
+      armed = 0; raced++;
+      const rows = store.tabs.get('Trash_Visits'), h = rows[0], row = rows.find(x => x[h.indexOf('ID')] === vid);
+      row[h.indexOf('Photo_File_IDs')] = 'K1,RACER';
+    }
+    return r;
+  };
+  const a = await call('POST', '/upload/attach', SECRET, { client_row_id: 'race-1', record_type: 'trash_visit', record_id: vid, file_name: 'r.jpg', file_type: 'photo', file_id: 'RACE-F' });
+  store.handle = realHandle;
+  t('F3: the racing writer really did overwrite once', raced === 1, raced);
+  t('F3: the attach notices its id is gone, retries, and keeps BOTH ids', a.status === 200 && a.json.status === 'done' && ids(visit(vid)).join(',') === 'K1,RACER,RACE-F', { a: a.json, v: visit(vid) });
+  t('F3: the retry left a FAILED telemetry row, not silence', teleRows('upload_trash_append_retry').length >= 1);
+}
+
+// ── F7 (review round 1): two Upload_Intents rows with one Client_Row_ID (the intent POST timed out on the phone but landed): done marks them all ──
+{
+  await call('POST', '/upload/intent', SECRET, INT({ client_row_id: 'dup-1', record_id: 'WO-1', wo_id: 'WO-1' }));
+  const tabRows = store.tabs.get('Upload_Intents'), h = tabRows[0];
+  const copy = tabRows.find(r => r[h.indexOf('Client_Row_ID')] === 'dup-1').slice(); copy[h.indexOf('ID')] = String(Math.max(...tabRows.slice(1).map(r => +r[h.indexOf('ID')] || 0)) + 1); tabRows.push(copy);
+  t('F7: setup really has two rows for one client_row_id', intents().filter(i => i.Client_Row_ID === 'dup-1').length === 2);
+  const r = await call('POST', '/upload/attach', SECRET, ATT({ client_row_id: 'dup-1', file_id: 'F-DUP' }));
+  const rows = intents().filter(i => i.Client_Row_ID === 'dup-1');
+  t('F7: after attach EVERY row with that client_row_id is done (none left pending for the watcher)', r.status === 200 && rows.length === 2 && rows.every(x => x.Status === 'done'), rows);
+  t('F7: and only one attachment was made', attRows().filter(a => a.Drive_File_ID === 'F-DUP').length === 1);
+}
+
 // ── 7b. the portal money firewall never fired on a vendor /upload/* answer ──
 t('money firewall: no portal_money_firewall failure was filed for any /upload/* answer', !JSON.stringify([...(store.tabs.get('Failures') || []), ...(store.tabs.get('Failure_Ledger') || []), ...(store.tabs.get('Ops_Telemetry') || [])]).includes('portal_money_firewall'));
 
