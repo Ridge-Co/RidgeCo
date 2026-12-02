@@ -23,6 +23,7 @@ const t = (n, c, extra) => { if (c) pass++; else { fail++; console.log('FAIL:', 
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
 const tabs = new Map();
 let failTab = '';
+let failWrite = null;   // (tabName, flatValues) => true makes that Sheets write fail (500)
 const colN = (s) => s.split('').reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0) - 1;
 const gerr = (code, message) => ({ error: { code, message } });
 function handle(method, path, body) {
