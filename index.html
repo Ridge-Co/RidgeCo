@@ -18412,7 +18412,8 @@ function bcRender(hostId) {
   var desc = (s.data && s.data.default_description) || 'Work completed by Brett, included in estimate';
   var list = mine.map(function(b) {
     var badge = b.Status === 'applied' ? '<span style="color:var(--accent2)">on QB bill ' + esc(b.QB_Bill_Number || b.QB_Bill_ID || '') + '</span>'
-              : b.Status === 'void' ? '<span style="color:var(--muted)">voided</span>' : '<span style="color:var(--warn)">pending</span>';
+              : b.Status === 'void' ? '<span style="color:var(--muted)">voided</span>'
+              : b.Status === 'applying' ? '<span style="color:var(--danger)">stuck mid-apply</span>' : '<span style="color:var(--warn)">pending</span>';
     var unap = parseFloat(b.Unapplied_Amount) > 0 ? '<div style="color:var(--warn);font-size:12px">' + bcMoney(b.Unapplied_Amount) + ' could not be deducted (bill hit $0)</div>' : '';
     var btns = b.Status === 'pending'
       ? '<button onclick="bcApplyPreview(\'' + hostId + '\',\'' + esc(b.ID) + '\')" style="' + BC_BTN + ';padding:4px 10px;font-size:12px">Edit QB bill now</button> ' +
