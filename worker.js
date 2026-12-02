@@ -10630,6 +10630,45 @@ function parseBuildiumEmail(subject, rawText) {
   return out;
 }
 
+// The link-only "New work order: <address>" notice. It carries NO number, title, description or contacts
+// (all of that sits behind Buildium's login) - only the organisation, the address and a login-protected
+// link. Buildium sends this notice INSTEAD of the detailed email when the customer "requests" the job.
+function parseBuildiumNotice(subject, rawText) {
+  const out = { ok: false, errors: [] };
+  if (String(rawText == null ? '' : rawText).length > INTAKE_MAX_BODY) { out.errors.push('email body too large'); out.link = ''; return out; }   // never run the regexes over an oversized body
+  const raw = String(rawText == null ? '' : rawText);
+  const t = intakeFlatten(raw);
+  const sm = /^\s*New work order\s*:\s*(.{1,200}?)\s*$/i.exec(String(subject || '').slice(0, 300));
+  const bm = /You have a new work order from\s+(.{1,120}?)\s+for\s+(.{1,200}?)\.\s*(?:Review|$)/i.exec(t);
+  out.org = bm ? bm[1].trim().slice(0, 120) : '';
+  out.address_raw = ((sm && sm[1]) ? sm[1] : (bm ? bm[2] : '')).trim().slice(0, 200);
+  if (!out.address_raw) out.errors.push('no address in the notice subject or body');
+  // Only a managebuilding.com vendor-request link is ever kept (it goes into a text to Brett).
+  const lm = /https?:\/\/[A-Za-z0-9.-]{1,80}\.managebuilding\.com\/vendor\/requests\/([A-Za-z0-9-]{8,64})\?[^\s"'<>)\]]{0,600}/i.exec(raw.replace(/&amp;/g, '&'));
+  out.request_id = lm ? lm[1] : '';   // the request GUID is the non-secret half of the link: it dedupes a re-sent notice
+  out.link = lm && !/^\S*\?\[redacted/i.test(lm[0]) ? lm[0] : '';   // a stored (redacted) body has no usable link
+  out.ok = out.errors.length === 0;
+  return out;
+}
+
+const INTAKE_STUB_DESC = 'Buildium work order request - the number and description are behind the Buildium login (use the Buildium link in the text / email). Fills in automatically if the detailed email arrives.';
+const INTAKE_STUB_NOTE = 'Source: Buildium notice (link-only email: no number or description yet)';
+const INTAKE_STUB_REF = 'Buildium (number pending)';
+const INTAKE_PAIR_WINDOW_MS = 3 * 60 * 1000;   // a notice and its detailed email are sent seconds apart
+const INTAKE_WO_DEAD = /^(?:cancel|void|closed|paid|complete|invoiced|declined)/i;
+
+function intakeNear(a, b) { const x = Date.parse(a), y = Date.parse(b); return isFinite(x) && isFinite(y) && Math.abs(x - y) <= INTAKE_PAIR_WINDOW_MS; }
+
+// Unclaimed Created queue rows of one kind ('notice' | 'detail') on one property, received within the pairing window, oldest first.
+// A notice and a detailed email for the SAME job arrive seconds apart; each claims at most one of the other kind (1:1), so two
+// separate jobs on one property never collapse into one and a lone notice is never swallowed.
+function intakePairCandidates(queue, kind, propertyId, unitId, receivedAt) {
+  const claimed = new Set((queue || []).map(q => String(q.Pair_ID || '')).filter(Boolean));   // a row somebody else already points at is taken, whichever side wrote the link
+  return (queue || []).filter(q => q.Status === 'Created' && String(q.Property_ID) === String(propertyId) && String(q.Unit_ID || '') === String(unitId || '') && !String(q.Pair_ID || '') && !claimed.has(String(q.ID)) &&
+    (kind === 'notice' ? q.Kind === 'notice' : (q.Kind === 'detail' || (!q.Kind && q.Ref_Key))) && intakeNear(q.Received_At, receivedAt))
+    .sort((x, y) => Date.parse(x.Received_At) - Date.parse(y.Received_At));
+}
+
 // Buildium location -> {norm, tokens}. Strips ", MD 21206" so what is left is
 // "<street address> [- <unit>] [<city>]" in qbNormAddress's folded form (Avenue->ave, North->n ...).
 function intakeNormLocation(addrRaw) {
