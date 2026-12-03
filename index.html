@@ -18679,7 +18679,7 @@ function repairInvoice(irId, apply, docNumber, raise, sendEmail) {
     if (!res || res.ok === false || res.error) {
       // Dec 2 2026: a receipt was added after the invoice went out, so QuickBooks is short. Offer the previewed Raise instead of a dead end.
       if (res && res.needs_raise && !raise) {
-        if (el) el.innerHTML = '<div style="line-height:1.6;font-size:11.5px;color:var(--warn)">⚠ This invoice is short in QuickBooks (a receipt was added after it was sent)' + (res.has_payment ? ' and the customer has already paid part or all of it' : '') + '. ' +
+        if (el) el.innerHTML = '<div style="line-height:1.6;font-size:12px;color:var(--warn)">⚠ This invoice is short in QuickBooks (a receipt was added after it was sent)' + (res.has_payment ? ' and the customer has already paid part or all of it' : '') + '. ' +
           '<br><button class="btn small" onclick="repairInvoice(\'' + esc(irId) + '\',false,\'\',true)" style="background:var(--accent2);color:#fff;margin-top:6px">Preview raising it</button></div>';
         return;
       }
