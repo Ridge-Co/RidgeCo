@@ -27902,7 +27902,11 @@ async function ghTokenRejected(tok, status, why, reqId) {
 async function ghPublicJson(path, env) {
   const hdrs = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github+json' };
   const url = 'https://api.github.com/repos/' + QUEUE_REPO + path;
-  const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';   // optional read-only token; works without it
+  // Dec 3 2026: GITHUB_READ_TOKEN belongs to brett332 (data repo), so GitHub 403s it on Ridge-Co/RidgeCo. When GITHUB_RIDGECO_READ_TOKEN (a fine-grained
+  // token whose resource owner is Ridge-Co) is set, this repo is read with it for a higher rate limit; if it is missing or refused the code below
+  // still falls back to an anonymous read, so nothing breaks without it.
+  const _rk = env && env.GITHUB_RIDGECO_READ_TOKEN ? String(env.GITHUB_RIDGECO_READ_TOKEN).trim() : '';
+  const tok = _rk || (env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '');   // optional read-only token; works without it
   _ghTok.last403 = '';
   let r = null;
   if (tok && !(_ghTok.bad === tok && Date.now() < _ghTok.until)) {
