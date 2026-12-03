@@ -24666,7 +24666,9 @@ async function schedPreflight(env, dueNames, cfgRows, now, seeded) {
       });
       await sub('deposit_paid', async () => ({ pre_approved_scopes: (await schedPfTab(env, 'Scopes')).filter(x => String(x.Approval_Stage || '') === 'Pre-approved').length }));
     } else if (name === 'daily_digest') {
-      entry.admin_phone_set = !!String(cfg.admin_phone || '').trim();
+      entry.digest_enabled = String(cfg.digest_enabled || '').toUpperCase() === 'TRUE';
+      entry.digest_email_enabled = String(cfg.digest_email_enabled || '').toUpperCase() === 'TRUE';
+      entry.digest_email_to_set = !!String(cfg.digest_email_to || '').trim();
     }
     out.jobs[name] = entry;
   }
