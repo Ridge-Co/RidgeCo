@@ -26026,9 +26026,13 @@ async function deliverDigest(env, digest) {
   if (String(cfg.digest_enabled||'').toUpperCase() !== 'TRUE') return { delivered:false, reason:'digest_enabled not TRUE (dormant)' };
   const text = formatDigestText(digest, parseInt(cfg.quota_digest_min_busy_minutes, 10));
   const out = { sms:null, email:null };
-  if (String(cfg.digest_sms_enabled||'').toUpperCase()==='TRUE' && cfg.digest_sms_to && env.TWILIO_FROM) out.sms = await sendSMS(env, cfg.digest_sms_to, text);
-  if (String(cfg.digest_email_enabled||'').toUpperCase()==='TRUE' && cfg.digest_email_to) out.email = await deliverDigestEmail(env, cfg.digest_email_to, 'Ridge Co — Daily Digest', text);
-  return { delivered:true, out };
+  const wanted = { sms: String(cfg.digest_sms_enabled||'').toUpperCase()==='TRUE', email: String(cfg.digest_email_enabled||'').toUpperCase()==='TRUE' };   // switched on (queue #56): lets the caller tell "on but did not send" from "off"
+  if (wanted.sms && cfg.digest_sms_to && env.TWILIO_FROM) out.sms = await sendSMS(env, cfg.digest_sms_to, text);
+  if (wanted.email && cfg.digest_email_to) out.email = await deliverDigestEmail(env, cfg.digest_email_to, 'Ridge Co — Daily Digest', text);
+  else if (wanted.email) out.email = { sent: false, error: 'digest_email_enabled is TRUE but digest_email_to is blank' };
+  const emailSent = !!(out.email && out.email.sent === true);
+  const smsSent = digestSmsOk(out.sms);
+  return { delivered: !!(smsSent || emailSent), wanted, out };   // queue #56: true only when something really went out
 }
 
 // Email leg of the digest and the weekly review (queue #56, Dec 3 2026). Sends through gmailSendEmail (the same sender the self-test digest and the AR report use):
