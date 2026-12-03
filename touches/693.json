@@ -3,7 +3,7 @@
  "head_ref": "feat/qb-raise-paid-invoice",
  "base_ref": "main",
  "base_sha": "65ee15122d8f9ea3889f3550d4e06debe3042234",
- "head_sha": "00be3e83b4fc890a344d282b72d79f1a474b8328",
+ "head_sha": "d0f99ac94cd89003f25f3a8cfae101ef99848d9a",
  "merge_base": "c0520091833b24e4caca4c0a6dd2fe016cc4a521",
  "files": [
   {
@@ -121,5 +121,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-03T16:46:35.238Z"
+ "built_at": "2026-12-03T16:47:05.082Z"
 }
