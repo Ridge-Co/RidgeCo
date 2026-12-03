@@ -3,8 +3,8 @@
  "head_ref": "claude/receipt-split",
  "base_ref": "main",
  "base_sha": "39c4e897d7578adbf60a85e4ab33b5098a991e0e",
- "head_sha": "f2756a19ea7cf7791db9d8f7022a8288193e2960",
- "merge_base": "0f42b54783fe7ecca3495813569637770e041ad9",
+ "head_sha": "8e69804af2e9b7336ca97b94f0163fa219bd0168",
+ "merge_base": "39c4e897d7578adbf60a85e4ab33b5098a991e0e",
  "files": [
   {
    "path": "context/notes/20261130-receipt-split.md",
@@ -259,24 +259,24 @@
      "qualified": "_hubWorkerCore.fetch",
      "kind": "method",
      "old_lines": [
-      189,
-      1378
+      222,
+      1472
      ],
      "new_lines": [
-      189,
-      1379
+      222,
+      1473
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 1196,
-       "end": 1196
+       "start": 1284,
+       "end": 1284
       },
       {
        "side": "new",
-       "start": 1197,
-       "end": 1197
+       "start": 1285,
+       "end": 1285
       }
      ]
     },
@@ -284,46 +284,46 @@
      "qualified": "findReceiptForQueueRow",
      "kind": "function",
      "old_lines": [
-      5243,
-      5254
+      5598,
+      5609
      ],
      "new_lines": [
-      5390,
-      5403
+      5745,
+      5758
      ]
     },
     {
      "qualified": "hubTestWriteAllowed",
      "kind": "function",
      "old_lines": [
-      31935,
-      32590
+      36557,
+      37258
      ],
      "new_lines": [
-      32110,
-      32789
+      36732,
+      37457
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 32451,
-       "end": 32451
+       "start": 37108,
+       "end": 37108
       },
       {
        "side": "new",
-       "start": 32627,
-       "end": 32641
+       "start": 37284,
+       "end": 37298
       },
       {
        "side": "old",
-       "start": 32459,
-       "end": 32459
+       "start": 37116,
+       "end": 37116
       },
       {
        "side": "new",
-       "start": 32650,
-       "end": 32658
+       "start": 37307,
+       "end": 37315
       }
      ]
     },
@@ -331,24 +331,24 @@
      "qualified": "qbBatchList",
      "kind": "function",
      "old_lines": [
-      27907,
-      27932
+      32416,
+      32441
      ],
      "new_lines": [
-      28082,
-      28107
+      32591,
+      32616
      ]
     },
     {
      "qualified": "receiptReconReassign",
      "kind": "function",
      "old_lines": [
-      5342,
-      5415
+      5697,
+      5770
      ],
      "new_lines": [
-      5516,
-      5590
+      5871,
+      5945
      ]
     },
     {
@@ -356,20 +356,20 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      5027,
-      5122
+      5382,
+      5477
      ]
     },
     {
      "qualified": "receiptReconUndo",
      "kind": "function",
      "old_lines": [
-      5610,
-      5627
+      5965,
+      5982
      ],
      "new_lines": [
-      5785,
-      5802
+      6140,
+      6157
      ]
     },
     {
@@ -377,20 +377,20 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      4986,
-      5023
+      5341,
+      5378
      ]
     },
     {
      "qualified": "voidConfirmedReceiptForQueueRow",
      "kind": "function",
      "old_lines": [
-      5316,
-      5335
+      5671,
+      5690
      ],
      "new_lines": [
-      5488,
-      5509
+      5843,
+      5864
      ]
     },
     {
@@ -398,8 +398,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      5467,
-      5487
+      5822,
+      5842
      ]
     }
    ]
@@ -458,5 +458,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-03T18:25:11.019Z"
+ "built_at": "2026-12-03T18:28:14.744Z"
 }
