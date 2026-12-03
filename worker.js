@@ -26041,6 +26041,22 @@ function formatDigestText(d, minBusy) {
     (d.stuckReceipts||[]).forEach(x=>L.push('⚠ Receipt could not be read after 3 tries: '+x));
     L.push('');
   }
+  if ((d.selftestLines && d.selftestLines.length) || d.selftestError) {
+    L.push('▶ SELF-TEST');
+    (d.selftestLines||[]).forEach(x=>L.push('· '+x));
+    if (d.selftestError) L.push('⚠ Could not read the self-test results: '+d.selftestError);
+    L.push('');
+  }
+  if ((d.attention && d.attention.count) || d.attentionError) {
+    L.push('▶ NEEDS YOUR ATTENTION');
+    if (d.attention && d.attention.count) {
+      L.push(`${d.attention.count} open (${d.attention.sev.P0} P0, ${d.attention.sev.P1} P1, ${d.attention.sev.P2} P2)`);
+      d.attention.lines.forEach(x=>L.push('· '+x));
+      if (d.attention.count > d.attention.lines.length) L.push(`· ... and ${d.attention.count - d.attention.lines.length} more on the Needs Attention page`);
+    }
+    if (d.attentionError) L.push('⚠ Could not read the failure list: '+d.attentionError);
+    L.push('');
+  }
   if ((d.followups && d.followups.length) || d.followupsError) {
     L.push('▶ TENANT FIX-CHECKS');
     (d.followups||[]).forEach(x=>L.push('· '+x));
