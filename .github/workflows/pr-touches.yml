@@ -1,6 +1,7 @@
 # Work awareness phase 1 (Dec 2 2026): for each pull request into main, records which FUNCTIONS it touches and whether it textually conflicts with every
 # other open PR (git merge-tree trial merge), then appends touches/<pr>.json to the branch `pr-touches`. That branch is separate from `index-data`
 # because index-refresh force-pushes index-data; pr-touches is append-only (plain push, fetch-and-retry up to 5 tries, then the run goes red).
+# Files of PRs that are no longer open are pruned on every run here, and removed at once when a PR closes by pr-touches-cleanup.yml.
 # This is information only: it is NOT a required check and never blocks a PR. No timer: it runs when a PR is opened, updated or reopened.
 # PRs whose base is not main (staging twins) and PRs sharing this PR's head branch are skipped, with the reason written into the file.
 name: PR touches
