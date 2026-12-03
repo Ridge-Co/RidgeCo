@@ -1,0 +1,14 @@
+{
+  "_why": "The ratchet in house-style-baseline.json catches code getting worse. This file catches the LINT getting worse. A check that silently stops matching anything is this lint's main failure mode, and the baseline cannot see it: a check that finds nothing always passes. So every check records what it must still find. `min` is the fewest findings it may return on the real tree; `proof` says what that minimum actually demonstrates. `tree` means the real repo holds real instances, so the minimum alone proves the check is alive. `fixture` means the repo is clean of that defect today (min 0), so liveness is proved ONLY by the planted fixture in test/house-style-lint.test.mjs — never delete those fixtures. Lower a `min` only together with the commit that genuinely removed the findings, and never to make a red check green.",
+  "checks": {
+    "header-index-no-guard": { "min": 17, "proof": "tree", "measured": 19 },
+    "ungated-send": { "min": 3, "proof": "tree", "measured": 4 },
+    "ensure-tab-on-live": { "min": 55, "proof": "tree", "measured": 59 },
+    "nonstandard-error-shape": { "min": 2, "proof": "tree", "measured": 3 },
+    "hardcoded-column-index": { "min": 0, "proof": "fixture", "measured": 0 },
+    "json-parse-unguarded": { "min": 0, "proof": "fixture", "measured": 0 },
+    "success-without-readback": { "min": 0, "proof": "fixture", "measured": 0 },
+    "status-literal-not-ssot": { "min": 0, "proof": "fixture", "measured": 0 },
+    "label-wrapped-file-input": { "min": 0, "proof": "fixture", "measured": 0 }
+  }
+}

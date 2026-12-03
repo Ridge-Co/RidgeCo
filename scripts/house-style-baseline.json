@@ -1,0 +1,8 @@
+{
+  "worker.js": {
+    "ensure-tab-on-live": 59,
+    "nonstandard-error-shape": 3,
+    "header-index-no-guard": 19,
+    "ungated-send": 4
+  }
+}
