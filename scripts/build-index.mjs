@@ -288,6 +288,6 @@ files.set('TOC.md', toc);
 
 // ---------- write (only now, after everything succeeded) ----------
 fs.rmSync(path.join(OUT, 'code'), { recursive: true, force: true });
-for (const f of ['routes.json', 'routes.md', 'tabs.json', 'tabs.md', 'docs.md', 'TOC.md', 'sources.json']) fs.rmSync(path.join(OUT, f), { force: true });
+for (const f of ['routes.json', 'routes.md', 'tabs.json', 'tabs.md', 'docs.md', 'TOC.md', 'sources.json', 'names.json']) fs.rmSync(path.join(OUT, f), { force: true });
 for (const [rel, content] of files) { const p = path.join(OUT, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, content); }
 console.log(`build-index: ${nFn} functions, ${nRoutes} routes (${nRoutes - nInline} mapped, ${nInline} inline), ${tabNames.length} tabs, ${docInfo.length} docs, ${areas.length} area files -> ${OUT} (TOC.md ${Buffer.byteLength(toc)} bytes) in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
