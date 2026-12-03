@@ -26021,6 +26021,9 @@ function formatDigestText(d, minBusy) {
   return L.join('\n');
 }
 
+// Queue #56: did the digest text really go out? sendSMS answers {skipped:true} when Twilio is off, and {ok:false}/{error} on a failed send.
+function digestSmsOk(r) { return !!(r && !r.skipped && r.ok !== false && !r.error); }
+
 async function deliverDigest(env, digest) {
   const cfg = await fetchConfig(env);
   if (String(cfg.digest_enabled||'').toUpperCase() !== 'TRUE') return { delivered:false, reason:'digest_enabled not TRUE (dormant)' };
