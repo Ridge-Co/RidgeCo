@@ -1,195 +1,211 @@
-# Context Pack — Gmail Mail Hygiene & Triage System
+# Context Pack v2 — Gmail Mail Hygiene & Triage System
 
-**Date:** 2026-12-03
-**Risk:** GATED (customer mail, personal data, irreversible deletion, outbound requests to third parties)
-**Gate shapes:** customer/owner/vendor mail, personal data, destructive actions, unattended execution
-**Size:** L (phased; P0 is S)
-**Questions asked: 8 — settled by defaults: 11**
-**Origin:** Brett brought a Gemini-authored "automated spam filtering" plan (share link, Dec 3) for review. Review found it unsafe to run as written; this pack replaces it.
+**Date:** 2026-12-03 · **Status: APPROVED by Brett** (all ten recommendations accepted)
+**Risk:** GATED (customer mail, personal data, irreversible deletion, unattended execution)
+**Size:** L, phased · **Questions asked: 10 — settled by defaults: 11**
+**Supersedes:** v1 of this file. Companion: `apps-script-inventory-and-runtime-dec3.md` (measured reality — read it before touching anything).
+
+**v1 → v2 changes:** v1 had no classification logic, which was its central defect. Three v1 decisions were reversed as unsafe after a grounded review of the live code: hosting the engine inside `Hub Scheduler`, retiring labels that turned out to be load-bearing, and building an unsubscribe engine Gmail already ships. Two live production problems were found that gate the whole project.
 
 ---
 
 ## 1. Goal and why
 
-Inbox to zero, and keep it there — permanently, by automation. Not "spam cleanup." Brett's inbox is **14,685 threads / ~14,420 unread**, which means it has stopped functioning as a work surface: he cannot see what needs him, so real customer, owner and vendor mail is being missed. The unread count is the symptom; the cause is that nothing routes mail *out* of the inbox to a place it gets handled.
+Inbox to zero and keep it there, by automation. Brett's inbox is **14,685 threads / ~14,420 unread**: it has stopped working as a surface, so real customer, owner, tenant and vendor mail is being missed. The unread count is the symptom; the cause is that nothing routes mail *out* of the inbox to somewhere it gets handled.
 
-The win is not a cleaner inbox. It is that **Brett can see his own mail again within a few days**, and that from then on every arriving message has exactly one destination and gets there without him.
+Success is that **Brett can read his own mail again within a few days**, and that from then on every arriving message has exactly one destination and reaches it without him.
 
-Priority served: service delivery (missed tenant/owner/vendor mail is missed work) and repeat customers. Not a cost trim.
+Serves service delivery and repeat customers. Not a cost trim.
+
+**Stated scope limit:** inbox zero means *inbox-zero-except-L4*. Dated notifications deliberately stay in the inbox until their event passes — that is the point of L4, not a failure of the goal.
 
 ## 2. Who and where
 
-Single user: Brett. Chromebook + Chrome primarily, phone for review screens. English.
-No other human touches this. Melody (VA) has a `Tasks for Melody` label fed by a filter — out of scope for now but must not break.
+Brett only. Chromebook + Chrome, phone for review screens. English. Melody has a `Tasks for Melody` label fed by a filter — out of scope, must not break.
 
-**Mailboxes** (he wants all of them, after brett@ proves out):
-- `brett@bmoremanagement.com` — primary, Workspace. **Phase 1 proving ground.**
-- `info@bmoremanagement.com` — he owns/manages via brett@; receipts + delivery emails land here. Highest downside.
-- `ridgecomaintenance@gmail.com` — SMS/heartbeat monitors
-- `winchesterhauling@gmail.com` — **POP3 import into brett@ has been failing since Feb 24 with an authentication error. ~9 months of silent failure.** Must be fixed or retired before this mailbox counts as covered.
-- `brettlambert@thirdhandpro.com` — label exists, 1 thread; confirm whether live.
-- 10 send-as aliases on bmoremanagement.com (`4019bge`, `brett.lambert`, `brett.usps*`, `brettbge`, `brettscottairbnb`, `Capitaloneprinttopdf`, `gomezhomes` → sends as Cesar Diaz). **Aliases, not mailboxes** — they deliver into brett@ and need no separate install, but the allowlist must treat all of them as "self."
+**Mailboxes, in rollout order:**
+1. `brett@bmoremanagement.com` — Workspace, primary. Proving ground.
+2. `info@bmoremanagement.com` — receipts + delivery mail land here. **Gets its own full dry-run cycle, not a ride on brett@'s proof** (Brett's decision; highest downside in the estate).
+3. `ridgecomaintenance@gmail.com` — SMS/heartbeat monitors.
+4. `winchesterhauling@gmail.com` — **POP3 import into brett@ has been failing since Feb 24 with an auth error, ~9 months silent.** Fix or retire before this counts as covered.
+5. `brettlambert@thirdhandpro.com` — confirm live or dead.
 
-## 3. What exists today (measured, not assumed)
+**Aliases, not mailboxes** (deliver into brett@, no separate install, but all count as "self" in the allowlist): `4019bge`, `brett.lambert`, `brett.usps`, `brett.usps.cube`, `brett.usps.po`, `brettbge`, `brettscottairbnb`, `Capitaloneprinttopdf`, `gomezhomes` (sends as Cesar Diaz — confirm still wanted).
 
-**Gmail — brett@:**
-- ~105 active filters, 29 manually blocked addresses
-- Labels: `Newsletters` 12,033 threads / 5,830 unread · `CATEGORY_PROMOTIONS` 15,992 · `CATEGORY_UPDATES` 42,273 · `Sent` 27,967 · `Spam` only 284 · `Trash` 0 (being emptied)
-- Five orphaned processed-markers, all at 0 threads: `Processed`, `Processed - Email Triage`, `ProcessedByScript`, `TriageProcessed`, `triaged`. Plus `Tasks-Inbox` / `Tasks-Processed` (0), `Receipts/To Hub` (0), `HD Processed` (11)
-- Two competing quarantine labels: `Spam/Junk` (4) and `⏳ Spam Queue` (0, never used)
-- Gemini **AI Inbox** is enabled — a third actor that reorganizes mail
-- Inbox setting for important messages = **"Override filters"**
+## 3. Two live problems that gate this project
 
-**Apps Script — 26 projects** (14 untitled, dating to 2020). Mail-touching:
-`Hub Scheduler (master clock)` (Dec 2) · `Tasks Manager v2 (BrettOS Master)` (Nov 30) · `Delivery Intake` (Oct 23) · `Brett Master Automation` (Oct 12) · `Receipt Mail to Hub` (Sep 22) · `Email Invoice Processor` (Aug 6) · `Email to Work Order` (Jul 21) · `RidgeCo Contacts Sync` (Aug 6) · `Maintenance System Scripts` (Jun 2025) · `DEPRECATED - DO NOT USE`
+Measured, not estimated. Full evidence in the companion inventory doc.
 
-**To reuse (adopt-first):**
-- `Hub Scheduler (master clock)` — the new work attaches here as functions. **No new trigger set.**
-- `Tasks Manager v2` + Google Tasks sync — the destination for real mail (Lane 5). Do not build a new task store.
-- The receipts pattern of "weekly list of candidate senders to approve, approved ones go automatic" — reuse verbatim for unsubscribe approval.
-- Gmail's own `List-Unsubscribe` / RFC 8058 one-click headers — no scraping, no browser.
+**3a. Apps Script trigger runtime is at ~190% of the documented cap.** ≈698 min/day ≈ 11.6 h against a **6 h/day** Workspace limit. Largest consumers: `pollAll` 192 min, `masterTick` 151 min, `runScheduler` 123 min, `pollProjectTasks` 76 min. **Nothing new can be scheduled on this account until this comes down.** This is P0.
 
-**Could not verify:** the Apps Script **trigger inventory** (`script.google.com/home/triggers` would not render through the browser extension). Needed before P1 to confirm current trigger count and daily runtime headroom. Open item.
+**3b. The Google Tasks API daily query quota is already exhausted daily.** `Tasks Manager v2` runs a **16% error rate** on `pollAll`, 15.5% on `processEmailToTasks`; Dec 1 shows `Quota exceeded for quota metric 'Queries' … 'tasks.googleapis.com'` in a solid block 01:00–03:00, plus one 1,919-second run. Cause: `listTaskListsByTitle_` calls `tasklists.list` uncached on every routing decision. Effect: the Gmail→task capture goes dark for hours with no alert. **P6 is gated on fixing this.**
 
-## 4. Root cause of the old loop (Brett's "it kept moving things in and out of labels")
+## 4. Root cause of the old loop
 
-Four separate mechanisms, all live right now:
+Five live mechanisms. This diagnosis survived both reviews unchanged.
 
-**A. One filter is labelling almost everything.** A filter matches the bare word **`unsubscribe`** anywhere in the message, with a small exclusion list, and applies `Skip Inbox` + label `Newsletters`. Virtually every commercial, notification and cold-outreach email contains that word in its footer. **This is why `Newsletters` holds 12,033 threads that aren't newsletters** — exactly the pollution Brett described. Any system keyed on the `Newsletters` label is keyed on noise.
+**A. One filter labels almost everything.** A filter matching the bare word `unsubscribe` anywhere in the message, with a short exclusion list, applies `Skip Inbox` + `Newsletters`. Nearly all commercial, notification and cold-outreach mail carries that word in a footer. **That is why `Newsletters` holds 12,033 threads that aren't newsletters.** Any system keyed to that label is keyed to noise.
 
-**B. "Override filters" fights "Skip Inbox."** The important-messages inbox setting is on `Override filters`. Dozens of filters say `Skip Inbox`; several others say `Mark it as important`. A message matching both gets archived by the filter and then **pulled back into the inbox** by the override. A script that archives it sees it again on the next run. Archive → re-inbox → archive is the ping-pong.
+**B. "Override filters" fights "Skip Inbox."** The important-messages inbox setting is on `Override filters`. Dozens of filters say `Skip Inbox`; others say `Mark it as important`. A message matching both is archived by the filter then pulled back into the inbox by the override — and any script that archives it sees it again next run.
 
-**C. Gmail applies every matching filter, not the first.** Confirmed duplicate-action collisions:
-- `capitalone@notification.capitalone.com`, subject "A new transaction was charged to your account" → **three** filters apply three different labels (`Invoices/Tom's`, `Invoices/RC's`, `Invoices/Brett's Capital One Purchases`). One transaction lands in all three. A fourth filter deletes a different Capital One subject.
-- `HomeDepot@order.homedepot.com` → one filter on subject "Your Electronic Receipt" sends it to `Invoices/.../ENTER AS BILL`; another on subject "Electronic Receipt" sends it to `Receipts/To Hub`. **"Electronic Receipt" is a substring of "Your Electronic Receipt", so both fire** and the same receipt enters two pipelines. This is a live candidate cause of the duplicate receipts in the Reconciler (the $56.04 recurrence).
-- Near-duplicate filter pairs on `invoices@fiverr.com` ("New Invoice From Fiverr" / "...Fiverr-"), `firstinsite@firstinsurancefunding.com`, `system@paysimple.com` (identical filter twice), `noreply@e.fiverr.com`, `email@consumer.realtor.com` ("listings sold in" twice), `chell21225@gmail.com` (two labels).
+**C. Gmail runs every matching filter, not the first.** Confirmed collisions:
+- `capitalone@notification.capitalone.com` / "A new transaction was charged to your account" → **three** filters apply `Invoices/Tom's`, `Invoices/RC's` and `Invoices/Brett's Capital One Purchases`. One transaction, three labels.
+- `HomeDepot@order.homedepot.com` → "Your Electronic Receipt" → `ENTER AS BILL`; "Electronic Receipt" → `Receipts/To Hub`. The second is a substring of the first, **so both fire** and one receipt enters two pipelines. Live candidate cause of the Reconciler duplicates (the $56.04 recurrence).
+- Near-duplicate pairs on `invoices@fiverr.com`, `firstinsite@firstinsurancefunding.com`, `system@paysimple.com` (identical filter twice), `noreply@e.fiverr.com`, `email@consumer.realtor.com`, `chell21225@gmail.com`.
 
-**D. Mail forwarded out and back in re-triggers filters.** Two forwarding filters are active: one forwards to `content-noheaders@pdfconvert.me`, one forwards Calendly events to `info@bmoremanagement.com`. The pdfconvert chain returns mail to `Capitaloneprinttopdf@bmoremanagement.com`, where another filter labels it `ENTER AS BILL`. Mail leaving and re-entering is a fresh delivery, so filters run again — and `info@` runs its own mirrored scripts. Every round trip is a duplication opportunity.
+**D. Mail forwarded out and back re-triggers filters.** One filter forwards to `content-noheaders@pdfconvert.me`, which returns mail to `Capitaloneprinttopdf@bmoremanagement.com` where another filter labels it `ENTER AS BILL`; another forwards Calendly events to `info@`, which runs its own scripts. Re-delivery is fresh delivery.
 
-**E. Generational marker drift.** Five "processed" labels from five attempts, none shared. Two systems running at once, each not recognising the other's marker, re-process each other's output indefinitely.
+**E. Generational marker drift.** Five "processed" labels from five attempts, none shared.
 
-**Conclusion: P0 must fix the filters before any new automation runs.** Adding a triage engine on top of this substrate reproduces the loop with more moving parts.
+## 5. Lanes
 
-## 5. Lanes — one destination per message, no overlap
+| Lane | Action | Deletes? |
+|---|---|---|
+| **L1 Spam** | → `⏳ Spam Queue` + archive. **New mail:** 7-day hold, then **report as spam** (not trash — reporting is what trains Gmail). **Backlog: never auto-deletes; quarantined and archived, stays there.** Sender + matched signals written to Blocklist sheet. Never unsubscribe, never reply. | New mail only |
+| **L2 Vendor prospect** | Capture to Vendor Prospects sheet → archive. Escalates to L1 only on **3+ unsolicited messages in 30 days** after capture. | No |
+| **L3 Opted-in bulk** | Archive. Unsubscribing is Brett's, in Gmail's own Manage subscriptions. | No |
+| **L4 Dated notification** | Stays in inbox until **event date + 7 days**, then mark read + archive. Never to Spam. | No |
+| **L5 Real mail** | → task in Tasks Manager v2, venture-tagged → archive. | No |
 
-| Lane | Contents | Action | Deletes? |
-|---|---|---|---|
-| **L1 Spam** | Cold outreach, MCA/loan pitches, lead-gen, phishing | Quarantine label → 7 days → Spam/delete. Sender + matched pattern recorded to Blocklist sheet. **Never unsubscribe, never reply.** | Yes (only lane that does) |
-| **L2 Vendor prospects** | Local painters, cleaners, plumbers pitching service | Capture to Vendor Prospects sheet → archive. Treated as "pesky, not pest" unless they repeat-spam, then → L1 | No |
-| **L3 Opted-in bulk** | Real retailers, SaaS, trade pubs | One-click unsubscribe (review-first) → archive | No |
-| **L4 Dated notifications** | Calendar invites, event reminders, birthdays | **Stay in inbox until event date + 7 days**, then mark read + archive | No, and never to Spam |
-| **L5 Real mail** | Everything else — customers, owners, vendors, tenants, personal | Becomes a task/project in Tasks Manager v2, tagged to a business or Personal → then archived | No |
+## 6. Classification — the rule table (v1's missing piece)
 
-L5 is where inbox zero actually comes from. L1–L4 are the easy volume.
+**First match wins, Rule 0 → Rule 5. No message takes two lanes.**
 
-**L2 capture fields:** name, company, trade, email, phone, website, date received, source. **Phase 7 due-diligence questions** (Brett's backend, later): licensed? insured/bonded? genuinely local (real local Google presence / local business address)? — cleaners need insurance, not a license.
+### Rule 0 — PROTECTED. No destructive action, ever. Falls through to L5 or is left alone.
+Any one of:
+- Sender address is in the **derived allowlist** (§6a)
+- Sender domain is in the **explicit protect list** (§6b)
+- Thread carries any **operational label**: `Receipts/*`, `Delivery/*`, `Buildium/*`, `Invoices/*`, `RidgeCo/*`, `Tasks-Inbox`, `Tasks-Processed`, `Inspections/*`, `Inspection Request`, `Owner`, `Owner Inquiry`, `Owner Contributions`, `Eviction*`, `Vendor-Invoices/*`, `Enter As Work Order`, `Applications Processing`, `Wholesaler Deals`, `Google Voice SMS`, `truvi-synced`, `FLUID TRUCK`, `Fluid/King-Bee`, `Cargo Vans`, `Jack Putman`, `Tasks for Melody`, `SMS Alert`, `Security/Alerts`, `Sandcastle Field Services Local Inspection`, `Calend.ly*`
+- `is:starred`
+- Thread has an attachment **and** the candidate lane is destructive
 
-## 6. Decisions
+### Rule 1 — L4, dated notification
+`from:calendar-notification@google.com`, **or** the message carries an ICS attachment or a `text/calendar` part, **or** sender is a known event platform (Calendly, Eventbrite, Meetup) **and** an event date parses with confidence.
+**If no date parses with confidence → not L4.** Falls through. Never archived on a guessed date.
 
-**STATED (Brett said it):**
-- Inbox zero is the goal; non-junk mail must be routed into projects/tasks tied to a business or personal
-- **Never delete anything but actual spam.** Archive instead — he has seen deletion lead to mail landing in Spam or on wrong labels
-- Calendar/event notifications **never** go to Spam, and are kept archived even though the data is probably useless
-- L4 timing: event date + ~1 week, so a missed birthday can still be acknowledged and a missed event followed up on
-- For actual spam: deleting the email is fine, **but save the sender/pattern data** to filter future mail of the same type
-- Unsubscribe only from legitimate retailers; phishing and cold outreach get treated as spam, never unsubscribed
-- Local service vendors go on a separate list, saved for future follow-up, not treated as spam
-- Prove it in brett@ first, then every address he has
-- Wants a manageable inbox within a few days
+### Rule 2 — L1, spam
+Unsolicited (sender not in allowlist, no prior Brett-initiated thread) **and** either (d) alone, or **two or more** of (a)–(c):
+- **(a) Pitch category.** Financial products (working capital, line of credit, MCA, business funding, business loan, paid back on a set schedule) · lead-gen / list selling (off-market, buy box, owner phone and email, property leads, add N new clients) · SaaS/AI pitch (AI employee, AI agent, retention agent, back office, stack solution partner, cut accounting costs) · recruiting/staffing (replacement window, pending positions, should hire, hiring exposure) · SEO/reviews/ads (Google Maps listing, 5 star reviews, negative reviews, hiring exposure) · offshore back-office
+- **(b) Bulk/sequence fingerprint.** `to:self` with Brett in Bcc · "bumping this" · "last note from me" · "following up on my last email" · "point me in the right direction" · "right person to talk to" · "reply opt out" / "not interested" / "no thanks" opt-out instructions
+- **(c) Cold-domain signal.** No `List-ID` header **and** first-ever message from this domain **and** the domain belongs to a rotating-domain family already recorded in the Blocklist sheet
+- **(d) Known sender or domain family already in the Blocklist sheet** — sufficient alone
 
-**DEFAULT (from written rules — named):**
-- Nothing fails silently: Sheet log of every action, daily digest, failures reach Brett (`no-silent-failures`)
-- Kill switch Brett can flip without code (`no-silent-failures`)
-- No pasted credentials, ever (standing preference)
-- Free tiers only; adopt before building (standing rule)
-- No Cloudflare cron for this; Apps Script + the existing master clock (receipts precedent)
-- Front-end QC: this pack and its reader checks are the QC, not post-ship bug reports (standing preference)
+Exactly two signals and none is (d) → quarantined with a **low-confidence flag**, sorted to the top of the digest.
 
-**MY CALL (recommended, not yet confirmed — overrule freely):**
-1. **Newsletters get unsubscribed and archived, not deleted.** This reverses Brett's opening ask ("delete all the old newsletters") in favour of his later and stronger rule ("I don't want to delete them because then they become a potential source of items ending up in spam"). Archiving achieves inbox zero identically, storage is free, and it removes the risk he described. Only L1 spam deletes. *Say the word and old newsletters get trashed instead.*
-2. **Allowlist derived from Sent mail.** Anyone among the 27,967 sent threads is permanently exempt from every destructive action, plus a Sheet for the rest. Highest-value protection available and it costs nothing.
-3. **Attach to `Hub Scheduler (master clock)`** rather than creating a new trigger set — avoids starving the receipt and delivery watchers.
-4. **One marker convention.** Retire the five orphaned processed-labels; one `Hygiene/Done` marker, written once, respected by every lane.
-5. **Set the important-messages inbox setting off "Override filters"** as part of P0, or the ping-pong cannot be fixed.
-6. **Quarantine label = the existing `⏳ Spam Queue`.** Retire `Spam/Junk`.
-7. **Dry run first**: first runs log and report, action nothing, until Brett flips a flag.
-8. **Daily destructive-action cap** with the remainder carried to the next run.
-9. **Turn Gemini AI Inbox off** for the duration, or accept it as an uncontrolled third actor.
-10. **Per-sender blocking is not worth building.** The audit shows reps rotating domains (`cedarglen.co` / `thornbendgroup.co` / `cloverbluff.co`; two recruiter domains). The recurring sweep is the defence; the Blocklist sheet exists for pattern learning, not for creating 400 Gmail filters against a 1,000-filter cap.
-11. **Honest note on the premise:** deleting mail is not itself a strong spam trainer — *reporting* spam is. But archiving costs nothing and removes the question, so the design follows Brett's rule regardless. Worth saying so he isn't working from a wrong model later.
+### Rule 3 — L2, vendor prospect
+Unsolicited **and** a trade keyword: paint · clean / janitorial · plumb · HVAC / heating / cooling · electric · roof · drywall · haul / junk removal · landscape / lawn · locksmith · pest / exterminator · handyman · carpentry · flooring · concrete · masonry · gutter · window · pressure washing · snow.
+A local signal (MD/VA area code — 410, 443, 667, 301, 240, 540, 571, 703 — or a Maryland/Virginia place name, local street address, or small-business sender domain) **strengthens** it but is **not required**: a trade pitch with no local signal still goes to L2, because the cost of a wrong L2 is a sheet row.
 
-## 7. Hard lines, non-goals, anti-goals
+### Rule 4 — L3, opted-in bulk
+`List-ID` or `List-Unsubscribe` header present, **or** `category:promotions` / `category:updates`, and nothing above matched.
 
-**Hard lines:** Nothing deletes outside L1. Nothing non-spam reaches Spam. No action on a sender in the allowlist. No unsubscribe or reply to cold outreach. No new Gmail filter that matches on a bare common word. Nothing runs unattended without a log and a kill switch. No credentials pasted into chat.
+### Rule 5 — L5, real mail
+Everything else.
 
-**Non-goals:** Not rebuilding the receipt, delivery, invoice or work-order pipelines. Not a new task manager. Not AI reading every email (classification is rules + headers first; AI only where rules genuinely cannot decide).
+**Tie-break, stated by Brett: when L1 and L2 both fit, it is L2.** A wrong L2 costs a sheet row; a wrong L1 costs a customer. The asymmetry is the design.
 
-**Anti-goals:** Not a body-phrase denylist. Not "human-paced" throttling to defeat a bot detector that does not exist. Not per-sender Gmail filters at scale.
+### 6a. Derived allowlist
+**Address-level, never domain-level** (domain-level would exempt all of gmail.com). A sender is protected if **Brett started the thread** or **two or more messages were exchanged**. A single one-line brush-off reply to a cold pitch does **not** protect that sender. Rebuilt weekly from Sent mail (27,967 threads), cached.
 
-## 8. What failure looks like
+### 6b. Explicit protect list
+Senders Brett has never emailed but cannot afford to lose. Seeded with: all `@bmoremanagement.com` + every alias · `ridgecomaintenance@gmail.com` · `winchesterhauling@gmail.com` · **`donotreply@appfolio.com`, `@appfolio.com`, `@appfolioinc.com`, `@ppmillc.com`, `@ppmill.com`** (see §8, payment watcher) · `@managebuilding.com` · `@homedepot.com`, `@lowes.com`, `@acehardware.com`, `@walmart.com`, `@amazon.com`, `@harborfreight.com`, `@supplyhouse.com`, `@microcenter.com` · `@intuit.com` · `@mandtbank.com`, `@capitalone.com`, `@usaa.com`, `@secumd.org`, `@venmo.com`, `@squareup.com`, `@masspay.io` · `@airbnb.com`, `@vrbo.com`, `@homeway.com`, `@uplisting.io`, `@truvi.com`, `@giddyuprentals.com`, `@pricelabs.co`, `@remotelock.com` · `@sandcastlefs.com`, `@communityforklift.org`, `@clicknotices.com`, `@calendly.com`, `@kingbee-vans.com`, `@fluidtruck.com` · `@github.com`, `@mail.anthropic.com`, `@google.com`, `@bitwarden.com`, `@microsoft.com`. Maintained in a sheet, read every run.
 
-**Loud:** script errors, quota exhaustion, unsubscribe POST failures — all logged and digested.
+### 6c. Blocklist sheet is read, not just written
+Brett's stated rule — *save the sender/pattern data so it filters future mail of the same type* — means the engine **consults the Blocklist sheet on every run** as signal (d). v1 wrote to it and never read it back. No Gmail filters are created from it (§7).
 
-**Quiet, and these are the ones that matter:**
-- A tenant repair request or owner email classified L1 and deleted 7 days later. **Worst case in the system.**
-- L5 becomes a junk drawer: mail leaves the inbox into tasks nobody reads. Inbox zero achieved, work still missed. *Mitigation: L5 volume and task-completion rate are reported; if tasks aren't being closed, the lane is failing.*
-- Unsubscribing from a sender that also sends receipts (Home Depot, Lowe's, Amazon) and silently killing the Reconciler's input.
-- The aging sweep archiving an event **before** it happens through a date-parse or timezone error.
-- New triggers starving the receipt/delivery watchers of daily runtime — the failure is the *other* scripts stopping.
-- The loop returning because P0 was partially applied.
-- winchesterhauling@ still not importing, so "every address is covered" is false.
+## 7. Per-thread state machine
 
-## 9. Approaches considered
+v1's single write-once `Hygiene/Done` marker contradicted L1 and L4, both of which need to be revisited on later runs. States, one label each:
 
-**A. Fix filters only, no new code.** Smallest thing. Repairs the loop and the pollution, converts delete→archive. Cannot do date-based aging, cannot unsubscribe, cannot route to tasks. Effort S, risk low. *Rejected as the whole answer, adopted as P0.*
+`Hygiene/Pending-Quarantine` (L1, holding) → `Hygiene/Done` · `Hygiene/Pending-Date` (L4, holding to event+7) → `Hygiene/Done` · `Hygiene/Done` (terminal, excluded from all future classification).
 
-**B. Gemini's plan — body-phrase denylist straight to Spam.** Effort S, risk high. Rejected: no log, no undo, denylist protecting a production queue, destroys triggers via `clearAllTriggers_`, burns ~4 hrs/day of runtime on pointless sleeps.
+**`Hygiene/*` is this engine's namespace only.** `Receipts/Sent to Hub`, `Delivery/Sent to Hub`, `Buildium/Sent to Hub` and `RidgeCo/Processed` are **four independent dedupe keys in four independent scripts and must not be folded into it.**
 
-**C. Lane engine on the existing master clock, header-driven, allowlist-first, quarantine-then-act.** Effort L phased, risk medium and controlled. **Chosen.** Reuses the scheduler, the task manager and the receipts approval pattern; every destructive step has a holding period and a log.
+## 8. Hard lines
 
-**D. Third-party tool (Clean Email, Unroll.me, SaneBox).** Effort S. Rejected: paid, hands mailbox contents to a third party, and cannot touch his Hub pipelines or task routing — the parts that matter.
+- Nothing deletes outside L1, and **nothing in the backlog deletes at all**
+- Nothing non-spam reaches Spam. Calendar notifications never reach Spam
+- No action against a Rule 0 sender
+- No unsubscribe request and no reply to anything classified L1
+- No new Gmail filter matching a bare common word
+- **The engine gets its own trigger, time-boxed with a resumable cursor. It does NOT run inside `runScheduler`** — that function already averages 77 s against a hard 6-minute cap, holds `LockService`, and runs the Hub's sweeps, texts, receipts, deposits and Worker probes serially. A long job there takes the whole Hub scheduler down. (v1 said the opposite and was wrong: the 6 h budget is per-account, not per-trigger, so sharing the clock buys no runtime and adds a blast radius.)
+- **Filter edits go through `Receipt Mail to Hub`'s Rules sheet, never the Gmail UI**, for any script-owned filter. That script calls `Gmail.Users.Settings.Filters.create/remove` every 10 minutes and **never verifies a filter still exists**: delete one in the UI and receipts from that sender stop being labelled forever with no error; delete one whose property record was cleared and it is recreated within 10 minutes, silently undoing the edit
+- Do **not** delete `Receipts/To Hub`, `Tasks-Inbox` or `Tasks-Processed`. Zero threads means *working*, not dead — they are live queue labels drained every 5–10 minutes, and `Tasks-Inbox` is fed by a filter the script would not recreate
+- Any hygiene action on `category:promotions` must exclude `homedepot.com`, `lowes.com`, `acehardware.com`, `walmart.com` — `Delivery Intake`'s `RESCUE_Q` deliberately hunts real order mail *inside* Promotions
+- Nothing runs unattended without a log row, a digest and a kill switch
+- No pasted credentials
+
+**Non-goals:** not rebuilding the receipt, delivery or work-order pipelines; not a new task store; not AI reading every email (rules and headers first, AI only where rules genuinely cannot decide); not building an unsubscribe engine.
+
+**Anti-goals:** no body-phrase denylist; no "human-paced" throttling against a bot detector that does not exist; no per-sender Gmail filters at scale (reps rotate domains — `cedarglen.co` / `thornbendgroup.co` / `cloverbluff.co` — and the cap is 1,000 filters against ~105 in use).
+
+## 9. Safety controls, with values
+
+- **Dry run.** Flag in the control sheet. First runs log and report, action nothing. Brett flips it to live.
+- **Kill switch.** Named cell in the same sheet, read as the first statement of every run. A "cycle" is one trigger execution, so killing it stops all action within one execution.
+- **Daily destructive cap:** 200 threads/day of L1 action, remainder carried forward. Backlog passes are capped separately at 1,000 threads/run with a resumable cursor.
+- **Quarantine review surface.** The daily digest lists everything entering `Hygiene/Pending-Quarantine`, low-confidence items first, with a one-click rescue. Rescue removes the label, adds the sender to the allowlist sheet, and writes a row so the miss is visible.
+- **Loop detector.** Any thread archived and re-inboxed inside 7 days is reported.
 
 ## 10. Phases
 
-- **P0 — Filter remediation.** Fix the `unsubscribe` filter, de-duplicate the colliding filters, convert the ~15 delete filters to archive, resolve the forwarding round-trips, retire orphan labels, change the override setting. *Nothing else runs until this lands.* S
-- **P1 — Lane engine + log + dry run, brett@ only.** Allowlist from Sent, L1 quarantine, Sheet log, digest, kill switch. M
-- **P2 — L4 notification aging.** S
-- **P3 — L3 unsubscribe, review-first.** M
-- **P4 — L2 vendor prospect capture.** S
-- **P5 — L5 real mail → Tasks Manager v2, business-tagged.** M, the hard one
-- **P6 — Roll to info@, ridgecomaintenance@, winchesterhauling@ (after its import is fixed).** M
-- **P7 — Vendor due-diligence lookups (license, insurance, local presence).** Separate project, later. Brett raised it mid-sketch; parked deliberately.
+| | Phase | Notes |
+|---|---|---|
+| **P0** | **Runtime recovery** | Get under 6 h/day. Headroom is in `pollAll` (192) and `masterTick` (151). Nothing else is scheduled until this lands. **S** |
+| **P1** | **Filter remediation** | Inventory which of ~105 filters are script-owned; fix the bare-word `unsubscribe` filter (candidate replacement: a `list:` condition — `List-ID` is set by almost all legitimate bulk senders and almost no cold outreach, which is exactly the discrimination the current filter fails; **test in the filter UI first**); de-duplicate the colliding filters; convert the ~15 delete filters to archive, including the two deleting calendar notifications; resolve the forwarding round-trips (**reaches into info@ — P1 is wider than brett@**); retire only the five genuinely orphaned markers; **strip `Newsletters` from the 12,033 mislabelled threads** so P5 has a valid input set. **Expect the next `weeklyDiscovery` to produce a very large Pending list** once `-label:newsletters` stops hiding real senders — cap it and warn Brett so it doesn't look like a malfunction. **M** |
+| **P1-gate** | **P0/P1 completion assertion** | The engine refuses to run until: override setting changed, script-owned filters identified, no duplicate-label collisions detected, runtime under budget. Plus a first-run re-inboxing detector, because the override change is manual and otherwise unverifiable. |
+| **P2** | **Lane engine + log + dry run, brett@** | Own trigger, time-boxed, resumable cursor. Allowlist build, Rule 0–5 classification, state machine, Blocklist read/write, digest, kill switch. Backlog pass separated from inflow. **M** |
+| **P3** | **L4 notification aging** | **S** |
+| **P4** | **L2 vendor prospect capture** | **S** |
+| **P5** | **Unsubscribe — no build** | Brett spends two sittings in Gmail's Manage subscriptions. Engine keeps L3 archiving and Blocklist capture only. **XS** |
+| **P6** | **L5 real mail → tasks, venture-tagged** | **GATED on fixing the Tasks API quota** (§3b) — batch or cache `tasklists.list`. Mapping derived from existing labels and filters (Ridge Co/BMore, Timbercloth & Iron, cabin, Winchester Hauling, fleet/KingBee, Personal); unmatched → `Unsorted`, mapping learns from Brett's weekly sweep. Note `Tasks Manager v2`'s `setup()` deletes every trigger in its own project. **M** |
+| **P7** | **Roll out** | info@ (own full dry run), ridgecomaintenance@, winchesterhauling@ (after its POP3 is fixed or retired). **M** |
+| **P8** | **Vendor due diligence** | Separate project, later. Licensed? Insured/bonded? Genuinely local? Cleaners need insurance, not a license. |
 
-## 11. Done looks like (testable)
+**Housekeeping in P1:** rename `Email to Work Order` → `DEPRECATED` (working code, zero triggers, own header documents how to arm it — would create a second work-order path posting the same Buildium mail). Name the unidentified "Untitled project" running `syncNow` every 5 min. Turn Gemini AI Inbox **off**.
 
-1. No message matches more than one lane. A conflict test over a 500-thread sample reports zero double-assignments.
-2. No filter applies more than one label to the same sender+subject pair.
-3. No message is archived and re-inboxed within one week (loop detector over the log).
-4. Every allowlist sender survives a full dry run with zero actions taken against it.
-5. An L4 test invite is still in the inbox at event date + 6 days and archived at +8.
-6. No L2–L5 message ever reaches Spam or Trash. Asserted on every run.
-7. Receipt and delivery pipelines show unchanged throughput for 7 days after P1 (the real regression test).
-8. Apps Script daily runtime after P1 ≤ 60% of the account budget.
-9. Inbox unread drops below 500 within 5 days of P1+P2 going live.
-10. Every run writes a log row; killing the switch stops all action within one cycle.
+## 11. Done looks like
 
-## 12. Words (Brett's terms)
+1. Over a 500-thread sample, zero messages take two lanes.
+2. No filter applies two labels to the same sender+subject pair.
+3. No thread archived and re-inboxed within 7 days.
+4. Every Rule 0 sender survives a full dry run with zero actions taken.
+5. A test invite is still in the inbox at event+6 and archived at event+8. A second test invite **with an unparseable date is never archived**.
+6. No L2–L5 message ever reaches Spam or Trash. Asserted every run.
+7. Receipt, delivery and Buildium throughput unchanged for 7 days after P2.
+8. **Trigger runtime below 6 h/day after P0, and lower after P2 than before it.** (v1's "≤60% of budget" was unachievable — the account was already at 190%.)
+9. **Inbox unread below 500 within 5 days of P2+P3**, which is where the backlog volume is handled. (v1 pinned this to the wrong phases.)
+10. Every run writes a log row; the kill switch stops all action within one execution.
+11. A rescued quarantine item adds its sender to the allowlist and never re-enters quarantine.
 
-"Lane" is new here — his terms: **spam** (cold outreach + phishing, deletable), **pesky** (local vendor pitching, keep the data), **notifications** (dated, archive after), **newsletters** (opted-in bulk), **real mail** (needs to become a task). "The Hub" = RidgeCo Hub. "Master clock" = Hub Scheduler.
+## 12. Words
+
+Brett's terms: **spam** (cold outreach + phishing, deletable) · **pesky** (local vendor pitching, keep the data) · **notifications** (dated, archive after) · **newsletters** (opted-in bulk) · **real mail** (needs to become a task). "The Hub" = RidgeCo Hub. "Master clock" = Hub Scheduler. "Lane" is this document's term.
 
 ## 13. Open items
 
-1. Apps Script trigger inventory + current daily runtime — blocked, see §3. Needed before P1.
-2. Is `brettlambert@thirdhandpro.com` a live mailbox or a dead label?
-3. winchesterhauling@ POP3: fix the auth or retire the import?
-4. Do `Receipt Mail to Hub`, `Delivery Intake`, `Email to Work Order`, `Email Invoice Processor` key off **label**, **inbox presence**, or **unread state**? Label-based is safe for inbox zero; unread-based breaks the moment anything bulk-marks read. Must read all four before P1. *(Answer to Brett's Q7 — partial: the `Receipts/To Hub` → `Receipts/Sent to Hub` pattern indicates label-based, which is the safe case, but it needs confirming in source, not inferred.)*
-5. Keep or retire Gemini AI Inbox.
-6. `gomezhomes@bmoremanagement.com` sends as Cesar Diaz — confirm this alias is still wanted before the allowlist treats it as self.
+1. Is `brettlambert@thirdhandpro.com` live?
+2. winchesterhauling@ POP3 — fix the auth or retire the import?
+3. `gomezhomes@bmoremanagement.com` (sends as Cesar Diaz) — still wanted?
+4. Identify the "Untitled project" running `syncNow`.
+5. Triggers in the ~17 unopened Apps Script projects (none appeared in 7 days of executions, so probably none — confirm during P0).
+6. Does the `list:` replacement for the bare-word filter behave as expected? Test in the filter UI before committing.
 
-## 14. Manual steps for Brett (kept as few as possible)
+## 14. Manual steps for Brett
 
-1. **Gmail → Settings → Inbox → "Inbox setting for important messages"**: change off *Override filters*. One click, cannot be done by script.
-2. Decide on winchesterhauling@ POP3 (fix or retire).
-3. Flip the dry-run flag to live when the first report looks right.
-4. Approve unsubscribe sender batches (a few sittings, then automatic).
-5. Decide whether Gemini AI Inbox stays on.
+1. **Gmail → Settings → Inbox → "Inbox setting for important messages"** → off *Override filters*. One click, cannot be scripted, and the loop cannot be fixed without it.
+2. Decide winchesterhauling@ POP3: fix or retire.
+3. Turn Gemini AI Inbox off.
+4. Flip dry-run to live when the first report looks right (twice: brett@, then info@).
+5. Two sittings in Gmail's Manage subscriptions (P5).
+6. Weekly sweep of `Unsorted` once P6 is live — this is what teaches the venture mapping.
+
+## 15. Decisions log
+
+**STATED by Brett:** inbox zero, with real mail routed to venture-tagged tasks · never delete anything but actual spam, archive instead · calendar notifications never to Spam, kept archived · L4 at event + ~1 week so a missed birthday or event can still be followed up · spam email may be deleted but its sender/pattern data must be saved and used · unsubscribe only from legitimate retailers; never from phishing or cold outreach · local service vendors to a separate list, saved for follow-up, not treated as spam · prove in brett@ then every address · manageable inbox within a few days · **L1/L2 ambiguity resolves to L2** · **allowlist address-level, Brett-initiated or 2+ messages** · **backlog never auto-deletes** · **venture mapping derived, not hand-written; unmatched to Unsorted** · **Gemini AI Inbox off** · **info@ gets its own dry run** · **runtime overage fixed first** · **P6 gated on the Tasks quota fix** · **no unsubscribe build; use Gmail's Manage subscriptions** · **rename `Email to Work Order` DEPRECATED**
+
+**DEFAULT (named rule):** nothing fails silently — log, digest, alerts (`no-silent-failures`) · kill switch Brett can flip without code (same) · no pasted credentials (standing preference) · free tiers only, adopt before building (standing rule) · no Cloudflare cron; Apps Script (receipts precedent) · front-end QC — this pack and its two reviews are the QC (standing preference)
+
+**MY CALL:** archive rather than trash old newsletters (reconciles Brett's opening "delete the old newsletters" with his stronger later rule; inbox zero lands identically) · report-as-spam rather than trash for new L1 · own time-boxed trigger, not the master clock · state machine rather than one marker · `⏳ Spam Queue` as the quarantine label, retire `Spam/Junk` · 200/day destructive cap, 1,000/run backlog cap · low-confidence flagging at exactly two L1 signals · trade pitch without a local signal still goes L2
+
+**Honest note for the record:** deleting mail is not itself a strong spam trainer — *reporting* spam is. Brett's rule is followed anyway because archiving costs nothing and removes the question, but the underlying model is worth correcting so later decisions aren't built on it.
