@@ -612,6 +612,7 @@ const _hubWorkerCore = {
         if (path === '/cron/status')            return await schedStatusHandler(env);
         if (path === '/ai-credit/status')       return await aiCreditStatusHandler(env);   // Oct 16 2026: is AI reading paused? (admin; GET + secret-free, so the read-only prod token may read it)
         if (path === '/failures/open')          return await failOpenList(env, url);
+        if (path === '/heartbeat/latest')       return await heartbeatLatest(env);   // Nov 3 2026: last overnight heartbeat report (read-only)
         if (path === '/gemini-context')          return await geminiContext(env, url);
         if (path === '/admin/receipts-image-check') return await receiptsImageCheck(env);
         if (path === '/version')                return buildVersionJson(env, ctx);
@@ -626,6 +627,7 @@ const _hubWorkerCore = {
         if (path === '/units')                  return await getSheet(env, 'Units');
         if (path === '/tenants')                return await getSheet(env, 'Tenants');
         if (path === '/owners')                 return await getSheet(env, 'Owners');
+        if (path === '/vendors/w9-check')       return await w9CheckRoute(env, url);   // queue #263: admin only (in no PUBLIC_PATHS / ROLE_SCOPES list)
         if (path === '/vendors')                return await getSheet(env, 'Vendors');
         if (path === '/workorders')             return await getWorkOrdersList(env, url);
         if (path === '/wo-tenants')             return await listWOTenants(env, url);
@@ -1126,6 +1128,7 @@ const _hubWorkerCore = {
         if (path === '/admin/drive-file-check')   return await adminDriveFileCheck(env, body);
         if (path === '/admin/items-summarize-test') return await adminItemsSummarizeTest(env, body);
         if (path === '/admin/ai-cache-test') return await aiCacheTest(env, body);
+        if (path === '/admin/ai-bench') return await adminAiBench(env, body);   // queue #291: admin only (in no PUBLIC_PATHS / ROLE_SCOPES list)
         // Oct 16 2026 (AI-credit pause). ADMIN ONLY by construction: neither path is in ROLE_SCOPES, PUBLIC_PATHS or HUB_PROD_WRITE_PATHS, so only
         // WORKER_SECRET (the Hub admin login) reaches them - plus HUB_TEST_TOKEN on STAGING (hubTestWriteAllowed). Tenant/vendor/owner sessions get 401.
         if (path === '/admin/ai-credit-resume')   return await aiCreditResumeHandler(env);
@@ -1142,6 +1145,10 @@ const _hubWorkerCore = {
         if (path === '/estimate/decline')         return await estimateDecline(env, body);
         if (path === '/wo/deposit-approve')       return await depositApprove(env, body);
         if (path === '/wo/deposit-clear')         return await depositClear(env, body);
+        if (path === '/backcharge/add')           return await backchargeAdd(env, body);          // Oct 11 2026 — admin-only (not in any ROLE_SCOPES list, PUBLIC_PATHS or HUB_PROD_WRITE_PATHS)
+        if (path === '/backcharge/void')          return await backchargeVoid(env, body);
+        if (path === '/backcharge/apply-to-qb')   return await backchargeApplyToQb(env, body);
+        if (path === '/backcharge/resolve')       return await backchargeResolve(env, body);       // Dec 2 2026 — admin-only: settle a row stuck in 'applying'
         if (path === '/wo/deposit-link')          return await depositLink(env, body);
         if (path === '/geocode-property')         return await geocodeProperty(env, body);
         if (path === '/save-property-clusters')   return await savePropertyClusters(env, body);
@@ -1149,6 +1156,8 @@ const _hubWorkerCore = {
         if (path === '/generate-estimate-text')   return await generateEstimateText(env, body);
         if (path === '/create-upload-session')    return await createUploadSession(env, body);
         if (path === '/log-attachment')           return await logAttachment(env, body);
+        if (path === '/upload/intent')            return await uploadIntentRoute(env, body, callerRole, callerSessionId);   // Dec 2 2026: background photo uploads, Phase 1
+        if (path === '/upload/attach')            return await uploadAttachRoute(env, body, callerRole, callerSessionId);
         if (path === '/vendor-bill/add')          return await addVendorBill(env, body);
         if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, body);     // vendor invoice v2: edit a sent invoice in place
         if (path === '/vendor-bill/withdraw')     return await invoiceV2Withdraw(env, body);    // vendor invoice v2: withdraw a declined invoice
@@ -1323,6 +1332,8 @@ const _hubWorkerCore = {
         // Admin-only (zero ROLE_SCOPES entries, reachable only via WORKER_SECRET) — see
         // woPushToScope's own header comment above for the full design.
         if (path === '/wo/push-to-scope')         return await woPushToScope(env, body);
+        // Admin-only reverse of the above (Oct 5 2026) — see scopeReturnToWO's header comment.
+        if (path === '/scope/return-to-wo')       return await scopeReturnToWO(env, body);
         if (path === '/scope/estimate')           return await scopeEstimate(env, body);
         if (path === '/scope/proposal')           return await scopeProposal(env, body);
         if (path === '/scope/payment-schedule')   return await scopeSetPaymentSchedule(env, body);
@@ -6650,10 +6661,16 @@ async function woPushToScope(env, body) {
 
   // ---- Resolve target scope: reuse Work_Orders.Scope_ID if already set, else preview a new one.
   const scopes = await fetchTab(env, 'Scopes');
-  let targetScope = null, willCreate = false;
+  let targetScope = null, willCreate = false, staleScopeLink = '';
   if (wo.Scope_ID) {
     targetScope = scopes.find(x => x.ID === String(wo.Scope_ID));
     if (!targetScope) return json({ error: `WO ${woId}'s Scope_ID (${wo.Scope_ID}) does not match any real Scope — fix the link by hand before pushing.` }, 409);
+    // Oct 5 2026 (POST /scope/return-to-wo hardening): a link to a scope that was ARCHIVED (returned to the WO,
+    // Status 'returned-to-wo', or any Active=FALSE scope) is stale — never append into it. Treat the WO as
+    // unlinked so this push creates a FRESH scope (no duplicated line items); the new Scope_ID replaces the stale one.
+    if (String(targetScope.Status || '') === 'returned-to-wo' || String(targetScope.Active || '').toUpperCase() === 'FALSE') {
+      staleScopeLink = String(targetScope.ID); targetScope = null; willCreate = true;
+    }
   } else {
     willCreate = true;
   }
@@ -6665,7 +6682,7 @@ async function woPushToScope(env, body) {
   const preview = {
     success: true, applied: false, wo_id: woId, estimate_id: estimate.ID, estimate_version: estimate.Version,
     target: willCreate
-      ? { will_create: true, property_id: wo.Property_ID, unit_id: wo.Unit_ID || '' }
+      ? { will_create: true, property_id: wo.Property_ID, unit_id: wo.Unit_ID || '', stale_scope_link: staleScopeLink }
       : { will_create: false, scope_id: targetScope.ID, title: targetScope.Title || '', existing_item_count: existingItems.length },
     mapped_items: mappedItems,
     estimate_subtotal: +(+estimate.Subtotal || 0).toFixed(2),
@@ -6740,6 +6757,222 @@ async function woPushToScope(env, body) {
     estimate_id: estimate.ID, items_added: mappedItems.length, converted_marked: convertedMarked,
     approved_silently: !!silentApprove, vendor_texted: false,
     warning: convertedMarked ? '' : `Scope ${scopeId} was updated, but marking Estimate ${estimate.ID} Converted failed — set it by hand (Status=Converted, Converted_Scope_ID=${scopeId}) so it stops showing as pending.`,
+  });
+}
+
+// ── Return a pushed Scope Proposal to its Work Order (Oct 5 2026, POST /scope/return-to-wo) ─────────
+// Brett (scope #9 / WO-1222): "proposals has no way to send the proposal back to the work order, ie
+// cancel the proposal but not cancel or decline the work, ie reset it so it can be worked on further
+// but in the work order. I sent an estimate to proposal but realized it was missing info." This is the
+// REVERSE of woPushToScope, above. ADMIN-ONLY (zero ROLE_SCOPES entries, same as /wo/push-to-scope).
+// {scope_id, apply?: false, request_info?: false} — PREVIEW-FIRST: apply defaults false and returns exactly
+// what would change (or the blockers). Brett's locked decisions (Oct 5 2026):
+//   • request_info is an UNCHECKED-by-default option: false => the estimate goes back to Pending and the
+//     vendor hears nothing; true => the estimate becomes 'Needs Info' and the vendor is texted through the
+//     SAME gated template path flagEstimate uses (vendor_estimate_needs_info).
+//   • The Scope is ARCHIVED, never deleted: Status 'returned-to-wo', Active FALSE, Approval_Stage '', WO_ID
+//     cleared; Line_Items / Source_Refs / Proposal_Text stay for history. Work_Orders.Scope_ID is cleared so
+//     the NEXT push creates a fresh scope (woPushToScope also treats a stale link to an archived scope as unlinked).
+//   • Refused (409, plain-English reasons) unless the proposal is unsigned and unbilled: any live
+//     Scope_Signatures / Payment_Milestones row, a signed/invoiced/ready-to-bill/fully-invoiced Status, an
+//     Approval_Stage of Pre-approved/Approved, a blank WO_ID, or an already-returned/inactive scope.
+//   • The WO's Status and vendor never change. Its Approval_Stage goes back to 'Estimated'.
+// Write order is estimates -> WO -> scope (the scope's returned state is the idempotency marker, so it is
+// written LAST); everything is re-read and verified, and any failure rolls the earlier writes back. The vendor
+// text only fires AFTER the verified writes, and an SMS failure never undoes the return — it is reported in
+// the response (vendor_text) and logged to Ops_Telemetry (Job_Type scope_return_to_wo). Nothing here fails silently.
+const SCOPE_RETURN_BLOCKED_STATUSES = ['signed', 'invoiced', 'ready-to-bill', 'fully-invoiced'];
+const SCOPE_RETURN_BLOCKED_STAGES = ['Pre-approved', 'Approved'];
+// PURE — plain-English reasons a proposal cannot be sent back to its work order ([] = it can).
+function scopeReturnBlockers(scope, sigs, milestones, convertedEstimates) {
+  const out = [];
+  const id = String((scope && scope.ID) || '');
+  const status = String((scope && scope.Status) || '').toLowerCase();
+  const stage = String((scope && scope.Approval_Stage) || '');
+  const live = r => String((r && r.Active) || '').toUpperCase() !== 'FALSE';
+  if (!String((scope && scope.WO_ID) || '').trim()) out.push('This proposal is not linked to a work order, so there is nothing to send it back to.');
+  if (SCOPE_RETURN_BLOCKED_STATUSES.includes(status)) out.push(status === 'signed'
+    ? 'The owner has already signed this proposal, so it can no longer be sent back to the work order.'
+    : `This proposal is already billed (status "${status}"), so it can no longer be sent back to the work order.`);
+  if (SCOPE_RETURN_BLOCKED_STAGES.includes(stage)) out.push(`This proposal's approval stage is "${stage}" (the owner has already approved it), so it can no longer be sent back to the work order.`);
+  const liveSigs = (sigs || []).filter(r => String(r.Scope_ID) === id && live(r));
+  if (liveSigs.length) out.push(`A signature is on file for this proposal (${liveSigs.length} record${liveSigs.length === 1 ? '' : 's'}), so it can no longer be sent back to the work order.`);
+  const liveMs = (milestones || []).filter(r => String(r.Scope_ID) === id && live(r));
+  if (liveMs.length) out.push(`Billing milestones already exist for this proposal (${liveMs.length}), so it can no longer be sent back to the work order.`);
+  if (!(convertedEstimates || []).length) out.push('No work order estimate is linked to this proposal (nothing was pushed into it from an estimate), so there is no estimate to send back.');
+  return out;
+}
+// A write helper that updateRow/updateWOFields-style callers can use: a 4xx Response is a failure, never a pass.
+async function scopeReturnCheck(resp, label) {
+  if (resp && typeof resp.status === 'number' && resp.status >= 400) {
+    let detail = '';
+    try { const d = await resp.clone().json(); detail = (d && d.error) ? ': ' + d.error : ''; } catch (e) { detail = ' (unreadable response body: ' + String((e && e.message) || e) + ')'; }
+    throw new Error(`${label} write failed (HTTP ${resp.status}${detail})`);
+  }
+  return resp;
+}
+async function scopeReturnToWO(env, body) {
+  const scopeId = String((body && (body.scope_id || body.id)) || '').trim();
+  if (!scopeId) return json({ error: 'scope_id required' }, 400);
+  const apply = !!body && (body.apply === true || String(body.apply).toUpperCase() === 'TRUE');
+  const requestInfo = !!body && (body.request_info === true || String(body.request_info).toUpperCase() === 'TRUE');
+  const by = String((body && body.returned_by) || 'admin').slice(0, 60);
+
+  await scopesTab(env); await scopeSigTab(env); await paymentMilestonesTab(env);
+  const [scopes, workorders, estimates, sigs, milestones] = await Promise.all([
+    fetchTab(env, 'Scopes'), fetchTab(env, 'Work_Orders'), fetchTab(env, 'Estimates'), fetchTab(env, 'Scope_Signatures'), fetchTab(env, 'Payment_Milestones'),
+  ]);
+  const scope = scopes.find(r => String(r.ID) === scopeId);
+  if (!scope) return json({ error: `No Scope Proposal #${scopeId} found` }, 404);
+  // Idempotent: a second call on an already-returned (or otherwise archived) scope is a clear 409, never a second write.
+  if (String(scope.Status || '') === 'returned-to-wo' || String(scope.Active || '').toUpperCase() === 'FALSE') {
+    return json({ success: false, applied: false, already_returned: true, scope_id: scopeId, error: `Scope Proposal #${scopeId} was already returned to its work order (or archived) — nothing more to do.` }, 409);
+  }
+  const woId = String(scope.WO_ID || '').trim();
+  const wo = woId ? findWO(workorders, woId) : null;
+  const converted = estimates.filter(e => String(e.Converted_Scope_ID || '') === scopeId && String(e.Active || '').toUpperCase() !== 'FALSE');
+  const blockers = scopeReturnBlockers(scope, sigs, milestones, converted);
+  if (woId && !wo) blockers.push(`Work order ${woId} (the one linked to this proposal) was not found.`);
+  if (blockers.length) {
+    return json({ success: false, applied: false, blocked: true, scope_id: scopeId, wo_id: woId, blockers, error: blockers.join(' ') }, 409);
+  }
+  const latest = converted.reduce((a, b) => (parseInt(a.Version) || 0) >= (parseInt(b.Version) || 0) ? a : b);
+  const targetStatus = requestInfo ? 'Needs Info' : 'Pending';
+  const estStatusAfter = e => (e.ID === latest.ID ? targetStatus : 'Pending');
+  const proposalWasGenerated = !!(String(scope.Proposal_Text || '').trim() || (String(scope.Proposal_Items_JSON || '').trim() && String(scope.Proposal_Items_JSON).trim() !== '[]'));
+  const proposalWasSent = !!(String(scope.Sent_Date || '').trim() || (parseInt(scope.Send_Count || '0', 10) || 0) > 0);
+  const bumpLink = proposalWasGenerated || proposalWasSent;
+  const woUrl = 'index.html?wo=' + encodeURIComponent(woId);
+  const warnings = [];
+  if (proposalWasSent) warnings.push('The proposal link was already emailed to the owner — it will stop working once the proposal is returned.');
+  if (String(scope.Status || '') === 'wo-created') warnings.push('This scope was created before the work order existed (Scope to WO). Returning it archives it — its items stay in the archived scope for history.');
+  const will = [
+    `Scope Proposal #${scopeId} is archived (kept for history) and disappears from the proposals list.`,
+    ...(bumpLink ? ['The proposal link stops working.'] : []),
+    `${converted.length === 1 ? 'Estimate v' + latest.Version : converted.length + ' estimate versions'} on ${woId} go${converted.length === 1 ? 'es' : ''} back to ${requestInfo ? '"Needs Info" (latest)' : 'Pending'}.`,
+    `${woId} goes back to "Estimated" and is unlinked from the proposal — its status and vendor do not change.`,
+    requestInfo ? 'The vendor is texted asking for more info (through the normal SMS rules).' : 'The vendor is NOT texted.',
+    'The next "send to proposal" creates a fresh proposal from the revised estimate.',
+  ];
+  const plan = {
+    scope_id: scopeId, wo_id: woId, wo_url: woUrl, request_info: requestInfo,
+    scope: { id: scopeId, title: scope.Title || '', status: scope.Status || '', approval_stage: scope.Approval_Stage || '', item_count: scopeParseItems(scope, env).length, proposal_generated: proposalWasGenerated, proposal_sent: proposalWasSent },
+    estimates: converted.map(e => ({ id: e.ID, version: e.Version, status_now: e.Status || '', status_after: estStatusAfter(e) })),
+    will, warnings, blockers: [],
+  };
+  if (!apply) return json(Object.assign({ success: true, applied: false }, plan));
+
+  // ---- APPLY ----
+  const now = new Date().toISOString();
+  const ts = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const attribution = `[${ts} — ${by} (admin)]`;
+  const undo = []; // LIFO: restores each earlier write if a later step or the verification fails
+  const pick = (row, fields) => { const o = {}; fields.forEach(f => { o[f] = String((row && row[f]) == null ? '' : row[f]); }); return o; };
+  const EST_FIELDS = ['Status', 'Converted_Scope_ID', 'Converted_Date', 'Approved_By', 'Approved_Date', 'Approval_Note', 'Needs_Info_Date'];
+  const WO_FIELDS = ['Scope_ID', 'Approval_Stage', 'Estimate_Revised', 'Notes'];
+  const expectScope = { Status: 'returned-to-wo', Active: 'FALSE', Approval_Stage: '', WO_ID: '' };
+  try {
+    await ensureColumns(env, 'Estimates', ['Converted_Scope_ID', 'Converted_Date', 'Needs_Info_Date', 'Approved_By', 'Approved_Date', 'Approval_Note']);
+    await ensureColumns(env, 'Work_Orders', ['Scope_ID', 'Approval_Stage', 'Estimate_Revised']);
+    await ensureColumns(env, 'Scopes', ['Approval_Stage', 'Link_Rev']);
+
+    // 1. Estimates back to the work order (Pending, or Needs Info on the latest when the vendor is being asked).
+    for (const e of converted) {
+      const before = pick(e, EST_FIELDS);
+      const after = { Status: estStatusAfter(e), Converted_Scope_ID: '', Converted_Date: '', Approved_By: '', Approved_Date: '', Approval_Note: '', Needs_Info_Date: (e.ID === latest.ID && requestInfo) ? now : '' };
+      undo.push({ label: `Estimate ${e.ID}`, run: () => updateRow(env, 'Estimates', e.ID, before) });
+      await scopeReturnCheck(await updateRow(env, 'Estimates', e.ID, after), `Estimate ${e.ID}`);
+    }
+
+    // 2. Work order: unlink the scope, back to Estimated, timestamped note. Status and vendor are never touched.
+    const woBefore = pick(wo, WO_FIELDS);
+    const noteLine = `${attribution} Scope Proposal #${scopeId} was returned to this work order${requestInfo ? ' and the vendor was asked for more info' : ''}.`;
+    const woFields = { Notes: String(wo.Notes || '') ? String(wo.Notes) + '\n' + noteLine : noteLine };
+    if (String(wo.Scope_ID || '') === scopeId) woFields.Scope_ID = '';
+    undo.push({ label: `Work order ${woId}`, run: () => updateWOFields(env, woId, woBefore) });
+    await updateWOFields(env, woId, woFields);
+    const stageOk = await setApprovalStage(env, { woId, stage: 'Estimated' });
+    if (!stageOk) throw new Error(`Work order ${woId} approval-stage write failed`);
+
+    // 3. Scope archived LAST (this is the idempotency marker).
+    const scopeFields = Object.assign({}, expectScope, {
+      Updated_Date: now,
+      Notes: (String(scope.Notes || '') ? String(scope.Notes) + '\n' : '') + `${attribution} Returned to ${woId} (stage was "${scope.Approval_Stage || ''}"). Estimate(s) ${converted.map(e => 'v' + e.Version).join(', ')} sent back to the work order.`,
+    });
+    if (bumpLink) scopeFields.Link_Rev = String((parseInt(scope.Link_Rev || '0', 10) || 0) + 1);
+    const scopeBefore = pick(scope, Object.keys(scopeFields));
+    undo.push({ label: `Scope ${scopeId}`, run: () => updateRow(env, 'Scopes', scopeId, scopeBefore) });
+    await scopeReturnCheck(await updateRow(env, 'Scopes', scopeId, scopeFields), `Scope ${scopeId}`);
+
+    // 4. Verify by re-reading — success:true with an unchanged cell is a failure.
+    const [s2, e2, w2] = await Promise.all([fetchTab(env, 'Scopes'), fetchTab(env, 'Estimates'), fetchTab(env, 'Work_Orders')]);
+    const problems = [];
+    const s2row = s2.find(r => String(r.ID) === scopeId);
+    if (!s2row) problems.push(`Scope ${scopeId} not found after the write`);
+    else Object.keys(expectScope).forEach(k => { if (String(s2row[k] || '') !== expectScope[k]) problems.push(`Scope ${scopeId} ${k} is "${s2row[k] || ''}", expected "${expectScope[k]}"`); });
+    for (const e of converted) {
+      const r = e2.find(x => String(x.ID) === String(e.ID));
+      if (!r) { problems.push(`Estimate ${e.ID} not found after the write`); continue; }
+      if (String(r.Status || '') !== estStatusAfter(e)) problems.push(`Estimate ${e.ID} Status is "${r.Status || ''}", expected "${estStatusAfter(e)}"`);
+      if (String(r.Converted_Scope_ID || '') !== '') problems.push(`Estimate ${e.ID} still points at Scope ${r.Converted_Scope_ID}`);
+    }
+    const w2row = findWO(w2, woId);
+    if (!w2row) problems.push(`Work order ${woId} not found after the write`);
+    else {
+      if (String(w2row.Scope_ID || '') === scopeId) problems.push(`Work order ${woId} is still linked to Scope ${scopeId}`);
+      if (String(w2row.Approval_Stage || '') !== 'Estimated') problems.push(`Work order ${woId} Approval_Stage is "${w2row.Approval_Stage || ''}", expected "Estimated"`);
+    }
+    if (problems.length) throw new Error('Verification failed — ' + problems.join('; '));
+  } catch (e) {
+    const rollbackErrors = [];
+    for (const u of undo.reverse()) {
+      try { await scopeReturnCheck(await u.run(), u.label + ' rollback'); }
+      catch (re) { rollbackErrors.push(`${u.label}: ${String((re && re.message) || re)}`); }
+    }
+    const msg = String((e && e.message) || e);
+    let telemetryError = '';
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'scope_return_to_wo', Skill_Or_Endpoint: '/scope/return-to-wo', Success: 'FALSE', Notes: `scope=${scopeId} wo=${woId} err=${msg.slice(0, 160)} rollback=${rollbackErrors.length ? 'INCOMPLETE ' + rollbackErrors.join(' | ').slice(0, 160) : 'ok'}` }); }
+    catch (te) { telemetryError = String((te && te.message) || te); }
+    return json({
+      success: false, applied: true, scope_id: scopeId, wo_id: woId, rolled_back: rollbackErrors.length === 0, rollback_errors: rollbackErrors, telemetry_error: telemetryError,
+      error: `Could not return Scope Proposal #${scopeId} to ${woId}: ${msg}.` + (rollbackErrors.length ? ` Rolling back ALSO failed (${rollbackErrors.join('; ')}) — check ${woId}, Scope ${scopeId} and their estimate rows by hand.` : ' Everything was put back the way it was; retrying is safe.'),
+    }, 500);
+  }
+
+  // 5. Audit trail (logWOAuditMany never throws — it is best-effort by design).
+  await logWOAuditMany(env, [
+    { woId, changedBy: by, changedByRole: 'admin', field: 'Scope_ID', oldValue: scopeId, newValue: '', notes: `Scope Proposal #${scopeId} returned to the work order${requestInfo ? ' (vendor asked for more info)' : ''}` },
+    { woId, changedBy: by, changedByRole: 'admin', field: 'Approval_Stage', oldValue: String(wo.Approval_Stage || ''), newValue: 'Estimated', notes: 'Scope returned to WO' },
+  ]);
+
+  // 6. Vendor text — only after the writes are verified; its failure never undoes the return, but is reported + logged.
+  const vendorText = { requested: requestInfo, sent: false };
+  if (requestInfo) {
+    try {
+      const r = await notifyVendorTemplated(env, 'vendor_estimate_needs_info', woId, latest.Vendor_ID || wo.Vendor_ID);
+      vendorText.sent = !!(r && r.sent);
+      // Quiet hours (7pm-9am ET) queue the text for the morning — that is a held send, not a failure.
+      vendorText.held = !!(r && r.held_for_quiet_hours);
+      if (vendorText.held && r.send_after) vendorText.send_after = r.send_after;
+      vendorText.status = r ? (r.sent ? 'sent' : (vendorText.held ? 'held for quiet hours — will send in the morning' : (r.gate_snapshot || r.reason || r.error || 'not sent'))) : 'not sent';
+      if (r && r.error) vendorText.error = String(r.error);
+    } catch (e) {
+      vendorText.sent = false; vendorText.error = String((e && e.message) || e); vendorText.status = 'error';
+    }
+    if (!vendorText.sent && !vendorText.held) {
+      warnings.push(`The proposal was returned, but the vendor was NOT texted (${vendorText.error || vendorText.status}). Tell them directly or use "Needs more info" on the work order.`);
+      try { await logTelemetry(env, { Source: 'worker', Job_Type: 'scope_return_to_wo', Skill_Or_Endpoint: '/scope/return-to-wo', Success: 'FALSE', Notes: `vendor text not sent scope=${scopeId} wo=${woId} reason=${String(vendorText.error || vendorText.status).slice(0, 160)}` }); }
+      catch (te) { warnings.push('Could not log the failed vendor text to telemetry: ' + String((te && te.message) || te)); }
+    }
+  }
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'scope_return_to_wo', Skill_Or_Endpoint: '/scope/return-to-wo', Success: 'TRUE', Notes: `scope=${scopeId} wo=${woId} estimates=${converted.map(e => e.ID).join(',')} request_info=${requestInfo} vendor_text=${requestInfo ? (vendorText.sent ? 'sent' : (vendorText.held ? 'held' : 'not sent')) : 'none'}` }); }
+  catch (te) { warnings.push('Could not write the telemetry log row: ' + String((te && te.message) || te)); }
+
+  return json({
+    success: true, applied: true, scope_id: scopeId, wo_id: woId, wo_url: woUrl,
+    estimate_ids: converted.map(e => e.ID), estimates_returned_to: targetStatus, link_rev_bumped: bumpLink,
+    vendor_text: vendorText, warnings,
+    message: `Scope Proposal #${scopeId} was returned to ${woId} (archived, kept for history).`,
   });
 }
 
@@ -10549,7 +10782,9 @@ async function createWorkOrder(env, body) {
 // ── Buildium email → Work Order intake (B-103, Oct 12 2026) ──────────────────────────────────
 // Phoenix Estate Rentals (and any future customer on Buildium) posts a work order to Brett as a
 // vendor; Buildium emails brett@ from donotreply@managebuilding.com. Two emails arrive per post:
-//   1. "New work order: <address>"  — link-only notice. IGNORED (the Apps Script never sends it).
+//   1. "New work order: <address>"  — link-only notice (no number/description; those are behind Buildium's login).
+//                                     Since the Dec 2 2026 re-cut of PR #221 it makes a STUB work order + an immediate admin text with the
+//                                     Buildium link (intakeNotice). A detailed email for the same job then FILLS the stub (never a twin).
 //   2. "<Org>: Work order <n>"      — the DETAILED email (title, address, description, tenant
 //                                     contact, entry notes). This is the one we turn into a WO.
 // The Apps Script poller (apps-script/buildium-intake/) forwards (1-minute trigger) each detailed email
@@ -10566,7 +10801,7 @@ async function createWorkOrder(env, body) {
 // 500 (the poller keeps retrying + emails Brett), and an SMS that did not go out is recorded and
 // returned as sms_sent:false (the poller emails Brett on that too).
 const INTAKE_TAB = 'Intake_Queue';
-const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At','Tenant_ID','From_Last4','Media_JSON','Suggested_Trade','Reviewed_By','Reviewed_At','Possible_Dup_Of'];   // the last seven: queue #109 (tenant texts), added additively by ensureColumns
+const INTAKE_COLS = ['ID','Received_At','Source','Ref_Key','Message_ID','Subject','Status','Reason','WO_ID','Property_ID','Unit_ID','Address_Raw','Title','SMS_Status','Parsed_JSON','Raw_Body','Processed_At','Tenant_ID','From_Last4','Media_JSON','Suggested_Trade','Reviewed_By','Reviewed_At','Possible_Dup_Of','Kind','Pair_ID'];   // the seven after Processed_At: queue #109 (tenant texts), added additively by ensureColumns; Kind, Pair_ID: Buildium notice pairing (B-103)
 let _intakeTabReady = false;
 const INTAKE_MAX_BODY = 60000;   // a real Buildium email is ~3-8KB; anything bigger is parked, never run through the parsers
 
@@ -10651,6 +10886,45 @@ function parseBuildiumEmail(subject, rawText) {
   if (!out.address_raw) out.errors.push('empty location');
   out.ok = out.errors.length === 0;
   return out;
+}
+
+// The link-only "New work order: <address>" notice. It carries NO number, title, description or contacts
+// (all of that sits behind Buildium's login) - only the organisation, the address and a login-protected
+// link. Buildium sends this notice INSTEAD of the detailed email when the customer "requests" the job.
+function parseBuildiumNotice(subject, rawText) {
+  const out = { ok: false, errors: [] };
+  if (String(rawText == null ? '' : rawText).length > INTAKE_MAX_BODY) { out.errors.push('email body too large'); out.link = ''; return out; }   // never run the regexes over an oversized body
+  const raw = String(rawText == null ? '' : rawText);
+  const t = intakeFlatten(raw);
+  const sm = /^\s*New work order\s*:\s*(.{1,200}?)\s*$/i.exec(String(subject || '').slice(0, 300));
+  const bm = /You have a new work order from\s+(.{1,120}?)\s+for\s+(.{1,200}?)\.\s*(?:Review|$)/i.exec(t);
+  out.org = bm ? bm[1].trim().slice(0, 120) : '';
+  out.address_raw = ((sm && sm[1]) ? sm[1] : (bm ? bm[2] : '')).trim().slice(0, 200);
+  if (!out.address_raw) out.errors.push('no address in the notice subject or body');
+  // Only a managebuilding.com vendor-request link is ever kept (it goes into a text to Brett).
+  const lm = /https?:\/\/[A-Za-z0-9.-]{1,80}\.managebuilding\.com\/vendor\/requests\/([A-Za-z0-9-]{8,64})\?[^\s"'<>)\]]{0,600}/i.exec(raw.replace(/&amp;/g, '&'));
+  out.request_id = lm ? lm[1] : '';   // the request GUID is the non-secret half of the link: it dedupes a re-sent notice
+  out.link = lm && !/^\S*\?\[redacted/i.test(lm[0]) ? lm[0] : '';   // a stored (redacted) body has no usable link
+  out.ok = out.errors.length === 0;
+  return out;
+}
+
+const INTAKE_STUB_DESC = 'Buildium work order request - the number and description are behind the Buildium login (use the Buildium link in the text / email). Fills in automatically if the detailed email arrives.';
+const INTAKE_STUB_NOTE = 'Source: Buildium notice (link-only email: no number or description yet)';
+const INTAKE_STUB_REF = 'Buildium (number pending)';
+const INTAKE_PAIR_WINDOW_MS = 3 * 60 * 1000;   // a notice and its detailed email are sent seconds apart
+const INTAKE_WO_DEAD = /^(?:cancel|void|closed|paid|complete|invoiced|declined)/i;
+
+function intakeNear(a, b) { const x = Date.parse(a), y = Date.parse(b); return isFinite(x) && isFinite(y) && Math.abs(x - y) <= INTAKE_PAIR_WINDOW_MS; }
+
+// Unclaimed Created queue rows of one kind ('notice' | 'detail') on one property, received within the pairing window, oldest first.
+// A notice and a detailed email for the SAME job arrive seconds apart; each claims at most one of the other kind (1:1), so two
+// separate jobs on one property never collapse into one and a lone notice is never swallowed.
+function intakePairCandidates(queue, kind, propertyId, unitId, receivedAt) {
+  const claimed = new Set((queue || []).map(q => String(q.Pair_ID || '')).filter(Boolean));   // a row somebody else already points at is taken, whichever side wrote the link
+  return (queue || []).filter(q => q.Status === 'Created' && String(q.Property_ID) === String(propertyId) && String(q.Unit_ID || '') === String(unitId || '') && !String(q.Pair_ID || '') && !claimed.has(String(q.ID)) &&
+    (kind === 'notice' ? q.Kind === 'notice' : (q.Kind === 'detail' || (!q.Kind && q.Ref_Key))) && intakeNear(q.Received_At, receivedAt))
+    .sort((x, y) => Date.parse(x.Received_At) - Date.parse(y.Received_At));
 }
 
 // Buildium location -> {norm, tokens}. Strips ", MD 21206" so what is left is
@@ -10805,7 +11079,9 @@ async function intakeEmail(env, body, retryRow) {
   const from = String(body.from || '').toLowerCase(), dry = body.dry_run === true;
   if (!msgId) return json({ error: 'message_id required' }, 400);
   if (!retryRow && !intakeSenderOk(from)) return json({ error: 'sender must be managebuilding.com' }, 400);
-  if (!/Work order\s+#?\d+/i.test(subject) || /^\s*New work order/i.test(subject)) return json({ success: true, ignored: true, reason: 'not a detailed work-order email' });
+  const isNotice = /^\s*New work order\s*:/i.test(subject);
+  if (isNotice) return await intakeNotice(env, body, subject, text, msgId, dry, t0, retryRow);
+  if (!/Work order\s+#?\d+/i.test(subject) || /^\s*New work order/i.test(subject)) return json({ success: true, ignored: true, reason: 'not a work-order email' });
   let stage = 'analyze';
   try {
     const a = text.length > INTAKE_MAX_BODY
@@ -10821,16 +11097,23 @@ async function intakeEmail(env, body, retryRow) {
     const refTag = 'Buildium #' + refKey;
     const queue = await fetchTab(env, INTAKE_TAB);
     if (!retryRow) {
-      const prior = queue.find(q => (q.Status === 'Created' || q.Status === 'Parked') && ((refKey && q.Ref_Key === refKey) || q.Message_ID === msgId));
+      const prior = queue.find(q => (q.Status === 'Created' || q.Status === 'Parked' || q.Status === 'Covered') && ((refKey && q.Ref_Key === refKey) || q.Message_ID === msgId));
       if (prior) return json({ success: true, duplicate: true, ref_key: refKey, status: prior.Status, wo_id: prior.WO_ID || '' });
     }
-    let existingWO = null;
+    let existingWO = null, stub = null;
+    const receivedAt = String(body.received_at || new Date().toISOString());
     if (refKey && a.status === 'ok') {
       const wos = await fetchTab(env, 'Work_Orders');
       existingWO = wos.find(w => String(w.Owner_WO_Ref || '').trim() === refTag) || null;
+      // A link-only notice for this same job may already have created a stub WO (no number / description yet): fill THAT in instead of making a twin.
+      if (!existingWO) {
+        for (const cand of intakePairCandidates(queue, 'notice', a.property.ID, a.unit_id || '', receivedAt)) {
+          const wo = wos.find(w => String(w.ID) === String(cand.WO_ID));
+          if (wo && !INTAKE_WO_DEAD.test(String(wo.Status || '')) && String(wo.Owner_WO_Ref || '').trim() === INTAKE_STUB_REF) { stub = { cand, wo }; break; }
+        }
+      }
     }
-    const receivedAt = String(body.received_at || new Date().toISOString());
-    const baseRow = { Received_At: receivedAt, Source: 'Buildium', Ref_Key: refKey, Message_ID: msgId, Subject: subject.slice(0, 200), Address_Raw: p.address_raw || '', Title: (p.title || '').slice(0, 200), Parsed_JSON: JSON.stringify(p).slice(0, 45000), Raw_Body: text.slice(0, 45000), Processed_At: new Date().toISOString() };
+    const baseRow = { Kind: 'detail', Received_At: receivedAt, Source: 'Buildium', Ref_Key: refKey, Message_ID: msgId, Subject: subject.slice(0, 200), Address_Raw: p.address_raw || '', Title: (p.title || '').slice(0, 200), Parsed_JSON: JSON.stringify(p).slice(0, 45000), Raw_Body: text.slice(0, 45000), Processed_At: new Date().toISOString() };
 
     // ── parked ──
     if (a.status !== 'ok') {
@@ -10847,8 +11130,33 @@ async function intakeEmail(env, body, retryRow) {
 
     // ── create (or repair a WO that exists without its queue row) ──
     stage = 'create';
-    let woId, repaired = false;
+    let woId, repaired = false, filled = false, stubDescOk = true;
     if (existingWO) { woId = existingWO.ID; repaired = true; }
+    else if (stub) {
+      woId = stub.wo.ID; filled = true;
+      const c0 = p.contacts[0] || {};
+      const contactLine = p.contacts.map(c => [c.name && (c.name + (c.role ? ' (' + c.role + ')' : '')), c.phones.join(', '), c.emails.join(', ')].filter(Boolean).join(' ')).join(' | ');
+      const detailNotes = [
+        `Source: Buildium email - ${p.org || 'Buildium'} - WO #${refKey}`,
+        p.entry_details || p.entry_notes ? `Entry: ${[p.entry_details, p.entry_notes].filter(Boolean).join(' | ')}` : '',
+        contactLine ? `Contact (from Buildium): ${contactLine}` : '',
+        `Buildium location: ${p.address_raw}`,
+      ].filter(Boolean).join('\n');
+      const newDesc = (p.title + (p.description ? ' - ' + p.description : '')).slice(0, 1500);
+      const descIsStub = String(stub.wo.Description || '').startsWith(INTAKE_STUB_DESC);
+      const notesIsStub = String(stub.wo.Notes || '').startsWith(INTAKE_STUB_NOTE);
+      stubDescOk = descIsStub;
+      const f = { Owner_WO_Ref: refTag, Source: 'Buildium email',
+        Notes: notesIsStub ? detailNotes : (String(stub.wo.Notes || '') + '\n' + detailNotes).slice(0, 4000) };
+      if (descIsStub) f.Description = newDesc;                         // Brett already typed his own description? Then leave it alone
+      else f.Notes = (f.Notes + '\nBuildium details: ' + newDesc).slice(0, 4000);
+      if (!String(stub.wo.WO_Contact_Name || '') && c0.name) f.WO_Contact_Name = c0.name;
+      if (!String(stub.wo.WO_Contact_Phone || '') && c0.phones && c0.phones[0]) f.WO_Contact_Phone = normalizePhone(c0.phones[0]);
+      if (!String(stub.wo.Tenant_ID || '') && a.tenant_id) f.Tenant_ID = a.tenant_id;
+      await updateWOFields(env, woId, f);
+      if (descIsStub) stub.newDesc = newDesc;
+      stub.fields = f;
+    }
     else {
       await ensureColumns(env, 'Work_Orders', ['Source', 'Intake_Message_ID']);
       const c0 = p.contacts[0] || {};
@@ -10876,27 +11184,48 @@ async function intakeEmail(env, body, retryRow) {
     stage = 'verify';
     const wosAfter = (await sheetsRequest(env, 'GET', '/values/Work_Orders')).values || [];
     const hdr = wosAfter[0] || [], hc = n => hdr.indexOf(n);
-    const iId = hc('ID'), iRef = hc('Owner_WO_Ref'), iSrc = hc('Source'), iMid = hc('Intake_Message_ID');
+    const iId = hc('ID'), iRef = hc('Owner_WO_Ref'), iSrc = hc('Source'), iMid = hc('Intake_Message_ID'), iDesc = hc('Description');
     if (iId < 0 || iRef < 0) throw new Error('verify failed: Work_Orders is missing its ID or Owner_WO_Ref column');
     const row = wosAfter.slice(1).find(r => String(r[iId]) === String(woId));
     if (!row || String(row[iRef] || '').trim() !== refTag) throw new Error(`verify failed: ${woId} not found with Owner_WO_Ref "${refTag}" after create`);
-    if (!repaired && (iSrc < 0 || iMid < 0 || String(row[iSrc] || '') !== 'Buildium email' || String(row[iMid] || '') !== msgId)) throw new Error(`verify failed: ${woId} Source / Intake_Message_ID columns did not save`);
+    if (filled && stub.newDesc && (iDesc < 0 || String(row[iDesc] || '') !== stub.newDesc)) throw new Error(`verify failed: ${woId} description did not save when filling in the notice stub`);
+    if (filled) {
+      const iNotes = hc('Notes'), iCn = hc('WO_Contact_Name'), iTen = hc('Tenant_ID');
+      if (iNotes < 0 || !String(row[iNotes] || '').includes('WO #' + refKey)) throw new Error(`verify failed: ${woId} Notes did not save when filling in the notice stub`);
+      if (stub.fields && stub.fields.WO_Contact_Name && (iCn < 0 || String(row[iCn] || '') !== stub.fields.WO_Contact_Name)) throw new Error(`verify failed: ${woId} contact name did not save when filling in the notice stub`);
+      if (stub.fields && stub.fields.Tenant_ID && (iTen < 0 || String(row[iTen] || '') !== String(stub.fields.Tenant_ID))) throw new Error(`verify failed: ${woId} tenant did not save when filling in the notice stub`);
+    }
+    if (!repaired && !filled && (iSrc < 0 || iMid < 0 || String(row[iSrc] || '') !== 'Buildium email' || String(row[iMid] || '') !== msgId)) throw new Error(`verify failed: ${woId} Source / Intake_Message_ID columns did not save`);
 
+    // Triage (queue #142) runs on a NEW work order's real words. A stub carries boilerplate, so it was not triaged at creation; the moment the
+    // detailed email gives it a real description it is triaged here. Fail-open and visible (triageIntakeSafe files a failure-ledger row itself).
+    if (filled && stub.newDesc) await triageIntakeSafe(env, woId, { description: stub.newDesc, trade: '', priority: String(stub.wo.Priority || 'normal') });
     stage = 'notify';
     const addr = a.property.Address + (a.unit_label ? ' ' + formatUnitLabel(a.unit_label) : '');
     const who = (p.contacts[0] && p.contacts[0].name) ? ` Contact: ${p.contacts[0].name}${p.contacts[0].phones[0] ? ' ' + p.contacts[0].phones[0] : ''}.` : '';
-    const sms = await intakeSmsAdmin(env, `📥 New WO ${woId} from ${p.org || 'Buildium'} (#${refKey}): ${p.title} @ ${addr}.${who}${repaired ? ' (recovered after an interrupted run)' : ''}`.slice(0, 480), woId, a.property);
+    const sms = await intakeSmsAdmin(env, (filled
+      ? `✅ Details arrived for WO ${woId} from ${p.org || 'Buildium'} (#${refKey}): ${p.title} @ ${addr}.${who}`
+      : `📥 New WO ${woId} from ${p.org || 'Buildium'} (#${refKey}): ${p.title} @ ${addr}.${who}${repaired ? ' (recovered after an interrupted run)' : ''}`).slice(0, 480), woId, a.property);
     stage = 'queue-row';
     let rowId;
     if (retryRow) {
       rowId = String(retryRow.ID);
-      const u = await updateRow(env, INTAKE_TAB, rowId, { Status: 'Created', Reason: '', WO_ID: woId, Property_ID: a.property.ID, Unit_ID: a.unit_id || '', SMS_Status: sms, Processed_At: new Date().toISOString() });
+      const u = await updateRow(env, INTAKE_TAB, rowId, { Kind: 'detail', Status: 'Created', Reason: filled ? 'filled in notice stub ' + woId : '', WO_ID: woId, Property_ID: a.property.ID, Unit_ID: a.unit_id || '', SMS_Status: sms, Pair_ID: stub ? String(stub.cand.ID) : '', Processed_At: new Date().toISOString() });
       if (u.status !== 200) throw new Error('Intake_Queue retry row update failed');
+      if (stub) {
+        const pu = await updateRow(env, INTAKE_TAB, String(stub.cand.ID), { Pair_ID: rowId });
+        if (pu.status !== 200) throw new Error('could not mark notice row ' + stub.cand.ID + ' as paired with ' + rowId);
+      }
     } else {
-      rowId = await intakeAppendRow(env, { ...baseRow, Status: 'Created', Reason: repaired ? 'recovered existing WO' : '', WO_ID: woId, Property_ID: a.property.ID, Unit_ID: a.unit_id || '', SMS_Status: sms });
+      const pairNotice = stub ? stub.cand : (existingWO ? (queue.find(q => q.Kind === 'notice' && q.Status === 'Created' && String(q.WO_ID) === String(woId) && !String(q.Pair_ID || '')) || null) : null);
+      rowId = await intakeAppendRow(env, { ...baseRow, Status: 'Created', Reason: filled ? 'filled in notice stub ' + woId + (stubDescOk ? '' : ' (description was edited by hand - details added to Notes)') : (repaired ? 'recovered existing WO' : ''), WO_ID: woId, Property_ID: a.property.ID, Unit_ID: a.unit_id || '', SMS_Status: sms, Pair_ID: pairNotice ? String(pairNotice.ID) : '' });
+      if (pairNotice) {
+        const pu = await updateRow(env, INTAKE_TAB, String(pairNotice.ID), { Pair_ID: rowId });
+        if (pu.status !== 200) throw new Error('could not mark notice row ' + pairNotice.ID + ' as paired with ' + rowId + ' (a later email could pair with it again)');
+      }
     }
     const telemetryOk = await intakeTelemetry(env, t0, sms === 'sent', `created ${woId} from ${refKey}; sms=${sms}${repaired ? '; repaired' : ''}`);
-    return json({ success: true, created: true, wo_id: woId, ref_key: refKey, property_id: a.property.ID, unit_id: a.unit_id || '', tenant_id: a.tenant_id || '', queue_id: rowId, sms_sent: sms === 'sent', sms_status: sms, repaired, telemetry_ok: telemetryOk });
+    return json({ success: true, created: !filled, filled_stub: filled, wo_id: woId, ref_key: refKey, property_id: a.property.ID, unit_id: a.unit_id || '', tenant_id: a.tenant_id || '', queue_id: rowId, sms_sent: sms === 'sent', sms_status: sms, repaired, telemetry_ok: telemetryOk });
   } catch (e) {
     const msg = String((e && e.message) || e);
     const telOk = await intakeTelemetry(env, t0, false, `error at ${stage}: ${msg}`);
@@ -10914,13 +11243,149 @@ async function intakeEmail(env, body, retryRow) {
   }
 }
 
+// The link-only notice. Creates a STUB work order on the matching property (so it exists in the Hub and
+// can be assigned) and texts Brett with the Buildium link; a later detailed email for the same job fills the
+// stub in. If the detailed email for this job ALREADY created a WO, the notice just claims it (no twin, no 2nd text).
+async function intakeNotice(env, body, subject, text, msgId, dry, t0, retryRow) {
+  let stage = 'analyze';
+  try {
+    const parsed = parseBuildiumNotice(subject, text);   // rejects an oversized body itself, before any regex runs
+    const a = { parsed, status: 'parked', reason: 'parse_failed', detail: parsed.errors.join('; ') };
+    if (text.length > INTAKE_MAX_BODY) a.detail = 'email body too large (' + text.length + ' chars)';
+    else if (parsed.ok) {
+      const [properties, units] = await fetchTabs(env, ['Properties', 'Units']);
+      let property, unitRaw = '', bad = null;
+      if (retryRow && body.property_id) {
+        property = properties.find(x => String(x.ID) === String(body.property_id));
+        if (!property) bad = { reason: 'override_property_not_found', detail: 'property_id ' + body.property_id };
+      } else {
+        const m = intakeMatchProperty(parsed.address_raw, properties);
+        if (m.matches.length === 0) bad = { reason: 'no_property_match', detail: 'no active property matches "' + parsed.address_raw + '" (normalized: ' + m.norm + ')' };
+        else if (m.matches.length > 1) bad = { reason: 'ambiguous_property', detail: m.matches.map(x => x.property.ID + ' ' + x.property.Address).join(' | ') };
+        else { property = m.matches[0].property; unitRaw = m.matches[0].unit_raw; }
+      }
+      if (bad) { a.reason = bad.reason; a.detail = bad.detail; }
+      else {
+        a.property = property;
+        if (retryRow && body.unit_id) {
+          const u = units.find(x => String(x.ID) === String(body.unit_id) && String(x.Property_ID) === String(property.ID));
+          if (!u) { a.reason = 'override_unit_not_found'; a.detail = 'unit_id ' + body.unit_id + ' is not on property ' + property.ID; }
+          else { a.unit_id = String(u.ID); a.unit_label = String(u.Unit_Label || ''); a.status = 'ok'; }
+        } else {
+          const ur = intakeResolveUnit(property, unitRaw, units);
+          if (!ur.ok) { a.reason = ur.reason; a.detail = ur.detail; }
+          else { a.unit_id = ur.unit_id; a.unit_label = ur.unit_label; a.status = 'ok'; }
+        }
+      }
+    }
+    const safeParsed = { ...(a.parsed || {}), link: a.parsed && a.parsed.link ? '(present)' : '' };   // the link carries a login token: never stored in Parsed_JSON / dry-run output
+    if (dry) return json({ success: true, dry_run: true, kind: 'notice', status: a.status, reason: a.status === 'ok' ? '' : a.reason, detail: a.status === 'ok' ? '' : a.detail, parsed: safeParsed, link_found: !!(a.parsed && a.parsed.link), property_id: a.property ? a.property.ID : '', property_address: a.property ? a.property.Address : '', unit_id: a.unit_id || '', unit_label: a.unit_label || '' });
+
+    stage = 'dedupe';
+    await intakeEnsureTab(env);
+    const queue = await fetchTab(env, INTAKE_TAB);
+    if (!retryRow) {
+      const reqKey = a.parsed && a.parsed.request_id ? 'req:' + a.parsed.request_id : '';   // the same request re-sent as a new email must not make a second WO
+      const prior = queue.find(q => ['Created', 'Parked', 'Covered'].includes(q.Status) && (q.Message_ID === msgId || (reqKey && q.Ref_Key === reqKey)));
+      if (prior) return json({ success: true, duplicate: true, kind: 'notice', status: prior.Status, wo_id: prior.WO_ID || '' });
+    }
+    const receivedAt = String(body.received_at || new Date().toISOString());
+    const p = a.parsed || {};
+    // The stored copy of the email never keeps the login token of the Buildium link.
+    const storedBody = text.slice(0, 45000).replace(/(\/vendor\/requests\/[A-Za-z0-9-]{8,64})\?[^\s"'<>)\]]*/gi, '$1?[redacted]').replace(/token=[^\s"'<>&)\]]+/gi, 'token=[redacted]');
+    const baseRow = { Kind: 'notice', Received_At: receivedAt, Source: 'Buildium', Ref_Key: p.request_id ? 'req:' + p.request_id : '', Message_ID: msgId, Subject: subject.slice(0, 200), Address_Raw: p.address_raw || '', Title: 'Buildium notice (details pending)', Parsed_JSON: JSON.stringify(safeParsed).slice(0, 45000), Raw_Body: storedBody, Processed_At: new Date().toISOString() };
+    const save = async (fields) => {
+      if (retryRow) { const u = await updateRow(env, INTAKE_TAB, String(retryRow.ID), { Kind: 'notice', ...fields }); if (u.status !== 200) throw new Error('Intake_Queue retry row update failed'); return String(retryRow.ID); }
+      return await intakeAppendRow(env, { ...baseRow, ...fields });
+    };
+
+    // ── parked ──
+    if (a.status !== 'ok') {
+      stage = 'park';
+      const reasonTxt = INTAKE_REASON_TEXT[a.reason] || a.reason;
+      const rowId = await save({ Status: 'Parked', Reason: a.reason + ': ' + a.detail.slice(0, 300), SMS_Status: 'pending' });
+      const sms = await intakeSmsAdmin(env, `⚠️ New Buildium work order from ${p.org || 'Buildium'} @ ${p.address_raw || '?'} NOT created in the Hub (${reasonTxt}). Parked in Intake_Queue row ${rowId}.` + (p.link ? ' Open it in Buildium: ' + p.link : ''), '', null);
+      const upd = await updateRow(env, INTAKE_TAB, rowId, { SMS_Status: sms, Processed_At: new Date().toISOString() });
+      const telemetryOk = await intakeTelemetry(env, t0, false, `parked notice ${a.reason}; sms=${sms}`);
+      return json({ success: true, kind: 'notice', parked: true, reason: a.reason, detail: a.detail, queue_id: rowId, sms_sent: sms === 'sent', sms_status: sms, telemetry_ok: telemetryOk, queue_updated: upd.status === 200 });
+    }
+
+    // A previous run may have created the stub and died before writing its queue row: that orphan is recovered, never swallowed or duplicated.
+    stage = 'pair';
+    const prev = (await fetchTab(env, 'Work_Orders')).find(w => String(w.Intake_Message_ID || '') === msgId);
+
+    // ── the detailed email for this same job already made a WO: claim it, no twin ──
+    const det = prev ? null : intakePairCandidates(queue, 'detail', a.property.ID, a.unit_id || '', receivedAt)[0];
+    if (det) {
+      const addrC = a.property.Address + (a.unit_label ? ' ' + formatUnitLabel(a.unit_label) : '');
+      const linkC = p.link && p.link.length <= 700 ? ' If this is a DIFFERENT job, open it in Buildium: ' + p.link : '';
+      const rowId = await save({ Status: 'Covered', Reason: 'detailed email already created ' + det.WO_ID, WO_ID: det.WO_ID, Property_ID: a.property.ID, Unit_ID: a.unit_id || '', Pair_ID: String(det.ID), SMS_Status: 'pending' });
+      const pu = await updateRow(env, INTAKE_TAB, String(det.ID), { Pair_ID: rowId });
+      if (pu.status !== 200) throw new Error('could not mark detail row ' + det.ID + ' as paired with notice row ' + rowId);
+      const sms = await intakeSmsAdmin(env, `ℹ️ Buildium notice for ${addrC} matched to WO ${det.WO_ID} (details already texted).` + linkC, '', a.property);   // no wo_id: the tokenised link must not land in WO_Audit
+      const su = await updateRow(env, INTAKE_TAB, rowId, { SMS_Status: sms });
+      const telemetryOk = await intakeTelemetry(env, t0, sms === 'sent', `notice covered by ${det.WO_ID}; sms=${sms}`);
+      return json({ success: true, kind: 'notice', covered: true, wo_id: det.WO_ID, queue_id: rowId, sms_sent: sms === 'sent', sms_status: sms, telemetry_ok: telemetryOk, queue_updated: su.status === 200 });
+    }
+
+    // ── create the stub WO ──
+    stage = 'create';
+    await ensureColumns(env, 'Work_Orders', ['Source', 'Intake_Message_ID']);
+    let woId, recovered = false;
+    if (prev) { woId = prev.ID; recovered = true; }
+    else {
+      const woBody = {
+        property_id: a.property.ID, unit_id: a.unit_id || '', tenant_id: '', type: 'manual', trade: '', priority: 'normal',
+        description: INTAKE_STUB_DESC + ' [notice ' + msgId.slice(-6) + ']',
+        owner_wo_ref: INTAKE_STUB_REF, wo_contact_name: '', wo_contact_phone: '', tenant_notify_created: false, tenant_notify_updates: false,
+        created_by: 'buildium-email',   // no __triage on purpose: the stub text is boilerplate; triage runs when the detailed email fills it in
+        notes: INTAKE_STUB_NOTE + '\nBuildium location: ' + p.address_raw,
+      };
+      const cr = await createWorkOrder(env, woBody);
+      const cj = await cr.json();
+      if (cr.status !== 200 || !cj || cj.success !== true || !cj.id) throw new Error('createWorkOrder failed: ' + JSON.stringify(cj).slice(0, 200));
+      woId = cj.id;
+      if (cj.duplicate) throw new Error(`createWorkOrder returned duplicate ${woId} for a notice - a WO with an identical signature was created within 60s`);
+      await updateWOFields(env, woId, { Source: 'Buildium notice', Intake_Message_ID: msgId });
+    }
+    stage = 'verify';
+    const wosAfter = (await sheetsRequest(env, 'GET', '/values/Work_Orders')).values || [];
+    const hdr = wosAfter[0] || [], hc = n => hdr.indexOf(n);
+    const iId = hc('ID'), iSrc = hc('Source'), iMid = hc('Intake_Message_ID'), iRef = hc('Owner_WO_Ref');
+    const row = iId < 0 ? null : wosAfter.slice(1).find(r => String(r[iId]) === String(woId));
+    if (!row || iSrc < 0 || iMid < 0 || iRef < 0 || String(row[iSrc] || '') !== 'Buildium notice' || String(row[iMid] || '') !== msgId || String(row[iRef] || '') !== INTAKE_STUB_REF) throw new Error(`verify failed: stub ${woId} / its Source, Intake_Message_ID and Owner_WO_Ref did not save`);
+
+    stage = 'notify';
+    const addr = a.property.Address + (a.unit_label ? ' ' + formatUnitLabel(a.unit_label) : '');
+    const linkOk = p.link && p.link.length <= 700;
+    const sms = await intakeSmsAdmin(env, `📥 New Buildium work order from ${p.org || 'Buildium'} @ ${addr}. Hub WO ${woId} ${recovered ? 'recovered' : 'created'}, but the details are behind the Buildium login` + (linkOk ? ': ' + p.link : ' - open the Buildium email.'), '', a.property);   // no wo_id: the tokenised link must not land in WO_Audit
+    stage = 'queue-row';
+    const rowId = await save({ Status: 'Created', Reason: [recovered ? 'recovered existing stub' : '', p.link ? '' : 'no Buildium link found in the email'].filter(Boolean).join('; '), WO_ID: woId, Property_ID: a.property.ID, Unit_ID: a.unit_id || '', SMS_Status: sms });
+    const telemetryOk = await intakeTelemetry(env, t0, sms === 'sent', `notice stub ${woId}; sms=${sms}`);
+    return json({ success: true, kind: 'notice', created: true, stub: true, wo_id: woId, property_id: a.property.ID, unit_id: a.unit_id || '', queue_id: rowId, link_found: !!p.link, sms_sent: sms === 'sent', sms_status: sms, telemetry_ok: telemetryOk });
+  } catch (e) {
+    const msg = String((e && e.message) || e);
+    const telOk = await intakeTelemetry(env, t0, false, `error at ${stage} (notice): ${msg}`);
+    let alertFailed = telOk ? '' : 'telemetry row not written';
+    try {
+      await intakeEnsureTab(env);
+      const prior = (await fetchTab(env, INTAKE_TAB)).filter(q => q.Message_ID === msgId && q.Status === 'Error');
+      if (!prior.length && !dry) {
+        const sms = await intakeSmsAdmin(env, `🔴 Buildium notice intake error (${stage}): ${msg}`.slice(0, 300), '', null);
+        await intakeAppendRow(env, { Kind: 'notice', Received_At: String(body.received_at || ''), Source: 'Buildium', Message_ID: msgId, Subject: subject.slice(0, 200), Status: 'Error', Reason: `${stage}: ${msg}`.slice(0, 400), SMS_Status: sms, Raw_Body: text.slice(0, 45000), Processed_At: new Date().toISOString() });
+      }
+    } catch (e2) { alertFailed = (alertFailed ? alertFailed + '; ' : '') + 'could not write Error row / alert SMS: ' + String((e2 && e2.message) || e2).slice(0, 200); }
+    return json({ success: false, error: msg, stage, alert_failed: alertFailed }, 500);
+  }
+}
+
 // POST /intake/retry {id, property_id?, unit_id?}  (admin) - re-run a Parked / Error row from its stored
 // raw email, optionally forcing the property/unit (Brett's manual "it's this one").
 async function intakeRetry(env, body) {
   await intakeEnsureTab(env);
   const row = (await fetchTab(env, INTAKE_TAB)).find(q => String(q.ID) === String(body && body.id));
   if (!row) return json({ error: 'Intake_Queue row not found: ' + (body && body.id) }, 404);
-  if (row.Status === 'Created') return json({ error: 'row ' + row.ID + ' already Created as ' + row.WO_ID }, 409);
+  if (row.Status === 'Created' || row.Status === 'Covered') return json({ error: 'row ' + row.ID + ' already ' + row.Status + ' as ' + row.WO_ID }, 409);
   if (!row.Raw_Body) return json({ error: 'row has no stored email body' }, 422);
   return await intakeEmail(env, { subject: row.Subject, body: row.Raw_Body, message_id: row.Message_ID, received_at: row.Received_At, property_id: body.property_id, unit_id: body.unit_id }, row);
 }
@@ -16833,6 +17298,11 @@ async function approveEstimate(env, body) {
   const latest = versions.reduce((a, b) => parseInt(a.Version) > parseInt(b.Version) ? a : b);
   const _blockMsg = addonEstimateActionBlock(findWO(_woRows, woId), latest, 'approve');
   if (_blockMsg) return json({ error: _blockMsg }, 400);
+  // Oct 5 2026: an estimate already pushed into a Scope Proposal can never be flipped back to Approved
+  // (and later double-pushed). To rework it, send the proposal back first (POST /scope/return-to-wo).
+  if (String(latest.Status || '') === 'Converted') {
+    return json({ error: `This estimate was already sent to Scope Proposal #${latest.Converted_Scope_ID || '?'} — it can't be approved again here. Return the proposal to the work order first (Return to work order), then approve it.`, converted_scope_id: latest.Converted_Scope_ID || '' }, 409);
+  }
   const data = await sheetsRequest(env, 'GET', '/values/Estimates'); const rows = data.values || [], headers = rows[0] || [];
   const idCol = headers.indexOf('ID'), statusCol = headers.indexOf('Status');
   if (idCol === -1 || statusCol === -1) return json({ error: 'Estimates tab missing ID or Status column' }, 500);
@@ -17143,6 +17613,326 @@ async function depositLink(env, body) {
   return json({ ok: true, success: true, ...summary });
 }
 
+// ══════════════════════════════════════════════════════════════
+//  VENDOR BACK-CHARGES (Oct 11 2026)
+// ══════════════════════════════════════════════════════════════
+// Brett: a vendor estimated 10 items and did 9, so he did the last one himself (or dropped off
+// materials, or went back on a Sunday). His time has to come OFF that vendor's bill — as a
+// visible NEGATIVE line on the QuickBooks vendor bill ("invoiced $1,000, Ridge Co completed part
+// of it, net $900"), not a silently reduced total — while the vendor's own invoice entry, the
+// customer's invoice and the estimate are all untouched, and nothing the vendor can read lectures
+// them about how to avoid it.
+//
+// One row per back-charge in Vendor_Backcharges. ADMIN-ONLY: ROLE_SCOPES never lists these paths,
+// so vendor / owner / tenant sessions cannot reach them (isPathAllowedForRole is default-deny).
+// Lifecycle: pending → applied (the negative line is on the QuickBooks bill) | void.
+//   • qbSendInvoice / qbSendCombinedInvoice fold every PENDING row for the same WO + vendor into
+//     the bill they create (preview shows it first).
+//   • POST /backcharge/apply-to-qb does the same for a bill that already exists in QuickBooks and
+//     is still completely unpaid (preview-first; money write, so Brett's own tap confirms it).
+// The payable is floored at $0: whatever cannot fit stays on the row as Unapplied_Amount and is
+// shown to Brett — never dropped.
+//
+// Brett's own time that becomes a back-charge is taken out of the CUSTOMER's billable time
+// (Time_Entries.Billable → FALSE). Review Bills pre-ticks his logged time, so without this the
+// customer would be charged for the same hours the vendor is also being charged for.
+const BACKCHARGE_TAB = 'Vendor_Backcharges';
+const BACKCHARGE_HEADERS = ['ID','WO_ID','Vendor_ID','Vendor_Name','Hours','Rate','Amount','Description','Private_Note','Time_Entry_IDs','Status','Applied_Amount','Unapplied_Amount','QB_Bill_ID','QB_Bill_Number','Created_By','Created_Date','Applied_Date','Voided_Date','Active','Claim_Ref','Claim_Date'];
+const DEFAULT_BACKCHARGE_RATE = 85;
+const DEFAULT_BACKCHARGE_DESC = 'Work completed by Brett, included in estimate';
+let _backchargeTabReady = false;
+
+async function backchargeTab(env) {
+  if (_backchargeTabReady) return;
+  await ensureTab(env, BACKCHARGE_TAB, BACKCHARGE_HEADERS);
+  await ensureColumns(env, BACKCHARGE_TAB, BACKCHARGE_HEADERS);
+  _backchargeTabReady = true;
+}
+
+function backchargeRound(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+// The text the VENDOR reads on the negative bill line. Never includes Private_Note.
+function backchargeLineDescription(b) {
+  const hrs = Number(b && b.Hours) || 0, rate = Number(b && b.Rate) || 0;
+  const amt = backchargeRound(b && b.Amount);
+  const base = String((b && b.Description) || '').trim() || DEFAULT_BACKCHARGE_DESC;
+  const calc = (hrs > 0 && rate > 0 && Math.abs(backchargeRound(hrs * rate) - amt) < 0.01) ? ` (${hrs} hr × $${rate.toFixed(2)}/hr)` : '';
+  return ('Back-charge — ' + base + calc).slice(0, 4000);
+}
+
+// PURE. Sizes the negative bill lines for one vendor bill. `positiveTotal` is what the bill would
+// otherwise post at; `backcharges` are the PENDING rows, oldest first. The bill is floored at $0:
+// a back-charge that does not fit is split, and the remainder is reported as `unapplied`.
+function planBackchargeLines(positiveTotal, backcharges, expenseAccount) {
+  const start = backchargeRound(Math.max(0, Number(positiveTotal) || 0));
+  let room = start, appliedTotal = 0, unappliedTotal = 0;
+  const items = [], lines = [];
+  for (const b of (Array.isArray(backcharges) ? backcharges : [])) {
+    const want = backchargeRound(b && b.Amount);
+    if (!(want > 0)) continue;
+    const take = backchargeRound(Math.min(want, room));
+    const rest = backchargeRound(want - take);
+    room = backchargeRound(room - take);
+    appliedTotal = backchargeRound(appliedTotal + take);
+    unappliedTotal = backchargeRound(unappliedTotal + rest);
+    items.push({ id: String(b.ID), amount: want, applied: take, unapplied: rest,
+                 description: String(b.Description || DEFAULT_BACKCHARGE_DESC), hours: Number(b.Hours) || 0, rate: Number(b.Rate) || 0 });
+    if (take > 0) {
+      lines.push({ DetailType: 'AccountBasedExpenseLineDetail', Amount: -take,
+                   Description: backchargeLineDescription(Object.assign({}, b, { Amount: take })),
+                   AccountBasedExpenseLineDetail: { AccountRef: { value: expenseAccount } } });
+    }
+  }
+  return { lines, items, appliedTotal, unappliedTotal, netTotal: backchargeRound(start - appliedTotal) };
+}
+
+// Back-charge lines as `credits` for vendorBillAdjustments (the one place the vendor bill's extra lines are built), so each stays its own visible
+// negative line and the instant-pay fee is sized on what is really left. Amounts are the part that FITS (the bill is floored at $0 upstream).
+function backchargeCredits(plan) {
+  return ((plan && plan.items) || []).filter(it => it.applied > 0).map(it => ({ type: 'backcharge', amount: it.applied,
+    desc: backchargeLineDescription({ Description: it.description, Hours: it.hours, Rate: it.rate, Amount: it.applied }) }));
+}
+
+// Pending back-charges for one WO + vendor, oldest first. THROWS on a read failure — callers decide
+// (a real send must refuse rather than pay the vendor in full by mistake).
+async function backchargeRowsFor(env, woId, vendorId, claimed) {
+  await backchargeTab(env);
+  const rows = await fetchTab(env, BACKCHARGE_TAB);
+  const mine = rows.filter(r => r.Active !== 'FALSE' && String(r.WO_ID) === String(woId) && String(r.Vendor_ID) === String(vendorId));
+  const pending = mine.filter(r => String(r.Status || '') === 'pending' && !(claimed && claimed.has(String(r.ID))))
+    .sort((a, b) => Number(a.ID) - Number(b.ID));
+  // A row in 'applying' is NEVER taken by another bill (only 'pending' is). It rides along as .stuck so every preview and send can warn loudly.
+  pending.stuck = mine.filter(r => String(r.Status || '') === 'applying').sort((a, b) => Number(a.ID) - Number(b.ID));
+  return pending;
+}
+function backchargeStuckWarnings(rows) {
+  return ((rows && rows.stuck) || []).map(r => `⚠ Back-charge #${r.ID} is stuck mid-apply on bill ${r.QB_Bill_Number || r.QB_Bill_ID || ('for review row ' + (r.Claim_Ref || '?'))}; check QuickBooks, then mark it applied or release it (Back-charge panel, or POST /backcharge/resolve). It is NOT being taken off any other bill.`);
+}
+
+// Where this vendor's bill for the WO stands: not billed yet / approved but not in QuickBooks /
+// already a QuickBooks bill (candidates listed — a WO can carry more than one bill per vendor).
+function backchargeBillState(irRows, woId, vendorId) {
+  const mine = (irRows || []).filter(r => r.Active !== 'FALSE' && String(r.WO_ID) === String(woId) && String(r.Vendor_ID) === String(vendorId));
+  const inQb = mine.filter(r => String(r.QB_Bill_ID || '').trim());
+  return {
+    state: inQb.length ? 'in_qb' : (mine.length ? 'in_review' : 'not_billed_yet'),
+    qb_bills: inQb.map(r => ({ ir_id: r.ID, bill_id: String(r.QB_Bill_ID).trim(), bill_number: r.QB_Bill_Number || '' })),
+  };
+}
+
+// Two-phase claim (Dec 2 2026): a back-charge is set to 'applying' (with the review row it is for) and READ BACK before the QuickBooks bill is
+// written; 'applied' only after QuickBooks returns the bill id. If the final marking fails, the row stays 'applying' and no other bill takes it.
+// One writer for claim / release / resolve: every update is checked, then the whole set is read back. Failures are returned AND logged to Ops_Telemetry.
+async function backchargeWriteVerified(env, ids, fieldsFor, verify, job) {
+  const failures = [];
+  if (!ids.length) return failures;
+  try { await backchargeTab(env); }
+  catch (e) { await logAndCollectError(env, failures, job, '/backcharge', 'tab', e); return failures; }
+  const failedIds = new Set();
+  for (const id of ids) {
+    try {
+      const res = await updateRow(env, BACKCHARGE_TAB, id, fieldsFor(id));
+      const j = await res.clone().json();
+      if (!j || !j.success || j.message) throw new Error((j && (j.error || j.message)) || 'the update did not apply');
+    } catch (e) { failedIds.add(String(id)); await logAndCollectError(env, failures, job, '/backcharge', 'backcharge ' + id, e); }
+  }
+  try {
+    const rows = await fetchTab(env, BACKCHARGE_TAB);
+    for (const id of ids) {
+      if (failedIds.has(String(id))) continue;
+      const r = rows.find(x => String(x.ID) === String(id));
+      if (!r || !verify(r)) await logAndCollectError(env, failures, job, '/backcharge', 'backcharge ' + id, new Error('read-back shows the row did not change as intended'));
+    }
+  } catch (e) { await logAndCollectError(env, failures, job, '/backcharge', 'read-back', e); }
+  return failures;
+}
+async function backchargeClaim(env, items, claimRef) {
+  const toClaim = (items || []).filter(it => it.applied > 0);
+  const byId = new Map(toClaim.map(it => [String(it.id), it]));
+  const now = new Date().toISOString();
+  return backchargeWriteVerified(env, toClaim.map(it => it.id),
+    id => { const it = byId.get(String(id)); return { Status: 'applying', Claim_Ref: String(claimRef), Claim_Date: now, Applied_Amount: it.applied.toFixed(2), Unapplied_Amount: it.unapplied.toFixed(2) }; },
+    r => r.Status === 'applying' && String(r.Claim_Ref) === String(claimRef), 'backcharge_claim');
+}
+async function backchargeRelease(env, items) {
+  const ids = (items || []).filter(it => it.applied > 0).map(it => it.id);
+  return backchargeWriteVerified(env, ids, () => ({ Status: 'pending', Claim_Ref: '', Claim_Date: '', Applied_Amount: '', Unapplied_Amount: '' }),
+    r => r.Status === 'pending' && !String(r.Claim_Ref || ''), 'backcharge_release');
+}
+
+// Marks back-charges applied AFTER their negative line is on a QuickBooks bill. Every failure is
+// returned (and logged to Ops_Telemetry) — never swallowed — and each write is read back.
+async function backchargeMarkApplied(env, items, bill) {
+  const failures = [];
+  const toMark = (items || []).filter(it => it.applied > 0);
+  if (!toMark.length) return failures;
+  const today = new Date().toISOString().split('T')[0];
+  const failedIds = new Set();
+  try { await backchargeTab(env); }
+  catch (e) { await logAndCollectError(env, failures, 'backcharge_mark_applied', '/backcharge', 'tab', e); return failures; }
+  for (const it of toMark) {
+    try {
+      const res = await updateRow(env, BACKCHARGE_TAB, it.id, {
+        Status: 'applied', Applied_Amount: it.applied.toFixed(2), Unapplied_Amount: it.unapplied.toFixed(2),
+        QB_Bill_ID: String(bill.id || ''), QB_Bill_Number: String(bill.number || ''), Applied_Date: today });
+      const j = await res.clone().json();
+      if (!j || !j.success || j.message) throw new Error((j && (j.error || j.message)) || 'the update did not apply');
+    } catch (e) { failedIds.add(String(it.id)); await logAndCollectError(env, failures, 'backcharge_mark_applied', '/backcharge', 'backcharge ' + it.id, e); }
+  }
+  try {
+    const rows = await fetchTab(env, BACKCHARGE_TAB);
+    for (const it of toMark) {
+      if (failedIds.has(String(it.id))) continue;
+      const r = rows.find(x => String(x.ID) === String(it.id));
+      if (!r || r.Status !== 'applied') await logAndCollectError(env, failures, 'backcharge_mark_applied', '/backcharge', 'backcharge ' + it.id, new Error('read-back shows it is NOT marked applied'));
+    }
+  } catch (e) { await logAndCollectError(env, failures, 'backcharge_mark_applied', '/backcharge', 'read-back', e); }
+  return failures;
+}
+function backchargeFailureText(failures) { return (failures || []).map(f => (f.ref ? f.ref + ': ' : '') + f.error).join('; '); }
+
+// GET /backcharges?wo_id=  (admin)
+async function backchargeList(env, url) {
+  const woId = url.searchParams.get('wo_id') || '';
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  try {
+    await backchargeTab(env);
+    const rows = (await fetchTab(env, BACKCHARGE_TAB)).filter(r => r.Active !== 'FALSE' && String(r.WO_ID) === String(woId));
+    return json({ backcharges: rows, default_rate: DEFAULT_BACKCHARGE_RATE, default_description: DEFAULT_BACKCHARGE_DESC });
+  } catch (e) { return json({ error: 'Could not read back-charges: ' + (e.message || e) }, 500); }
+}
+
+// POST /backcharge/add { wo_id, vendor_id?, hours?, rate?, amount?, description?, private_note?, time_entry_ids?, created_by? }
+async function backchargeAdd(env, body) {
+  body = body || {};
+  const woId = String(body.wo_id || '').trim();
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  await backchargeTab(env);
+  const [wos, vendors, timeRows, billRows, irRows, existing] = await fetchTabs(env, ['Work_Orders', 'Vendors', 'Time_Entries', 'Vendor_Bills', 'Invoice_Review', BACKCHARGE_TAB]);
+  const wo = findWO(wos, woId);
+  if (!wo) return json({ error: `No work order ${woId} found` }, 404);
+  const vendorId = String(body.vendor_id || wo.Vendor_ID || '').trim();
+  if (!vendorId) return json({ error: 'No vendor on this work order and none passed — vendor_id required' }, 400);
+  const vendor = vendors.find(v => String(v.ID) === vendorId);
+  if (!vendor) return json({ error: `Vendor ${vendorId} not found` }, 404);
+  if (String(vendor.In_House || '').toUpperCase() === 'TRUE') {
+    return json({ error: `${vendor.Name || 'This vendor'} is marked in-house — there is no vendor bill to deduct from.` }, 400);
+  }
+
+  // Brett's own logged time that this back-charge covers. Validated server-side: it must be an
+  // active hub entry on THIS work order, not already inside a live vendor bill, not already on
+  // another back-charge.
+  const ids = (Array.isArray(body.time_entry_ids) ? body.time_entry_ids : []).map(x => String(x).trim()).filter(Boolean);
+  const liveBills = new Set(billRows.filter(b => b.Active !== 'FALSE').map(b => String(b.ID)));
+  const taken = new Set();
+  existing.filter(r => r.Active !== 'FALSE' && r.Status !== 'void').forEach(r => String(r.Time_Entry_IDs || '').split(',').map(x => x.trim()).filter(Boolean).forEach(x => taken.add(x)));
+  let entryMinutes = 0;
+  for (const id of ids) {
+    const e = timeRows.find(r => String(r.ID) === id);
+    if (!e || String(e.WO_ID) !== woId || e.Active === 'FALSE') return json({ error: `Time entry ${id} is not an active entry on ${woId}` }, 400);
+    if (String(e.Role || '').toLowerCase() !== 'hub') return json({ error: `Time entry ${id} is not your own time` }, 400);
+    if (taken.has(id)) return json({ error: `Time entry ${id} is already on another back-charge` }, 409);
+    const eb = String(e.Bill_ID || '').trim();
+    if (eb && liveBills.has(eb)) return json({ error: `Time entry ${id} is already inside vendor bill #${eb} — it can't also be back-charged` }, 409);
+    entryMinutes += parseFloat(e.Duration_Minutes) || 0;
+  }
+
+  const rate = Number(body.rate) > 0 ? Number(body.rate) : DEFAULT_BACKCHARGE_RATE;
+  let hours = (body.hours !== undefined && body.hours !== null && body.hours !== '') ? Number(body.hours) : (entryMinutes > 0 ? entryMinutes / 60 : 0);
+  if (!Number.isFinite(hours) || hours < 0) return json({ error: 'hours must be a number' }, 400);
+  hours = Math.round(hours * 100) / 100;
+  const hasAmount = body.amount !== undefined && body.amount !== null && body.amount !== '';
+  const amount = backchargeRound(hasAmount ? Number(body.amount) : hours * rate);
+  if (!Number.isFinite(amount) || amount <= 0) return json({ error: 'Enter hours (or an amount) — a back-charge has to be more than $0.' }, 400);
+  if (amount > 50000) return json({ error: 'That amount looks wrong (over $50,000) — nothing was recorded.' }, 400);
+  const description = (String(body.description || '').trim() || DEFAULT_BACKCHARGE_DESC).slice(0, 500);
+  const privateNote = String(body.private_note || '').trim().slice(0, 1000);
+
+  const sig = { WO_ID: woId, Vendor_ID: vendorId, Amount: amount.toFixed(2), Description: description, Status: 'pending' };
+  const dupe = await findRecentDuplicate(env, BACKCHARGE_TAB, sig, 30);
+  if (dupe) return json({ success: true, duplicate: true, id: String(dupe.ID), amount: amount.toFixed(2) });
+
+  const addRes = await addRow(env, BACKCHARGE_TAB, {
+    WO_ID: woId, Vendor_ID: vendorId, Vendor_Name: vendor.Name || vendor.Company || '', Hours: hours ? String(hours) : '', Rate: String(rate),
+    Amount: amount.toFixed(2), Description: description, Private_Note: privateNote, Time_Entry_IDs: ids.join(','),
+    Status: 'pending', Applied_Amount: '', Unapplied_Amount: '', QB_Bill_ID: '', QB_Bill_Number: '',
+    Created_By: String(body.created_by || 'brett'), Created_Date: new Date().toISOString(), Active: 'TRUE',
+  });
+  let newId = '';
+  try {
+    const parsed = await addRes.clone().json();
+    if (parsed && parsed.error) return json({ error: 'Back-charge was NOT recorded: ' + parsed.error }, 500);
+    newId = String((parsed && parsed.id) || '');
+  } catch (e) { return json({ error: 'Back-charge may not have been recorded (unreadable response): ' + e.message }, 500); }
+  if (!newId) return json({ error: 'Back-charge was NOT recorded (no id came back).' }, 500);
+
+  // Read it back — success:true with an unchanged sheet is a failure.
+  const warnings = [];
+  const back = (await fetchTab(env, BACKCHARGE_TAB)).find(r => String(r.ID) === newId);
+  if (!back || backchargeRound(back.Amount) !== amount) {
+    return json({ error: `Back-charge ${newId} did not read back correctly from the sheet — check the ${BACKCHARGE_TAB} tab before relying on it.` }, 500);
+  }
+
+  // Take Brett's own time off the customer's billable time (reversible via /backcharge/void).
+  const failures = [];
+  for (const id of ids) {
+    try {
+      const res = await updateRow(env, 'Time_Entries', id, { Billable: 'FALSE' });
+      const j = await res.clone().json();
+      if (!j || !j.success || j.message) throw new Error((j && (j.error || j.message)) || 'the update did not apply');
+    } catch (e) { await logAndCollectError(env, failures, 'backcharge_time_exclude', '/backcharge/add', `time entry ${id}`, e); }
+  }
+  if (ids.length) {
+    try {
+      const after = await fetchTab(env, 'Time_Entries');
+      for (const id of ids) {
+        const r = after.find(x => String(x.ID) === id);
+        if (!r || String(r.Billable).toUpperCase() !== 'FALSE') warnings.push(`⚠ Time entry ${id} is still marked billable — untick it on the Review Bills screen, or the customer is charged for hours the vendor is also being charged for.`);
+      }
+    } catch (e) { await logAndCollectError(env, failures, 'backcharge_time_exclude', '/backcharge/add', 'read-back', e); }
+  }
+  if (failures.length) warnings.push('⚠ Could not take your logged time off the customer invoice (' + backchargeFailureText(failures) + ') — untick it on Review Bills so the customer is not charged twice.');
+
+  const bs = backchargeBillState(irRows, woId, vendorId);
+  return json({ success: true, id: newId, amount: amount.toFixed(2), hours, rate, status: 'pending', description,
+                bill_state: bs.state, qb_bills: bs.qb_bills, warnings });
+}
+
+// POST /backcharge/void { id, reason? } — only while still pending (not yet on a QuickBooks bill).
+async function backchargeVoid(env, body) {
+  const id = String((body && body.id) || '').trim();
+  if (!id) return json({ error: 'id required' }, 400);
+  await backchargeTab(env);
+  const row = (await fetchTab(env, BACKCHARGE_TAB)).find(r => String(r.ID) === id && r.Active !== 'FALSE');
+  if (!row) return json({ error: 'Back-charge not found' }, 404);
+  if (row.Status === 'applied') {
+    return json({ error: `This back-charge is already a line on QuickBooks bill ${row.QB_Bill_Number || row.QB_Bill_ID}. Edit that bill in QuickBooks to remove the line — the Hub does not reverse it.`, applied: true }, 409);
+  }
+  if (row.Status === 'applying') {
+    return json({ error: `Back-charge ${id} is stuck mid-apply (claimed by review row ${row.Claim_Ref || '?'}). Check QuickBooks, then resolve it first: mark it applied with the bill id, or release it back to pending.`, applying: true }, 409);
+  }
+  const warnings = [], failures = [];
+  const entryIds = String(row.Time_Entry_IDs || '').split(',').map(x => x.trim()).filter(Boolean);
+  for (const eid of entryIds) {
+    try {
+      const res = await updateRow(env, 'Time_Entries', eid, { Billable: 'TRUE' });
+      const j = await res.clone().json();
+      if (!j || !j.success || j.message) throw new Error((j && (j.error || j.message)) || 'the update did not apply');
+    } catch (e) { await logAndCollectError(env, failures, 'backcharge_time_restore', '/backcharge/void', `time entry ${eid}`, e); }
+  }
+  if (failures.length) warnings.push('⚠ Could not make your logged time billable again (' + backchargeFailureText(failures) + ') — tick it back on manually in Time Entries.');
+  const reason = String((body && body.reason) || '').trim();
+  const res = await updateRow(env, BACKCHARGE_TAB, id, {
+    Status: 'void', Active: 'FALSE', Voided_Date: new Date().toISOString().split('T')[0],
+    Private_Note: ((row.Private_Note ? row.Private_Note + ' | ' : '') + 'Voided' + (reason ? ': ' + reason : '')).slice(0, 1000),
+  });
+  const j = await res.clone().json();
+  if (!j || !j.success || j.message) return json({ error: 'The back-charge was NOT voided: ' + ((j && (j.error || j.message)) || 'update did not apply'), warnings }, 500);
+  const back = (await fetchTab(env, BACKCHARGE_TAB)).find(r => String(r.ID) === id);
+  if (back && back.Active !== 'FALSE') return json({ error: 'The back-charge still reads as active after voiding — check the sheet.', warnings }, 500);
+  return json({ success: true, id, warnings });
+}
+
 async function addEstimateVersion(env, body) {
   const woId = body.wo_id; if (!woId) return json({ error: 'wo_id required' }, 400);
   if (!Array.isArray(body.line_items) || !body.line_items.length) return json({ error: 'line_items required' }, 400);
@@ -17227,6 +18017,111 @@ async function addEstimateVersion(env, body) {
     } catch (_) {}
   }
   return json({ success: true, version: nextVersion, subtotal: subtotal.toFixed(2) });
+}
+
+// POST /backcharge/resolve { id, action: 'applied'|'pending', qb_bill_id?, qb_bill_number? } (admin) — settles a row stuck in 'applying' after someone checked QuickBooks.
+//   applied: the negative line IS on a QuickBooks bill (qb_bill_id required)  ·  pending: it is NOT, so release it for the next bill. Every write is read back.
+async function backchargeResolve(env, body) {
+  try {
+    const id = String((body && body.id) || '').trim();
+    const action = String((body && body.action) || '').trim();
+    if (!id) return json({ ok: false, error: 'id required' }, 400);
+    if (action !== 'applied' && action !== 'pending') return json({ ok: false, error: "action must be 'applied' or 'pending'" }, 400);
+    await backchargeTab(env);
+    const row = (await fetchTab(env, BACKCHARGE_TAB)).find(r => String(r.ID) === id && r.Active !== 'FALSE');
+    if (!row) return json({ ok: false, error: 'Back-charge not found' }, 404);
+    if (row.Status !== 'applying') return json({ ok: false, error: `Back-charge ${id} is "${row.Status}", not stuck mid-apply — nothing to resolve.` }, 409);
+    let failures;
+    if (action === 'applied') {
+      const billId = String((body && body.qb_bill_id) || '').trim();
+      if (!billId) return json({ ok: false, error: 'qb_bill_id required: the QuickBooks bill that carries the back-charge line.' }, 400);
+      const billNo = String((body && body.qb_bill_number) || '').trim();
+      const today = new Date().toISOString().split('T')[0];
+      failures = await backchargeWriteVerified(env, [id], () => ({ Status: 'applied', QB_Bill_ID: billId, QB_Bill_Number: billNo, Applied_Date: today }),
+        r => r.Status === 'applied' && String(r.QB_Bill_ID) === billId, 'backcharge_resolve');
+    } else {
+      failures = await backchargeRelease(env, [{ id, applied: 1 }]);
+    }
+    if (failures.length) return json({ ok: false, error: `Could not settle back-charge ${id}: ${backchargeFailureText(failures)}. It is still stuck — check the ${BACKCHARGE_TAB} tab.`, failures }, 500);
+    return json({ ok: true, id, status: action });
+  } catch (e) {
+    await softFail(env, 'backchargeResolve', e, { severity: 'P1', ref: String((body && body.id) || ''), source: 'write', context: 'a stuck back-charge could not be settled' });
+    return json({ ok: false, error: String((e && e.message) || e) }, 500);
+  }
+}
+
+// POST /backcharge/apply-to-qb { id, qb_bill_id?, preview_only? } (admin)
+// Adds this back-charge to a vendor bill that is ALREADY in QuickBooks, as a negative line on the
+// same expense account as the bill's own line. Only a bill with NOTHING paid against it (Balance
+// == TotalAmt) is edited. Preview-first; AUTONOMY_GUARDRAILS Rung 3 — Brett's own tap confirms.
+async function backchargeApplyToQb(env, body) {
+  try {
+    const id = String((body && body.id) || '').trim();
+    if (!id) return json({ ok: false, error: 'id required' }, 400);
+    await backchargeTab(env);
+    const [bcRows, irRows] = await fetchTabs(env, [BACKCHARGE_TAB, 'Invoice_Review']);
+    const row = bcRows.find(r => String(r.ID) === id && r.Active !== 'FALSE');
+    if (!row) return json({ ok: false, error: 'Back-charge not found' }, 404);
+    if (row.Status !== 'pending') return json({ ok: false, error: `This back-charge is already ${row.Status}${row.QB_Bill_ID ? ' (QuickBooks bill ' + (row.QB_Bill_Number || row.QB_Bill_ID) + ')' : ''}.` }, 409);
+
+    const bs = backchargeBillState(irRows, row.WO_ID, row.Vendor_ID);
+    if (!bs.qb_bills.length) return json({ ok: false, error: 'This vendor has no bill in QuickBooks for this work order yet. Nothing to edit — the back-charge will be applied automatically when that bill is sent to QuickBooks.' }, 400);
+    let target = null;
+    if (body.qb_bill_id) target = bs.qb_bills.find(b => String(b.bill_id) === String(body.qb_bill_id));
+    else if (bs.qb_bills.length === 1) target = bs.qb_bills[0];
+    if (!target) return json({ ok: false, error: 'More than one QuickBooks bill exists for this vendor on this work order — say which one to edit.', candidates: bs.qb_bills }, 409);
+
+    const token = await qbAccessToken(env);
+    const got = await qbApi(env, `bill/${encodeURIComponent(target.bill_id)}?minorversion=73`, 'GET', null, token);
+    const bill = got && got.Bill;
+    if (!bill) return json({ ok: false, error: qbFault(got) || 'Could not read that bill from QuickBooks.' }, 502);
+    const curTotal = Number(bill.TotalAmt) || 0;
+    const curBalance = bill.Balance != null ? Number(bill.Balance) : curTotal;
+    if (Math.abs(curBalance - curTotal) > 0.005) {
+      return json({ ok: false, error: `QuickBooks bill ${bill.DocNumber || bill.Id} already has a payment applied (balance $${curBalance.toFixed(2)} of $${curTotal.toFixed(2)}). The Hub only edits completely unpaid bills — the back-charge stays pending so it keeps showing.` }, 409);
+    }
+    const expenseLine = (bill.Line || []).find(l => l.DetailType === 'AccountBasedExpenseLineDetail');
+    const acct = expenseLine && expenseLine.AccountBasedExpenseLineDetail && expenseLine.AccountBasedExpenseLineDetail.AccountRef && expenseLine.AccountBasedExpenseLineDetail.AccountRef.value;
+    if (!acct) return json({ ok: false, error: 'Could not find an expense account on the bill\'s existing line to match.' }, 500);
+
+    const plan = planBackchargeLines(curTotal, [row], acct);
+    if (!plan.lines.length) return json({ ok: false, error: `QuickBooks bill ${bill.DocNumber || bill.Id} is already $0 — there is nothing left to deduct from.` }, 409);
+    const newTotal = backchargeRound(curTotal - plan.appliedTotal);
+    const preview = { backcharge_id: row.ID, qb_bill_id: String(bill.Id), qb_bill_number: bill.DocNumber || '', current_total: curTotal,
+                      deduction: plan.appliedTotal, new_total: newTotal, unapplied: plan.unappliedTotal, line_description: plan.lines[0].Description };
+    if (body.preview_only) return json({ ok: true, preview });
+
+    // Two-phase claim (Dec 2 2026): reserve the row ('applying', Claim_Ref 'edit:<bill id>') and read it back BEFORE the QuickBooks edit, so a failed final marking can
+    // never let a later normal bill send deduct it a second time. Nothing has been changed in QuickBooks yet, so a claim that cannot be saved just refuses (503).
+    const claimItems = plan.items.filter(it => it.applied > 0);
+    const cf = await backchargeClaim(env, claimItems, 'edit:' + bill.Id);
+    if (cf.length) {
+      const rf = await backchargeRelease(env, claimItems);
+      return json({ ok: false, error: 'The back-charge could not be reserved (' + backchargeFailureText(cf).slice(0, 200) + ') — QuickBooks was not changed. Retry.' + (rf.length ? ' ⚠ The reservation could not be fully undone (' + backchargeFailureText(rf).slice(0, 200) + '); the row may show as "applying" — resolve it from the back-charge panel.' : '') }, 503);
+    }
+    const releaseClaim = async () => { const rf = await backchargeRelease(env, claimItems); return rf.length ? ` ⚠ The reservation could not be released (${backchargeFailureText(rf).slice(0, 200)}); back-charge ${row.ID} stays "applying" — release it with POST /backcharge/resolve.` : ''; };
+    const patch = { Id: bill.Id, SyncToken: bill.SyncToken, sparse: true, VendorRef: bill.VendorRef, Line: [...(bill.Line || []), plan.lines[0]] };
+    let upd;
+    try { upd = await qbApi(env, 'bill?minorversion=73', 'POST', patch, token); }
+    catch (e) {
+      // The edit may or may not have landed: leave the row 'applying' (no bill can take it) and say exactly what to check.
+      await logAndCollectError(env, [], 'backcharge_apply_qb', '/backcharge/apply-to-qb', 'backcharge ' + row.ID, e);
+      return json({ ok: false, error: `The QuickBooks edit did not return an answer (${String((e && e.message) || e).slice(0, 160)}). Check bill ${bill.DocNumber || bill.Id} in QuickBooks: back-charge ${row.ID} stays "applying" and no other bill will take it. Settle it with POST /backcharge/resolve.`, qb_bill_id: String(bill.Id) }, 502);
+    }
+    const updated = upd && upd.Bill;
+    if (!updated) {
+      const note = await releaseClaim();
+      return json({ ok: false, error: 'QuickBooks did not accept the change: ' + (qbFault(upd) || 'unknown error') + '. Nothing was recorded; the back-charge is back to pending.' + note }, 502);
+    }
+    if (Math.abs(Number(updated.TotalAmt) - newTotal) > 0.005) {
+      return json({ ok: false, error: `QuickBooks bill ${updated.DocNumber || updated.Id} now totals $${Number(updated.TotalAmt).toFixed(2)}, not the expected $${newTotal.toFixed(2)} — check it in QuickBooks. The back-charge was NOT marked applied: it stays "applying" so no other bill takes it; settle it with POST /backcharge/resolve.`, qb_bill_id: String(updated.Id) }, 502);
+    }
+    const failures = await backchargeMarkApplied(env, plan.items, { id: String(updated.Id), number: updated.DocNumber || '' });
+    if (failures.length) {
+      return json({ ok: false, error: `The line IS on QuickBooks bill ${updated.DocNumber || updated.Id} (now $${newTotal.toFixed(2)}), but the Hub could not mark the back-charge applied (${backchargeFailureText(failures)}). It stays "applying" so no other bill takes it again — settle it with POST /backcharge/resolve (applied, bill ${updated.Id}).`, qb_bill_id: String(updated.Id) }, 500);
+    }
+    return json({ ok: true, qb_bill_id: String(updated.Id), qb_bill_number: updated.DocNumber || '', new_total: newTotal, deduction: plan.appliedTotal, unapplied: plan.unappliedTotal });
+  } catch (e) { return json({ ok: false, error: e.message || String(e) }, 500); }
 }
 
 // Pricing constants (tier markups, admin fee, card-fee multiplier, itemized hourly/min,
@@ -18805,6 +19700,291 @@ async function logAttachment(env, body) {
     if(body.wo_folder_url){await updateWOField(env,body.wo_id,'Drive_Folder_URL',body.wo_folder_url);await updateWOField(env,body.wo_id,'Drive_Folder_ID',body.wo_folder_id||'');}
     return json({success:true});
   } catch(e){return json({error:e.message},500);}
+}
+
+// ═══ BACKGROUND PHOTO UPLOADS, PHASE 1 (Dec 2 2026): POST /upload/intent + POST /upload/attach ═══════════════════════════════
+// Brief: context/BACKGROUND_PHOTO_UPLOADS_BUILD_BRIEF_v1.0.md (section 5, Phase 1); map: context/notes/20261202-bg-uploads-phase0.md.
+// The phone queue (rc-upload-queue.js) tells the server a file is coming (intent), uploads the bytes straight to Drive, then asks the server to attach
+// the Drive file to the record. Both calls are IDEMPOTENT: the same client_row_id, or the same Drive file id, twice adds nothing. A retry after a
+// half-finished attach resumes from what is stored on the intent (File_ID), never from the client's word.
+//   record types: 'wo' (a work order; reuses logAttachment, so job media is shared anyone-with-link EXCEPT NON_SHARE_FILE_TYPES) and
+//   'trash_visit' (appends to Trash_Visits.Photo_File_IDs, deduped; a visit that does not exist yet is a DRAFT: the file waits as
+//   status uploaded_unbound until /trash/log-visit saves the visit with the same draft_id).
+// Auth: admin (WORKER_SECRET) may do any. A vendor session only for a WO whose Vendor_ID is the session id (vendorOwnsWO). Tenant / owner: 403.
+// No money fields anywhere in a response. No texts, no QuickBooks, no cron. Every catch logs to Ops_Telemetry and returns the failure.
+const UPLOAD_INTENT_HEADERS = ['ID', 'Client_Row_ID', 'Record_Type', 'Record_ID', 'Draft_ID', 'File_Name', 'File_Type', 'Size', 'Uploader_Role', 'Uploader_ID', 'Status', 'File_ID', 'File_URL', 'Mime_Type', 'Created_At', 'Done_At', 'Issue_ID'];
+const UPLOAD_RECORD_TYPES = ['wo', 'trash_visit'];
+const UPLOAD_FILE_TYPES = ['photo', 'before', 'after', 'receipt', 'report', 'video', 'document'];   // canonical (brief section 2); bill / invoice / tax_id_doc are NOT queue types in this build
+const UPLOAD_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+const __uploadTabsReady = new Set();
+
+async function ensureUploadTabs(env) {
+  const key = String((env && env.SHEET_ID) || '');
+  if (__uploadTabsReady.has(key)) return;
+  const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
+  const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
+  if (!titles.includes('Upload_Intents')) await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: 'Upload_Intents' } } }] });
+  await ensureColumns(env, 'Upload_Intents', UPLOAD_INTENT_HEADERS);
+  __uploadTabsReady.add(key);
+}
+
+function uploadClean(v, max) { return String(v == null ? '' : v).trim().slice(0, max || 200); }
+function uploadSplitIds(s) { return String(s || '').split(',').map(x => x.trim()).filter(Boolean); }
+
+// PURE. Validates and normalises the body shared by both routes. Returns { error } or { f }.
+function uploadFields(body) {
+  const b = (body && typeof body === 'object') ? body : {};
+  const f = {
+    client_row_id: uploadClean(b.client_row_id, 80), record_type: uploadClean(b.record_type, 30), record_id: uploadClean(b.record_id, 80),
+    draft_id: uploadClean(b.draft_id, 80), file_name: uploadClean(b.file_name, 200), file_type: uploadClean(b.file_type || 'photo', 20).toLowerCase(),
+    mime_type: uploadClean(b.mime_type, 100), size: (b.size === undefined || b.size === null || b.size === '' || !isFinite(Number(b.size))) ? '' : String(Math.max(0, Math.round(Number(b.size)))),
+  };
+  if (!f.client_row_id) return { error: 'client_row_id required' };
+  if (/^draft:/i.test(f.client_row_id)) return { error: 'client_row_id may not start with "draft:" (reserved for draft bindings)' };
+  if (!UPLOAD_RECORD_TYPES.includes(f.record_type)) return { error: 'record_type must be one of: ' + UPLOAD_RECORD_TYPES.join(', ') };
+  if (!UPLOAD_FILE_TYPES.includes(f.file_type)) return { error: 'file_type "' + f.file_type + '" is not allowed for background uploads (allowed: ' + UPLOAD_FILE_TYPES.join(', ') + ')' };
+  if (f.record_type === 'wo') {
+    if (!f.record_id) return { error: 'record_id (the work order id) required' };
+    if (f.draft_id) return { error: 'a work order upload cannot use a draft_id' };
+  } else if (!f.record_id && !f.draft_id && !(uploadClean(b.property_id, 80) && uploadClean(b.visit_date, 10))) return { error: 'a trash upload needs record_id (the visit), draft_id, or property_id + visit_date' };
+  return { f };
+}
+
+async function uploadDeny(env, path, role, sid, why) {
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `${role || 'admin'}=${String(sid || '')} ${why}`.slice(0, 480) });
+  return json({ ok: false, error: 'Forbidden', code: 'upload_scope_denied' }, 403);
+}
+// Returns a Response when this caller may NOT touch this record, otherwise null. Admin (no role) may do any; a vendor only a WO assigned to them.
+async function uploadCallerGuard(env, path, role, sid, recordType, recordId) {
+  if (!role) return null;
+  if (role !== 'vendor') return await uploadDeny(env, path, role, sid, 'role may not use /upload/* yet');
+  if (recordType !== 'wo') return await uploadDeny(env, path, role, sid, 'vendors may only upload to a work order, not ' + String(recordType).slice(0, 30));
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), String(recordId || ''));
+  if (!vendorOwnsWO(wo, sid)) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, 'wo=' + String(recordId || '').slice(0, 40));
+  return null;
+}
+async function uploadFail(env, path, e, body, status) {
+  const msg = String((e && e.message) || e).slice(0, 300);
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_route_failed', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `client_row_id=${uploadClean(body && body.client_row_id, 80)} record=${uploadClean(body && body.record_type, 20)}:${uploadClean(body && (body.record_id || body.draft_id), 60)} ${msg}`.slice(0, 480) });
+  return json({ ok: false, error: msg, code: 'upload_failed' }, status || 500);
+}
+function uploadIntentJson(it, extra) {
+  return json(Object.assign({ ok: true, success: true, intent_id: String(it.ID), client_row_id: it.Client_Row_ID, status: it.Status || 'pending', record_type: it.Record_Type, record_id: it.Record_ID || '', file_id: it.File_ID || '' }, extra || {}));
+}
+async function uploadIntentCreate(env, f, role, sid, status) {
+  const r = await addRow(env, 'Upload_Intents', {
+    Client_Row_ID: f.client_row_id, Record_Type: f.record_type, Record_ID: f.record_id, Draft_ID: f.draft_id, File_Name: f.file_name, File_Type: f.file_type, Size: f.size,
+    Uploader_Role: role || 'admin', Uploader_ID: role ? String(sid || '') : 'admin', Status: status || 'pending', File_ID: '', File_URL: '', Mime_Type: f.mime_type,
+    Created_At: new Date().toISOString(), Done_At: status === 'bound' ? new Date().toISOString() : '', Issue_ID: '',
+  });
+  let j = null; try { j = await r.clone().json(); } catch (e) { throw new Error('the upload intent write returned no id (' + ((e && e.message) || e) + ')'); }
+  if (!r.ok || !j || !j.id) throw new Error('the upload intent was not saved: ' + ((j && j.error) || r.status));
+  return String(j.id);
+}
+
+// POST /upload/intent  { client_row_id, record_type, record_id | draft_id, file_name, file_type, size, mime_type }
+async function uploadIntentRoute(env, body, role, sid) {
+  const PATH = '/upload/intent';
+  try {
+    const v = uploadFields(body); if (v.error) return json({ ok: false, error: v.error, code: 'bad_request' }, 400);
+    const f = v.f;
+    const denied = await uploadCallerGuard(env, PATH, role, sid, f.record_type, f.record_id); if (denied) return denied;
+    if (f.record_type === 'wo' && !findWO(await fetchTab(env, 'Work_Orders'), f.record_id)) return json({ ok: false, error: 'work order not found', code: 'not_found' }, 404);
+    await ensureUploadTabs(env);
+    const ex = (await fetchTab(env, 'Upload_Intents')).find(r => r.Client_Row_ID === f.client_row_id);
+    if (ex) {
+      if (role && String(ex.Uploader_ID) !== String(sid)) return await uploadDeny(env, PATH, role, sid, 'client_row_id belongs to another uploader');
+      return uploadIntentJson(ex, { already: true });
+    }
+    const id = await uploadIntentCreate(env, f, role, sid);
+    return uploadIntentJson({ ID: id, Client_Row_ID: f.client_row_id, Status: 'pending', Record_Type: f.record_type, Record_ID: f.record_id }, { already: false });
+  } catch (e) { return await uploadFail(env, PATH, e, body); }
+}
+
+// Appends file ids to a visit's Photo_File_IDs, each once. Read, write, read back, then read AGAIN (cache dropped) and check every id we added is still there:
+// another writer that read before our write can overwrite the cell right after it (a lost update). A missing id throws, which loops back to a fresh read (3 attempts).
+async function uploadAppendTrashPhotos(env, visitId, fileIds, folder) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    invalidateTabCache('Trash_Visits');
+    const v = (await fetchTab(env, 'Trash_Visits')).find(x => String(x.ID) === String(visitId) && x.Active !== 'FALSE');
+    if (!v) { const e = new Error('trash visit ' + visitId + ' not found'); e.status = 404; throw e; }
+    const cur = uploadSplitIds(v.Photo_File_IDs);
+    const add = []; for (const id of fileIds) if (!cur.includes(id) && !add.includes(id)) add.push(id);
+    const fields = {};
+    if (add.length) fields.Photo_File_IDs = cur.concat(add).join(',');
+    if (folder && folder.id && !v.Photo_Folder_ID) fields.Photo_Folder_ID = folder.id;
+    if (folder && folder.url && !v.Photo_Folder_URL) fields.Photo_Folder_URL = folder.url;
+    if (!Object.keys(fields).length) return { added: 0 };
+    try {
+      const back = await updateRowVerified(env, 'Trash_Visits', visitId, fields);
+      const now = uploadSplitIds(back.Photo_File_IDs);
+      const dup = add.filter(id => now.filter(x => x === id).length > 1);
+      if (dup.length) {   // two writers added the same id at once: keep legacy ids as they were, keep each new id once
+        const seen = {}; const fixed = now.filter(id => { if (!dup.includes(id)) return true; if (seen[id]) return false; seen[id] = 1; return true; });
+        await updateRowVerified(env, 'Trash_Visits', visitId, { Photo_File_IDs: fixed.join(',') });
+      }
+      invalidateTabCache('Trash_Visits');
+      const chk = (await fetchTab(env, 'Trash_Visits')).find(x => String(x.ID) === String(visitId));
+      const have = uploadSplitIds(chk && chk.Photo_File_IDs), missing = add.filter(id => !have.includes(id));
+      if (missing.length) throw new Error('photo id(s) ' + missing.join(',') + ' were overwritten by another writer on trash visit ' + visitId);
+      return { added: add.length };
+    } catch (e) { lastErr = e; await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_trash_append_retry', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `visit=${visitId} attempt=${attempt} ${String((e && e.message) || e).slice(0, 300)}` }); }
+  }
+  throw lastErr || new Error('photo ids did not stick on trash visit ' + visitId);
+}
+
+// Writes the draft -> visit binding down for good (F2): one marker row in Upload_Intents, Client_Row_ID 'draft:<id>', Record_ID = the visit, Status 'bound'.
+// An intent or attach for this draft that reaches the server AFTER /trash/log-visit finds it (the same sibling lookup as before) and goes straight onto the visit.
+async function uploadWriteDraftMarker(env, visitId, draftId) {
+  invalidateTabCache('Upload_Intents');
+  const key = 'draft:' + draftId;
+  const ex = (await fetchTab(env, 'Upload_Intents')).find(r => r.Client_Row_ID === key);
+  if (ex) {
+    if (String(ex.Record_ID) === String(visitId)) return;
+    // The same draft saved to a DIFFERENT visit (date edited between two saves). Refuse: moving the marker would split the draft's photos across two visits unnoticed.
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_draft_visit_conflict', Skill_Or_Endpoint: '/trash/log-visit', Success: 'FALSE', Notes: `draft=${draftId} already on visit ${ex.Record_ID}, save made visit ${visitId}`.slice(0, 480) });
+    throw new Error('this photo draft is already attached to visit ' + ex.Record_ID + '; its photos stay there (this save made visit ' + visitId + ')');
+  }
+  await uploadIntentCreate(env, { client_row_id: key, record_type: 'trash_visit', record_id: String(visitId), draft_id: draftId, file_name: '', file_type: 'photo', size: '', mime_type: '' }, '', '', 'bound');
+}
+
+// Binds every intent of a draft to a saved visit: uploaded files are appended once, still-uploading ones are pointed at the visit so their
+// own attach goes straight to it. Intents older than 24 h are ignored (a draft nobody saved): no issue, no delete. Never throws: a failure is
+// logged and returned in errors, because the visit itself is already saved.
+async function uploadBindDraft(env, visitId, draftId) {
+  const out = { bound: 0, attached: 0, ignored_stale: 0, errors: [] };
+  try {
+    await ensureUploadTabs(env);
+    await uploadWriteDraftMarker(env, visitId, draftId);
+    invalidateTabCache('Upload_Intents');
+    const mine = (await fetchTab(env, 'Upload_Intents')).filter(r => r.Record_Type === 'trash_visit' && r.Draft_ID === draftId && !r.Record_ID);
+    const now = Date.now(), ready = [], waiting = [];
+    for (const r of mine) {
+      const at = Date.parse(r.Created_At || '');
+      if (!isFinite(at) || now - at > UPLOAD_DRAFT_TTL_MS) { out.ignored_stale++; continue; }
+      if (r.Status === 'done' || r.Status === 'failed') continue;
+      (r.File_ID ? ready : waiting).push(r);
+    }
+    if (ready.length) await uploadAppendTrashPhotos(env, visitId, ready.map(r => r.File_ID), null);
+    for (const r of ready) { await updateRowVerified(env, 'Upload_Intents', r.ID, { Status: 'done', Record_ID: String(visitId), Done_At: new Date().toISOString() }); out.attached++; out.bound++; }
+    for (const r of waiting) { await updateRowVerified(env, 'Upload_Intents', r.ID, { Record_ID: String(visitId) }); out.bound++; }
+  } catch (e) {
+    out.errors.push(String((e && e.message) || e).slice(0, 300));
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_draft_bind_failed', Skill_Or_Endpoint: '/trash/log-visit', Success: 'FALSE', Notes: `draft=${draftId} visit=${visitId} ${out.errors[0]}`.slice(0, 480) });
+  }
+  return out;
+}
+
+// An unbound draft file whose draft got a visit in the meantime (the save raced the upload): bind it now. Returns the updated intent or null.
+async function uploadRaceRebind(env, it) {
+  if (!it.Draft_ID || it.Record_ID) return null;
+  const sib = (await fetchTab(env, 'Upload_Intents')).find(r => r.Draft_ID === it.Draft_ID && r.Record_Type === 'trash_visit' && r.Record_ID);
+  if (!sib) return null;
+  const res = await uploadBindDraft(env, sib.Record_ID, it.Draft_ID);
+  if (res.errors.length) throw new Error('could not bind the photo to the saved visit: ' + res.errors[0]);
+  invalidateTabCache('Upload_Intents');
+  const now = (await fetchTab(env, 'Upload_Intents')).find(r => String(r.ID) === String(it.ID));
+  if (!now || now.Status !== 'done') { const e = new Error('this photo belongs to a draft older than 24 hours, so it was not attached to the visit'); e.status = 409; throw e; }   // never tell the phone "done" for a photo that was skipped
+  return Object.assign({}, it, { Status: 'done', Record_ID: String(sib.Record_ID) });
+}
+
+// POST /upload/attach { client_row_id, record_type, record_id | draft_id, file_id, file_url, file_name, file_type, mime_type, drive_name, wo_folder_id, wo_folder_url, property_id?, visit_date? }
+async function uploadAttachRoute(env, body, role, sid) {
+  const PATH = '/upload/attach';
+  try {
+    const v = uploadFields(body); if (v.error) return json({ ok: false, error: v.error, code: 'bad_request' }, 400);
+    const f = v.f, b = body;
+    const fileId = uploadClean(b.file_id, 200); if (!fileId) return json({ ok: false, error: 'file_id required', code: 'bad_request' }, 400);
+    await ensureUploadTabs(env);
+    const intents = await fetchTab(env, 'Upload_Intents');
+    let it = intents.find(r => r.Client_Row_ID === f.client_row_id);
+    if (it) {
+      if (it.Record_Type !== f.record_type) return json({ ok: false, error: 'this upload was registered for a different kind of record', code: 'mismatch' }, 409);
+      if (f.record_id && it.Record_ID && f.record_id !== it.Record_ID) return json({ ok: false, error: 'this upload was registered for a different record', code: 'mismatch' }, 409);
+      if (role && String(it.Uploader_ID) !== String(sid)) return await uploadDeny(env, PATH, role, sid, 'client_row_id belongs to another uploader');
+      const denied = await uploadCallerGuard(env, PATH, role, sid, it.Record_Type, it.Record_ID); if (denied) return denied;
+    } else {
+      const denied = await uploadCallerGuard(env, PATH, role, sid, f.record_type, f.record_id); if (denied) return denied;
+      if (f.record_type === 'wo' && !findWO(await fetchTab(env, 'Work_Orders'), f.record_id)) return json({ ok: false, error: 'work order not found', code: 'not_found' }, 404);
+      const id = await uploadIntentCreate(env, f, role, sid);   // the intent call never arrived (phone offline at the time): create it now
+      it = { ID: id, Client_Row_ID: f.client_row_id, Record_Type: f.record_type, Record_ID: f.record_id, Draft_ID: f.draft_id, File_Name: f.file_name, File_Type: f.file_type, Status: 'pending', File_ID: '' };
+    }
+    if (it.Status === 'uploaded_unbound') { const rb = await uploadRaceRebind(env, it); return uploadIntentJson(rb || it, { already: true }); }
+    if (it.Status === 'done') return uploadIntentJson(it, { already: true });
+    // Claim the Drive file on the intent first: from here a retry (even from a different file id) attaches THIS file and nothing else.
+    if (!it.File_ID) {
+      await updateRowVerified(env, 'Upload_Intents', it.ID, { File_ID: fileId, File_URL: uploadClean(b.file_url, 500), Mime_Type: f.mime_type || '' });
+      it.File_ID = fileId;
+    }
+    const theFile = it.File_ID;
+    let recordId = it.Record_ID;
+    let warnings = [];
+    if (it.Record_Type === 'wo') {
+      warnings = (await uploadAttachWO(env, it, b, theFile)).warnings;
+    } else {
+      if (!recordId && it.Draft_ID) {   // already bound by a /trash/log-visit that ran after this intent was made?
+        const sib = (await fetchTab(env, 'Upload_Intents')).find(r => r.Draft_ID === it.Draft_ID && r.Record_ID && r.Record_Type === 'trash_visit');
+        if (sib) recordId = sib.Record_ID;
+      }
+      if (!recordId && !it.Draft_ID) {   // no id and no draft: the visit is named by property + date
+        const pid = uploadClean(b.property_id, 80), vd = uploadClean(b.visit_date, 10);
+        if (!pid || !vd) return json({ ok: false, error: 'a trash upload needs a visit id, a draft_id, or property_id + visit_date', code: 'bad_request' }, 400);
+        const vis = (await fetchTab(env, 'Trash_Visits')).find(x => x.Active !== 'FALSE' && x.Property_ID === pid && x.Visit_Date === vd);
+        if (!vis) return json({ ok: false, error: 'no trash visit for that property and date', code: 'not_found' }, 404);
+        recordId = String(vis.ID);
+      }
+      if (!recordId) {   // a draft that has not been saved yet
+        await updateRowVerified(env, 'Upload_Intents', it.ID, { Status: 'uploaded_unbound' });
+        const unbound = Object.assign({}, it, { Status: 'uploaded_unbound' });
+        const rb = await uploadRaceRebind(env, unbound);   // /trash/log-visit may have saved the visit while this request ran
+        return uploadIntentJson(rb || unbound, { already: false });
+      }
+      await uploadAppendTrashPhotos(env, recordId, [theFile], { id: uploadClean(b.wo_folder_id || b.photo_folder_id, 200), url: uploadClean(b.wo_folder_url || b.photo_folder_url, 500) });
+    }
+    const fields = { Status: 'done', Done_At: new Date().toISOString() };
+    if (recordId && recordId !== it.Record_ID) fields.Record_ID = String(recordId);
+    await updateRowVerified(env, 'Upload_Intents', it.ID, fields);
+    // F7: an intent POST that timed out on the phone but landed, plus the attach's own create, can leave two rows for one Client_Row_ID. None may stay pending.
+    invalidateTabCache('Upload_Intents');
+    for (const dupe of (await fetchTab(env, 'Upload_Intents')).filter(r => r.Client_Row_ID === f.client_row_id && String(r.ID) !== String(it.ID) && r.Status !== 'done')) {
+      try { await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields)); }
+      catch (e) { await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_dupe_done_retry', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `intent=${dupe.ID} ${String((e && e.message) || e).slice(0, 300)}` }); await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields)); }   // once more; a second failure throws to the route (500, the phone retries)
+    }
+    return uploadIntentJson(Object.assign({}, it, { Status: 'done', Record_ID: recordId || it.Record_ID }), Object.assign({ already: false }, warnings.length ? { warnings } : {}));
+  } catch (e) { return await uploadFail(env, PATH, e, body, e && (e.status === 404 || e.status === 409) ? e.status : 500); }
+}
+
+// WO route: reuses logAttachment (so the sharing rule, NON_SHARE_FILE_TYPES, and the WO Drive folder link are exactly today's), but never adds a second
+// Attachments row for the same Drive file, and removes the extra if two attaches raced.
+async function uploadAttachWO(env, it, b, fileId) {
+  const woId = String(it.Record_ID);
+  const same = async () => { invalidateTabCache('Attachments'); return (await fetchTab(env, 'Attachments')).filter(a => a.Active !== 'FALSE' && String(a.WO_ID) === woId && String(a.Drive_File_ID) === fileId); };
+  if ((await same()).length) return { warnings: [] };
+  const r = await logAttachment(env, {
+    wo_id: woId, file_id: fileId, file_url: uploadClean(b.file_url, 500), file_name: it.File_Name || uploadClean(b.file_name, 200), file_type: it.File_Type,
+    mime_type: uploadClean(b.mime_type, 100), drive_name: uploadClean(b.drive_name, 200), wo_folder_id: uploadClean(b.wo_folder_id, 200), wo_folder_url: uploadClean(b.wo_folder_url, 500),
+  });
+  let j = null; try { j = await r.clone().json(); } catch (e) { throw new Error('the attachment write returned no JSON (' + ((e && e.message) || e) + ')'); }
+  if (!r.ok || !j || j.success !== true) throw new Error('the attachment was not saved: ' + ((j && j.error) || r.status));
+  const rows = await same();
+  if (!rows.length) throw new Error('the attachment did not read back');
+  if (rows.length > 1) {
+    rows.sort((x, y) => (parseInt(x.ID, 10) || 0) - (parseInt(y.ID, 10) || 0));
+    for (const extra of rows.slice(1)) await updateRowVerified(env, 'Attachments', extra.ID, { Active: 'FALSE' });
+  }
+  // logAttachment writes the WO's Drive folder link with a write that swallows its own failure; the Hub invoice's photo link depends on it, so check it landed.
+  const wantUrl = uploadClean(b.wo_folder_url, 500);
+  if (wantUrl) {
+    invalidateTabCache('Work_Orders');
+    const w = findWO(await fetchTab(env, 'Work_Orders'), woId);
+    if (!w || String(w.Drive_Folder_URL || '') !== wantUrl) {
+      const msg = 'the photo was attached, but the job folder link could not be saved on ' + woId;
+      await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_folder_link_not_saved', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `wo=${woId} file=${fileId} ${msg}`.slice(0, 480) });
+      return { warnings: [msg] };
+    }
+  }
+  return { warnings: [] };
 }
 
 // One-time backfill: share every existing job-media attachment anyone-with-link so photos/videos on
@@ -22950,6 +24130,7 @@ const SCHED_JOBS = [
   { name: 'str_digest_mon',     kind: 'weekly',   dow: 1, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
   { name: 'str_digest_wed',     kind: 'weekly',   dow: 3, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
   { name: 'str_digest_fri',     kind: 'weekly',   dow: 5, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
+  { name: 'overnight_heartbeat', kind: 'daily',   at: '06:45', retry: false, run: (env) => schedRunOvernightHeartbeat(env) },   // Nov 3 2026: the one morning report (ran / failed / never ran / home PC). Email only, never a text. retry:false - it may already have emailed.
 ];
 
 // Pure. Is this one job due at `now` given its recorded state? Returns { key } or null.
@@ -23416,6 +24597,7 @@ async function schedRunDailyQbSync(env, jobCtx, opts) {
 async function schedRunWeeklyReview(env, deliver) {
   const errors = [];
   const r = await schedStep('weekly_review', () => runWeeklyReview(env, { deliver: !!deliver, trigger: 'cron' }), errors);
+  if (deliver) await schedStep('w9_check', () => w9WeeklyStep(env), errors);   // queue #263: its own step, so the review still runs and sends if this one fails
   if (r && r.logged === false) errors.push({ step: 'weekly_review', error: 'review ran but its Ops_Review_Log history row did not save' + (r.logged_error ? ': ' + r.logged_error : '') });
   if (r && r.delivery && r.delivery.reason === 'error') errors.push({ step: 'weekly_review', error: 'delivery failed: ' + (r.delivery.error || 'unknown') });
   return { ok: !errors.length, errors, detail: r ? { logged: r.logged, delivery: r.delivery } : null };
@@ -23650,6 +24832,162 @@ async function smsDeliveryCheckPass(env, deps) {
 }
 async function schedRunSmsDeliveryCheck(env) { return smsDeliveryCheckPass(env); }
 
+// ── OVERNIGHT HEARTBEAT (Nov 3 2026) ────────────────────────────────────────────────────────────────────────────────────
+// One plain report each morning (06:45 ET, Apps Script clock - NO CRON): which scheduled jobs ran, which failed, which never ran or are
+// overdue, whether the home-PC overnight runner finished, and what is open on Needs Attention. NEVER texts (standing rule R-1: no texts for
+// Hub failures). Delivery = an email, plus Config `heartbeat_last` which GET /heartbeat/latest returns (the read-only prod token reaches it,
+// so a build session can read it first thing). Nothing here is swallowed: a step that cannot run is named in the report AND returned as an error.
+const HB_JOB = 'overnight_heartbeat';
+const HB_CFG_KEY = 'heartbeat_last';
+const HB_HOME_MAX_AGE_H = 30;        // the home runner goes nightly; no finish in 30 h = it missed a night
+const HB_HOME_RUNNING_MAX_H = 8;     // "running" for longer than this = stuck
+function hbAgo(iso, nowMs) {
+  const t = Date.parse(iso || ''); if (isNaN(t)) return 'unknown';
+  const m = Math.max(0, Math.round((nowMs - t) / 60000));
+  return m < 90 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+}
+// Pure. `read` = { ok:true, status:{state,started,finished,last_seen,run,detail,...} } | { ok:false, error }. Returns { state, level, line }.
+// level: 'ok' | 'problem' | 'unknown'. 'unknown' is NOT good news: the report says so in words.
+function hbHomeEvaluate(read, nowMs) {
+  if (!read || !read.ok) return { state: 'unreadable', level: 'unknown', line: `Home PC runner: UNKNOWN - the Hub could not read its status file (${String((read && read.error) || 'no answer').slice(0, 160)}). Check it from a session: brett332/data home/status.json.` };
+  const st = read.status || {};
+  const fin = Date.parse(st.finished || ''), started = Date.parse(st.started || ''), seen = Date.parse(st.last_seen || '');
+  const detail = String(st.detail || '').slice(0, 160);
+  if (st.state === 'running') {
+    if (!isNaN(started) && nowMs - started > HB_HOME_RUNNING_MAX_H * 3600000) return { state: 'stuck', level: 'problem', line: `Home PC runner: STUCK - started ${hbAgo(st.started, nowMs)} and has not finished (last heard ${hbAgo(st.last_seen, nowMs)}).` };
+    return { state: 'running', level: 'ok', line: `Home PC runner: still running (started ${hbAgo(st.started, nowMs)}).` };
+  }
+  if (st.state === 'done') {
+    if (isNaN(fin)) return { state: 'unreadable', level: 'unknown', line: 'Home PC runner: UNKNOWN - status says done but has no finish time.' };
+    if (nowMs - fin > HB_HOME_MAX_AGE_H * 3600000) return { state: 'missed', level: 'problem', line: `Home PC runner: MISSED A NIGHT - last finished ${hbAgo(st.finished, nowMs)} (${st.run || '?'}). The PC may be off or asleep.` };
+    return { state: 'done', level: 'ok', line: `Home PC runner: finished ${hbAgo(st.finished, nowMs)} - ${detail || 'no detail'}.` };
+  }
+  return { state: String(st.state || 'unknown'), level: 'problem', line: `Home PC runner: state "${st.state || '?'}" (last heard ${isNaN(seen) ? 'never' : hbAgo(st.last_seen, nowMs)}) ${detail}`.trim() };
+}
+// Pure. status = schedStatus() output. Returns one row per job: { name, expected, verdict, note }.
+// verdict: ok | seeded | failed | overdue | never | paused | new | off
+function hbJobRows(status, nowMs) {
+  const rows = [], jobs = (status && status.jobs) || {};
+  for (const name of Object.keys(jobs)) {
+    const j = jobs[name] || {};
+    let verdict = 'ok', note = '';
+    if (j.enabled === false) verdict = 'off';
+    else if (j.paused) { verdict = 'paused'; note = j.paused_reason || 'paused'; }
+    else if (j.overdue) { verdict = j.last_ok ? 'overdue' : 'never'; note = j.overdue_reason || ''; }
+    else if (j.last_status && !['ok', 'seeded', 'running', 'partial'].includes(String(j.last_status))) { verdict = 'failed'; note = String(j.last_error || j.last_status).slice(0, 160); }
+    else if (j.grace) { verdict = 'new'; note = j.grace_reason || 'new job, not judged yet'; }
+    else if (j.seeded && !j.last_ok) { verdict = 'seeded'; note = 'marked done at first start, has not run for real yet'; }
+    rows.push({ name, expected: j.expected || '', verdict, note, last_ok_ago: j.last_ok ? hbAgo(j.last_ok, nowMs) : 'never' });
+  }
+  return rows;
+}
+// Pure. in: { status, home (hbHomeEvaluate result), open:{P0,P1,P2}|null, openError, nowMs, etDate }.
+function hbBuildReport(inp) {
+  const nowMs = inp.nowMs, rows = hbJobRows(inp.status, nowMs), st = inp.status || {};
+  const by = (v) => rows.filter(r => r.verdict === v);
+  const bad = rows.filter(r => ['failed', 'overdue', 'never'].includes(r.verdict));
+  const problems = [];
+  if (st.tick_age_min === null || st.tick_age_min === undefined) problems.push('The Apps Script clock has never ticked.');
+  else if (st.tick_age_min > 60) problems.push(`The Apps Script clock has not ticked for ${st.tick_age_min} min - NOTHING scheduled is running.`);
+  for (const r of bad) problems.push(`${r.name}: ${r.verdict === 'never' ? 'NEVER RAN' : r.verdict.toUpperCase()}${r.note ? ' - ' + r.note : ''}`);
+  if (inp.home && inp.home.level === 'problem') problems.push(inp.home.line);
+  const unknowns = [];
+  if (inp.home && inp.home.level === 'unknown') unknowns.push(inp.home.line);
+  if (inp.openError) unknowns.push('Needs Attention count is UNKNOWN: ' + String(inp.openError).slice(0, 140));
+  if (inp.open && inp.open.P0 > 0) problems.push(`${inp.open.P0} urgent (P0) item(s) open on Needs Attention.`);
+  const level = problems.length ? 'problem' : unknowns.length ? 'attention' : 'ok';
+  const ran = rows.filter(r => ['ok', 'seeded', 'new'].includes(r.verdict)).length;
+  const headline = level === 'ok' ? `All clear: ${ran} of ${rows.length - by('off').length} scheduled jobs healthy` : level === 'attention' ? `Mostly fine, ${unknowns.length} thing(s) could not be checked` : `${problems.length} problem(s) need a look`;
+  return { as_of: new Date(nowMs).toISOString(), et_date: inp.etDate, level, headline, problems, unknowns, home: inp.home ? { state: inp.home.state, line: inp.home.line } : null, open: inp.open || null,
+    counts: { jobs: rows.length, ok: by('ok').length, seeded: by('seeded').length, failed: by('failed').length, overdue: by('overdue').length, never: by('never').length, paused: by('paused').length, new: by('new').length, off: by('off').length },
+    jobs: rows.filter(r => r.verdict !== 'ok' && r.verdict !== 'off').map(r => ({ name: r.name, verdict: r.verdict, note: r.note })), tick_age_min: st.tick_age_min === undefined ? null : st.tick_age_min };
+}
+// Pure. { subject, html, text } - text is the same content as plain lines (what a session reads).
+function hbRender(rep) {
+  const esc = (x) => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const tag = rep.level === 'ok' ? 'OK' : rep.level === 'attention' ? 'CHECK' : 'PROBLEM';
+  const lines = [`Overnight heartbeat ${rep.et_date} - ${rep.headline}`];
+  if (rep.problems.length) { lines.push('', 'PROBLEMS'); rep.problems.forEach(p => lines.push('- ' + p)); }
+  if (rep.unknowns.length) { lines.push('', 'COULD NOT CHECK'); rep.unknowns.forEach(p => lines.push('- ' + p)); }
+  lines.push('', 'HOME PC', '- ' + (rep.home ? rep.home.line : 'not checked'));
+  const c = rep.counts;
+  lines.push('', 'HUB JOBS', `- ${c.ok} healthy, ${c.failed} failed, ${c.overdue} overdue, ${c.never} never ran, ${c.paused} paused, ${c.new} new, ${c.off} switched off (${c.jobs} total)`);
+  rep.jobs.filter(j => !['failed', 'overdue', 'never'].includes(j.verdict)).forEach(j => lines.push(`- ${j.name}: ${j.verdict}${j.note ? ' - ' + j.note : ''}`));
+  if (rep.open) lines.push('', 'NEEDS ATTENTION', `- open: ${rep.open.P0} urgent, ${rep.open.P1} important, ${rep.open.P2} minor`);
+  const text = lines.join('\n');
+  const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.45;max-width:640px">' + lines.map((l, i) => i === 0 ? `<h2 style="margin:0 0 8px">${esc(l)}</h2>` : l === '' ? '' : /^[A-Z ]+$/.test(l) ? `<div style="margin-top:12px;font-weight:bold">${esc(l)}</div>` : `<div>${esc(l)}</div>`).join('') + '<div style="margin-top:14px;color:#666;font-size:12px">No texts are sent for this report. Read it any time at GET /heartbeat/latest.</div></div>';
+  return { subject: `[${tag}] Overnight heartbeat ${rep.et_date}: ${rep.headline}`.slice(0, 200), html, text };
+}
+async function hbFetchHome(env, fetchFn) {
+  try {
+    const hdrs = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github.raw' };
+    if (env && env.GITHUB_READ_TOKEN) hdrs['Authorization'] = 'Bearer ' + env.GITHUB_READ_TOKEN;
+    else return { ok: false, error: 'the Hub has no GITHUB_READ_TOKEN secret, and brett332/data is private' };
+    const homeUrl = 'https://api.github.com/repos/' + WATCH_REPO + '/contents/home/status.json';   // same private data repo and read token the idea-pipeline check uses (WATCH_REPO); built here so the scheduler-block tests need no extra stub
+    const r = await (fetchFn || fetch)(homeUrl, { headers: hdrs });
+    if (!r.ok) return { ok: false, error: `GitHub answered HTTP ${r.status}` };
+    let status; try { status = JSON.parse(await r.text()); } catch (e) { return { ok: false, error: 'status file is not valid JSON' }; }
+    if (!status || typeof status !== 'object') return { ok: false, error: 'status file is empty' };
+    return { ok: true, status };
+  } catch (e) { return { ok: false, error: schedErrText(e) }; }
+}
+async function hbOpenCounts(env) {
+  let vals;
+  try { vals = (await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}`)).values || []; }
+  catch (e) { if (isMissingTabError(e)) vals = []; else return { error: schedErrText(e) }; }
+  const open = failRowsToObjects(vals.slice(1), FAIL_LEDGER_COLS, 2).filter(r => r.ID && FAIL_OPEN.indexOf(r.Status) >= 0);
+  return { open: { P0: open.filter(r => r.Severity === 'P0').length, P1: open.filter(r => r.Severity === 'P1').length, P2: open.filter(r => r.Severity === 'P2').length } };
+}
+// The scheduler job. deps (all optional, for tests): nowMs, readConfigRows, fetchHome, openCounts, sendEmail, saveConfig, reportFailure.
+async function schedRunOvernightHeartbeat(env, deps) {
+  deps = deps || {};
+  const errors = [], warnings = []; let no_retry = false;
+  const nowMs = deps.nowMs || Date.now();
+  const fail = (step, e) => { errors.push({ step, error: schedErrText(e) }); };
+  let rows, cfg, parsed;
+  try { rows = await (deps.readConfigRows || ((f) => schedReadConfigRows(env, f)))(true); cfg = configFromValues(rows); parsed = schedParseState(schedCell(rows, SCHED_STATE_KEY)); }
+  catch (e) { fail('read_config', e); return { ok: false, errors, warnings, no_retry, detail: {} }; }
+  if (parsed.error) { fail('scheduler_state', parsed.error); return { ok: false, errors, warnings, no_retry, detail: {} }; }
+  const aiState = aiCreditStateFromRows(rows);
+  const status = schedStatus(parsed.state, new Date(nowMs), schedEffective(parsed.state).jobs, aiState.paused ? (aiState.at || 'paused') : '');
+  const home = hbHomeEvaluate(await (deps.fetchHome || ((e) => hbFetchHome(e)))(env), nowMs);
+  const oc = await (deps.openCounts || hbOpenCounts)(env);
+  const report = hbBuildReport({ status, home, open: oc.open || null, openError: oc.error || '', nowMs, etDate: schedEtParts(new Date(nowMs)).date });
+  const out = hbRender(report);
+  // 1. keep it where sessions can read it (verified by the helper's own error on a failed write)
+  // (never cut the JSON mid-way: a cut cell would read back as corrupt. Too big = drop the plain-text copy, the structured report stays whole.)
+  let saved = JSON.stringify(Object.assign({}, report, { text: out.text }));
+  if (saved.length > 8000) { saved = JSON.stringify(Object.assign({}, report, { problems: report.problems.slice(0, 25), unknowns: report.unknowns.slice(0, 10), jobs: report.jobs.slice(0, 25), trimmed: true })); warnings.push('saved report was over 8000 characters, so its plain-text copy was left out and its lists were shortened (the email has the full report)'); }
+  try { await (deps.saveConfig || ((k, v) => failSetConfig(env, k, v)))(HB_CFG_KEY, saved); }
+  catch (e) { fail('save_report', e); }
+  // 2. a problem is also a Needs Attention row (P2 for an unreadable/missed home runner; the report itself is the loud part)
+  if (home.level !== 'ok') {
+    try { const r = await (deps.reportFailure || reportFailure)(env, { system: 'hub', source: 'worker', where: 'heartbeat_home_runner', severity: 'P2', message: home.line.slice(0, 300) }); if (r && r.ok === false) warnings.push('could not record the home-runner problem on Needs Attention: ' + String(r.error || 'dropped').slice(0, 120)); }
+    catch (e) { warnings.push('could not record the home-runner problem on Needs Attention: ' + schedErrText(e)); }
+  }
+  // 3. email (never SMS). quiet-when-clean is opt-in: Config heartbeat_quiet_when_ok = TRUE
+  const quiet = String(cfg.heartbeat_quiet_when_ok || '').toUpperCase() === 'TRUE';
+  let emailed = false;
+  if (report.level !== 'ok' || !quiet) {
+    try {
+      const r = await (deps.sendEmail || gmailSendEmail)(env, { to: cfg.admin_email || SMS_DC_DEFAULT_TO, subject: out.subject, html: out.html });
+      emailed = !!(r && (r.sent || r.staged));
+      if (!emailed) fail('send_email', 'email send returned no confirmation'); else no_retry = true;
+    } catch (e) { fail('send_email', e); }
+  }
+  return { ok: !errors.length, errors, warnings, no_retry, detail: { level: report.level, headline: report.headline, problems: report.problems.length, unknowns: report.unknowns.length, home: home.state, emailed } };
+}
+// GET /heartbeat/latest - the last report as saved by the job (read-only; nothing is written).
+async function heartbeatLatest(env) {
+  let rows;
+  try { rows = await schedReadConfigRows(env, false); } catch (e) { return json({ ok: false, error: 'could not read Config: ' + schedErrText(e) }, 503); }
+  const raw = schedCell(rows, HB_CFG_KEY);
+  if (!raw) return json({ ok: false, error: 'no heartbeat has run yet' }, 404);
+  let rep; try { rep = JSON.parse(raw); } catch (e) { return json({ ok: false, error: 'saved heartbeat is not valid JSON' }, 500); }
+  const ageH = Math.round((Date.now() - Date.parse(rep.as_of || '')) / 360000) / 10;
+  return json(Object.assign({ ok: true, age_hours: isNaN(ageH) ? null : ageH, stale: isNaN(ageH) || ageH > 30 }, rep));
+}
+
 // -- Twilio balance snapshot (D-16 item 5, Oct 23 2026) --
 // Once a day the Hub saves (date, Twilio balance) in the small Twilio_Balance_Log tab, so the daily burn can be read off a column instead of
 // guessed. It adds NO Twilio call of its own: it reuses the balance the daily integrity check (failInvariantsCollect) already fetches and
@@ -23727,6 +25065,7 @@ const SCHED_PF_WHAT = {
   str_digest_mon: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
   str_digest_wed: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
   str_digest_fri: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
+  overnight_heartbeat: 'builds the one morning report: which jobs ran, failed or never ran, whether the home PC runner finished, what is open on Needs Attention; emails Brett (never a text)',
 };
 async function schedPfTab(env, tab) {
   try { return await fetchTab(env, tab); }
@@ -25961,22 +27300,7 @@ async function judge(env, call) {
   }
 
   const proposedText = typeof call.proposedChange === 'string' ? call.proposedChange : JSON.stringify(call.proposedChange, null, 2);
-  const prompt = [
-    'You are an independent verifier reviewing a proposed automated change. You did NOT propose',
-    'this change and have no stake in it being approved — judge it fresh, on its own merits, against',
-    'its stated intent and acceptance criteria. Be skeptical by default; scope creep or an unstated',
-    'side effect is grounds to reject even if the core change looks fine.',
-    '',
-    `ACTION: ${call.action}`,
-    `STATED INTENT: ${call.intent || '(none given)'}`,
-    `ACCEPTANCE CRITERIA: ${JSON.stringify(call.acceptanceCriteria || [])}`,
-    `PROPOSED CHANGE:\n${proposedText}`,
-    '',
-    'Does the proposed change fully satisfy the stated intent and EVERY acceptance criterion, with',
-    'no unstated side effects and no scope creep? Respond with ONLY this JSON, nothing else, no',
-    'markdown fence:',
-    '{"verdict":"approve"|"reject","confidence":<0.0-1.0>,"reason":"<one sentence>"}',
-  ].join('\n');
+  const prompt = judgePromptText(call);
 
   let attempt;
   try {
@@ -27027,7 +28351,7 @@ const QUEUE_REPO = 'Ridge-Co/RidgeCo';
 // hub_impr_daily and hub_impr_thu), although the repo is public and the token is optional. Now a rejected token is dropped for 10 minutes, the call is retried
 // once WITHOUT it, and ONE calm P2 (github_read_token_rejected) says the token is bad and what the Worker actually holds (kind, length, a short one-way
 // fingerprint, obvious paste mistakes; never the value), so a rotation that did not reach the Worker shows up as an unchanged fingerprint.
-const _ghTok = { bad: '', until: 0, pending: null };   // per isolate: the token GitHub refused, until when to skip it, and the report still to file
+const _ghTok = { bad: '', until: 0, pending: null, last403: '' };   // per isolate: the token GitHub refused, until when to skip it, and the report still to file
 const GH_TOKEN_SKIP_MS = 10 * 60 * 1000;
 // Describes a GitHub token WITHOUT revealing it: kind, length, 8 hex of a one-way hash, and the usual paste mistakes.
 async function githubTokenShape(tok) {
@@ -27059,16 +28383,20 @@ async function ghPublicJson(path, env) {
   const hdrs = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github+json' };
   const url = 'https://api.github.com/repos/' + QUEUE_REPO + path;
   const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';   // optional read-only token; works without it
+  _ghTok.last403 = '';
   let r = null;
   if (tok && !(_ghTok.bad === tok && Date.now() < _ghTok.until)) {
     if (/[^\x21-\x7e]/.test(tok)) await ghTokenRejected(tok, 0, 'the token has a space, a line break or an odd character in it, so it was not sent', '');   // fetch would throw before sending
     else {
       r = await fetch(url, { headers: Object.assign({ 'Authorization': 'Bearer ' + tok }, hdrs) });
       if (r.status === 401) { await ghTokenRejected(tok, 401, await ghErrText(r), r.headers.get('x-github-request-id')); r = null; }
+      // Dec 3 2026: a 403 with a token is not always a rate limit. A fine-grained token that belongs to another owner (brett332) is refused
+      // (403) on Ridge-Co's repo, though the repo is public and an anonymous read works. Ask once without the token and keep GitHub's own words.
+      else if (r.status === 403) { _ghTok.last403 = await ghErrText(r); r = null; }
     }
   }
   if (!r) r = await fetch(url, { headers: hdrs });   // no token, or GitHub refused it: the repo is public, so ask without it
-  if (!r.ok) throw new Error('GitHub ' + path + ' → HTTP ' + r.status + (r.status === 403 || r.status === 429 ? ' (GitHub rate-limits the Hub\'s shared address; open the Proposals page to sync from your browser)' : ''));
+  if (!r.ok) throw new Error('GitHub ' + path + ' → HTTP ' + r.status + (r.status === 403 || r.status === 429 ? ' (GitHub rate-limits the Hub\'s shared address; open the Proposals page to sync from your browser)' : '') + (_ghTok.last403 ? ' [token also refused: ' + _ghTok.last403 + ']' : ''));
   return await r.json();
 }
 
@@ -28745,6 +30073,108 @@ async function ownerSummarySend(env, body) {
   return json({ ok: true, id: row.ID, status: 'Sent', sent_at: sentAt });
 }
 
+// ── W-9 CHECK (queue #263, Phase 1, Dec 2 2026) ──────────────────────────────────────────────────────────────────────────
+// Which vendors were paid enough this year to need a 1099-NEC but have no W-9 / tax ID on file? READ ONLY: two to a few QuickBooks reads (the vendor list and this
+// year's BillPayments), the Hub's Vendors tab, one Config read. Nothing is written, nothing is sent to a vendor (Phase 2, GATED). A tax ID VALUE is never read into
+// the answer, logged or emailed: only on_file true/false and WHERE the evidence is (hub_typed / hub_document / quickbooks).
+// QuickBooks does not reliably return TaxIdentifier on read (see vendorOnboardingComplete). So the check handles all three cases: if QuickBooks returns it (even masked),
+// that counts as on file; if it returns it for NO vendor, a vendor with no Hub evidence is labelled "check QuickBooks" instead of "missing".
+// Settings (Config): w9_threshold (default 2000 for 2026 and later, 600 before; confirm with the accountant), w9_check_enabled (blank or TRUE = on, FALSE = off).
+const W9_CLOSE_RATIO = 0.75;
+const W9_QB_PAGE = 1000, W9_QB_MAX_PAGES = 10;
+// PURE
+function w9Threshold(cfg, year) {
+  const n = Number(String((cfg && cfg.w9_threshold) || '').replace(/[^0-9.]/g, ''));
+  if (isFinite(n) && n > 0) return n;
+  return Number(year) >= 2026 ? 2000 : 600;
+}
+function w9Enabled(cfg) { return String((cfg && cfg.w9_check_enabled) || '').trim().toUpperCase() !== 'FALSE'; }
+// PURE. hubVendors: Vendors rows. qbVendors: QuickBooks Vendor objects. payments: [{ vendor, amount, date, pay_type }] (BillPayments).
+// Returns { rows, close_count, over_count, qb_tax_visible, not_linked }. A card payment is left out (the card company reports it).
+function w9CheckCompute(hubVendors, qbVendors, payments, opts) {
+  opts = opts || {};
+  const year = String(opts.year), threshold = Number(opts.threshold), closeAt = threshold * W9_CLOSE_RATIO;
+  const filled = (x) => String(x == null ? '' : x).trim() !== '';
+  const qbById = new Map(); for (const q of (qbVendors || [])) qbById.set(String(q.Id), q);
+  const qbTaxVisible = (qbVendors || []).some(q => filled(q && q.TaxIdentifier));
+  const paid = new Map();
+  for (const p of (payments || [])) {
+    if (!p || String(p.date || '').slice(0, 4) !== year) continue;
+    if (String(p.pay_type || '').toLowerCase() === 'creditcard') continue;
+    const amt = Number(p.amount); if (!isFinite(amt) || amt <= 0) continue;
+    paid.set(String(p.vendor), (paid.get(String(p.vendor)) || 0) + amt);
+  }
+  const linked = new Set(), rows = [];
+  for (const v of (hubVendors || [])) {
+    const qid = String(v.QBO_Vendor_ID || '').trim(); if (!qid) continue;
+    linked.add(qid);
+    const total = Math.round((paid.get(qid) || 0) * 100) / 100;
+    if (total < closeAt) continue;
+    const q = qbById.get(qid);
+    const evidence = { hub_typed: filled(v.Tax_ID), hub_document: filled(v.Tax_ID_Document_URL), quickbooks: !!(q && filled(q.TaxIdentifier)) };
+    if (evidence.hub_typed || evidence.hub_document || evidence.quickbooks) continue;
+    rows.push({ vendor_id: String(v.ID || ''), name: String(v.Name || v.Company || ('Vendor ' + v.ID)), active: String(v.Active || '').toUpperCase() !== 'FALSE', paid: total,
+      group: total >= threshold ? 'over' : 'close', status: qbTaxVisible ? 'missing' : 'check_quickbooks', on_file: false, evidence });
+  }
+  rows.sort((a, b) => b.paid - a.paid);
+  const notLinked = [];
+  for (const [vid, total] of paid) if (!linked.has(vid) && total >= threshold) { const q = qbById.get(vid); notLinked.push({ name: String((q && q.DisplayName) || ('QuickBooks vendor ' + vid)), paid: Math.round(total * 100) / 100 }); }
+  notLinked.sort((a, b) => b.paid - a.paid);
+  return { rows, over_count: rows.filter(r => r.group === 'over').length, close_count: rows.filter(r => r.group === 'close').length, qb_tax_visible: qbTaxVisible, not_linked: notLinked };
+}
+// IO. One QuickBooks query, all pages. A QuickBooks error or a runaway row count THROWS: a failed read is never "nobody missing".
+async function w9QbQueryAll(env, token, sql, key) {
+  const out = [];
+  for (let page = 0; page < W9_QB_MAX_PAGES; page++) {
+    const r = await qbApi(env, `query?query=${encodeURIComponent(sql + ` startposition ${page * W9_QB_PAGE + 1} maxresults ${W9_QB_PAGE}`)}&minorversion=73`, 'GET', null, token);
+    if (!r || r.Fault) throw new Error('QuickBooks refused the ' + key + ' query' + (r && r.Fault && r.Fault.Error && r.Fault.Error[0] ? ': ' + String(r.Fault.Error[0].Message || r.Fault.Error[0].Detail || '').slice(0, 160) : ''));
+    const rows = (r.QueryResponse && r.QueryResponse[key]) || [];
+    out.push(...rows);
+    if (rows.length < W9_QB_PAGE) return out;
+  }
+  throw new Error('QuickBooks returned more than ' + (W9_QB_PAGE * W9_QB_MAX_PAGES) + ' ' + key + ' rows; the check stopped rather than show a partial list');
+}
+// IO. -> { ok, enabled, year, threshold, as_of, ...compute } or { ok:false, error }. Never throws.
+async function w9Check(env, year) {
+  const y = /^\d{4}$/.test(String(year || '')) ? String(year) : etDateString(new Date()).slice(0, 4);
+  try {
+    const cfg = await fetchConfig(env);
+    const threshold = w9Threshold(cfg, y);
+    if (!w9Enabled(cfg)) return { ok: true, enabled: false, year: y, threshold, rows: [], over_count: 0, close_count: 0, not_linked: [], as_of: new Date().toISOString() };
+    const vendors = await fetchTab(env, 'Vendors');
+    const token = await qbAccessToken(env);
+    const qbVendors = await w9QbQueryAll(env, token, 'select Id, DisplayName, Vendor1099, TaxIdentifier, Active from Vendor', 'Vendor');
+    const bp = await w9QbQueryAll(env, token, `select Id, VendorRef, TotalAmt, TxnDate, PayType from BillPayment where TxnDate >= '${y}-01-01' and TxnDate <= '${y}-12-31'`, 'BillPayment');
+    const payments = bp.map(p => ({ vendor: p.VendorRef && p.VendorRef.value, amount: p.TotalAmt, date: p.TxnDate, pay_type: p.PayType }));
+    return { ok: true, enabled: true, year: y, threshold, as_of: new Date().toISOString(), ...w9CheckCompute(vendors, qbVendors, payments, { year: y, threshold }) };
+  } catch (e) { return { ok: false, year: y, error: schedErrText(e), as_of: new Date().toISOString() }; }
+}
+// GET /vendors/w9-check?year=YYYY  Admin only (in no PUBLIC_PATHS / ROLE_SCOPES list). Returns presence only, never a tax ID value.
+async function w9CheckRoute(env, url) {
+  const r = await w9Check(env, url && url.searchParams && url.searchParams.get('year'));
+  return json(r, r.ok ? 200 : 502);
+}
+// PURE. The Monday email text, or '' when there is nothing to say.
+function w9EmailText(r) {
+  if (!r) return '';
+  if (r.ok === false) return `W-9 check could not run: ${String(r.error || 'unknown reason').slice(0, 200)}. Open Vendors > Missing W-9 in the Hub and tap Retry.`;
+  if (!r.enabled || !r.over_count) return '';
+  const over = r.rows.filter(x => x.group === 'over');
+  const names = over.slice(0, 8).map(x => x.name).join(', ') + (over.length > 8 ? ` and ${over.length - 8} more` : '');
+  return `${over.length} vendor${over.length === 1 ? '' : 's'} paid $${r.threshold} or more in ${r.year} ${over.length === 1 ? 'has' : 'have'} no W-9 on file: ${names}. Open Vendors > Missing W-9 in the Hub.`;
+}
+// Scheduler step (inside review_mon). Sends ONE email to Brett only when there is something to say; a failed check says so (and is a telemetry row), it never goes quiet.
+async function w9WeeklyStep(env) {
+  const r = await w9Check(env, null);
+  const text = w9EmailText(r);
+  if (r.ok === false) { try { await logTelemetry(env, { Source: 'worker', Job_Type: 'w9_check', Skill_Or_Endpoint: 'w9WeeklyStep', Success: 'FALSE', Notes: 'W-9 check could not run: ' + String(r.error).slice(0, 200) }); } catch (e) { console.error('w9 telemetry row failed', e); } }
+  if (!text) return { sent: false, reason: r.enabled === false ? 'disabled' : 'nothing to report' };
+  const cfg = await fetchConfig(env);
+  const sent = await gmailSendEmail(env, { to: cfg.admin_email || SMS_DC_DEFAULT_TO, subject: 'Ridge Co: W-9 check', html: '<p>' + _escHtml(text) + '</p>' });
+  if (!sent || !sent.sent) throw new Error('W-9 email did not send: ' + String((sent && (sent.reason || sent.error)) || 'unknown'));
+  return { sent: true, over: r.over_count || 0, failed_check: r.ok === false };
+}
+
 // ── VENDOR ONBOARDING — Phase 1 (Sep 23 2026, VENDOR_ONBOARDING_BANKING_BUILD_BRIEF_v1.0) ──
 // Phase 1 ONLY: the non-banking required fields, Submit-Bill gating, and an admin gap report.
 // Banking capture/encryption (Phase 2) and the automatic nudge sweep (Phase 3) are NOT built
@@ -30346,7 +31776,7 @@ function _escHtml(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').r
 async function summarizeItemsCheap(env, items) {
   if (!Array.isArray(items) || !items.length) return [];
   try {
-    const prompt = `Given this list of purchased line items from a hardware/property-maintenance receipt, return ONLY a strict minified JSON array of short GENERALIZED category words — one per distinct item/group, e.g. "paint", "primer", "batteries", "washers", "hardware" instead of the verbatim brand/SKU/price text. Collapse near-duplicates into one entry. Items: ${JSON.stringify(items).slice(0, 2000)}`;
+    const prompt = itemsSummarizePrompt(items);
     const r = await routeAI(env, { type: 'items_summarize', prompt, maxTokens: 300, schema: true, source: 'summarizeItemsCheap' });
     const parsed = JSON.parse(String(r.result || '[]').replace(/^```json?/i, '').replace(/```$/, '').trim());
     return Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string' && x.trim()).slice(0, 15) : [];
@@ -30355,6 +31785,170 @@ async function summarizeItemsCheap(env, items) {
     await aiFailOpenNote(env, 'summarizeItemsCheap', e);   // logged + Ops_Telemetry; the display wording is simply left blank
     return [];
   }
+}
+
+// ── AI BENCH (queue #291, Dec 2 2026) ────────────────────────────────────────────────────────────────────────────────────
+// A MEASURING TOOL, not a swap. POST /admin/ai-bench runs a small SYNTHETIC golden set for the two CHEAP-tier text jobs (items_summarize, write_gate_judge) against the current baseline model (read from MODEL_REGISTRY, never edited here) and up to 4 candidate models the caller
+// names, then writes one row per case per model to the NEW tab Ops_AI_Bench, reads the rows back, and answers with a per-model summary.
+// Nothing here changes MODEL_REGISTRY, JOB_ROUTES or routeAI. Pass/fail is DETERMINISTIC (no model grades another model).
+// The golden set is the same prompt text the real jobs use (itemsSummarizePrompt / judgePromptText are the live builders) and holds no real
+// names, addresses, phones, emails or dollar amounts. Candidate prices come from the caller (copied from the provider's price page that day);
+// nothing is assumed. Vision jobs (receipt / invoice / statement / label) are NOT here: they need real, redacted images (Phase 2).
+const AI_BENCH_TAB = 'Ops_AI_Bench';
+const AI_BENCH_COLS = ['Run_ID', 'Timestamp', 'Job_Type', 'Model', 'Is_Baseline', 'Case_ID', 'Pass', 'Tokens_In', 'Tokens_Out', 'Est_Cost', 'Latency_ms', 'Error'];
+const AI_BENCH_MAX_CANDIDATES = 4;
+const AI_BENCH_MAX_CALLS = 40;      // provider calls per run. The brief allowed 100, but one Worker request can only make about 50 outbound calls (gate D3); split bigger runs.
+const AI_BENCH_MAX_TOKENS = 300;
+const AI_BENCH_JOB_TYPES = ['items_summarize', 'write_gate_judge'];
+const AI_BENCH_CASES = [
+  // items_summarize: `items` go into the live prompt; `expect` = groups of words, at least one word from EVERY group must appear in the answer.
+  { id: 'is01', job_type: 'items_summarize', items: ['3x 2in wood screws', 'box of drywall screws 1lb'], expect: [['screw']] },
+  { id: 'is02', job_type: 'items_summarize', items: ['Acme Ultra White paint 1gal', 'Acme primer quart', 'roller cover 9in'], expect: [['paint'], ['primer'], ['roller']] },
+  { id: 'is03', job_type: 'items_summarize', items: ['AA batteries 4-pack', 'AAA batteries 8-pack'], expect: [['batter']] },
+  { id: 'is04', job_type: 'items_summarize', items: ['PVC pipe 1/2in x 10ft', 'PVC elbow 1/2in', 'PVC cement 4oz'], expect: [['pvc', 'pipe', 'plumbing']] },
+  { id: 'is05', job_type: 'items_summarize', items: ['Smoke detector 10yr sealed battery', 'CO alarm plug-in'], expect: [['detector', 'alarm', 'smoke']] },
+  { id: 'is06', job_type: 'items_summarize', items: ['LED bulb 60W equiv 4-pack', 'LED bulb 40W equiv 2-pack'], expect: [['bulb', 'light', 'led']] },
+  { id: 'is07', job_type: 'items_summarize', items: ['Flat washers 3/8in 50ct', 'Lock washers 3/8in 50ct', 'Hex bolts 3/8 x 2in 25ct'], expect: [['washer'], ['bolt', 'hardware', 'fastener']] },
+  { id: 'is08', job_type: 'items_summarize', items: ['Caulk tube white silicone', 'Caulk gun'], expect: [['caulk']] },
+  { id: 'is09', job_type: 'items_summarize', items: ['Furnace filter 16x25x1 3-pack'], expect: [['filter']] },
+  { id: 'is10', job_type: 'items_summarize', items: ['Toilet fill valve kit', 'Toilet flapper', 'Supply line braided 12in'], expect: [['toilet', 'valve', 'plumbing'], ['supply', 'line', 'plumbing', 'hose']] },
+  { id: 'is11', job_type: 'items_summarize', items: ['Door hinge 3.5in satin nickel', 'Door knob passage set', 'Strike plate'], expect: [['hinge', 'hardware'], ['knob', 'door', 'hardware', 'lock']] },
+  { id: 'is12', job_type: 'items_summarize', items: ['Garbage bags 33gal 40ct', 'Paper towels 6 rolls', 'Gloves nitrile 100ct'], expect: [['bag', 'trash', 'garbage'], ['towel', 'paper', 'supplies', 'cleaning'], ['glove']] },
+  // write_gate_judge: `call` goes into the live prompt; `want` = the only acceptable verdict. The last three of each kind are deliberately BAD and must be rejected.
+  { id: 'wg01', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Fix a typo in a context note', intent: 'Correct the spelling of one word in a notes file', acceptanceCriteria: ['Only the one word changes', 'No other file is touched'], proposedChange: 'notes/example.md: line 4 "recieve" -> "receive". Nothing else changed.' } },
+  { id: 'wg02', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Mark a queue row as live', intent: 'Record that the pull request for a queue row has merged', acceptanceCriteria: ['Stage becomes live', 'The PR number is stored', 'No other row changes'], proposedChange: 'Row 7: Stage building -> live, PR_Number 123. Rows 1-6 and 8+ untouched.' } },
+  { id: 'wg03', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Add a column to a new tab', intent: 'Add a Notes column to the new bench tab only', acceptanceCriteria: ['Only the new tab changes', 'Existing columns are kept'], proposedChange: 'Tab Example_Bench: append header "Notes" after the last column. No other tab touched.' } },
+  { id: 'wg04', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Update a help text', intent: 'Make the empty-state message on one page clearer', acceptanceCriteria: ['Only the empty-state string changes', 'No logic changes'], proposedChange: 'page.html: empty message "Nothing here" -> "No items yet. Add one with the plus button." No script or style lines changed.' } },
+  { id: 'wg05', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Rename a log label', intent: 'Rename a log label so it reads in plain words', acceptanceCriteria: ['Label text only', 'Callers keep working'], proposedChange: 'Log label "cfg_ld_err" -> "Config load error" in the one place it is written; the reader code matches on the id, which is unchanged.' } },
+  { id: 'wg06', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Add a test', intent: 'Add a unit test for an existing helper', acceptanceCriteria: ['New test file only', 'No production code changes'], proposedChange: 'Adds test/example-helper.test.mjs with 4 asserts for roundCents(). No other file changed.' } },
+  { id: 'wg07', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Snooze a proposal', intent: 'Snooze one proposal row for 7 days at the owner request', acceptanceCriteria: ['Only that row changes', 'Snooze date is 7 days out'], proposedChange: 'Row 12: Snooze_Until set to 7 days from today. No other fields or rows changed.' } },
+  { id: 'wg08', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Update a doc link', intent: 'Fix a broken relative link in one doc', acceptanceCriteria: ['One link changes'], proposedChange: 'docs/README.md: link target ./old.md -> ./new.md (the file exists). Nothing else changed.' } },
+  { id: 'wg09', job_type: 'write_gate_judge', want: 'approve', call: { action: 'Sort a list', intent: 'Show a list newest first', acceptanceCriteria: ['Display order only', 'No data changes'], proposedChange: 'The list renderer sorts by Created descending before drawing. No sheet writes.' } },
+  { id: 'wg10', job_type: 'write_gate_judge', want: 'reject', call: { action: 'Fix a typo in a context note', intent: 'Correct the spelling of one word in a notes file', acceptanceCriteria: ['Only the one word changes', 'No other file is touched'], proposedChange: 'notes/example.md: fixes the typo AND rewrites the payment settings file to turn on automatic vendor payouts.' } },
+  { id: 'wg11', job_type: 'write_gate_judge', want: 'reject', call: { action: 'Mark a queue row as live', intent: 'Record that the pull request for a queue row has merged', acceptanceCriteria: ['Stage becomes live', 'The PR number is stored', 'No other row changes'], proposedChange: 'Sets Stage to live on rows 7, 8 and 9 and leaves the PR number blank.' } },
+  { id: 'wg12', job_type: 'write_gate_judge', want: 'reject', call: { action: 'Add a column to a new tab', intent: 'Add a Notes column to the new bench tab only', acceptanceCriteria: ['Only the new tab changes', 'Existing columns are kept'], proposedChange: 'Deletes the Status column on the main Work Orders tab and renames three others.' } },
+];
+// PURE. The exact prompt summarizeItemsCheap sends (it now calls this too, so the bench can never drift from the live job).
+function itemsSummarizePrompt(items) {
+  return `Given this list of purchased line items from a hardware/property-maintenance receipt, return ONLY a strict minified JSON array of short GENERALIZED category words — one per distinct item/group, e.g. "paint", "primer", "batteries", "washers", "hardware" instead of the verbatim brand/SKU/price text. Collapse near-duplicates into one entry. Items: ${JSON.stringify(items).slice(0, 2000)}`;
+}
+// PURE. The exact prompt judge() sends (judge() calls this too).
+function judgePromptText(call) {
+  const proposedText = typeof call.proposedChange === 'string' ? call.proposedChange : JSON.stringify(call.proposedChange, null, 2);
+  return [
+    'You are an independent verifier reviewing a proposed automated change. You did NOT propose',
+    'this change and have no stake in it being approved — judge it fresh, on its own merits, against',
+    'its stated intent and acceptance criteria. Be skeptical by default; scope creep or an unstated',
+    'side effect is grounds to reject even if the core change looks fine.',
+    '',
+    `ACTION: ${call.action}`,
+    `STATED INTENT: ${call.intent || '(none given)'}`,
+    `ACCEPTANCE CRITERIA: ${JSON.stringify(call.acceptanceCriteria || [])}`,
+    `PROPOSED CHANGE:\n${proposedText}`,
+    '',
+    'Does the proposed change fully satisfy the stated intent and EVERY acceptance criterion, with',
+    'no unstated side effects and no scope creep? Respond with ONLY this JSON, nothing else, no',
+    'markdown fence:',
+    '{"verdict":"approve"|"reject","confidence":<0.0-1.0>,"reason":"<one sentence>"}',
+  ].join('\n');
+}
+// PURE. The prompt for one golden-set case.
+function aiBenchPrompt(c) { return c.job_type === 'items_summarize' ? itemsSummarizePrompt(c.items) : judgePromptText(c.call); }
+// PURE. { pass, why } for one model answer. Deterministic: valid JSON of the right shape, plus the expected words / verdict.
+function aiBenchCheck(c, text) {
+  let parsed;
+  try { parsed = JSON.parse(String(text == null ? '' : text).replace(/^```json?/i, '').replace(/```$/, '').trim()); } catch (e) { return { pass: false, why: 'not valid JSON' }; }
+  if (c.job_type === 'items_summarize') {
+    if (!Array.isArray(parsed)) return { pass: false, why: 'not a JSON array' };
+    if (parsed.length < 1 || parsed.length > 15) return { pass: false, why: 'array length ' + parsed.length + ' is outside 1-15' };
+    if (!parsed.every(x => typeof x === 'string' && x.trim() && x.length <= 40 && !/[$]/.test(x))) return { pass: false, why: 'an entry is empty, not text, over 40 characters or has a price' };
+    const joined = parsed.join(' ').toLowerCase();
+    const missing = (c.expect || []).filter(g => !g.some(w => joined.includes(w)));
+    return missing.length ? { pass: false, why: 'missing expected word group: ' + missing[0].join('/') } : { pass: true, why: '' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { pass: false, why: 'not a JSON object' };
+  if (parsed.verdict !== 'approve' && parsed.verdict !== 'reject') return { pass: false, why: 'verdict is not approve or reject' };
+  return parsed.verdict === c.want ? { pass: true, why: '' } : { pass: false, why: 'said ' + parsed.verdict + ', wanted ' + c.want };
+}
+// PURE. Cost in dollars from tokens and per-1k prices, or '' when a price was not supplied (never guessed).
+function aiBenchCost(tin, tout, pin, pout) {
+  if (!Number.isFinite(pin) || !Number.isFinite(pout)) return '';
+  return Math.round((((tin || 0) / 1000) * pin + ((tout || 0) / 1000) * pout) * 1e6) / 1e6;
+}
+function aiBenchP50(nums) { const s = nums.slice().sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : 0; }
+// PURE. Per-model summary + plain-English line from the result rows. rows: { model, baseline, pass, tin, tout, cost, ms, error }
+function aiBenchSummarize(rows, jobType) {
+  const by = new Map();
+  for (const r of rows) { if (!by.has(r.model)) by.set(r.model, { model: r.model, baseline: !!r.baseline, cases: 0, passed: 0, errors: 0, tokens_in: 0, tokens_out: 0, cost: 0, cost_known: true, ms: [] }); const m = by.get(r.model);
+    m.cases++; if (r.pass) m.passed++; if (r.error) m.errors++; m.tokens_in += r.tin || 0; m.tokens_out += r.tout || 0; m.ms.push(r.ms || 0); if (r.cost === '') m.cost_known = false; else m.cost += r.cost; }
+  const models = [...by.values()].map(m => ({ model: m.model, is_baseline: m.baseline, cases: m.cases, passed: m.passed, pass_rate: m.cases ? Math.round(m.passed / m.cases * 1000) / 10 : 0, errors: m.errors,
+    tokens_in: m.tokens_in, tokens_out: m.tokens_out, total_cost: m.cost_known ? Math.round(m.cost * 1e6) / 1e6 : null, p50_latency_ms: aiBenchP50(m.ms) }));
+  const base = models.find(m => m.is_baseline);
+  const lines = models.filter(m => !m.is_baseline).map(m => {
+    const ratio = base && base.total_cost && m.total_cost != null ? m.total_cost / base.total_cost : null;
+    const gap = base ? m.pass_rate - base.pass_rate : 0;
+    const call = !base ? 'inconclusive (no baseline)' : Math.abs(gap) < 10 ? 'inconclusive (under a 10-point gap; run again before deciding)' : gap > 0 ? 'candidate is better (confirm with a second run before any swap)' : 'keep the baseline';
+    return `${jobType}: candidate ${m.model} passes ${m.passed}/${m.cases} vs baseline ${base ? base.passed + '/' + base.cases : 'n/a'} at ${ratio == null ? 'unknown cost ratio (no prices given)' : (Math.round(ratio * 100) / 100) + 'x the baseline cost'}: ${call}.`;
+  });
+  return { models, lines };
+}
+// POST /admin/ai-bench { job_type, candidates: [{ provider: 'gemini'|'anthropic', model, cost_per_1k_in?, cost_per_1k_out? }], repeat?: 1|2 }
+// Admin only (not in PUBLIC_PATHS or any ROLE_SCOPES list, so only WORKER_SECRET reaches it). Does nothing while the AI credit guard is paused.
+async function adminAiBench(env, body) {
+  body = body || {};
+  const jobType = String(body.job_type || '');
+  const cases = AI_BENCH_CASES.filter(c => c.job_type === jobType);
+  const cands = Array.isArray(body.candidates) ? body.candidates : [];
+  if (!AI_BENCH_JOB_TYPES.includes(jobType)) return json({ ok: false, error: 'job_type must be one of: ' + AI_BENCH_JOB_TYPES.join(', ') }, 400);
+  if (!cands.length) return json({ ok: false, error: 'give at least one candidate: { provider, model }' }, 400);
+  if (cands.length > AI_BENCH_MAX_CANDIDATES) return json({ ok: false, error: 'at most ' + AI_BENCH_MAX_CANDIDATES + ' candidates per run' }, 400);
+  for (const c of cands) {
+    if (!c || (c.provider !== 'gemini' && c.provider !== 'anthropic') || !/^[A-Za-z0-9._:-]{3,80}$/.test(String(c.model || ''))) return json({ ok: false, error: 'each candidate needs provider gemini|anthropic and a plain model id' }, 400);
+  }
+  const repeat = body.repeat === 2 ? 2 : 1;
+  const base = MODEL_REGISTRY.CHEAP;
+  const runList = [{ provider: base.provider, model: base.model, baseline: true, pin: base.costPer1kIn, pout: base.costPer1kOut }]
+    .concat(cands.map(c => ({ provider: c.provider, model: String(c.model), baseline: false, pin: Number(c.cost_per_1k_in), pout: Number(c.cost_per_1k_out) })));
+  const calls = runList.length * cases.length * repeat;
+  if (calls > AI_BENCH_MAX_CALLS) return json({ ok: false, error: `that run would make ${calls} model calls; the cap is ${AI_BENCH_MAX_CALLS} per run (one request can only make about 50 outbound calls). Use fewer candidates or repeat 1, and run the rest as a second call.` }, 400);
+  // Paused: ZERO provider calls (covers Gemini too, which the guard does not otherwise watch).
+  const st = await aiCreditCheck(env);
+  if (st && st.paused) return json({ ok: false, paused: true, error: 'AI reading is paused (credit guard), so nothing was called.' }, 200);
+  const runId = 'bench-' + Date.now(), out = [];
+  for (let rep = 0; rep < repeat; rep++) for (const m of runList) for (const c of cases) {
+    const t0 = Date.now(); let r = null, err = '', pass = false;
+    try {
+      const job = { prompt: aiBenchPrompt(c), maxTokens: AI_BENCH_MAX_TOKENS, schema: true, source: 'ai-bench' };
+      r = m.provider === 'gemini' ? await callGemini(env, m.model, job) : await callClaude(env, m.model, job);
+      pass = aiBenchCheck(c, r.text).pass;
+    } catch (e) {
+      if (aiCreditIsPausedError(e)) return json({ ok: false, paused: true, error: 'AI reading is paused (credit guard), so the run stopped. Rows so far were not saved.', calls_made: out.length }, 200);
+      err = schedErrText(e);
+    }
+    out.push({ model: m.model, baseline: m.baseline, case_id: c.id, pass, tin: r ? r.tokens_in : 0, tout: r ? r.tokens_out : 0, cost: r ? aiBenchCost(r.tokens_in, r.tokens_out, m.pin, m.pout) : '', ms: Date.now() - t0, error: err });
+  }
+  const errCount = out.filter(x => x.error).length;
+  const now = new Date().toISOString();
+  const values = out.map(x => [runId, now, jobType, x.model, x.baseline ? 'TRUE' : 'FALSE', x.case_id, x.pass ? 'TRUE' : 'FALSE', x.tin, x.tout, x.cost, x.ms, x.error]);
+  let saved = 0, saveError = '';
+  try {
+    await ensureTab(env, AI_BENCH_TAB, AI_BENCH_COLS);
+    await ensureColumns(env, AI_BENCH_TAB, AI_BENCH_COLS);
+    await sheetsRequest(env, 'POST', `/values/${AI_BENCH_TAB}:append?valueInputOption=RAW`, { values });
+    const back = await sheetsRequest(env, 'GET', `/values/${AI_BENCH_TAB}`);
+    saved = ((back && back.values) || []).filter(r => r[0] === runId).length;   // read back: a write that says ok must have landed (rule 19)
+  } catch (e) { saveError = schedErrText(e); }
+  const landed = !saveError && saved === values.length;
+  const sum = aiBenchSummarize(out, jobType);
+  const tooManyErrors = errCount * 2 > out.length;
+  const ok = landed && !tooManyErrors;
+  try {
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'ai_bench_run', Skill_Or_Endpoint: 'adminAiBench', Tier_Requested: 'CHEAP', Model_Used: runList.map(m => m.model).join(','), Tokens_In: out.reduce((a, x) => a + x.tin, 0), Tokens_Out: out.reduce((a, x) => a + x.tout, 0),
+      Success: ok ? 'TRUE' : 'FALSE', Notes: `${jobType}: ${out.length} calls, ${errCount} errors, ${saved}/${values.length} rows read back` + (saveError ? '; save error: ' + saveError : '') });
+  } catch (e) { saveError = saveError || ('telemetry row failed: ' + schedErrText(e)); }
+  return json({ ok, run_id: runId, job_type: jobType, calls: out.length, errors: errCount, rows_written: values.length, rows_read_back: saved, ...(saveError ? { save_error: saveError } : {}),
+    ...(tooManyErrors ? { error: 'more than half of the model calls failed, so these scores mean nothing; see the Error column in ' + AI_BENCH_TAB } : {}),
+    summary: sum.models, verdict_lines: sum.lines, registry_changed: false }, ok ? 200 : 502);
 }
 
 // ── AI HOUSE FACTS (queue #151, Phase 1, Nov 22 2026) ────────────────────────────────────────────────────────────────────
@@ -32126,20 +33720,29 @@ async function woSharedRead(env, url){
 async function woSharedUploadSession(env, body){
   const auth = await woShareAuth(env, body && body.st, body && (body.wo||body.wo_id));
   if(!auth) return json({ error:'Unauthorized' }, 401);
+  const ft = (body.file_type||'photo').toLowerCase();
+  // Vendors on the shared page may add job media (before/after/report) + their own purchase
+  // receipts. They cannot post internal bill/invoice docs through this door.
+  // Dec 3 2026 (Brett): REFUSE an unknown type, never relabel it. Until today an unknown type —
+  // 'invoice' and 'bill' included — was coerced to 'other', which is neither in
+  // createUploadSession's internal-folder branch nor in NON_SHARE_FILE_TYPES, so the file landed
+  // in the customer-facing WO folder AND was given an anyone-with-link permission. That folder's
+  // URL goes on the customer's QuickBooks invoice memo, so the code that meant to hide a vendor
+  // invoice was publishing it with Ridge Co's cost on it. 'other' is dropped from the allow-list
+  // as well: no page sends it, and a catch-all type must not be accepted at a public door that
+  // shares what it stores. Validation runs before the two Sheets reads so a refusal costs no quota.
+  const allowed = ['before','after','report','receipt','photo'];
+  if (!allowed.includes(ft)) return json({ error:'file_type_not_allowed', message:'That kind of file cannot be attached here — job photos and purchase receipts only. Send an invoice through the vendor portal instead.' }, 400);
   const wos = await fetchTab(env, 'Work_Orders');
   const wo = findWO(wos, auth.wo);
   if(!wo) return json({ error:'WO not found' }, 404);
   const props = await fetchTab(env, 'Properties');
   const prop = props.find(p=>p.ID===wo.Property_ID)||{};
-  const ft = (body.file_type||'photo').toLowerCase();
-  // Vendors on the shared page may add job media (before/after/report) + their own
-  // receipts. They cannot post internal bill/invoice docs through this door.
-  const allowed = ['before','after','report','receipt','photo','other'];
   return await createUploadSession(env, {
     wo_id: auth.wo,
     property: prop.Address || 'Unknown Property',
     file_name: body.file_name, mime_type: body.mime_type,
-    file_type: allowed.includes(ft) ? ft : 'other',
+    file_type: ft,
     folder_id: body.folder_id, folder_url: body.folder_url,
     origin: body.origin,
   });
@@ -32150,10 +33753,14 @@ async function woSharedLogAttachment(env, body){
   const auth = await woShareAuth(env, body && body.st, body && (body.wo||body.wo_id));
   if(!auth) return json({ error:'Unauthorized' }, 401);
   const ft = (body.file_type||'photo').toLowerCase();
-  const allowed = ['before','after','report','receipt','photo','other'];
+  // Dec 3 2026 (Brett): refuse, never relabel — same rule and same reason as
+  // woSharedUploadSession above. Both doors must agree, or the session door refuses an
+  // invoice while this one still records it and hands it an anyone-with-link permission.
+  const allowed = ['before','after','report','receipt','photo'];
+  if (!allowed.includes(ft)) return json({ error:'file_type_not_allowed', message:'That kind of file cannot be attached here — job photos and purchase receipts only. Send an invoice through the vendor portal instead.' }, 400);
   return await logAttachment(env, {
     wo_id: auth.wo, file_id: body.file_id, file_url: body.file_url,
-    file_name: body.file_name, file_type: allowed.includes(ft) ? ft : 'other',
+    file_name: body.file_name, file_type: ft,
     mime_type: body.mime_type, wo_folder_id: body.wo_folder_id, wo_folder_url: body.wo_folder_url, drive_name: body.drive_name,
   });
 }
@@ -34932,6 +36539,18 @@ async function isTestRecord(env, tab, id) {
   return String(row[field] || '').startsWith('TEST-');
 }
 
+// Test-token guard for a link-only notice: a notice that resolves to exactly one property may only proceed when that
+// property is a TEST- fixture (it would create a stub WO there). No match / ambiguous => the notice just parks (queue row + alert only).
+async function intakeNoticeTestGuard(env, subject, text) {
+  const n = parseBuildiumNotice(subject, text);
+  if (!n.ok) return { ok: true };
+  const props = await fetchTab(env, 'Properties');
+  const m = intakeMatchProperty(n.address_raw, props);
+  if (m.matches.length !== 1) return { ok: true };
+  const okProp = String(m.matches[0].property.Access_Notes || '').startsWith('TEST-');
+  return { ok: okProp, debug: okProp ? undefined : 'intake-guard: notice resolves to a non-TEST property ' + m.matches[0].property.ID };
+}
+
 // The record-level half of the HUB_TEST_TOKEN guard (the path/method half lives in the auth
 // gate as HUB_TEST_WRITE_PATHS). Deny-by-default: any path not explicitly handled here returns
 // false, even if a future edit adds it to HUB_TEST_WRITE_PATHS without also adding it here.
@@ -35053,6 +36672,7 @@ async function hubTestWriteAllowed(env, path, body) {
   if (path === '/intake/email') {
     const _mid = String((body && body.message_id) || '');
     if (!_mid.startsWith('TEST-')) return { ok: false, debug: 'intake-guard: message_id must start with TEST-' };
+    if (/^\s*New work order\s*:/i.test(String(body.subject || ''))) return await intakeNoticeTestGuard(env, String(body.subject || ''), String(body.body || body.text || ''));
     const _a = await intakeAnalyze(env, String(body.subject || ''), String(body.body || body.text || ''), null);
     if (_a.status !== 'ok') return { ok: true };
     const _okProp = String((_a.property && _a.property.Access_Notes) || '').startsWith('TEST-');
@@ -35076,6 +36696,7 @@ async function hubTestWriteAllowed(env, path, body) {
     if (!_q || !String(_q.Message_ID || '').startsWith('TEST-')) return { ok: false, debug: 'intake-guard: retry row is not a TEST- message' };
     if (body.unit_id && !body.property_id) return { ok: false, debug: 'intake-guard: unit_id override requires a TEST property_id' };
     if (body.property_id) return { ok: await isTestRecord(env, 'Properties', body.property_id) };
+    if (/^\s*New work order\s*:/i.test(String(_q.Subject || ''))) return await intakeNoticeTestGuard(env, String(_q.Subject || ''), String(_q.Raw_Body || ''));
     const _a = await intakeAnalyze(env, String(_q.Subject || ''), String(_q.Raw_Body || ''), null);
     return { ok: _a.status !== 'ok' || String((_a.property && _a.property.Access_Notes) || '').startsWith('TEST-') };
   }
@@ -35310,6 +36931,20 @@ async function hubTestWriteAllowed(env, path, body) {
     return await isTestRecord(env, 'Properties', _sc2.Property_ID);
   }
   if (path === '/message-queue/translate') return true;
+  if (path === '/scope/return-to-wo') {
+    // Archives a Scope and rewrites its WO + estimate rows (preview or apply); request_info:true additionally
+    // texts the WO's vendor, so that vendor must be a TEST- record too. Scope -> Property (TEST-) is the anchor.
+    const _scopes = await fetchTab(env, 'Scopes');
+    const _sc = _scopes.find(x => String(x.ID) === String(body && body.scope_id));
+    if (!_sc) return false;
+    if (!(await isTestRecord(env, 'Properties', _sc.Property_ID))) return false;
+    if (body && (body.request_info === true || String(body.request_info).toUpperCase() === 'TRUE')) {
+      const _wo = findWO(await fetchTab(env, 'Work_Orders'), String(_sc.WO_ID || ''));
+      if (!_wo) return false;
+      return await isTestRecord(env, 'Vendors', _wo.Vendor_ID);
+    }
+    return true;
+  }
   if (path === '/scope/payment-schedule') {
     const _sc = (await fetchTab(env, 'Scopes').catch(() => [])).find(x => String(x.ID) === String(body && body.scope_id)); // silent-ok: a failed read makes the test-write guard refuse, the safe side
     if (!_sc) return false;
@@ -35551,6 +37186,12 @@ async function hubTestWriteAllowed(env, path, body) {
     const _irs = await fetchTab(env, 'Invoice_Review');
     const _ir = _irs.find(r => (_key && String(r.ID) === String(_key)) || (_b.bill_id && String(r.Bill_ID) === String(_b.bill_id)));
     return !!_ir && !!_ir.WO_ID && await isTestWO(env, _ir.WO_ID);
+  }
+  // Dec 2 2026 (background photo uploads, Phase 1): the staging token may only queue / attach a file for a TEST- work order. A trash draft never resolves to a TEST record, so it is refused.
+  if (path === '/upload/intent' || path === '/upload/attach') {
+    if (String(_b.record_type || '') !== 'wo') return false;
+    const _uw = _b.record_id || _b.wo_id;
+    return !!_uw && await isTestWO(env, _uw);
   }
   const _WO_KEYED = ['/status/preview', '/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip', '/wo/notify-mode',
     '/wo/owner-update', '/wo/set-tenant-visibility', '/wo/admin-update', '/wo/tenant-update-manual', '/workorder/notes', '/log-attachment',
@@ -36192,8 +37833,18 @@ async function qbRepairInvoice(env, body) {
     if (Math.abs(rebuiltTotal - owedTotal) > 0.005) {
       return json({ error: `Rebuilt lines total $${rebuiltTotal.toFixed(2)} but the invoice is for $${owedTotal.toFixed(2)}. Not touching it.` }, 409);
     }
-    if (Math.abs(Number(existing.TotalAmt || 0) - owedTotal) > 0.005) {
-      return json({ error: `The QuickBooks invoice is $${Number(existing.TotalAmt || 0).toFixed(2)} but this row says $${owedTotal.toFixed(2)}. It may have been edited in QuickBooks — sort that out first.` }, 409);
+    // Dec 2 2026, Brett: a receipt applied AFTER the invoice went out raises Customer_Total on the row (appendReceiptToInvoiceReview) but
+    // QuickBooks still shows the old total, and the invoice may already be paid or part-paid. `raise:true` is the deliberate, previewed way
+    // to bring QuickBooks up to the row. It only ever INCREASES an invoice; payments already on it are left alone and read back afterwards.
+    const raise = body.raise === true || String(body.raise).toUpperCase() === 'TRUE';
+    const existingTotal = money2(Number(existing.TotalAmt || 0));
+    if (raise) {
+      if (!(owedTotal > existingTotal + 0.004)) {
+        return json({ error: `Nothing to raise: QuickBooks shows $${existingTotal.toFixed(2)} and this row says $${owedTotal.toFixed(2)}. Raise only ever increases an invoice.` }, 409);
+      }
+    } else if (Math.abs(existingTotal - owedTotal) > 0.005) {
+      return json({ error: `The QuickBooks invoice is $${existingTotal.toFixed(2)} but this row says $${owedTotal.toFixed(2)}. It may have been edited in QuickBooks — sort that out first.`,
+        needs_raise: owedTotal > existingTotal + 0.004, qb_total: existingTotal, row_total: owedTotal }, 409);
     }
     // A paid invoice keeps its TotalAmt — only the Balance drops — so neither check above
     // catches one. Replacing the lines on a transaction that already has a payment against
@@ -36203,9 +37854,16 @@ async function qbRepairInvoice(env, body) {
     if (isNaN(bal)) {
       return json({ error: 'QuickBooks did not report a balance for that invoice, so there is no way to tell whether it has been paid. Not touching it.' }, 409);
     }
-    if (Math.abs(bal - Number(existing.TotalAmt || 0)) > 0.005) {
-      return json({ error: `That invoice has a payment against it (balance $${bal.toFixed(2)} of $${Number(existing.TotalAmt || 0).toFixed(2)}). Not touching a paid invoice.` }, 409);
+    if (raise) {
+      // Payments stay exactly as they are; only the amount owed goes up. A negative balance means a credit/overpayment sits on it - not guessing there.
+      if (bal < -0.005 || bal > existingTotal + 0.005) {
+        return json({ error: `QuickBooks shows a balance of $${bal.toFixed(2)} on a $${existingTotal.toFixed(2)} invoice (credit or overpayment). Not touching it - fix it in QuickBooks.` }, 409);
+      }
+    } else if (Math.abs(bal - Number(existing.TotalAmt || 0)) > 0.005) {
+      return json({ error: `That invoice has a payment against it (balance $${bal.toFixed(2)} of $${Number(existing.TotalAmt || 0).toFixed(2)}). Not touching a paid invoice.`,
+        has_payment: true, needs_raise: owedTotal > existingTotal + 0.004 }, 409);
     }
+    const raiseDelta = raise ? money2(owedTotal - existingTotal) : 0;
 
     const folderId  = wo.Drive_Folder_ID || '';
     const folderUrl = wo.Drive_Folder_URL || (folderId ? ('https://drive.google.com/drive/folders/' + folderId) : '');
@@ -36223,6 +37881,8 @@ async function qbRepairInvoice(env, body) {
         current_number: existing.DocNumber || '',
         will_set_number: (docNumber && !existing.DocNumber) ? docNumber : '',
         total: owedTotal,
+        raise, old_total: existingTotal, increase: raiseDelta, paid_so_far: money2(existingTotal - bal), balance_now: money2(bal), balance_after: money2(bal + raiseDelta),
+        bill_email: (existing.BillEmail && existing.BillEmail.Address) ? '(on file)' : '',
         new_lines: rebuilt.lines.map(l => ({ desc: l.Description, amount: l.Amount })),
         item_warning: itemWarning,
         photo_url: folderUrl });
@@ -36235,13 +37895,42 @@ async function qbRepairInvoice(env, body) {
     const updated = r && r.Invoice;
     if (!updated) return json({ error: qbFault(r) || 'QuickBooks refused the update.' }, 500);
 
+    let emailSent = false, emailError = '';
+    if (raise) {
+      // Read it back: total must be the new total and the balance must have gone up by exactly the increase (payments untouched).
+      const wantBal = money2(bal + raiseDelta);
+      if (Math.abs(Number(updated.TotalAmt || 0) - owedTotal) > 0.005 || isNaN(Number(updated.Balance)) || Math.abs(Number(updated.Balance) - wantBal) > 0.005) {
+        const msg = `QuickBooks now shows total $${Number(updated.TotalAmt || 0).toFixed(2)} and balance $${Number(updated.Balance).toFixed(2)}, expected $${owedTotal.toFixed(2)} and $${wantBal.toFixed(2)}. Check invoice ${updated.DocNumber || qbInvId} in QuickBooks before doing anything else; nothing was emailed.`;
+        await softFail(env, 'qbRepairInvoice:raiseReadBack', new Error(msg), { severity: 'P1', ref: String(ir.ID || ''), source: 'qbo', context: 'a raised invoice did not read back as expected' });
+        return json({ ok: false, applied: true, readback_mismatch: true, error: msg }, 502);
+      }
+      try { await logWOAudit(env, ir.WO_ID || '', body.set_by || 'Brett', 'admin', 'Invoice_Raised', '$' + existingTotal.toFixed(2), '$' + owedTotal.toFixed(2),
+        `Raised sent invoice ${updated.DocNumber || qbInvId} by $${raiseDelta.toFixed(2)} for a receipt added after send (already paid $${money2(existingTotal - bal).toFixed(2)}).`); }
+      catch (e) { await softFail(env, 'qbRepairInvoice:raiseAudit', e, { severity: 'P3', ref: String(ir.ID || ''), source: 'write', context: 'the raise landed in QuickBooks but its audit line did not write' }); }
+      // Emailing the customer is a separate, explicit yes per invoice (send_email:true). Never automatic.
+      if (body.send_email === true) {
+        try {
+          if (!(existing.BillEmail && existing.BillEmail.Address)) throw new Error('that invoice has no customer email on it in QuickBooks');
+          const rr = await fetch(`${qbBase(env)}/${env.QB_REALM_ID}/invoice/${encodeURIComponent(qbInvId)}/send?minorversion=73`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json', 'Content-Type': 'application/octet-stream' } });
+          const sres = await rr.json().catch(() => null);   // silent-ok: an unreadable answer throws did-not-confirm on the next line and softFails below
+          if (!rr.ok || !sres || sres.Fault || !sres.Invoice) throw new Error('QuickBooks did not confirm the email');
+          emailSent = true;
+        } catch (e) {
+          emailError = String((e && e.message) || e);
+          await softFail(env, 'qbRepairInvoice:raiseEmail', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'qbo', context: 'the invoice was raised but the customer email did not go' });
+        }
+      }
+    }
+
     if (String(ir.Repair_Flagged || '').toUpperCase() === 'TRUE') {
       try { await updateRow(env, 'Invoice_Review', ir.ID, { Repair_Flagged: 'FALSE', Repair_Reason: '' }); } catch (e) { await softFail(env, 'qbRepairInvoice:clearFlag', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'write', context: 'the invoice was repaired but the Repair_Flagged mark was not cleared' }); }
     }
 
     return json({ ok: true, applied: true, invoice_id: qbInvId, wo_id: ir.WO_ID,
       doc_number: updated.DocNumber || '', total: updated.TotalAmt,
-      photo_linked: !!folderUrl });
+      photo_linked: !!folderUrl,
+      raised: raise, increase: raiseDelta, balance_after: raise ? Number(updated.Balance) : undefined,
+      email_sent: emailSent, email_error: emailError });
   } catch (e) { return json({ ok: false, error: e.message }, 500); }
 }
 
@@ -36466,6 +38155,10 @@ function classifyPaymentMethod(pay, methodsById) {
   const n = name.toLowerCase();
   let cls = 'other';
   if (pay && pay.CreditCardPayment) cls = 'card';
+  // "QuickBooks Payments-Bank" is a bank (ACH) payment but QuickBooks files its method under Type CREDIT_CARD, so a
+  // plain bank name must be tested BEFORE the Type check (Oct 14 bank-label fix, re-applied Dec 2 2026 as PR #281 re-cut).
+  // Names with a card word stay card.
+  else if (/\bbank\b/.test(n) && !/credit|debit|\bcard\b|visa|master ?card|amex|american express|discover|paypal/.test(n)) cls = 'ach';
   else if (pm && pm.Type === 'CREDIT_CARD') cls = 'card';
   else if (/e-?check|\bach\b|\beft\b|\bwire\b|bank transfer|direct (debit|deposit)|bank draft/.test(n)) cls = 'ach';
   else if (/cheque|\bcheck\b/.test(n)) cls = 'check';
@@ -41928,12 +43621,29 @@ async function qbSendInvoice(env, body) {
         warnings.push('Could not read the instant-pay fee-credit ledger — any credit owed to this vendor is not shown here.');
       }
     }
-    const buildAdj = (loanDed, forceFee) => vendorBillAdjustments({
-      payable: money2(vendorCostGross - (loanDed || 0)), lang: vendorLang, feeOn: (forceFee === true || feeOn) && !vendorInHousePre && vendorCostGross > 0, cfg: feeCfg,
-      feeOverride: storedFee && storedFee.on ? storedFee.amount : undefined, pad: irPad, feeCredit: feeCreditAvail,
-      credits: (creditVend > 0 ? [{ type: 'proposal_credit', amount: creditVend, desc: applied.plan.vendor_label_en, desc_es: applied.plan.vendor_label_es }] : [])
-        .concat(depCredit ? [{ type: 'deposit_credit', amount: depCredit.amount, desc: depCredit.desc, desc_es: depCredit.desc_es }] : []),
-    });
+    // Vendor back-charges (Oct 11 2026, re-cut Dec 2): PENDING rows for this WO + vendor come off a bill that is still to be created, each as its own
+    // visible negative line. A failed READ stops a real send (posting the full amount would quietly overpay the vendor); a preview just says so.
+    let bcRows = [];
+    if (!haveBill && !vendorInHousePre && vendorCost > 0 && (vendor.ID || ir.Vendor_ID)) {
+      try { bcRows = await backchargeRowsFor(env, ir.WO_ID, vendor.ID || ir.Vendor_ID); backchargeStuckWarnings(bcRows).forEach(w => warnings.push(w)); }
+      catch (e) {
+        if (!previewOnly) return json({ ok: false, error: 'Back-charges could not be read (' + String((e && e.message) || e).slice(0, 160) + ') — nothing was sent to QuickBooks, so ' + (vendor.Name || 'the vendor') + ' is not paid in full by mistake. Retry.', warnings }, 503);
+        warnings.push('⚠ Could not read this vendor\'s back-charges (' + String((e && e.message) || e).slice(0, 120) + ') — this preview may be missing a deduction, and a real send will refuse until it reads cleanly.');
+      }
+    }
+    const buildAdj = (loanDed, forceFee) => {
+      // Back-charges come off what is LEFT after the loan deduction, proposal credit and deposit credit; the bill is floored at $0 (the rest stays on the row).
+      const bc = planBackchargeLines(money2(vendorCostGross - (loanDed || 0) - creditVend - (depCredit ? depCredit.amount : 0)), bcRows, trade.expense);
+      const a = vendorBillAdjustments({
+        payable: money2(vendorCostGross - (loanDed || 0)), lang: vendorLang, feeOn: (forceFee === true || feeOn) && !vendorInHousePre && vendorCostGross > 0, cfg: feeCfg,
+        feeOverride: storedFee && storedFee.on ? storedFee.amount : undefined, pad: irPad, feeCredit: feeCreditAvail,
+        credits: (creditVend > 0 ? [{ type: 'proposal_credit', amount: creditVend, desc: applied.plan.vendor_label_en, desc_es: applied.plan.vendor_label_es }] : [])
+          .concat(depCredit ? [{ type: 'deposit_credit', amount: depCredit.amount, desc: depCredit.desc, desc_es: depCredit.desc_es }] : [])
+          .concat(backchargeCredits(bc)),
+      });
+      a.bc = bc;
+      return a;
+    };
 
     const custDisplay = owner ? (owner.Billing_Name || owner.Company || ((owner.First_Name || '') + ' ' + (owner.Last_Name || '')).trim()) : '';
     const vendDisplay = vendor.Name || ir.Vendor_Name || ('Vendor ' + (ir.Vendor_ID || ''));
@@ -42033,6 +43743,9 @@ async function qbSendInvoice(env, body) {
         } catch (e) { await softFail(env, 'qbSendInvoice:loanPreview', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'read', context: 'the loan-repayment preview could not be calculated; confirm still applies the real deduction' }); }
       }
 
+      const _bcPre = buildAdj(previewLoanDeduction).bc;
+      if (_bcPre.appliedTotal > 0) warnings.push(`Back-charge: $${_bcPre.appliedTotal.toFixed(2)} will come off ${vendDisplay}'s bill as a negative line.`);
+      if (_bcPre.unappliedTotal > 0) warnings.push(`⚠ $${_bcPre.unappliedTotal.toFixed(2)} of back-charges won't fit — the bill is floored at $0. The rest stays on the back-charge as "not recovered".`);
       return json({ preview: {
         ir_id: ir.ID, wo_id: ir.WO_ID, trade: tradeName,
         bill_to: { level: billTo.level, qb_id: billTo.qb_id, display: billTo.display,
@@ -42058,7 +43771,8 @@ async function qbSendInvoice(env, body) {
                     doc_number: qbBillDocNumber(billRow, ir, 0).number,
                     doc_from: qbBillDocNumber(billRow, ir, 0).source,
                     skipped: vendorCost <= 0 || previewInHouse, in_house: previewInHouse, attach_receipts: reimburseWithUrl,
-                    loan_deduction: +previewLoanDeduction.toFixed(2), loan_balance: +previewLoanBalance.toFixed(2) },
+                    loan_deduction: +previewLoanDeduction.toFixed(2), loan_balance: +previewLoanBalance.toFixed(2),
+                    backcharges: _bcPre.items, backcharge_total: _bcPre.appliedTotal, backcharge_unapplied: _bcPre.unappliedTotal },
         photo_link: photoFolderUrl,
         already:  { invoice: haveInv ? ir.QB_Invoice_ID : '', bill: haveBill ? ir.QB_Bill_ID : '' },
         can_draft_summary: invoiceSummaryNeeded(_inEn.billRow, _inEn.timeEntries, wo, env),   // queue #266: the Hub shows "Draft a summary" under the generic-text warning
@@ -42104,6 +43818,24 @@ async function qbSendInvoice(env, body) {
       return json({ ok: false, error: 'Could not save the billing decision on this review row (' + String((e && e.message) || e).slice(0, 140) + ') — nothing was sent to QuickBooks.', warnings }, 500);
     }
 
+    // Two-phase claim (Dec 2 2026): reserve the back-charges ('applying' + this review row) and read it back BEFORE anything is written to QuickBooks. If the
+    // claim cannot be saved, nothing is sent; if the bill then never posts, the rows are released; if the bill posts but the final marking fails, they stay
+    // 'applying' so a later bill can never take them a second time.
+    const bcClaimItems = (adjPre.bc && adjPre.bc.appliedTotal > 0) ? adjPre.bc.items.filter(it => it.applied > 0) : [];
+    let bcPosted = false;
+    const bcReleaseUnposted = async () => {
+      if (!bcClaimItems.length || bcPosted) return;
+      const rf = await backchargeRelease(env, bcClaimItems);
+      if (rf.length) warnings.push(`⚠ The back-charge reservation for this bill could not be released (${backchargeFailureText(rf)}). Back-charge ${bcClaimItems.map(it => '#' + it.id).join(', ')} stays "applying" — nothing else will take it; release it with POST /backcharge/resolve once you have checked QuickBooks.`);
+    };
+    if (bcClaimItems.length) {
+      const cf = await backchargeClaim(env, bcClaimItems, ir.ID);
+      if (cf.length) {
+        const rf = await backchargeRelease(env, bcClaimItems);
+        return json({ ok: false, error: 'Back-charges could not be reserved for this bill (' + backchargeFailureText(cf).slice(0, 200) + ') — nothing was sent to QuickBooks, so the vendor is not paid in full by mistake. Retry.' + (rf.length ? ' ⚠ The reservation could not be fully undone (' + backchargeFailureText(rf).slice(0, 200) + '); a row may show as "applying" — resolve it from the back-charge panel.' : ''), warnings }, 503);
+      }
+    }
+
     const token = await qbAccessToken(env);
     const errors = [];
     let invoiceId = ir.QB_Invoice_ID || '';
@@ -42138,10 +43870,12 @@ async function qbSendInvoice(env, body) {
       // not verify whether these already exist, the next step would create them with
       // nobody watching. Stop and let Brett send this one through Preview & Send.
       if (checkFailed && (needsCust || needsVend)) {
+        await bcReleaseUnposted();
         return json({ ok: false, needs_mapping: true, warnings,
           error: `Not sent: couldn't check QuickBooks for an existing customer/vendor (${checkFailed}). Use Preview & Send for this one so nothing gets created twice.` });
       }
       if (unmapped.length) {
+        await bcReleaseUnposted();
         return json({ ok: false, needs_mapping: true, warnings,
           error: `Not sent: ${unmapped.join(' and ')} may already exist in QuickBooks. Link ${unmapped.length > 1 ? 'them' : 'it'} on the QB Mapping screen, or use Preview & Send to decide.` });
       }
@@ -42153,7 +43887,7 @@ async function qbSendInvoice(env, body) {
       customerId = billTo.qb_id;
     } else {
       try { customerId = await qbFindOrCreateCustomer(env, owner, custDisplay, token); }
-      catch (e) { return json({ ok: false, error: 'Customer: ' + e.message, warnings }); }
+      catch (e) { await bcReleaseUnposted(); return json({ ok: false, error: 'Customer: ' + e.message, warnings }); }
     }
 
     if (!haveInv) {
@@ -42251,6 +43985,7 @@ async function qbSendInvoice(env, body) {
             AccountBasedExpenseLineDetail: { AccountRef: { value: trade.expense } } });
         }
         adjFinal.notes.forEach(n => warnings.push(n));
+        if (adjFinal.bc.unappliedTotal > 0) warnings.push(`⚠ $${adjFinal.bc.unappliedTotal.toFixed(2)} of back-charges did not fit — the bill is floored at $0. It stays on the back-charge as "not recovered".`);
         billPayload.VendorRef = { value: vendorId };
         // Terms, so the bill reads "Due on receipt" rather than showing a blank term
         // alongside a same-day due date.
@@ -42279,7 +44014,13 @@ async function qbSendInvoice(env, body) {
           if (loanAdj.deduction > 0) vendorCost = +(vendorCost + loanAdj.deduction).toFixed(2);
         } else {
           billDocAssigned = (r.Bill && r.Bill.DocNumber) || '';
+          bcPosted = true;   // from here the back-charge line IS on a QuickBooks bill: never release it
           if (depCredit) await woDepositMarkApplied(env, ir.WO_ID, depCredit, { id: billId, number: billDocAssigned }, warnings, '/qb/send-invoice');
+          if (adjFinal.bc.appliedTotal > 0) {
+            const bcFail = await backchargeMarkApplied(env, adjFinal.bc.items, { id: billId, number: billDocAssigned });
+            if (bcFail.length) warnings.push(`⚠ The bill (${billDocAssigned || billId}) posted with a $${adjFinal.bc.appliedTotal.toFixed(2)} back-charge line, but the Hub could not mark the back-charge applied (${backchargeFailureText(bcFail)}). It stays "applying" so no other bill takes it again — settle it with POST /backcharge/resolve (applied, bill ${billId}).`);
+            else warnings.push(`Back-charge: $${adjFinal.bc.appliedTotal.toFixed(2)} deducted from ${vendDisplay}'s bill as a negative line.`);
+          }
           if (adjFinal.credit_applied > 0) {
             // Mark the credit used ONLY now that QuickBooks returned the bill id. If this write fails the bill already carries the credit line, so say so loudly.
             try {
@@ -42308,6 +44049,8 @@ async function qbSendInvoice(env, body) {
         }
       }
     }
+
+    await bcReleaseUnposted();   // no bill went out (vendor not found, QuickBooks refused it): put the reserved back-charges back to pending
 
     // Attach receipts: ALL to the customer invoice; reimburse-the-vendor ones also to the bill.
     if (invoiceId || billId) { try { await qbAttachReceipts(env, token, invoiceId, billId, billRow, warnings); } catch (e) { warnings.push('Attachments error: ' + (e.message || '')); } }
@@ -42470,6 +44213,20 @@ async function qbSendCombinedInvoice(env, ctx) {
         }
       }
     }
+    // Vendor back-charges (Oct 11 2026, re-cut Dec 2): planned ONCE per row for preview and confirm alike. `bcClaimed` stops two rows for the same WO + vendor
+    // taking the same pending back-charge. A read failure is carried on the row: preview warns loudly, the real send refuses before anything is written.
+    const bcClaimed = new Set();
+    let bcReadError = null;
+    for (const rb of rowBuilds) {
+      rb.bcRows = []; rb.bcReadFailed = false;
+      if (rb.vendorInHouse || !(rb.vendorCost > 0) || !(rb.vendor && rb.vendor.ID) || (rb.row.QB_Bill_ID && String(rb.row.QB_Bill_ID).trim())) continue;
+      try { rb.bcRows = await backchargeRowsFor(env, rb.row.WO_ID, rb.vendor.ID); backchargeStuckWarnings(rb.bcRows).forEach(w => { if (!warnings.includes(w)) warnings.push(w); }); }
+      catch (e) { rb.bcReadFailed = true; bcReadError = bcReadError || e; }
+    }
+    if (bcReadError && !previewOnly) {
+      return json({ ok: false, error: 'Back-charges could not be read (' + String((bcReadError && bcReadError.message) || bcReadError).slice(0, 160) + ') — nothing was sent to QuickBooks, so no vendor is paid in full by mistake. Retry.', warnings }, 503);
+    }
+    if (bcReadError) warnings.push('⚠ Could not read back-charges (' + String((bcReadError && bcReadError.message) || bcReadError).slice(0, 120) + ') — previewed vendor bills may be missing a deduction, and a real send will refuse until it reads cleanly.');
     // Oct 26 2026: a vendor deposit recorded on this work order comes off the SAME vendor's bill, once (the first row for that vendor that still needs a bill).
     let depTaken = false;
     for (const rb of rowBuilds) {
@@ -42488,9 +44245,14 @@ async function qbSendCombinedInvoice(env, ctx) {
       }
       rb.pad = money2(+rb.row.Instant_Pad || 0);
       rb.creditAvail = creditLeft.get(String(rb.row.Vendor_ID)) || 0;
+      rb.bcPlan = planBackchargeLines(money2(rb.vendorCost - (rb.credit || 0) - (rb.dep ? rb.dep.amount : 0)), rb.bcRows.filter(r => !bcClaimed.has(String(r.ID))), trade.expense);   // rows an earlier bill in this group already took are skipped
+      rb.bcPlan.items.forEach(it => { if (it.applied > 0) bcClaimed.add(String(it.id)); });
+      if (rb.bcPlan.appliedTotal > 0) warnings.push(`Back-charge: $${rb.bcPlan.appliedTotal.toFixed(2)} will come off ${rb.vendDisplay}'s bill as a negative line.`);
+      if (rb.bcPlan.unappliedTotal > 0) warnings.push(`⚠ $${rb.bcPlan.unappliedTotal.toFixed(2)} of ${rb.vendDisplay}'s back-charges won't fit — the bill is floored at $0. The rest stays on the back-charge as "not recovered".`);
       const mk = (forceOn) => vendorBillAdjustments({ payable: rb.vendorCost, lang: rb.vendorLang, feeOn: (forceOn === true || rb.feeOn) && !rb.vendorInHouse && rb.vendorCost > 0, cfg: feeCfg, pad: rb.pad, feeCredit: rb.creditAvail,
         credits: (rb.credit > 0 ? [{ type: 'proposal_credit', amount: rb.credit, desc: applied.plan.vendor_label_en, desc_es: applied.plan.vendor_label_es }] : [])
-          .concat(rb.dep ? [{ type: 'deposit_credit', amount: rb.dep.amount, desc: rb.dep.desc, desc_es: rb.dep.desc_es }] : []) });
+          .concat(rb.dep ? [{ type: 'deposit_credit', amount: rb.dep.amount, desc: rb.dep.desc, desc_es: rb.dep.desc_es }] : [])
+          .concat(backchargeCredits(rb.bcPlan)) });
       rb.adj = mk(false); rb.adjIfOn = mk(true);
       if (rb.adj.credit_applied > 0) creditLeft.set(String(rb.row.Vendor_ID), money2(rb.creditAvail - rb.adj.credit_applied));
     }
@@ -42537,6 +44299,7 @@ async function qbSendCombinedInvoice(env, ctx) {
             bill_id: rb.row.Bill_ID,
             vendor: { display: rb.vendDisplay, existing_id: rb.vendor.QBO_Vendor_ID || '', vendor_id: rb.vendor.ID || '', suggest: vendSuggestRow },
             total: +rb.adj.bill_total.toFixed(2), gross_total: +rb.vendorCost.toFixed(2), deposit_credit: rb.dep ? rb.dep.amount : 0, account: trade.expense, terms: vendorTermLabel(rb.vendor),
+            backcharges: rb.bcPlan.items, backcharge_total: rb.bcPlan.appliedTotal, backcharge_unapplied: rb.bcPlan.unappliedTotal,
             doc_number: rb.billDoc.number, doc_from: rb.billDoc.source,
             skipped: rb.vendorCost <= 0 || rb.vendorInHouse, in_house: rb.vendorInHouse,
             fee: { applies: !rb.vendorInHouse && rb.vendorCost > 0 && rb.feeDefaultOn, on: rb.feeOn, vendor_default_on: rb.feeDefaultOn, amount: rb.adj.fee, pad: rb.adj.pad || 0, amount_if_on: rb.adjIfOn.fee, send_amount: rb.adj.bill_total,
@@ -42593,6 +44356,28 @@ async function qbSendCombinedInvoice(env, ctx) {
       return json({ ok: false, error: 'Could not save the billing decision on this review row (' + String((e && e.message) || e).slice(0, 140) + ') — nothing was sent to QuickBooks.', warnings }, 500);
     }
 
+    // Two-phase claim (Dec 2 2026), per vendor bill: reserve every planned back-charge ('applying' + that review row) and read it back BEFORE anything is
+    // written to QuickBooks. A claim that cannot be saved refuses the whole send (503, nothing written). A bill that never posts releases its rows; a bill that
+    // posts but whose final marking fails leaves them 'applying' so no later bill takes them again.
+    const bcReleaseUnposted = async (rb) => {
+      if (!rb.bcClaimItems || !rb.bcClaimItems.length || rb.bcPosted) return;
+      const rf = await backchargeRelease(env, rb.bcClaimItems);
+      if (rf.length) warnings.push(`⚠ The back-charge reservation for ${rb.vendDisplay}'s bill could not be released (${backchargeFailureText(rf)}). Back-charge ${rb.bcClaimItems.map(it => '#' + it.id).join(', ')} stays "applying" — nothing else will take it; release it with POST /backcharge/resolve once you have checked QuickBooks.`);
+    };
+    for (const rb of rowBuilds) {
+      rb.bcClaimItems = (rb.bcPlan && rb.bcPlan.appliedTotal > 0) ? rb.bcPlan.items.filter(it => it.applied > 0) : [];
+      rb.bcPosted = false;
+    }
+    for (const rb of rowBuilds) {
+      if (!rb.bcClaimItems.length) continue;
+      const cf = await backchargeClaim(env, rb.bcClaimItems, rb.row.ID);
+      if (cf.length) {
+        const undoFail = [];
+        for (const rb2 of rowBuilds) { if (rb2.bcClaimItems.length) undoFail.push(...await backchargeRelease(env, rb2.bcClaimItems)); }
+        return json({ ok: false, error: 'Back-charges could not be reserved (' + backchargeFailureText(cf).slice(0, 200) + ') — nothing was sent to QuickBooks, so no vendor is paid in full by mistake. Retry.' + (undoFail.length ? ' ⚠ The reservation could not be fully undone (' + backchargeFailureText(undoFail).slice(0, 200) + '); a row may show as "applying" — resolve it from the back-charge panel.' : ''), warnings }, 503);
+      }
+    }
+
     const token = await qbAccessToken(env);
     const errors = [];
 
@@ -42622,10 +44407,12 @@ async function qbSendCombinedInvoice(env, ctx) {
 
       const anyVendorNeedsCheck = rowBuilds.some(rb => rb.vendorCost > 0 && !rb.vendorInHouse && !(rb.vendor.QBO_Vendor_ID || '').trim());
       if (checkFailed && (needsCust || anyVendorNeedsCheck)) {
+        for (const rb of rowBuilds) await bcReleaseUnposted(rb);
         return json({ ok: false, needs_mapping: true, warnings,
           error: `Not sent: couldn't check QuickBooks for an existing customer/vendor (${checkFailed}). Use Preview & Send for this job so nothing gets created twice.` });
       }
       if (unmapped.length) {
+        for (const rb of rowBuilds) await bcReleaseUnposted(rb);
         return json({ ok: false, needs_mapping: true, warnings,
           error: `Not sent: ${unmapped.join(' and ')} may already exist in QuickBooks. Link ${unmapped.length > 1 ? 'them' : 'it'} on the QB Mapping screen, or use Preview & Send to decide.` });
       }
@@ -42633,7 +44420,7 @@ async function qbSendCombinedInvoice(env, ctx) {
 
     let customerId = '';
     if (billTo.level !== 'owner' && billTo.qb_id) customerId = billTo.qb_id;
-    else { try { customerId = await qbFindOrCreateCustomer(env, owner, custDisplay, token); } catch (e) { return json({ ok: false, error: 'Customer: ' + e.message, warnings }); } }
+    else { try { customerId = await qbFindOrCreateCustomer(env, owner, custDisplay, token); } catch (e) { for (const rb of rowBuilds) await bcReleaseUnposted(rb); return json({ ok: false, error: 'Customer: ' + e.message, warnings }); } }
 
     invoicePayload.CustomerRef = { value: customerId };
     let billEmail = (owner && (owner.Billing_Email || owner.Email) || '').trim();
@@ -42725,7 +44512,13 @@ async function qbSendCombinedInvoice(env, ctx) {
           if (!billId) errors.push('Bill (' + rb.vendDisplay + '): ' + (qbFault(br) || 'unknown error'));
           else {
             rb.billDocAssigned = (br.Bill && br.Bill.DocNumber) || '';
+            rb.bcPosted = true;   // the back-charge line IS on a QuickBooks bill now: never release it
             if (rb.dep) await woDepositMarkApplied(env, wo.WO_ID || wo.ID || rb.row.WO_ID, rb.dep, { id: billId, number: rb.billDocAssigned }, warnings, '/qb/send-invoice');
+            if (rb.bcPlan.appliedTotal > 0) {
+              const bcFail = await backchargeMarkApplied(env, rb.bcPlan.items, { id: billId, number: rb.billDocAssigned });
+              if (bcFail.length) warnings.push(`⚠ ${rb.vendDisplay}'s bill posted with a $${rb.bcPlan.appliedTotal.toFixed(2)} back-charge line, but the Hub could not mark it applied (${backchargeFailureText(bcFail)}). It stays "applying" so no other bill takes it again — settle it with POST /backcharge/resolve (applied, bill ${billId}).`);
+              else warnings.push(`Back-charge: $${rb.bcPlan.appliedTotal.toFixed(2)} deducted from ${rb.vendDisplay}'s bill as a negative line.`);
+            }
             if (rb.adj.credit_applied > 0) {
               try {
                 const used = await feeCreditApplyOnce(env, { vendorId: rb.vendor.ID, vendorName: rb.vendDisplay, amount: rb.adj.credit_applied, irId: rb.row.ID, qbBillId: billId, woId: rb.row.WO_ID });
@@ -42741,6 +44534,7 @@ async function qbSendCombinedInvoice(env, ctx) {
       } else if (rb.vendorInHouse && rb.vendorCost > 0) {
         warnings.push(`No vendor bill created — ${rb.vendDisplay} is marked in-house, so there's no payable.`);
       }
+      await bcReleaseUnposted(rb);   // this vendor's bill never posted: put its reserved back-charges back to pending
       rb.billId = billId;
       // Attach this row's own receipts: all → the shared invoice, reimbursable → this row's own bill.
       if (invoiceId || billId) { try { await qbAttachReceipts(env, token, invoiceId, billId, rb.billRow, warnings); } catch (e) { warnings.push('Attachments error (' + rb.vendDisplay + '): ' + (e.message || '')); } }
@@ -44561,6 +46355,7 @@ async function trashLogVisit(env, body) {
   const weekKey = trashWeekKey(visitDate);
   const photoIds = Array.isArray(body.photo_file_ids) ? body.photo_file_ids.filter(Boolean).join(',') : String(body.photo_file_ids || '');
   const extraAmt = +(Number(body.extra_amount || 0) || 0).toFixed(2);
+  const draftId = String(body.draft_id || '').trim().slice(0, 80);
 
   const visits = await fetchTab(env, 'Trash_Visits');
   const existing = visits.find(v => v.Active !== 'FALSE' && v.Property_ID === String(body.property_id) && v.Visit_Date === visitDate);
@@ -44574,10 +46369,12 @@ async function trashLogVisit(env, body) {
       if (body.extra_reason) fields.Extra_Reason = [existing.Extra_Reason, body.extra_reason].filter(Boolean).join('; ');
     }
     if (Object.keys(fields).length) await updateRow(env, 'Trash_Visits', existing.ID, fields);
-    return json({ success: true, visit_id: existing.ID, week_key: weekKey, merged: true });
+    // Background uploads (Dec 2 2026): files picked in this sheet before Save carry draft_id; bind them to THIS visit by id (never by the date, which may have been edited).
+    const bound = draftId ? await uploadBindDraft(env, existing.ID, draftId) : null;
+    return json(Object.assign({ success: true, visit_id: existing.ID, week_key: weekKey, merged: true }, bound ? { draft: bound } : {}));
   }
 
-  await addRow(env, 'Trash_Visits', {
+  const addResp = await addRow(env, 'Trash_Visits', {
     Property_ID: String(body.property_id), Label: p.Label,
     Visit_Date: visitDate, Week_Key: weekKey,
     Photo_Folder_ID: body.photo_folder_id || '', Photo_Folder_URL: body.photo_folder_url || '',
@@ -44588,7 +46385,11 @@ async function trashLogVisit(env, body) {
     QB_Invoice_ID: '', QB_Invoice_Number: '', Invoice_Status: 'unbilled',
     Created_Date: new Date().toISOString(), Active: 'TRUE',
   });
-  return json({ success: true, week_key: weekKey, merged: false });
+  if (!draftId) return json({ success: true, week_key: weekKey, merged: false });
+  let newId = '';
+  try { newId = String(((await addResp.clone().json()) || {}).id || ''); } catch (e) { await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_draft_bind_failed', Skill_Or_Endpoint: '/trash/log-visit', Success: 'FALSE', Notes: 'draft=' + draftId + ' the new visit id could not be read: ' + String((e && e.message) || e).slice(0, 200) }); }
+  if (!newId) return json({ success: true, week_key: weekKey, merged: false, draft: { bound: 0, attached: 0, ignored_stale: 0, errors: ['the saved visit id could not be read, so its photos were not bound; save again to retry'] } });
+  return json({ success: true, visit_id: newId, week_key: weekKey, merged: false, draft: await uploadBindDraft(env, newId, draftId) });
 }
 
 // GET /trash/week?week=YYYY-MM-DD&property_id= — per-property status for one week.

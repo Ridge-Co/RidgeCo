@@ -633,13 +633,13 @@ function pickPhotos(input,type){
     var chip=document.createElement('div'); chip.className='pchip'; chip.style.marginTop='6px'; chip.textContent='⏳ '+f.name.substring(0,22);
     box.appendChild(chip);
     shareUpload(f,type).then(function(r){ chip.innerHTML='✅ <a href="'+esc(r.url||'#')+'" target="_blank">'+esc(f.name.substring(0,22))+'</a>'; })
-      .catch(function(){ chip.textContent='⚠ '+f.name.substring(0,22); chip.style.color='var(--danger)'; });
+      .catch(function(e){ var why=(e&&e.message)?String(e.message):''; chip.textContent='⚠ '+f.name.substring(0,22)+(why?' — '+why:''); chip.style.color='var(--danger)'; chip.style.whiteSpace='normal'; });
   });
 }
 function shareUpload(file,fileType){
   return post('/wo/shared/upload-session',{st:VIEW,wo:WO,file_name:file.name,file_type:fileType,mime_type:file.type||'application/octet-stream',origin:location.origin})
     .then(function(res){
-      if(!res.success||!res.upload_url) throw new Error(res.error||'session');
+      if(!res.success||!res.upload_url) throw new Error(res.message||res.error||'session');
       return fetch(res.upload_url,{method:'PUT',headers:{'Content-Type':file.type||'application/octet-stream'},body:file})
         .then(function(r){return r.json();})
         .then(function(fd){

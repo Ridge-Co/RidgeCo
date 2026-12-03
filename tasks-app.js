@@ -105,6 +105,11 @@
     return fetch(API + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' }).then(function (r) { return r.text().then(function (t) { var j = null; try { j = JSON.parse(t); } catch (e) { j = null; } return { status: r.status, j: j }; }); });
   }
   function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 120); banner(); }
+  /** Background syncs must never redraw the page under someone who is typing (Dec 2 2026): a redraw replaces every input, so the text, cursor and keyboard were lost.
+   *  While a field has focus the redraw waits; it runs shortly after the person leaves the field (the delay lets a tap on a button land first). Nothing is skipped: the data is already saved. */
+  function editing() { var a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || !!(a && a.isContentEditable); }
+  function softRender() { if (editing()) { S.renderPending = true; return; } S.renderPending = false; render(); }
+  document.addEventListener('focusout', function () { if (S.renderPending) setTimeout(function () { if (S.renderPending && !editing()) { S.renderPending = false; render(); } }, 700); });
   function push() {
     if (pushing || !S.outbox.length || !S.session) return Promise.resolve();
     if (!navigator.onLine) { banner(); return Promise.resolve(); }
@@ -117,7 +122,7 @@
       var byId = {}; r.j.results.forEach(function (x) { byId[x.client_id] = x; });
       S.outbox = S.outbox.filter(function (m) { var x = byId[m.client_id]; if (!x) return true; if (x.ok) { if (x.row && S.rows[m.table]) { var row = x.row; S.rows[m.table][row.id] = row; } return false; } m.error = x.error; m.tries = (m.tries || 0) + 1; return m.tries < 5; });   // a refused mutation is dropped after 5 tries and reported, never retried forever
       r.j.results.forEach(function (x) { if (!x.ok) report('push_refused', x.error); });
-      S.failures = 0; S.syncState = 'ok'; S.lastSync = Date.now(); persistNow(); persist(); banner(); render(); if (S.outbox.length) schedulePush();
+      S.failures = 0; S.syncState = 'ok'; S.lastSync = Date.now(); persistNow(); persist(); banner(); softRender(); if (S.outbox.length) schedulePush();
     }).catch(function (e) { pushing = false; S.failures++; S.syncState = 'bad'; S.lastError = String(e.message || e); banner(); if (S.failures === 3) report('push_failing', S.lastError); setTimeout(push, Math.min(60000, 2000 * Math.pow(2, S.failures))); });
   }
   function pull() {
@@ -126,10 +131,10 @@
       if (r.status === 401) { S.session = ''; persist(); showLogin(); return; }
       if (r.status === 503 && r.j && r.j.store === false) { S.storeDown = true; render(); return; }
       if (!r.j || !r.j.tables) throw new Error('pull HTTP ' + r.status);
-      var pendingIds = {}; S.outbox.forEach(function (m) { pendingIds[m.table + ':' + m.id] = 1; });
-      TABLES.forEach(function (t) { (r.j.tables[t] || []).forEach(function (row) { if (!pendingIds[t + ':' + row.id]) S.rows[t][row.id] = row; }); });
-      (r.j.purged || []).forEach(function (p) { if (S.rows[p.table]) delete S.rows[p.table][p.id]; });
-      S.cursor = r.j.cursor; S.lastSync = Date.now(); S.syncState = 'ok'; S.failures = 0; persist(); banner(); render(); if (r.j.more) return pull();
+      var pendingIds = {}, changed = false; S.outbox.forEach(function (m) { pendingIds[m.table + ':' + m.id] = 1; });
+      TABLES.forEach(function (t) { (r.j.tables[t] || []).forEach(function (row) { if (!pendingIds[t + ':' + row.id]) { if (JSON.stringify(S.rows[t][row.id]) !== JSON.stringify(row)) changed = true; S.rows[t][row.id] = row; } }); });
+      (r.j.purged || []).forEach(function (p) { if (S.rows[p.table] && S.rows[p.table][p.id]) { changed = true; delete S.rows[p.table][p.id]; } });
+      S.cursor = r.j.cursor; S.lastSync = Date.now(); S.syncState = 'ok'; S.failures = 0; persist(); banner(); if (changed) softRender(); if (r.j.more) return pull();
     }).catch(function (e) { S.syncState = 'bad'; S.lastError = String(e.message || e); banner(); });
   }
   function pullLoop() {   // R27: 8 s while visible and active, 60 s while visible but idle, never while hidden
