@@ -6,7 +6,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 let pass = 0, fail = 0;
 const t = (n, c, x) => { if (c) pass++; else { fail++; console.log('FAIL:', n, x === undefined ? '' : JSON.stringify(x)); } };
 const code = f => fs.readFileSync(root + '.github/workflows/' + f, 'utf8').split('\n').filter(l => !/^\s*#/.test(l)).join('\n');
-const ir = code('index-refresh.yml'), pt = code('pr-touches.yml');
+const ir = code('index-refresh.yml'), pt = code('pr-touches.yml'), pc = code('pr-touches-cleanup.yml');
 for (const [n, y] of [['index-refresh.yml', ir], ['pr-touches.yml', pt]]) {
   t(`${n}: no schedule/cron timer`, !/^\s*schedule:/m.test(y) && !/cron:/.test(y));
   t(`${n}: permissions: contents: write at JOB level (none at top level)`, /^    permissions:\n      contents: write$/m.test(y) && !/^permissions:/m.test(y));
