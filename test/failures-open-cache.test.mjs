@@ -30,7 +30,7 @@ function build(st) {
     'const Date = class extends globalThis.Date { static now() { return st.now; } };',
     'let __failOpenCache = null, __failAlertsCache = null;',
     'const FAIL_OPEN_CACHE_MS = 20000, FAIL_ALERTS_CACHE_MS = 300000;',
-    clearSrc, listSrc,
+    clearSrc, ledgerSrc, listSrc,
     'return { failOpenList, failOpenCacheClear };',
   ].join('\n');
   return new Function('st', src)(st);
