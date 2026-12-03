@@ -1,19 +1,38 @@
 {
- "pr": "705",
- "head_ref": "fix/queue-sync-403-token-fallback",
+ "pr": "693",
+ "head_ref": "feat/qb-raise-paid-invoice",
  "base_ref": "main",
- "base_sha": "58e4d3c66e4e4d06b244b8fe2156e44d0039caf6",
- "head_sha": "5f8a3c181cf45f9951fe08bfb2de08a2afba11d4",
- "merge_base": "58e4d3c66e4e4d06b244b8fe2156e44d0039caf6",
+ "base_sha": "65ee15122d8f9ea3889f3550d4e06debe3042234",
+ "head_sha": "00be3e83b4fc890a344d282b72d79f1a474b8328",
+ "merge_base": "c0520091833b24e4caca4c0a6dd2fe016cc4a521",
  "files": [
   {
-   "path": "context/notes/20261203-queue-sync-403-token-fallback.md",
+   "path": "context/notes/20261202-qb-raise-paid-invoice.md",
    "status": "A",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   },
   {
-   "path": "test/gh-public-json-403-token-fallback.test.mjs",
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "repairInvoice",
+     "kind": "function",
+     "old_lines": [
+      18676,
+      18704
+     ],
+     "new_lines": [
+      18676,
+      18727
+     ]
+    }
+   ]
+  },
+  {
+   "path": "test/qb-raise-sent-invoice.test.mjs",
    "status": "A",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
@@ -24,23 +43,16 @@
    "level": "function",
    "functions": [
     {
-     "qualified": "ghPublicJson",
+     "qualified": "qbRepairInvoice",
      "kind": "function",
      "old_lines": [
-      27902,
-      27917
+      35670,
+      35765
      ],
      "new_lines": [
-      27902,
-      27921
+      35670,
+      35813
      ]
-    }
-   ],
-   "outside_functions": [
-    {
-     "side": "new",
-     "start": 27874,
-     "end": 27874
     }
    ]
   }
@@ -56,28 +68,15 @@
    "caused_by_this_pr": []
   },
   {
-   "number": 693,
-   "head_sha": "f402b0527970a00abc1cbad6d9d68eff3e321bf2",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
    "number": 684,
    "head_sha": "e4645637b537263e52ce23580cddff9cf4b6dae5",
-   "conflicted_files": [
-    "test/vendor-write-scope.test.mjs",
-    "worker.js"
-   ],
+   "conflicted_files": [],
    "conflicted_with_main": [
     "test/vendor-write-scope.test.mjs",
     "worker.js"
    ],
-   "result": "pre_existing",
-   "caused_by_this_pr": [
-    "worker.js"
-   ]
+   "result": "clean",
+   "caused_by_this_pr": []
   },
   {
    "number": 679,
@@ -122,5 +121,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-03T11:12:06.491Z"
+ "built_at": "2026-12-03T16:46:35.238Z"
 }
