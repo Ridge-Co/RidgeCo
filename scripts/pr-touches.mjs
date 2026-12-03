@@ -87,20 +87,40 @@ export function touchesFor({ base, head, prNumber, headRef, baseRef, mainRef = '
     files.push(f);
   }
   result.files = files;
-  // trial merges
+  // trial merges. Labels say WHO caused a conflict, not only that there is one:
+  //   conflicts_with_main  = files where THIS PR alone conflicts with current main (one merge-tree: main vs this head)
+  //   per other PR: its own main-conflict files (conflicted_with_main), the pair's files (conflicted_files), and
+  //   result = clean         the pair merges cleanly
+  //            pre_existing  every pair file is already a main conflict of this PR or of that PR
+  //            conflict      no pair file is a main conflict of either: the two PRs collide with each other
+  //            both          some pair files are main conflicts and some are not
+  //   caused_by_this_pr = pair files that this PR also changed.   error = the merge could not be computed (never dropped)
   const trial = [], skipped = [];
+  const conflictFiles = (a, b) => {
+    const r = gitTry(['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b]);
+    if (r.status === 0) return { conflict: false, files: [] };
+    if (r.status === 1) { const cf = []; for (const l of r.stdout.split('\n').slice(1)) { if (!l.trim()) break; cf.push(l.trim()); } return { conflict: true, files: [...new Set(cf)].sort() }; }
+    return { error: (r.stderr || r.stdout || 'merge-tree failed').trim().split('\n')[0] };
+  };
+  const mine = conflictFiles(base, head);
+  if (mine.error) { result.conflicts_with_main = null; result.conflicts_with_main_error = mine.error; } else result.conflicts_with_main = mine.files;
+  const myChanged = new Set(changed.map(c => c.path));
   for (const o of others) {
     if (String(o.number) === String(prNumber)) continue;
     if (o.base_ref && o.base_ref !== mainRef) { skipped.push({ number: o.number, reason: `base is ${o.base_ref}, not ${mainRef}` }); continue; }
     if (headRef && o.head_ref && o.head_ref === headRef) { skipped.push({ number: o.number, reason: 'same head branch as this PR' }); continue; }
     if (gitTry(['cat-file', '-e', o.head_sha + '^{commit}']).status !== 0) { trial.push({ number: o.number, head_sha: o.head_sha, result: 'error', error: 'head commit not fetched locally' }); continue; }
-    const r = gitTry(['merge-tree', '--write-tree', '--name-only', '--no-messages', head, o.head_sha]);
-    if (r.status === 0) trial.push({ number: o.number, head_sha: o.head_sha, result: 'clean', conflicted_files: [] });
-    else if (r.status === 1) {
-      const lines = r.stdout.split('\n').slice(1); const cf = [];
-      for (const l of lines) { if (!l.trim()) break; cf.push(l.trim()); }
-      trial.push({ number: o.number, head_sha: o.head_sha, result: 'conflict', conflicted_files: cf });
-    } else trial.push({ number: o.number, head_sha: o.head_sha, result: 'error', error: (r.stderr || r.stdout || 'merge-tree failed').trim().split('\n')[0] });
+    const pair = conflictFiles(head, o.head_sha);
+    if (pair.error) { trial.push({ number: o.number, head_sha: o.head_sha, result: 'error', error: pair.error }); continue; }
+    const theirs = conflictFiles(base, o.head_sha);
+    if (theirs.error) { trial.push({ number: o.number, head_sha: o.head_sha, result: 'error', error: 'could not trial-merge that PR against main: ' + theirs.error, conflicted_files: pair.files }); continue; }
+    const row = { number: o.number, head_sha: o.head_sha, conflicted_files: pair.files, conflicted_with_main: theirs.files };
+    if (!pair.conflict) { trial.push({ ...row, result: 'clean', caused_by_this_pr: [] }); continue; }
+    if (mine.error) { trial.push({ ...row, result: 'error', error: 'could not trial-merge this PR against main: ' + mine.error }); continue; }
+    const known = new Set([...theirs.files, ...mine.files]);
+    const inside = pair.files.filter(f => known.has(f)).length;
+    const label = !pair.files.length || inside === 0 ? 'conflict' : inside === pair.files.length ? 'pre_existing' : 'both';
+    trial.push({ ...row, result: label, caused_by_this_pr: pair.files.filter(f => myChanged.has(f)) });
   }
   result.trial_merges = trial;
   result.skipped_prs = skipped;
