@@ -1,0 +1,126 @@
+{
+ "pr": "705",
+ "head_ref": "fix/queue-sync-403-token-fallback",
+ "base_ref": "main",
+ "base_sha": "58e4d3c66e4e4d06b244b8fe2156e44d0039caf6",
+ "head_sha": "5f8a3c181cf45f9951fe08bfb2de08a2afba11d4",
+ "merge_base": "58e4d3c66e4e4d06b244b8fe2156e44d0039caf6",
+ "files": [
+  {
+   "path": "context/notes/20261203-queue-sync-403-token-fallback.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/gh-public-json-403-token-fallback.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "ghPublicJson",
+     "kind": "function",
+     "old_lines": [
+      27902,
+      27917
+     ],
+     "new_lines": [
+      27902,
+      27921
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 27874,
+     "end": 27874
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 702,
+   "head_sha": "158004708345ffd258416b62f528250f7f09a84a",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 693,
+   "head_sha": "f402b0527970a00abc1cbad6d9d68eff3e321bf2",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 684,
+   "head_sha": "e4645637b537263e52ce23580cddff9cf4b6dae5",
+   "conflicted_files": [
+    "test/vendor-write-scope.test.mjs",
+    "worker.js"
+   ],
+   "conflicted_with_main": [
+    "test/vendor-write-scope.test.mjs",
+    "worker.js"
+   ],
+   "result": "pre_existing",
+   "caused_by_this_pr": [
+    "worker.js"
+   ]
+  },
+  {
+   "number": 679,
+   "head_sha": "d3afdbdbb6ec5727523a36306c417da5915ed91b",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 672,
+   "head_sha": "432b4557e52a2cb68e0b2e06dbbc71de5bd4e83f",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 657,
+   "head_sha": "7087b2949ecd760aa58b0101bd388a537429178b",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 180,
+   "head_sha": "79b9c28a1ee2b6a88684d2f9bf97f8da4f5fd949",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [
+  {
+   "number": 694,
+   "reason": "base is staging, not main"
+  },
+  {
+   "number": 685,
+   "reason": "base is staging, not main"
+  }
+ ],
+ "built_at": "2026-12-03T11:12:06.491Z"
+}
