@@ -27017,7 +27017,11 @@ async function deliverReview(env, metrics, proposal, days) {
   // above, even if neither SMS nor email sub-condition actually fired (e.g. digest_sms_to
   // unset) — the exact "success:true, nothing actually happened" shape this codebase has
   // been burned by before (rule 6/19). Now reflects whether a real send actually went out.
-  return { delivered: !!(out.sms || out.email), out };
+  // Queue #56: an email counts only when Gmail returned sent:true. Email switched on but not sent (and no text went out) is reason:'error', which schedRunWeeklyReview reports as a failure.
+  const emailSent = !!(out.email && out.email.sent === true);
+  const delivered = !!(out.sms || emailSent);
+  if (!delivered && out.email && !emailSent) return { delivered: false, reason: 'error', error: 'email not sent: ' + (out.email.error || 'unknown'), out };
+  return { delivered, out };
 }
 
 async function runWeeklyReview(env, opts) {
