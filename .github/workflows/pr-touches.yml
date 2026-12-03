@@ -51,6 +51,16 @@ jobs:
           echo "PR $PR head $HEAD_SHA ($HEAD_REF) base $BASE_REF"
           node scripts/pr-touches.mjs --repo . --base "$(git rev-parse origin/main)" --head "$HEAD_SHA" --pr "$PR" \
             --head-ref "$HEAD_REF" --base-ref "$BASE_REF" --others "$RUNNER_TEMP/open-prs.json" --out "$RUNNER_TEMP/pt"
-      - name: Append touches/<pr>.json to branch pr-touches (no force, retry up to 5)
+      - name: Append touches/<pr>.json to branch pr-touches and prune files of PRs that are no longer open (no force, retry up to 5)
         run: |
-          node scripts/wa-publish.mjs --mode append --branch pr-touches --dir "$RUNNER_TEMP/pt" --max-tries 5 --message "PR touches for PR number ${PR}"
+          set -euo pipefail
+          # order matters: list the branch FIRST, then ask GitHub which PRs are open, so a PR opened in between is never pruned
+          remove_args=()
+          if git ls-remote --exit-code --heads origin pr-touches > /dev/null; then
+            git fetch --no-tags origin pr-touches
+            git ls-tree -r --name-only FETCH_HEAD -- touches/ > "$RUNNER_TEMP/branch-files.txt"
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" --jq '.[] | {number: .number}' | jq -s '.' > "$RUNNER_TEMP/open-now.json"
+            while IFS= read -r p; do remove_args+=(--remove "$p"); done < <(node scripts/wa-stale-touches.mjs --files "$RUNNER_TEMP/branch-files.txt" --open "$RUNNER_TEMP/open-now.json" --must-include "$PR")
+          fi
+          echo "pruning ${#remove_args[@]} argument(s) (2 per stale file): ${remove_args[*]:-none}"
+          node scripts/wa-publish.mjs --mode append --branch pr-touches --dir "$RUNNER_TEMP/pt" --max-tries 5 --message "PR touches for PR number ${PR}" "${remove_args[@]}"
