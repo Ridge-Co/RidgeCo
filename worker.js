@@ -27909,6 +27909,9 @@ async function ghPublicJson(path, env) {
     else {
       r = await fetch(url, { headers: Object.assign({ 'Authorization': 'Bearer ' + tok }, hdrs) });
       if (r.status === 401) { await ghTokenRejected(tok, 401, await ghErrText(r), r.headers.get('x-github-request-id')); r = null; }
+      // Dec 3 2026: a 403 with a token is not always a rate limit. A fine-grained token that belongs to another owner (brett332) is refused
+      // (403) on Ridge-Co's repo, though the repo is public and an anonymous read works. Ask once without the token and keep GitHub's own words.
+      else if (r.status === 403) { _ghTok.last403 = await ghErrText(r); r = null; }
     }
   }
   if (!r) r = await fetch(url, { headers: hdrs });   // no token, or GitHub refused it: the repo is public, so ask without it
