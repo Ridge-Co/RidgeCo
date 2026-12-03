@@ -12,6 +12,7 @@ function grab(src, sig) {
 let pass = 0, fail = 0;
 const t = (n, c, x) => { if (c) pass++; else { fail++; console.log('  ✗ FAIL:', n, x === undefined ? '' : JSON.stringify(x)); } };
 
+const ledgerSrc = grab(wsrc, 'async function failLedgerAll(');   // queue #56: the shared ledger read
 const listSrc = grab(wsrc, 'async function failOpenList(');
 const clearSrc = grab(wsrc, 'function failOpenCacheClear(');
 const updateSrc = grab(wsrc, 'async function failUpdate(');
@@ -29,7 +30,7 @@ function build(st) {
     'const Date = class extends globalThis.Date { static now() { return st.now; } };',
     'let __failOpenCache = null, __failAlertsCache = null;',
     'const FAIL_OPEN_CACHE_MS = 20000, FAIL_ALERTS_CACHE_MS = 300000;',
-    clearSrc, listSrc,
+    clearSrc, ledgerSrc, listSrc,
     'return { failOpenList, failOpenCacheClear };',
   ].join('\n');
   return new Function('st', src)(st);

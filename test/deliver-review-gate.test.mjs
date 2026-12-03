@@ -25,7 +25,7 @@ const fnBody = grab('deliverReview');
 }
 {
   ok(!fnBody.includes('return { delivered: true, out }'), 'delivered is never hardcoded true regardless of what actually sent');
-  ok(/delivered:\s*!!\(out\.sms \|\| out\.email\)/.test(fnBody), 'delivered reflects whether an SMS or email actually went out, not just that the top-level gate was open');
+  ok(/const delivered = !!\(out\.sms \|\| emailSent\)/.test(fnBody) && /out\.email\.sent === true/.test(fnBody), 'delivered reflects whether an SMS or email actually went out (an email counts only when Gmail returned sent:true), not just that the top-level gate was open');
 }
 {
   // deliverDigest (the daily digest) is deliberately untouched by this change — Brett asked
