@@ -35790,7 +35790,7 @@ async function qbRepairInvoice(env, body) {
         try {
           if (!(existing.BillEmail && existing.BillEmail.Address)) throw new Error('that invoice has no customer email on it in QuickBooks');
           const rr = await fetch(`${qbBase(env)}/${env.QB_REALM_ID}/invoice/${encodeURIComponent(qbInvId)}/send?minorversion=73`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json', 'Content-Type': 'application/octet-stream' } });
-          const sres = await rr.json().catch(() => null);
+          const sres = await rr.json().catch(() => null);   // silent-ok: an unreadable answer throws did-not-confirm on the next line and softFails below
           if (!rr.ok || !sres || sres.Fault || !sres.Invoice) throw new Error('QuickBooks did not confirm the email');
           emailSent = true;
         } catch (e) {
