@@ -1,0 +1,33 @@
+# Work awareness phase 2a (Dec 3 2026): when a pull request is closed or merged, delete its touches/<pr>.json from the branch `pr-touches`.
+# Why a second workflow: the pr-touches workflow does not run for conflicted PRs and its open-PR check would fail on a closed one.
+# It uses pull_request_target (so it also runs for PRs from branches that conflict) and therefore checks out `main` ONLY, never the PR's code,
+# and runs nothing from the PR. The only thing it does is: node scripts/wa-publish.mjs --mode append --branch pr-touches --remove touches/<n>.json
+# (plain push with fetch-and-retry, no force). Every normal pr-touches run also prunes files of PRs that are not open, so a missed close self-heals.
+# No timer. Information only: never a required check.
+name: PR touches cleanup
+on:
+  pull_request_target:
+    types: [closed]
+concurrency:
+  group: pr-touches-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  remove:
+    name: Remove touches file of a closed PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Remove touches/<pr>.json from branch pr-touches (no force, retry up to 5)
+        run: |
+          node scripts/wa-publish.mjs --mode append --branch pr-touches --remove "touches/${PR}.json" --max-tries 5 --message "Remove PR touches for closed PR number ${PR}"

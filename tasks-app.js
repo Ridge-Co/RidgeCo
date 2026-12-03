@@ -42,7 +42,16 @@
     });
     return b;
   }
-  var pure = { ulid: ulid, etToday: etToday, addDays: addDays, meterState: meterState, meterHtml: meterHtml, parseQuick: parseQuick, todayBuckets: todayBuckets };
+  /** Colours (Dec 1 2026): only #rrggbb is ever used; text colour is whichever of black or white reads best on it (WCAG relative luminance). */
+  function safeColor(c) { return /^#[0-9a-f]{6}$/i.test(c || '') ? String(c).toLowerCase() : ''; }
+  function textOn(c) {
+    var n = parseInt(c.slice(1), 16), ch = [n >> 16 & 255, n >> 8 & 255, n & 255].map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    var L = 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    return (L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? '#111827' : '#ffffff';   // contrast with black vs with white
+  }
+  function chipStyle(c) { c = safeColor(c); return c ? 'background:' + c + ';color:' + textOn(c) + ';' : ''; }
+  var SWATCHES = ['#6b7280', '#2563eb', '#0891b2', '#16a34a', '#ca8a04', '#f97316', '#dc2626', '#db2777', '#7c3aed', '#92400e'];
+  var pure = { safeColor: safeColor, textOn: textOn, chipStyle: chipStyle, ulid: ulid, etToday: etToday, addDays: addDays, meterState: meterState, meterHtml: meterHtml, parseQuick: parseQuick, todayBuckets: todayBuckets };
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; return; }
   root.TasksPure = pure;
 
@@ -96,6 +105,11 @@
     return fetch(API + path, { method: method, headers: h, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' }).then(function (r) { return r.text().then(function (t) { var j = null; try { j = JSON.parse(t); } catch (e) { j = null; } return { status: r.status, j: j }; }); });
   }
   function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 120); banner(); }
+  /** Background syncs must never redraw the page under someone who is typing (Dec 2 2026): a redraw replaces every input, so the text, cursor and keyboard were lost.
+   *  While a field has focus the redraw waits; it runs shortly after the person leaves the field (the delay lets a tap on a button land first). Nothing is skipped: the data is already saved. */
+  function editing() { var a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || !!(a && a.isContentEditable); }
+  function softRender() { if (editing()) { S.renderPending = true; return; } S.renderPending = false; render(); }
+  document.addEventListener('focusout', function () { if (S.renderPending) setTimeout(function () { if (S.renderPending && !editing()) { S.renderPending = false; render(); } }, 700); });
   function push() {
     if (pushing || !S.outbox.length || !S.session) return Promise.resolve();
     if (!navigator.onLine) { banner(); return Promise.resolve(); }
@@ -108,7 +122,7 @@
       var byId = {}; r.j.results.forEach(function (x) { byId[x.client_id] = x; });
       S.outbox = S.outbox.filter(function (m) { var x = byId[m.client_id]; if (!x) return true; if (x.ok) { if (x.row && S.rows[m.table]) { var row = x.row; S.rows[m.table][row.id] = row; } return false; } m.error = x.error; m.tries = (m.tries || 0) + 1; return m.tries < 5; });   // a refused mutation is dropped after 5 tries and reported, never retried forever
       r.j.results.forEach(function (x) { if (!x.ok) report('push_refused', x.error); });
-      S.failures = 0; S.syncState = 'ok'; S.lastSync = Date.now(); persistNow(); persist(); banner(); render(); if (S.outbox.length) schedulePush();
+      S.failures = 0; S.syncState = 'ok'; S.lastSync = Date.now(); persistNow(); persist(); banner(); softRender(); if (S.outbox.length) schedulePush();
     }).catch(function (e) { pushing = false; S.failures++; S.syncState = 'bad'; S.lastError = String(e.message || e); banner(); if (S.failures === 3) report('push_failing', S.lastError); setTimeout(push, Math.min(60000, 2000 * Math.pow(2, S.failures))); });
   }
   function pull() {
@@ -117,10 +131,10 @@
       if (r.status === 401) { S.session = ''; persist(); showLogin(); return; }
       if (r.status === 503 && r.j && r.j.store === false) { S.storeDown = true; render(); return; }
       if (!r.j || !r.j.tables) throw new Error('pull HTTP ' + r.status);
-      var pendingIds = {}; S.outbox.forEach(function (m) { pendingIds[m.table + ':' + m.id] = 1; });
-      TABLES.forEach(function (t) { (r.j.tables[t] || []).forEach(function (row) { if (!pendingIds[t + ':' + row.id]) S.rows[t][row.id] = row; }); });
-      (r.j.purged || []).forEach(function (p) { if (S.rows[p.table]) delete S.rows[p.table][p.id]; });
-      S.cursor = r.j.cursor; S.lastSync = Date.now(); S.syncState = 'ok'; S.failures = 0; persist(); banner(); render(); if (r.j.more) return pull();
+      var pendingIds = {}, changed = false; S.outbox.forEach(function (m) { pendingIds[m.table + ':' + m.id] = 1; });
+      TABLES.forEach(function (t) { (r.j.tables[t] || []).forEach(function (row) { if (!pendingIds[t + ':' + row.id]) { if (JSON.stringify(S.rows[t][row.id]) !== JSON.stringify(row)) changed = true; S.rows[t][row.id] = row; } }); });
+      (r.j.purged || []).forEach(function (p) { if (S.rows[p.table] && S.rows[p.table][p.id]) { changed = true; delete S.rows[p.table][p.id]; } });
+      S.cursor = r.j.cursor; S.lastSync = Date.now(); S.syncState = 'ok'; S.failures = 0; persist(); banner(); if (changed) softRender(); if (r.j.more) return pull();
     }).catch(function (e) { S.syncState = 'bad'; S.lastError = String(e.message || e); banner(); });
   }
   function pullLoop() {   // R27: 8 s while visible and active, 60 s while visible but idle, never while hidden
@@ -167,18 +181,19 @@
     var f = all('facets').filter(function (x) { return x.name === 'Free tags'; })[0]; if (!f) { f = { id: ulid() }; mutate('upsert', 'facets', f.id, { name: 'Free tags', single: 0, sort: 99 }); }
     var id = ulid(); mutate('upsert', 'tags', id, { facet_id: f.id, name: clean, sort: 99 }); return id;
   }
-  function tagPills(r) { return tagIdsOf(r).map(function (id) { return '<span class="tag">' + esc(tagName(id)) + '</span>'; }).join(''); }
+  function tagPills(r) { return tagIdsOf(r).filter(function (id) { var t = S.rows.tags[id]; return t && !t.hidden && !t.trashed_at; }).map(function (id) { var c = safeColor(S.rows.tags[id].color); return '<span class="tag' + (c ? ' colored' : '') + '"' + (c ? ' style="' + chipStyle(c) + '"' : '') + '>' + esc(tagName(id)) + '</span>'; }).join(''); }
   function taskRow(t) {
     var st = statusMap()[t.status_id] || {}, done = !!st.is_done, flag = t._pending ? '' : '';
-    var chips = (st.name && !done && st.name !== 'To do' ? '<span class="tag">' + esc(st.name) + '</span>' : '') + (t.due ? '<span class="tag">' + esc(t.due) + '</span>' : '') + (t.wo_ids ? '<span class="tag">' + esc(t.wo_ids) + '</span>' : '') + tagPills(t);
+    var showSt = st.name && !done && st.name !== 'To do', sc = safeColor(st.color);
+    var chips = (showSt ? '<span class="tag' + (sc ? ' colored' : '') + '" style="' + chipStyle(sc) + '">' + esc(st.name) + '</span>' : '') + (t.due ? '<span class="tag">' + esc(t.due) + '</span>' : '') + (t.wo_ids ? '<span class="tag">' + esc(t.wo_ids) + '</span>' : '') + tagPills(t);
     var err = S.outbox.some(function (m) { return m.id === t.id && m.tries >= 3; }) ? '<span class="dot" title="Not saved to the server yet"></span>' : '';
-    return '<div class="row" data-id="' + t.id + '" draggable="true"><button class="cb ' + (done ? 'on' : '') + '" data-act="tick" aria-label="Done"><i></i></button><div class="tt ' + (done ? 'done' : '') + '" data-act="edit">' + esc(t.title) + '<div>' + chips + '</div></div>' + err + '<button data-act="menu" aria-label="More">⋯</button></div>';
+    return '<div class="row' + (showSt && sc ? ' st' : '') + '" data-id="' + t.id + '"' + (showSt && sc ? ' style="border-left-color:' + sc + '"' : '') + ' draggable="true"><button class="cb ' + (done ? 'on' : '') + '" data-act="tick" aria-label="Done"><i></i></button><div class="tt ' + (done ? 'done' : '') + '" data-act="edit">' + esc(t.title) + '<div>' + chips + '</div></div>' + err + '<button data-act="menu" aria-label="More">⋯</button></div>';
   }
   function bindRows(scope) {
     scope.querySelectorAll('.row[data-id]').forEach(function (row) {
       var id = row.getAttribute('data-id');
       row.querySelector('[data-act=tick]').onclick = function () { var t = S.rows.tasks[id], st = statusMap()[t.status_id] || {}; var tgt = st.is_done ? (S.rows.statuses[t.prev_status_id] ? t.prev_status_id : todoStatus().id) : doneStatus().id; mutate('upsert', 'tasks', id, { status_id: tgt, completed_at: st.is_done ? null : Date.now(), prev_status_id: st.is_done ? t.prev_status_id : t.status_id }); render(); };
-      row.querySelector('[data-act=edit]').onclick = function () { var t = S.rows.tasks[id], v = prompt('Edit task', t.title); if (v != null && v.trim()) { mutate('upsert', 'tasks', id, { title: v.trim() }); render(); } };
+      row.querySelector('[data-act=edit]').onclick = function () { taskMenu(id); };
       row.querySelector('[data-act=menu]').onclick = function () { taskMenu(id); };
       row.ondragstart = function (e) { e.dataTransfer.setData('text/plain', id); };
       row.ondragover = function (e) { e.preventDefault(); };
@@ -186,17 +201,126 @@
     });
   }
   function reorder(fromId, beforeId) { var b = S.rows.tasks[beforeId], prev = live('tasks').filter(function (t) { return t.list_id === b.list_id && t.id !== fromId && (t.sort || 0) < (b.sort || 0); }).sort(function (x, y) { return y.sort - x.sort; })[0]; mutate('upsert', 'tasks', fromId, { sort: ((prev ? prev.sort : (b.sort || 0) - 1) + (b.sort || 0)) / 2 }); render(); }
+  /* ---------- sheet (bottom panel): task menu, status editor, tag editor ---------- */
+  function openSheet(html, bind) { var sh = $('sheet'); sh.innerHTML = '<div class="sheet-bg" data-close="1"></div><div class="sheet-body" role="dialog">' + html + '</div>'; sh.hidden = false; sh.querySelectorAll('[data-close]').forEach(function (b) { b.onclick = closeSheet; }); if (bind) bind(sh); }
+  function closeSheet() { var sh = $('sheet'); sh.hidden = true; sh.innerHTML = ''; render(); }
+  function sortedStatuses() { return all('statuses').filter(function (s) { return !s.hidden && !s.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; }); }
+  function pickChip(label, color, on, attrs) { var c = safeColor(color); return '<button class="pick' + (on ? ' on' : '') + '" ' + attrs + ' style="' + chipStyle(c) + '">' + esc(label) + '</button>'; }
+  /** The tag toggles for one item (task, note or project): every visible tag grouped by facet; tap to add or remove. A single-pick facet (Device) swaps. */
+  function tagToggles(table, id) {
+    var r = S.rows[table][id], cur = tagIdsOf(r);
+    return all('facets').filter(function (f) { return !f.hidden && !f.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; }).map(function (f) {
+      var ts = all('tags').filter(function (t) { return t.facet_id === f.id && !t.hidden && !t.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; });
+      if (!ts.length) return '';
+      return '<div class="muted" style="margin-top:6px">' + esc(f.name) + (f.single ? ' (pick one)' : '') + '</div>' + ts.map(function (t) { return pickChip(t.name, t.color, cur.indexOf(t.id) >= 0, 'data-tg="' + t.id + '"'); }).join('');
+    }).join('') || '<p class="muted">No tags yet. Add some under Settings.</p>';
+  }
+  function bindTagToggles(root, table, id, redraw) {
+    root.querySelectorAll('[data-tg]').forEach(function (b) { b.onclick = function () {
+      var tid = b.getAttribute('data-tg'), r = S.rows[table][id], ids = tagIdsOf(r), i = ids.indexOf(tid);
+      if (i >= 0) ids.splice(i, 1);
+      else { var f = S.rows.facets[(S.rows.tags[tid] || {}).facet_id]; if (f && f.single) ids = ids.filter(function (x) { return (S.rows.tags[x] || {}).facet_id !== f.id; }); ids.push(tid); }
+      mutate('upsert', table, id, { tag_ids: ids }); redraw();
+    }; });
+  }
+  function tagSheet(table, id) {
+    var title = (S.rows[table][id].title || S.rows[table][id].body || 'Item').slice(0, 60);
+    var draw = function () { openSheet('<h3>Tags</h3><div class="muted">' + esc(title) + '</div><div class="sheet-sec">' + tagToggles(table, id) + '</div><div class="sheet-actions"><button class="btn pri" data-close="1">Done</button></div>', function (sh) { bindTagToggles(sh, table, id, draw); }); };
+    draw();
+  }
   function taskMenu(id) {
-    var t = S.rows.tasks[id], opts = ['1 Status', '2 Due date', '3 Tags', '4 Move to list/project', '5 Move up', '6 Move down', '7 WO numbers', '8 Delete'];
-    var c = prompt(esc2(t.title) + '\n' + opts.join('\n'), '1'); if (!c) return; c = c.trim()[0];
-    if (c === '1') { var names = all('statuses').filter(function (s) { return !s.hidden; }).sort(function (a, b) { return a.sort - b.sort; }); var n = prompt(names.map(function (s, i) { return (i + 1) + ' ' + s.name; }).join('\n')); var s = names[Number(n) - 1]; if (s) { var f = { status_id: s.id, completed_at: s.is_done ? Date.now() : null }; if (/^waiting/i.test(s.name)) f.resurface_at = addDays(etToday(), Number(setting('resurface_days', 3))); mutate('upsert', 'tasks', id, f); } }
-    else if (c === '2') { var d = prompt('Due date (YYYY-MM-DD, empty clears)', t.due || ''); if (d != null) mutate('upsert', 'tasks', id, { due: d.trim() || null }); }
-    else if (c === '3') { var tg = prompt('Add tags (names, comma separated; # = new free tag)'); if (tg) { var ids = tagIdsOf(t); tg.split(',').forEach(function (x) { x = x.trim(); if (x) { var tid = freeTag(x); if (ids.indexOf(tid) < 0) ids.push(tid); } }); mutate('upsert', 'tasks', id, { tag_ids: ids }); } }
-    else if (c === '4') { var ls = live('lists'), ps = live('projects'); var pick = prompt(ls.map(function (l, i) { return 'L' + (i + 1) + ' ' + l.name; }).concat(ps.map(function (p, i) { return 'P' + (i + 1) + ' ' + p.title; })).join('\n'), ''); if (pick) { var k = pick.trim().toUpperCase(), i = Number(k.slice(1)) - 1; if (k[0] === 'L' && ls[i]) mutate('upsert', 'tasks', id, { list_id: ls[i].id, project_id: null }); if (k[0] === 'P' && ps[i]) mutate('upsert', 'tasks', id, { project_id: ps[i].id, list_id: ps[i].list_id }); } }
-    else if (c === '5' || c === '6') { var sib = live('tasks').filter(function (x) { return x.list_id === t.list_id && x.project_id === t.project_id; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); }); var ix = sib.findIndex(function (x) { return x.id === id; }), o = sib[ix + (c === '5' ? -1 : 1)]; if (o) mutate('upsert', 'tasks', id, { sort: ((o.sort || 0) + (sib[ix + (c === '5' ? -2 : 2)] ? sib[ix + (c === '5' ? -2 : 2)].sort : (o.sort + (c === '5' ? -1 : 1)))) / 2 }); }
-    else if (c === '7') { var w = prompt('WO numbers (e.g. WO-1130, WO-1131)', t.wo_ids || ''); if (w != null) mutate('upsert', 'tasks', id, { wo_ids: w.trim() }); }
-    else if (c === '8') { trash('tasks', id, 'Task'); return; }
-    render();
+    var draw = function () {
+      var t = S.rows.tasks[id], sm = statusMap();
+      var lists = live('lists'), projs = live('projects');
+      var moveOpts = '<option value="">(no list)</option>' + '<optgroup label="Lists">' + lists.map(function (l) { return '<option value="L:' + l.id + '"' + (t.list_id === l.id && !t.project_id ? ' selected' : '') + '>' + esc(l.name) + '</option>'; }).join('') + '</optgroup><optgroup label="Projects">' + projs.map(function (p) { return '<option value="P:' + p.id + '"' + (t.project_id === p.id ? ' selected' : '') + '>' + esc(p.title) + '</option>'; }).join('') + '</optgroup>';
+      var html = '<h3>' + esc(t.title) + '</h3>' +
+        '<div class="sheet-sec"><b>Title</b><input type="text" id="sh-title" value="' + esc(t.title) + '"></div>' +
+        '<div class="sheet-sec"><b>Status</b>' + sortedStatuses().map(function (s) { return pickChip(s.name, s.color, s.id === t.status_id, 'data-st="' + s.id + '"'); }).join('') + '</div>' +
+        '<div class="sheet-sec"><b>Due date</b><div style="display:flex;gap:8px"><input type="date" id="sh-due" value="' + esc(t.due || '') + '"><button class="btn" id="sh-nodue">Clear</button></div></div>' +
+        '<div class="sheet-sec"><b>Tags</b>' + tagToggles('tasks', id) + '</div>' +
+        '<div class="sheet-sec"><b>Move to</b><select id="sh-move">' + moveOpts + '</select></div>' +
+        '<div class="sheet-sec"><b>Work order numbers</b><input type="text" id="sh-wo" placeholder="WO-1130, WO-1131" value="' + esc(t.wo_ids || '') + '"></div>' +
+        '<div class="sheet-sec"><button class="menu-btn" id="sh-up">Move up <span>↑</span></button><button class="menu-btn" id="sh-down">Move down <span>↓</span></button><button class="menu-btn" id="sh-del" style="color:var(--t-red);border-color:var(--t-red)">Move to Trash <span>🗑</span></button></div>' +
+        '<div class="sheet-actions"><button class="btn pri" data-close="1">Done</button></div>';
+      openSheet(html, function (sh) {
+        sh.querySelector('#sh-title').onchange = function () { var v = this.value.trim(); if (v) mutate('upsert', 'tasks', id, { title: v }); };
+        sh.querySelectorAll('[data-st]').forEach(function (b) { b.onclick = function () { var s = sm[b.getAttribute('data-st')], f = { status_id: s.id, completed_at: s.is_done ? Date.now() : null }; if (/^waiting/i.test(s.name)) f.resurface_at = addDays(etToday(), Number(setting('resurface_days', 3))); mutate('upsert', 'tasks', id, f); draw(); }; });
+        sh.querySelector('#sh-due').onchange = function () { mutate('upsert', 'tasks', id, { due: this.value || null }); };
+        sh.querySelector('#sh-nodue').onclick = function () { mutate('upsert', 'tasks', id, { due: null }); draw(); };
+        bindTagToggles(sh, 'tasks', id, draw);
+        sh.querySelector('#sh-move').onchange = function () { var v = this.value; if (!v) mutate('upsert', 'tasks', id, { list_id: null, project_id: null }); else if (v[0] === 'L') mutate('upsert', 'tasks', id, { list_id: v.slice(2), project_id: null }); else { var p = S.rows.projects[v.slice(2)]; mutate('upsert', 'tasks', id, { project_id: p.id, list_id: p.list_id }); } };
+        sh.querySelector('#sh-wo').onchange = function () { mutate('upsert', 'tasks', id, { wo_ids: this.value.trim() }); };
+        sh.querySelector('#sh-up').onclick = function () { moveTask(id, -1); draw(); };
+        sh.querySelector('#sh-down').onclick = function () { moveTask(id, 1); draw(); };
+        sh.querySelector('#sh-del').onclick = function () { $('sheet').hidden = true; $('sheet').innerHTML = ''; trash('tasks', id, 'Task'); };
+      });
+    };
+    draw();
+  }
+  function moveTask(id, dir) {
+    var t = S.rows.tasks[id], sib = live('tasks').filter(function (x) { return x.list_id === t.list_id && x.project_id === t.project_id; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
+    var ix = sib.findIndex(function (x) { return x.id === id; }), o = sib[ix + dir]; if (!o) return;
+    var o2 = sib[ix + 2 * dir];   // the one beyond the neighbour (or a step past it at the end) so the item lands between them
+    mutate('upsert', 'tasks', id, { sort: ((o.sort || 0) + (o2 ? (o2.sort || 0) : (o.sort || 0) + dir)) / 2 });
+  }
+  /** Colour picker block used by the status and tag editors: quick swatches plus any colour (the round button opens the phone's colour picker). */
+  function colorBlock(cur, allowNone) {
+    var c = safeColor(cur);
+    return '<div class="colorrow">' + SWATCHES.map(function (x) { return '<button class="swatch' + (x === c ? ' on' : '') + '" data-sw="' + x + '" style="background:' + x + '" aria-label="Colour ' + x + '"></button>'; }).join('') + '<input type="color" id="ed-color" value="' + (c || '#6b7280') + '" aria-label="Pick any colour">' + (allowNone ? '<button class="btn" id="ed-nocolor">No colour</button>' : '') + '</div>';
+  }
+  function bindColorBlock(sh, st, onChange) {
+    var set = function (c) { st.color = c; var inp = sh.querySelector('#ed-color'); if (c && inp) inp.value = c; sh.querySelectorAll('[data-sw]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-sw') === c); }); onChange(); };
+    sh.querySelectorAll('[data-sw]').forEach(function (b) { b.onclick = function () { set(b.getAttribute('data-sw')); }; });
+    sh.querySelector('#ed-color').oninput = function () { set(this.value.toLowerCase()); };
+    var no = sh.querySelector('#ed-nocolor'); if (no) no.onclick = function () { set(''); };
+  }
+  function statusSheet(id) {
+    var cur = id ? S.rows.statuses[id] : null, st = { color: safeColor(cur && cur.color) || '#6b7280' };
+    openSheet('<h3>' + (cur ? 'Edit status' : 'New status') + '</h3><div class="sheet-sec"><b>Name</b><input type="text" id="ed-name" value="' + esc(cur ? cur.name : '') + '" maxlength="40" placeholder="e.g. Blocked"></div><div class="sheet-sec"><b>Colour</b>' + colorBlock(st.color, false) + '<div style="margin-top:8px"><span class="tag colored" id="ed-prev" style="font-size:14px">Preview</span></div></div>' +
+      '<div class="sheet-sec"><label><input type="checkbox" id="ed-done"' + (cur && cur.is_done ? ' checked' : '') + ' style="width:22px;height:22px;vertical-align:middle"> This status means DONE</label></div>' +
+      '<div class="sheet-actions"><button class="btn pri" id="ed-save">Save</button>' + (cur ? '<button class="btn danger" id="ed-remove">Remove</button>' : '') + '<button class="btn" data-close="1">Cancel</button></div><div class="err" id="ed-err"></div>', function (sh) {
+      var prev = function () { var p = sh.querySelector('#ed-prev'); p.textContent = sh.querySelector('#ed-name').value.trim() || 'Preview'; p.setAttribute('style', 'font-size:14px;' + chipStyle(st.color)); };
+      bindColorBlock(sh, st, prev); sh.querySelector('#ed-name').oninput = prev; prev();
+      sh.querySelector('#ed-save').onclick = function () {
+        var name = sh.querySelector('#ed-name').value.trim(), done = sh.querySelector('#ed-done').checked ? 1 : 0;
+        if (!name) { sh.querySelector('#ed-err').textContent = 'Give the status a name.'; return; }
+        if (all('statuses').some(function (x) { return !x.hidden && x.id !== id && x.name.toLowerCase() === name.toLowerCase(); })) { sh.querySelector('#ed-err').textContent = 'A status with that name already exists.'; return; }
+        if (cur) mutate('upsert', 'statuses', id, { name: name, color: st.color, is_done: done, is_active: done ? 0 : 1 });
+        else { var first = sortedStatuses().filter(function (x) { return x.is_done; })[0], last = sortedStatuses().slice(-1)[0]; mutate('upsert', 'statuses', ulid(), { name: name, color: st.color, sort: done ? (last ? last.sort + 1 : 1) : (first ? first.sort - 0.5 : (last ? last.sort + 1 : 1)), is_done: done, is_active: done ? 0 : 1 }); }
+        closeSheet();
+      };
+      var rm = sh.querySelector('#ed-remove'); if (rm) rm.onclick = function () {
+        var used = live('tasks').filter(function (t) { return t.status_id === id; }), others = sortedStatuses().filter(function (x) { return x.id !== id; });
+        if (!used.length) { mutate('upsert', 'statuses', id, { hidden: 1 }); closeSheet(); return; }
+        sh.querySelector('#ed-err').innerHTML = '';
+        var box = document.createElement('div'); box.className = 'sheet-sec';
+        box.innerHTML = '<b>' + used.length + ' task' + (used.length === 1 ? '' : 's') + ' use this status. Move them to:</b>' + others.map(function (x) { return pickChip(x.name, x.color, false, 'data-to="' + x.id + '"'); }).join('');
+        sh.querySelector('.sheet-body').appendChild(box);
+        box.querySelectorAll('[data-to]').forEach(function (b) { b.onclick = function () { used.forEach(function (t) { mutate('upsert', 'tasks', t.id, { status_id: b.getAttribute('data-to') }); }); mutate('upsert', 'statuses', id, { hidden: 1 }); closeSheet(); }; });
+      };
+    });
+  }
+  function facetSheet(id) {
+    var cur = id ? S.rows.facets[id] : null;
+    openSheet('<h3>' + (cur ? 'Edit facet' : 'New facet') + '</h3><div class="muted">A facet is a group of tags, like Area or Where.</div><div class="sheet-sec"><b>Name</b><input type="text" id="ed-name" value="' + esc(cur ? cur.name : '') + '" maxlength="40" placeholder="e.g. Season"></div><div class="sheet-sec"><label><input type="checkbox" id="ed-single"' + (cur && cur.single ? ' checked' : '') + ' style="width:22px;height:22px;vertical-align:middle"> Pick only ONE tag per item</label></div><div class="sheet-actions"><button class="btn pri" id="ed-save">Save</button><button class="btn" data-close="1">Cancel</button></div><div class="err" id="ed-err"></div>', function (sh) {
+      sh.querySelector('#ed-save').onclick = function () { var name = sh.querySelector('#ed-name').value.trim(); if (!name) { sh.querySelector('#ed-err').textContent = 'Give the facet a name.'; return; } var f = { name: name, single: sh.querySelector('#ed-single').checked ? 1 : 0 }; if (!cur) f.sort = 30; mutate('upsert', 'facets', id || ulid(), f); closeSheet(); };
+    });
+  }
+  function tagEditSheet(id, facetId) {
+    var cur = id ? S.rows.tags[id] : null, st = { color: safeColor(cur && cur.color) };
+    openSheet('<h3>' + (cur ? 'Edit tag' : 'New tag') + '</h3><div class="sheet-sec"><b>Name</b><input type="text" id="ed-name" value="' + esc(cur ? cur.name : '') + '" maxlength="40" placeholder="e.g. Winter"></div><div class="sheet-sec"><b>Colour (optional)</b>' + colorBlock(st.color, true) + '<div style="margin-top:8px"><span class="tag" id="ed-prev" style="font-size:14px">Preview</span></div></div>' +
+      '<div class="sheet-actions"><button class="btn pri" id="ed-save">Save</button>' + (cur ? '<button class="btn danger" id="ed-remove">Remove</button>' : '') + '<button class="btn" data-close="1">Cancel</button></div><div class="muted" style="margin-top:8px">' + (cur ? 'Renaming keeps this tag on everything that has it. Remove hides the tag from the pickers and the pills; you can undo right after.' : '') + '</div><div class="err" id="ed-err"></div>', function (sh) {
+      var prev = function () { var p = sh.querySelector('#ed-prev'); p.textContent = sh.querySelector('#ed-name').value.trim() || 'Preview'; p.className = 'tag' + (st.color ? ' colored' : ''); p.setAttribute('style', 'font-size:14px;' + chipStyle(st.color)); };
+      bindColorBlock(sh, st, prev); sh.querySelector('#ed-name').oninput = prev; prev();
+      sh.querySelector('#ed-save').onclick = function () {
+        var name = sh.querySelector('#ed-name').value.trim(); if (!name) { sh.querySelector('#ed-err').textContent = 'Give the tag a name.'; return; }
+        var fid = cur ? cur.facet_id : facetId;
+        if (all('tags').some(function (x) { return !x.hidden && x.id !== id && x.facet_id === fid && x.name.toLowerCase() === name.toLowerCase(); })) { sh.querySelector('#ed-err').textContent = 'That facet already has a tag with this name.'; return; }
+        var f = { name: name, color: st.color || null }; if (!cur) { f.facet_id = facetId; f.sort = 50; f.hidden = 0; }
+        mutate('upsert', 'tags', id || ulid(), f); closeSheet();
+      };
+      var rm = sh.querySelector('#ed-remove'); if (rm) rm.onclick = function () { mutate('upsert', 'tags', id, { hidden: 1 }); $('sheet').hidden = true; $('sheet').innerHTML = ''; render(); toast('Tag "' + cur.name + '" removed', function () { mutate('upsert', 'tags', id, { hidden: 0 }); render(); }); };
+    });
   }
   function esc2(s) { return String(s).replace(/\n/g, ' '); }
 
@@ -229,13 +353,13 @@
     var sm = statusMap(), notes = live('notes').filter(function (n) { return n.project_id === p.id; });
     var prompt2 = st.total && st.done === st.total ? '<div class="card">All steps are done. <button class="btn" id="closeproj">Close project</button> <span class="muted">or add more below.</span></div>' : '';
     return '<p><button class="btn noprint" id="back">← Projects</button></p><h2 id="ptitle" data-edit>' + esc(p.title) + '</h2><div class="meter">' + meterHtml(m) + '</div>' + prompt2 +
-      '<textarea id="pnotes" placeholder="Project notes" style="width:100%;min-height:80px;font-size:16px">' + esc(p.notes || '') + '</textarea>' +
+      '<div>' + tagPills(p) + ' <button class="chip noprint" data-tagsfor="projects:' + p.id + '">Tags</button></div><textarea id="pnotes" placeholder="Project notes" style="width:100%;min-height:80px;font-size:16px">' + esc(p.notes || '') + '</textarea>' +
       '<h2>Steps</h2><div id="rows">' + subs.map(taskRow).join('') + '</div><div class="bar noprint"><input id="newstep" placeholder="Add a step, then Enter"></div>' +
       '<h2>Notes</h2>' + (notes.length ? notes.map(function (n) { return '<div class="card">' + esc(n.body) + '</div>'; }).join('') : '<p class="muted">Linked notes show here.</p>') + '<p><button class="btn noprint" id="delproj">Move project to Trash</button></p>';
   }
   function viewNotes() {
     var ns = live('notes').filter(function (n) { return !n.archived_at; }).sort(function (a, b) { return (b.pinned || 0) - (a.pinned || 0) || (b.updated || 0) - (a.updated || 0); });
-    return '<h2>Notes</h2>' + (ns.length ? '<div class="grid">' + ns.map(function (n) { return '<div class="card" data-note="' + n.id + '" style="' + (n.color ? 'background:' + esc(n.color) : '') + '"><input class="nt" value="' + esc(n.title || '') + '" placeholder="Title" style="width:100%;border:0;font-weight:700;font-size:16px;background:none"><textarea class="nb">' + esc(n.body || '') + '</textarea><div>' + tagPills(n) + '</div><div class="row noprint" style="border:0"><button data-n="copy">Copy</button><button data-n="pin">' + (n.pinned ? 'Unpin' : 'Pin') + '</button><button data-n="task">→ Task</button><button data-n="del">Delete</button></div></div>'; }).join('') + '</div>' : '<p class="muted">No notes yet. Paste anything in the bar above and press Enter.</p>');
+    return '<h2>Notes</h2>' + (ns.length ? '<div class="grid">' + ns.map(function (n) { return '<div class="card" data-note="' + n.id + '" style="' + (n.color ? 'background:' + esc(n.color) : '') + '"><input class="nt" value="' + esc(n.title || '') + '" placeholder="Title" style="width:100%;border:0;font-weight:700;font-size:16px;background:none"><textarea class="nb">' + esc(n.body || '') + '</textarea><div>' + tagPills(n) + '</div><div class="row noprint" style="border:0"><button data-n="copy">Copy</button><button data-n="pin">' + (n.pinned ? 'Unpin' : 'Pin') + '</button><button data-n="task">→ Task</button><button data-n="tags">Tags</button><button data-n="del">Delete</button></div></div>'; }).join('') + '</div>' : '<p class="muted">No notes yet. Paste anything in the bar above and press Enter.</p>');
   }
   function searchLocal(q, archived) {
     var toks = q.toLowerCase().split(/\s+/).filter(Boolean), sm = statusMap();
@@ -268,8 +392,9 @@
   }
   function viewSettings() {
     var sts = all('statuses').filter(function (s) { return !s.hidden; }).sort(function (a, b) { return a.sort - b.sort; });
-    var h = '<h2>Settings</h2><h2>Statuses</h2>' + sts.map(function (s) { return '<div class="row"><span class="tag" style="background:' + esc(s.color) + ';color:#fff">' + esc(s.name) + '</span><span class="muted">' + (s.is_done ? 'counts as done' : '') + '</span><span style="flex:1"></span><button data-hide-status="' + s.id + '">Remove</button></div>'; }).join('') + '<p><button class="btn" id="addstatus">+ Add status</button></p>';
-    h += '<h2>Facets & tags</h2>' + all('facets').filter(function (f) { return !f.hidden; }).sort(function (a, b) { return a.sort - b.sort; }).map(function (f) { return '<div class="card"><b>' + esc(f.name) + '</b>' + (f.single ? ' <span class="muted">(pick one)</span>' : '') + '<div>' + all('tags').filter(function (t) { return t.facet_id === f.id && !t.hidden; }).map(function (t) { return '<span class="tag">' + esc(t.name) + '</span>'; }).join('') + '</div><button data-addtag="' + f.id + '">+ Tag</button></div>'; }).join('') + '<p><button class="btn" id="addfacet">+ Add facet</button></p>';
+    var h = '<h2>Appearance</h2><div class="card"><div class="muted" style="margin-bottom:6px">Auto turns dark at 7pm and back to light at 6am (Eastern).</div>' + ['auto', 'light', 'dark'].map(function (m) { return '<button class="chip ' + (window.TasksTheme && TasksTheme.get() === m ? 'on' : '') + '" data-theme="' + m + '">' + ({ auto: 'Auto', light: 'Light', dark: 'Dark' }[m]) + '</button>'; }).join('') + '</div>';
+    h += '<h2>Statuses</h2><p class="muted">Tap a status to rename it or change its colour.</p>' + sts.map(function (s) { return '<div class="row"><button class="tag colored" style="min-height:36px;font-size:14px;' + chipStyle(s.color) + '" data-edit-status="' + s.id + '">' + esc(s.name) + '</button><span class="muted">' + (s.is_done ? 'counts as done' : '') + '</span></div>'; }).join('') + '<p><button class="btn" id="addstatus">+ Add status</button></p>';
+    h += '<h2>Facets & tags</h2><p class="muted">Tap a tag to rename it, change its colour or remove it. Tap a facet name to rename it.</p>' + all('facets').filter(function (f) { return !f.hidden && !f.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; }).map(function (f) { return '<div class="card"><button class="menu-btn" style="margin-bottom:6px" data-edit-facet="' + f.id + '"><b>' + esc(f.name) + '</b>' + (f.single ? '<span class="muted">pick one</span>' : '<span class="muted">edit</span>') + '</button><div>' + all('tags').filter(function (t) { return t.facet_id === f.id && !t.hidden && !t.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; }).map(function (t) { var c = safeColor(t.color); return '<button class="pick" style="' + chipStyle(c) + '" data-edit-tag="' + t.id + '">' + esc(t.name) + '</button>'; }).join('') + '</div><p><button class="btn" data-addtag="' + f.id + '">+ Tag</button></p></div>'; }).join('') + '<p><button class="btn" id="addfacet">+ Add facet</button></p>';
     h += '<h2>Lists</h2>' + live('lists').map(function (l) { return '<div class="row"><div class="tt">' + esc(l.name) + '</div><label class="muted"><input type="checkbox" data-gl="' + l.id + '" ' + (l.show_google ? 'checked' : '') + '> Show in Google Tasks</label></div>'; }).join('') + '<p><button class="btn" id="newlist2">+ List</button></p>';
     h += '<h2>Automation numbers</h2>' + [['resurface_days', 'Follow-up after (days) when Waiting'], ['stale_days', 'Sweep: untouched for (days)'], ['archive_days', 'Archive Done after (days)'], ['stuck_days', 'Project is stuck after (days)']].map(function (x) { return '<div class="row"><div class="tt">' + x[1] + '</div><input type="number" data-set="' + x[0] + '" value="' + esc(setting(x[0], '')) + '" style="width:80px;min-height:44px;font-size:16px"></div>'; }).join('');
     h += '<h2>Sync health</h2><div id="health" class="card muted">Loading…</div><p><button class="btn" id="connect">Connect Google Tasks</button> <button class="btn" id="applyimp">Apply import</button></p>';
@@ -304,6 +429,7 @@
       c.querySelector('.nt').oninput = save; c.querySelector('.nb').oninput = save;
       c.querySelectorAll('[data-n]').forEach(function (b) { b.onclick = function () { var a = b.getAttribute('data-n'), n = S.rows.notes[id];
         if (a === 'copy') { var txt = (n.title ? n.title + '\n' : '') + n.body; (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { toast('Copied'); }, function () { var ta = c.querySelector('.nb'); ta.select(); document.execCommand('copy'); toast('Copied'); }); }
+        else if (a === 'tags') tagSheet('notes', id);
         else if (a === 'pin') { mutate('upsert', 'notes', id, { pinned: n.pinned ? 0 : 1 }); render(); }
         else if (a === 'task') { var t0 = todoStatus(); mutate('upsert', 'tasks', ulid(), { title: (n.title || n.body.split('\n')[0]).slice(0, 200), notes: n.body, status_id: t0 && t0.id, tag_ids: n.tag_ids, source: 'note:' + id }); mutate('trash', 'notes', id); render(); toast('Converted to a task'); }
         else if (a === 'del') trash('notes', id, 'Note'); }; });
@@ -312,25 +438,36 @@
     m.querySelectorAll('[data-ftag]').forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-ftag'), i = S.filters.tagIds.indexOf(id); if (i >= 0) S.filters.tagIds.splice(i, 1); else S.filters.tagIds.push(id); render(); }; });
     m.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { mutate('upsert', 'tasks', b.getAttribute('data-open'), { opened_at: Date.now() }); render(); }; });
     m.querySelectorAll('[data-fu]').forEach(function (d) { var id = d.getAttribute('data-fu'), bs = d.querySelectorAll('button'); bs[0].onclick = function () { mutate('upsert', 'tasks', id, { status_id: doneStatus().id, completed_at: Date.now() }); render(); }; bs[1].onclick = function () { mutate('upsert', 'tasks', id, { resurface_at: addDays(etToday(), 3) }); render(); }; bs[2].onclick = function () { mutate('upsert', 'tasks', id, { resurface_at: addDays(etToday(), Number(setting('resurface_days', 3))) }); render(); }; });
-    if ($('addstatus')) $('addstatus').onclick = function () { var n = prompt('Status name'); if (n && n.trim()) { var d = confirm('Does this status mean DONE? (OK = yes, Cancel = no)'); mutate('upsert', 'statuses', ulid(), { name: n.trim(), color: '#6b7280', sort: 20, is_done: d ? 1 : 0, is_active: d ? 0 : 1 }); render(); } };
-    m.querySelectorAll('[data-hide-status]').forEach(function (b) { b.onclick = function () { var id = b.getAttribute('data-hide-status'), used = live('tasks').filter(function (t) { return t.status_id === id; }).length, others = all('statuses').filter(function (s) { return s.id !== id && !s.hidden; }); if (used) { var to = prompt(used + ' tasks use this status. Move them to which?\n' + others.map(function (s, i) { return (i + 1) + ' ' + s.name; }).join('\n')); var s2 = others[Number(to) - 1]; if (!s2) return; live('tasks').filter(function (t) { return t.status_id === id; }).forEach(function (t) { mutate('upsert', 'tasks', t.id, { status_id: s2.id }); }); } mutate('upsert', 'statuses', id, { hidden: 1 }); render(); }; });
-    if ($('addfacet')) $('addfacet').onclick = function () { var n = prompt('Facet name (e.g. Season)'); if (n && n.trim()) { mutate('upsert', 'facets', ulid(), { name: n.trim(), single: confirm('Pick only ONE tag per item in this facet? (OK = yes)') ? 1 : 0, sort: 30 }); render(); } };
-    m.querySelectorAll('[data-addtag]').forEach(function (b) { b.onclick = function () { var n = prompt('Tag name'); if (n && n.trim()) { mutate('upsert', 'tags', ulid(), { facet_id: b.getAttribute('data-addtag'), name: n.trim(), sort: 50 }); render(); } }; });
     m.querySelectorAll('[data-gl]').forEach(function (c) { c.onchange = function () { mutate('upsert', 'lists', c.getAttribute('data-gl'), { show_google: c.checked ? 1 : 0 }); }; });
     m.querySelectorAll('[data-set]').forEach(function (i) { i.onchange = function () { mutate('upsert', 'settings', i.getAttribute('data-set'), { value: i.value }); }; });
     if ($('connect')) $('connect').onclick = function () { api('POST', '/tasks/settings/connect').then(function (r) { if (r.j && r.j.code) window.open(CONNECT_URL + '?connect=' + r.j.code, '_blank'); else toast('Could not start connect: ' + (r.j && r.j.error)); }); };
     if ($('applyimp')) $('applyimp').onclick = function () { if (!confirm('Apply the import? Check the counts under Sync health first.')) return; api('POST', '/tasks/settings/apply-import').then(function (r) { toast(r.j && r.j.ok ? (r.j.match ? 'Import applied. Bridge is on.' : 'Imported, but the counts do not match. Check Sync health.') : 'Failed: ' + (r.j && r.j.error)); pull(); }); };
     if ($('logout')) $('logout').onclick = function () { api('POST', '/tasks/auth/logout').then(function () { S.session = ''; persist(); showLogin(); }); };
     if ($('chpw')) $('chpw').onclick = function () { var o = prompt('Current password'); if (!o) return; var n = prompt('New password (10+ characters)'); if (!n) return; api('POST', '/tasks/auth/change-password', { old_password: o, password: n }).then(function (r) { toast(r.j && r.j.ok ? 'Password changed' : 'Failed: ' + (r.j && r.j.error)); }); };
+    if ($('addstatus')) $('addstatus').onclick = function () { statusSheet(null); };
+    m.querySelectorAll('[data-edit-status]').forEach(function (b) { b.onclick = function () { statusSheet(b.getAttribute('data-edit-status')); }; });
+    if ($('addfacet')) $('addfacet').onclick = function () { facetSheet(null); };
+    m.querySelectorAll('[data-edit-facet]').forEach(function (b) { b.onclick = function () { facetSheet(b.getAttribute('data-edit-facet')); }; });
+    m.querySelectorAll('[data-addtag]').forEach(function (b) { b.onclick = function () { tagEditSheet(null, b.getAttribute('data-addtag')); }; });
+    m.querySelectorAll('[data-edit-tag]').forEach(function (b) { b.onclick = function () { tagEditSheet(b.getAttribute('data-edit-tag')); }; });
+    m.querySelectorAll('[data-theme]').forEach(function (b) { b.onclick = function () { TasksTheme.set(b.getAttribute('data-theme')); render(); }; });
+    m.querySelectorAll('[data-tagsfor]').forEach(function (b) { b.onclick = function () { var x = b.getAttribute('data-tagsfor').split(':'); tagSheet(x[0], x[1]); }; });
     if (S.route === 'settings') loadSettingsExtras();
     bindQuick();
   }
   var NAV = [['today', 'Today'], ['lists', 'Lists'], ['projects', 'Projects'], ['notes', 'Notes'], ['search', 'Search'], ['settings', 'Settings']];
+  var ICONS = {   // small line icons so each menu item looks like its own button, not plain text
+    today: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    lists: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>',
+    projects: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    notes: '<path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4M8 12h8M8 16h6"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>' };
   function render() {
     if (S.storeDown) { var f = $('full'); f.hidden = false; f.innerHTML = '<div><h2>Tasks is not available</h2><p>The Tasks store is not connected on the server. The problem was reported automatically. Your changes are safe on this device.</p><button class="btn" onclick="location.reload()">Try again</button></div>'; return; }
     if (!S.session) return;
     $('full').hidden = true; var nav = $('nav'); nav.hidden = false;
-    nav.innerHTML = NAV.map(function (n) { return '<button data-r="' + n[0] + '" class="' + (S.route === n[0] ? 'on' : '') + '">' + n[1] + '</button>'; }).join('');
+    nav.innerHTML = NAV.map(function (n) { return '<button data-r="' + n[0] + '" class="' + (S.route === n[0] ? 'on' : '') + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[n[0]] + '</svg><span>' + n[1] + '</span></button>'; }).join('');
     nav.querySelectorAll('button').forEach(function (b) { b.onclick = function () { S.route = b.getAttribute('data-r'); S.projectId = null; location.hash = S.route; render(); }; });
     var focusQ = document.activeElement && document.activeElement.id === 'qa' ? $('qa').value : null;
     var body = { today: viewToday, lists: viewLists, projects: viewProjects, notes: viewNotes, search: viewSearch, settings: viewSettings }[S.route]();

@@ -113,7 +113,7 @@ const primeState = (store) => { store.tabs.get('Config').push(['Scheduler_State'
 // registry shape
 {
   const names = P.SCHED_JOBS.map(j => j.name);
-  t('registry priority order', JSON.stringify(names) === JSON.stringify(['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'ai_credit_probe', 'queue_sync', 'daily_digest', 'daily_receipts', 'daily_receipts_post', 'daily_turnover', 'daily_qb_sync', 'sms_delivery_check', 'twilio_balance_log', 'review_mon', 'review_wed', 'ar_report_mon', 'hub_impr_mon', 'hub_impr_thu', 'hub_impr_daily', 'str_digest_mon', 'str_digest_wed', 'str_digest_fri']), names);
+  t('registry priority order', JSON.stringify(names) === JSON.stringify(['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'ai_credit_probe', 'queue_sync', 'activity_flush', 'daily_digest', 'daily_receipts', 'daily_receipts_post', 'daily_turnover', 'daily_qb_sync', 'sms_delivery_check', 'twilio_balance_log', 'review_mon', 'review_wed', 'ar_report_mon', 'hub_impr_mon', 'hub_impr_thu', 'hub_impr_daily', 'str_digest_mon', 'str_digest_wed', 'str_digest_fri', 'overnight_heartbeat']), names);
   t('registry names unique', new Set(names).size === names.length);
   const dw = P.SCHED_JOBS.find(j => j.name === 'door_watchdog'), sw = P.SCHED_JOBS.find(j => j.name === 'sweep');
   t('15-minute jobs gate at >=14 min', dw.every_min === 14 && sw.every_min === 14);
@@ -178,20 +178,20 @@ t('ar_report_mon waits for 09:00 ET', due('ar_report_mon', {}, '2026-10-12T12:59
 // priority order with everything due
 {
   const names = P.schedDueJobs(S0(), iso('2026-10-12T14:00:00Z'), P.SCHED_JOBS, {}).map(d => d.name);
-  t('priority order when everything is due (Monday 10am ET): daily/weekly jobs first, then the 15-minute jobs, array order inside each', names.join() === 'daily_digest,daily_receipts,daily_receipts_post,daily_turnover,daily_qb_sync,sms_delivery_check,twilio_balance_log,review_mon,ar_report_mon,hub_impr_mon,hub_impr_daily,str_digest_mon,door_watchdog,sweep,sweep_work,sweep_checks,insp_guard,str_cleaning,followup_sweep,insp_shift_reminders,queue_sync', names.join());
+  t('priority order when everything is due (Monday 10am ET): daily/weekly jobs first, then the 15-minute jobs, array order inside each', names.join() === 'daily_digest,daily_receipts,daily_receipts_post,daily_turnover,daily_qb_sync,sms_delivery_check,twilio_balance_log,review_mon,ar_report_mon,hub_impr_mon,hub_impr_daily,str_digest_mon,overnight_heartbeat,door_watchdog,sweep,sweep_work,sweep_checks,insp_guard,str_cleaning,followup_sweep,insp_shift_reminders,queue_sync,activity_flush', names.join());
   // Oct 14 2026 incident: the six 15-minute jobs filled every tick's time share, so no daily/weekly job ever ran. A due daily
   // job must now come BEFORE every due interval job, and interval jobs still run once the dailies are done or backing off.
   const wed = P.schedDueJobs(S0(), iso('2026-10-14T19:00:00Z'), P.SCHED_JOBS, {}).map(d => d.name);   // Wed 3pm ET, nothing has ever run
-  const firstInterval = wed.findIndex(n => ['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'queue_sync'].includes(n));
-  t('Wed 3pm, nothing ever run: every daily/weekly job is ahead of every interval job', firstInterval === wed.length - 9 && wed.slice(0, firstInterval).every(n => !['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'queue_sync'].includes(n)) && wed.includes('review_wed') && wed.includes('str_digest_wed'), wed.join());
-  const done = S0(); for (const n of ['daily_digest', 'daily_receipts', 'daily_receipts_post', 'daily_turnover', 'daily_qb_sync', 'sms_delivery_check', 'twilio_balance_log', 'hub_impr_daily', 'review_wed', 'str_digest_wed']) done.jobs[n] = { last_key: '2026-10-14', last_status: 'ok', last_ok: '2026-10-14T19:00:00.000Z', last_end: '2026-10-14T19:00:00.000Z' };
+  const firstInterval = wed.findIndex(n => ['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'queue_sync', 'activity_flush'].includes(n));
+  t('Wed 3pm, nothing ever run: every daily/weekly job is ahead of every interval job', firstInterval === wed.length - 10 && wed.slice(0, firstInterval).every(n => !['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'queue_sync', 'activity_flush'].includes(n)) && wed.includes('review_wed') && wed.includes('str_digest_wed'), wed.join());
+  const done = S0(); for (const n of ['daily_digest', 'daily_receipts', 'daily_receipts_post', 'daily_turnover', 'daily_qb_sync', 'sms_delivery_check', 'twilio_balance_log', 'hub_impr_daily', 'review_wed', 'str_digest_wed', 'overnight_heartbeat']) done.jobs[n] = { last_key: '2026-10-14', last_status: 'ok', last_ok: '2026-10-14T19:00:00.000Z', last_end: '2026-10-14T19:00:00.000Z' };
   const after = P.schedDueJobs(done, iso('2026-10-14T19:05:00Z'), P.SCHED_JOBS, {}).map(d => d.name);
-  t('once the daily/weekly jobs are done the interval jobs run in their usual order', after.join() === 'door_watchdog,sweep,sweep_work,sweep_checks,insp_guard,str_cleaning,followup_sweep,insp_shift_reminders,queue_sync', after.join());
+  t('once the daily/weekly jobs are done the interval jobs run in their usual order', after.join() === 'door_watchdog,sweep,sweep_work,sweep_checks,insp_guard,str_cleaning,followup_sweep,insp_shift_reminders,queue_sync,activity_flush', after.join());
   const backoff = S0(); backoff.jobs.daily_qb_sync = { attempts: { key: '2026-10-14', n: 1 }, last_end: '2026-10-14T19:00:00.000Z', last_start: '2026-10-14T18:59:00.000Z', last_status: 'failed' };
   const bo = P.schedDueJobs(backoff, iso('2026-10-14T19:05:00Z'), P.SCHED_JOBS, {}).map(d => d.name);
   t('a failed daily job in its retry back-off does not block anything (not due until the gap passes)', !bo.includes('daily_qb_sync') && bo.includes('str_cleaning'), bo.join());
   const early = P.schedDueJobs(S0(), iso('2026-10-14T09:00:00Z'), P.SCHED_JOBS, {}).map(d => d.name);   // Wed 05:00 EDT: only the interval jobs
-  t('before 7am ET only the 15-minute jobs (plus the midnight QuickBooks batch, catching up) are due', early.join() === 'daily_receipts_post,door_watchdog,sweep,sweep_work,sweep_checks,insp_guard,str_cleaning,followup_sweep,insp_shift_reminders,queue_sync', early.join());
+  t('before 7am ET only the 15-minute jobs (plus the midnight QuickBooks batch, catching up) are due', early.join() === 'daily_receipts_post,door_watchdog,sweep,sweep_work,sweep_checks,insp_guard,str_cleaning,followup_sweep,insp_shift_reminders,queue_sync,activity_flush', early.join());
   t('only[] restricts', P.schedDueJobs(S0(), iso('2026-10-12T14:00:00Z'), P.SCHED_JOBS, { only: ['sweep'] }).map(d => d.name).join() === 'sweep');
 }
 // schedStatus overdue logic
@@ -199,7 +199,7 @@ t('ar_report_mon waits for 09:00 ET', due('ar_report_mon', {}, '2026-10-12T12:59
   const now = iso('2026-10-12T16:00:00Z');   // Monday 12:00 ET
   const mins = (m) => new Date(now.getTime() - m * 60000).toISOString();
   const fresh = S0(); fresh.last_tick = mins(3);
-  for (const n of ['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'queue_sync']) fresh.jobs[n] = { last_start: mins(5), last_end: mins(4), last_ok: mins(4), last_status: 'ok' };
+  for (const n of ['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'queue_sync', 'activity_flush']) fresh.jobs[n] = { last_start: mins(5), last_end: mins(4), last_ok: mins(4), last_status: 'ok' };
   for (const n of ['daily_digest', 'daily_receipts', 'daily_receipts_post', 'daily_turnover', 'daily_qb_sync', 'sms_delivery_check', 'twilio_balance_log']) fresh.jobs[n] = { last_start: mins(300), last_end: mins(299), last_ok: mins(299), last_key: '2026-10-12', last_status: 'ok' };
   for (const n of ['review_mon', 'ar_report_mon', 'hub_impr_mon', 'hub_impr_daily', 'str_digest_mon']) fresh.jobs[n] = { last_end: mins(200), last_ok: mins(200), last_key: '2026-10-12', last_status: 'ok' };
   const s = P.schedStatus(fresh, now, P.SCHED_JOBS);
@@ -715,7 +715,7 @@ for (const N of [2, 5, 8]) {
 // SEEDED as done (the old crons / a person already ran them), 15-minute jobs run at once, and later slots run normally.
 const DAILY5 = ['daily_digest', 'daily_receipts', 'daily_turnover', 'daily_qb_sync', 'sms_delivery_check', 'twilio_balance_log'];   // (name kept; six dailies at 07:00 ET. daily_receipts_post is NOT here: since Nov 17 2026 it runs at 00:00 ET, see MIDNIGHT below)
 const DAILY_SEEDED = ['daily_digest', 'daily_receipts', 'daily_receipts_post', 'daily_turnover', 'daily_qb_sync', 'sms_delivery_check', 'twilio_balance_log'];   // registry order, incl. the midnight QuickBooks batch
-const INTERVAL5 = ['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'queue_sync'];
+const INTERVAL5 = ['door_watchdog', 'sweep', 'sweep_work', 'sweep_checks', 'insp_guard', 'str_cleaning', 'followup_sweep', 'insp_shift_reminders', 'queue_sync', 'activity_flush'];
 // Drain one "tick" the way the Apps Script does: call until more=false. Returns { ran, first } (first = the first response).
 const drain = async (L, c, extra) => {
   const ran = []; let first = null;
@@ -732,13 +732,13 @@ const drain = async (L, c, extra) => {
   const store = makeStore(), L = load(store), c = clock(Date.parse('2026-10-13T01:00:00Z'));
   const a = await drain(L, c);
   t('first tick Mon 21:00 ET runs ONLY the five 15-minute jobs', a.ran.join() === INTERVAL5.join(), a.ran);
-  t('first tick reports first_run + seeded:[the 5 dailies and the two Monday weeklies]', a.first.body.first_run === true && a.first.body.seeded.join() === [...DAILY_SEEDED, 'review_mon', 'ar_report_mon', 'hub_impr_mon', 'hub_impr_daily', 'str_digest_mon'].join(), a.first.body);
+  t('first tick reports first_run + seeded:[the 5 dailies and the two Monday weeklies]', a.first.body.first_run === true && a.first.body.seeded.join() === [...DAILY_SEEDED, 'review_mon', 'ar_report_mon', 'hub_impr_mon', 'hub_impr_daily', 'str_digest_mon', 'overnight_heartbeat'].join(), a.first.body);
   const s = stateOf(store);
   t('seeded jobs carry last_key = today (ET), last_status seeded, last_seeded:true and NO forged last_ok / last_start', ['daily_digest', 'review_mon', 'ar_report_mon'].every(n => s.jobs[n].last_key === '2026-10-12' && s.jobs[n].last_status === 'seeded' && s.jobs[n].last_seeded === true && !s.jobs[n].last_ok && !s.jobs[n].last_start), s.jobs.daily_digest);
   t('review_wed (Wednesday job) is not seeded on a Monday (it only gets the grace stamp)', !s.jobs.review_wed || (!s.jobs.review_wed.last_key && !s.jobs.review_wed.last_seeded), s.jobs.review_wed);
-  t('state records the seeding summary', s.seeded && s.seeded.jobs.length === 12 && !!s.seeded.at);
+  t('state records the seeding summary', s.seeded && s.seeded.jobs.length === 13 && !!s.seeded.at);
   const st = L.schedStatus(s, new Date(c.v), L.SCHED_JOBS);
-  t('/cron/status shows seeded jobs as seeded, not overdue; top-level seeded summary present', st.seeded && st.seeded.jobs.length === 12 && st.jobs.daily_digest.seeded === true && st.jobs.daily_digest.last_ok === null && !st.overdue.includes('daily_digest') && !st.overdue.includes('review_mon'), st.overdue);
+  t('/cron/status shows seeded jobs as seeded, not overdue; top-level seeded summary present', st.seeded && st.seeded.jobs.length === 13 && st.jobs.daily_digest.seeded === true && st.jobs.daily_digest.last_ok === null && !st.overdue.includes('daily_digest') && !st.overdue.includes('review_mon'), st.overdue);
   c.v += 20 * 60000;
   const b = await drain(L, c);
   t('second tick does NOT reseed (no seeded / first_run fields) and the dailies stay quiet', b.first.body.seeded === undefined && b.first.body.first_run === undefined && b.ran.every(n => INTERVAL5.includes(n)), b);
@@ -774,7 +774,7 @@ const drain = async (L, c, extra) => {
   // mid-morning first tick (Mon 08:45 ET): dailies + review_mon seeded, ar_report_mon (09:00) still to come
   const store = makeStore(), L = load(store), c = clock(Date.parse('2026-10-12T12:45:00Z'));
   const a = await drain(L, c);
-  t('first tick Mon 08:45 ET: seeds the dailies + review_mon but NOT ar_report_mon', a.first.body.seeded.join() === [...DAILY_SEEDED, 'review_mon', 'hub_impr_mon', 'hub_impr_daily', 'str_digest_mon'].join(), a.first.body.seeded);
+  t('first tick Mon 08:45 ET: seeds the dailies + review_mon but NOT ar_report_mon', a.first.body.seeded.join() === [...DAILY_SEEDED, 'review_mon', 'hub_impr_mon', 'hub_impr_daily', 'str_digest_mon', 'overnight_heartbeat'].join(), a.first.body.seeded);
   c.v = Date.parse('2026-10-12T13:00:00Z');
   const b = await drain(L, c);
   t('...and ar_report_mon then runs at 09:00 ET while the seeded ones stay quiet', b.ran.includes('ar_report_mon') && !b.ran.includes('review_mon') && !b.ran.some(n => DAILY5.includes(n)), b.ran);
@@ -783,7 +783,7 @@ const drain = async (L, c, extra) => {
   // DST: fall-back day, Monday Nov 2 2026 is EST (UTC-5): 13:29Z = 08:29 EST
   const store = makeStore(), L = load(store), c = clock(Date.parse('2026-11-02T13:29:00Z'));
   const a = await drain(L, c);
-  t('DST (EST): first tick 08:29 EST seeds the dailies only (review_mon is 08:30 EST)', a.first.body.seeded.join() === [...DAILY_SEEDED, 'hub_impr_mon', 'hub_impr_daily', 'str_digest_mon'].join() && a.ran.join() === INTERVAL5.join(), a.first.body.seeded);
+  t('DST (EST): first tick 08:29 EST seeds the dailies only (review_mon is 08:30 EST)', a.first.body.seeded.join() === [...DAILY_SEEDED, 'hub_impr_mon', 'hub_impr_daily', 'str_digest_mon', 'overnight_heartbeat'].join() && a.ran.join() === INTERVAL5.join(), a.first.body.seeded);
   c.v = Date.parse('2026-11-02T13:30:00Z');
   t('DST (EST): review_mon runs at 13:30Z = 08:30 EST', (await drain(L, c)).ran.includes('review_mon'));
   c.v = Date.parse('2026-11-02T14:00:00Z');
@@ -793,18 +793,18 @@ const drain = async (L, c, extra) => {
   // DST: spring-forward day, Sunday Mar 8 2026 is EDT after 2am (UTC-4): 10:59Z = 06:59 EDT, 11:00Z = 07:00 EDT
   const store = makeStore(), L = load(store), c = clock(Date.parse('2026-03-08T10:59:00Z'));
   const a = await drain(L, c);
-  t('DST (spring-forward day): first tick 06:59 EDT seeds only the midnight job', a.first.body.seeded.join() === 'daily_receipts_post' && a.ran.join() === INTERVAL5.join());
+  t('DST (spring-forward day): first tick 06:59 EDT seeds only the midnight job and the 06:45 heartbeat', a.first.body.seeded.join() === 'daily_receipts_post,overnight_heartbeat' && a.ran.join() === INTERVAL5.join());
   c.v = Date.parse('2026-03-08T11:00:00Z');
   t('DST (spring-forward day): dailies run at 07:00 EDT (11:00Z), not an hour later', (await drain(L, c)).ran.filter(n => DAILY5.includes(n)).length === 6);
   const store2 = makeStore(), L2 = load(store2);
-  t('DST (spring-forward day): a first tick at 07:30 EDT seeds the five dailies + the 07:30 Hub Improvements check', (await drain(L2, clock(Date.parse('2026-03-08T11:30:00Z')))).first.body.seeded.join() === [...DAILY_SEEDED, 'hub_impr_daily'].join());
+  t('DST (spring-forward day): a first tick at 07:30 EDT seeds the five dailies + the 07:30 Hub Improvements check', (await drain(L2, clock(Date.parse('2026-03-08T11:30:00Z')))).first.body.seeded.join() === [...DAILY_SEEDED, 'hub_impr_daily', 'overnight_heartbeat'].join());
 }
 {
   // a Scheduler_State row that exists but is blank is ALSO a first run
   const store = makeStore(), L = load(store), c = clock(Date.parse('2026-10-13T01:00:00Z'));
   store.tabs.get('Config').push(['Scheduler_State', '   ']);
   const a = await drain(L, c);
-  t('blank Scheduler_State cell (row present) is a first run too', a.first.body.first_run === true && a.first.body.seeded.length === 12);
+  t('blank Scheduler_State cell (row present) is a first run too', a.first.body.first_run === true && a.first.body.seeded.length === 13);
 }
 {
   // jobs added to the registry LATER keep catch-up: existing state, no entry for the new job -> it runs
@@ -820,7 +820,7 @@ const drain = async (L, c, extra) => {
   // dry run on a blank state: reports first_run + would_seed, writes NOTHING, claims NOTHING
   const store = makeStore(), L = load(store), c = clock(Date.parse('2026-10-13T01:00:00Z'));
   const r = await L.schedRunNext({}, null, fast(c, { dry: true }));
-  t('dry run on blank state: first_run true, would_seed lists the ten, due is only the interval jobs', r.body.dry === true && r.body.first_run === true && r.body.would_seed.length === 12 && r.body.due.join() === INTERVAL5.join(), r.body);
+  t('dry run on blank state: first_run true, would_seed lists the ten, due is only the interval jobs', r.body.dry === true && r.body.first_run === true && r.body.would_seed.length === 13 && r.body.due.join() === INTERVAL5.join(), r.body);
   t('dry run wrote nothing (no POST, no Scheduler_State) and a real tick afterwards is still a first run', !store.calls.some(x => x.startsWith('POST')) && !store.cfg().Scheduler_State && (await L.schedRunNext({}, null, fast(c, {}))).body.first_run === true);
 }
 {
@@ -1025,7 +1025,7 @@ store.setCfg('admin_phone', '+15555550100');
   t('overrides: the defaults array itself is never mutated', SJ.find(j => j.name === 'sweep').every_min === 14 && !SJ.some(j => j.disabled) && SJ.find(j => j.name === 'daily_digest').at === '07:00');
   t('overrides: only fields that were sent are remembered (applied)', JSON.stringify(ok.applied.daily_digest) === '{"at":"06:45"}' && JSON.stringify(ok.applied.insp_guard) === '{"every_min":60,"enabled":false}' || JSON.stringify(ok.applied.insp_guard) === '{"enabled":false,"every_min":60}', ok.applied);
   const bads = [
-    [{ nope: { enabled: true } }, /unknown job "nope"/], [{ sweep: { color: 'red' } }, /unknown field "color"/], [{ sweep: { quiet: '22:00-06:00' } }, /not active yet/],
+    [{ nope: { enabled: true } }, /unknown job "nope"/], [{ sweep: { color: 'red' } }, /unknown field "color"/], [{ sweep: { quiet: 'soon' } }, /quiet must look like/],
     [{ daily_digest: { every_min: 15 } }, /daily job/], [{ sweep: { at: '07:00' } }, /every-N-minutes/], [{ daily_digest: { dow: 1 } }, /only weekly/], [{ sweep: { dow: 1 } }, /only weekly/],
     [{ sweep: { every_min: 0 } }, /whole number/], [{ sweep: { every_min: 1.5 } }, /whole number/], [{ sweep: { every_min: 1441 } }, /whole number/], [{ sweep: { every_min: '15' } }, /whole number/],
     [{ daily_digest: { at: '25:00' } }, /look like/], [{ daily_digest: { at: '7am' } }, /look like/], [{ daily_digest: { at: '07:60' } }, /look like/], [{ review_mon: { dow: 7 } }, /0 \(Sunday\)/],
@@ -1124,7 +1124,7 @@ globalThis.setTimeout = _realSetTimeout;
   t('no leftover cronSweepLogged / cron-branch dispatch in worker.js', !/cronSweepLogged/.test(wsrc) && !/cron === '/.test(wsrc));
   // every registry job points at a real function
   const names = [...blockSrc.matchAll(/run: \(env(?:[^)]*)\) => (\w+)\(/g)].map(m => m[1]);
-  t('every registry entry maps to a defined job function', names.length === 26 && names.every(n => new RegExp('async function ' + n + '\\(').test(wsrc)), names);
+  t('every registry entry maps to a defined job function', names.length === 28 && names.every(n => new RegExp('async function ' + n + '\\(').test(wsrc)), names);
   // the scheduler block never swallows
   t('scheduler block has no empty/underscore catch', !/catch\s*\(\s*_?\s*\)\s*\{\s*\}/.test(blockSrc) && !/catch\s*\(\s*_\s*\)/.test(blockSrc) && !/\.catch\(\s*\(\)\s*=>\s*\{\s*\}\s*\)/.test(blockSrc));
   const ver = /const BUILD_VERSION = '([^']+)'/.exec(wsrc)[1];
@@ -1220,6 +1220,50 @@ const QUOTA_ERR = 'Sheets API error on GET /values/Work_Orders: Quota exceeded f
   const bad = [{ name: 'a', kind: 'interval', every_min: 14, run: async () => ({ ok: false, errors: [{ step: 'job', error: 'boom: not a quota problem' }] }) }];
   const rb = await L2.schedRunNext({}, null, fast(c2, { jobs: bad }));
   t('a real (non-quota) failure stays a P0 scheduler_job row + admin alert and starts NO cooldown', L2.telemetry.some(r => r.Job_Type === 'scheduler_job') && L2.alerts.length === 1 && !stateOf(store2).quota_hot_until && !rb.body.quota_busy, [L2.telemetry, L2.alerts]);
+}
+
+// ── queue #173: quiet window (overnight pause) for every-N-minutes jobs ──────────────────────────────────────
+{
+  const SJ = P.SCHED_JOBS;
+  const QJ = P.schedApplyOverrides(SJ, { sweep: { quiet: '23:00-06:00' }, insp_guard: { quiet: '9:00-17:30' } });
+  t('quiet: valid window accepted, normalised to HH:MM-HH:MM', QJ.errors.length === 0 && QJ.jobs.find(j => j.name === 'sweep').quiet === '23:00-06:00' && QJ.jobs.find(j => j.name === 'insp_guard').quiet === '09:00-17:30', QJ.errors);
+  t('quiet: the defaults array is never mutated', !SJ.some(j => j.quiet));
+  const dueAt = (z, jobs = QJ.jobs, st = { jobs: {} }) => P.schedDueJobs(st, new Date(z), jobs, { only: ['sweep'] }).length === 1;
+  // an ordinary EST night
+  t('quiet: not due at 23:00, 02:30 and 05:59 Eastern (EST)', !dueAt('2026-11-04T04:00:00Z') && !dueAt('2026-11-04T07:30:00Z') && !dueAt('2026-11-04T10:59:00Z'));
+  t('quiet: due at 06:00 and 22:59 Eastern (EST)', dueAt('2026-11-04T11:00:00Z') && dueAt('2026-11-04T03:59:00Z'));
+  // clock-change days (ET wall clock decides, not UTC)
+  t('quiet: Nov 1 2026 (clocks go back): 01:30 EDT and 01:30 EST both paused, 05:59 EST paused, 06:00 EST runs', !dueAt('2026-11-01T05:30:00Z') && !dueAt('2026-11-01T06:30:00Z') && !dueAt('2026-11-01T10:59:00Z') && dueAt('2026-11-01T11:00:00Z'));
+  t('quiet: Mar 14 2027 (clocks go forward): 05:59 EDT paused, 06:00 EDT runs, 22:59 EDT runs, 23:00 EDT paused', !dueAt('2027-03-14T09:59:00Z') && dueAt('2027-03-14T10:00:00Z') && dueAt('2027-03-15T02:59:00Z') && !dueAt('2027-03-15T03:00:00Z'));
+  // same-day window (does not cross midnight)
+  const ig = (z) => P.schedDueJobs({ jobs: {} }, new Date(z), QJ.jobs, { only: ['insp_guard'] }).length === 1;
+  t('quiet: a same-day window works (09:00-17:30 ET): paused 12:00, runs 08:59 and 17:30', !ig('2026-11-04T17:00:00Z') && ig('2026-11-04T13:59:00Z') && ig('2026-11-04T22:30:00Z'));
+  // no quiet anywhere = identical to today
+  const base = SJ.map(j => P.schedJobDue(j, {}, new Date('2026-11-04T07:30:00Z')));
+  const noq = P.schedApplyOverrides(SJ, { sweep: { every_min: 15 } }).jobs.map(j => P.schedJobDue(j, {}, new Date('2026-11-04T07:30:00Z')));
+  t('quiet: with no quiet field a job is due at 02:30 exactly as before', JSON.stringify(base) === JSON.stringify(noq) && base[SJ.findIndex(j => j.name === 'sweep')] !== null);
+  // paused job: no write path (schedRunNext picks only due jobs, so nothing is claimed) - checked at the due level
+  t('quiet: a paused job is not in the due list at all, so nothing is claimed, run or written', (() => { const n = P.schedDueJobs({ jobs: {} }, new Date('2026-11-04T07:30:00Z'), QJ.jobs, {}).map(d => d.name); return !n.includes('sweep') && n.includes('insp_guard') && n.includes('door_watchdog'); })());
+  // refusals
+  const refuse = (raw, re) => { const r = P.schedApplyOverrides(SJ, raw); return r.errors.length >= 1 && re.test(r.errors.join(' | ')) && r.jobs === SJ && Object.keys(r.applied).length === 0; };
+  t('quiet: refused on the critical door_watchdog', refuse({ door_watchdog: { quiet: '23:00-06:00' } }, /critical/));
+  t('quiet: refused on a daily and a weekly job', refuse({ daily_digest: { quiet: '23:00-06:00' } }, /only every-N-minutes/) && refuse({ review_mon: { quiet: '23:00-06:00' } }, /only every-N-minutes/));
+  t('quiet: bad formats refused (25:00, no dash, equal start/end, number, empty)', ['25:00-06:00', '23:00', '23:00-23:00', '11pm-6am', '', 23, null].every(v => refuse({ sweep: { quiet: v } }, /quiet must look like/)));
+  t('quiet: one bad quiet entry rejects the whole map (all-or-nothing, as before)', (() => { const r = P.schedApplyOverrides(SJ, { sweep: { quiet: '23:00-06:00' }, door_watchdog: { quiet: '23:00-06:00' } }); return r.errors.length === 1 && r.jobs === SJ; })());
+  // overdue
+  const iv = (z, m) => new Date(Date.parse(z) - m * 60000).toISOString();
+  const stAt = (z, okMinAgo) => P.schedStatus({ last_tick: iv(z, 1), jobs: { sweep: { seen_at: '2026-10-01T00:00:00.000Z', last_start: iv(z, okMinAgo), last_ok: iv(z, okMinAgo), last_end: iv(z, okMinAgo), last_status: 'ok' } } }, new Date(z), QJ.jobs);
+  const mid = '2026-11-04T07:30:00Z';   // 02:30 ET, last ok 3h30 ago (23:00 ET), limit is 45
+  const sMid = stAt(mid, 210).jobs.sweep;
+  t('quiet: a paused job is NOT overdue during its window, even with a success 3.5 h old, and says "paused until 06:00"', sMid.overdue === false && sMid.paused === true && /paused until 06:00/.test(sMid.paused_reason) && sMid.quiet === '23:00-06:00' && /paused 23:00-06:00 ET/.test(sMid.expected), sMid);
+  const s0630 = stAt('2026-11-04T11:30:00Z', 450).jobs.sweep;   // 06:30 ET, last success 7.5 h ago (before the window), only 30 min since it ended
+  t('quiet: 30 min after the window ends the limit counts from the END of the window - not overdue', s0630.overdue === false && !s0630.paused, s0630);
+  const s0700 = stAt('2026-11-04T12:00:00Z', 480).jobs.sweep;     // 07:00 ET, 60 min since the end, limit 45
+  t('quiet: still no success 60 min after the window ended -> overdue, reason says it counts from the end of the window', s0700.overdue === true && /end of its quiet window/.test(s0700.overdue_reason), s0700);
+  const sNoQ = P.schedStatus({ last_tick: iv('2026-11-04T12:00:00Z', 1), jobs: { sweep: { seen_at: '2026-10-01T00:00:00.000Z', last_start: iv('2026-11-04T12:00:00Z', 480), last_ok: iv('2026-11-04T12:00:00Z', 480), last_end: iv('2026-11-04T12:00:00Z', 480), last_status: 'ok' } } }, new Date('2026-11-04T12:00:00Z'), SJ).jobs.sweep;
+  t('quiet: without a quiet window the same stale job is overdue exactly as before', sNoQ.overdue === true && !/quiet/.test(sNoQ.overdue_reason) && sNoQ.paused === undefined, sNoQ);
+  const stuck = P.schedStatus({ last_tick: iv(mid, 1), jobs: { sweep: { seen_at: '2026-10-01T00:00:00.000Z', last_start: iv(mid, 120), last_end: iv(mid, 200), last_ok: iv(mid, 200), last_status: 'ok' } } }, new Date(mid), QJ.jobs).jobs.sweep;
+  t('quiet: a run that started and never finished is still reported inside the window', stuck.overdue === true && /never finished/.test(stuck.overdue_reason), stuck);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

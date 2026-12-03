@@ -9,6 +9,19 @@
 // later (cards, modals, toasts). alert/confirm/prompt are translated too. Only exact dictionary
 // matches are touched, so work-order text, names and addresses are never altered.
 var ES_EXTRA = {
+// ── One-tap "On my way" (queue #131) ──
+"🚗 On my way": "🚗 Voy en camino",
+"Sending…": "Enviando…",
+"Tenant texted": "Se avisó al inquilino",
+"Send this text to:": "Enviar este mensaje a:",
+"Send": "Enviar",
+"On my way": "Voy en camino",
+"Not sent:": "No enviado:",
+"held by the text gate": "retenido por el filtro de mensajes",
+"Could not send. Try again.": "No se pudo enviar. Intente de nuevo.",
+"Not sent: tenant texts are turned off for this job": "No enviado: los mensajes al inquilino están apagados para este trabajo",
+"Nobody on this job can be texted": "No se puede enviar mensaje a nadie en este trabajo",
+"Nobody was texted.": "No se envió mensaje a nadie.",
 // ── New vendor home list (Nov 18 2026, vendor-home.js) ──
 "To do": "Por hacer",
 "Waiting to be paid": "Esperando el pago",
@@ -382,6 +395,8 @@ var ES_EXTRA = {
 "Marked done -- Brett will take a look": "Marcado como terminado -- Brett lo revisará",
 "Read it — check the amount, #, and date below": "Lo leímos — revise el monto, el n.º y la fecha abajo",
 "Could not load": "No se pudo cargar",
+"your requests from Ridge Co": "sus solicitudes de Ridge Co",
+"extra-work status": "el estado del trabajo adicional",
 "The system is busy — tap Retry in a moment.": "El sistema está ocupado — toque Reintentar en un momento.",
 "the estimate": "el estimado",
 "your receipts": "sus recibos de compra",
@@ -426,9 +441,38 @@ var ES_EXTRA = {
 "Could not calculate duration": "No se pudo calcular la duración",
 "amount must be a positive number": "El monto debe ser un número positivo",
 "amount required": "Se requiere el monto",
-"line_items required": "Agregue al menos un artículo"
+"line_items required": "Agregue al menos un artículo",
+// ── Background photo uploads (Dec 2 2026, rc-upload-queue.js and the vendor photo cards) ──
+"This phone can't hold the photo; stay on this page until it finishes.": "Este teléfono no puede guardar la foto; quédese en esta página hasta que termine.",
+"Your photos are still being saved on this phone.": "Sus fotos todavía se están guardando en este teléfono.",
+"Try again": "Intentar de nuevo",
+"Saved on this phone. Uploading…": "Guardada en este teléfono. Subiendo…",
+"Saved on this phone. Waiting to upload…": "Guardada en este teléfono. Esperando para subir…",
+"Waiting to upload…": "Esperando para subir…",
+"Uploading…": "Subiendo…",
+"Could not save this photo. Pick it again.": "No se pudo guardar esta foto. Elíjala de nuevo.",
+"The upload tool did not load. Reload the page and try again.": "La herramienta de carga no se cargó. Vuelva a cargar la página e intente de nuevo.",
+"The photo is no longer stored on this phone": "La foto ya no está guardada en este teléfono",
+"no connection to the server": "sin conexión con el servidor",
+"the server did not answer in time": "el servidor no respondió a tiempo",
+"the connection dropped during the upload": "se cortó la conexión durante la carga",
+"the upload to Drive timed out": "se agotó el tiempo de la carga a Drive",
+"the server is busy": "el servidor está ocupado",
+"the server gave no upload address": "el servidor no dio la dirección de carga",
+"Reason: this browser has no IndexedDB": "Motivo: este navegador no puede guardar fotos en el teléfono"
 };
 var ES_RULES = [
+  // Background photo uploads (Dec 2 2026): the bar at the bottom of the screen (rc-upload-queue.js)
+  [/^(\d+) photos? uploading · safe to leave this page$/, function(m){ return m[1] + (m[1] === '1' ? ' foto subiendo' : ' fotos subiendo') + ' · puede salir de esta página'; }],
+  [/^(\d+) photos? waiting to upload · safe to leave this page$/, function(m){ return m[1] + (m[1] === '1' ? ' foto esperando para subir' : ' fotos esperando para subir') + ' · puede salir de esta página'; }],
+  [/^No internet · (\d+) photos? will upload when you are back online · safe to leave this page$/, function(m){ return 'Sin internet · ' + (m[1] === '1' ? '1 foto se subirá' : m[1] + ' fotos se subirán') + ' cuando vuelva la conexión · puede salir de esta página'; }],
+  [/^(\d+) photos? failed · tap Retry$/, function(m){ return m[1] + (m[1] === '1' ? ' foto falló' : ' fotos fallaron') + ' · toque Reintentar'; }],
+  [/^(\d+) photos? waiting · sign in again to finish$/, function(m){ return m[1] + (m[1] === '1' ? ' foto esperando' : ' fotos esperando') + ' · inicie sesión de nuevo para terminar'; }],
+  [/^✓ (\d+) photos? uploaded$/, function(m){ return '✓ ' + m[1] + (m[1] === '1' ? ' foto subida' : ' fotos subidas'); }],
+  [/^Next try in (\d+)s: (.+)$/, function(m){ return 'Próximo intento en ' + m[1] + ' s: ' + esT(m[2]); }],
+  [/^Failed (\d+) times: (.+)$/, function(m){ return 'Falló ' + m[1] + ' veces: ' + esT(m[2]); }],
+  [/^Not signed in \((.+)\)$/, function(m){ return 'No ha iniciado sesión (' + esT(m[1]) + ')'; }],
+  [/^(.+?): (Failed \d+ times: .+|Not signed in .+|the server .+|no connection .+)$/, function(m){ return m[1] + ': ' + esT(m[2]); }],
   [/^(\d+) work orders?$/, function(m){ return m[1] + (m[1] === '1' ? ' orden de trabajo' : ' órdenes de trabajo'); }],
   [/^VERSION (\d+)$/, function(m){ return 'VERSIÓN ' + m[1]; }],
   [/^(Morning|Afternoon|Evening) \((.+)\)$/, function(m){ return ({Morning:'Mañana',Afternoon:'Tarde',Evening:'Noche'})[m[1]] + ' (' + m[2] + ')'; }],

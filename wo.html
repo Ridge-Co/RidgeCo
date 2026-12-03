@@ -464,7 +464,6 @@ function loadDoc(){
 }
 function reload(){ loadDoc(); }
 
-var STATUS_COLORS = {'New':'#6b7280','Assigned':'#1d4ed8','Accepted':'#1d4ed8','In Progress':'#b45309','On Hold':'#b42318','Complete':'#1d4ed8','Pending Invoice':'#1d4ed8','Invoiced':'#1d4ed8','Paid':'#1d4ed8','Cancelled':'#6b7280','Declined':'#b42318'};
 var PRIO_COLORS = {'Urgent':'#b42318','High':'#b45309','Normal':'#1d4ed8','Low':'#6b7280'};
 
 function renderDoc(){
@@ -474,7 +473,7 @@ function renderDoc(){
   var dt = wo.Scheduled_Date || (wo.Created_Date||'').split('T')[0] || '';
   document.getElementById('d-date').textContent = dt;
   var sb=document.getElementById('d-status');
-  sb.textContent=t(wo.Status||'—'); sb.style.background=(STATUS_COLORS[wo.Status]||'#6b7280'); sb.style.color='#fff';
+  sb.textContent=t(wo.Status||'—'); sb.style.background=WOStatus.color(wo.Status); sb.style.color='#fff';
   var pr=document.getElementById('d-prio');
   if(wo.Priority){ pr.textContent='• '+t(wo.Priority); pr.style.color=(PRIO_COLORS[wo.Priority]||'#6b7280'); } else pr.textContent='';
   document.getElementById('d-actas').textContent = DATA.vendor_name ? (t('Prepared for')||'Prepared for')+' '+DATA.vendor_name : '';
@@ -634,18 +633,18 @@ function pickPhotos(input,type){
     var chip=document.createElement('div'); chip.className='pchip'; chip.style.marginTop='6px'; chip.textContent='⏳ '+f.name.substring(0,22);
     box.appendChild(chip);
     shareUpload(f,type).then(function(r){ chip.innerHTML='✅ <a href="'+esc(r.url||'#')+'" target="_blank">'+esc(f.name.substring(0,22))+'</a>'; })
-      .catch(function(){ chip.textContent='⚠ '+f.name.substring(0,22); chip.style.color='var(--danger)'; });
+      .catch(function(e){ var why=(e&&e.message)?String(e.message):''; chip.textContent='⚠ '+f.name.substring(0,22)+(why?' — '+why:''); chip.style.color='var(--danger)'; chip.style.whiteSpace='normal'; });
   });
 }
 function shareUpload(file,fileType){
   return post('/wo/shared/upload-session',{st:VIEW,wo:WO,file_name:file.name,file_type:fileType,mime_type:file.type||'application/octet-stream',origin:location.origin})
     .then(function(res){
-      if(!res.success||!res.upload_url) throw new Error(res.error||'session');
+      if(!res.success||!res.upload_url) throw new Error(res.message||res.error||'session');
       return fetch(res.upload_url,{method:'PUT',headers:{'Content-Type':file.type||'application/octet-stream'},body:file})
         .then(function(r){return r.json();})
         .then(function(fd){
           if(!fd||!fd.id) throw new Error('upload');
-          return post('/wo/shared/log-attachment',{st:VIEW,wo:WO,file_id:fd.id,file_url:fd.webViewLink||'',file_name:file.name,file_type:fileType,mime_type:file.type||'',wo_folder_id:res.wo_folder_id,wo_folder_url:res.wo_folder_url})
+          return post('/wo/shared/log-attachment',{st:VIEW,wo:WO,file_id:fd.id,file_url:fd.webViewLink||'',file_name:file.name,file_type:fileType,mime_type:file.type||'',wo_folder_id:res.wo_folder_id,wo_folder_url:res.wo_folder_url,drive_name:res.drive_name||''})
             .then(function(){ return {id:fd.id,url:fd.webViewLink||''}; });
         });
     });

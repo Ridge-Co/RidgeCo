@@ -132,7 +132,7 @@ ok(/if \(path === '\/wo\/max-price'\)\s+return await setWoMaxPrice\(env, body\)/
   const lines = worker.split('\n'), fnAt = [];
   lines.forEach((l, i) => { const m = l.match(/^(?:async )?function (\w+)\(/); if (m) fnAt.push([i, m[1]]); });
   const enclosing = (i) => { let name = '(top level)'; for (const [fi, nm] of fnAt) { if (fi <= i) name = nm; else break; } return name; };
-  const allowed = new Set(['createWorkOrder', 'assignVendor', 'enrichWO', 'maxPriceNum', 'estimateSubtotalOf', 'woMaxCeiling', 'maxPriceGateResponse', 'setWoMaxPrice',
+  const allowed = new Set(['createWorkOrder', 'assignVendor', 'enrichWO', 'maxPriceNum', 'estimateSubtotalOf', 'woMaxCeiling', 'vendorBillCeilingV2', 'maxPriceGateResponse', 'setWoMaxPrice',
     'recurSanitizeTemplateFields', 'recurPostWO', 'woSharedRead', 'addEstimateVersion', 'getWOAudit']);
   const seen = new Set();
   lines.forEach((l, i) => {

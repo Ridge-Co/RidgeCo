@@ -20,7 +20,7 @@ has(/softFail\(env, 'generateEstimateText:integrityClause', e, \{ severity: 'P1'
 console.log('env is passed down to every caller');
 const calls = (name, def) => { const re = new RegExp('\\b' + name + '\\(', 'g'); const all = src.match(re) || []; return all.length; };
 const withEnv = (re) => (src.match(re) || []).length;
-ok(withEnv(/(?<!function )scopeParseItems\(\w+, env\)/g) === 11, 'all 11 scopeParseItems callers pass env');
+ok(withEnv(/(?<!function )scopeParseItems\(\w+, env\)/g) === 12, 'all 12 scopeParseItems callers pass env');
 ok(withEnv(/(?<!function )addonParseItems\(\w+, env\)/g) === 4, 'all 4 addonParseItems callers pass env');
 ok(withEnv(/_inEn\.timeEntries, env\)/g) === 5, 'all 5 buildInvoiceLines callers pass env');
 has(/ownerApprovalTotal\(s\.Proposal_Items_JSON, env\)/, 'owner approval cards pass env');
