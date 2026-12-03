@@ -27871,7 +27871,7 @@ const QUEUE_REPO = 'Ridge-Co/RidgeCo';
 // hub_impr_daily and hub_impr_thu), although the repo is public and the token is optional. Now a rejected token is dropped for 10 minutes, the call is retried
 // once WITHOUT it, and ONE calm P2 (github_read_token_rejected) says the token is bad and what the Worker actually holds (kind, length, a short one-way
 // fingerprint, obvious paste mistakes; never the value), so a rotation that did not reach the Worker shows up as an unchanged fingerprint.
-const _ghTok = { bad: '', until: 0, pending: null };   // per isolate: the token GitHub refused, until when to skip it, and the report still to file
+const _ghTok = { bad: '', until: 0, pending: null, last403: '' };   // per isolate: the token GitHub refused, until when to skip it, and the report still to file
 const GH_TOKEN_SKIP_MS = 10 * 60 * 1000;
 // Describes a GitHub token WITHOUT revealing it: kind, length, 8 hex of a one-way hash, and the usual paste mistakes.
 async function githubTokenShape(tok) {
@@ -27903,16 +27903,20 @@ async function ghPublicJson(path, env) {
   const hdrs = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github+json' };
   const url = 'https://api.github.com/repos/' + QUEUE_REPO + path;
   const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';   // optional read-only token; works without it
+  _ghTok.last403 = '';
   let r = null;
   if (tok && !(_ghTok.bad === tok && Date.now() < _ghTok.until)) {
     if (/[^\x21-\x7e]/.test(tok)) await ghTokenRejected(tok, 0, 'the token has a space, a line break or an odd character in it, so it was not sent', '');   // fetch would throw before sending
     else {
       r = await fetch(url, { headers: Object.assign({ 'Authorization': 'Bearer ' + tok }, hdrs) });
       if (r.status === 401) { await ghTokenRejected(tok, 401, await ghErrText(r), r.headers.get('x-github-request-id')); r = null; }
+      // Dec 3 2026: a 403 with a token is not always a rate limit. A fine-grained token that belongs to another owner (brett332) is refused
+      // (403) on Ridge-Co's repo, though the repo is public and an anonymous read works. Ask once without the token and keep GitHub's own words.
+      else if (r.status === 403) { _ghTok.last403 = await ghErrText(r); r = null; }
     }
   }
   if (!r) r = await fetch(url, { headers: hdrs });   // no token, or GitHub refused it: the repo is public, so ask without it
-  if (!r.ok) throw new Error('GitHub ' + path + ' → HTTP ' + r.status + (r.status === 403 || r.status === 429 ? ' (GitHub rate-limits the Hub\'s shared address; open the Proposals page to sync from your browser)' : ''));
+  if (!r.ok) throw new Error('GitHub ' + path + ' → HTTP ' + r.status + (r.status === 403 || r.status === 429 ? ' (GitHub rate-limits the Hub\'s shared address; open the Proposals page to sync from your browser)' : '') + (_ghTok.last403 ? ' [token also refused: ' + _ghTok.last403 + ']' : ''));
   return await r.json();
 }
 
