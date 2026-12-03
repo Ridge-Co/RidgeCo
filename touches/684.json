@@ -3,7 +3,7 @@
  "head_ref": "feat/vendor-invoice-v2-worker",
  "base_ref": "main",
  "base_sha": "05c3b75971a299e9e3b25f586f76763fb479666b",
- "head_sha": "d931e210ad08702b60c4254d4a87c3b52b2b7320",
+ "head_sha": "5f2e77f3ab54282fd6fdb46de23cc5ca40196616",
  "merge_base": "05c3b75971a299e9e3b25f586f76763fb479666b",
  "files": [
   {
@@ -84,6 +84,16 @@
      ],
      "large": true,
      "windows": [
+      {
+       "side": "old",
+       "start": 639,
+       "end": 639
+      },
+      {
+       "side": "new",
+       "start": 639,
+       "end": 639
+      },
       {
        "side": "old",
        "start": 1161,
@@ -630,8 +640,18 @@
    "outside_functions": [
     {
      "side": "new",
+     "start": 3395,
+     "end": 3395
+    },
+    {
+     "side": "new",
      "start": 21882,
      "end": 21886
+    },
+    {
+     "side": "new",
+     "start": 35090,
+     "end": 35090
     }
    ]
   }
@@ -697,5 +717,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-03T17:58:06.230Z"
+ "built_at": "2026-12-03T17:59:49.616Z"
 }
