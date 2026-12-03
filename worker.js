@@ -26086,6 +26086,7 @@ function formatDigestText(d, minBusy) {
   L.push(''); L.push('▶ WINS (last 4 days)');
   if (d.wins.length) d.wins.forEach(x=>L.push('· '+x)); else L.push('· —');
   L.push(''); L.push(`▶ PULSE  ${d.pulse.properties} properties · ${d.pulse.tenants} tenants · ${d.pulse.vendors} vendors · ${d.pulse.open_wos} open WOs`);
+  L.push(''); L.push('Needs Attention page: https://ridge-co.github.io/RidgeCo/failures.html');
   return L.join('\n');
 }
 
