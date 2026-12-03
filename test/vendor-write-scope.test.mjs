@@ -142,6 +142,8 @@ const BODIES = {
   '/time-entry/add': (wo) => ({ wo_id: wo, entered_by: 'Vee One', entered_by_id: 'V1', role: 'vendor', entry_type: 'Labor', duration_minutes_raw: '45', notes: 'TEST', billable: 'TRUE', hourly_rate: '50' }),
   '/receipt/add': (wo) => ({ wo_id: wo, amount: 12.5, description: 'TEST part', store: 'TEST store', date: '2026-11-16', added_by: 'Vee One', added_by_id: 'V1', role: 'vendor', payment_source: 'company_card' }),
   '/vendor-bill/add': (wo) => ({ WO_ID: wo, Vendor_ID: 'V1', Vendor_Name: 'Vee One', Bill_Type: 'flat', Hours: '0', Rate: '0', Labor_Total: '0.00', Receipts_JSON: '[]', Receipts_Total: '0.00', Flat_Rate: '200.00', Total: '200.00', Status: 'submitted', Created_Date: '2026-11-16', Notes: 'TEST', Active: 'TRUE', lang: 'en' }),
+  '/vendor-bill/replace': (wo) => ({ WO_ID: wo, Vendor_ID: 'V1', bill_id: 'NO-SUCH-BILL', invoice_v2: true }),
+  '/vendor-bill/withdraw': (wo) => ({ WO_ID: wo, Vendor_ID: 'V1', bill_id: 'NO-SUCH-BILL' }),
   '/wo/after-photo-skip': (wo) => ({ wo_id: wo, skip: true, reason: 'Phone or camera problem', updated_by: 'Vee One', updated_by_role: 'vendor' }),
   '/create-upload-session': (wo) => ({ wo_id: wo, property: '1 Main', file_name: 'TEST.jpg', file_type: 'before', mime_type: 'image/jpeg' }),
   '/log-attachment': (wo) => ({ wo_id: wo, file_id: 'F-TEST', file_url: 'https://d/F-TEST', file_name: 'TEST.jpg', file_type: 'before', mime_type: 'image/jpeg' }),
@@ -149,7 +151,7 @@ const BODIES = {
   '/upload/attach': (wo) => ({ client_row_id: 'scope-a-' + wo, record_type: 'wo', record_id: wo, wo_id: wo, file_name: 'TEST.jpg', file_type: 'before', file_id: 'F-SCOPE', file_url: 'https://d/F-SCOPE', mime_type: 'image/jpeg' }),
   '/vendor-bill/reconcile-receipts': (wo) => ({ wo_id: wo, image_b64: 'AAAA', mime: 'image/jpeg' }),
 };
-const REQUIRED = ['/estimate', '/status', '/wo/checklist', '/schedule', '/wo/en-route', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/wo/after-photo-skip'];
+const REQUIRED = ['/estimate', '/status', '/wo/checklist', '/schedule', '/wo/en-route', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/vendor-bill/replace', '/vendor-bill/withdraw', '/wo/after-photo-skip'];
 const OPTIONAL = ['/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach', '/vendor-bill/reconcile-receipts'];   // /upload/* added Dec 2 2026 (background photo uploads; test/bg-upload-server.test.mjs covers their own behaviour)
 const upload = async (token, woId) => {
   skew += 10000;

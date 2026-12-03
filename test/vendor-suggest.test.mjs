@@ -90,7 +90,7 @@ ok(wts('{"completion":10,"price":50}').weights.price === 50 && wts('{"completion
 }
 // vendorPerfRows refactor: scorecard output unchanged
 {
-  const pre = "const WOStatus={sets:{DONE_THROUGH_PAID:['Complete','Paid']}};const OPEN_WO_STATUSES=['New','Assigned','In Progress','Complete'];const json=(o)=>o;";
+  const pre = "const WOStatus={sets:{DONE_THROUGH_PAID:['Complete','Paid']}};const OPEN_WO_STATUSES=['New','Assigned','In Progress','Complete'];const json=(o)=>o;function vendorBillBillable(b){if(!b||String(b.Active||'').toUpperCase()==='FALSE')return false;const s=String(b.Status||'').trim().toLowerCase();return s===''||s==='submitted'||s==='reviewed';}";
   const vendors = [{ ID: 'V1', Name: 'A', Trades: 'Plumbing', Active: 'TRUE' }, { ID: 'V2', Name: 'B', Trade: 'HVAC', Active: 'FALSE' }];
   const wos = [{ Vendor_ID: 'V1', Status: 'Complete', Created_Date: '2026-01-01', Completed_Date: '2026-01-04', Priority: 'normal' }, { Vendor_ID: 'V1', Status: 'In Progress', Created_Date: '2026-02-01', Priority: 'urgent' }];
   const bills = [{ Vendor_ID: 'V1', Total: '100', Created_Date: '2026-01-05' }];
