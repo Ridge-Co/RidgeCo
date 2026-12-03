@@ -25980,6 +25980,36 @@ async function repeatUnitsResponse(env, url) {
   return json({ ok: true, window_days: days, min_wos: min, count: units.length, units });
 }
 
+// ── Digest sections SELF-TEST and NEEDS YOUR ATTENTION (queue #56, Dec 3 2026) ───────────────────────────────────────
+// Both read system tabs only (Selftest_Results, Failures), so no demo or customer data can reach them. An unreadable source is said so inside the digest.
+const DIGEST_SELFTEST_STALE_MS = 36 * 3600000;   // the self-test runs daily; older than this = it stopped
+const DIGEST_ATTENTION_TOP = 8;
+const DIGEST_LINE_MAX = 90;
+// PURE. rows = Selftest_Results rows (objects). Returns { lines: [...] } (empty when the newest run is fresh and clean).
+function digestSelftestLines(rows, nowMs) {
+  const list = (rows || []).filter(r => r && r.Run_Date && !isNaN(Date.parse(r.Run_Date))).sort((a, b) => Date.parse(b.Run_Date) - Date.parse(a.Run_Date));
+  if (!list.length) return { lines: ['No self-test result has been recorded yet.'] };
+  const last = list[0], lines = [];
+  if ((nowMs || Date.now()) - Date.parse(last.Run_Date) > DIGEST_SELFTEST_STALE_MS) lines.push('Self-test has not run since ' + String(last.Run_Date).slice(0, 10) + '.');
+  const failed = parseInt(last.Failed, 10) || 0;
+  if (failed > 0) {
+    let names = [];
+    try { const f = JSON.parse(last.Failures_JSON || '[]'); names = (Array.isArray(f) ? f : []).map(x => String((x && (x.name || x.check || x.id)) || x).slice(0, 60)).slice(0, 6); }
+    catch (e) { names = ['(the failing check names could not be read)']; }
+    lines.push(failed + ' of ' + (last.Total_Checks || '?') + ' self-test checks failed on ' + String(last.Run_Date).slice(0, 10) + (names.length ? ': ' + names.join('; ') : '') + '.');
+  }
+  return { lines };
+}
+// PURE. all = Failures ledger rows. Returns { count, sev:{P0,P1,P2}, lines } for the open ones, worst first, newest first, top DIGEST_ATTENTION_TOP.
+function digestAttentionLines(all) {
+  const open = (all || []).filter(r => FAIL_OPEN.indexOf(r.Status) >= 0);
+  const sev = { P0: 0, P1: 0, P2: 0 };
+  open.forEach(r => { sev[r.Severity === 'P0' || r.Severity === 'P1' ? r.Severity : 'P2']++; });
+  const top = open.slice().sort((a, b) => failSevRank(a.Severity) - failSevRank(b.Severity) || (a.Last_Seen < b.Last_Seen ? 1 : -1)).slice(0, DIGEST_ATTENTION_TOP);
+  const lines = top.map(r => (r.Severity || 'P2') + ' - ' + String(r.Where || '?').slice(0, 40) + ' - ' + String(r.Message || '').replace(/\s+/g, ' ').slice(0, DIGEST_LINE_MAX) + ' (x' + (r.Count || 1) + ' since ' + String(r.First_Seen || '').slice(0, 10) + ')');
+  return { count: open.length, sev, lines };
+}
+
 // Queue #233: the one quota line for the digest (or ''). Calm day = nothing. Under about 130 characters; labels carry no names or ids.
 function quotaDigestLine(q, minBusy) {
   if (!q) return '';
