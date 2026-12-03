@@ -240,6 +240,26 @@ for (const f of docFiles) addSrc(f, 'doc');
 const builtAt = new Date().toISOString();
 files.set('sources.json', JSON.stringify({ main_commit: commit, built_at: builtAt, note: 'Staleness is decided per file: compare a file\'s current git blob sha with files[path].sha. Never use main_commit to decide.', files: src }, null, 1) + '\n');
 
+// ---------- names.json (one name -> where it lives, so a lookup by name needs one read instead of one per area file) ----------
+// Compact form: areas[] and files[] are index tables; each entry is [areaIdx, fileIdx, start_line, end_line, kind]. Keyed by `name` and, when it differs, `qualified`.
+// Built in a Map and written by hand, sorted by key, so names like "constructor" or "__proto__" can never hit an object prototype.
+const nameAreas = areas.map(a => a.name);
+const nameFiles = [...new Set(areas.flatMap(a => a.recs.map(r => r.file)))].sort();
+const nameMap = new Map();
+areas.forEach((a, ai) => {
+  for (const r of a.recs) {
+    const row = [ai, nameFiles.indexOf(r.file), r.start_line, r.end_line, r.kind];
+    for (const k of new Set([r.name, r.qualified])) { if (!nameMap.has(k)) nameMap.set(k, []); nameMap.get(k).push(row); }
+  }
+});
+const nameKeys = [...nameMap.keys()].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+for (const k of nameKeys) nameMap.get(k).sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]);
+const namesJson = `{"built_from":${JSON.stringify(commit)},"areas":${JSON.stringify(nameAreas)},"files":${JSON.stringify(nameFiles)},"names":{` +
+  nameKeys.map(k => JSON.stringify(k) + ':' + JSON.stringify(nameMap.get(k))).join(',') + '}}\n';
+files.set('names.json', namesJson);
+const NAMES_LIMIT = 400 * 1024;
+if (Buffer.byteLength(namesJson) >= NAMES_LIMIT) fail(`names.json is ${Buffer.byteLength(namesJson)} bytes, over the ${NAMES_LIMIT} byte limit`);
+
 // ---------- TOC ----------
 const kb = n => (n / 1024).toFixed(1);
 const nFn = allRecs.length, nRoutes = routeRows.length, nInline = routeRows.filter(r => r.handler === '<inline>').length;
@@ -249,7 +269,8 @@ toc += `## How to use (read this file first, then only what you need)\n`;
 toc += `1. Find a function: grep its name in code/*.md (name, line range, tabs, calls, tests). Find a route: grep routes.md. Find a tab: tabs.md. Find a doc: docs.md.\n`;
 toc += `2. Read the code: node scripts/slice.mjs worker.js <name> [<name>...]  (also file:start-end, _hubWorkerCore.fetch, or --route /path for a big router branch).\n`;
 toc += `3. Never load worker.js (4 MB) or index.html (1.5 MB) whole. Line numbers here are from the build; if a file's blob sha in sources.json differs from the file now, re-run: node scripts/build-index.mjs\n`;
-toc += `4. Same data as .json beside each .md. Which files this index covers, with blob shas: sources.json (staleness is per file, not per commit).\n\n`;
+toc += `4. Same data as .json beside each .md. Which files this index covers, with blob shas: sources.json (staleness is per file, not per commit).\n`;
+toc += `5. names.json: one-read name lookup ({built_from, areas[], files[], names:{name:[[areaIdx,fileIdx,start,end,kind],...]}}), ${kb(Buffer.byteLength(namesJson))} KB, ${nameKeys.length} names.\n\n`;
 toc += `## Area files (code/<area>.md, KB of md, source lines)\n`;
 for (const a of areaMeta) toc += `${a.name}: ${a.files.length === 1 ? a.files[0] + ' ' + a.lo + '-' + a.hi : a.files.length + ' files'}, ${a.count} fn, ${kb(a.md_bytes)}KB\n`;
 toc += `\n## Source map (file -> area files)\n`;
@@ -267,6 +288,6 @@ files.set('TOC.md', toc);
 
 // ---------- write (only now, after everything succeeded) ----------
 fs.rmSync(path.join(OUT, 'code'), { recursive: true, force: true });
-for (const f of ['routes.json', 'routes.md', 'tabs.json', 'tabs.md', 'docs.md', 'TOC.md', 'sources.json']) fs.rmSync(path.join(OUT, f), { force: true });
+for (const f of ['routes.json', 'routes.md', 'tabs.json', 'tabs.md', 'docs.md', 'TOC.md', 'sources.json', 'names.json']) fs.rmSync(path.join(OUT, f), { force: true });
 for (const [rel, content] of files) { const p = path.join(OUT, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, content); }
 console.log(`build-index: ${nFn} functions, ${nRoutes} routes (${nRoutes - nInline} mapped, ${nInline} inline), ${tabNames.length} tabs, ${docInfo.length} docs, ${areas.length} area files -> ${OUT} (TOC.md ${Buffer.byteLength(toc)} bytes) in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
