@@ -27903,6 +27903,7 @@ async function ghPublicJson(path, env) {
   const hdrs = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github+json' };
   const url = 'https://api.github.com/repos/' + QUEUE_REPO + path;
   const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';   // optional read-only token; works without it
+  _ghTok.last403 = '';
   let r = null;
   if (tok && !(_ghTok.bad === tok && Date.now() < _ghTok.until)) {
     if (/[^\x21-\x7e]/.test(tok)) await ghTokenRejected(tok, 0, 'the token has a space, a line break or an odd character in it, so it was not sent', '');   // fetch would throw before sending
