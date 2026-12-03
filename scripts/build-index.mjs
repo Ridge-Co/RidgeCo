@@ -240,6 +240,26 @@ for (const f of docFiles) addSrc(f, 'doc');
 const builtAt = new Date().toISOString();
 files.set('sources.json', JSON.stringify({ main_commit: commit, built_at: builtAt, note: 'Staleness is decided per file: compare a file\'s current git blob sha with files[path].sha. Never use main_commit to decide.', files: src }, null, 1) + '\n');
 
+// ---------- names.json (one name -> where it lives, so a lookup by name needs one read instead of one per area file) ----------
+// Compact form: areas[] and files[] are index tables; each entry is [areaIdx, fileIdx, start_line, end_line, kind]. Keyed by `name` and, when it differs, `qualified`.
+// Built in a Map and written by hand, sorted by key, so names like "constructor" or "__proto__" can never hit an object prototype.
+const nameAreas = areas.map(a => a.name);
+const nameFiles = [...new Set(areas.flatMap(a => a.recs.map(r => r.file)))].sort();
+const nameMap = new Map();
+areas.forEach((a, ai) => {
+  for (const r of a.recs) {
+    const row = [ai, nameFiles.indexOf(r.file), r.start_line, r.end_line, r.kind];
+    for (const k of new Set([r.name, r.qualified])) { if (!nameMap.has(k)) nameMap.set(k, []); nameMap.get(k).push(row); }
+  }
+});
+const nameKeys = [...nameMap.keys()].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+for (const k of nameKeys) nameMap.get(k).sort((x, y) => x[0] - y[0] || x[1] - y[1] || x[2] - y[2]);
+const namesJson = `{"built_from":${JSON.stringify(commit)},"areas":${JSON.stringify(nameAreas)},"files":${JSON.stringify(nameFiles)},"names":{` +
+  nameKeys.map(k => JSON.stringify(k) + ':' + JSON.stringify(nameMap.get(k))).join(',') + '}}\n';
+files.set('names.json', namesJson);
+const NAMES_LIMIT = 400 * 1024;
+if (Buffer.byteLength(namesJson) >= NAMES_LIMIT) fail(`names.json is ${Buffer.byteLength(namesJson)} bytes, over the ${NAMES_LIMIT} byte limit`);
+
 // ---------- TOC ----------
 const kb = n => (n / 1024).toFixed(1);
 const nFn = allRecs.length, nRoutes = routeRows.length, nInline = routeRows.filter(r => r.handler === '<inline>').length;
