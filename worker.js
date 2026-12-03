@@ -14862,7 +14862,12 @@ function invoiceV2Compute(o) {
   const rate = hours > 0 ? invoiceV2Round(labor / hours) : 0;
   const receiptsJson = receipts.map(r => ({
     id: String(r.ID), amount: invoiceV2Round(r.Amount), pay: invoiceV2PayMode(r.Payment_Source),
-    desc: [String(r.Store || '').trim(), String(r.Description || '').trim()].filter(Boolean).join(' - '), url: String(r.Source_File_URL || ''),
+    desc: [String(r.Store || '').trim(), String(r.Description || '').trim()].filter(Boolean).join(' - '),
+    // drive_url, NOT url, on purpose. qbAttachReceipts attaches every Receipts_JSON entry that has
+    // a .url to the CUSTOMER invoice with IncludeOnSend, and a too-large attachment makes the whole
+    // QuickBooks send fail silently. Receipt images reach the customer through the work order's
+    // Drive link instead. Keep the Drive URL here under a name the attach path does not read.
+    drive_url: String(r.Source_File_URL || ''),
   }));
   const receiptsTotal = invoiceV2Round(receiptsJson.reduce((t, r) => t + r.amount, 0));
   const reimburseTotal = invoiceV2Round(receiptsJson.filter(r => r.pay === 'reimburse').reduce((t, r) => t + r.amount, 0));
