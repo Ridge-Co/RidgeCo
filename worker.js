@@ -25890,8 +25890,18 @@ async function buildDigest(env) {
   // Repeat-failure units (queue #250): additive and best-effort, from the work orders already loaded above. A failure is reported IN the digest, never skipped and never breaks it.
   let repeatUnits = [], repeatUnitsError = '';
   try { repeatUnits = repeatFailureUnits(wos); } catch (e) { repeatUnitsError = String((e && e.message) || e).slice(0, 120); console.error('digest repeat-units failed:', repeatUnitsError); }
+  // Queue #56: SELF-TEST and NEEDS YOUR ATTENTION. Each read failure is reported IN the digest and filed, never skipped.
+  let selftestLines = [], selftestError = '', attention = { count: 0, sev: { P0: 0, P1: 0, P2: 0 }, lines: [] }, attentionError = '';
+  try {
+    let vals = [];
+    try { vals = (await sheetsRequest(env, 'GET', `/values/${SELFTEST_RESULTS_TAB}`)).values || []; } catch (e) { if (!isMissingTabError(e)) throw e; }   // a tab that was never created = no result yet
+    selftestLines = digestSelftestLines(failRowsToObjects(vals.slice(1), SELFTEST_RESULTS_COLS, 2), Date.now()).lines;
+  } catch (e) { selftestError = String((e && e.message) || e).slice(0, 120); await softFail(env, 'digest:selftest-results', e, { req, severity: 'P2' }); }
+  try { attention = digestAttentionLines(await failLedgerAll(env)); }
+  catch (e) { attentionError = String((e && e.message) || e).slice(0, 140); await softFail(env, 'digest:failure-ledger', e, { req, severity: 'P2' }); }
   await softFlush(env, req);   // sends the queued corrupt-cell report before the digest returns
   return {
+    selftestLines, selftestError, attention, attentionError,
     followups: fuDigest.lines, followupsError: fuDigest.error, warnings,
     repeatUnits, repeatUnitsError,
     today, stamp: etStamp(),
