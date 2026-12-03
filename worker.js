@@ -23010,16 +23010,21 @@ async function failRollupRun(env, opts) {
 let __failOpenCache = null, __failAlertsCache = null;
 const FAIL_OPEN_CACHE_MS = 20000, FAIL_ALERTS_CACHE_MS = 300000;
 function failOpenCacheClear() { __failOpenCache = null; __failAlertsCache = null; }
+// Shared ledger read (queue #56): the Needs Attention list and the daily digest read the Failures tab the same way, through the same short cache.
+// Returns every ledger row; THROWS Error('could not read the failure ledger: ...') when the tab cannot be read (a missing tab is an empty ledger).
+async function failLedgerAll(env) {
+  if (__failOpenCache && Date.now() - __failOpenCache.at < FAIL_OPEN_CACHE_MS) return __failOpenCache.all;
+  let vals;
+  try { vals = (await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}`)).values || []; }
+  catch (e) { if (isMissingTabError(e)) vals = []; else throw new Error('could not read the failure ledger: ' + String((e && e.message) || e).slice(0, 200)); }
+  const all = failRowsToObjects(vals.slice(1), FAIL_LEDGER_COLS, 2).filter(r => r.ID);
+  __failOpenCache = { at: Date.now(), all };
+  return all;
+}
 async function failOpenList(env, url) {
   let all;
-  if (__failOpenCache && Date.now() - __failOpenCache.at < FAIL_OPEN_CACHE_MS) all = __failOpenCache.all;
-  else {
-    let vals;
-    try { vals = (await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}`)).values || []; }
-    catch (e) { if (isMissingTabError(e)) vals = []; else return json({ ok: false, error: 'could not read the failure ledger: ' + String((e && e.message) || e).slice(0, 200) }, 503); }
-    all = failRowsToObjects(vals.slice(1), FAIL_LEDGER_COLS, 2).filter(r => r.ID);
-    __failOpenCache = { at: Date.now(), all };
-  }
+  try { all = await failLedgerAll(env); }
+  catch (e) { return json({ ok: false, error: String((e && e.message) || e) }, 503); }
   const showAll = url && url.searchParams.get('all') === '1';
   const rows = all.filter(r => showAll || FAIL_OPEN.indexOf(r.Status) >= 0).sort((a, b) => failSevRank(a.Severity) - failSevRank(b.Severity) || (a.Last_Seen < b.Last_Seen ? 1 : -1));
   const open = all.filter(r => FAIL_OPEN.indexOf(r.Status) >= 0);
