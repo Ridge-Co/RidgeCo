@@ -24570,7 +24570,7 @@ const SCHED_PF_WHAT = {
   insp_guard: 'checks inspection bookings against the STR calendar (does nothing until the inspection module is configured)',
   insp_shift_reminders: 'flags inspection schedule changes the partner has not answered (and ones that failed or got stuck) and tells Brett; changes nothing on the calendar',
   followup_sweep: 'sends the tenant ONE reminder (9am-7pm ET) for any fix-check text with no answer after 2 days, and texts Brett "no answer - call them"',
-  daily_digest: 'builds the morning digest and texts it to the admin phone',
+  daily_digest: 'builds the morning digest and emails it to Brett (and texts it only if the digest text switch is on); sends nothing until digest_enabled and digest_email_enabled are TRUE',
   daily_receipts: 'scans the receipt inbox (skips and reports "paused: AI credit" while Anthropic credit is out)',
   ai_credit_probe: 'does nothing unless AI is paused; while paused, at most hourly, makes one 1-token Claude call and clears the pause (plus one "AI is back" notice) if it works',
   daily_receipts_post: 'sends the day\'s batch of confirmed receipts to QuickBooks',
