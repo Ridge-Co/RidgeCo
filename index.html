@@ -18687,7 +18687,7 @@ function repairInvoice(irId, apply, docNumber, raise, sendEmail) {
       return;
     }
     if (res.raise && !apply) {
-      if (el) el.innerHTML = '<div style="line-height:1.6;font-size:11.5px">Invoice for <b>' + esc(res.wo_id || '') + '</b> goes from $' + (parseFloat(res.old_total) || 0).toFixed(2) + ' to <b>$' + (parseFloat(res.total) || 0).toFixed(2) + '</b> (+$' + (parseFloat(res.increase) || 0).toFixed(2) + ').<br>' +
+      if (el) el.innerHTML = '<div style="line-height:1.6;font-size:12px">Invoice for <b>' + esc(res.wo_id || '') + '</b> goes from $' + (parseFloat(res.old_total) || 0).toFixed(2) + ' to <b>$' + (parseFloat(res.total) || 0).toFixed(2) + '</b> (+$' + (parseFloat(res.increase) || 0).toFixed(2) + ').<br>' +
         'Already paid: $' + (parseFloat(res.paid_so_far) || 0).toFixed(2) + ' (kept as is). Customer will owe <b>$' + (parseFloat(res.balance_after) || 0).toFixed(2) + '</b> after this.' +
         safeArray(res.new_lines).map(function(l) { return '<div>· ' + esc(l.desc) + ' — $' + (parseFloat(l.amount) || 0).toFixed(2) + '</div>'; }).join('') +
         (res.item_warning ? '<div style="color:var(--warn);margin-top:4px">⚠ ' + esc(res.item_warning) + '</div>' : '') +
