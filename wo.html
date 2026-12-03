@@ -639,7 +639,7 @@ function pickPhotos(input,type){
 function shareUpload(file,fileType){
   return post('/wo/shared/upload-session',{st:VIEW,wo:WO,file_name:file.name,file_type:fileType,mime_type:file.type||'application/octet-stream',origin:location.origin})
     .then(function(res){
-      if(!res.success||!res.upload_url) throw new Error(res.error||'session');
+      if(!res.success||!res.upload_url) throw new Error(res.message||res.error||'session');
       return fetch(res.upload_url,{method:'PUT',headers:{'Content-Type':file.type||'application/octet-stream'},body:file})
         .then(function(r){return r.json();})
         .then(function(fd){
