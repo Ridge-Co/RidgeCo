@@ -367,7 +367,7 @@ function submitRequest() {
         var fd = new FormData();
         fd.append('file', f);
         fd.append('wo_id', woId);
-        fd.append('type', 'other');
+        fd.append('file_type', 'photo');   // the server reads file_type, not type; 'photo' is what this already defaulted to
         fd.append('uploaded_by', ownerData.owner_name);
         return fetch(WORKER + '/upload-photo', {method:'POST', headers:{'X-Auth-Token':TOKEN}, body:fd});
       });

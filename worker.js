@@ -33236,20 +33236,29 @@ async function woSharedRead(env, url){
 async function woSharedUploadSession(env, body){
   const auth = await woShareAuth(env, body && body.st, body && (body.wo||body.wo_id));
   if(!auth) return json({ error:'Unauthorized' }, 401);
+  const ft = (body.file_type||'photo').toLowerCase();
+  // Vendors on the shared page may add job media (before/after/report) + their own purchase
+  // receipts. They cannot post internal bill/invoice docs through this door.
+  // Dec 3 2026 (Brett): REFUSE an unknown type, never relabel it. Until today an unknown type —
+  // 'invoice' and 'bill' included — was coerced to 'other', which is neither in
+  // createUploadSession's internal-folder branch nor in NON_SHARE_FILE_TYPES, so the file landed
+  // in the customer-facing WO folder AND was given an anyone-with-link permission. That folder's
+  // URL goes on the customer's QuickBooks invoice memo, so the code that meant to hide a vendor
+  // invoice was publishing it with Ridge Co's cost on it. 'other' is dropped from the allow-list
+  // as well: no page sends it, and a catch-all type must not be accepted at a public door that
+  // shares what it stores. Validation runs before the two Sheets reads so a refusal costs no quota.
+  const allowed = ['before','after','report','receipt','photo'];
+  if (!allowed.includes(ft)) return json({ error:'file_type_not_allowed', message:'That kind of file cannot be attached here — job photos and purchase receipts only. Send an invoice through the vendor portal instead.' }, 400);
   const wos = await fetchTab(env, 'Work_Orders');
   const wo = findWO(wos, auth.wo);
   if(!wo) return json({ error:'WO not found' }, 404);
   const props = await fetchTab(env, 'Properties');
   const prop = props.find(p=>p.ID===wo.Property_ID)||{};
-  const ft = (body.file_type||'photo').toLowerCase();
-  // Vendors on the shared page may add job media (before/after/report) + their own
-  // receipts. They cannot post internal bill/invoice docs through this door.
-  const allowed = ['before','after','report','receipt','photo','other'];
   return await createUploadSession(env, {
     wo_id: auth.wo,
     property: prop.Address || 'Unknown Property',
     file_name: body.file_name, mime_type: body.mime_type,
-    file_type: allowed.includes(ft) ? ft : 'other',
+    file_type: ft,
     folder_id: body.folder_id, folder_url: body.folder_url,
     origin: body.origin,
   });
@@ -33260,10 +33269,14 @@ async function woSharedLogAttachment(env, body){
   const auth = await woShareAuth(env, body && body.st, body && (body.wo||body.wo_id));
   if(!auth) return json({ error:'Unauthorized' }, 401);
   const ft = (body.file_type||'photo').toLowerCase();
-  const allowed = ['before','after','report','receipt','photo','other'];
+  // Dec 3 2026 (Brett): refuse, never relabel — same rule and same reason as
+  // woSharedUploadSession above. Both doors must agree, or the session door refuses an
+  // invoice while this one still records it and hands it an anyone-with-link permission.
+  const allowed = ['before','after','report','receipt','photo'];
+  if (!allowed.includes(ft)) return json({ error:'file_type_not_allowed', message:'That kind of file cannot be attached here — job photos and purchase receipts only. Send an invoice through the vendor portal instead.' }, 400);
   return await logAttachment(env, {
     wo_id: auth.wo, file_id: body.file_id, file_url: body.file_url,
-    file_name: body.file_name, file_type: allowed.includes(ft) ? ft : 'other',
+    file_name: body.file_name, file_type: ft,
     mime_type: body.mime_type, wo_folder_id: body.wo_folder_id, wo_folder_url: body.wo_folder_url, drive_name: body.drive_name,
   });
 }
