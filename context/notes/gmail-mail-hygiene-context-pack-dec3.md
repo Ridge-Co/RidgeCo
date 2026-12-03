@@ -83,7 +83,16 @@ Any one of:
 `from:calendar-notification@google.com`, **or** the message carries an ICS attachment or a `text/calendar` part, **or** sender is a known event platform (Calendly, Eventbrite, Meetup) **and** an event date parses with confidence.
 **If no date parses with confidence → not L4.** Falls through. Never archived on a guessed date.
 
-### Rule 2 — L1, spam
+### Rule 2 — L2, vendor prospect
+Evaluated **before** L1, so that Brett's tie-break ("ambiguous resolves to L2") is produced by the ordering rather than left to a separate judgement call.
+
+Unsolicited **and** a trade keyword: paint · clean / janitorial · plumb · HVAC / heating / cooling · electric · roof · drywall · haul / junk removal · landscape / lawn · locksmith · pest / exterminator · handyman · carpentry · flooring · concrete · masonry · gutter · window · pressure washing · snow.
+
+A local signal (MD/VA area code — 410, 443, 667, 301, 240, 540, 571, 703 — or a Maryland/Virginia place name, local street address, or small-business sender domain) **strengthens** it but is **not required**: a trade pitch with no local signal still goes to L2, because the cost of a wrong L2 is a sheet row.
+
+**One exception routes past L2 to L1:** the sender or its domain family is already in the Blocklist sheet with 3+ unsolicited messages in 30 days. A tradesman who keeps blasting has escalated himself; everyone else stays "pesky, not pest."
+
+### Rule 3 — L1, spam
 Unsolicited (sender not in allowlist, no prior Brett-initiated thread) **and** either (d) alone, or **two or more** of (a)–(c):
 - **(a) Pitch category.** Financial products (working capital, line of credit, MCA, business funding, business loan, paid back on a set schedule) · lead-gen / list selling (off-market, buy box, owner phone and email, property leads, add N new clients) · SaaS/AI pitch (AI employee, AI agent, retention agent, back office, stack solution partner, cut accounting costs) · recruiting/staffing (replacement window, pending positions, should hire, hiring exposure) · SEO/reviews/ads (Google Maps listing, 5 star reviews, negative reviews, hiring exposure) · offshore back-office
 - **(b) Bulk/sequence fingerprint.** `to:self` with Brett in Bcc · "bumping this" · "last note from me" · "following up on my last email" · "point me in the right direction" · "right person to talk to" · "reply opt out" / "not interested" / "no thanks" opt-out instructions
