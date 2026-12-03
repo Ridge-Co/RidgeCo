@@ -636,7 +636,7 @@ const _hubWorkerCore = {
         if (path === '/sms-intake/media')       return await smsIntakeMediaProxy(env, url);
         if (path === '/time-entries')           return await listTimeEntries(env, url);
         if (path === '/backcharges')            return await backchargeList(env, url);          // Oct 11 2026 — admin-only
-        if (path === '/receipts')               return await listReceipts(env, url);
+        if (path === '/receipts')               return await listReceipts(env, url, callerRole);
         if (path === '/receipts-billed')        return await listBilledReceipts(env, url);
         if (path === '/invoices')               return await getSheet(env, 'Invoices');
         if (path === '/templates')              return await getSheet(env, 'Recurring_Templates');
