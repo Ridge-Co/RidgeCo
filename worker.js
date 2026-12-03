@@ -37353,8 +37353,18 @@ async function qbRepairInvoice(env, body) {
     if (Math.abs(rebuiltTotal - owedTotal) > 0.005) {
       return json({ error: `Rebuilt lines total $${rebuiltTotal.toFixed(2)} but the invoice is for $${owedTotal.toFixed(2)}. Not touching it.` }, 409);
     }
-    if (Math.abs(Number(existing.TotalAmt || 0) - owedTotal) > 0.005) {
-      return json({ error: `The QuickBooks invoice is $${Number(existing.TotalAmt || 0).toFixed(2)} but this row says $${owedTotal.toFixed(2)}. It may have been edited in QuickBooks — sort that out first.` }, 409);
+    // Dec 2 2026, Brett: a receipt applied AFTER the invoice went out raises Customer_Total on the row (appendReceiptToInvoiceReview) but
+    // QuickBooks still shows the old total, and the invoice may already be paid or part-paid. `raise:true` is the deliberate, previewed way
+    // to bring QuickBooks up to the row. It only ever INCREASES an invoice; payments already on it are left alone and read back afterwards.
+    const raise = body.raise === true || String(body.raise).toUpperCase() === 'TRUE';
+    const existingTotal = money2(Number(existing.TotalAmt || 0));
+    if (raise) {
+      if (!(owedTotal > existingTotal + 0.004)) {
+        return json({ error: `Nothing to raise: QuickBooks shows $${existingTotal.toFixed(2)} and this row says $${owedTotal.toFixed(2)}. Raise only ever increases an invoice.` }, 409);
+      }
+    } else if (Math.abs(existingTotal - owedTotal) > 0.005) {
+      return json({ error: `The QuickBooks invoice is $${existingTotal.toFixed(2)} but this row says $${owedTotal.toFixed(2)}. It may have been edited in QuickBooks — sort that out first.`,
+        needs_raise: owedTotal > existingTotal + 0.004, qb_total: existingTotal, row_total: owedTotal }, 409);
     }
     // A paid invoice keeps its TotalAmt — only the Balance drops — so neither check above
     // catches one. Replacing the lines on a transaction that already has a payment against
@@ -37364,9 +37374,16 @@ async function qbRepairInvoice(env, body) {
     if (isNaN(bal)) {
       return json({ error: 'QuickBooks did not report a balance for that invoice, so there is no way to tell whether it has been paid. Not touching it.' }, 409);
     }
-    if (Math.abs(bal - Number(existing.TotalAmt || 0)) > 0.005) {
-      return json({ error: `That invoice has a payment against it (balance $${bal.toFixed(2)} of $${Number(existing.TotalAmt || 0).toFixed(2)}). Not touching a paid invoice.` }, 409);
+    if (raise) {
+      // Payments stay exactly as they are; only the amount owed goes up. A negative balance means a credit/overpayment sits on it - not guessing there.
+      if (bal < -0.005 || bal > existingTotal + 0.005) {
+        return json({ error: `QuickBooks shows a balance of $${bal.toFixed(2)} on a $${existingTotal.toFixed(2)} invoice (credit or overpayment). Not touching it - fix it in QuickBooks.` }, 409);
+      }
+    } else if (Math.abs(bal - Number(existing.TotalAmt || 0)) > 0.005) {
+      return json({ error: `That invoice has a payment against it (balance $${bal.toFixed(2)} of $${Number(existing.TotalAmt || 0).toFixed(2)}). Not touching a paid invoice.`,
+        has_payment: true, needs_raise: owedTotal > existingTotal + 0.004 }, 409);
     }
+    const raiseDelta = raise ? money2(owedTotal - existingTotal) : 0;
 
     const folderId  = wo.Drive_Folder_ID || '';
     const folderUrl = wo.Drive_Folder_URL || (folderId ? ('https://drive.google.com/drive/folders/' + folderId) : '');
@@ -37384,6 +37401,8 @@ async function qbRepairInvoice(env, body) {
         current_number: existing.DocNumber || '',
         will_set_number: (docNumber && !existing.DocNumber) ? docNumber : '',
         total: owedTotal,
+        raise, old_total: existingTotal, increase: raiseDelta, paid_so_far: money2(existingTotal - bal), balance_now: money2(bal), balance_after: money2(bal + raiseDelta),
+        bill_email: (existing.BillEmail && existing.BillEmail.Address) ? '(on file)' : '',
         new_lines: rebuilt.lines.map(l => ({ desc: l.Description, amount: l.Amount })),
         item_warning: itemWarning,
         photo_url: folderUrl });
@@ -37396,13 +37415,42 @@ async function qbRepairInvoice(env, body) {
     const updated = r && r.Invoice;
     if (!updated) return json({ error: qbFault(r) || 'QuickBooks refused the update.' }, 500);
 
+    let emailSent = false, emailError = '';
+    if (raise) {
+      // Read it back: total must be the new total and the balance must have gone up by exactly the increase (payments untouched).
+      const wantBal = money2(bal + raiseDelta);
+      if (Math.abs(Number(updated.TotalAmt || 0) - owedTotal) > 0.005 || isNaN(Number(updated.Balance)) || Math.abs(Number(updated.Balance) - wantBal) > 0.005) {
+        const msg = `QuickBooks now shows total $${Number(updated.TotalAmt || 0).toFixed(2)} and balance $${Number(updated.Balance).toFixed(2)}, expected $${owedTotal.toFixed(2)} and $${wantBal.toFixed(2)}. Check invoice ${updated.DocNumber || qbInvId} in QuickBooks before doing anything else; nothing was emailed.`;
+        await softFail(env, 'qbRepairInvoice:raiseReadBack', new Error(msg), { severity: 'P1', ref: String(ir.ID || ''), source: 'qbo', context: 'a raised invoice did not read back as expected' });
+        return json({ ok: false, applied: true, readback_mismatch: true, error: msg }, 502);
+      }
+      try { await logWOAudit(env, ir.WO_ID || '', body.set_by || 'Brett', 'admin', 'Invoice_Raised', '$' + existingTotal.toFixed(2), '$' + owedTotal.toFixed(2),
+        `Raised sent invoice ${updated.DocNumber || qbInvId} by $${raiseDelta.toFixed(2)} for a receipt added after send (already paid $${money2(existingTotal - bal).toFixed(2)}).`); }
+      catch (e) { await softFail(env, 'qbRepairInvoice:raiseAudit', e, { severity: 'P3', ref: String(ir.ID || ''), source: 'write', context: 'the raise landed in QuickBooks but its audit line did not write' }); }
+      // Emailing the customer is a separate, explicit yes per invoice (send_email:true). Never automatic.
+      if (body.send_email === true) {
+        try {
+          if (!(existing.BillEmail && existing.BillEmail.Address)) throw new Error('that invoice has no customer email on it in QuickBooks');
+          const rr = await fetch(`${qbBase(env)}/${env.QB_REALM_ID}/invoice/${encodeURIComponent(qbInvId)}/send?minorversion=73`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json', 'Content-Type': 'application/octet-stream' } });
+          const sres = await rr.json().catch(() => null);   // silent-ok: an unreadable answer throws did-not-confirm on the next line and softFails below
+          if (!rr.ok || !sres || sres.Fault || !sres.Invoice) throw new Error('QuickBooks did not confirm the email');
+          emailSent = true;
+        } catch (e) {
+          emailError = String((e && e.message) || e);
+          await softFail(env, 'qbRepairInvoice:raiseEmail', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'qbo', context: 'the invoice was raised but the customer email did not go' });
+        }
+      }
+    }
+
     if (String(ir.Repair_Flagged || '').toUpperCase() === 'TRUE') {
       try { await updateRow(env, 'Invoice_Review', ir.ID, { Repair_Flagged: 'FALSE', Repair_Reason: '' }); } catch (e) { await softFail(env, 'qbRepairInvoice:clearFlag', e, { severity: 'P2', ref: String(ir.ID || ''), source: 'write', context: 'the invoice was repaired but the Repair_Flagged mark was not cleared' }); }
     }
 
     return json({ ok: true, applied: true, invoice_id: qbInvId, wo_id: ir.WO_ID,
       doc_number: updated.DocNumber || '', total: updated.TotalAmt,
-      photo_linked: !!folderUrl });
+      photo_linked: !!folderUrl,
+      raised: raise, increase: raiseDelta, balance_after: raise ? Number(updated.Balance) : undefined,
+      email_sent: emailSent, email_error: emailError });
   } catch (e) { return json({ ok: false, error: e.message }, 500); }
 }
 
