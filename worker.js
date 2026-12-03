@@ -27916,7 +27916,7 @@ async function ghPublicJson(path, env) {
     }
   }
   if (!r) r = await fetch(url, { headers: hdrs });   // no token, or GitHub refused it: the repo is public, so ask without it
-  if (!r.ok) throw new Error('GitHub ' + path + ' → HTTP ' + r.status + (r.status === 403 || r.status === 429 ? ' (GitHub rate-limits the Hub\'s shared address; open the Proposals page to sync from your browser)' : ''));
+  if (!r.ok) throw new Error('GitHub ' + path + ' → HTTP ' + r.status + (r.status === 403 || r.status === 429 ? ' (GitHub rate-limits the Hub\'s shared address; open the Proposals page to sync from your browser)' : '') + (_ghTok.last403 ? ' [token also refused: ' + _ghTok.last403 + ']' : ''));
   return await r.json();
 }
 
