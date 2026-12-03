@@ -18700,7 +18700,7 @@ function repairInvoice(irId, apply, docNumber, raise, sendEmail) {
       toast('Invoice raised in QuickBooks', 'success');
       if (el) el.innerHTML = '<span style="color:var(--accent2)">✓ ' + esc(res.wo_id || '') + ' raised by $' + (parseFloat(res.increase) || 0).toFixed(2) + ' — customer now owes $' + (parseFloat(res.balance_after) || 0).toFixed(2) + '. ' +
         (res.email_sent ? 'Customer emailed.' : (res.email_error ? '<span style="color:var(--warn)">Email did NOT go: ' + esc(res.email_error) + '.</span>' : 'No email sent.')) +
-        ' <button class="btn small" onclick="findRepairableInvoices()" style="background:var(--surface2);color:var(--text);font-size:10.5px;margin-left:6px">Next</button></span>';
+        ' <button class="btn small" onclick="findRepairableInvoices()" style="background:var(--surface2);color:var(--text);font-size:12px;margin-left:6px">Next</button></span>';
       return;
     }
     if (apply) {
