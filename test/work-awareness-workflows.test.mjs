@@ -30,7 +30,7 @@ t('pr-touches-cleanup: runs no script that comes from the PR (only scripts/wa-pu
 t('pr-touches: every normal run prunes files of PRs that are not open (lists the branch BEFORE asking GitHub for open PRs, refuses to prune when this PR is missing)', pt.indexOf('git ls-tree') > 0 && pt.indexOf('git ls-tree') < pt.indexOf('state=open', pt.indexOf('git ls-tree')) && /wa-stale-touches\.mjs/.test(pt) && /--must-include "\$PR"/.test(pt) && /"\$\{remove_args\[@\]\}"/.test(pt));
 t('pr-touches: still not triggered on closed (the cleanup workflow owns that)', !/types:.*closed/.test(pt));
 const all = fs.readdirSync(root + '.github/workflows').map(f => [f, fs.readFileSync(root + '.github/workflows/' + f, 'utf8')]);
-t('neither new workflow is referenced as a required check anywhere in the repo workflows', !all.some(([f, y]) => f !== 'index-refresh.yml' && f !== 'pr-touches.yml' && /(index-refresh|pr-touches)/.test(y.replace(/^\s*#.*$/gm, ''))));
+t('none of the three work-awareness workflows is referenced as a required check anywhere in the repo workflows', !all.some(([f, y]) => f !== 'index-refresh.yml' && f !== 'pr-touches.yml' && f !== 'pr-touches-cleanup.yml' && /(index-refresh|pr-touches)/.test(y.replace(/^\s*#.*$/gm, ''))));
 t('no package.json was added (bare node only)', !fs.existsSync(root + 'package.json'));
 t('acorn is vendored with its license and version', /^\/\/ Vendored acorn 8\.\d+\.\d+ .*MIT License/.test(fs.readFileSync(root + 'scripts/vendor/acorn.mjs', 'utf8').split('\n')[0]));
 console.log(`\nwork-awareness-workflows: ${pass} passed, ${fail} failed`);
