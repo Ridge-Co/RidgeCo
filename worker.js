@@ -33269,10 +33269,14 @@ async function woSharedLogAttachment(env, body){
   const auth = await woShareAuth(env, body && body.st, body && (body.wo||body.wo_id));
   if(!auth) return json({ error:'Unauthorized' }, 401);
   const ft = (body.file_type||'photo').toLowerCase();
-  const allowed = ['before','after','report','receipt','photo','other'];
+  // Dec 3 2026 (Brett): refuse, never relabel — same rule and same reason as
+  // woSharedUploadSession above. Both doors must agree, or the session door refuses an
+  // invoice while this one still records it and hands it an anyone-with-link permission.
+  const allowed = ['before','after','report','receipt','photo'];
+  if (!allowed.includes(ft)) return json({ error:'file_type_not_allowed', message:'That kind of file cannot be attached here — job photos and purchase receipts only. Send an invoice through the vendor portal instead.' }, 400);
   return await logAttachment(env, {
     wo_id: auth.wo, file_id: body.file_id, file_url: body.file_url,
-    file_name: body.file_name, file_type: allowed.includes(ft) ? ft : 'other',
+    file_name: body.file_name, file_type: ft,
     mime_type: body.mime_type, wo_folder_id: body.wo_folder_id, wo_folder_url: body.wo_folder_url, drive_name: body.drive_name,
   });
 }
