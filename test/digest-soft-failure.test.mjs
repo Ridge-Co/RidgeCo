@@ -30,7 +30,7 @@ const world = {
   __meterDaily: async () => ({ ok: true, complete: true, reads: 0, refusals: 0, busy_minutes: 0, peak_minute: null, top_sources: [], top_tabs: [], no_data: true }),
 };
 const names = Object.keys(world);
-const F = new Function(...names, helpers + '\n' + activeRows + '\n' + build + '\n' + fmt + '\nreturn { buildDigest, formatDigestText };')(...names.map(n => world[n]));
+const F = new Function(...names, helpers + '\n' + digestNew + '\n' + activeRows + '\n' + build + '\n' + fmt + '\nreturn { buildDigest, formatDigestText };')(...names.map(n => world[n]));
 const reset = () => { REPORTED = []; BAD_TABS = []; CFG = {}; METRICS_THROW = false; CFG_THROW = false; };
 
 console.log('healthy digest');
