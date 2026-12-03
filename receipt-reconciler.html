@@ -87,6 +87,17 @@
   .rc-pform label{display:block;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;}
   .rc-pform input,.rc-pform select{min-height:44px;font-size:16px;}
   .rc-panel .btn{min-height:44px;}
+  /* Nov 30 2026: split a receipt across several work orders / business expense */
+  .rc-split{background:#fff;border:1px solid #c7d2fe;border-radius:var(--radius);padding:10px;margin:8px 0;}
+  .rc-split-modes{display:flex;gap:14px;flex-wrap:wrap;margin:6px 0 10px;font-size:12px;}
+  .rc-split-modes label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;min-height:34px;}
+  .rc-split-row{border:1px solid var(--border);border-radius:var(--radius);padding:8px;margin-bottom:8px;background:var(--surface2);}
+  .rc-split-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;}
+  .rc-split-sum{font-size:13px;font-weight:bold;padding:8px 10px;border-radius:6px;margin:8px 0;background:#f5f7fa;border:1px solid #e5e9ef;}
+  .rc-split-sum.good{background:#eaf6ee;border-color:#cfe8d7;color:var(--accent2);}
+  .rc-split-sum.bad{background:#fdf2e2;border-color:#f0d49a;color:#7a5200;}
+  .rc-split input[readonly]{background:#eef0f3;color:var(--muted);}
+  .rc-split input:not([type=radio]):not([type=checkbox]),.rc-split select,.rc-split .btn{min-height:44px;font-size:16px;}
 </style>
 <style id="mobile-input-font">
 /* Ops_Build_Queue #96 (Oct 9 2026): inputs must be >=16px on touch screens or Android/iOS zoom the page on focus. Mouse/desktop density unchanged. */
@@ -1373,7 +1384,7 @@ function rowCard(r){
       + '<div class="full"><label class="rc-closed-toggle" style="display:inline-flex"><input type="checkbox" id="'+idAttr+'-showclosed" onchange="refreshWoSelect(\''+r.ID+'\')"> Also show closed/past work orders at this property</label></div>'
       + '<div class="full"><label>...or type a WO number directly to override</label><input id="'+idAttr+'-wo-manual" list="wo-datalist" placeholder="e.g. 1234" oninput="document.getElementById(\''+idAttr+'-wo\').value=\'\';checkManualWo(\''+r.ID+'\')"><div class="rc-wo-check" id="'+idAttr+'-wo-check"></div></div>'
       + '<div class="full rc-wo-detail" id="'+idAttr+'-wo-detail"></div>'
-      + '<div><label>Amount</label><input id="'+idAttr+'-amt" value="'+esc(money(r.Total))+'"></div>'
+      + '<div><label>Amount</label><input id="'+idAttr+'-amt" value="'+esc(money(r.Total))+'" oninput="splitRecalc(\''+r.ID+'\')"></div>'
       + '<div><label>Store</label><input id="'+idAttr+'-store" value="'+esc(r.Vendor||'')+'"></div>'
       + '<div><label>Date</label><input id="'+idAttr+'-date" value="'+esc(r.Receipt_Date||'')+'" oninput="updateWoDetail(\''+r.ID+'\')"></div>'
       + '<div class="full"><label>Description (materials — goes on the WO and the invoice line)</label><textarea id="'+idAttr+'-desc">'+esc(descDefault)+'</textarea></div>'
@@ -1397,7 +1408,7 @@ function rowCard(r){
       + '<div class="full"><label>...or type a WO number</label><input id="'+idAttr+'-wo-manual" list="wo-datalist" placeholder="e.g. 1234" oninput="document.getElementById(\''+idAttr+'-wo\').value=\'\';checkManualWo(\''+r.ID+'\')"><div class="rc-wo-check" id="'+idAttr+'-wo-check"></div></div>'
       + '<div class="full rc-wo-detail" id="'+idAttr+'-wo-detail"></div><div class="full rc-posting" id="'+idAttr+'-posting"></div>'
       + '</div>'
-      + '<div><label>Amount</label><input id="'+idAttr+'-amt" value="'+esc(money(r.Total))+'"></div>'
+      + '<div><label>Amount</label><input id="'+idAttr+'-amt" value="'+esc(money(r.Total))+'" oninput="splitRecalc(\''+r.ID+'\')"></div>'
       + '<div><label>Store</label><input id="'+idAttr+'-store" value="'+esc(r.Vendor||'')+'"></div>'
       + '<div><label>Date</label><input id="'+idAttr+'-date" value="'+esc(r.Receipt_Date||'')+'"></div>'
       + '<div class="full"><label>Description</label><textarea id="'+idAttr+'-desc">'+esc(descDefault)+'</textarea></div>'
@@ -1456,6 +1467,8 @@ function rowCard(r){
     // detection missed. sug.manual_refund only appears when Brett himself flipped it (see
     // listReceiptReconQueue in worker.js) — an auto-detected refund doesn't get an "undo" here,
     // since that's a real scanner finding, not a manual guess.
+    // Nov 30 2026 (Brett): share one receipt across several work orders / properties / business expense (even, dollar amount or percent, must add up to the receipt total).
+    if (!excluded && !isRefund) html += '<button class="btn secondary small" onclick="toggleSplit(\''+r.ID+'\')">✂️ Split across several jobs</button>';
     if (!excluded && !isRefund) html += '<button class="btn secondary small" onclick="markRefundPending(\''+r.ID+'\', true, this)">🔄 Mark as refund</button>';
     if (isRefund && sug.manual_refund) html += '<button class="btn secondary small" onclick="markRefundPending(\''+r.ID+'\', false, this)">↩ Not a refund</button>';
     if (!excluded && !isRefund) html += '<button class="btn secondary small" onclick="markCustomerCard(\''+r.ID+'\', true, this)">💳 This was on a customer\'s card</button>';
@@ -1478,10 +1491,11 @@ function rowCard(r){
     // the row back to a plain Pending — no refund flag. Confirms before firing since it reverses
     // real money/attachments.
     if (['confirmed','attached_only'].includes(r.Status)) html += '<button class="btn secondary small" onclick="undoConfirmation(\''+r.ID+'\', this)">↩️ Undo confirmation</button>';
-    html += '<span class="pill '+(r.Status==='confirmed'?'suggest':'muted')+'">'+esc(r.Status)+(r.Confirmed_WO_ID?(' → '+esc(r.Confirmed_WO_ID)):'')+(r.Duplicate_Confirmed_Date?(' · purges '+esc(purgeDateLabel(r.Duplicate_Confirmed_Date))):'')+'</span>';
+    html += '<span class="pill '+(r.Status==='confirmed'?'suggest':'muted')+'">'+esc(r.Status)+(String(r.Confirmed_Receipt_ID||'').indexOf(',')>=0?(' ✂ split in '+String(r.Confirmed_Receipt_ID).split(',').length):'')+(r.Confirmed_WO_ID?(' → '+esc(String(r.Confirmed_WO_ID).split(',').join(', '))):'')+(r.Duplicate_Confirmed_Date?(' · purges '+esc(purgeDateLabel(r.Duplicate_Confirmed_Date))):'')+'</span>';
   }
   html += '</div></div>';
   html += '<div id="'+idAttr+'-reassign"></div>';
+  html += '<div id="'+idAttr+'-split"></div>';
   html += '<div class="rc-status" id="'+idAttr+'-status"></div>';
   html += '</div>';
   return html;
@@ -1491,6 +1505,170 @@ function purgeDateLabel(dupDateIso){
   const t = Date.parse(dupDateIso); if (!t || isNaN(t)) return '';
   const d = new Date(t + 180*24*60*60*1000);
   return d.toISOString().slice(0,10);
+}
+
+// ── Split a receipt across several jobs (Nov 30 2026, Brett) ─────────────────────────────────────────────────────────────────────────────────────────────
+// Rows = property / unit / work order (or "business expense"), each with a dollar amount and a percent. Three ways to fill them: evenly, by dollar amount, by percent.
+// "Assigned vs Remaining" is checked live against the receipt total; Confirm stays off until it is exactly $0.00 and every row has a place to go. The Worker re-checks all of it.
+const splitState = {};   // card id -> { mode, next }
+function splitNum(s){ const v = parseFloat(String(s == null ? '' : s).replace(/[$,%\s]/g, '')); return isFinite(v) ? v : NaN; }
+function splitEl(id, f, k){ return document.getElementById('rc'+id+'-sp-'+f+'-'+k); }
+function splitTotalCents(id){ const el = document.getElementById('rc'+id+'-amt'); const v = el ? splitNum(el.value) : NaN; return isFinite(v) ? Math.round(v*100) : 0; }
+function splitCents(T, mode, vals){   // same arithmetic as the Worker's receiptSplitPlan: spare cents go to the first rows (even); the last row takes the rounding cent (percent)
+  const n = vals.length;
+  if (mode === 'even') { const base = Math.floor(T/n), rem = T - base*n; return vals.map((_, i) => base + (i < rem ? 1 : 0)); }
+  if (mode === 'amount') return vals.map(v => isFinite(v.amount) ? Math.round(v.amount*100) : NaN);
+  const c = vals.map(v => isFinite(v.percent) ? Math.round(T*v.percent/100) : NaN);
+  if (n && c.slice(0, n-1).every(x => isFinite(x))) c[n-1] = T - c.slice(0, n-1).reduce((a, b) => a + b, 0);
+  return c;
+}
+function splitRowHtml(id, k, propId, receiptDate){
+  const s = (f) => 'rc'+id+'-sp-'+f+'-'+k;
+  return '<div class="rc-split-row" data-k="'+k+'">'
+    + '<div class="rc-split-head"><b class="rc-split-num"></b><button class="btn secondary small" onclick="splitRemoveRow(\''+id+'\','+k+')">Remove row</button></div>'
+    + '<div class="rc-fields">'
+    + '<div><label>Property</label><select id="'+s('p')+'" onchange="splitPropChanged(\''+id+'\','+k+')">'+propertyOptions(propId)+'</select></div>'
+    + '<div><label>Unit (optional)</label><select id="'+s('u')+'" onchange="splitWoRefresh(\''+id+'\','+k+')">'+unitOptions(propId, '')+'</select></div>'
+    + '<div><label>Work order</label><select id="'+s('w')+'" onchange="document.getElementById(\''+s('m')+'\').value=\'\';splitRecalc(\''+id+'\')">'+woSelectHTML(propId, '', false, rowSuggestions[id], '', receiptDate)+'</select></div>'
+    + '<div><label>...or type a WO number</label><input id="'+s('m')+'" list="wo-datalist" placeholder="e.g. 1288" oninput="document.getElementById(\''+s('w')+'\').value=\'\';splitRecalc(\''+id+'\')"></div>'
+    + '<div class="full"><label class="rc-closed-toggle" style="display:inline-flex"><input type="checkbox" id="'+s('x')+'" onchange="splitRecalc(\''+id+'\')"> Business expense (no work order, nobody is billed)</label></div>'
+    + '<div><label>Amount ($)</label><input id="'+s('a')+'" inputmode="decimal" autocomplete="off" oninput="splitRecalc(\''+id+'\')"></div>'
+    + '<div><label>Percent (%)</label><input id="'+s('q')+'" inputmode="decimal" autocomplete="off" oninput="splitRecalc(\''+id+'\')"></div>'
+    + '</div></div>';
+}
+function toggleSplit(id){
+  const host = document.getElementById('rc'+id+'-split'); if (!host) return;
+  if (host.innerHTML.trim()) { host.innerHTML = ''; delete splitState[id]; return; }
+  const dateEl = document.getElementById('rc'+id+'-date'), receiptDate = dateEl ? dateEl.value.trim() : '';
+  const propSel = document.getElementById('rc'+id+'-prop'), firstProp = propSel ? propSel.value : '';
+  splitState[id] = { mode: 'even', next: 2 };
+  host.innerHTML = '<div class="rc-split" id="rc'+id+'-splitbox">'
+    + '<div class="rc-sub" style="margin-bottom:6px"><b>Split this receipt</b> across jobs. Each row becomes its own receipt on its own work order (same photo). Confirm turns on when the rows add up to the receipt amount above.</div>'
+    + '<div class="rc-split-modes">'
+    + '<label><input type="radio" name="rc'+id+'-smode" value="even" checked onchange="splitMode(\''+id+'\',this.value)"> Evenly</label>'
+    + '<label><input type="radio" name="rc'+id+'-smode" value="amount" onchange="splitMode(\''+id+'\',this.value)"> By dollar amount</label>'
+    + '<label><input type="radio" name="rc'+id+'-smode" value="percent" onchange="splitMode(\''+id+'\',this.value)"> By percent</label>'
+    + '</div>'
+    + '<div id="rc'+id+'-splitrows">'+splitRowHtml(id, 0, firstProp, receiptDate)+splitRowHtml(id, 1, '', receiptDate)+'</div>'
+    + '<button class="btn secondary small" onclick="splitAddRow(\''+id+'\')">+ Add a row</button>'
+    + '<div class="rc-split-sum" id="rc'+id+'-splitsum"></div>'
+    + '<div class="rc-status" id="rc'+id+'-splitstatus"></div>'
+    + '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><button class="btn small" id="rc'+id+'-splitgo" disabled onclick="confirmSplit(\''+id+'\', this)">✓ Confirm split</button>'
+    + '<button class="btn secondary small" onclick="toggleSplit(\''+id+'\')">Cancel</button></div></div>';
+  splitRecalc(id);
+}
+function splitMode(id, mode){ if (!splitState[id]) return; splitState[id].mode = mode; splitRecalc(id); }
+function splitAddRow(id){
+  const st = splitState[id]; if (!st) return;
+  const dateEl = document.getElementById('rc'+id+'-date');
+  document.getElementById('rc'+id+'-splitrows').insertAdjacentHTML('beforeend', splitRowHtml(id, st.next++, '', dateEl ? dateEl.value.trim() : ''));
+  splitRecalc(id);
+}
+function splitRemoveRow(id, k){
+  const box = document.getElementById('rc'+id+'-splitrows'); if (!box) return;
+  if (box.querySelectorAll('.rc-split-row').length <= 2) { toast('A split needs at least two rows.'); return; }
+  const row = box.querySelector('.rc-split-row[data-k="'+k+'"]'); if (row) row.remove();
+  splitRecalc(id);
+}
+function splitPropChanged(id, k){
+  const p = splitEl(id, 'p', k), u = splitEl(id, 'u', k); if (!p || !u) return;
+  u.innerHTML = unitOptions(p.value, '');
+  splitWoRefresh(id, k);
+}
+function splitWoRefresh(id, k){
+  const p = splitEl(id, 'p', k), u = splitEl(id, 'u', k), w = splitEl(id, 'w', k); if (!p || !w) return;
+  const dateEl = document.getElementById('rc'+id+'-date');
+  w.innerHTML = woSelectHTML(p.value, '', false, rowSuggestions[id], u ? u.value : '', dateEl ? dateEl.value.trim() : '');
+  splitRecalc(id);
+}
+// Reads every row, fills the computed fields, shows Assigned/Remaining, and turns Confirm on only when nothing is wrong. Returns the parts to send (or null).
+function splitRead(id){
+  const st = splitState[id], box = document.getElementById('rc'+id+'-splitrows'); if (!st || !box) return null;
+  const T = splitTotalCents(id), ks = [...box.querySelectorAll('.rc-split-row')].map(r => r.dataset.k);
+  const vals = ks.map(k => ({ amount: splitNum(splitEl(id, 'a', k).value), percent: splitNum(splitEl(id, 'q', k).value) }));
+  const cents = splitCents(T, st.mode, vals);
+  return { st, T, ks, vals, cents };
+}
+function splitRecalc(id){
+  const d = splitRead(id); if (!d) return;
+  const { st, T, ks, vals, cents } = d, mode = st.mode, fmt = c => '$' + (Math.abs(c)/100).toFixed(2);
+  ks.forEach((k, i) => {
+    const a = splitEl(id, 'a', k), q = splitEl(id, 'q', k), x = splitEl(id, 'x', k), w = splitEl(id, 'w', k), m = splitEl(id, 'm', k);
+    a.readOnly = mode !== 'amount'; q.readOnly = mode !== 'percent';
+    if (mode !== 'amount') a.value = isFinite(cents[i]) ? (cents[i]/100).toFixed(2) : '';
+    if (mode !== 'percent') q.value = (T > 0 && isFinite(cents[i])) ? String(+(cents[i]/T*100).toFixed(4)) : '';
+    w.disabled = m.disabled = !!x.checked;
+    const num = a.closest('.rc-split-row').querySelector('.rc-split-num'); if (num) num.textContent = 'Row '+(i+1);
+  });
+  let problem = '';
+  if (T <= 0) problem = 'The receipt amount above must be more than $0.00.';
+  else if (ks.length < 2) problem = 'Add at least two rows.';
+  const seen = new Map();
+  for (let i = 0; i < ks.length && !problem; i++) {
+    const k = ks[i], expense = splitEl(id, 'x', k).checked, prop = splitEl(id, 'p', k).value;
+    let key;
+    if (expense) key = 'X:'+prop;
+    else {
+      const typed = splitEl(id, 'm', k).value.trim(), wo = typed || splitEl(id, 'w', k).value.trim();
+      if (!wo) { problem = 'Row '+(i+1)+' needs a work order (or tick Business expense).'; break; }
+      if (!allWOs.some(w => String(w.ID) === wo)) { problem = 'Row '+(i+1)+': no work order with the number "'+wo+'".'; break; }
+      key = 'W:'+wo;
+    }
+    if (seen.has(key)) { problem = 'Rows '+seen.get(key)+' and '+(i+1)+' go to the same place. Combine them into one row.'; break; }
+    seen.set(key, i+1);
+  }
+  let assigned = 0; cents.forEach(c => { if (isFinite(c)) assigned += c; });
+  let pctSum = 0; vals.forEach((v, i) => { pctSum += (mode === 'percent') ? (isFinite(v.percent) ? v.percent : 0) : (T > 0 && isFinite(cents[i]) ? cents[i]/T*100 : 0); });
+  if (!problem) {
+    if (cents.some(c => !isFinite(c))) problem = mode === 'percent' ? 'Every row needs a percent.' : 'Every row needs an amount.';
+    else if (cents.some(c => c <= 0)) problem = 'Every row needs more than $0.00.';
+    else if (mode === 'amount' && assigned !== T) problem = assigned < T ? 'Add '+fmt(T-assigned)+' more so the rows match the receipt.' : 'The rows are over by '+fmt(assigned-T)+'. Lower an amount.';
+    else if (mode === 'percent' && Math.abs(pctSum - 100) > 0.005) problem = 'The percents add up to '+(+pctSum.toFixed(2))+'%. They need to add up to 100%.';
+  }
+  const remaining = T - assigned, good = !problem;
+  const sum = document.getElementById('rc'+id+'-splitsum');
+  sum.className = 'rc-split-sum ' + (good ? 'good' : 'bad');
+  sum.innerHTML = 'Assigned '+fmt(assigned)+' of '+fmt(T)+' · Remaining '+(remaining < 0 ? '−' : '')+fmt(remaining)
+    + (mode === 'percent' ? ' · Percents total '+(+pctSum.toFixed(2))+'%' : '')
+    + (good ? ' ✓' : '') + (problem ? '<div style="font-weight:normal;margin-top:4px">'+esc(problem)+'</div>' : '');
+  const go = document.getElementById('rc'+id+'-splitgo'); if (go) go.disabled = !good;
+}
+function splitInvoiceNote(p){
+  const l = p.invoice_link || {};
+  if (l.linked && !l.already) return l.already_sent ? ' ⚠ WO '+esc(p.wo_id)+' was already invoiced: flagged for repair (check Repairable Invoices before anything goes to QuickBooks or the customer).' : '';
+  if (l.reason === 'covered_by_signed_proposal') return ' WO '+esc(p.wo_id)+' is billed through signed proposal Scope #'+esc(l.scope_id)+', so this part only counts against its materials budget.';
+  if (l.reason === 'scope_check_failed') return ' ⚠ Could not check whether WO '+esc(p.wo_id)+' is on a signed proposal, so that part was NOT added to any invoice. Check the job before billing it.';
+  return '';
+}
+async function confirmSplit(id, btn){
+  splitRecalc(id);
+  const go = document.getElementById('rc'+id+'-splitgo'); if (!go || go.disabled) return;
+  const d = splitRead(id); if (!d) return;
+  const statusEl = document.getElementById('rc'+id+'-splitstatus');
+  const parts = d.ks.map((k, i) => {
+    const expense = splitEl(id, 'x', k).checked, prop = splitEl(id, 'p', k).value;
+    const typed = splitEl(id, 'm', k).value.trim(), wo = typed || splitEl(id, 'w', k).value.trim();
+    const part = expense ? { no_wo: true, property_id: prop } : { wo_id: wo, property_id: prop };
+    if (d.st.mode === 'amount') part.amount = (d.cents[i]/100).toFixed(2);
+    if (d.st.mode === 'percent') part.percent = d.vals[i].percent;
+    return part;
+  });
+  const body = { id, mode: d.st.mode, amount: (d.T/100).toFixed(2), parts,
+    store: document.getElementById('rc'+id+'-store').value.trim(), date: document.getElementById('rc'+id+'-date').value.trim(),
+    description: document.getElementById('rc'+id+'-desc').value.trim() };
+  document.getElementById('rc'+id).querySelectorAll('button').forEach(b => b.disabled = true);
+  statusEl.innerHTML = '<span class="info">Posting the split…</span>';
+  try {
+    const res = await post('/receipt-recon/split', body);
+    if (res.error) throw new Error(res.error);
+    const lines = (res.parts || []).map(p => '$'+esc(p.amount)+(p.wo_id ? ' → WO '+esc(p.wo_id) : ' → business expense')+splitInvoiceNote(p));
+    document.getElementById('rc'+id+'-status').innerHTML = '<span class="ok">✓ Split $'+esc(res.total)+' into '+(res.parts||[]).length+' parts: '+lines.join('; ')+'. They wait in the daily QuickBooks batch.</span>';
+    finishCard(id);
+  } catch(e){
+    statusEl.innerHTML = '<span class="err">❌ '+esc(e.message)+'</span>';
+    document.getElementById('rc'+id).querySelectorAll('button').forEach(b => b.disabled = false);
+    splitRecalc(id);
+  }
 }
 
 async function confirmRow(id, btn){
@@ -1900,7 +2078,7 @@ async function undoConfirmation(id, btn){
     const res = await post('/receipt-recon/undo', { id });
     if (res.error) throw new Error(res.error);
     if (res.qb_delete_needed) qbbShowDeleteNeeded(res.qb_delete_needed);
-    if (statusEl) statusEl.innerHTML = '<span class="ok">✓ Undone — back in Pending, invoice and attachment reversed.'+(res.qb_delete_needed?' Delete it in QuickBooks by hand (see the red box).':'')+'</span>';
+    if (statusEl) statusEl.innerHTML = '<span class="ok">✓ Undone — back in Pending, '+(res.split?'every part of the split, its invoice amounts and attachments reversed.':'invoice and attachment reversed.')+(res.qb_delete_needed?' Delete '+(res.qb_delete_needed_count > 1 ? 'those '+res.qb_delete_needed_count+' entries' : 'it')+' in QuickBooks by hand (see the red box and the list below).':'')+'</span>';
     finishCard(id);
   } catch(e){ if (statusEl) statusEl.innerHTML = '<span class="err">❌ '+esc(e.message)+'</span>'; if (btn) btn.disabled = false; }
 }
