@@ -124,6 +124,9 @@ const fx = path.join(tmp, 'fx'); fs.mkdirSync(fx + '/context/notes', { recursive
 fs.writeFileSync(fx + '/worker.js', `const TAB_X = 'Widgets';
 async function listWidgets(env) { return await fetchTab(env, TAB_X); }
 async function saveWidget(env, body) { await ensureColumns(env, 'Gadgets', ['A']); return await updateRow(env, 'Widgets', body.id, {}); }
+function constructor() { return 1; }
+function __proto__() { return 2; }
+function toString() { return 3; }
 const _hubWorkerCore = {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
