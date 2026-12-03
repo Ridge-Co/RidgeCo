@@ -101,17 +101,13 @@ Unsolicited (sender not in allowlist, no prior Brett-initiated thread) **and** e
 
 Exactly two signals and none is (d) → quarantined with a **low-confidence flag**, sorted to the top of the digest.
 
-### Rule 3 — L2, vendor prospect
-Unsolicited **and** a trade keyword: paint · clean / janitorial · plumb · HVAC / heating / cooling · electric · roof · drywall · haul / junk removal · landscape / lawn · locksmith · pest / exterminator · handyman · carpentry · flooring · concrete · masonry · gutter · window · pressure washing · snow.
-A local signal (MD/VA area code — 410, 443, 667, 301, 240, 540, 571, 703 — or a Maryland/Virginia place name, local street address, or small-business sender domain) **strengthens** it but is **not required**: a trade pitch with no local signal still goes to L2, because the cost of a wrong L2 is a sheet row.
-
 ### Rule 4 — L3, opted-in bulk
 `List-ID` or `List-Unsubscribe` header present, **or** `category:promotions` / `category:updates`, and nothing above matched.
 
 ### Rule 5 — L5, real mail
 Everything else.
 
-**Tie-break, stated by Brett: when L1 and L2 both fit, it is L2.** A wrong L2 costs a sheet row; a wrong L1 costs a customer. The asymmetry is the design.
+**Why the order is L2 before L1:** Brett's stated tie-break is that when both fit, it is L2 — a wrong L2 costs a sheet row, a wrong L1 costs a customer. Putting L2 first makes the ordering produce that outcome instead of relying on a judgement call at classification time. The asymmetry is the design.
 
 ### 6a. Derived allowlist
 **Address-level, never domain-level** (domain-level would exempt all of gmail.com). A sender is protected if **Brett started the thread** or **two or more messages were exchanged**. A single one-line brush-off reply to a cold pitch does **not** protect that sender. Rebuilt weekly from Sent mail (27,967 threads), cached.
