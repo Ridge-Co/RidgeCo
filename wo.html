@@ -633,7 +633,7 @@ function pickPhotos(input,type){
     var chip=document.createElement('div'); chip.className='pchip'; chip.style.marginTop='6px'; chip.textContent='⏳ '+f.name.substring(0,22);
     box.appendChild(chip);
     shareUpload(f,type).then(function(r){ chip.innerHTML='✅ <a href="'+esc(r.url||'#')+'" target="_blank">'+esc(f.name.substring(0,22))+'</a>'; })
-      .catch(function(){ chip.textContent='⚠ '+f.name.substring(0,22); chip.style.color='var(--danger)'; });
+      .catch(function(e){ var why=(e&&e.message)?String(e.message):''; chip.textContent='⚠ '+f.name.substring(0,22)+(why?' — '+why:''); chip.style.color='var(--danger)'; chip.style.whiteSpace='normal'; });
   });
 }
 function shareUpload(file,fileType){
