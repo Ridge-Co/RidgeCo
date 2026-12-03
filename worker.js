@@ -27871,7 +27871,7 @@ const QUEUE_REPO = 'Ridge-Co/RidgeCo';
 // hub_impr_daily and hub_impr_thu), although the repo is public and the token is optional. Now a rejected token is dropped for 10 minutes, the call is retried
 // once WITHOUT it, and ONE calm P2 (github_read_token_rejected) says the token is bad and what the Worker actually holds (kind, length, a short one-way
 // fingerprint, obvious paste mistakes; never the value), so a rotation that did not reach the Worker shows up as an unchanged fingerprint.
-const _ghTok = { bad: '', until: 0, pending: null };   // per isolate: the token GitHub refused, until when to skip it, and the report still to file
+const _ghTok = { bad: '', until: 0, pending: null, last403: '' };   // per isolate: the token GitHub refused, until when to skip it, and the report still to file
 const GH_TOKEN_SKIP_MS = 10 * 60 * 1000;
 // Describes a GitHub token WITHOUT revealing it: kind, length, 8 hex of a one-way hash, and the usual paste mistakes.
 async function githubTokenShape(tok) {
