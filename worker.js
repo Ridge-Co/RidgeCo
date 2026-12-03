@@ -23994,6 +23994,11 @@ async function schedRunDailyDigest(env) {
   if (digest) {
     no_retry = true;   // from here a message may have gone out - never blindly re-send
     try { delivery = await deliverDigest(env, digest); } catch (e) { errors.push({ step: 'deliver_digest', error: schedErrText(e) }); }
+    // Queue #56: a channel that was switched on but did not send is a failed job (Needs Attention), never a quiet "delivered". A missing `wanted` means nothing was wanted.
+    if (delivery && delivery.wanted) {
+      if (delivery.wanted.email && !(delivery.out && delivery.out.email && delivery.out.email.sent === true)) errors.push({ step: 'deliver_digest_email', error: (delivery.out && delivery.out.email && delivery.out.email.error) || 'the digest email was switched on but not sent' });
+      if (delivery.wanted.sms && !digestSmsOk(delivery.out && delivery.out.sms)) errors.push({ step: 'deliver_digest_sms', error: 'the digest text was switched on but not sent (digest_sms_to blank or no Twilio number)' });
+    }
     if (!errors.length) {
       no_retry = false;
       try { await logTelemetry(env, { Source: 'worker', Job_Type: 'daily_digest', Skill_Or_Endpoint: 'scheduler/daily-digest', Success: 'TRUE', Latency_ms: Date.now() - t0, Notes: (delivery && delivery.delivered) ? 'delivered' : 'dormant' }); }
