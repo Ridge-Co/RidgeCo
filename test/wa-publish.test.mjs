@@ -62,6 +62,36 @@ fs.writeFileSync(other + '/touches/10.json', '{"pr":10}'); sh(other, 'add', '-A'
 sh(other, 'pull', '-q', '--rebase', 'origin', 'pr-touches');
 const lose = pub(['--mode', 'append', '--branch', 'pr-touches', '--dir', t4, '--max-tries', '1', '--hook-before-push', `git -C ${other} push -q origin HEAD:pr-touches`]);
 t('out of tries fails loudly (exit 1) and leaves the other writer\'s file in place', lose.status === 1 && /could not push to pr-touches after 1 attempts/.test(lose.stderr) && lsTree('pr-touches').includes('touches/10.json'), lose.stderr);
+// --remove (phase 2a): closed PRs are deleted from pr-touches in the same append-safe way
+const rm0 = mk('rm0', { 'touches/21.json': '{"pr":21}', 'touches/22.json': '{"pr":22}', 'touches/23.json': '{"pr":23}' });
+pub(['--mode', 'append', '--branch', 'rm-test', '--dir', rm0]);
+const rm1 = pub(['--mode', 'append', '--branch', 'rm-test', '--remove', 'touches/21.json']);
+t('--remove alone (no --dir) deletes only that file, keeps the rest, history kept', rm1.status === 0 && lsTree('rm-test').join() === 'touches/22.json,touches/23.json' && count('rm-test') === 2 && /removed=1/.test(rm1.stdout), rm1.stdout + rm1.stderr);
+const rm2 = pub(['--mode', 'append', '--branch', 'rm-test', '--remove', 'touches/21.json']);
+t('removing a file that is already gone is a no-op, not an error', rm2.status === 0 && /already up to date/.test(rm2.stdout) && count('rm-test') === 2, rm2.stdout + rm2.stderr);
+const rm3 = pub(['--mode', 'append', '--branch', 'rm-test', '--remove', 'touches/22.json', '--remove', 'touches/23.json']);
+t('several --remove in one commit; the branch can become empty without an error', rm3.status === 0 && lsTree('rm-test').filter(Boolean).length === 0 && count('rm-test') === 3, rm3.stdout + rm3.stderr);
+const rm4 = mk('rm4', { 'touches/30.json': '{"pr":30}' });
+pub(['--mode', 'append', '--branch', 'rm-test', '--dir', rm4]);
+const rm5 = mk('rm5', { 'touches/31.json': '{"pr":31}' });
+const rm6 = pub(['--mode', 'append', '--branch', 'rm-test', '--dir', rm5, '--remove', 'touches/30.json']);
+t('add and remove together in one commit', rm6.status === 0 && lsTree('rm-test').join() === 'touches/31.json', lsTree('rm-test'));
+for (const bad of ['worker.js', 'touches/../README', 'touches/x.json', 'touches/31.json/', '../touches/31.json', 'touches/31.json ']) {
+  const b = pub(['--mode', 'append', '--branch', 'rm-test', '--remove', bad]);
+  t(`refuses to remove ${JSON.stringify(bad)}`, b.status !== 0 && /refusing to remove/.test(b.stderr) && lsTree('rm-test').join() === 'touches/31.json', b.stderr);
+}
+t('--remove is refused in orphan mode', pub(['--mode', 'orphan', '--branch', 'x2', '--dir', rm5, '--remove', 'touches/31.json']).status !== 0);
+t('append with neither --dir nor --remove is refused', pub(['--mode', 'append', '--branch', 'rm-test']).status !== 0);
+const rm7 = pub(['--mode', 'append', '--branch', 'never-made', '--remove', 'touches/1.json']);
+t('removing from a branch that does not exist says so and creates nothing', rm7.status === 0 && /does not exist/.test(rm7.stdout) && spawnSync('git', ['rev-parse', '--verify', 'never-made'], { cwd: bare }).status !== 0, rm7.stdout + rm7.stderr);
+const rm8dry = pub(['--mode', 'append', '--branch', 'rm-test', '--remove', 'touches/31.json', '--dry-run']);
+t('--remove with --dry-run pushes nothing', rm8dry.status === 0 && /DRY-RUN/.test(rm8dry.stdout) && lsTree('rm-test').join() === 'touches/31.json');
+// a concurrent writer while removing: retried, the other writer's file survives
+const other2 = path.join(tmp, 'other2'); sh(tmp, 'clone', '-q', '-b', 'rm-test', bare, other2);
+fs.mkdirSync(other2 + '/touches', { recursive: true }); fs.writeFileSync(other2 + '/touches/40.json', '{"pr":40}'); sh(other2, 'add', '-A'); sh(other2, 'commit', '-q', '-m', 'concurrent');
+const rmRace = pub(['--mode', 'append', '--branch', 'rm-test', '--remove', 'touches/31.json', '--hook-before-push', `git -C ${other2} push -q origin HEAD:rm-test`]);
+t('a remove that races another writer is retried and keeps the other writer\'s file', rmRace.status === 0 && /push rejected on attempt 1/.test(rmRace.stdout) && lsTree('rm-test').join() === 'touches/40.json', rmRace.stdout + rmRace.stderr + lsTree('rm-test'));
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\nwa-publish: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
