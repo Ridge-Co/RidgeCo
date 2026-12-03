@@ -26031,12 +26031,18 @@ async function deliverDigest(env, digest) {
   return { delivered:true, out };
 }
 
-// Email adapter — intentionally a stub until Brett picks a provider (SendGrid /
-// Twilio Email / Resend). Turning it on is one function body + one secret; nothing
-// else in the digest changes.
+// Email leg of the digest and the weekly review (queue #56, Dec 3 2026). Sends through gmailSendEmail (the same sender the self-test digest and the AR report use):
+// no new provider, no new secret. `sent` is true ONLY when Gmail really sent it; a staged (staging), demo-blocked or thrown result is sent:false with a reason,
+// never a quiet success. Callers turn "switched on but not sent" into a visible job error.
 async function deliverDigestEmail(env, to, subject, text) {
-  if (!env.EMAIL_API_KEY || !env.EMAIL_FROM) return { skipped:'email provider not configured' };
-  return { skipped:'adapter not yet wired' };
+  try {
+    const r = await gmailSendEmail(env, { to, subject, html: '<pre style="font-family:monospace;white-space:pre-wrap;font-size:14px">' + _escHtml(text) + '</pre>' });
+    const sent = !!(r && r.sent === true);
+    const why = sent ? '' : (r && r.staged) ? 'staging: email is stubbed, nothing was sent' : (r && r.demo_blocked) ? 'blocked by the demo guard' : 'gmail did not confirm the send';
+    return sent ? { sent: true, out: r } : { sent: false, error: why, out: r };
+  } catch (e) {
+    return { sent: false, error: 'gmail send failed: ' + String((e && e.message) || e).slice(0, 200) };
+  }
 }
 
 async function digestResponse(env, url) {
