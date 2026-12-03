@@ -5109,7 +5109,13 @@ async function receiptReconSplit(env, body) {
     await updateRow(env, 'Receipt_Recon_Queue', id, {
       Status: 'confirmed', Confirmed_WO_ID: woIds.join(','), Confirmed_Amount: String(total), Confirmed_Description: baseDesc,
       Confirmed_Receipt_ID: results.map(r => r.receipt_id).join(','),
-      Notes: 'Split into ' + n + ' parts on ' + today + ': ' + results.map(r => '$' + r.amount + (r.wo_id ? ' → WO ' + r.wo_id : ' → business expense')).join('; ') + '.',
+      // No amounts in this note, on purpose. test/billing-log-not-notes.test.mjs forbids a
+      // dollar template in any Notes write across the repo (WO-1253: billing history reached a
+      // work order's Notes, which portals read). This tab is admin-only, but the rule is a
+      // repo-wide ratchet and the amounts are redundant here anyway: each part's amount is on
+      // its own Receipts row, tagged Split_Group/Split_Part, and the total is Confirmed_Amount
+      // one field over.
+      Notes: 'Split into ' + n + ' parts on ' + today + ': ' + results.map(r => (r.wo_id ? 'WO ' + r.wo_id : 'business expense')).join('; ') + '. Amounts are on the Receipts rows (Split_Group ' + group + ').',
     });
   } catch (e) { await softFail(env, 'receiptReconSplit:queue', e, { severity: 'P1', ref: String(id), source: 'write', context: 'the split parts saved but the receipt could not be marked confirmed' }); return await fail('The parts saved but the receipt could not be marked as done.', 'queue update failed'); }
   return json({ ok: true, split: true, id, group, total: (plan.cents.reduce((a, b) => a + b, 0) / 100).toFixed(2), parts: results, qb_email: qbBatchQueuedNote() });
