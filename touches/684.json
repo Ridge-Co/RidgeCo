@@ -1,0 +1,701 @@
+{
+ "pr": "684",
+ "head_ref": "feat/vendor-invoice-v2-worker",
+ "base_ref": "main",
+ "base_sha": "05c3b75971a299e9e3b25f586f76763fb479666b",
+ "head_sha": "d931e210ad08702b60c4254d4a87c3b52b2b7320",
+ "merge_base": "05c3b75971a299e9e3b25f586f76763fb479666b",
+ "files": [
+  {
+   "path": "context/notes/20261201-vendor-invoice-v2-worker.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fewer-sheets-reads.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/invoice-review-bulk.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/receipt-customer-card-nonbilling.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/time-to-bill.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2-e2e.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-suggest.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-write-scope.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/wo-max-price.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1469
+     ],
+     "new_lines": [
+      222,
+      1472
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1161,
+       "end": 1161
+      },
+      {
+       "side": "new",
+       "start": 1162,
+       "end": 1164
+      }
+     ]
+    },
+    {
+     "qualified": "addReceipt",
+     "kind": "function",
+     "old_lines": [
+      3948,
+      4021
+     ],
+     "new_lines": [
+      3964,
+      4040
+     ]
+    },
+    {
+     "qualified": "addTimeEntry",
+     "kind": "function",
+     "old_lines": [
+      9062,
+      9102
+     ],
+     "new_lines": [
+      9081,
+      9128
+     ]
+    },
+    {
+     "qualified": "addVendorBill",
+     "kind": "function",
+     "old_lines": [
+      15218,
+      15314
+     ],
+     "new_lines": [
+      15683,
+      15781
+     ]
+    },
+    {
+     "qualified": "approveInvoiceReview",
+     "kind": "function",
+     "old_lines": [
+      15987,
+      16137
+     ],
+     "new_lines": [
+      16456,
+      16611
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 15997,
+       "end": 15997
+      },
+      {
+       "side": "new",
+       "start": 16467,
+       "end": 16471
+      }
+     ]
+    },
+    {
+     "qualified": "approveInvoiceReviewBulk",
+     "kind": "function",
+     "old_lines": [
+      16155,
+      16268
+     ],
+     "new_lines": [
+      16629,
+      16743
+     ]
+    },
+    {
+     "qualified": "editVendorBillReceipts",
+     "kind": "function",
+     "old_lines": [
+      15509,
+      15575
+     ],
+     "new_lines": [
+      15976,
+      16043
+     ]
+    },
+    {
+     "qualified": "hubTestWriteAllowed",
+     "kind": "function",
+     "old_lines": [
+      36077,
+      36778
+     ],
+     "new_lines": [
+      36557,
+      37258
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 36524,
+       "end": 36524
+      },
+      {
+       "side": "new",
+       "start": 37004,
+       "end": 37004
+      }
+     ]
+    },
+    {
+     "qualified": "invoiceV2Add",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15534,
+      15579
+     ]
+    },
+    {
+     "qualified": "invoiceV2AfterPayable",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15437,
+      15440
+     ]
+    },
+    {
+     "qualified": "invoiceV2Check",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15361,
+      15396
+     ]
+    },
+    {
+     "qualified": "invoiceV2Compute",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15316,
+      15344
+     ]
+    },
+    {
+     "qualified": "invoiceV2Day",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15283,
+      15289
+     ]
+    },
+    {
+     "qualified": "invoiceV2IsV2Bill",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15297,
+      15297
+     ]
+    },
+    {
+     "qualified": "invoiceV2Listed",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15275,
+      15279
+     ]
+    },
+    {
+     "qualified": "invoiceV2LockedReason",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15624,
+      15629
+     ]
+    },
+    {
+     "qualified": "invoiceV2MissingResponse",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15416,
+      15418
+     ]
+    },
+    {
+     "qualified": "invoiceV2NewestApproved",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15346,
+      15350
+     ]
+    },
+    {
+     "qualified": "invoiceV2OldBillFor",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15301,
+      15313
+     ]
+    },
+    {
+     "qualified": "invoiceV2PayMode",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15314,
+      15314
+     ]
+    },
+    {
+     "qualified": "invoiceV2Plan",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15441,
+      15519
+     ]
+    },
+    {
+     "qualified": "invoiceV2RecentTwin",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15423,
+      15435
+     ]
+    },
+    {
+     "qualified": "invoiceV2Refuse",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15415,
+      15415
+     ]
+    },
+    {
+     "qualified": "invoiceV2Replace",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15581,
+      15622
+     ]
+    },
+    {
+     "qualified": "invoiceV2Review",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15650,
+      15681
+     ]
+    },
+    {
+     "qualified": "invoiceV2Round",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15273,
+      15273
+     ]
+    },
+    {
+     "qualified": "invoiceV2SharedReceiptWarnings",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15398,
+      15414
+     ]
+    },
+    {
+     "qualified": "invoiceV2Unlink",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15527,
+      15532
+     ]
+    },
+    {
+     "qualified": "invoiceV2VerifyLinks",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15521,
+      15526
+     ]
+    },
+    {
+     "qualified": "invoiceV2Withdraw",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15631,
+      15647
+     ]
+    },
+    {
+     "qualified": "isInvoiceV2",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15281,
+      15281
+     ]
+    },
+    {
+     "qualified": "listBilledReceipts",
+     "kind": "function",
+     "old_lines": [
+      3879,
+      3904
+     ],
+     "new_lines": [
+      3888,
+      3915
+     ]
+    },
+    {
+     "qualified": "listReceipts",
+     "kind": "function",
+     "old_lines": [
+      3906,
+      3917
+     ],
+     "new_lines": [
+      3917,
+      3933
+     ]
+    },
+    {
+     "qualified": "listTimeEntries",
+     "kind": "function",
+     "old_lines": [
+      3846,
+      3873
+     ],
+     "new_lines": [
+      3849,
+      3882
+     ]
+    },
+    {
+     "qualified": "moveVendorBillToNewWO",
+     "kind": "function",
+     "old_lines": [
+      15638,
+      15759
+     ],
+     "new_lines": [
+      16106,
+      16228
+     ]
+    },
+    {
+     "qualified": "qbLinkVendorBills",
+     "kind": "function",
+     "old_lines": [
+      39741,
+      39831
+     ],
+     "new_lines": [
+      40221,
+      40311
+     ]
+    },
+    {
+     "qualified": "qbSendCombinedInvoice",
+     "kind": "function",
+     "old_lines": [
+      43627,
+      44103
+     ],
+     "new_lines": [
+      44108,
+      44585
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 43645,
+       "end": 43645
+      },
+      {
+       "side": "new",
+       "start": 44127,
+       "end": 44127
+      }
+     ]
+    },
+    {
+     "qualified": "qbSendInvoice",
+     "kind": "function",
+     "old_lines": [
+      42965,
+      43616
+     ],
+     "new_lines": [
+      43445,
+      44097
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 42982,
+       "end": 42982
+      },
+      {
+       "side": "new",
+       "start": 43463,
+       "end": 43463
+      }
+     ]
+    },
+    {
+     "qualified": "qbVendorReconcile",
+     "kind": "function",
+     "old_lines": [
+      39469,
+      39644
+     ],
+     "new_lines": [
+      39949,
+      40124
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 39485,
+       "end": 39485
+      },
+      {
+       "side": "new",
+       "start": 39965,
+       "end": 39965
+      }
+     ]
+    },
+    {
+     "qualified": "vendorBillBillable",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15291,
+      15295
+     ]
+    },
+    {
+     "qualified": "vendorBillCeilingV2",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15352,
+      15357
+     ]
+    },
+    {
+     "qualified": "vendorBillExistsForWO",
+     "kind": "function",
+     "old_lines": [
+      19873,
+      19876
+     ],
+     "new_lines": [
+      20348,
+      20351
+     ]
+    },
+    {
+     "qualified": "vendorBillsTruckStock",
+     "kind": "function",
+     "old_lines": [
+      15606,
+      15623
+     ],
+     "new_lines": [
+      16074,
+      16091
+     ]
+    },
+    {
+     "qualified": "vendorPerfRows",
+     "kind": "function",
+     "old_lines": [
+      30199,
+      30241
+     ],
+     "new_lines": [
+      30679,
+      30721
+     ]
+    },
+    {
+     "qualified": "vendorWorkorders",
+     "kind": "function",
+     "old_lines": [
+      14138,
+      14177
+     ],
+     "new_lines": [
+      14164,
+      14205
+     ]
+    },
+    {
+     "qualified": "vendorWriteScopeDenied",
+     "kind": "function",
+     "old_lines": [
+      3406,
+      3437
+     ],
+     "new_lines": [
+      3409,
+      3440
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 21882,
+     "end": 21886
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 707,
+   "head_sha": "0f8b806aa761ded76b771a9f1d3747acee72c69e",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 702,
+   "head_sha": "158004708345ffd258416b62f528250f7f09a84a",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 679,
+   "head_sha": "d3afdbdbb6ec5727523a36306c417da5915ed91b",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 672,
+   "head_sha": "432b4557e52a2cb68e0b2e06dbbc71de5bd4e83f",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 657,
+   "head_sha": "7087b2949ecd760aa58b0101bd388a537429178b",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 180,
+   "head_sha": "79b9c28a1ee2b6a88684d2f9bf97f8da4f5fd949",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [
+  {
+   "number": 694,
+   "reason": "base is staging, not main"
+  },
+  {
+   "number": 685,
+   "reason": "base is staging, not main"
+  }
+ ],
+ "built_at": "2026-12-03T17:58:06.230Z"
+}
