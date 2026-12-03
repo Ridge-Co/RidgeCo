@@ -154,6 +154,10 @@ const ftabs = JSON.parse(fs.readFileSync(fxo + '/tabs.json', 'utf8'));
 t('fixture tabs: literal, const-resolved and ensureColumns tabs', ftabs.Widgets.map(x => x.qualified).sort().join() === 'listWidgets,saveWidget' && ftabs.Gadgets.length === 1, ftabs);
 const fx0 = JSON.parse(fs.readFileSync(fxo + '/code/worker.json', 'utf8')).records;
 t('fixture calls and tests', fx0.find(x => x.name === 'listWidgets').tests.includes('widgets') && fx0.find(x => x.qualified === '_hubWorkerCore.fetch').calls.includes('listWidgets'), fx0.map(x => [x.qualified, x.calls, x.tests]));
+const fnm = JSON.parse(fs.readFileSync(fxo + '/names.json', 'utf8'));
+t('fixture names.json: prototype-named functions are own keys with their lines; absent names are not found',
+  ['constructor', '__proto__', 'toString'].every(k => Object.hasOwn(fnm.names, k) && fnm.names[k].length === 1 && fnm.areas[fnm.names[k][0][0]] === 'worker' && fnm.files[fnm.names[k][0][1]] === 'worker.js') && !Object.hasOwn(fnm.names, 'valueOf') && fnm.names.listWidgets[0][4] === 'function', Object.keys(fnm.names));
+t('fixture names.json: the key is the plain text "__proto__" in the file (hand-written, not an object assignment)', fs.readFileSync(fxo + '/names.json', 'utf8').includes('"__proto__":[['));
 const fh = JSON.parse(fs.readFileSync(fxo + '/code/html-page.json', 'utf8')).records;
 t('fixture html: top-level and IIFE functions get absolute file line numbers', fh.find(x => x.name === 'hello').start_line === 2 && fh.find(x => x.name === 'inner').start_line === 3, fh.map(x => [x.name, x.start_line]));
 t('fixture root js callback is indexed', JSON.parse(fs.readFileSync(fxo + '/code/root-js.json', 'utf8')).records.some(x => x.qualified === "self.addEventListener('push')"));
