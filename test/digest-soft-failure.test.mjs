@@ -24,7 +24,9 @@ const world = {
   computeTelemetryMetrics: () => ({ byJob: {} }),
   fetchConfig: async () => { if (CFG_THROW) throw new Error('config down'); return CFG; },
   fuDigestLines: async () => ({ lines: [], error: null }),
-  vendorDocDigestLines: () => [],   // queue #113: pure helper, tested in test/vendor-doc-expiry.test.mjs
+  vendorDocDigestLines: () => [],
+  sheetsRequest: async () => ({ values: [] }), isMissingTabError: () => false, failRowsToObjects: () => [], failLedgerAll: async () => [],   // queue #56: the two new sections read an empty ledger / results tab
+  SELFTEST_RESULTS_TAB: 'Selftest_Results', SELFTEST_RESULTS_COLS: ['ID'], FAIL_OPEN: ['open', 'acknowledged'], failSevRank: () => 0,   // queue #113: pure helper, tested in test/vendor-doc-expiry.test.mjs
   __meterDaily: async () => ({ ok: true, complete: true, reads: 0, refusals: 0, busy_minutes: 0, peak_minute: null, top_sources: [], top_tabs: [], no_data: true }),
 };
 const names = Object.keys(world);
