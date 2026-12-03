@@ -1,0 +1,107 @@
+{
+ "pr": "707",
+ "head_ref": "fix/ridgeco-read-token",
+ "base_ref": "main",
+ "base_sha": "65ee15122d8f9ea3889f3550d4e06debe3042234",
+ "head_sha": "0f8b806aa761ded76b771a9f1d3747acee72c69e",
+ "merge_base": "65ee15122d8f9ea3889f3550d4e06debe3042234",
+ "files": [
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "ghPublicJson",
+     "kind": "function",
+     "old_lines": [
+      27902,
+      27921
+     ],
+     "new_lines": [
+      27902,
+      27925
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 702,
+   "head_sha": "158004708345ffd258416b62f528250f7f09a84a",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 693,
+   "head_sha": "4d635e5de62eb50589efabf29e0163c2956982d4",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 684,
+   "head_sha": "e4645637b537263e52ce23580cddff9cf4b6dae5",
+   "conflicted_files": [
+    "test/vendor-write-scope.test.mjs",
+    "worker.js"
+   ],
+   "conflicted_with_main": [
+    "test/vendor-write-scope.test.mjs",
+    "worker.js"
+   ],
+   "result": "pre_existing",
+   "caused_by_this_pr": [
+    "worker.js"
+   ]
+  },
+  {
+   "number": 679,
+   "head_sha": "d3afdbdbb6ec5727523a36306c417da5915ed91b",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 672,
+   "head_sha": "432b4557e52a2cb68e0b2e06dbbc71de5bd4e83f",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 657,
+   "head_sha": "7087b2949ecd760aa58b0101bd388a537429178b",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 180,
+   "head_sha": "79b9c28a1ee2b6a88684d2f9bf97f8da4f5fd949",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [
+  {
+   "number": 694,
+   "reason": "base is staging, not main"
+  },
+  {
+   "number": 685,
+   "reason": "base is staging, not main"
+  }
+ ],
+ "built_at": "2026-12-03T17:38:35.734Z"
+}
