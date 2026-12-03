@@ -96,6 +96,29 @@ t('tabs.json knows the main Sheet tabs', ['Work_Orders', 'Properties', 'Vendors'
 t('tests are mapped: a function named in a test file lists that test', recs.some(x => x.qualified === 'scopeReturnToWO' && x.tests.length > 0) || recs.filter(x => x.tests.length).length > 500);
 t('index-out is git-ignored', /context\/index-out\//.test(fs.readFileSync(root + '.gitignore', 'utf8')));
 
+// names.json: one-read lookup, every record present, compact, sorted, under 400 KB, prototype-safe
+const namesRaw = fs.readFileSync(path.join(out, 'names.json'), 'utf8');
+const nj = JSON.parse(namesRaw);
+const namesBytes = Buffer.byteLength(namesRaw);
+console.log(`names.json: ${namesBytes} bytes, ${Object.keys(nj.names).length} names, ${nj.areas.length} areas, ${nj.files.length} files`);
+t('names.json has the compact shape {built_from, areas, files, names}', Object.keys(nj).join() === 'built_from,areas,files,names' && Array.isArray(nj.areas) && Array.isArray(nj.files), Object.keys(nj));
+t('names.json is under 400 KB', namesBytes < 400 * 1024, namesBytes);
+t('names.json built_from equals the main commit in sources.json', nj.built_from === sources.main_commit, [nj.built_from, sources.main_commit]);
+t('names.json is compact (no whitespace between tokens) and its keys are sorted', namesRaw.trimEnd() === JSON.stringify(nj) && Object.keys(nj.names).every((k, i, a) => i === 0 || a[i - 1] < k), 'not compact or not sorted');
+let namesMissing = [];
+for (const a of codeJson) for (const x of a.records) {
+  for (const key of new Set([x.name, x.qualified])) {
+    const rows = Object.hasOwn(nj.names, key) ? nj.names[key] : [];
+    const ok = rows.some(([ai, fi, s, e, k]) => nj.areas[ai] === a.area && nj.files[fi] === x.file && s === x.start_line && e === x.end_line && k === x.kind);
+    if (!ok) namesMissing.push(`${key} in ${a.area}`);
+  }
+}
+t('every record in every code/*.json appears in names.json under its name and its qualified name', namesMissing.length === 0 && recs.length > 6000, namesMissing.slice(0, 5));
+t('names.json has no entry that points at a record that does not exist', Object.entries(nj.names).every(([k, rows]) => rows.every(([ai, fi, s, e]) => recs.some(x => (x.name === k || x.qualified === k) && x.file === nj.files[fi] && x.start_line === s && x.end_line === e))), 'dangling entry');
+t('names.json: "constructor" really exists in the index and is an own, array-valued key', recs.some(x => x.name === 'constructor') && Object.hasOwn(nj.names, 'constructor') && Array.isArray(nj.names.constructor));
+t('names.json: a name that is not in the index is not found (prototype keys never leak in)', !Object.hasOwn(nj.names, 'toString') && !Object.hasOwn(nj.names, '__proto__') && !Object.hasOwn(nj.names, 'hasOwnProperty'));
+t('TOC.md reports the names.json size', new RegExp(`names\\.json: .*${(namesBytes / 1024).toFixed(1)} KB`).test(toc), toc.split('\n').filter(l => /names\.json/.test(l)));
+
 // ---------- a small fixture: routes, tabs, docs, tests ----------
 const fx = path.join(tmp, 'fx'); fs.mkdirSync(fx + '/context/notes', { recursive: true }); fs.mkdirSync(fx + '/test', { recursive: true });
 fs.writeFileSync(fx + '/worker.js', `const TAB_X = 'Widgets';
