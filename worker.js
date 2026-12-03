@@ -14970,7 +14970,7 @@ function invoiceV2RecentTwin(bills, vendorId, woId, type, total, selfId, before)
 // After a bill becomes payable (sent, approved by Brett, or an edit that lands on submitted): match the vendor to QuickBooks and send the "received" email. Each step reports its own failure.
 async function invoiceV2AfterPayable(env, vendorId, row, route) {
   try { await autoMatchVendorToQbo(env, vendorId, route); } catch (e) { await softFail(env, 'invoiceV2:qboMatch', e, { severity: 'P1', ref: vendorId, source: 'qbo', context: 'the bill saved but the vendor could not be matched to QuickBooks' }); }
-  try { await sendVendorInvoiceConfirmationEmail(env, row); } catch (e) { /* silent-ok: the confirmation email reports its own failure at P0 */ }
+  try { await sendVendorInvoiceConfirmationEmail(env, row); } catch (e) { }   // silent-ok: the confirmation email already reported this at P0 before it rethrew
 }
 async function invoiceV2Plan(env, body, replaceBill) {
   const vendorId = String(body.Vendor_ID || body.vendor_id || '').trim(), woId = String(body.WO_ID || body.wo_id || '').trim();
