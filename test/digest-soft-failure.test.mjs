@@ -11,6 +11,7 @@ const slice = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i
 const helpers = slice('// ═══ SOFT-FAILURE-HELPERS-BEGIN', '// ═══ SOFT-FAILURE-HELPERS-END');
 const build = slice('async function buildDigest(env) {', '// GET /stale-wos');
 const fmt = slice(src.includes('function quotaDigestLine') ? 'function quotaDigestLine' : 'function formatDigestText(d, minBusy) {', 'async function deliverDigest');
+const digestNew = slice('// ── Digest sections SELF-TEST', '// Queue #233: the one quota line');   // queue #56: SELF-TEST + NEEDS YOUR ATTENTION builders
 const activeRows = "function activeRows(rows) { return rows.filter(r => String(r.Active||'').toUpperCase() !== 'FALSE'); }";
 
 let REPORTED, BAD_TABS, CFG, METRICS_THROW, CFG_THROW;
