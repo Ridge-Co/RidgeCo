@@ -251,7 +251,7 @@ export function enrich(rec, consts, wantRoutes) {
       const c = n.callee;
       if (c.type === 'Identifier') {
         calls.add(c.name);
-        if (TAB_FNS.has(c.name)) { for (const a of n.arguments.slice(0, 3)) for (const s of resolve(a)) if (TAB_RE.test(s)) explicit.add(s); }
+        if (TAB_FNS.has(c.name)) { for (const s of resolve(n.arguments[1])) if (TAB_RE.test(s)) explicit.add(s); } // tab name is always argument 1 (env first); wider windows picked up column names (queue #319)
         else if (c.name === 'sheetsRequest') { for (const s of resolve(n.arguments[2])) if (TAB_RE.test(s)) explicit.add(s); }
         for (const a of n.arguments.slice(0, 3)) for (const s of resolve(a)) if (TAB_RE.test(s)) cand.add(s);
       }
