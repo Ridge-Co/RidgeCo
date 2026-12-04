@@ -153,6 +153,8 @@ t('fixture routes: handler found through json(await ...), || routes share a bran
   frt.find(x => x.route === '/widgets').handler === 'listWidgets' && frt.find(x => x.route === '/save').handler === 'saveWidget' && frt.find(x => x.route === '/save2').handler === 'saveWidget' && frt.find(x => x.route === '/inline').handler === '<inline>', frt);
 const ftabs = JSON.parse(fs.readFileSync(fxo + '/tabs.json', 'utf8'));
 t('fixture tabs: literal, const-resolved and ensureColumns tabs', ftabs.Widgets.map(x => x.qualified).sort().join() === 'listWidgets,saveWidget' && ftabs.Gadgets.length === 1, ftabs);
+t('fixture tabs: a column name passed to ensureColumns is NOT registered as a tab (queue #319)', !('Col_Name' in ftabs) && !('A' in ftabs), Object.keys(ftabs));
+t('fixture tabs: fetchTabs(env, [A_Tab, B_Tab]) yields both tabs (array argument)', ftabs.A_Tab && ftabs.B_Tab && ftabs.A_Tab[0].qualified === 'loadPair' && ftabs.B_Tab[0].qualified === 'loadPair', Object.keys(ftabs));
 const fx0 = JSON.parse(fs.readFileSync(fxo + '/code/worker.json', 'utf8')).records;
 t('fixture calls and tests', fx0.find(x => x.name === 'listWidgets').tests.includes('widgets') && fx0.find(x => x.qualified === '_hubWorkerCore.fetch').calls.includes('listWidgets'), fx0.map(x => [x.qualified, x.calls, x.tests]));
 const fnm = JSON.parse(fs.readFileSync(fxo + '/names.json', 'utf8'));
