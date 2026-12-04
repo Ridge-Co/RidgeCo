@@ -3,7 +3,7 @@
  "head_ref": "docs/winchester-forwarding-dec4",
  "base_ref": "main",
  "base_sha": "8751c383ee4f23d084ebfc9dde6501906060fa5e",
- "head_sha": "1ca1da192edaf77c61574705b29ae97a40952cf9",
+ "head_sha": "7ade1da0f153e8dcb8c04e7409ac677445c08f5f",
  "merge_base": "8751c383ee4f23d084ebfc9dde6501906060fa5e",
  "files": [
   {
@@ -15,6 +15,12 @@
   {
    "path": "context/notes/gmail-mail-hygiene-context-pack-dec3.md",
    "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "context/notes/p1-filter-remediation-build-brief-dec4.md",
+   "status": "A",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   }
@@ -55,5 +61,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-04T18:34:46.279Z"
+ "built_at": "2026-12-04T18:42:21.169Z"
 }
