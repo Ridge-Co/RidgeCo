@@ -11,6 +11,7 @@ const slice = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i
 const helpers = slice('// ═══ SOFT-FAILURE-HELPERS-BEGIN', '// ═══ SOFT-FAILURE-HELPERS-END');
 const build = slice('async function buildDigest(env) {', '// GET /stale-wos');
 const fmt = slice(src.includes('function quotaDigestLine') ? 'function quotaDigestLine' : 'function formatDigestText(d, minBusy) {', 'async function deliverDigest');
+const digestNew = slice('// ── Digest sections SELF-TEST', '// Queue #233: the one quota line');   // queue #56: SELF-TEST + NEEDS YOUR ATTENTION builders
 const activeRows = "function activeRows(rows) { return rows.filter(r => String(r.Active||'').toUpperCase() !== 'FALSE'); }";
 
 let REPORTED, BAD_TABS, CFG, METRICS_THROW, CFG_THROW;
@@ -23,11 +24,13 @@ const world = {
   computeTelemetryMetrics: () => ({ byJob: {} }),
   fetchConfig: async () => { if (CFG_THROW) throw new Error('config down'); return CFG; },
   fuDigestLines: async () => ({ lines: [], error: null }),
-  vendorDocDigestLines: () => [],   // queue #113: pure helper, tested in test/vendor-doc-expiry.test.mjs
+  vendorDocDigestLines: () => [],
+  sheetsRequest: async () => ({ values: [] }), isMissingTabError: () => false, failRowsToObjects: () => [], failLedgerAll: async () => [],   // queue #56: the two new sections read an empty ledger / results tab
+  SELFTEST_RESULTS_TAB: 'Selftest_Results', SELFTEST_RESULTS_COLS: ['ID'], FAIL_OPEN: ['open', 'acknowledged'], failSevRank: () => 0,   // queue #113: pure helper, tested in test/vendor-doc-expiry.test.mjs
   __meterDaily: async () => ({ ok: true, complete: true, reads: 0, refusals: 0, busy_minutes: 0, peak_minute: null, top_sources: [], top_tabs: [], no_data: true }),
 };
 const names = Object.keys(world);
-const F = new Function(...names, helpers + '\n' + activeRows + '\n' + build + '\n' + fmt + '\nreturn { buildDigest, formatDigestText };')(...names.map(n => world[n]));
+const F = new Function(...names, helpers + '\n' + digestNew + '\n' + activeRows + '\n' + build + '\n' + fmt + '\nreturn { buildDigest, formatDigestText };')(...names.map(n => world[n]));
 const reset = () => { REPORTED = []; BAD_TABS = []; CFG = {}; METRICS_THROW = false; CFG_THROW = false; };
 
 console.log('healthy digest');

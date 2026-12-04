@@ -23665,16 +23665,21 @@ async function failRollupRun(env, opts) {
 let __failOpenCache = null, __failAlertsCache = null;
 const FAIL_OPEN_CACHE_MS = 20000, FAIL_ALERTS_CACHE_MS = 300000;
 function failOpenCacheClear() { __failOpenCache = null; __failAlertsCache = null; }
+// Shared ledger read (queue #56): the Needs Attention list and the daily digest read the Failures tab the same way, through the same short cache.
+// Returns every ledger row; THROWS Error('could not read the failure ledger: ...') when the tab cannot be read (a missing tab is an empty ledger).
+async function failLedgerAll(env) {
+  if (__failOpenCache && Date.now() - __failOpenCache.at < FAIL_OPEN_CACHE_MS) return __failOpenCache.all;
+  let vals;
+  try { vals = (await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}`)).values || []; }
+  catch (e) { if (isMissingTabError(e)) vals = []; else throw new Error('could not read the failure ledger: ' + String((e && e.message) || e).slice(0, 200)); }
+  const all = failRowsToObjects(vals.slice(1), FAIL_LEDGER_COLS, 2).filter(r => r.ID);
+  __failOpenCache = { at: Date.now(), all };
+  return all;
+}
 async function failOpenList(env, url) {
   let all;
-  if (__failOpenCache && Date.now() - __failOpenCache.at < FAIL_OPEN_CACHE_MS) all = __failOpenCache.all;
-  else {
-    let vals;
-    try { vals = (await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}`)).values || []; }
-    catch (e) { if (isMissingTabError(e)) vals = []; else return json({ ok: false, error: 'could not read the failure ledger: ' + String((e && e.message) || e).slice(0, 200) }, 503); }
-    all = failRowsToObjects(vals.slice(1), FAIL_LEDGER_COLS, 2).filter(r => r.ID);
-    __failOpenCache = { at: Date.now(), all };
-  }
+  try { all = await failLedgerAll(env); }
+  catch (e) { return json({ ok: false, error: String((e && e.message) || e) }, 503); }
   const showAll = url && url.searchParams.get('all') === '1';
   const rows = all.filter(r => showAll || FAIL_OPEN.indexOf(r.Status) >= 0).sort((a, b) => failSevRank(a.Severity) - failSevRank(b.Severity) || (a.Last_Seen < b.Last_Seen ? 1 : -1));
   const open = all.filter(r => FAIL_OPEN.indexOf(r.Status) >= 0);
@@ -24649,6 +24654,11 @@ async function schedRunDailyDigest(env) {
   if (digest) {
     no_retry = true;   // from here a message may have gone out - never blindly re-send
     try { delivery = await deliverDigest(env, digest); } catch (e) { errors.push({ step: 'deliver_digest', error: schedErrText(e) }); }
+    // Queue #56: a channel that was switched on but did not send is a failed job (Needs Attention), never a quiet "delivered". A missing `wanted` means nothing was wanted.
+    if (delivery && delivery.wanted) {
+      if (delivery.wanted.email && !(delivery.out && delivery.out.email && delivery.out.email.sent === true)) errors.push({ step: 'deliver_digest_email', error: (delivery.out && delivery.out.email && delivery.out.email.error) || 'the digest email was switched on but not sent' });
+      if (delivery.wanted.sms && !digestSmsOk(delivery.out && delivery.out.sms)) errors.push({ step: 'deliver_digest_sms', error: 'the digest text was switched on but not sent (digest_sms_to blank or no Twilio number)' });
+    }
     if (!errors.length) {
       no_retry = false;
       try { await logTelemetry(env, { Source: 'worker', Job_Type: 'daily_digest', Skill_Or_Endpoint: 'scheduler/daily-digest', Success: 'TRUE', Latency_ms: Date.now() - t0, Notes: (delivery && delivery.delivered) ? 'delivered' : 'dormant' }); }
@@ -25220,7 +25230,7 @@ const SCHED_PF_WHAT = {
   insp_guard: 'checks inspection bookings against the STR calendar (does nothing until the inspection module is configured)',
   insp_shift_reminders: 'flags inspection schedule changes the partner has not answered (and ones that failed or got stuck) and tells Brett; changes nothing on the calendar',
   followup_sweep: 'sends the tenant ONE reminder (9am-7pm ET) for any fix-check text with no answer after 2 days, and texts Brett "no answer - call them"',
-  daily_digest: 'builds the morning digest and texts it to the admin phone',
+  daily_digest: 'builds the morning digest and emails it to Brett (and texts it only if the digest text switch is on); sends nothing until digest_enabled and digest_email_enabled are TRUE',
   daily_receipts: 'scans the receipt inbox (skips and reports "paused: AI credit" while Anthropic credit is out)',
   ai_credit_probe: 'does nothing unless AI is paused; while paused, at most hourly, makes one 1-token Claude call and clears the pause (plus one "AI is back" notice) if it works',
   daily_receipts_post: 'sends the day\'s batch of confirmed receipts to QuickBooks',
@@ -25316,7 +25326,9 @@ async function schedPreflight(env, dueNames, cfgRows, now, seeded) {
       });
       await sub('deposit_paid', async () => ({ pre_approved_scopes: (await schedPfTab(env, 'Scopes')).filter(x => String(x.Approval_Stage || '') === 'Pre-approved').length }));
     } else if (name === 'daily_digest') {
-      entry.admin_phone_set = !!String(cfg.admin_phone || '').trim();
+      entry.digest_enabled = String(cfg.digest_enabled || '').toUpperCase() === 'TRUE';
+      entry.digest_email_enabled = String(cfg.digest_email_enabled || '').toUpperCase() === 'TRUE';
+      entry.digest_email_to_set = !!String(cfg.digest_email_to || '').trim();
     }
     out.jobs[name] = entry;
   }
@@ -26533,8 +26545,18 @@ async function buildDigest(env) {
   // Repeat-failure units (queue #250): additive and best-effort, from the work orders already loaded above. A failure is reported IN the digest, never skipped and never breaks it.
   let repeatUnits = [], repeatUnitsError = '';
   try { repeatUnits = repeatFailureUnits(wos); } catch (e) { repeatUnitsError = String((e && e.message) || e).slice(0, 120); console.error('digest repeat-units failed:', repeatUnitsError); }
+  // Queue #56: SELF-TEST and NEEDS YOUR ATTENTION. Each read failure is reported IN the digest and filed, never skipped.
+  let selftestLines = [], selftestError = '', attention = { count: 0, sev: { P0: 0, P1: 0, P2: 0 }, lines: [] }, attentionError = '';
+  try {
+    let vals = [];
+    try { vals = (await sheetsRequest(env, 'GET', `/values/${SELFTEST_RESULTS_TAB}`)).values || []; } catch (e) { if (!isMissingTabError(e)) throw e; }   // a tab that was never created = no result yet
+    selftestLines = digestSelftestLines(failRowsToObjects(vals.slice(1), SELFTEST_RESULTS_COLS, 2), Date.now()).lines;
+  } catch (e) { selftestError = String((e && e.message) || e).slice(0, 120); await softFail(env, 'digest:selftest-results', e, { req, severity: 'P2' }); }
+  try { attention = digestAttentionLines(await failLedgerAll(env)); }
+  catch (e) { attentionError = String((e && e.message) || e).slice(0, 140); await softFail(env, 'digest:failure-ledger', e, { req, severity: 'P2' }); }
   await softFlush(env, req);   // sends the queued corrupt-cell report before the digest returns
   return {
+    selftestLines, selftestError, attention, attentionError,
     followups: fuDigest.lines, followupsError: fuDigest.error, warnings,
     repeatUnits, repeatUnitsError,
     today, stamp: etStamp(),
@@ -26623,6 +26645,36 @@ async function repeatUnitsResponse(env, url) {
   return json({ ok: true, window_days: days, min_wos: min, count: units.length, units });
 }
 
+// ── Digest sections SELF-TEST and NEEDS YOUR ATTENTION (queue #56, Dec 3 2026) ───────────────────────────────────────
+// Both read system tabs only (Selftest_Results, Failures), so no demo or customer data can reach them. An unreadable source is said so inside the digest.
+const DIGEST_SELFTEST_STALE_MS = 36 * 3600000;   // the self-test runs daily; older than this = it stopped
+const DIGEST_ATTENTION_TOP = 8;
+const DIGEST_LINE_MAX = 90;
+// PURE. rows = Selftest_Results rows (objects). Returns { lines: [...] } (empty when the newest run is fresh and clean).
+function digestSelftestLines(rows, nowMs) {
+  const list = (rows || []).filter(r => r && r.Run_Date && !isNaN(Date.parse(r.Run_Date))).sort((a, b) => Date.parse(b.Run_Date) - Date.parse(a.Run_Date));
+  if (!list.length) return { lines: ['No self-test result has been recorded yet.'] };
+  const last = list[0], lines = [];
+  if ((nowMs || Date.now()) - Date.parse(last.Run_Date) > DIGEST_SELFTEST_STALE_MS) lines.push('Self-test has not run since ' + String(last.Run_Date).slice(0, 10) + '.');
+  const failed = parseInt(last.Failed, 10) || 0;
+  if (failed > 0) {
+    let names = [];
+    try { const f = JSON.parse(last.Failures_JSON || '[]'); names = (Array.isArray(f) ? f : []).map(x => String((x && (x.name || x.check || x.id)) || x).slice(0, 60)).slice(0, 6); }
+    catch (e) { names = ['(the failing check names could not be read)']; }
+    lines.push(failed + ' of ' + (last.Total_Checks || '?') + ' self-test checks failed on ' + String(last.Run_Date).slice(0, 10) + (names.length ? ': ' + names.join('; ') : '') + '.');
+  }
+  return { lines };
+}
+// PURE. all = Failures ledger rows. Returns { count, sev:{P0,P1,P2}, lines } for the open ones, worst first, newest first, top DIGEST_ATTENTION_TOP.
+function digestAttentionLines(all) {
+  const open = (all || []).filter(r => FAIL_OPEN.indexOf(r.Status) >= 0);
+  const sev = { P0: 0, P1: 0, P2: 0 };
+  open.forEach(r => { sev[r.Severity === 'P0' || r.Severity === 'P1' ? r.Severity : 'P2']++; });
+  const top = open.slice().sort((a, b) => failSevRank(a.Severity) - failSevRank(b.Severity) || (a.Last_Seen < b.Last_Seen ? 1 : -1)).slice(0, DIGEST_ATTENTION_TOP);
+  const lines = top.map(r => (r.Severity || 'P2') + ' - ' + String(r.Where || '?').slice(0, 40) + ' - ' + String(r.Message || '').replace(/\s+/g, ' ').slice(0, DIGEST_LINE_MAX) + ' (x' + (r.Count || 1) + ' since ' + String(r.First_Seen || '').slice(0, 10) + ')');
+  return { count: open.length, sev, lines };
+}
+
 // Queue #233: the one quota line for the digest (or ''). Calm day = nothing. Under about 130 characters; labels carry no names or ids.
 function quotaDigestLine(q, minBusy) {
   if (!q) return '';
@@ -26642,6 +26694,22 @@ function formatDigestText(d, minBusy) {
     (d.warnings||[]).forEach(x=>L.push('⚠ '+x+' (numbers below may be incomplete)'));
     (d.healthAlerts||[]).forEach(x=>L.push('⚠ '+x));
     (d.stuckReceipts||[]).forEach(x=>L.push('⚠ Receipt could not be read after 3 tries: '+x));
+    L.push('');
+  }
+  if ((d.selftestLines && d.selftestLines.length) || d.selftestError) {
+    L.push('▶ SELF-TEST');
+    (d.selftestLines||[]).forEach(x=>L.push('· '+x));
+    if (d.selftestError) L.push('⚠ Could not read the self-test results: '+d.selftestError);
+    L.push('');
+  }
+  if ((d.attention && d.attention.count) || d.attentionError) {
+    L.push('▶ NEEDS YOUR ATTENTION');
+    if (d.attention && d.attention.count) {
+      L.push(`${d.attention.count} open (${d.attention.sev.P0} P0, ${d.attention.sev.P1} P1, ${d.attention.sev.P2} P2)`);
+      d.attention.lines.forEach(x=>L.push('· '+x));
+      if (d.attention.count > d.attention.lines.length) L.push(`· ... and ${d.attention.count - d.attention.lines.length} more on the Needs Attention page`);
+    }
+    if (d.attentionError) L.push('⚠ Could not read the failure list: '+d.attentionError);
     L.push('');
   }
   if ((d.followups && d.followups.length) || d.followupsError) {
@@ -26673,25 +26741,39 @@ function formatDigestText(d, minBusy) {
   L.push(''); L.push('▶ WINS (last 4 days)');
   if (d.wins.length) d.wins.forEach(x=>L.push('· '+x)); else L.push('· —');
   L.push(''); L.push(`▶ PULSE  ${d.pulse.properties} properties · ${d.pulse.tenants} tenants · ${d.pulse.vendors} vendors · ${d.pulse.open_wos} open WOs`);
+  L.push(''); L.push('Needs Attention page: https://ridge-co.github.io/RidgeCo/failures.html');
   return L.join('\n');
 }
+
+// Queue #56: did the digest text really go out? sendSMS answers {skipped:true} when Twilio is off, and {ok:false}/{error} on a failed send.
+function digestSmsOk(r) { return !!(r && !r.skipped && r.ok !== false && !r.error); }
 
 async function deliverDigest(env, digest) {
   const cfg = await fetchConfig(env);
   if (String(cfg.digest_enabled||'').toUpperCase() !== 'TRUE') return { delivered:false, reason:'digest_enabled not TRUE (dormant)' };
   const text = formatDigestText(digest, parseInt(cfg.quota_digest_min_busy_minutes, 10));
   const out = { sms:null, email:null };
-  if (String(cfg.digest_sms_enabled||'').toUpperCase()==='TRUE' && cfg.digest_sms_to && env.TWILIO_FROM) out.sms = await sendSMS(env, cfg.digest_sms_to, text);
-  if (String(cfg.digest_email_enabled||'').toUpperCase()==='TRUE' && cfg.digest_email_to) out.email = await deliverDigestEmail(env, cfg.digest_email_to, 'Ridge Co — Daily Digest', text);
-  return { delivered:true, out };
+  const wanted = { sms: String(cfg.digest_sms_enabled||'').toUpperCase()==='TRUE', email: String(cfg.digest_email_enabled||'').toUpperCase()==='TRUE' };   // switched on (queue #56): lets the caller tell "on but did not send" from "off"
+  if (wanted.sms && cfg.digest_sms_to && env.TWILIO_FROM) out.sms = await sendSMS(env, cfg.digest_sms_to, text);
+  if (wanted.email && cfg.digest_email_to) out.email = await deliverDigestEmail(env, cfg.digest_email_to, 'Ridge Co — Daily Digest', text);
+  else if (wanted.email) out.email = { sent: false, error: 'digest_email_enabled is TRUE but digest_email_to is blank' };
+  const emailSent = !!(out.email && out.email.sent === true);
+  const smsSent = digestSmsOk(out.sms);
+  return { delivered: !!(smsSent || emailSent), wanted, out };   // queue #56: true only when something really went out
 }
 
-// Email adapter — intentionally a stub until Brett picks a provider (SendGrid /
-// Twilio Email / Resend). Turning it on is one function body + one secret; nothing
-// else in the digest changes.
+// Email leg of the digest and the weekly review (queue #56, Dec 3 2026). Sends through gmailSendEmail (the same sender the self-test digest and the AR report use):
+// no new provider, no new secret. `sent` is true ONLY when Gmail really sent it; a staged (staging), demo-blocked or thrown result is sent:false with a reason,
+// never a quiet success. Callers turn "switched on but not sent" into a visible job error.
 async function deliverDigestEmail(env, to, subject, text) {
-  if (!env.EMAIL_API_KEY || !env.EMAIL_FROM) return { skipped:'email provider not configured' };
-  return { skipped:'adapter not yet wired' };
+  try {
+    const r = await gmailSendEmail(env, { to, subject, html: '<pre style="font-family:monospace;white-space:pre-wrap;font-size:14px">' + _escHtml(text) + '</pre>' });
+    const sent = !!(r && r.sent === true);
+    const why = sent ? '' : (r && r.staged) ? 'staging: email is stubbed, nothing was sent' : (r && r.demo_blocked) ? 'blocked by the demo guard' : 'gmail did not confirm the send';
+    return sent ? { sent: true, out: r } : { sent: false, error: why, out: r };
+  } catch (e) {
+    return { sent: false, error: 'gmail send failed: ' + String((e && e.message) || e).slice(0, 200) };
+  }
 }
 
 async function digestResponse(env, url) {
@@ -27651,13 +27733,19 @@ async function deliverReview(env, metrics, proposal, days) {
   const pct = (x) => (x == null ? 'n/a' : Math.round(x * 100) + '%');
   const text = `Ridge Co — Weekly Ops Review (${days}d)\n${metrics.total} jobs · success ${pct(metrics.success_rate)} · escalation ${pct(metrics.escalation_rate)} · $${metrics.est_cost_total}\n\n${proposal}`;
   const out = {};
+  const wantEmail = String(cfg.digest_email_enabled || '').toUpperCase() === 'TRUE';
   if (String(cfg.digest_sms_enabled || '').toUpperCase() === 'TRUE' && cfg.digest_sms_to && env.TWILIO_FROM) out.sms = await sendSMS(env, cfg.digest_sms_to, text.slice(0, 1400));
-  if (String(cfg.digest_email_enabled || '').toUpperCase() === 'TRUE' && cfg.digest_email_to) out.email = await deliverDigestEmail(env, cfg.digest_email_to, 'Ridge Co — Weekly Ops Review', text);
+  if (wantEmail && cfg.digest_email_to) out.email = await deliverDigestEmail(env, cfg.digest_email_to, 'Ridge Co — Weekly Ops Review', text);
+  else if (wantEmail) out.email = { sent: false, error: 'digest_email_enabled is TRUE but digest_email_to is blank' };
   // Fixed (Sep 17 2026): this used to return delivered:true unconditionally past the gate
   // above, even if neither SMS nor email sub-condition actually fired (e.g. digest_sms_to
   // unset) — the exact "success:true, nothing actually happened" shape this codebase has
   // been burned by before (rule 6/19). Now reflects whether a real send actually went out.
-  return { delivered: !!(out.sms || out.email), out };
+  // Queue #56: an email counts only when Gmail returned sent:true. Email switched on but not sent (and no text went out) is reason:'error', which schedRunWeeklyReview reports as a failure.
+  const emailSent = !!(out.email && out.email.sent === true);
+  const delivered = !!(out.sms || emailSent);
+  if (!delivered && out.email && !emailSent) return { delivered: false, reason: 'error', error: 'email not sent: ' + (out.email.error || 'unknown'), out };
+  return { delivered, out };
 }
 
 async function runWeeklyReview(env, opts) {
