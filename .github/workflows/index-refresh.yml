@@ -28,5 +28,9 @@ jobs:
           node-version: '24'
       - name: Build the index (fails on any parse error)
         run: node scripts/build-index.mjs --out "$RUNNER_TEMP/index-out"
+      - name: Route ages (ages.json; a failure here must not block the index, it writes ages-error.json instead)
+        continue-on-error: true
+        timeout-minutes: 10
+        run: node scripts/build-ages.mjs --routes "$RUNNER_TEMP/index-out/routes.json" --out "$RUNNER_TEMP/index-out"
       - name: Publish to branch index-data (single orphan commit, force-push)
         run: node scripts/wa-publish.mjs --mode orphan --branch index-data --dir "$RUNNER_TEMP/index-out" --message "Code index for main ${GITHUB_SHA}"
