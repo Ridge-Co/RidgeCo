@@ -15435,6 +15435,35 @@ function goToQBMapping(filterText) {
   setTimeout(filterQBMapping, 400);
 }
 
+// A section's rows: unlinked/needs-attention rows first, then every finished (green tick) row
+// folded into one collapsed "linked" group so a long list isn't mostly rows that need nothing.
+function qbRowsHtml(kind, rows, drawRow) {
+  if (!rows.length) return '<div style="color:var(--muted);font-size:12px;padding:6px 0">Nothing here yet.</div>';
+  var open = rows.filter(function(r) { return !qbRowDone(kind, r); });
+  var done = rows.filter(function(r) { return qbRowDone(kind, r); });
+  var selectable = open.filter(function(r) { return !r.qb_id && !(kind === 'vendor' && r.in_house); });
+  var html = '';
+  if (selectable.length > 1) {
+    html += '<div style="padding:4px 0 2px"><label style="display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;color:var(--muted);font-size:12px">' +
+      '<input type="checkbox" onchange="qbSelAll(\'' + kind + '\',this.checked)" style="width:18px;height:18px;padding:0"> select all ' + selectable.length + ' unlinked</label></div>';
+  }
+  html += open.map(drawRow).join('');
+  if (done.length) {
+    html += '<details data-qbgroup="' + kind + '"' + (_qbOpenLinked[kind] ? ' open' : '') + ' ontoggle="qbGroupToggle(\'' + kind + '\',this)" style="border-top:1px solid var(--border);margin-top:4px">' +
+      '<summary style="cursor:pointer;color:var(--accent2);font-size:12px;padding:8px 0;min-height:32px">✓ ' + done.length + ' linked — tap to show</summary>' +
+      done.map(drawRow).join('') + '</details>';
+  }
+  return html;
+}
+
+// Remember whether the person opened a group so a re-draw does not snap it shut again.
+// Ignored while a filter is typed: filterQBMapping opens every group then so matches are visible.
+function qbGroupToggle(kind, el) {
+  var input = document.getElementById('qbmap-filter');
+  if (input && input.value.trim()) return;
+  _qbOpenLinked[kind] = !!el.open;
+}
+
 function renderQBMapping() {
   var box = document.getElementById('qb-map-body');
   if (!box || !_qbMap) return;
