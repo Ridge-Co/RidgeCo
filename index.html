@@ -15139,7 +15139,7 @@ function reparentUnit(unitId, apply) {
     if (res.nothing_to_do) { toast(res.message, 'info'); return; }
     if (apply) {
       toast('Moved — now "' + res.name + '" under ' + res.parent_name, 'success');
-      loadQBMapping(true);
+      loadQBMapping(true, true);
       return;
     }
     if (confirm(
