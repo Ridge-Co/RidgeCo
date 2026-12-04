@@ -15529,7 +15529,7 @@ function qbSetMap(kind, id, qbId, allowShared) {
     } else {
       // Couldn't find the row to patch — reload rather than re-render stale state, so the
       // screen can never disagree with what was just written.
-      loadQBMapping(false);
+      loadQBMapping(false, true);
       return;
     }
 
