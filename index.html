@@ -14981,9 +14981,11 @@ function previewPayBills() {
 // in QuickBooks on first invoice, which is how duplicate customers appear.
 var _qbMap = null;
 
-function loadQBMapping(refresh) {
+// quiet=true re-reads the lists WITHOUT blanking the screen first, so the page keeps its scroll
+// position (Dec 4 2026: every Create used to wipe the whole screen and drop Brett back at the top).
+function loadQBMapping(refresh, quiet) {
   var box = document.getElementById('qb-map-body');
-  if (box) box.innerHTML = '<div style="color:var(--muted);font-size:12px">Reading your QuickBooks lists…</div>';
+  if (box && !(quiet && _qbMap)) box.innerHTML = '<div style="color:var(--muted);font-size:12px">Reading your QuickBooks lists…</div>';
   api('GET', '/qb/entities' + (refresh ? '?refresh=1' : '')).then(function(r) {
     if (!r || r.ok === false) {
       if (box) box.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read QuickBooks: ' +
