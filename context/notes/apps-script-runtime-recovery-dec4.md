@@ -89,8 +89,33 @@ These cost real time this session.
 
 1. ~~**"Inbox setting for important messages" → off *Override filters*.**~~ **CLOSED — no change was ever needed.** Brett confirmed Dec 4 that "Don't override filters" was already selected and always had been. This was wrongly listed as the P1 blocker. **There is no P1 blocker of this kind.** See the retraction in the context pack §4B.
 2. ~~Turn **Gemini AI Inbox** off.~~ **Done — Brett unchecked it Dec 4.** (The earlier claim that it was enabled was inferred from an "AI Inbox" sidebar link rather than the settings screen; the inference happened to be right, the method was not.)
-3. Decide **winchesterhauling@ POP3**: fix the auth or retire the import. Broken since Feb 24. **Still open.**
-4. Merge the `docs/gmail-mail-hygiene-context-pack` branch, or leave the docs on the branch. **Still open.**
+3. ~~Decide **winchesterhauling@ POP3**: fix the auth or retire the import.~~ **CLOSED Dec 4 — retired and replaced.** See §10.
+4. ~~Merge the `docs/gmail-mail-hygiene-context-pack` branch~~ **Done — PR #714 squash-merged into `main` Dec 4** (`8751c383`).
+
+## 10. winchesterhauling@ — POP3 retired, forwarding live
+
+The POP3 "Check mail from other accounts" import had been failing auth since Feb 24, silently. It is gone, replaced by native Gmail forwarding.
+
+| Step | Stage | Evidence |
+|---|---|---|
+| POP3 fetch deleted in brett@ | **Verified live** | "Check mail from other accounts" section absent after reload. The **send-as alias is untouched** — Brett can still send as the address. |
+| Forwarding address verified | **Verified live** | Confirmation link from `forwarding-noreply@google.com` clicked; "Confirmation Success!" page returned |
+| Forwarding switched on | **Verified live** | Fresh page load shows radio on `brett@bmoremanagement.com (in use)`, plus Gmail's own "You are forwarding your email to…" banner, which only renders when forwarding is active |
+| Disposition: **archive Gmail's copy** | **Verified live** | Same reload. Claude's call, not Brett's — non-destructive (mail stays in Winchester's All Mail), keeps that unattended inbox from piling up. One word changes it. |
+| POP disabled on the Winchester side | **Verified live** | "Status: POP is disabled" — Brett did this himself |
+| brett@ filter: `deliveredto:winchesterhauling@gmail.com` → apply label `winchesterhauling@gmail.com` | **Verified live** | Filter visible on screen in the filter list after a hard reload |
+| A real forwarded message arriving and getting labelled | **NOT YET VERIFIED** | No Winchester mail has arrived since the switch was thrown. This is the one untested link; the next inbound message proves it. |
+
+**Why `deliveredto:` and not `from:` or `to:`** — Gmail forwarding preserves the original `From:`, so sender matching is useless. `deliveredto:` reads the `Delivered-To` header. Checked before creating the filter: 408 matches, spot-checked 8, all genuinely addressed to the Winchester mailbox. That is consistent with the existing label's 406 threads.
+
+**Reused the existing `winchesterhauling@gmail.com` label** (406 threads, created by the old POP3 import) rather than making a second one — new forwarded mail lands alongside the history. Creating a parallel label is exactly the duplication this project exists to stop.
+
+**Deliberately NOT set on the filter:**
+- *Skip the Inbox* — this is real business mail; hiding it is a silent failure by another name.
+- *Never send it to Spam* — the Winchester mailbox gets genuine cold-outreach spam (SEO pitches, junk-removal scrapers). Forcing all of it into the inbox would fight L1 of the hygiene plan.
+- *Also apply filter to matching messages* — the 408 are already labelled; a bulk relabel buys nothing and stirs 408 threads.
+
+**Anti-automation gate, for the record.** Adding the forwarding address from automation returned *"An error occurred with the secure Google verification."* Claude did not retry past it — bot detection on a forwarding change is an account-takeover guard and is not something to work around, even on Brett's own account at his request. Brett completed that one step himself. Expect the same gate on the other mailboxes during P7 rollout: **budget one manual click per account.**
 
 ### Added gotcha (cost a wrong root-cause mechanism)
 
