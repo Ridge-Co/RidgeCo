@@ -15438,6 +15438,11 @@ function goToQBMapping(filterText) {
 function renderQBMapping() {
   var box = document.getElementById('qb-map-body');
   if (!box || !_qbMap) return;
+  // Keep the page where it was: re-drawing replaces the whole list, and without this the page
+  // jumped back to the top after every link or create.
+  var scroller = document.scrollingElement || document.documentElement;
+  var keepY = scroller.scrollTop;
+  qbPruneSelection();
   var owners = safeArray(_qbMap.owners), vendors = safeArray(_qbMap.vendors);
   var unlinkedO = owners.filter(function(o) { return !o.qb_id; }).length;
   var unlinkedV = vendors.filter(function(v) { return !v.qb_id; }).length;
