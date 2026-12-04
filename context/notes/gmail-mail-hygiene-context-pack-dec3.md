@@ -175,7 +175,7 @@ v1's single write-once `Hygiene/Done` marker contradicted L1 and L4, both of whi
 | **P7** | **Roll out** | info@ (own full dry run), ridgecomaintenance@. **winchesterhauling@ is no longer on this list** — it forwards into brett@ as of Dec 4, so it is covered by brett@ and needs no install of its own. Budget one manual click per remaining mailbox for the forwarding gate (§14.7). **M** |
 | **P8** | **Vendor due diligence** | Separate project, later. Licensed? Insured/bonded? Genuinely local? Cleaners need insurance, not a license. |
 
-**Housekeeping in P1:** rename `Email to Work Order` → `DEPRECATED` (working code, zero triggers, own header documents how to arm it — would create a second work-order path posting the same Buildium mail). Name the unidentified "Untitled project" running `syncNow` every 5 min. Turn Gemini AI Inbox **off**.
+**Housekeeping in P1:** rename `Email to Work Order` → `DEPRECATED` (working code, zero triggers, own header documents how to arm it — would create a second work-order path posting the same Buildium mail). Name the unidentified "Untitled project" running `syncNow` every 5 min. ~~Turn Gemini AI Inbox **off**.~~ **Done Dec 4.**
 
 ## 11. Done looks like
 
