@@ -46,7 +46,15 @@ Five live mechanisms. This diagnosis survived both reviews unchanged.
 
 **A. One filter labels almost everything.** A filter matching the bare word `unsubscribe` anywhere in the message, with a short exclusion list, applies `Skip Inbox` + `Newsletters`. Nearly all commercial, notification and cold-outreach mail carries that word in a footer. **That is why `Newsletters` holds 12,033 threads that aren't newsletters.** Any system keyed to that label is keyed to noise.
 
-**B. "Override filters" fights "Skip Inbox."** ⚠️ **UNCONFIRMED — re-check before relying on this.** On Dec 3 the Filters and Blocked Addresses page displayed Gmail's own notice: *"The Inbox setting for important messages is set to 'Override filters.' That means 'Skip Inbox' filter rules will be ignored for messages."* On **Dec 4 the Inbox settings screen shows "Don't override filters" selected**, with Save Changes greyed out (saved state). Either it was changed in between, or the Filters-page notice was stale or misread. The theory, if it ever applied: dozens of filters say `Skip Inbox`; others say `Mark it as important`. A message matching both is archived by the filter then pulled back into the inbox by the override — and any script that archives it sees it again next run. **Verify against the Inbox settings screen, not the Filters-page notice, before treating this as a live mechanism.** Mechanisms A, C, D and E below are direct observations and stand regardless.
+**B. ~~"Override filters" fights "Skip Inbox."~~ RETRACTED — this was never true.**
+
+Brett confirmed on Dec 4 that **"Don't override filters" was already selected** and that he had changed nothing except unchecking AI Inbox. The override has never been on.
+
+**How the error happened, so it is not repeated:** the Dec 3 claim came from reading the Filters and Blocked Addresses page with `read_page`, which by default **returns all elements including non-visible ones**. Gmail renders both variants of that conditional notice into the DOM and displays only the applicable one. The hidden "Override filters" variant was read and reported as live state. **Never infer a Gmail setting from the Filters-page notice, or from any `read_page` output, without confirming on the settings screen that owns it.**
+
+No setting change is needed, and none was ever needed. This was listed as the P1 blocker; **there is no such blocker.**
+
+**Consequence for the diagnosis:** mechanism **D (forwarding round-trips) is now the primary re-inboxing mechanism**, not a supporting one. Re-delivery is a fresh delivery: it returns mail to the inbox and re-runs every filter against it. P1 should treat the two forwarding filters as a first-order target, not cleanup. Mechanisms A, C and E are direct observations and are unaffected.
 
 **C. Gmail runs every matching filter, not the first.** Confirmed collisions:
 - `capitalone@notification.capitalone.com` / "A new transaction was charged to your account" → **three** filters apply `Invoices/Tom's`, `Invoices/RC's` and `Invoices/Brett's Capital One Purchases`. One transaction, three labels.
