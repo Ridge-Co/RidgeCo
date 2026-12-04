@@ -123,7 +123,8 @@ t('TOC.md reports the names.json size', new RegExp(`names\\.json: .*${(namesByte
 const fx = path.join(tmp, 'fx'); fs.mkdirSync(fx + '/context/notes', { recursive: true }); fs.mkdirSync(fx + '/test', { recursive: true });
 fs.writeFileSync(fx + '/worker.js', `const TAB_X = 'Widgets';
 async function listWidgets(env) { return await fetchTab(env, TAB_X); }
-async function saveWidget(env, body) { await ensureColumns(env, 'Gadgets', ['A']); return await updateRow(env, 'Widgets', body.id, {}); }
+async function saveWidget(env, body) { await ensureColumns(env, 'Gadgets', ['Col_Name']); return await updateRow(env, 'Widgets', body.id, {}); }
+async function loadPair(env) { return await fetchTabs(env, ['A_Tab', 'B_Tab']); }
 function constructor() { return 1; }
 function __proto__() { return 2; }
 function toString() { return 3; }
