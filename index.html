@@ -15412,6 +15412,11 @@ function filterQBMapping() {
     r.style.display = match ? '' : 'none';
     if (match) shown++;
   });
+  // While a filter is typed, open every "linked" group so a matching linked row is not hidden
+  // inside a collapsed one; when it is cleared, go back to how the person left them.
+  document.querySelectorAll('#qb-map-body details[data-qbgroup]').forEach(function(d) {
+    d.open = q ? true : !!_qbOpenLinked[d.getAttribute('data-qbgroup')];
+  });
   var countEl = document.getElementById('qbmap-filter-count');
   if (countEl) countEl.textContent = q ? (shown + ' of ' + rows.length + ' match') : '';
 }
