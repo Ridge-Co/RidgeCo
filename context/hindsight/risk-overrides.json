@@ -1,0 +1,22 @@
+{
+ "_about": "Hand-set risk tiers that win over the pattern table in scripts/build-hindsight-units.mjs. Tiers: money, customer-facing, internal. 'risk' is exact routes, 'risk_prefix' is a prefix (longest wins). A wrong call is a one-line fix here, then regenerate. Seeded Dec 4 2026 from a scan of the 661 routes for misses of the word-boundary table.",
+ "risk": {
+  "/wo/set-qbo-info": "money",
+  "/wo/max-price": "money",
+  "/pricing-config": "money",
+  "/receipts-billed": "money",
+  "/trash/unbilled": "money",
+  "/backcharges": "money",
+  "/receipt/add": "money",
+  "/receipt-queue/approve": "money"
+ },
+ "risk_prefix": {
+  "/backcharge/": "money",
+  "/ar/": "money",
+  "/ar-report/": "money",
+  "/estimate/": "money",
+  "/insp-book/": "customer-facing",
+  "/str/c/": "customer-facing",
+  "/workorder/self-serve": "customer-facing"
+ }
+}
