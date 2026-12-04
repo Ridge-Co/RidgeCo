@@ -115,6 +115,8 @@ The POP3 "Check mail from other accounts" import had been failing auth since Feb
 - *Never send it to Spam* — the Winchester mailbox gets genuine cold-outreach spam (SEO pitches, junk-removal scrapers). Forcing all of it into the inbox would fight L1 of the hygiene plan.
 - *Also apply filter to matching messages* — the 408 are already labelled; a bulk relabel buys nothing and stirs 408 threads.
 
+**Caveat Brett should know about, not a regression.** Forwarded mail is a *fresh delivery* into brett@, so it runs **all ~105 brett@ filters**, not just the new one — this is mechanism C (Gmail runs every matching filter) meeting mechanism D (forwarding is fresh delivery). In practice: any Winchester message containing the bare word `unsubscribe` — which is most cold outreach, and Winchester gets a lot — will be given `Newsletters` **and Skip Inbox** by the broken bare-word filter, *in addition to* its `winchesterhauling@gmail.com` label. It is labelled, not lost, and the POP3 import behaved the same way, so nothing got worse. But **do not read a quiet Winchester label as "no Winchester mail"** until P1 fixes that filter. P1 fixing the bare-word filter is what makes this clean.
+
 **Anti-automation gate, for the record.** Adding the forwarding address from automation returned *"An error occurred with the secure Google verification."* Claude did not retry past it — bot detection on a forwarding change is an account-takeover guard and is not something to work around, even on Brett's own account at his request. Brett completed that one step himself. Expect the same gate on the other mailboxes during P7 rollout: **budget one manual click per account.**
 
 ### Added gotcha (cost a wrong root-cause mechanism)
