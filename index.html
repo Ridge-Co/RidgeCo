@@ -15568,7 +15568,7 @@ function qbApplyAllSuggestions() {
   (function next(i) {
     if (i >= todo.length) {
       toast('Linked ' + done + (failed ? ', ' + failed + ' failed' : ''), failed ? 'error' : 'success');
-      loadQBMapping(false);
+      loadQBMapping(false, true);
       return;
     }
     api('POST', '/qb/map', { kind: todo[i].kind, id: todo[i].id, qb_id: todo[i].qb_id })
