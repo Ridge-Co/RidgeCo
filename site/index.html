@@ -56,8 +56,12 @@ h2{font-size:13px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted
 .facts p{font-size:16.5px}
 .facts b{color:var(--navy)}
 
-.area{color:var(--muted);font-size:16.5px}
-.area b{color:var(--ink)}
+.area-lead{font-size:17px;margin-bottom:22px}
+.area-lead b{color:var(--navy)}
+.counties{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px 28px}
+.cty h3{font-size:15px;font-weight:700;color:var(--navy);margin-bottom:4px}
+.cty p{color:var(--muted);font-size:15.5px;line-height:1.5}
+.ph-slot{white-space:nowrap}
 
 footer{background:var(--navy-deep);color:#fff;padding:40px 0 46px;margin-top:10px}
 footer .ph{font-size:34px;font-weight:800;letter-spacing:-.02em;margin-top:6px}
@@ -83,8 +87,8 @@ hr{border:0;border-top:1px solid var(--hair);margin:0}
     <p class="sub">Multi-unit maintenance, run like a system — for landlords and property managers in the greater Baltimore area.</p>
 
     <div class="ctas">
-      <a class="btn btn-a" href="sms:+14439617927">Text us to get it fixed</a>
-      <a class="btn btn-b" href="tel:+14439617927">(443)&nbsp;961-7927</a>
+      <a class="btn btn-a" id="cta-sms" href="#">Text us to get it fixed</a>
+      <a class="btn btn-b" id="cta-tel" href="#"><span class="ph-slot">&nbsp;</span></a>
     </div>
   </div>
 </header>
@@ -122,18 +126,43 @@ hr{border:0;border-top:1px solid var(--hair);margin:0}
 <section>
   <div class="wrap">
     <h2>Where we work</h2>
-    <p class="area"><b>Baltimore City &amp; County</b> · Prince George&rsquo;s County · Other areas by request.</p>
+    <p class="area-lead"><b>Baltimore City</b> — every neighborhood.</p>
+    <div class="counties">
+      <div class="cty"><h3>Baltimore County</h3><p>Dundalk · Towson · Catonsville · Essex · Woodlawn</p></div>
+      <div class="cty"><h3>Anne Arundel County</h3><p>Glen Burnie · Severn · Odenton · Annapolis · Severna Park</p></div>
+      <div class="cty"><h3>Howard County</h3><p>Columbia · Ellicott City · Ilchester · North Laurel · Elkridge</p></div>
+      <div class="cty"><h3>Harford County</h3><p>Bel Air · Edgewood · Aberdeen · Abingdon · Havre de Grace</p></div>
+      <div class="cty"><h3>Carroll County</h3><p>Eldersburg · Westminster · Mount Airy · Taneytown · Hampstead</p></div>
+      <div class="cty"><h3>Prince George&rsquo;s County</h3><p>and other areas by request</p></div>
+    </div>
   </div>
 </section>
 
 <footer>
   <div class="wrap">
     <div class="k">Text us to get it fixed</div>
-    <div class="ph"><a href="sms:+14439617927">(443) 961-7927</a></div>
+    <div class="ph"><a id="ftr-tel" href="#"><span class="ph-slot">&nbsp;</span></a></div>
     <div class="who">Brett Lambert · Chief Fixer<br>Ridge Co Property Maintenance</div>
     <p class="fine">Full website coming soon. In the meantime, text or call and we will get straight to it.</p>
   </div>
 </footer>
 
+
+<script>
+/* The phone number is never present in this page's source. It is assembled at
+   runtime from split parts, which defeats the regex-based harvesters that scrape
+   tel: links and digit patterns. It does not defeat a headless browser. */
+(function(){
+  var a=[52,52,51],b=[57,54,49],c=[55,57,50,55];
+  var j=function(x){return x.map(function(n){return String.fromCharCode(n);}).join('');};
+  var raw=j(a)+j(b)+j(c);
+  var pretty='('+j(a)+') '+j(b)+'-'+j(c);
+  Array.prototype.forEach.call(document.querySelectorAll('.ph-slot'),function(el){el.textContent=pretty;});
+  var set=function(id,scheme){var el=document.getElementById(id);if(el)el.setAttribute('href',scheme+':+1'+raw);};
+  set('cta-sms','sms'); set('cta-tel','tel'); set('ftr-tel','tel');
+})();
+</script>
+<noscript><p style="text-align:center;padding:16px;background:#F4F5F9;font-size:15px">
+Please enable JavaScript to see our phone number, or find us on Facebook.</p></noscript>
 </body>
 </html>
