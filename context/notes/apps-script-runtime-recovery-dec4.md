@@ -87,19 +87,14 @@ These cost real time this session.
 
 ## 8. What only Brett can do
 
-**Items 1 and 2 below were verified DONE on Dec 4** from the Gmail → Settings → Inbox screen (Save Changes greyed out, i.e. saved state, not pending edits):
-
-1. ~~**"Inbox setting for important messages" → off *Override filters*.**~~ **Done — "Don't override filters" is selected.** This was the stated P1 blocker; it is cleared.
-2. ~~Turn **Gemini AI Inbox** off.~~ **Done — "Show AI Inbox" is unchecked.**
-
-   ⚠️ **Caveat on the record for both.** On Dec 3 the Filters and Blocked Addresses page displayed Gmail's own notice reading *"The Inbox setting for important messages is set to 'Override filters.'"* — that notice is the sole basis for **mechanism B** in the loop diagnosis (context pack §4B). It now reads the opposite. Either Brett changed it between Dec 3 and Dec 4, or that notice was stale/misread and mechanism B was never live. **Unresolved.** Do not treat §4B as established without re-checking the Filters page notice against the Inbox settings screen.
-
-   Separately: the earlier claim that AI Inbox was *enabled* was inferred from an "AI Inbox" link in the Gmail sidebar, not from the settings screen. That inference was wrong, or the state changed. Prefer the settings screen.
-
-   **Mechanisms A, C, D and E of the loop diagnosis are direct observations and are unaffected** — the bare-word `unsubscribe` filter, the Capital One / Home Depot filters both firing, the forwarding round-trips, and the five orphaned marker labels.
-
+1. ~~**"Inbox setting for important messages" → off *Override filters*.**~~ **CLOSED — no change was ever needed.** Brett confirmed Dec 4 that "Don't override filters" was already selected and always had been. This was wrongly listed as the P1 blocker. **There is no P1 blocker of this kind.** See the retraction in the context pack §4B.
+2. ~~Turn **Gemini AI Inbox** off.~~ **Done — Brett unchecked it Dec 4.** (The earlier claim that it was enabled was inferred from an "AI Inbox" sidebar link rather than the settings screen; the inference happened to be right, the method was not.)
 3. Decide **winchesterhauling@ POP3**: fix the auth or retire the import. Broken since Feb 24. **Still open.**
 4. Merge the `docs/gmail-mail-hygiene-context-pack` branch, or leave the docs on the branch. **Still open.**
+
+### Added gotcha (cost a wrong root-cause mechanism)
+
+7. **`read_page` returns non-visible elements by default.** Gmail — and other apps — render conditional notices for *every* branch into the DOM and show only the applicable one. Reading one of those hidden variants and reporting it as live state is exactly how mechanism B got into the diagnosis and stayed there for two days. **For any setting, confirm on the screen that owns the setting.** A banner, notice or summary elsewhere in the app is not evidence, and neither is anything `read_page` returns without a visibility check. Prefer `get_page_text`, a screenshot, or opening the settings page itself.
 
 ## 9. Next action
 
