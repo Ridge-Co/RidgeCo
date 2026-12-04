@@ -1,0 +1,333 @@
+{
+ "pr": "717",
+ "head_ref": "feat/qb-mapping-multiselect-dec4",
+ "base_ref": "main",
+ "base_sha": "92ad440c66605aec725f0ca3190c111057660538",
+ "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+ "merge_base": "92ad440c66605aec725f0ca3190c111057660538",
+ "files": [
+  {
+   "path": "context/notes/20261204-qb-mapping-multiselect.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "filterQBMapping",
+     "kind": "function",
+     "old_lines": [
+      15383,
+      15395
+     ],
+     "new_lines": [
+      15645,
+      15662
+     ]
+    },
+    {
+     "qualified": "loadQBMapping",
+     "kind": "function",
+     "old_lines": [
+      14982,
+      14996
+     ],
+     "new_lines": [
+      15226,
+      15240
+     ]
+    },
+    {
+     "qualified": "qbApplyAllSuggestions",
+     "kind": "function",
+     "old_lines": [
+      15521,
+      15547
+     ],
+     "new_lines": [
+      15822,
+      15848
+     ]
+    },
+    {
+     "qualified": "qbBulkGo",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15174,
+      15217
+     ]
+    },
+    {
+     "qualified": "qbBulkRun",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15136,
+      15155
+     ]
+    },
+    {
+     "qualified": "qbCanCreate",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15010,
+      15012
+     ]
+    },
+    {
+     "qualified": "qbCreateEligible",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15069,
+      15077
+     ]
+    },
+    {
+     "qualified": "qbCreateOne",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15415,
+      15422
+     ]
+    },
+    {
+     "qualified": "qbCreateSub",
+     "kind": "function",
+     "old_lines": [
+      15154,
+      15160
+     ],
+     "new_lines": [
+      15401,
+      15412
+     ]
+    },
+    {
+     "qualified": "qbGroupToggle",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15701,
+      15705
+     ]
+    },
+    {
+     "qualified": "qbLinkCandidate",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15004,
+      15008
+     ]
+    },
+    {
+     "qualified": "qbLinkOne",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15122,
+      15130
+     ]
+    },
+    {
+     "qualified": "qbMapRow",
+     "kind": "function",
+     "old_lines": [
+      15304,
+      15376
+     ],
+     "new_lines": [
+      15566,
+      15638
+     ]
+    },
+    {
+     "qualified": "qbPatchLinked",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15099,
+      15120
+     ]
+    },
+    {
+     "qualified": "qbPruneSelection",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15045,
+      15052
+     ]
+    },
+    {
+     "qualified": "qbRenderBulkBar",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15079,
+      15095
+     ]
+    },
+    {
+     "qualified": "qbRenderConfirm",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15159,
+      15172
+     ]
+    },
+    {
+     "qualified": "qbRowById",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      14988,
+      14990
+     ]
+    },
+    {
+     "qualified": "qbRowDone",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      14994,
+      15001
+     ]
+    },
+    {
+     "qualified": "qbRowsHtml",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15680,
+      15697
+     ]
+    },
+    {
+     "qualified": "qbSelAll",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15028,
+      15036
+     ]
+    },
+    {
+     "qualified": "qbSelBox",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15014,
+      15020
+     ]
+    },
+    {
+     "qualified": "qbSelClear",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15038,
+      15042
+     ]
+    },
+    {
+     "qualified": "qbSelectedRows",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15056,
+      15065
+     ]
+    },
+    {
+     "qualified": "qbSelToggle",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15022,
+      15025
+     ]
+    },
+    {
+     "qualified": "qbSetMap",
+     "kind": "function",
+     "old_lines": [
+      15476,
+      15517
+     ],
+     "new_lines": [
+      15777,
+      15818
+     ]
+    },
+    {
+     "qualified": "qbSubRow",
+     "kind": "function",
+     "old_lines": [
+      15001,
+      15073
+     ],
+     "new_lines": [
+      15245,
+      15317
+     ]
+    },
+    {
+     "qualified": "renderQBMapping",
+     "kind": "function",
+     "old_lines": [
+      15411,
+      15453
+     ],
+     "new_lines": [
+      15707,
+      15754
+     ]
+    },
+    {
+     "qualified": "reparentUnit",
+     "kind": "function",
+     "old_lines": [
+      15131,
+      15152
+     ],
+     "new_lines": [
+      15375,
+      15396
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 865,
+     "end": 866
+    },
+    {
+     "side": "new",
+     "start": 15398,
+     "end": 15400
+    }
+   ]
+  },
+  {
+   "path": "test/qb-mapping-multiselect.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [],
+ "skipped_prs": [],
+ "built_at": "2026-12-04T20:49:19.211Z"
+}
