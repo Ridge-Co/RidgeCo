@@ -4,6 +4,8 @@
 **Method:** read directly from the Apps Script editor and the per-project Executions pages for brett@bmoremanagement.com. Durations are observed means from execution samples, not estimates from code.
 **Status:** supersedes the inventory in §3 of `gmail-mail-hygiene-context-pack-dec3.md`, which was derived from project titles and was wrong in both directions.
 
+> **PARTLY SUPERSEDED — read `apps-script-runtime-recovery-dec4.md` first.** The runtime figures in §1a below are the **before** picture. The overage was fixed on 2026-12-04: total trigger runtime is now ≈254 min/day against the 360 cap, and the Google Tasks quota bleed in §1b is fixed. Everything else here — the inventory in §2, the constraints in §3, the platform limits in §4 and the adopt-first find in §5 — still stands unchanged.
+
 ---
 
 ## 1. Two live issues, independent of any new build
