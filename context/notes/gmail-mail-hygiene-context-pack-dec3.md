@@ -27,7 +27,7 @@ Brett only. Chromebook + Chrome, phone for review screens. English. Melody has a
 1. `brett@bmoremanagement.com` — Workspace, primary. Proving ground.
 2. `info@bmoremanagement.com` — receipts + delivery mail land here. **Gets its own full dry-run cycle, not a ride on brett@'s proof** (Brett's decision; highest downside in the estate).
 3. `ridgecomaintenance@gmail.com` — SMS/heartbeat monitors.
-4. `winchesterhauling@gmail.com` — **POP3 import into brett@ has been failing since Feb 24 with an auth error, ~9 months silent.** Fix or retire before this counts as covered.
+4. `winchesterhauling@gmail.com` — **RESOLVED Dec 4. Not a separate install.** The POP3 import (failing auth silently since Feb 24) was deleted and replaced with native Gmail forwarding into brett@, labelled on arrival by `deliveredto:winchesterhauling@gmail.com` → `winchesterhauling@gmail.com`. Its mail is now brett@ mail and is covered by whatever covers brett@. The send-as alias is untouched. Full detail: `apps-script-runtime-recovery-dec4.md` §10.
 5. `brettlambert@thirdhandpro.com` — confirm live or dead.
 
 **Aliases, not mailboxes** (deliver into brett@, no separate install, but all count as "self" in the allowlist): `4019bge`, `brett.lambert`, `brett.usps`, `brett.usps.cube`, `brett.usps.po`, `brettbge`, `brettscottairbnb`, `Capitaloneprinttopdf`, `gomezhomes` (sends as Cesar Diaz — confirm still wanted).
@@ -166,16 +166,16 @@ v1's single write-once `Hygiene/Done` marker contradicted L1 and L4, both of whi
 |---|---|---|
 | **P0** | **Runtime recovery** | Get under 6 h/day. Headroom is in `pollAll` (192) and `masterTick` (151). Nothing else is scheduled until this lands. **S** |
 | **P1** | **Filter remediation** | Inventory which of ~105 filters are script-owned; fix the bare-word `unsubscribe` filter (candidate replacement: a `list:` condition — `List-ID` is set by almost all legitimate bulk senders and almost no cold outreach, which is exactly the discrimination the current filter fails; **test in the filter UI first**); de-duplicate the colliding filters; convert the ~15 delete filters to archive, including the two deleting calendar notifications; resolve the forwarding round-trips (**reaches into info@ — P1 is wider than brett@**); retire only the five genuinely orphaned markers; **strip `Newsletters` from the 12,033 mislabelled threads** so P5 has a valid input set. **Expect the next `weeklyDiscovery` to produce a very large Pending list** once `-label:newsletters` stops hiding real senders — cap it and warn Brett so it doesn't look like a malfunction. **M** |
-| **P1-gate** | **P0/P1 completion assertion** | The engine refuses to run until: override setting changed, script-owned filters identified, no duplicate-label collisions detected, runtime under budget. Plus a first-run re-inboxing detector, because the override change is manual and otherwise unverifiable. |
+| **P1-gate** | **P0/P1 completion assertion** | The engine refuses to run until: script-owned filters identified, no duplicate-label collisions detected, runtime under budget (**P0 done — ~254 min/day**). Plus a first-run re-inboxing detector. **The "override setting changed" assertion is deleted** — that setting was never wrong (§4B); asserting it would have been asserting a fiction. The re-inboxing detector stays and matters more now, since mechanism D (forwarding round-trips) is the primary cause. |
 | **P2** | **Lane engine + log + dry run, brett@** | Own trigger, time-boxed, resumable cursor. Allowlist build, Rule 0–5 classification, state machine, Blocklist read/write, digest, kill switch. Backlog pass separated from inflow. **M** |
 | **P3** | **L4 notification aging** | **S** |
 | **P4** | **L2 vendor prospect capture** | **S** |
 | **P5** | **Unsubscribe — no build** | Brett spends two sittings in Gmail's Manage subscriptions. Engine keeps L3 archiving and Blocklist capture only. **XS** |
 | **P6** | **L5 real mail → tasks, venture-tagged** | **GATED on fixing the Tasks API quota** (§3b) — batch or cache `tasklists.list`. Mapping derived from existing labels and filters (Ridge Co/BMore, Timbercloth & Iron, cabin, Winchester Hauling, fleet/KingBee, Personal); unmatched → `Unsorted`, mapping learns from Brett's weekly sweep. Note `Tasks Manager v2`'s `setup()` deletes every trigger in its own project. **M** |
-| **P7** | **Roll out** | info@ (own full dry run), ridgecomaintenance@, winchesterhauling@ (after its POP3 is fixed or retired). **M** |
+| **P7** | **Roll out** | info@ (own full dry run), ridgecomaintenance@. **winchesterhauling@ is no longer on this list** — it forwards into brett@ as of Dec 4, so it is covered by brett@ and needs no install of its own. Budget one manual click per remaining mailbox for the forwarding gate (§14.7). **M** |
 | **P8** | **Vendor due diligence** | Separate project, later. Licensed? Insured/bonded? Genuinely local? Cleaners need insurance, not a license. |
 
-**Housekeeping in P1:** rename `Email to Work Order` → `DEPRECATED` (working code, zero triggers, own header documents how to arm it — would create a second work-order path posting the same Buildium mail). Name the unidentified "Untitled project" running `syncNow` every 5 min. Turn Gemini AI Inbox **off**.
+**Housekeeping in P1:** rename `Email to Work Order` → `DEPRECATED` (working code, zero triggers, own header documents how to arm it — would create a second work-order path posting the same Buildium mail). Name the unidentified "Untitled project" running `syncNow` every 5 min. ~~Turn Gemini AI Inbox **off**.~~ **Done Dec 4.**
 
 ## 11. Done looks like
 
@@ -198,7 +198,7 @@ Brett's terms: **spam** (cold outreach + phishing, deletable) · **pesky** (loca
 ## 13. Open items
 
 1. Is `brettlambert@thirdhandpro.com` live?
-2. winchesterhauling@ POP3 — fix the auth or retire the import?
+2. ~~winchesterhauling@ POP3 — fix the auth or retire the import?~~ **CLOSED Dec 4: retired, forwarding live.** Note for P1: the new `deliveredto:winchesterhauling@gmail.com` filter is **hand-made and not script-owned**, so it is safe to edit in the Gmail UI — unlike the `Receipt Mail to Hub` filters.
 3. `gomezhomes@bmoremanagement.com` (sends as Cesar Diaz) — still wanted?
 4. Identify the "Untitled project" running `syncNow`.
 5. Triggers in the ~17 unopened Apps Script projects (none appeared in 7 days of executions, so probably none — confirm during P0).
@@ -206,12 +206,13 @@ Brett's terms: **spam** (cold outreach + phishing, deletable) · **pesky** (loca
 
 ## 14. Manual steps for Brett
 
-1. **Gmail → Settings → Inbox → "Inbox setting for important messages"** → off *Override filters*. One click, cannot be scripted, and the loop cannot be fixed without it.
-2. Decide winchesterhauling@ POP3: fix or retire.
-3. Turn Gemini AI Inbox off.
-4. Flip dry-run to live when the first report looks right (twice: brett@, then info@).
-5. Two sittings in Gmail's Manage subscriptions (P5).
-6. Weekly sweep of `Unsorted` once P6 is live — this is what teaches the venture mapping.
+1. ~~**Gmail → Settings → Inbox → "Inbox setting for important messages"** → off *Override filters*.~~ **DELETE THIS STEP — it was never needed.** "Don't override filters" was already selected and always had been; the claim was a reading error (§4B). Nothing here requires a click.
+2. ~~Decide winchesterhauling@ POP3: fix or retire.~~ **Done Dec 4** — retired, replaced by forwarding (§2).
+3. ~~Turn Gemini AI Inbox off.~~ **Done — Brett unchecked it Dec 4.**
+4. Flip dry-run to live when the first report looks right (twice: brett@, then info@). **Open.**
+5. Two sittings in Gmail's Manage subscriptions (P5). **Open.**
+6. Weekly sweep of `Unsorted` once P6 is live — this is what teaches the venture mapping. **Open.**
+7. **One click per mailbox during P7.** Google's anti-automation gate blocks adding a forwarding address from automation, and that gate is not something to work around. Expect to do that one step by hand on each remaining account.
 
 ## 15. Decisions log
 
