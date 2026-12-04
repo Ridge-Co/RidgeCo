@@ -93,6 +93,9 @@ t('docs.md lists every context/*.md and context/notes/*.md', ctxMd.every(p => do
 t('docs.md marks an older version superseded and the newest current', /CONTINUOUS_IMPROVEMENT_STRATEGY_v1\.0\.md \| superseded/.test(docs) && /CONTINUOUS_IMPROVEMENT_STRATEGY_v1\.2\.md \| current/.test(docs));
 const tabs = rj('tabs.json');
 t('tabs.json knows the main Sheet tabs', ['Work_Orders', 'Properties', 'Vendors'].every(x => (tabs[x] || []).length > 5), Object.keys(tabs).length);
+const NOT_TABS = ['Commercial_Subtype', 'Card_Last4', 'Latency_ms', 'Tokens_In', 'Confirmed_Amount', 'Description', 'Notes', 'Total', 'ID', 'Status'];
+t('tabs.json does not contain column names (queue #319)', NOT_TABS.every(x => !(x in tabs)), NOT_TABS.filter(x => x in tabs));
+t('tabs.json tab count is sane: 40-130 (was 788 with column names mixed in; measured 97 on Dec 4 2026) (queue #319)', Object.keys(tabs).length >= 40 && Object.keys(tabs).length <= 130, Object.keys(tabs).length);
 t('tests are mapped: a function named in a test file lists that test', recs.some(x => x.qualified === 'scopeReturnToWO' && x.tests.length > 0) || recs.filter(x => x.tests.length).length > 500);
 t('index-out is git-ignored', /context\/index-out\//.test(fs.readFileSync(root + '.gitignore', 'utf8')));
 
@@ -123,7 +126,8 @@ t('TOC.md reports the names.json size', new RegExp(`names\\.json: .*${(namesByte
 const fx = path.join(tmp, 'fx'); fs.mkdirSync(fx + '/context/notes', { recursive: true }); fs.mkdirSync(fx + '/test', { recursive: true });
 fs.writeFileSync(fx + '/worker.js', `const TAB_X = 'Widgets';
 async function listWidgets(env) { return await fetchTab(env, TAB_X); }
-async function saveWidget(env, body) { await ensureColumns(env, 'Gadgets', ['A']); return await updateRow(env, 'Widgets', body.id, {}); }
+async function saveWidget(env, body) { await ensureColumns(env, 'Gadgets', ['Col_Name']); return await updateRow(env, 'Widgets', body.id, {}); }
+async function loadPair(env) { return await fetchTabs(env, ['A_Tab', 'B_Tab']); }
 function constructor() { return 1; }
 function __proto__() { return 2; }
 function toString() { return 3; }
@@ -152,6 +156,8 @@ t('fixture routes: handler found through json(await ...), || routes share a bran
   frt.find(x => x.route === '/widgets').handler === 'listWidgets' && frt.find(x => x.route === '/save').handler === 'saveWidget' && frt.find(x => x.route === '/save2').handler === 'saveWidget' && frt.find(x => x.route === '/inline').handler === '<inline>', frt);
 const ftabs = JSON.parse(fs.readFileSync(fxo + '/tabs.json', 'utf8'));
 t('fixture tabs: literal, const-resolved and ensureColumns tabs', ftabs.Widgets.map(x => x.qualified).sort().join() === 'listWidgets,saveWidget' && ftabs.Gadgets.length === 1, ftabs);
+t('fixture tabs: a column name passed to ensureColumns is NOT registered as a tab (queue #319)', !('Col_Name' in ftabs) && !('A' in ftabs), Object.keys(ftabs));
+t('fixture tabs: fetchTabs(env, [A_Tab, B_Tab]) yields both tabs (array argument)', ftabs.A_Tab && ftabs.B_Tab && ftabs.A_Tab[0].qualified === 'loadPair' && ftabs.B_Tab[0].qualified === 'loadPair', Object.keys(ftabs));
 const fx0 = JSON.parse(fs.readFileSync(fxo + '/code/worker.json', 'utf8')).records;
 t('fixture calls and tests', fx0.find(x => x.name === 'listWidgets').tests.includes('widgets') && fx0.find(x => x.qualified === '_hubWorkerCore.fetch').calls.includes('listWidgets'), fx0.map(x => [x.qualified, x.calls, x.tests]));
 const fnm = JSON.parse(fs.readFileSync(fxo + '/names.json', 'utf8'));

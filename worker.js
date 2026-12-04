@@ -28668,7 +28668,8 @@ async function opsQueueSync(env, body, opts) {
     const rep = await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_sync_github_blocked', ref: 'queue_sync', severity: 'P2',
       message: 'The queue sync could not read GitHub: it refused ' + rateLimited.length + ' of ' + ghTried + ' lookups (HTTP 403/429, GitHub rate-limits the Hub\'s shared address). Build progress on the Proposals page may be out of date. '
         + (env && env.GITHUB_READ_TOKEN ? 'A GITHUB_READ_TOKEN is set but GitHub still refused it, so it may be expired or lack read access to the repo.'
-          : 'No GITHUB_READ_TOKEN is set. Fix: add a read-only GitHub token as the Worker secret GITHUB_READ_TOKEN in Cloudflare (never paste it into chat); until then the Proposals page syncs from your browser.') });
+          : 'No GITHUB_READ_TOKEN is set. Fix: add a read-only GitHub token as the Worker secret GITHUB_READ_TOKEN in Cloudflare (never paste it into chat); until then the Proposals page syncs from your browser.')
+        + ' GitHub said: ' + String((rateLimited[0] && rateLimited[0].error) || '').replace(/^GitHub \S+ → /, '').replace(/ \(GitHub rate-limits[^)]*\)/, '').slice(0, 110) });
     if (!rep || rep.ok !== true) errors.push({ id: '', error: 'could not file the GitHub-blocked failure row: ' + ((rep && rep.error) || (rep && rep.dropped ? 'rate-capped' : 'unknown')) });
   }
   return json({ ok: errors.length === 0, checked: inflight.length, changed, errors, remaining: _more, stuck, deploy_missing: deployMissing, rate_limited: rateLimited });
