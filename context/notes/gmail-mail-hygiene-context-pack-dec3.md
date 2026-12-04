@@ -198,7 +198,7 @@ Brett's terms: **spam** (cold outreach + phishing, deletable) · **pesky** (loca
 ## 13. Open items
 
 1. Is `brettlambert@thirdhandpro.com` live?
-2. winchesterhauling@ POP3 — fix the auth or retire the import?
+2. ~~winchesterhauling@ POP3 — fix the auth or retire the import?~~ **CLOSED Dec 4: retired, forwarding live.** Note for P1: the new `deliveredto:winchesterhauling@gmail.com` filter is **hand-made and not script-owned**, so it is safe to edit in the Gmail UI — unlike the `Receipt Mail to Hub` filters.
 3. `gomezhomes@bmoremanagement.com` (sends as Cesar Diaz) — still wanted?
 4. Identify the "Untitled project" running `syncNow`.
 5. Triggers in the ~17 unopened Apps Script projects (none appeared in 7 days of executions, so probably none — confirm during P0).
