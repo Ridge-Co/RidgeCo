@@ -1,0 +1,53 @@
+{
+ "pr": "716",
+ "head_ref": "brand-logo-assets",
+ "base_ref": "main",
+ "base_sha": "8600b8c92438e896eb7e2555a574f964f86e508a",
+ "head_sha": "97132eea7afc412f31969491f2ffc2aba0301dfc",
+ "merge_base": "e7bca7216ebb8732e76bceaea8ffdf560b42773a",
+ "files": [
+  {
+   "path": "brand/README.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "brand/icon-template.svg",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "brand/make_brand.py",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "brand/ridgeco-mark-navy.svg",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "brand/ridgeco-mark-white.svg",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 715,
+   "head_sha": "7ade1da0f153e8dcb8c04e7409ac677445c08f5f",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-04T19:02:38.584Z"
+}
