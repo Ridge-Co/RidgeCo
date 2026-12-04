@@ -1,26 +1,20 @@
 {
- "pr": "714",
- "head_ref": "docs/gmail-mail-hygiene-context-pack",
+ "pr": "715",
+ "head_ref": "docs/winchester-forwarding-dec4",
  "base_ref": "main",
- "base_sha": "355a040866b748ef056a706faa42b8c48e0172ad",
- "head_sha": "058012a1a3963837145d9f4d99b6d3cb6cca91c2",
- "merge_base": "11730e0d3450a4567fb0359db4ca4247836f76d0",
+ "base_sha": "8751c383ee4f23d084ebfc9dde6501906060fa5e",
+ "head_sha": "1ca1da192edaf77c61574705b29ae97a40952cf9",
+ "merge_base": "8751c383ee4f23d084ebfc9dde6501906060fa5e",
  "files": [
   {
-   "path": "context/notes/apps-script-inventory-and-runtime-dec3.md",
-   "status": "A",
-   "level": "file",
-   "note": "not an indexed code file (compared at file level)"
-  },
-  {
    "path": "context/notes/apps-script-runtime-recovery-dec4.md",
-   "status": "A",
+   "status": "M",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   },
   {
    "path": "context/notes/gmail-mail-hygiene-context-pack-dec3.md",
-   "status": "A",
+   "status": "M",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   }
@@ -61,5 +55,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-04T18:10:28.837Z"
+ "built_at": "2026-12-04T18:34:46.279Z"
 }
