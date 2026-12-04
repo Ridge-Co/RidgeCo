@@ -1,1 +1,15 @@
-PLACEHOLDER
+# QB Mapping: multi-select, no-reload create, collapsed linked rows — 2026-12-04 — PR into main, head `feat/qb-mapping-multiselect-dec4` (cut from main tip bebfad5), merged: no
+## CURRENT
+`index.html` only (no Worker change). Brett: tick several rows under QuickBooks Mapping and link or create them in one go; Create no longer blanks the screen and sends him back to the top; rows with the green check fold away.
+- Every unlinked row has a checkbox; "select all N unlinked" per section (respects the filter). A bar at the bottom shows what the ticks can do: "Link N suggested matches" (single clear, unclaimed suggestion only; ambiguous and refused rows are left out and listed) and "+ Create N in QuickBooks" (properties and units; a unit counts if its property is ticked too, properties are created first). Owners and vendors can only be linked: the Worker has no create for them, QuickBooks makes them on first invoice.
+- One in-page confirm lists every row before anything is sent (no browser pop-up). Runs one at a time, keeps going past a failure, ends with a persistent red list of what failed or was left out.
+- Single Create and every Link patch the row in place (new customer also added to the dropdown list, units re-parented) and re-draw with the scroll position kept. `loadQBMapping(refresh, quiet)`: quiet reload does not blank the screen; all post-action reloads are quiet.
+- Finished rows (plain green tick only: not stale, not wrong-parent, not a unit whose property is unlinked) sit in a collapsed "✓ N linked — tap to show" group per section. Open state is remembered across re-draws; typing in the filter opens the groups so a match is never hidden.
+Tests: `test/qb-mapping-multiselect.test.mjs` (5), ui-check index.html PASS, inline script syntax OK. Real-browser pass (Chrome, 412px, Worker mocked): 30 properties, 18 linked collapsed; single create held scroll 886 -> 886 with zero "Reading…" flashes; bulk create of 4 with one forced failure -> "Created 3 of 4", failure listed; linked group stayed open after re-draw; filter opened it; bulk link applied the suggestion. NOT verified: against the real Worker/QuickBooks (create endpoint is unchanged), or on a phone.
+Checklist (BRANCH_POLICY): PR base main, head feat/qb-mapping-multiselect-dec4, no staging twin (frontend only).
+## Pre-build gate
+Shapes: `list` `ui` `write` `external`. Y: B16 bulk (select, preview, per-row leave-out by unticking), B17 double-tap guard (busy flags, buttons replaced while running), B5 n/a (QuickBooks creates are not undoable from here; the confirm says what will be created), C-no-silent-failure (failures listed on screen and toasted). N (known gaps): "undo a bulk create"; ticking owners/vendors for create (no Worker support). Companion actions included: collapse of finished rows, filter-aware.
+## Late requests
+(none yet)
+## FEATURE_LOG
+**[FL-20261204-qb-mapping-multiselect]** QB Mapping page: multi-select Link/Create bar, in-place patch after link/create with scroll kept (never call `loadQBMapping(x)` without `quiet` after an action), finished rows collapsed (`qbRowDone` mirrors the green-tick branch of qbMapRow/qbSubRow: keep them in step). Bulk Link never applies ambiguous or claimed-elsewhere suggestions. Test: qb-mapping-multiselect.test.mjs.
