@@ -87,10 +87,19 @@ These cost real time this session.
 
 ## 8. What only Brett can do
 
-1. **Gmail → Settings → Inbox → "Inbox setting for important messages" → off *Override filters*.** One click. Cannot be scripted. **P1 cannot work without it** — it is the mechanism that pulls archived mail back into the inbox and creates the ping-pong.
-2. Turn **Gemini AI Inbox** off (he agreed; not done).
-3. Decide **winchesterhauling@ POP3**: fix the auth or retire the import. Broken since Feb 24.
-4. Merge the `docs/gmail-mail-hygiene-context-pack` branch, or leave the docs on the branch.
+**Items 1 and 2 below were verified DONE on Dec 4** from the Gmail → Settings → Inbox screen (Save Changes greyed out, i.e. saved state, not pending edits):
+
+1. ~~**"Inbox setting for important messages" → off *Override filters*.**~~ **Done — "Don't override filters" is selected.** This was the stated P1 blocker; it is cleared.
+2. ~~Turn **Gemini AI Inbox** off.~~ **Done — "Show AI Inbox" is unchecked.**
+
+   ⚠️ **Caveat on the record for both.** On Dec 3 the Filters and Blocked Addresses page displayed Gmail's own notice reading *"The Inbox setting for important messages is set to 'Override filters.'"* — that notice is the sole basis for **mechanism B** in the loop diagnosis (context pack §4B). It now reads the opposite. Either Brett changed it between Dec 3 and Dec 4, or that notice was stale/misread and mechanism B was never live. **Unresolved.** Do not treat §4B as established without re-checking the Filters page notice against the Inbox settings screen.
+
+   Separately: the earlier claim that AI Inbox was *enabled* was inferred from an "AI Inbox" link in the Gmail sidebar, not from the settings screen. That inference was wrong, or the state changed. Prefer the settings screen.
+
+   **Mechanisms A, C, D and E of the loop diagnosis are direct observations and are unaffected** — the bare-word `unsubscribe` filter, the Capital One / Home Depot filters both firing, the forwarding round-trips, and the five orphaned marker labels.
+
+3. Decide **winchesterhauling@ POP3**: fix the auth or retire the import. Broken since Feb 24. **Still open.**
+4. Merge the `docs/gmail-mail-hygiene-context-pack` branch, or leave the docs on the branch. **Still open.**
 
 ## 9. Next action
 
