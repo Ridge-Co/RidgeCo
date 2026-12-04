@@ -15155,12 +15155,30 @@ function reparentUnit(unitId, apply) {
   }).catch(function(e) { toast(e.message, 'error'); });
 }
 
+// Create one property/unit in QuickBooks. Patches the row in place and re-draws with the scroll
+// position kept; nothing is re-read or blanked. A second tap while one is in flight is ignored.
+var _qbBusy = {};
 function qbCreateSub(kind, id) {
-  api('POST', '/qb/create-subcustomer', { kind: kind, id: id }).then(function(r) {
-    if (r && r.error) { toast(r.error, 'error'); return; }
-    toast(r && r.linked_existing ? 'Already existed — linked it' : 'Created in QuickBooks', 'success');
-    loadQBMapping(true);        // the tree changed, so re-read it
-  }).catch(function(e) { toast(e.message, 'error'); });
+  var key = kind + ':' + id;
+  if (_qbBusy[key] || _qbBulkRunning) return;
+  _qbBusy[key] = true;
+  qbCreateOne(kind, id).then(function(res) {
+    delete _qbBusy[key];
+    if (!res.ok) { toast(res.error, 'error'); return; }
+    delete _qbSel[kind][id];
+    toast(res.linked_existing ? 'Already existed — linked it' : 'Created in QuickBooks', 'success');
+    renderQBMapping();
+  });
+}
+
+// One create call + the in-place patch. Resolves {ok:true,...} or {ok:false,error}; never rejects.
+function qbCreateOne(kind, id) {
+  return api('POST', '/qb/create-subcustomer', { kind: kind, id: id }).then(function(r) {
+    if (!r || r.error || !r.id) return { ok: false, error: (r && r.error) || 'QuickBooks gave no answer' };
+    var row = qbRowById(kind, id);
+    qbPatchLinked(kind, id, r.id, r.name || '', r.parent_id || (row && row.parent_qb_id) || '');
+    return { ok: true, linked_existing: !!r.linked_existing };
+  }).catch(function(e) { return { ok: false, error: (e && e.message) || String(e) }; });
 }
 
 // Toggle in-house straight from the Vendors page (where Brett looks for it) — updates the loaded
