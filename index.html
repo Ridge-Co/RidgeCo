@@ -15511,10 +15511,10 @@ function qbSetMap(kind, id, qbId, allowShared) {
       toast('⛔ Refused — ' + r.error + ' Nothing was linked. If these are duplicate records, use "Find duplicate ' +
         (kind === 'owner' ? 'owners' : kind === 'vendor' ? 'vendors' : kind === 'property' ? 'properties' : 'owners') +
         '" in Dev tools instead.', 'error');
-      loadQBMapping(false);
+      loadQBMapping(false, true);
       return;
     }
-    if (r && r.error) { toast(r.error, 'error'); loadQBMapping(false); return; }
+    if (r && r.error) { toast(r.error, 'error'); loadQBMapping(false, true); return; }
     toast(qbId ? 'Linked' : 'Link cleared', 'success');
     // Patch in place so the screen doesn't flash, then refresh the underlying lists quietly.
     var slice = qbMapSlices(kind);
