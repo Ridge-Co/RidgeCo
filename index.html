@@ -15480,6 +15480,8 @@ function renderQBMapping() {
     subSection('UNITS → SUB-CUSTOMERS', 'Optional. Link a unit only where you want that apartment tracked separately; otherwise its work bills to the building.', unlinkedU, units.length, 'unit', units) +
     section('VENDORS → QUICKBOOKS VENDORS', unlinkedV, vendors.length, 'vendor', vendors, _qbMap.qb_vendors);
   filterQBMapping();
+  qbRenderBulkBar();
+  scroller.scrollTop = keepY;
 }
 
 // Which slice of the loaded map a kind lives in. This used to be a two-way ternary that
