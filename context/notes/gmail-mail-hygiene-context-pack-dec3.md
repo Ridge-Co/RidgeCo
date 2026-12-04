@@ -206,12 +206,13 @@ Brett's terms: **spam** (cold outreach + phishing, deletable) · **pesky** (loca
 
 ## 14. Manual steps for Brett
 
-1. **Gmail → Settings → Inbox → "Inbox setting for important messages"** → off *Override filters*. One click, cannot be scripted, and the loop cannot be fixed without it.
-2. Decide winchesterhauling@ POP3: fix or retire.
-3. Turn Gemini AI Inbox off.
-4. Flip dry-run to live when the first report looks right (twice: brett@, then info@).
-5. Two sittings in Gmail's Manage subscriptions (P5).
-6. Weekly sweep of `Unsorted` once P6 is live — this is what teaches the venture mapping.
+1. ~~**Gmail → Settings → Inbox → "Inbox setting for important messages"** → off *Override filters*.~~ **DELETE THIS STEP — it was never needed.** "Don't override filters" was already selected and always had been; the claim was a reading error (§4B). Nothing here requires a click.
+2. ~~Decide winchesterhauling@ POP3: fix or retire.~~ **Done Dec 4** — retired, replaced by forwarding (§2).
+3. ~~Turn Gemini AI Inbox off.~~ **Done — Brett unchecked it Dec 4.**
+4. Flip dry-run to live when the first report looks right (twice: brett@, then info@). **Open.**
+5. Two sittings in Gmail's Manage subscriptions (P5). **Open.**
+6. Weekly sweep of `Unsorted` once P6 is live — this is what teaches the venture mapping. **Open.**
+7. **One click per mailbox during P7.** Google's anti-automation gate blocks adding a forwarding address from automation, and that gate is not something to work around. Expect to do that one step by hand on each remaining account.
 
 ## 15. Decisions log
 
