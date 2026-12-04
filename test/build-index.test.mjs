@@ -93,6 +93,9 @@ t('docs.md lists every context/*.md and context/notes/*.md', ctxMd.every(p => do
 t('docs.md marks an older version superseded and the newest current', /CONTINUOUS_IMPROVEMENT_STRATEGY_v1\.0\.md \| superseded/.test(docs) && /CONTINUOUS_IMPROVEMENT_STRATEGY_v1\.2\.md \| current/.test(docs));
 const tabs = rj('tabs.json');
 t('tabs.json knows the main Sheet tabs', ['Work_Orders', 'Properties', 'Vendors'].every(x => (tabs[x] || []).length > 5), Object.keys(tabs).length);
+const NOT_TABS = ['Commercial_Subtype', 'Card_Last4', 'Latency_ms', 'Tokens_In', 'Confirmed_Amount', 'Description', 'Notes', 'Total', 'ID', 'Status'];
+t('tabs.json does not contain column names (queue #319)', NOT_TABS.every(x => !(x in tabs)), NOT_TABS.filter(x => x in tabs));
+t('tabs.json tab count is sane: 40-130 (was 788 with column names mixed in; measured 97 on Dec 4 2026) (queue #319)', Object.keys(tabs).length >= 40 && Object.keys(tabs).length <= 130, Object.keys(tabs).length);
 t('tests are mapped: a function named in a test file lists that test', recs.some(x => x.qualified === 'scopeReturnToWO' && x.tests.length > 0) || recs.filter(x => x.tests.length).length > 500);
 t('index-out is git-ignored', /context\/index-out\//.test(fs.readFileSync(root + '.gitignore', 'utf8')));
 
