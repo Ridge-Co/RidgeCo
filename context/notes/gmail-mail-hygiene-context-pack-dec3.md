@@ -27,7 +27,7 @@ Brett only. Chromebook + Chrome, phone for review screens. English. Melody has a
 1. `brett@bmoremanagement.com` — Workspace, primary. Proving ground.
 2. `info@bmoremanagement.com` — receipts + delivery mail land here. **Gets its own full dry-run cycle, not a ride on brett@'s proof** (Brett's decision; highest downside in the estate).
 3. `ridgecomaintenance@gmail.com` — SMS/heartbeat monitors.
-4. `winchesterhauling@gmail.com` — **POP3 import into brett@ has been failing since Feb 24 with an auth error, ~9 months silent.** Fix or retire before this counts as covered.
+4. `winchesterhauling@gmail.com` — **RESOLVED Dec 4. Not a separate install.** The POP3 import (failing auth silently since Feb 24) was deleted and replaced with native Gmail forwarding into brett@, labelled on arrival by `deliveredto:winchesterhauling@gmail.com` → `winchesterhauling@gmail.com`. Its mail is now brett@ mail and is covered by whatever covers brett@. The send-as alias is untouched. Full detail: `apps-script-runtime-recovery-dec4.md` §10.
 5. `brettlambert@thirdhandpro.com` — confirm live or dead.
 
 **Aliases, not mailboxes** (deliver into brett@, no separate install, but all count as "self" in the allowlist): `4019bge`, `brett.lambert`, `brett.usps`, `brett.usps.cube`, `brett.usps.po`, `brettbge`, `brettscottairbnb`, `Capitaloneprinttopdf`, `gomezhomes` (sends as Cesar Diaz — confirm still wanted).
