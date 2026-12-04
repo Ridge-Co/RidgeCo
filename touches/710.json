@@ -1,38 +1,26 @@
 {
- "pr": "709",
- "head_ref": "feat/house-style-lint",
+ "pr": "710",
+ "head_ref": "feat/q319-walib-tab-extraction",
  "base_ref": "main",
- "base_sha": "11730e0d3450a4567fb0359db4ca4247836f76d0",
- "head_sha": "6e1992b373ff967475afef380add3395c42239d2",
- "merge_base": "11730e0d3450a4567fb0359db4ca4247836f76d0",
+ "base_sha": "fad67c3ffb1900753e2155db130dc47c22f83b4a",
+ "head_sha": "c796de9b93e483e4aad309b80d864d2c173d320a",
+ "merge_base": "fad67c3ffb1900753e2155db130dc47c22f83b4a",
  "files": [
   {
-   "path": "context/notes/20261203-house-style-lint.md",
+   "path": "context/notes/20261204-walib-tab-extraction.md",
    "status": "A",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   },
   {
-   "path": "scripts/house-style-baseline.json",
-   "status": "A",
+   "path": "scripts/wa-lib.mjs",
+   "status": "M",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   },
   {
-   "path": "scripts/house-style-expect.json",
-   "status": "A",
-   "level": "file",
-   "note": "not an indexed code file (compared at file level)"
-  },
-  {
-   "path": "scripts/house-style-lint.mjs",
-   "status": "A",
-   "level": "file",
-   "note": "not an indexed code file (compared at file level)"
-  },
-  {
-   "path": "test/house-style-lint.test.mjs",
-   "status": "A",
+   "path": "test/build-index.test.mjs",
+   "status": "M",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   }
@@ -98,5 +86,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-03T21:06:43.779Z"
+ "built_at": "2026-12-04T03:27:40.821Z"
 }
