@@ -862,6 +862,8 @@ window.addEventListener('pageshow', function(e){
       <span id="qbmap-filter-count" style="color:var(--muted);font-size:11px"></span>
     </div>
     <div id="qb-map-body"><div style="color:var(--muted);font-size:12px">Loading…</div></div>
+    <div id="qb-bulk-result"></div>
+    <div id="qb-bulk-bar" style="display:none;position:sticky;bottom:0;z-index:20;background:var(--surface);border:1px solid var(--accent);border-radius:8px;padding:10px 12px;margin-top:10px;box-shadow:0 -2px 10px rgba(0,0,0,.25);gap:8px;flex-wrap:wrap;align-items:center"></div>
   </div>
 
   <div class="page" id="page-devlog">
@@ -14974,14 +14976,256 @@ function previewPayBills() {
 }
 
 // ── QUICKBOOKS MAPPING SCREEN ────────────────────────────────
+
+// ── Multi-select (Dec 4 2026) ────────────────────────────────
+// Tick several unlinked rows, then Link their suggested matches and/or Create the properties and
+// units in QuickBooks in one go. Owners and vendors can only be linked (QuickBooks creates them
+// itself on first invoice); properties and units can be linked or created.
+var _qbSel = { owner: {}, vendor: {}, property: {}, unit: {} };
+var _qbOpenLinked = {};          // which sections have their "linked" group expanded
+var _qbBulkRunning = false;
+
+function qbRowById(kind, id) {
+  return safeArray(qbMapSlices(kind).rows).find(function(x) { return String(x.id) === String(id); });
+}
+
+// A row that renders the plain green tick and needs nothing more from Brett. Mirrors the branch
+// order in qbMapRow / qbSubRow: stale, wrong-parent and "property not linked" rows are NOT done.
+function qbRowDone(kind, row) {
+  if (!row.qb_id || row.stale) return false;
+  if (kind === 'property' || kind === 'unit') {
+    if (row.misparented) return false;
+    if (kind === 'unit' && !row.parent_qb_id) return false;
+  }
+  return true;
+}
+
+// The suggestion the Link button would apply, or null when Link is not offered or is refused.
+function qbLinkCandidate(kind, row) {
+  if (row.qb_id || !row.suggest || !row.suggest.id || row.suggest.confidence === 'ambiguous') return null;
+  if (qbClaimedElsewhere(kind, row.suggest.id, row.id)) return null;
+  return row.suggest;
+}
+
+function qbCanCreate(kind, row) {
+  return (kind === 'property' || kind === 'unit') && !row.qb_id && !!row.parent_qb_id;
+}
+
+function qbSelBox(kind, row) {
+  if (row.qb_id || (kind === 'vendor' && row.in_house)) return '';
+  var on = _qbSel[kind] && _qbSel[kind][String(row.id)];
+  return '<label style="display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;margin:-6px 2px -6px -6px;cursor:pointer">' +
+    '<input type="checkbox" class="qbsel" data-kind="' + kind + '" data-id="' + esc(String(row.id)) + '"' + (on ? ' checked' : '') +
+    ' onchange="qbSelToggle(\'' + kind + '\',\'' + esc(String(row.id)) + '\',this.checked)" style="width:18px;height:18px;padding:0"></label>';
+}
+
+function qbSelToggle(kind, id, on) {
+  if (on) _qbSel[kind][String(id)] = true; else delete _qbSel[kind][String(id)];
+  qbRenderBulkBar();
+}
+
+// Tick or untick every unlinked row in one section that the filter currently shows.
+function qbSelAll(kind, on) {
+  document.querySelectorAll('#qb-map-body input.qbsel[data-kind="' + kind + '"]').forEach(function(cb) {
+    var rowEl = cb.closest('[data-qbfilter]');
+    if (rowEl && rowEl.style.display === 'none') return;
+    cb.checked = on;
+    if (on) _qbSel[kind][cb.getAttribute('data-id')] = true; else delete _qbSel[kind][cb.getAttribute('data-id')];
+  });
+  qbRenderBulkBar();
+}
+
+function qbSelClear() {
+  _qbSel = { owner: {}, vendor: {}, property: {}, unit: {} };
+  document.querySelectorAll('#qb-map-body input.qbsel').forEach(function(cb) { cb.checked = false; });
+  qbRenderBulkBar();
+}
+
+// Drop ticks for rows that no longer exist or got linked meanwhile.
+function qbPruneSelection() {
+  ['owner', 'vendor', 'property', 'unit'].forEach(function(k) {
+    Object.keys(_qbSel[k]).forEach(function(id) {
+      var row = qbRowById(k, id);
+      if (!row || row.qb_id) delete _qbSel[k][id];
+    });
+  });
+}
+
+// Selected rows in the order they have to be acted on: an owner before its properties, a
+// property before its units.
+function qbSelectedRows() {
+  var out = [];
+  ['owner', 'property', 'unit', 'vendor'].forEach(function(k) {
+    Object.keys(_qbSel[k]).forEach(function(id) {
+      var row = qbRowById(k, id);
+      if (row && !row.qb_id) out.push({ kind: k, id: String(id), row: row });
+    });
+  });
+  return out;
+}
+
+// Would Create work for this selected row — counting a parent property that is ticked too and
+// will be created first?
+function qbCreateEligible(item) {
+  if (item.kind !== 'property' && item.kind !== 'unit') return false;
+  if (qbCanCreate(item.kind, item.row)) return true;
+  if (item.kind === 'unit' && _qbSel.property[String(item.row.property_id)]) {
+    var prop = qbRowById('property', item.row.property_id);
+    return !!(prop && !prop.qb_id && qbCanCreate('property', prop));
+  }
+  return false;
+}
+
+function qbRenderBulkBar() {
+  var bar = document.getElementById('qb-bulk-bar');
+  if (!bar) return;
+  var items = qbSelectedRows();
+  if (!items.length && !_qbBulkRunning && !_qbPending) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  var linkN = items.filter(function(i) { return qbLinkCandidate(i.kind, i.row); }).length;
+  var createN = items.filter(qbCreateEligible).length;
+  var btn = 'padding:6px 12px;font-size:12px;min-height:36px';
+  bar.style.display = 'flex';
+  if (_qbBulkRunning || _qbPending) { return; }       // a running loop or an open confirm owns the bar
+  bar.innerHTML =
+    '<b style="font-size:12.5px">' + items.length + ' selected</b>' +
+    (linkN ? '<button class="btn small" style="' + btn + '" onclick="qbBulkRun(\'link\')">Link ' + linkN + ' suggested match' + (linkN === 1 ? '' : 'es') + '</button>' : '') +
+    (createN ? '<button class="btn small" style="background:var(--info);color:#fff;' + btn + '" onclick="qbBulkRun(\'create\')">+ Create ' + createN + ' in QuickBooks</button>' : '') +
+    (!linkN && !createN ? '<span style="color:var(--warn);font-size:12px">Nothing to do for these yet — they need a pick from the dropdown, or their owner/property linked first.</span>' : '') +
+    '<button class="btn small secondary" style="' + btn + ';margin-left:auto" onclick="qbSelClear()">Clear</button>';
+}
+
+// Write a link/create into the loaded map and, for a new customer, into the dropdown list too,
+// then fix the rows that hang off it. Pure state change — the caller re-draws.
+function qbPatchLinked(kind, id, qbId, qbName, parentQbId) {
+  var row = qbRowById(kind, id);
+  if (!row) return false;
+  var slice = qbMapSlices(kind);
+  var qbList = safeArray(slice.qb);
+  var ent = qbList.find(function(c) { return String(c.id) === String(qbId); });
+  if (!ent && qbName && Array.isArray(slice.qb)) {
+    ent = { id: String(qbId), name: qbName, path: qbName, parent_id: parentQbId || '' };
+    slice.qb.push(ent);
+  }
+  row.qb_id = String(qbId);
+  row.qb_name = ent ? (ent.path || ent.name) : (qbName || '');
+  row.stale = false;
+  row.suggest = null;
+  row.misparented = false;
+  if (kind === 'property') {
+    safeArray(_qbMap && _qbMap.units).forEach(function(u) { if (String(u.property_id) === String(id)) u.parent_qb_id = String(qbId); });
+  } else if (kind === 'owner') {
+    safeArray(_qbMap && _qbMap.properties).forEach(function(p) { if (String(p.owner_id) === String(id)) p.parent_qb_id = String(qbId); });
+  }
+  return true;
+}
+
+function qbLinkOne(kind, row) {
+  var sg = qbLinkCandidate(kind, row);
+  if (!sg) return Promise.resolve({ ok: false, error: 'no usable suggestion' });
+  return api('POST', '/qb/map', { kind: kind, id: row.id, qb_id: sg.id }).then(function(r) {
+    if (r && (r.error || r.shared_conflict)) return { ok: false, error: r.error || 'QuickBooks record already linked to another row' };
+    qbPatchLinked(kind, row.id, sg.id, sg.path || sg.name || '', '');
+    return { ok: true };
+  }).catch(function(e) { return { ok: false, error: (e && e.message) || String(e) }; });
+}
+
+var QB_KIND_WORD = { owner: 'owner', vendor: 'vendor', property: 'property', unit: 'unit' };
+
+// Run Link or Create over everything ticked. Asks once, lists every row, goes one at a time,
+// keeps going past a failure, and ends with a persistent list of what did not work.
+function qbBulkRun(mode) {
+  if (_qbBulkRunning) return;
+  var items = qbSelectedRows();
+  var todo = [], skipped = [];
+  items.forEach(function(i) {
+    var label = i.row.display || ('#' + i.id);
+    if (mode === 'link') {
+      var sg = qbLinkCandidate(i.kind, i.row);
+      if (sg) todo.push({ kind: i.kind, id: i.id, label: label, detail: ' → ' + (sg.path || sg.name) + (sg.confidence === 'weak' ? '  (?) weak match' : '') });
+      else skipped.push(label + ' — no single clear suggestion to link');
+    } else if (qbCreateEligible(i)) {
+      todo.push({ kind: i.kind, id: i.id, label: label, detail: ' (' + QB_KIND_WORD[i.kind] + ')' });
+    } else {
+      skipped.push(label + ' — ' + ((i.kind === 'property' || i.kind === 'unit') ? 'its ' + (i.kind === 'unit' ? 'property' : 'owner') + ' is not linked yet' : 'owners and vendors are linked, not created'));
+    }
+  });
+  if (!todo.length) { toast('Nothing to ' + mode + ' in that selection.', 'info'); return; }
+  _qbPending = { mode: mode, todo: todo, skipped: skipped };
+  qbRenderConfirm();
+}
+
+var _qbPending = null;
+// Ask once, inside the page: every row is listed, nothing is sent until "Yes".
+function qbRenderConfirm() {
+  var bar = document.getElementById('qb-bulk-bar');
+  if (!bar || !_qbPending) return;
+  var pn = _qbPending, btn = 'padding:6px 12px;font-size:12px;min-height:36px';
+  bar.style.display = 'flex';
+  bar.innerHTML =
+    '<div style="flex:1 1 100%;font-size:12px"><b>' + (pn.mode === 'link' ? 'Link ' + pn.todo.length + ' to the QuickBooks entry shown?' : 'Create ' + pn.todo.length + ' in QuickBooks?') + '</b>' +
+    '<div style="max-height:160px;overflow-y:auto;margin-top:4px;line-height:1.6">' +
+      pn.todo.map(function(t) { return '• ' + esc(t.label) + esc(t.detail); }).join('<br>') + '</div>' +
+    (pn.skipped.length ? '<div style="color:var(--warn);margin-top:4px">Left out (' + pn.skipped.length + '): ' + esc(pn.skipped.slice(0, 5).join('; ')) + (pn.skipped.length > 5 ? '…' : '') + '</div>' : '') +
+    '</div>' +
+    '<button class="btn small" style="' + btn + '" onclick="qbBulkGo()">Yes, ' + (pn.mode === 'link' ? 'link' : 'create') + ' ' + pn.todo.length + '</button>' +
+    '<button class="btn small secondary" style="' + btn + '" onclick="_qbPending=null;qbRenderBulkBar()">Cancel</button>';
+}
+
+function qbBulkGo() {
+  if (_qbBulkRunning || !_qbPending) return;
+  var mode = _qbPending.mode, todo = _qbPending.todo, skipped = _qbPending.skipped;
+  _qbPending = null;
+  _qbBulkRunning = true;
+  var bar = document.getElementById('qb-bulk-bar');
+  var done = 0, failures = [];
+  function progress() {
+    if (bar) bar.innerHTML = '<span class="spinner"></span><b style="font-size:12.5px">' + (mode === 'link' ? 'Linking ' : 'Creating ') +
+      Math.min(done + failures.length + 1, todo.length) + ' of ' + todo.length + '…</b><span style="color:var(--muted);font-size:12px">keep this page open</span>';
+  }
+  (function next(i) {
+    if (i >= todo.length) {
+      _qbBulkRunning = false;
+      todo.forEach(function(t) { var r = qbRowById(t.kind, t.id); if (r && r.qb_id) delete _qbSel[t.kind][t.id]; });
+      qbPruneSelection();
+      var resBox = document.getElementById('qb-bulk-result');
+      var lines = failures.map(function(f) { return '✗ ' + esc(f.label) + ' — ' + esc(f.error); })
+        .concat(skipped.map(function(x) { return '– left out: ' + esc(x); }));
+      if (resBox) resBox.innerHTML = (failures.length || skipped.length)
+        ? '<div style="background:#fbe9e7;border:1px solid var(--danger);border-radius:6px;padding:10px;margin-top:10px;font-size:12px;line-height:1.6;color:var(--danger)">' +
+          '<b>' + (mode === 'link' ? 'Linked ' : 'Created ') + done + ' of ' + todo.length + '.' + (failures.length ? ' ' + failures.length + ' did not go through:' : ' Some were left out:') + '</b><br>' +
+          lines.join('<br>') +
+          '<div style="margin-top:6px"><button class="btn small secondary" onclick="document.getElementById(\'qb-bulk-result\').innerHTML=\'\'">Dismiss</button></div></div>'
+        : '';
+      toast((mode === 'link' ? 'Linked ' : 'Created ') + done + (failures.length ? ', ' + failures.length + ' failed — see the list under the page' : ''), failures.length ? 'error' : 'success');
+      renderQBMapping();
+      qbRenderBulkBar();
+      return;
+    }
+    progress();
+    var t = todo[i];
+    var row = qbRowById(t.kind, t.id);
+    var p;
+    if (!row || row.qb_id) { p = Promise.resolve({ ok: false, error: 'already linked meanwhile' }); }
+    else if (mode === 'link') p = qbLinkOne(t.kind, row);
+    else if (!qbCanCreate(t.kind, row)) p = Promise.resolve({ ok: false, error: 'its ' + (t.kind === 'unit' ? 'property' : 'owner') + ' did not get linked first' });
+    else p = qbCreateOne(t.kind, t.id);
+    p.then(function(res) {
+      if (res.ok) done++; else failures.push({ label: t.label, error: res.error });
+      next(i + 1);
+    });
+  })(0);
+}
+
 // The Hub's owner/vendor list and the QuickBooks customer/vendor list are two separate
 // things. This screen is where they get tied together. Anything left untied gets CREATED
 // in QuickBooks on first invoice, which is how duplicate customers appear.
 var _qbMap = null;
 
-function loadQBMapping(refresh) {
+// quiet=true re-reads the lists WITHOUT blanking the screen first, so the page keeps its scroll
+// position (Dec 4 2026: every Create used to wipe the whole screen and drop Brett back at the top).
+function loadQBMapping(refresh, quiet) {
   var box = document.getElementById('qb-map-body');
-  if (box) box.innerHTML = '<div style="color:var(--muted);font-size:12px">Reading your QuickBooks lists…</div>';
+  if (box && !(quiet && _qbMap)) box.innerHTML = '<div style="color:var(--muted);font-size:12px">Reading your QuickBooks lists…</div>';
   api('GET', '/qb/entities' + (refresh ? '?refresh=1' : '')).then(function(r) {
     if (!r || r.ok === false) {
       if (box) box.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read QuickBooks: ' +
@@ -15061,7 +15305,7 @@ function qbSubRow(kind, row, qbList) {
   var filterText = ((row.display || '') + ' ' + (row.owner_name || '') + ' ' + (row.property_name || '')).toLowerCase();
   return '<div data-qbfilter="' + esc(filterText) + '" style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--border)">' +
     '<div>' +
-      '<div style="font-size:12.5px;color:var(--text)">' + esc(row.display || '(unnamed)') + '</div>' +
+      '<div style="font-size:12.5px;color:var(--text)">' + qbSelBox(kind, row) + esc(row.display || '(unnamed)') + '</div>' +
       '<div style="color:var(--muted);font-size:10px;margin:1px 0">under ' + context + '</div>' +
       '<div>' + state + '</div>' +
     '</div>' +
@@ -15135,7 +15379,7 @@ function reparentUnit(unitId, apply) {
     if (res.nothing_to_do) { toast(res.message, 'info'); return; }
     if (apply) {
       toast('Moved — now "' + res.name + '" under ' + res.parent_name, 'success');
-      loadQBMapping(true);
+      loadQBMapping(true, true);
       return;
     }
     if (confirm(
@@ -15151,12 +15395,30 @@ function reparentUnit(unitId, apply) {
   }).catch(function(e) { toast(e.message, 'error'); });
 }
 
+// Create one property/unit in QuickBooks. Patches the row in place and re-draws with the scroll
+// position kept; nothing is re-read or blanked. A second tap while one is in flight is ignored.
+var _qbBusy = {};
 function qbCreateSub(kind, id) {
-  api('POST', '/qb/create-subcustomer', { kind: kind, id: id }).then(function(r) {
-    if (r && r.error) { toast(r.error, 'error'); return; }
-    toast(r && r.linked_existing ? 'Already existed — linked it' : 'Created in QuickBooks', 'success');
-    loadQBMapping(true);        // the tree changed, so re-read it
-  }).catch(function(e) { toast(e.message, 'error'); });
+  var key = kind + ':' + id;
+  if (_qbBusy[key] || _qbBulkRunning) return;
+  _qbBusy[key] = true;
+  qbCreateOne(kind, id).then(function(res) {
+    delete _qbBusy[key];
+    if (!res.ok) { toast(res.error, 'error'); return; }
+    delete _qbSel[kind][id];
+    toast(res.linked_existing ? 'Already existed — linked it' : 'Created in QuickBooks', 'success');
+    renderQBMapping();
+  });
+}
+
+// One create call + the in-place patch. Resolves {ok:true,...} or {ok:false,error}; never rejects.
+function qbCreateOne(kind, id) {
+  return api('POST', '/qb/create-subcustomer', { kind: kind, id: id }).then(function(r) {
+    if (!r || r.error || !r.id) return { ok: false, error: (r && r.error) || 'QuickBooks gave no answer' };
+    var row = qbRowById(kind, id);
+    qbPatchLinked(kind, id, r.id, r.name || '', r.parent_id || (row && row.parent_qb_id) || '');
+    return { ok: true, linked_existing: !!r.linked_existing };
+  }).catch(function(e) { return { ok: false, error: (e && e.message) || String(e) }; });
 }
 
 // Toggle in-house straight from the Vendors page (where Brett looks for it) — updates the loaded
@@ -15364,7 +15626,7 @@ function qbMapRow(kind, row, qbList) {
 
   return '<div data-qbfilter="' + esc((row.display || '').toLowerCase()) + '" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--border)">' +
     '<div>' +
-      '<div style="font-size:12.5px;color:var(--text)">' + esc(row.display || '(no name)') + '</div>' +
+      '<div style="font-size:12.5px;color:var(--text)">' + qbSelBox(kind, row) + esc(row.display || '(no name)') + '</div>' +
       '<div style="margin-top:2px">' + (row.in_house && kind === 'vendor' ? '<span style="color:var(--accent2);font-size:10.5px">in-house — no QuickBooks bill</span>' : state) + '</div>' +
       elsewhere +
       inHouse +
@@ -15390,6 +15652,11 @@ function filterQBMapping() {
     r.style.display = match ? '' : 'none';
     if (match) shown++;
   });
+  // While a filter is typed, open every "linked" group so a matching linked row is not hidden
+  // inside a collapsed one; when it is cleared, go back to how the person left them.
+  document.querySelectorAll('#qb-map-body details[data-qbgroup]').forEach(function(d) {
+    d.open = q ? true : !!_qbOpenLinked[d.getAttribute('data-qbgroup')];
+  });
   var countEl = document.getElementById('qbmap-filter-count');
   if (countEl) countEl.textContent = q ? (shown + ' of ' + rows.length + ' match') : '';
 }
@@ -15408,9 +15675,43 @@ function goToQBMapping(filterText) {
   setTimeout(filterQBMapping, 400);
 }
 
+// A section's rows: unlinked/needs-attention rows first, then every finished (green tick) row
+// folded into one collapsed "linked" group so a long list isn't mostly rows that need nothing.
+function qbRowsHtml(kind, rows, drawRow) {
+  if (!rows.length) return '<div style="color:var(--muted);font-size:12px;padding:6px 0">Nothing here yet.</div>';
+  var open = rows.filter(function(r) { return !qbRowDone(kind, r); });
+  var done = rows.filter(function(r) { return qbRowDone(kind, r); });
+  var selectable = open.filter(function(r) { return !r.qb_id && !(kind === 'vendor' && r.in_house); });
+  var html = '';
+  if (selectable.length > 1) {
+    html += '<div style="padding:4px 0 2px"><label style="display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;color:var(--muted);font-size:12px">' +
+      '<input type="checkbox" onchange="qbSelAll(\'' + kind + '\',this.checked)" style="width:18px;height:18px;padding:0"> select all ' + selectable.length + ' unlinked</label></div>';
+  }
+  html += open.map(drawRow).join('');
+  if (done.length) {
+    html += '<details data-qbgroup="' + kind + '"' + (_qbOpenLinked[kind] ? ' open' : '') + ' ontoggle="qbGroupToggle(\'' + kind + '\',this)" style="border-top:1px solid var(--border);margin-top:4px">' +
+      '<summary style="cursor:pointer;color:var(--accent2);font-size:12px;padding:8px 0;min-height:32px">✓ ' + done.length + ' linked — tap to show</summary>' +
+      done.map(drawRow).join('') + '</details>';
+  }
+  return html;
+}
+
+// Remember whether the person opened a group so a re-draw does not snap it shut again.
+// Ignored while a filter is typed: filterQBMapping opens every group then so matches are visible.
+function qbGroupToggle(kind, el) {
+  var input = document.getElementById('qbmap-filter');
+  if (input && input.value.trim()) return;
+  _qbOpenLinked[kind] = !!el.open;
+}
+
 function renderQBMapping() {
   var box = document.getElementById('qb-map-body');
   if (!box || !_qbMap) return;
+  // Keep the page where it was: re-drawing replaces the whole list, and without this the page
+  // jumped back to the top after every link or create.
+  var scroller = document.scrollingElement || document.documentElement;
+  var keepY = scroller.scrollTop;
+  qbPruneSelection();
   var owners = safeArray(_qbMap.owners), vendors = safeArray(_qbMap.vendors);
   var unlinkedO = owners.filter(function(o) { return !o.qb_id; }).length;
   var unlinkedV = vendors.filter(function(v) { return !v.qb_id; }).length;
@@ -15422,8 +15723,7 @@ function renderQBMapping() {
         '<span style="color:' + (count ? 'var(--warn)' : 'var(--accent2)') + ';font-size:11px">' +
           (count ? count + ' of ' + total + ' not linked' : 'all ' + total + ' linked') + '</span>' +
       '</div>' +
-      (rows.length ? rows.map(function(r) { return qbMapRow(kind, r, qbList); }).join('')
-                   : '<div style="color:var(--muted);font-size:11.5px;padding:6px 0">Nothing here yet.</div>') +
+      qbRowsHtml(kind, rows, function(r) { return qbMapRow(kind, r, qbList); }) +
     '</div>';
   }
 
@@ -15439,8 +15739,7 @@ function renderQBMapping() {
           (count ? count + ' of ' + total + ' not linked' : 'all ' + total + ' linked') + '</span>' +
       '</div>' +
       '<div style="color:var(--muted);font-size:10.5px;line-height:1.45;margin:4px 0 2px">' + blurb + '</div>' +
-      (rows.length ? rows.map(function(r) { return qbSubRow(kind, r, _qbMap.qb_customers); }).join('')
-                   : '<div style="color:var(--muted);font-size:11.5px;padding:6px 0">Nothing here yet.</div>') +
+      qbRowsHtml(kind, rows, function(r) { return qbSubRow(kind, r, _qbMap.qb_customers); }) +
     '</div>';
   }
 
@@ -15450,6 +15749,8 @@ function renderQBMapping() {
     subSection('UNITS → SUB-CUSTOMERS', 'Optional. Link a unit only where you want that apartment tracked separately; otherwise its work bills to the building.', unlinkedU, units.length, 'unit', units) +
     section('VENDORS → QUICKBOOKS VENDORS', unlinkedV, vendors.length, 'vendor', vendors, _qbMap.qb_vendors);
   filterQBMapping();
+  qbRenderBulkBar();
+  scroller.scrollTop = keepY;
 }
 
 // Which slice of the loaded map a kind lives in. This used to be a two-way ternary that
@@ -15479,10 +15780,10 @@ function qbSetMap(kind, id, qbId, allowShared) {
       toast('⛔ Refused — ' + r.error + ' Nothing was linked. If these are duplicate records, use "Find duplicate ' +
         (kind === 'owner' ? 'owners' : kind === 'vendor' ? 'vendors' : kind === 'property' ? 'properties' : 'owners') +
         '" in Dev tools instead.', 'error');
-      loadQBMapping(false);
+      loadQBMapping(false, true);
       return;
     }
-    if (r && r.error) { toast(r.error, 'error'); loadQBMapping(false); return; }
+    if (r && r.error) { toast(r.error, 'error'); loadQBMapping(false, true); return; }
     toast(qbId ? 'Linked' : 'Link cleared', 'success');
     // Patch in place so the screen doesn't flash, then refresh the underlying lists quietly.
     var slice = qbMapSlices(kind);
@@ -15497,7 +15798,7 @@ function qbSetMap(kind, id, qbId, allowShared) {
     } else {
       // Couldn't find the row to patch — reload rather than re-render stale state, so the
       // screen can never disagree with what was just written.
-      loadQBMapping(false);
+      loadQBMapping(false, true);
       return;
     }
 
@@ -15536,7 +15837,7 @@ function qbApplyAllSuggestions() {
   (function next(i) {
     if (i >= todo.length) {
       toast('Linked ' + done + (failed ? ', ' + failed + ' failed' : ''), failed ? 'error' : 'success');
-      loadQBMapping(false);
+      loadQBMapping(false, true);
       return;
     }
     api('POST', '/qb/map', { kind: todo[i].kind, id: todo[i].id, qb_id: todo[i].qb_id })
