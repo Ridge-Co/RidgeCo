@@ -27739,7 +27739,7 @@ async function deliverReview(env, metrics, proposal, days, mintLine) {
   // two used to share one flag, so there was no way to enable one without the other).
   if (String(cfg.weekly_review_enabled || '').toUpperCase() !== 'TRUE') return { delivered: false, reason: 'weekly_review_enabled not TRUE (dormant)' };
   const pct = (x) => (x == null ? 'n/a' : Math.round(x * 100) + '%');
-  const text = `Ridge Co — Weekly Ops Review (${days}d)\n${metrics.total} jobs · success ${pct(metrics.success_rate)} · escalation ${pct(metrics.escalation_rate)} · $${metrics.est_cost_total}\n\n${proposal}`;
+  const text = `Ridge Co — Weekly Ops Review (${days}d)\n${metrics.total} jobs · success ${pct(metrics.success_rate)} · escalation ${pct(metrics.escalation_rate)} · $${metrics.est_cost_total}\n\n${proposal}` + (mintLine ? `\n\n${mintLine}` : '');
   const out = {};
   const wantEmail = String(cfg.digest_email_enabled || '').toUpperCase() === 'TRUE';
   if (String(cfg.digest_sms_enabled || '').toUpperCase() === 'TRUE' && cfg.digest_sms_to && env.TWILIO_FROM) out.sms = await sendSMS(env, cfg.digest_sms_to, text.slice(0, 1400));
