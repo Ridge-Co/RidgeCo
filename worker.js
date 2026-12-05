@@ -28578,8 +28578,8 @@ async function ideaMintRun(env, opts) {
   opts = opts || {};
   const nowMs = opts.nowMs || Date.now(), errors = [], week = ideaMintWeekKey(nowMs);
   const res = { ok: true, week, filed: [], skipped: '', errors };
-  await ensureTab(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS); await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
-  await ensureTab(env, OPS_REVIEW_TAB, OPS_REVIEW_COLS); await ensureColumns(env, OPS_REVIEW_TAB, OPS_REVIEW_COLS);
+  await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);   // both tabs are live: columns only, never ensureTab
+  await ensureColumns(env, OPS_REVIEW_TAB, OPS_REVIEW_COLS);
   const readObjs = async (tab) => { const v = (await sheetsRequest(env, 'GET', '/values/' + tab)).values || []; return v.length > 1 ? v.slice(1).map(r => { const o = {}; v[0].forEach((h, i) => o[h] = r[i] !== undefined ? r[i] : ''); return o; }) : []; };
   // Once a week, however often it is called: a review-log row with this trigger in the same ISO week means it already ran.
   const log = await readObjs(OPS_REVIEW_TAB);
