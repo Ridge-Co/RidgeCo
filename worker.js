@@ -46371,6 +46371,13 @@ async function deliveryEmailIntake(env, body) {
       }
     }
 
+    // Queue #264: a delivery that just became Delivered seeds the appliance registry. assetSeedForDelivery never throws and never changes the delivery; a failure is
+    // reported (Needs Attention P2 + a "Registry: failed" note) and shows up here as a warning. Only the run that won the claim seeds, never a stale email or a dry run.
+    if (newStatus === 'Delivered' && statusChanged && !stale && !lostClaim) {
+      try { const seed = await assetSeedForDelivery(env, deliveryId, { cfg }); if (seed.warning) warnings.push(seed.warning); }
+      catch (e) { warnings.push('registry: seed threw: ' + String((e && e.message) || e).slice(0, 120)); await assetTelemetry(env, '/assets/seed-from-deliveries', false, 'intake hook threw for delivery ' + deliveryId + ': ' + String((e && e.message) || e)); }
+    }
+
     // ── Brett's text (one per event; never on a repeat) ──
     stage = 'brett-sms';
     let smsRes = '', brettSent = null;
