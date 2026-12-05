@@ -55258,8 +55258,7 @@ async function assetSave(env, body) {
     if (String(u.Property_ID || '') !== propertyId) return fiErr(400, 'unit_property_mismatch', 'That unit does not belong to that property. Nothing was saved.');
   }
   // New, isolated tab: ensureTab creates it on first save. ensureColumns then adds any header a later version introduces (never reorders or deletes).
-  await ensureTab(env, ASSET_TAB, ASSET_HEADERS);
-  await ensureColumns(env, ASSET_TAB, ASSET_HEADERS);
+  await assetEnsureTab(env);
   const dup = assetFindDuplicate(await assetRows(env), propertyId, unitId, eq);
   if (dup && body.allow_duplicate !== true) return fiErr(409, 'duplicate', 'This looks like an asset already in the registry (' + dup.reason.replace(/_/g, ' ') + '). Nothing was saved. Send allow_duplicate:true to save it anyway.', { duplicate_of: dup });
   const now = new Date().toISOString();
