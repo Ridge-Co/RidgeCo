@@ -1,0 +1,193 @@
+{
+ "pr": "719",
+ "head_ref": "feat/idea-mint-weekly",
+ "base_ref": "main",
+ "base_sha": "1aa25b633c3423d0fca7368151272794c9774cf6",
+ "head_sha": "43882b16de38799da339d289f2ac7dd6d7d718d7",
+ "merge_base": "1aa25b633c3423d0fca7368151272794c9774cf6",
+ "files": [
+  {
+   "path": "apps-script/hub-scheduler/HubScheduler.gs",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 112,
+     "end": 112
+    }
+   ]
+  },
+  {
+   "path": "context/notes/20261204-idea-mint-weekly.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/idea-mint.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/no-cron-anywhere.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/scheduler.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "deliverReview",
+     "kind": "function",
+     "old_lines": [
+      27727,
+      27749
+     ],
+     "new_lines": [
+      27735,
+      27757
+     ]
+    },
+    {
+     "qualified": "ideaMintAdoptCandidates",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      28516,
+      28536
+     ]
+    },
+    {
+     "qualified": "ideaMintFixCandidates",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      28492,
+      28513
+     ]
+    },
+    {
+     "qualified": "ideaMintIsDup",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      28539,
+      28539
+     ]
+    },
+    {
+     "qualified": "ideaMintParseBuildOn",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      28567,
+      28573
+     ]
+    },
+    {
+     "qualified": "ideaMintPlan",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      28543,
+      28564
+     ]
+    },
+    {
+     "qualified": "ideaMintRecord",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      28623,
+      28630
+     ]
+    },
+    {
+     "qualified": "ideaMintReviewLine",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      28632,
+      28636
+     ]
+    },
+    {
+     "qualified": "ideaMintRun",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      28577,
+      28621
+     ]
+    },
+    {
+     "qualified": "ideaMintWeekKey",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      28480,
+      28489
+     ]
+    },
+    {
+     "qualified": "runWeeklyReview",
+     "kind": "function",
+     "old_lines": [
+      27751,
+      27792
+     ],
+     "new_lines": [
+      27759,
+      27803
+     ]
+    },
+    {
+     "qualified": "schedRunIdeaMint",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      24317,
+      24321
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 24314,
+     "end": 24314
+    },
+    {
+     "side": "new",
+     "start": 25260,
+     "end": 25260
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 717,
+   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-05T03:37:05.833Z"
+}
