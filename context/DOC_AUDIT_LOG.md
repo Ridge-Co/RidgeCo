@@ -186,3 +186,25 @@ Since: 2026-09-27 (source: this script's own last recorded run)
 Checked commits: 37 (excluding merges/doc-audit itself)
 **1 possible gap(s) — needs a human/Claude look, not auto-filed:**
 - `f6bcce4` (2026-09-28 16:45) Add reversal helpers (Invoice_Review unlink + Attachments void) ahead of the new Undo endpoint — best single-entry match: 44%
+
+## Run: 2026-12-05 14:01 UTC
+Since: 2026-09-28 (source: this script's own last recorded run)
+Checked commits: 3462 (excluding merges/doc-audit itself)
+**17 possible gap(s) — needs a human/Claude look, not auto-filed:**
+- `8600b8c9` (2026-12-04 18:46) shop: Stardos Stencil headings/prices (self-hosted woff2), industrial-chic look (#180) — best single-entry match: 22%
+- `b2abf838` (2026-12-01 00:53) Tasks: CORS headers for X-Tasks-Session/Device — best single-entry match: 40%
+- `344ed90a` (2026-11-30 21:25) tests: reminder-sweep harness knows woIsSilent — best single-entry match: 40%
+- `e2654e91` (2026-11-24 20:22) Fix at source: vendors' /vendor-bills carried Markup, Profit, Customer_Total, Processing_Fee; /attachments carried Invoice_ID (#647) — best single-entry match: 45%
+- `9a424c8a` (2026-11-17 18:27) Add custom Explore subagent pinned to Haiku 5.5 (#570) — best single-entry match: 40%
+- `9c612e7b` (2026-11-02 15:43) Remove accidentally committed node_modules symlink — best single-entry match: 40%
+- `2bc0cd4a` (2026-10-22 19:11) failure-reporter: Hub-check helper for network-only messages — best single-entry match: 40%
+- `5ee93486` (2026-10-22 18:26) insp-billing tests: export insbJobType from the fake-world factory — best single-entry match: 33%
+- `845fcb22` (2026-10-20 13:59) read-meter: max-remote comment — best single-entry match: 33%
+- `0a9b13a0` (2026-10-19 20:51) FI: review-round fixes (stuck-drag recovery, broader contractor wording, suggested-fix scrub) (#347) — best single-entry match: 38%
+- `18ceff5b` (2026-10-15 14:36) FI: decode hex entities + backslash title separator in brand scrape; harden transcription prompt against inventing content from tones/noise — best single-entry match: 31%
+- `4bbb74d7` (2026-10-13 01:18) scheduler: first-run seeding wired into schedRunNext; dry run returns first_run/would_seed/preflight (read-only) — best single-entry match: 45%
+- `a6395b98` (2026-10-09 02:07) insp: comments + pack option in computeSlots — best single-entry match: 40%
+- `6fc17060` (2026-10-09 00:51) Tests: Uplisting probe (masking, shape, GET-only, auth encoding, wiring) — best single-entry match: 44%
+- `889f349c` (2026-09-30 18:41) staging: setup-trades ignores production-only hardcoded income ids (Windows, General) — best single-entry match: 44%
+- `56072832` (2026-09-29 17:58) Fix _clientNorm apostrophe class: literal chars U+2018 U+2019 U+02BC U+0060 U+00B4 (undo doubled-backslash mistake) — best single-entry match: 38%
+- `b02810fc` (2026-09-29 17:58) Fix _rcNorm apostrophe class: literal chars U+2018 U+2019 U+02BC U+0060 U+00B4 (undo doubled-backslash mistake) — best single-entry match: 38%
