@@ -529,6 +529,7 @@ let firstDelivery;
   t('F: a reschedule on a DELIVERED order is flagged to Brett and NOT applied', dels()[0].Status === 'Delivered' && dels()[0].Expected_Date === '2026-10-16' && twilio.length === t2 + 1 && /Delivery problem/.test(toAdmin()[toAdmin().length - 1].body) && /already Delivered/.test(r.json.detail), [r.json, toAdmin().slice(-1)]);
   r = await send('enroute');
   t('F: Delivered never goes back to En-Route', dels()[0].Status === 'Delivered');
+  eq('R (#264): later emails on the delivered order never add a second registry row', rowsOf('Asset_Registry').length, 1);
   eq('H: STILL exactly one WO and one delivery after the whole lifecycle', [nWO(), dels().length], [1, 1]);
 }
 
