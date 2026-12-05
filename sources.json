@@ -1,0 +1,2984 @@
+{
+ "main_commit": "2c447bac95b2738dd62ce97393e0687507044d0b",
+ "built_at": "2026-12-05T11:15:59.805Z",
+ "note": "Staleness is decided per file: compare a file's current git blob sha with files[path].sha. Never use main_commit to decide.",
+ "files": {
+  "worker.js": {
+   "sha": "634e442c35b9c12e52e616a4657253f3393ceea0",
+   "kind": "code",
+   "areas": [
+    "worker-1",
+    "worker-2",
+    "worker-3",
+    "worker-4",
+    "worker-5",
+    "worker-6",
+    "worker-7",
+    "worker-8",
+    "worker-9",
+    "worker-10",
+    "worker-11",
+    "worker-12",
+    "worker-13",
+    "worker-14",
+    "worker-15"
+   ]
+  },
+  "action-center.html": {
+   "sha": "c8df64c0add2dc1253497754f99af01f4436b700",
+   "kind": "code",
+   "areas": [
+    "html-action-center"
+   ]
+  },
+  "ar-report-admin.html": {
+   "sha": "8534487e3cecd4a9e28f168a736ced8a621d0667",
+   "kind": "code",
+   "areas": [
+    "html-ar-report-admin"
+   ]
+  },
+  "ar-report.html": {
+   "sha": "bb1b8b9e3bb8818d86ffad8e1549164c1f14d9ce",
+   "kind": "code",
+   "areas": [
+    "html-ar-report"
+   ]
+  },
+  "building-info.html": {
+   "sha": "f536362728d35767fd843ce1f9b62476ee42b860",
+   "kind": "code",
+   "areas": [
+    "html-building-info"
+   ]
+  },
+  "bulk-importer.html": {
+   "sha": "aa1119d1d232cc25e9cfd2e7eb129ad25500c1e1",
+   "kind": "code",
+   "areas": [
+    "html-bulk-importer"
+   ]
+  },
+  "cleaner.html": {
+   "sha": "a4d9f69f8b478ac0d64e248ad518ebb5d4ba29cd",
+   "kind": "code",
+   "areas": [
+    "html-cleaner"
+   ]
+  },
+  "clickup-importer.html": {
+   "sha": "c6774f4f1463c2c2057d1232da9516f706f8325c",
+   "kind": "code",
+   "areas": [
+    "html-clickup-importer"
+   ]
+  },
+  "cluster-tool.html": {
+   "sha": "bd4c5f5f549704dc6b6e4a46c62c85f2bd1a526f",
+   "kind": "code",
+   "areas": [
+    "html-cluster-tool"
+   ]
+  },
+  "command-center.html": {
+   "sha": "797509551c717dce11f4beffa51a2cd5204027b2",
+   "kind": "code",
+   "areas": [
+    "html-command-center"
+   ]
+  },
+  "customer.html": {
+   "sha": "9b53bf28d37b0b1ed8351e5e1a94fde5f675abac",
+   "kind": "code",
+   "areas": [
+    "html-customer"
+   ]
+  },
+  "data-importer.html": {
+   "sha": "fbdd255ac01c23b438fa8f212aed1e67d07d4e8c",
+   "kind": "code",
+   "areas": [
+    "html-data-importer"
+   ]
+  },
+  "deliveries.html": {
+   "sha": "db5803545fa11455cbc73ea12f9d908c39245e9f",
+   "kind": "code",
+   "areas": [
+    "html-deliveries"
+   ]
+  },
+  "eula.html": {
+   "sha": "5374a8ae7d3d31849c973730aff840946bae91cc",
+   "kind": "code"
+  },
+  "failures.html": {
+   "sha": "20c7097526e04f08a22932fa5feccdcc1bc4059f",
+   "kind": "code",
+   "areas": [
+    "html-failures"
+   ]
+  },
+  "field-inspect.html": {
+   "sha": "1d1151fa9f06a2b1782e265a94083265a8a916cb",
+   "kind": "code",
+   "areas": [
+    "html-field-inspect-1",
+    "html-field-inspect-2"
+   ]
+  },
+  "fix-check.html": {
+   "sha": "12e9a9a1efb28a2b284007313d5abc7d2a326820",
+   "kind": "code",
+   "areas": [
+    "html-fix-check"
+   ]
+  },
+  "importer.html": {
+   "sha": "80ec0726e7e9d16778d6e40109fe129ef13e384f",
+   "kind": "code",
+   "areas": [
+    "html-importer"
+   ]
+  },
+  "index.html": {
+   "sha": "a6c3a9457814ed938cc75f147ef6fa435b9b8d9a",
+   "kind": "code",
+   "areas": [
+    "html-index-1",
+    "html-index-2",
+    "html-index-3",
+    "html-index-4"
+   ]
+  },
+  "inspect-book.html": {
+   "sha": "f21979fb68c7ebdff05b3c8c09b4d56f8e789194",
+   "kind": "code",
+   "areas": [
+    "html-inspect-book"
+   ]
+  },
+  "inspect-change.html": {
+   "sha": "376866bd5c97f123227ef8c2b56c0e95c6ece961",
+   "kind": "code",
+   "areas": [
+    "html-inspect-change"
+   ]
+  },
+  "inspect.html": {
+   "sha": "6773588cdc6ff3713c83c1a11376e240bc3bf8ff",
+   "kind": "code",
+   "areas": [
+    "html-inspect"
+   ]
+  },
+  "inspection-photos.html": {
+   "sha": "04c1e50e44384233714dfd1308d0d91a3dcbfe89",
+   "kind": "code",
+   "areas": [
+    "html-inspection-photos"
+   ]
+  },
+  "inspection-report.html": {
+   "sha": "a16544fb811631abff43a95c5590b0d24bb153a1",
+   "kind": "code",
+   "areas": [
+    "html-inspection-report"
+   ]
+  },
+  "intake.html": {
+   "sha": "d3fdd4688e9d8b22656bc7d80be0cdfab0cababc",
+   "kind": "code",
+   "areas": [
+    "html-intake"
+   ]
+  },
+  "key-importer.html": {
+   "sha": "e1fc8b3fdd2c380456628c8330fbf5ce6f9c924b",
+   "kind": "code",
+   "areas": [
+    "html-key-importer"
+   ]
+  },
+  "keys.html": {
+   "sha": "08dddcc0d7a372d342e1bd3d9295e461f1c2da5a",
+   "kind": "code",
+   "areas": [
+    "html-keys"
+   ]
+  },
+  "message-queue.html": {
+   "sha": "1b1b996c9b322d7cd57908d51460f615a6badd86",
+   "kind": "code",
+   "areas": [
+    "html-message-queue"
+   ]
+  },
+  "owner-onboard.html": {
+   "sha": "7efb69e3dc827a87111062ca777cd17ca5c2d526",
+   "kind": "code",
+   "areas": [
+    "html-owner-onboard"
+   ]
+  },
+  "owner-setup.html": {
+   "sha": "5d5d631361b4b6468f725eca5b3174f4c56124c2",
+   "kind": "code",
+   "areas": [
+    "html-owner-setup"
+   ]
+  },
+  "owner-submit.html": {
+   "sha": "437ccc4a5cefa3c1b2b78f1c74d7d1994f4fe2dc",
+   "kind": "code",
+   "areas": [
+    "html-owner-submit"
+   ]
+  },
+  "owner.html": {
+   "sha": "a03417d42a45ef1f89beff5463a18ca38468bf2c",
+   "kind": "code",
+   "areas": [
+    "html-owner"
+   ]
+  },
+  "patch-importer.html": {
+   "sha": "6f616aa2b6162665bfe9e0d3444c77b65d344382",
+   "kind": "code",
+   "areas": [
+    "html-patch-importer"
+   ]
+  },
+  "privacy-policy.html": {
+   "sha": "dc679e43763baaea4f0ad0c498d687430e0143aa",
+   "kind": "code"
+  },
+  "privacy.html": {
+   "sha": "c4196fb54e40ae4441b0abe7d027c036094c7e46",
+   "kind": "code"
+  },
+  "proposal-3101gibbons-8fk3q2.html": {
+   "sha": "b5eaa1c944271860daaa9486d1e74418708fd0ba",
+   "kind": "code",
+   "areas": [
+    "html-proposal-3101gibbons-8fk3q2"
+   ]
+  },
+  "proposal-inspection-pricing-82676e.html": {
+   "sha": "f3e6335a9cd7d435423dbad9aa32639501f4252f",
+   "kind": "code"
+  },
+  "proposals.html": {
+   "sha": "5ec9ae563b1599af76c9c5fa251e1582784d8e9c",
+   "kind": "code",
+   "areas": [
+    "html-proposals"
+   ]
+  },
+  "qb-email-backfill.html": {
+   "sha": "bdbcf16d9c6c4a45b44d4734701c4368808a97e5",
+   "kind": "code",
+   "areas": [
+    "html-qb-email-backfill"
+   ]
+  },
+  "qb-invoice-email-backfill.html": {
+   "sha": "7f8c60ea38fb70f221b979cd5d43a759521b6b01",
+   "kind": "code",
+   "areas": [
+    "html-qb-invoice-email-backfill"
+   ]
+  },
+  "rc-ui-demo.html": {
+   "sha": "7128c67b36815a55a387e489e4b3083259c7b074",
+   "kind": "code",
+   "areas": [
+    "html-rc-ui-demo"
+   ]
+  },
+  "read-meter.html": {
+   "sha": "060ba3c4ecd7e43086db663f283ed779f41d291c",
+   "kind": "code",
+   "areas": [
+    "html-read-meter"
+   ]
+  },
+  "receipt-reconciler.html": {
+   "sha": "4674a9dcd92622e104df07cc80091affde7c3331",
+   "kind": "code",
+   "areas": [
+    "html-receipt-reconciler"
+   ]
+  },
+  "rsvp.html": {
+   "sha": "1733f804e12fe1a4f62c999f4c151ff8e650a73a",
+   "kind": "code",
+   "areas": [
+    "html-rsvp"
+   ]
+  },
+  "scope-creator.html": {
+   "sha": "879e76f90dbee41d93a71c413b3ca6d1e4931d83",
+   "kind": "code",
+   "areas": [
+    "html-scope-creator"
+   ]
+  },
+  "scope-proposal.html": {
+   "sha": "a12a1fd0f3bca8f9fe7a6ee7baa8219b463c9616",
+   "kind": "code",
+   "areas": [
+    "html-scope-proposal"
+   ]
+  },
+  "shift.html": {
+   "sha": "3d8063efb28887e4b16fcbc97a1cf009624e2dde",
+   "kind": "code",
+   "areas": [
+    "html-shift"
+   ]
+  },
+  "signed-proposals.html": {
+   "sha": "ff7b034488edf3932bf4c4c0ae4b35d0111b335e",
+   "kind": "code",
+   "areas": [
+    "html-signed-proposals"
+   ]
+  },
+  "str-cleaning.html": {
+   "sha": "9db2a4cd61d35f5b05694867573b3483dfda2b2f",
+   "kind": "code",
+   "areas": [
+    "html-str-cleaning"
+   ]
+  },
+  "submit.html": {
+   "sha": "84eda3794d1d06106f2af769637f8b9eff72ef02",
+   "kind": "code",
+   "areas": [
+    "html-submit"
+   ]
+  },
+  "tasks.html": {
+   "sha": "016f79c2a8193cd1adac26814ff2221f69efec34",
+   "kind": "code"
+  },
+  "tenant-roster-admin.html": {
+   "sha": "945e7de5aa0532156baf52f094df01678213696c",
+   "kind": "code",
+   "areas": [
+    "html-tenant-roster-admin"
+   ]
+  },
+  "tenant-wo-access.html": {
+   "sha": "017a95c518a8cbfbfb6f3aea3b0bab45c1644bca",
+   "kind": "code",
+   "areas": [
+    "html-tenant-wo-access"
+   ]
+  },
+  "tenant.html": {
+   "sha": "9f010bc489173d9930f2ba06b4d235d2eea6415f",
+   "kind": "code",
+   "areas": [
+    "html-tenant"
+   ]
+  },
+  "terms.html": {
+   "sha": "7777eb3774b31976f28ea92b3ab0613142d59c14",
+   "kind": "code"
+  },
+  "trash.html": {
+   "sha": "a0f7edd2b30956ad5bf00b6ae0b72d0f1c7601b6",
+   "kind": "code",
+   "areas": [
+    "html-trash"
+   ]
+  },
+  "vendor-reconcile.html": {
+   "sha": "941464c4f62a0bb2f683a23bfb101631e10ce03c",
+   "kind": "code",
+   "areas": [
+    "html-vendor-reconcile"
+   ]
+  },
+  "vendor-setup.html": {
+   "sha": "3b5c4585e681d401e2ff07ba08ee2ec8e698e524",
+   "kind": "code",
+   "areas": [
+    "html-vendor-setup"
+   ]
+  },
+  "vendor.html": {
+   "sha": "b6354c526363106713fc09c52c71eabec4b2054b",
+   "kind": "code",
+   "areas": [
+    "html-vendor"
+   ]
+  },
+  "wo-bulk-fix.html": {
+   "sha": "9c7a246f1f004d09e260e23b3a89bcb4cea558dd",
+   "kind": "code",
+   "areas": [
+    "html-wo-bulk-fix"
+   ]
+  },
+  "wo.html": {
+   "sha": "a28367cb03ddf8a1405a2c74c80af8ef75d68dc8",
+   "kind": "code",
+   "areas": [
+    "html-wo"
+   ]
+  },
+  "admin-view.js": {
+   "sha": "da519410d78784961d376515ea4fbb44aa13df4d",
+   "kind": "code",
+   "areas": [
+    "root-js-1"
+   ]
+  },
+  "failure-reporter.js": {
+   "sha": "845f6cca70ace427899c77e259183be97732b007",
+   "kind": "code",
+   "areas": [
+    "root-js-1"
+   ]
+  },
+  "intake-flow.js": {
+   "sha": "4d171f37fe17470f343957d04be332e3248ef723",
+   "kind": "code",
+   "areas": [
+    "root-js-1"
+   ]
+  },
+  "photo-markup.js": {
+   "sha": "35febc9c7308aac659b07ff19a4c98551a4d6b06",
+   "kind": "code",
+   "areas": [
+    "root-js-1"
+   ]
+  },
+  "push-client.js": {
+   "sha": "c7d76f54ab2ce2304aa30e2d9889f8aeff25f521",
+   "kind": "code",
+   "areas": [
+    "root-js-1"
+   ]
+  },
+  "rc-related.js": {
+   "sha": "c7d6ce55442702f155837753cb8d13cf91cf262f",
+   "kind": "code"
+  },
+  "rc-ui.js": {
+   "sha": "95990b875ad9bbfc28a054c876cb6e2901f78342",
+   "kind": "code",
+   "areas": [
+    "root-js-1"
+   ]
+  },
+  "rc-upload-queue.js": {
+   "sha": "0dd1ed8dc0081cf03a6d5f8c43bfe9b835cfb199",
+   "kind": "code",
+   "areas": [
+    "root-js-1"
+   ]
+  },
+  "sw.js": {
+   "sha": "1de34e5b587463cf51567bae58b6c7e54f72b80c",
+   "kind": "code",
+   "areas": [
+    "root-js-1"
+   ]
+  },
+  "tasks-app.js": {
+   "sha": "37a15916332558bff264fda4776f6ba079c35f55",
+   "kind": "code",
+   "areas": [
+    "root-js-1"
+   ]
+  },
+  "tasks-store.js": {
+   "sha": "639e566a3a4a56e3655fab7bfa6182d31b2696c3",
+   "kind": "code",
+   "areas": [
+    "root-js-1",
+    "root-js-2"
+   ]
+  },
+  "tasks-sw.js": {
+   "sha": "932b1bb488c0aba5fe9d7822d24b77ebd6b6064b",
+   "kind": "code",
+   "areas": [
+    "root-js-2"
+   ]
+  },
+  "tasks-theme.js": {
+   "sha": "c9ba3e5dc7b3c9eff7729f45eba38060fcb81455",
+   "kind": "code",
+   "areas": [
+    "root-js-2"
+   ]
+  },
+  "tenant-i18n.js": {
+   "sha": "0c676b417ab91ed7693f3aee26dd5133e51868be",
+   "kind": "code",
+   "areas": [
+    "root-js-2"
+   ]
+  },
+  "tenant-roster.js": {
+   "sha": "80f6244521ec9d94af96c50b26ea50762c2c9ad2",
+   "kind": "code",
+   "areas": [
+    "root-js-2"
+   ]
+  },
+  "test-login.js": {
+   "sha": "247204dd64b6076912b8016bbe23c90daee54345",
+   "kind": "code",
+   "areas": [
+    "root-js-2"
+   ]
+  },
+  "vendor-home.js": {
+   "sha": "d7c5748ec36d3c62a6d5407f291063e3712b13f2",
+   "kind": "code",
+   "areas": [
+    "root-js-2"
+   ]
+  },
+  "vendor-i18n.js": {
+   "sha": "ec87b6784fdc3e14f4b708259f0fb7065b72f8df",
+   "kind": "code",
+   "areas": [
+    "root-js-2"
+   ]
+  },
+  "vendor-job-order.js": {
+   "sha": "79dfcaf855af1ea2313770d03be6621050463ad8",
+   "kind": "code",
+   "areas": [
+    "root-js-2"
+   ]
+  },
+  "wo-status.js": {
+   "sha": "f598b8183822423890a0a358f63cabc45595fb59",
+   "kind": "code",
+   "areas": [
+    "root-js-2"
+   ]
+  },
+  "apps-script/buildium-intake/BuildiumIntake.gs": {
+   "sha": "81e4cbfc933bec2246f21b960bae361099326247",
+   "kind": "code",
+   "areas": [
+    "apps-script"
+   ]
+  },
+  "apps-script/delivery-intake/DeliveryIntake.gs": {
+   "sha": "dfa0eeb91e2dfa2f104f934e1d6bd43f951223a7",
+   "kind": "code",
+   "areas": [
+    "apps-script"
+   ]
+  },
+  "apps-script/hub-scheduler/HubScheduler.gs": {
+   "sha": "88e87d274b5906e9f1a04dca379777397a67d2af",
+   "kind": "code",
+   "areas": [
+    "apps-script"
+   ]
+  },
+  "apps-script/receipt-mail-to-hub/ReceiptMailToHub.gs": {
+   "sha": "2a3c4353ad476b7d0feeba162e59c83d2e3afee1",
+   "kind": "code",
+   "areas": [
+    "apps-script"
+   ]
+  },
+  "test/access-code-visibility.test.mjs": {
+   "sha": "6ae09224855e9feb44252246ac48ae393647b9a9",
+   "kind": "test"
+  },
+  "test/activity-log.test.mjs": {
+   "sha": "1716ff03191e22d36a1dce4e12feee629d59539d",
+   "kind": "test"
+  },
+  "test/admin-items-summarize-test.test.mjs": {
+   "sha": "cf76ffd1f3403367c6998d5b15e59411e7b44aff",
+   "kind": "test"
+  },
+  "test/admin-share-attachments-smoke.test.mjs": {
+   "sha": "9f1fad5a72c9c2808763760c82e0cc55bc5992bb",
+   "kind": "test"
+  },
+  "test/after-photo-skip.test.mjs": {
+   "sha": "e25f98afd40447b7bf89732f0bce17e5477b3c65",
+   "kind": "test"
+  },
+  "test/ai-bench.test.mjs": {
+   "sha": "fa50909597f8ff76ea5dbe0736cde6eccef1b848",
+   "kind": "test"
+  },
+  "test/ai-house-facts.test.mjs": {
+   "sha": "c4d734737faaf6933c6abea1c206663c6135c683",
+   "kind": "test"
+  },
+  "test/append-id-race.test.mjs": {
+   "sha": "b47ec9062217d4684dbadba4e60c8babef7c003f",
+   "kind": "test"
+  },
+  "test/appointment-shift.test.mjs": {
+   "sha": "69aea08534c1ff4206a66d72fbc967e2efa6d0e0",
+   "kind": "test"
+  },
+  "test/approval-stage.test.mjs": {
+   "sha": "ece1a1dda7c26ce7b595dd4356f024a2438d7418",
+   "kind": "test"
+  },
+  "test/ar-invoices-hub-context.test.mjs": {
+   "sha": "7df08b6a444579ce414a405b08b3851f042dfe83",
+   "kind": "test"
+  },
+  "test/ar-invoices.test.mjs": {
+   "sha": "dc2d0e120a99221ea4855535169a5a8cd0806c07",
+   "kind": "test"
+  },
+  "test/ar-report-core.test.mjs": {
+   "sha": "9f38a7ce17f76e9ef4707dd146284a0bfd8a34cd",
+   "kind": "test"
+  },
+  "test/asset-registry.test.mjs": {
+   "sha": "917083a30364f82ac6c748870067c7854641543e",
+   "kind": "test"
+  },
+  "test/attachments-scope.test.mjs": {
+   "sha": "aaa541b9e87864998528bbb810554b7cdfbc9c27",
+   "kind": "test"
+  },
+  "test/auth-session-pin-failure-reports.test.mjs": {
+   "sha": "0dbf43ba61ea2b8667fbcc3dfc0181880ef4cc3c",
+   "kind": "test"
+  },
+  "test/bg-upload-queue.test.mjs": {
+   "sha": "966f95e81c59d14f512c0a1dbf41f72ca4116f13",
+   "kind": "test"
+  },
+  "test/bg-upload-server.test.mjs": {
+   "sha": "baddc58f92eaa065f39b51482000073122ac546a",
+   "kind": "test"
+  },
+  "test/bill-number.test.mjs": {
+   "sha": "e98d642d6c724325e0b9e945dbe267979085da8d",
+   "kind": "test"
+  },
+  "test/bill-to-note.test.mjs": {
+   "sha": "a69701e5f2bb46449a1ac1184165fa93450cf7e6",
+   "kind": "test"
+  },
+  "test/billing-log-not-notes.test.mjs": {
+   "sha": "c8cd4829c0fd09e7074e8a589dc7fe37e95d6767",
+   "kind": "test"
+  },
+  "test/broker-failure-update.test.mjs": {
+   "sha": "0062142be26a79283f4e96cd9300bf4037572d1a",
+   "kind": "test"
+  },
+  "test/bug-class-tripwires.test.mjs": {
+   "sha": "ee430d6e11316acecf31e826aa7399577270e933",
+   "kind": "test"
+  },
+  "test/build-ages.test.mjs": {
+   "sha": "515988d9d9cbb5f32d801e413315e6537190333b",
+   "kind": "test"
+  },
+  "test/build-hindsight-units.test.mjs": {
+   "sha": "021eaafdaea5e7e08267c46e35e4cb30499271f2",
+   "kind": "test"
+  },
+  "test/build-index.test.mjs": {
+   "sha": "4171fea6025bc349f218eeaac65bf26ecd170796",
+   "kind": "test"
+  },
+  "test/build-version-stamp.test.mjs": {
+   "sha": "f5f470aa23bd49f79fc3088851676fa0b2f74638",
+   "kind": "test"
+  },
+  "test/buildium-notice-intake.test.mjs": {
+   "sha": "8b3903ad821137e1b7260f1f4958b34a45540ead",
+   "kind": "test"
+  },
+  "test/bulk-import-address.test.mjs": {
+   "sha": "a46723f5ec80e196d47e74fcc8744084897c8df8",
+   "kind": "test"
+  },
+  "test/bulk-import-csv-parse.test.mjs": {
+   "sha": "4f46ad495085ba8f5064055b61d4c80030700d93",
+   "kind": "test"
+  },
+  "test/cap-036-batch2-ui.test.mjs": {
+   "sha": "47c595b87f5ab7d34c4468d5ef56dbbd88d27ce1",
+   "kind": "test"
+  },
+  "test/checklist-checkbox-size.test.mjs": {
+   "sha": "81fa4af346cbeb693729fb79f241a21f58d9b30d",
+   "kind": "test"
+  },
+  "test/client-quota-resilience.test.mjs": {
+   "sha": "ae82261748e128b7cb39059933255d99acca3fba",
+   "kind": "test"
+  },
+  "test/combined-invoice.test.mjs": {
+   "sha": "78fef952c77ce02a704b135b401603420c116c1a",
+   "kind": "test"
+  },
+  "test/command-center-aging.test.mjs": {
+   "sha": "44cb5fb4783f4879b42e8a16e9fe53804bec15ce",
+   "kind": "test"
+  },
+  "test/config-redaction.test.mjs": {
+   "sha": "20d19d0b8215bc53a1200680acd7540145f5dae3",
+   "kind": "test"
+  },
+  "test/cron-read-throttle.test.mjs": {
+   "sha": "4c898bf02a946dfca409eaec54ece445bd4162bb",
+   "kind": "test"
+  },
+  "test/deliver-review-gate.test.mjs": {
+   "sha": "76c6d17f600654906fee9aafb884c31138436888",
+   "kind": "test"
+  },
+  "test/delivery-email-intake.test.mjs": {
+   "sha": "386e4935abc7e6df207a8e71d01ed9054b4ec67d",
+   "kind": "test"
+  },
+  "test/delivery-job-po-prep.test.mjs": {
+   "sha": "58aedc201e9df0a752a8ccdc87792bd8d9327789",
+   "kind": "test"
+  },
+  "test/delivery-relay.test.mjs": {
+   "sha": "01eacf95c5fb97ac6434efd5714c35057db81503",
+   "kind": "test"
+  },
+  "test/delivery-rsvp-ui.test.mjs": {
+   "sha": "b7d72447ba0674c1a6ced7e204ce9d663a6c2fcc",
+   "kind": "test"
+  },
+  "test/delivery-ui.test.mjs": {
+   "sha": "57d0873270504d89162e1c2676ca2a454ee1276f",
+   "kind": "test"
+  },
+  "test/demo-guard.test.mjs": {
+   "sha": "017f481d63da57ee323e4786f40727626cbb2da3",
+   "kind": "test"
+  },
+  "test/demo-hub-screen.test.mjs": {
+   "sha": "53cef40f250c2bc260b4c8600a5ccc4c6da65494",
+   "kind": "test"
+  },
+  "test/demo-seed.test.mjs": {
+   "sha": "682c147a0a7a9da61e75f3ae6e45e1d7c9874e33",
+   "kind": "test"
+  },
+  "test/demo-slots.test.mjs": {
+   "sha": "0f0cadb82ed8084a46812697a70e3aba887b5271",
+   "kind": "test"
+  },
+  "test/demo-test-send.test.mjs": {
+   "sha": "905a46e40a6d995d9922850f6c90bb5c2a115640",
+   "kind": "test"
+  },
+  "test/deploy-reload-no-stampede.test.mjs": {
+   "sha": "d47c81eb1b67aea31b1015b6da9fc37fb28fb0e3",
+   "kind": "test"
+  },
+  "test/deposit-paid-who-to-pay.test.mjs": {
+   "sha": "1dc8c3c451930e881ea81ff73466f6d9e61a2eff",
+   "kind": "test"
+  },
+  "test/devlog-tools.test.mjs": {
+   "sha": "13daf313691577a28a7ee16c0a970c733b4535ea",
+   "kind": "test"
+  },
+  "test/digest-email.test.mjs": {
+   "sha": "9dd1d52baf3b6fb17a82159d05f31d685c037d47",
+   "kind": "test"
+  },
+  "test/digest-soft-failure.test.mjs": {
+   "sha": "73b168afae4966c7c2a36a6bf6aa150201c5b11a",
+   "kind": "test"
+  },
+  "test/door-watchdog.test.mjs": {
+   "sha": "a770bbc932772587a1f20d0107136a5dcf371dfb",
+   "kind": "test"
+  },
+  "test/drive-file-check.test.mjs": {
+   "sha": "53e907b9239d1224b14ed13518767665104206dd",
+   "kind": "test"
+  },
+  "test/drive-property-folder.test.mjs": {
+   "sha": "71302b75603ce63b40980d888029c671251ffb46",
+   "kind": "test"
+  },
+  "test/drive-std-filename.test.mjs": {
+   "sha": "aaac169932d7230a9b8bdde19cacca0cb8c536c6",
+   "kind": "test"
+  },
+  "test/dupe-guard.test.mjs": {
+   "sha": "d412f0480749812c06c2398219563239666031c6",
+   "kind": "test"
+  },
+  "test/email-intake-buildium.test.mjs": {
+   "sha": "ea55b428dcb0db21e66904e32ea6436350958cba",
+   "kind": "test"
+  },
+  "test/emergency-guide.test.mjs": {
+   "sha": "394be82b5a90a3e263608771d0caef27a40ba125",
+   "kind": "test"
+  },
+  "test/ensure-columns-report.test.mjs": {
+   "sha": "a801b5d1737160562a83de3be0c105e849fb5ade",
+   "kind": "test"
+  },
+  "test/ensure-columns.test.mjs": {
+   "sha": "208a1f10647d6d1fd8426b1b8e5b5adcc2a499d3",
+   "kind": "test"
+  },
+  "test/estimate-skip-vendor-sms.test.mjs": {
+   "sha": "8deb6d80e7cfcb288fd5218e2a68de7a03eb22d1",
+   "kind": "test"
+  },
+  "test/estimate-sms.test.mjs": {
+   "sha": "7e1ce95628b1d65800d55ab9876af17c3be647fb",
+   "kind": "test"
+  },
+  "test/estimate-translation.test.mjs": {
+   "sha": "fa6833f37bc6a7cde196b3b6421409be6775bae5",
+   "kind": "test"
+  },
+  "test/external-money-strip.test.mjs": {
+   "sha": "07a184fcce97dac414966ed4c53a064aca203691",
+   "kind": "test"
+  },
+  "test/failure-alert-dead-man-switch.test.mjs": {
+   "sha": "06f9cd951c0871d104a4278cd4f1bbaed9631612",
+   "kind": "test"
+  },
+  "test/failure-badge-customer-pages.test.mjs": {
+   "sha": "7f9f6375c21a774a4f5ac50fde97a176f4bbcd4e",
+   "kind": "test"
+  },
+  "test/failure-ledger.test.mjs": {
+   "sha": "52172c40d0b4a9233d4151271ea885dcceecf4c7",
+   "kind": "test"
+  },
+  "test/failure-reporter-noise.test.mjs": {
+   "sha": "d5056969e5e3adcbc570fba2501214d05d2080ed",
+   "kind": "test"
+  },
+  "test/failure-reporter-wiring.test.mjs": {
+   "sha": "236e83c911196d8efdb6fcfdfc0ffd525c5de395",
+   "kind": "test"
+  },
+  "test/failure-severity-date-missing.test.mjs": {
+   "sha": "80291af1965588df1a8f50bffded793511e11c13",
+   "kind": "test"
+  },
+  "test/failures-open-cache.test.mjs": {
+   "sha": "689353f8e63e8984d018905bdea2400424d08cd9",
+   "kind": "test"
+  },
+  "test/fetchtabs-cross-request.test.mjs": {
+   "sha": "158d5b5344fc0bbd6c3d5be6bdc3183757f9edcb",
+   "kind": "test"
+  },
+  "test/fewer-sheets-reads.test.mjs": {
+   "sha": "4ef605f20270c698fb6e0752a01758092ffb349b",
+   "kind": "test"
+  },
+  "test/fi-areas-no-photo-marker.test.mjs": {
+   "sha": "7bb5b5151de9b3145f32bcc24f7725c2fc4cd2eb",
+   "kind": "test"
+  },
+  "test/fi-attach-drive-originals.test.mjs": {
+   "sha": "3d92e91b178d660f555c7ec4a7bf0386ee8e62eb",
+   "kind": "test"
+  },
+  "test/fi-billed-collapse.test.mjs": {
+   "sha": "fc11da3587bccf41d8bdd7c251e1c7464e4a486d",
+   "kind": "test"
+  },
+  "test/fi-billing-card.test.mjs": {
+   "sha": "27c5a7494e222afb30f1eccf5d7400c3378d296e",
+   "kind": "test"
+  },
+  "test/fi-compare.test.mjs": {
+   "sha": "e2ec3a5a10df4cd43f517f83030ce49ef479fb64",
+   "kind": "test"
+  },
+  "test/fi-contractor-wording.test.mjs": {
+   "sha": "8c5fdda1c462c777a58c332399a35f2246b220ff",
+   "kind": "test"
+  },
+  "test/fi-duplicate-check.test.mjs": {
+   "sha": "e887036da25635edd904ef6c69ca632968040432",
+   "kind": "test"
+  },
+  "test/fi-electrical-panel.test.mjs": {
+   "sha": "75f9b3992412381e74c91bd22ed725c0dce90269",
+   "kind": "test"
+  },
+  "test/fi-field-inspection.test.mjs": {
+   "sha": "4e3a64b31587582853749dbebcb8c38ec3f5d0e7",
+   "kind": "test"
+  },
+  "test/fi-full-size-photos.test.mjs": {
+   "sha": "45b0aca596afa76efa9608dfb857417049595390",
+   "kind": "test"
+  },
+  "test/fi-match-originals.test.mjs": {
+   "sha": "556de8059999952059371e54c3c023d7e7dc0a3b",
+   "kind": "test"
+  },
+  "test/fi-move-issue.test.mjs": {
+   "sha": "7cfb85e4d7b0fa50038f3eac775df9cf0f78bae0",
+   "kind": "test"
+  },
+  "test/fi-multi-unit-building.test.mjs": {
+   "sha": "e118ef8c536bee46fe419d4c17037fcd58461780",
+   "kind": "test"
+  },
+  "test/fi-original-photos-client.test.mjs": {
+   "sha": "c4493703c300291e8c349886f61ce36967344bc1",
+   "kind": "test"
+  },
+  "test/fi-photo-quota.test.mjs": {
+   "sha": "bca7dff0e61b373122f609989e8f2aae8495715a",
+   "kind": "test"
+  },
+  "test/fi-photo-uploader-client.test.mjs": {
+   "sha": "e31063f6e441204b4760e3513fbe8d397278bbe1",
+   "kind": "test"
+  },
+  "test/fi-premier-repair.test.mjs": {
+   "sha": "6672c96b667b4b018dcb1a064f52f687e3bdca69",
+   "kind": "test"
+  },
+  "test/fi-reorder-apply.test.mjs": {
+   "sha": "368630575011c6b9869ac3d32e7081a15ef26fb3",
+   "kind": "test"
+  },
+  "test/fi-review-fixes.test.mjs": {
+   "sha": "fa7fb566a4dd1d608dffe4bdbab41a131929dcb7",
+   "kind": "test"
+  },
+  "test/fi-round2.test.mjs": {
+   "sha": "c93671de52a9077a4a2feca9fbcef16d91d43bef",
+   "kind": "test"
+  },
+  "test/fi-round3.test.mjs": {
+   "sha": "024f036d6c62be60c8d1ac95b1b73f0486866427",
+   "kind": "test"
+  },
+  "test/fi-urgent-send.test.mjs": {
+   "sha": "350c372596ee66fe30ca5a8e37d9b790bf87e231",
+   "kind": "test"
+  },
+  "test/fi-visit-bookings.test.mjs": {
+   "sha": "8de30006563457d7513cb115f564b03de66acb9c",
+   "kind": "test"
+  },
+  "test/fi-wo-convert.test.mjs": {
+   "sha": "0bdedb36e49f38c84f00e931d7d50cfede4706a8",
+   "kind": "test"
+  },
+  "test/fix-check.test.mjs": {
+   "sha": "eee4e7534b3cbf805f19f3eff8bf68ef9153d5fd",
+   "kind": "test"
+  },
+  "test/gh-public-json-403-token-fallback.test.mjs": {
+   "sha": "0d232e1c4ff888f24d15b7157db775bd937c8c07",
+   "kind": "test"
+  },
+  "test/guard-check.test.mjs": {
+   "sha": "8ef2c24b71d6f7094fb4ae11ceee572287341a63",
+   "kind": "test"
+  },
+  "test/house-style-lint.test.mjs": {
+   "sha": "96c6600463475a76e3246706adefdf1724548a50",
+   "kind": "test"
+  },
+  "test/hub-improvements-sweep.test.mjs": {
+   "sha": "0872b07fb6c47e813bbe57e5e65648a89c3cee36",
+   "kind": "test"
+  },
+  "test/insp-billing.test.mjs": {
+   "sha": "2e71b903dbbea7cbda8a0e5127db2cd244982018",
+   "kind": "test"
+  },
+  "test/insp-book-wo-optional.test.mjs": {
+   "sha": "d738a0a6673c5fa7c166f911e7d679dc045c5fee",
+   "kind": "test"
+  },
+  "test/insp-booking.test.mjs": {
+   "sha": "40d8d1d211de70b13eaebba6a02b825c0e21933b",
+   "kind": "test"
+  },
+  "test/insp-reopen-block.test.mjs": {
+   "sha": "66be5b178403be7e6766dc8fdce25dc674148c15",
+   "kind": "test"
+  },
+  "test/instant-fee-pad-credit-sweep.test.mjs": {
+   "sha": "57584162f0b78a8dd29acda021caa361d8f9987e",
+   "kind": "test"
+  },
+  "test/intake-flow-i18n.test.mjs": {
+   "sha": "3e2182491dceafde85b77784f4535ae1b7ac0b41",
+   "kind": "test"
+  },
+  "test/intake-guided.test.mjs": {
+   "sha": "1ca977e7f0a79c11df87ad7c61ae481570e0d70d",
+   "kind": "test"
+  },
+  "test/invoice-draft-summary.test.mjs": {
+   "sha": "0377aa97c04af4f1df56aaac95118a4b04b918bf",
+   "kind": "test"
+  },
+  "test/invoice-hours.test.mjs": {
+   "sha": "3cda4dd45ce327bce6a813701447053534a5826a",
+   "kind": "test"
+  },
+  "test/invoice-no-bill.test.mjs": {
+   "sha": "d98c39cf5d1ea0e5af2b50739754c00b2449bf11",
+   "kind": "test"
+  },
+  "test/invoice-review-bulk.test.mjs": {
+   "sha": "86c9ea9191bf93681f2bd6f751d9e9cacdba5ef4",
+   "kind": "test"
+  },
+  "test/invoice-single-path.test.mjs": {
+   "sha": "a9b89a2571d5761874ba60fde65558334ad5c5f7",
+   "kind": "test"
+  },
+  "test/invoice-wo1169-detail.test.mjs": {
+   "sha": "acd4985d5955c66219cfc06d64aa23f9b94e59ac",
+   "kind": "test"
+  },
+  "test/invoice-work-done.test.mjs": {
+   "sha": "3b4620752c133df45cacd3ac84ca5f4761985d85",
+   "kind": "test"
+  },
+  "test/json-cells-gate-failure-reports.test.mjs": {
+   "sha": "90f9a43ebe48be13bc5a37ec65ac14e6da2a6fc0",
+   "kind": "test"
+  },
+  "test/json-cells-money-failure-reports.test.mjs": {
+   "sha": "0c041346126f071ce6b538911026bd107fee1934",
+   "kind": "test"
+  },
+  "test/json-cells-safe-failure-reports.test.mjs": {
+   "sha": "c7cd109c43093c6f8c44ee4902f104d5cf506ae7",
+   "kind": "test"
+  },
+  "test/judge-write-gate.test.mjs": {
+   "sha": "24a51380d5b1c624a1dcaebaf0388957f30106b5",
+   "kind": "test"
+  },
+  "test/labor-description.test.mjs": {
+   "sha": "89f732bb7a767ea09bb98fa3fc3232379bfa1050",
+   "kind": "test"
+  },
+  "test/managed-by.test.mjs": {
+   "sha": "d0ad7c01f61bdbff876ee062fcf243949843ee9b",
+   "kind": "test"
+  },
+  "test/message-queue-page.test.mjs": {
+   "sha": "665a5a5bfa55a1704feff7b2e61740c4fce0fc3c",
+   "kind": "test"
+  },
+  "test/message-queue.test.mjs": {
+   "sha": "9a00b0ee5151dec06feb8b994297d4d4bbdd9781",
+   "kind": "test"
+  },
+  "test/message-templates.test.mjs": {
+   "sha": "1f8aee32f52f904ceacf8974e753b902f68ce187",
+   "kind": "test"
+  },
+  "test/milestone-amount-and-deposit-link.test.mjs": {
+   "sha": "0e40ac985e99bd879b7fa09579daea174a38dd42",
+   "kind": "test"
+  },
+  "test/model-routing.test.mjs": {
+   "sha": "6bc26cea7880cb3537f2d98a644032b045de7e48",
+   "kind": "test"
+  },
+  "test/money-bills-failure-reports.test.mjs": {
+   "sha": "2428bacbd9a17c7ae7a9d563a9fe5265f729415e",
+   "kind": "test"
+  },
+  "test/money-proposals-qb-link-failure-reports.test.mjs": {
+   "sha": "9d011b1b2b20558a494e3d587c4d7c041ca607ea",
+   "kind": "test"
+  },
+  "test/money-receipts-qb-failure-reports.test.mjs": {
+   "sha": "e6b6731a9549b053220680a7753c4bff9fcc6ba2",
+   "kind": "test"
+  },
+  "test/mq-save-and-cron-storm.test.mjs": {
+   "sha": "6bb5dc16886aad7eddf0b14c50a845bd8e3a4e7d",
+   "kind": "test"
+  },
+  "test/nearby-wos.test.mjs": {
+   "sha": "747268f617081a65d3ef8d493a8c22aa98ee99f0",
+   "kind": "test"
+  },
+  "test/needs-attention-oct22.test.mjs": {
+   "sha": "7ebf8ccc9759207549016feb2b6c56fb919b62fb",
+   "kind": "test"
+  },
+  "test/network-drop-quiet-log.test.mjs": {
+   "sha": "a1c988aab2b85c8a7e7aeccddc6f6276a9a677b6",
+   "kind": "test"
+  },
+  "test/no-cron-anywhere.test.mjs": {
+   "sha": "e1ccde883f0206b6da168fbeab352a64f243b85a",
+   "kind": "test"
+  },
+  "test/no-numbered-recipient-prompt.test.mjs": {
+   "sha": "c14b0d16f9f8d12436a26ce0cc380ad2e43b4580",
+   "kind": "test"
+  },
+  "test/ops-queue-build-trigger.test.mjs": {
+   "sha": "553d980dce14af314af854ab7202046b9221f8fb",
+   "kind": "test"
+  },
+  "test/ops-queue-read-all-active.test.mjs": {
+   "sha": "b9537b476d15661a3dcb2cc109b4d0a486c094af",
+   "kind": "test"
+  },
+  "test/ops-queue-scout-submit.test.mjs": {
+   "sha": "ba07fb404390689ad76ad5c54bcc0f6df642e156",
+   "kind": "test"
+  },
+  "test/ops-queue-upgrade.test.mjs": {
+   "sha": "a5e03611ab1473a0f83cbb1ba716671963f239b3",
+   "kind": "test"
+  },
+  "test/overnight-heartbeat.test.mjs": {
+   "sha": "b1e282a80545958e175afb9a9b60139e0a7610bd",
+   "kind": "test"
+  },
+  "test/owner-allowlist.test.mjs": {
+   "sha": "c7451910e9712eab8c0c788c0e38727aa70662f3",
+   "kind": "test"
+  },
+  "test/owner-api-get-no-body.test.mjs": {
+   "sha": "253eef8153e0fe01b80dc7926fa5c78320f6c71a",
+   "kind": "test"
+  },
+  "test/owner-approvals.test.mjs": {
+   "sha": "eafeb23b4dee9385bc4196273866e123d987d4fc",
+   "kind": "test"
+  },
+  "test/owner-notify.test.mjs": {
+   "sha": "51ef5114e4a6bdc29e88381021f5c81da8cfd9d5",
+   "kind": "test"
+  },
+  "test/owner-onboarding.test.mjs": {
+   "sha": "9b751f58928b25d4db300f7be8e418acbb9ac12b",
+   "kind": "test"
+  },
+  "test/owner-pin-backfill.test.mjs": {
+   "sha": "5fa9f90073b7a7daf00ee9b3b2403bf337285673",
+   "kind": "test"
+  },
+  "test/owner-scheduled-fix.test.mjs": {
+   "sha": "6e22e0c2f25a68fc1c7912a7da69ac9d48d0f621",
+   "kind": "test"
+  },
+  "test/owner-summary.test.mjs": {
+   "sha": "02f8dbcce7260f2a845d277c48e86f438fae2f5c",
+   "kind": "test"
+  },
+  "test/owner-write-scope.test.mjs": {
+   "sha": "bad1754ce2231705d65250ac079be5d2409d18bb",
+   "kind": "test"
+  },
+  "test/pay-bills-auth.test.mjs": {
+   "sha": "223854243f36f4856a26836f508873cc44f10029",
+   "kind": "test"
+  },
+  "test/pay-run.test.mjs": {
+   "sha": "6a793358368452c24f98168b77c0ce4ca9455864",
+   "kind": "test"
+  },
+  "test/payment-schedule.test.mjs": {
+   "sha": "6e5fd0b6a47aa9b0a1a371766eea7e962ee993cf",
+   "kind": "test"
+  },
+  "test/pending-info.test.mjs": {
+   "sha": "2db33eef96692155f684b19c9899d3ced3319da0",
+   "kind": "test"
+  },
+  "test/photo-markup.test.mjs": {
+   "sha": "fdccfef05c20d640b70a491a4138b7e7e36b72dc",
+   "kind": "test"
+  },
+  "test/photo-pick-camera-or-gallery.test.mjs": {
+   "sha": "3d31907cd59b4f5dd880e349fee5bd50a8aef50c",
+   "kind": "test"
+  },
+  "test/pm-plans.test.mjs": {
+   "sha": "c5e6493feb71eee8175363b739c4fa5035a719de",
+   "kind": "test"
+  },
+  "test/portal-access.test.mjs": {
+   "sha": "0daa309f2c4d6e76c866f4939f387a88276c38ed",
+   "kind": "test"
+  },
+  "test/portal-admin-view.test.mjs": {
+   "sha": "778103ca74dfb8d95d344a28d2d5385eb1736d1b",
+   "kind": "test"
+  },
+  "test/portal-evidence.test.mjs": {
+   "sha": "53607178f7db87967aa99575717505131439288a",
+   "kind": "test"
+  },
+  "test/portal-money-firewall.test.mjs": {
+   "sha": "ac92cf46eb66333f41457ff864cdee0f89364dd1",
+   "kind": "test"
+  },
+  "test/pr-touches-labels.test.mjs": {
+   "sha": "5f961a7aef39424ee6d3a56de84415d2b41b8b60",
+   "kind": "test"
+  },
+  "test/pr-touches.test.mjs": {
+   "sha": "b00250bd64fa029b04cad9147641eff2ae7f6fc9",
+   "kind": "test"
+  },
+  "test/pre-build-gate.test.mjs": {
+   "sha": "5e00f67b979251dc0af01980c33d5d43911e8037",
+   "kind": "test"
+  },
+  "test/pricing-model.test.mjs": {
+   "sha": "b320168470d5bb1633b6188e764da1d52fa9a965",
+   "kind": "test"
+  },
+  "test/property-toggles.test.mjs": {
+   "sha": "093b78018771692b332c7d411999b972ae2f6367",
+   "kind": "test"
+  },
+  "test/proposal-netting-instant-fee.test.mjs": {
+   "sha": "295b03b9d81f159e0ec66dfd0736ea33b4016d5e",
+   "kind": "test"
+  },
+  "test/proposal-read-status-owner-sms.test.mjs": {
+   "sha": "4e8ce9801a929eae854c753b4d0da994a2bea4f3",
+   "kind": "test"
+  },
+  "test/push-a2hs-card.test.mjs": {
+   "sha": "b3b104957a1def6b3f01e135715b135bcb818c2c",
+   "kind": "test"
+  },
+  "test/push-approve-first.test.mjs": {
+   "sha": "544d5ca50e077a2f656a8853a7a3e7a76f4b9d7d",
+   "kind": "test"
+  },
+  "test/qb-address.test.mjs": {
+   "sha": "3bb430941565bfcbc2bbd7466a453ca8eb1fa70f",
+   "kind": "test"
+  },
+  "test/qb-batch-and-reverse.test.mjs": {
+   "sha": "df380f5a96e6cd116b8b53f16dc21f33f3064f4c",
+   "kind": "test"
+  },
+  "test/qb-email-backfill.test.mjs": {
+   "sha": "b9b7703e8b3bd62e96606c860963d14fd457a38f",
+   "kind": "test"
+  },
+  "test/qb-match.test.mjs": {
+   "sha": "927b0f978679ee5f963df13de2b55f44a9899b35",
+   "kind": "test"
+  },
+  "test/qb-owner-customer-email.test.mjs": {
+   "sha": "8e9faa00e24113901ba50fda02231596496b77a4",
+   "kind": "test"
+  },
+  "test/qb-raise-sent-invoice.test.mjs": {
+   "sha": "5c679b34c40875a3ba5fc500aa02bd781c33e50a",
+   "kind": "test"
+  },
+  "test/qb-sync-sliced.test.mjs": {
+   "sha": "8e93e86c3f0aa1e5c187274fb8e215f954b8da7b",
+   "kind": "test"
+  },
+  "test/qb-token-resilience.test.mjs": {
+   "sha": "ce4c3972fc60da13e8c8b81f540febb0a6282280",
+   "kind": "test"
+  },
+  "test/qbo-vendor-sync.test.mjs": {
+   "sha": "d52649e51211271f979e0502393fb3ca4727577f",
+   "kind": "test"
+  },
+  "test/queue-sync-github-401.test.mjs": {
+   "sha": "5a30694ffa2fba44221f0b9cbcb0e460148ffb87",
+   "kind": "test"
+  },
+  "test/queue-sync-github-403.test.mjs": {
+   "sha": "0d4dd38afe02bdb1c81f765dfab4f630bb45f982",
+   "kind": "test"
+  },
+  "test/queue-v2.test.mjs": {
+   "sha": "77a49b16b704c12abbeca088f930c8b32103e8b1",
+   "kind": "test"
+  },
+  "test/quiet-hours.test.mjs": {
+   "sha": "6ac86ae58c4152c52853128502511a8e372bf97d",
+   "kind": "test"
+  },
+  "test/quota-busy-and-flag-retry.test.mjs": {
+   "sha": "1d66bbcbe0e2fcb9c052b26dfe397f501fc9dd38",
+   "kind": "test"
+  },
+  "test/quota-calm.test.mjs": {
+   "sha": "f988f2b0ed6ac81dff37e6f9bb6727878afecee6",
+   "kind": "test"
+  },
+  "test/quota-digest.test.mjs": {
+   "sha": "d3e8a540a5006552adbec6df9c52a3e6e99f16be",
+   "kind": "test"
+  },
+  "test/rc-related.test.mjs": {
+   "sha": "b13deb938c5c18c888c406d6ebeb6d5556bc9d82",
+   "kind": "test"
+  },
+  "test/rc-ui.test.mjs": {
+   "sha": "56aab4b30b3083641baef5239cbfa1b89e8007a2",
+   "kind": "test"
+  },
+  "test/read-fallbacks-failure-reports.test.mjs": {
+   "sha": "d935b40a7c4f716578196a579abfba33a64d1ad5",
+   "kind": "test"
+  },
+  "test/read-layer.test.mjs": {
+   "sha": "04f0d165f76cc81a1d333bf68bb756a953d0686c",
+   "kind": "test"
+  },
+  "test/read-meter-rollup.test.mjs": {
+   "sha": "19495db8ca16ac4125bcdf1deddde4c6b06eb653",
+   "kind": "test"
+  },
+  "test/read-meter.test.mjs": {
+   "sha": "772bfa23ee95040d9c3c02bf8b46cf57458f48dd",
+   "kind": "test"
+  },
+  "test/reads-soft-failure.test.mjs": {
+   "sha": "0c56453ebbd1113c9f2ada51582c97aaa95b7fe7",
+   "kind": "test"
+  },
+  "test/receipt-accuracy-wiring.test.mjs": {
+   "sha": "0d965625a4a9a6ee6bba542042f67e0bea27c428",
+   "kind": "test"
+  },
+  "test/receipt-accuracy.test.mjs": {
+   "sha": "680fd1a93a9a752660d0ead0bd67bb9bf578f543",
+   "kind": "test"
+  },
+  "test/receipt-attach-only.test.mjs": {
+   "sha": "43586702bf2868a569c1c914636de52765292f1e",
+   "kind": "test"
+  },
+  "test/receipt-customer-card-nonbilling.test.mjs": {
+   "sha": "55011f07d62df9198d4ec6b2c24d550f2b27f8df",
+   "kind": "test"
+  },
+  "test/receipt-duplicate-audit.test.mjs": {
+   "sha": "d4642692a34324125f5db15a91b1d3a9a8294406",
+   "kind": "test"
+  },
+  "test/receipt-duplicate-checker.test.mjs": {
+   "sha": "ff37e9ab7fd7495e76adce774c6bc59797cbd2f5",
+   "kind": "test"
+  },
+  "test/receipt-expense-path.test.mjs": {
+   "sha": "9d67d06bee21cab231bf521082413446ae13f46c",
+   "kind": "test"
+  },
+  "test/receipt-json-report.test.mjs": {
+   "sha": "e75c0adbd4ab93c1114c3fa107bc8a1ba555dc30",
+   "kind": "test"
+  },
+  "test/receipt-norm-curly-apostrophe.test.mjs": {
+   "sha": "e496c9c9788a33719ddab2fba2d0939ade27e5f8",
+   "kind": "test"
+  },
+  "test/receipt-recon-bulk-action.test.mjs": {
+   "sha": "73ebb181440db9fea23e4147f1077bb5228f56f5",
+   "kind": "test"
+  },
+  "test/receipt-recon-cutoff-unskip.test.mjs": {
+   "sha": "02b620e2a02a165ed63ef056b7bb967741bf649d",
+   "kind": "test"
+  },
+  "test/receipt-recon-reassign-refund-search.test.mjs": {
+   "sha": "534f6594a1f4a6445da2adcd48af28a0838ab3a7",
+   "kind": "test"
+  },
+  "test/receipt-recon-rescan-guard.test.mjs": {
+   "sha": "df99e8be5f2ca9a9935ab47676a8a30d73f82b7e",
+   "kind": "test"
+  },
+  "test/receipt-recon-scan-cap.test.mjs": {
+   "sha": "f40761e8e81b676fa7137aa295dfcb01119eeffe",
+   "kind": "test"
+  },
+  "test/receipt-reconciler-accuracy-ui.test.mjs": {
+   "sha": "d3f8d255e729fd7580ab59b14ad7069609862829",
+   "kind": "test"
+  },
+  "test/receipt-reconciler-customer-card-ui.test.mjs": {
+   "sha": "33c6585005f566fa4e4a6b3b83dd76d93a08121c",
+   "kind": "test"
+  },
+  "test/receipt-reconciler-split-ui.test.mjs": {
+   "sha": "3555a00fd3cd66cac51291fa75d4bf564a21df40",
+   "kind": "test"
+  },
+  "test/receipt-reconciler-ui.test.mjs": {
+   "sha": "1de7769d0da74c8343d67bc9c10b937d4b1b01a8",
+   "kind": "test"
+  },
+  "test/receipt-refund.test.mjs": {
+   "sha": "7c514ccf297043e8f587066aab675bbe4b458c60",
+   "kind": "test"
+  },
+  "test/receipt-split.test.mjs": {
+   "sha": "1fd5b9feecf6d4887fee7bcd011990339efff8a5",
+   "kind": "test"
+  },
+  "test/receipt-suggest-core.test.mjs": {
+   "sha": "309a73b2347b9c64740cd48bcf82b0b2a2e58279",
+   "kind": "test"
+  },
+  "test/receipt-suggest.test.mjs": {
+   "sha": "130068643d91a2a1dc72084f1647cd941b633a87",
+   "kind": "test"
+  },
+  "test/recon-scan-config-error.test.mjs": {
+   "sha": "940bb9d00847d2682d73c14fd671700a649b6822",
+   "kind": "test"
+  },
+  "test/reconcile-inhouse.test.mjs": {
+   "sha": "0b303c2519a919fed8aa19a15c9440c304523788",
+   "kind": "test"
+  },
+  "test/recurring-wo-ui.test.mjs": {
+   "sha": "65a9398094119082550404048e3e1a07814997f2",
+   "kind": "test"
+  },
+  "test/recurring-wo.test.mjs": {
+   "sha": "a95baa00f43408ca75a4a82f3926b5db2ebb1947",
+   "kind": "test"
+  },
+  "test/repeat-units.test.mjs": {
+   "sha": "bdd83c3c544fec21f7945db0064486bf4e8543de",
+   "kind": "test"
+  },
+  "test/review-real-error.test.mjs": {
+   "sha": "6f8797bfc1fb128a888c75a47bf23b761a515130",
+   "kind": "test"
+  },
+  "test/route-ai-prompt-cache.test.mjs": {
+   "sha": "bd61f0f4bb412fd72df3c45637d1314a2bf8d3b2",
+   "kind": "test"
+  },
+  "test/scheduler.test.mjs": {
+   "sha": "ed9927f68af857e6dc1b5c8a580a4ec7d1e58de2",
+   "kind": "test"
+  },
+  "test/scope-addons.test.mjs": {
+   "sha": "0d3648ecf52edaab6a45743e3045c9b4f0eb1a5b",
+   "kind": "test"
+  },
+  "test/scope-bill-gap.test.mjs": {
+   "sha": "3efb6bffc3fbeefb07b24b5af05417d091754264",
+   "kind": "test"
+  },
+  "test/scope-book.test.mjs": {
+   "sha": "0ec22e9ca6e30dd6b11718e9308faba9ff7f0458",
+   "kind": "test"
+  },
+  "test/scope-core.test.mjs": {
+   "sha": "e1e7f3d167c17584dde5cb74633febe6b1d8b1fe",
+   "kind": "test"
+  },
+  "test/scope-creator-milestone-ui.test.mjs": {
+   "sha": "00e6930a18ec3a40a0ac069ed749e13182dec24b",
+   "kind": "test"
+  },
+  "test/scope-price-override.test.mjs": {
+   "sha": "c35c3e828cbe6ca9394a9c6f630b6ff281694fc0",
+   "kind": "test"
+  },
+  "test/scope-proposal-note-leak.test.mjs": {
+   "sha": "7b297a20469fcb7e1ae62ef536c6f7e39d3470b4",
+   "kind": "test"
+  },
+  "test/scope-proposal-photos.test.mjs": {
+   "sha": "0272c7bcb985c146637942d30bb9883204129815",
+   "kind": "test"
+  },
+  "test/scope-proposal-send.test.mjs": {
+   "sha": "a9ee1ccd54e4853116bdac8c429474981e8b05f5",
+   "kind": "test"
+  },
+  "test/scope-rc-materials.test.mjs": {
+   "sha": "7d5dcdec18ede5908c5a22af08032fc0f21ebd94",
+   "kind": "test"
+  },
+  "test/scope-ready-to-bill.test.mjs": {
+   "sha": "91c427be113c8fa3409891e6fff3c226e1f49630",
+   "kind": "test"
+  },
+  "test/scope-return-to-wo.test.mjs": {
+   "sha": "26c4a920c904af4e358ed6584e191038826073c9",
+   "kind": "test"
+  },
+  "test/scope-unbook.test.mjs": {
+   "sha": "7f5207ac3359b92bffb65ecd0f3857cf5455159a",
+   "kind": "test"
+  },
+  "test/scope-update-proposal-text-guard.test.mjs": {
+   "sha": "6080496f2b1da0ef33ea41446ed8f8963ab4b625",
+   "kind": "test"
+  },
+  "test/scope-variants.test.mjs": {
+   "sha": "0589a0cac277517dbd8d7466f4746865e3ffaa50",
+   "kind": "test"
+  },
+  "test/scope-wo-vendor-sync.test.mjs": {
+   "sha": "8562c3fe7f6500ec1179d6e8c890fbc122bf94ad",
+   "kind": "test"
+  },
+  "test/seasonal-pm-pack.test.mjs": {
+   "sha": "98176fc574ccd89fe9d4cc69d2716253cd858c94",
+   "kind": "test"
+  },
+  "test/second-sheets-identity.test.mjs": {
+   "sha": "aa73e95b33cbffa7727c47ab26ba42874e407a3d",
+   "kind": "test"
+  },
+  "test/selftest-slice.test.mjs": {
+   "sha": "9d4e692ded455aced0deb9cfaa99b66ea221ef09",
+   "kind": "test"
+  },
+  "test/selftest.test.mjs": {
+   "sha": "6f0f8bb90457f7814dbcc649499d4a4e189caefc",
+   "kind": "test"
+  },
+  "test/send-failure-reports.test.mjs": {
+   "sha": "7d500915cd88a73c72819c6a823ea88b653b995a",
+   "kind": "test"
+  },
+  "test/session-auth.test.mjs": {
+   "sha": "ffaebd01b42735b30b67ab4ceda7ab1e91c8a659",
+   "kind": "test"
+  },
+  "test/session-identity.test.mjs": {
+   "sha": "0d86d646c983d2223e96af23091c4b050aec4347",
+   "kind": "test"
+  },
+  "test/share-attachments-limit.test.mjs": {
+   "sha": "43a7373c491d304a56e8bbc366e5ac6814aa189f",
+   "kind": "test"
+  },
+  "test/shared-link-file-type.test.mjs": {
+   "sha": "c9609b7422d6f148d106f4f19486c4f09bdbda46",
+   "kind": "test"
+  },
+  "test/sheets-quota-stale-serve.test.mjs": {
+   "sha": "aaebfc5ac44abf3a2e21d5563d2a51422b525bda",
+   "kind": "test"
+  },
+  "test/sheets-read-coalescing.test.mjs": {
+   "sha": "ba5c29e9d1997ac41cd0a9f8245f4dcc9f3474a8",
+   "kind": "test"
+  },
+  "test/silent-failure-lint.test.mjs": {
+   "sha": "fdd748b44ff1e0671cf11be52f147237a8ce58fd",
+   "kind": "test"
+  },
+  "test/slice.test.mjs": {
+   "sha": "2dfd6c400b70a86033c524f9765434ac77747dfb",
+   "kind": "test"
+  },
+  "test/sms-cost-d16.test.mjs": {
+   "sha": "4496f1deb7b3d4077a8b9cd3ee37772b981e18a0",
+   "kind": "test"
+  },
+  "test/sms-delivery-check.test.mjs": {
+   "sha": "58a33512b67ffc392a6ca32713b74bfa30c23e82",
+   "kind": "test"
+  },
+  "test/sms-inbound-signature.test.mjs": {
+   "sha": "ff38509454b0dc6a5c439ed48ddcb06b89cc255b",
+   "kind": "test"
+  },
+  "test/sms-intake-ui.test.mjs": {
+   "sha": "08eccc9009ed47656c637f84a9aa430d60310278",
+   "kind": "test"
+  },
+  "test/sms-intake.test.mjs": {
+   "sha": "8a492e804a013726eb946e3a891f317e853ce2e1",
+   "kind": "test"
+  },
+  "test/sms-redirect-to.test.mjs": {
+   "sha": "bf2c0a5b5406bc9a61c19fd4cef63c5925d8338c",
+   "kind": "test"
+  },
+  "test/soft-failure-helpers.test.mjs": {
+   "sha": "81cb5f2ffe0730542fdf7263157e620eec4b0029",
+   "kind": "test"
+  },
+  "test/staging-ui-test-window.test.mjs": {
+   "sha": "18fbcf4cc20e975a24bba206759b710ae4c48a1d",
+   "kind": "test"
+  },
+  "test/statement-import.test.mjs": {
+   "sha": "e588ca214276637dc5f2aa7878c9906210abd0bb",
+   "kind": "test"
+  },
+  "test/statement-judge-wire.test.mjs": {
+   "sha": "babfb4a995612ba4151b4c3a32cb4a5225a1308e",
+   "kind": "test"
+  },
+  "test/str-cal-impersonate.test.mjs": {
+   "sha": "015040e8f106b3775e108d2091ebc1c67c000708",
+   "kind": "test"
+  },
+  "test/str-cleaning.test.mjs": {
+   "sha": "ba6ac7ed61ce3cd94ad816f9f502954a988ff13c",
+   "kind": "test"
+  },
+  "test/str-pending.test.mjs": {
+   "sha": "ee244cc3055fc37a0ac3f4749efef142a4a1eaec",
+   "kind": "test"
+  },
+  "test/str-swap-bulk.test.mjs": {
+   "sha": "d79518b81e1178b11816fa2bd6e789370f280380",
+   "kind": "test"
+  },
+  "test/tasks-inline.test.mjs": {
+   "sha": "2b8442b492806bf24ec9c54f27cf9e10c0b09dbb",
+   "kind": "test"
+  },
+  "test/tasks-store.test.mjs": {
+   "sha": "0cb59d37adf46857606ca70e8db34fc213b6fef6",
+   "kind": "test"
+  },
+  "test/tasks-theme.test.mjs": {
+   "sha": "f4783c38bd8e8d65653ccf5df1d90c8e89f4f29b",
+   "kind": "test"
+  },
+  "test/tasks-worker.test.mjs": {
+   "sha": "1e7f2c0a693a4d2becdfd16c71511aaea6028305",
+   "kind": "test"
+  },
+  "test/telemetry-metrics-cost.test.mjs": {
+   "sha": "65dfd309ff7e609622083b2e7ef10b95964e2352",
+   "kind": "test"
+  },
+  "test/tenant-dispatch-multi-tenant-unit.test.mjs": {
+   "sha": "43b27ba620de7efb75e729ce1bd3937248240be7",
+   "kind": "test"
+  },
+  "test/tenant-dispatch-whole-property.test.mjs": {
+   "sha": "bbb7bf719469324cc89c003a5d642cdee542e9d8",
+   "kind": "test"
+  },
+  "test/tenant-held-display.test.mjs": {
+   "sha": "70dae7ef3d1dc694e8c46e799f5a1e7ef675312a",
+   "kind": "test"
+  },
+  "test/tenant-i18n.test.mjs": {
+   "sha": "f2d94247b4700457266a61e6b86878bce332813c",
+   "kind": "test"
+  },
+  "test/tenant-insurance.test.mjs": {
+   "sha": "580d4377cfe4fb2a0ad235ee48c16514a850743f",
+   "kind": "test"
+  },
+  "test/tenant-note-notify.test.mjs": {
+   "sha": "048c595e6f86fec7931b0fea3c04b90b5667c0d4",
+   "kind": "test"
+  },
+  "test/tenant-privacy.test.mjs": {
+   "sha": "f47de019a6f91f96edfbc04e88c603e7452844a1",
+   "kind": "test"
+  },
+  "test/tenant-roster.test.mjs": {
+   "sha": "c99dff6d8c90df2c247b78fde994ad702b5f6f98",
+   "kind": "test"
+  },
+  "test/tenant-stop-note.test.mjs": {
+   "sha": "253442add1b1409d5c6b7eec224362d2f9e2e8d0",
+   "kind": "test"
+  },
+  "test/tenant-submit-request.test.mjs": {
+   "sha": "a75d69b354829109e06638b957e1f462c6d136f7",
+   "kind": "test"
+  },
+  "test/tenant-wo-settings-ui.test.mjs": {
+   "sha": "e746449108270f850e0f25302a5641d40e901aef",
+   "kind": "test"
+  },
+  "test/tenant-wo-toggle.test.mjs": {
+   "sha": "431f0e1686048519f331c37e2b92e7e6ee331342",
+   "kind": "test"
+  },
+  "test/test-login-coverage.test.mjs": {
+   "sha": "96ba2d5b4df69cb697211fa81a4c0807d8913dd9",
+   "kind": "test"
+  },
+  "test/time-to-bill.test.mjs": {
+   "sha": "bcbe598af02e955d53bb5c7d3bc398c8b784a254",
+   "kind": "test"
+  },
+  "test/trade-map.test.mjs": {
+   "sha": "3659e33bf4a137e3592ccadca80b12036bfbce3a",
+   "kind": "test"
+  },
+  "test/trash-add-photos.test.mjs": {
+   "sha": "ddb4012130cb33a476190f0fd3d426f19cbd7853",
+   "kind": "test"
+  },
+  "test/trash.test.mjs": {
+   "sha": "fa660ce49ebf074b652ba6fcad240720a2b3e057",
+   "kind": "test"
+  },
+  "test/turnover.test.mjs": {
+   "sha": "8c0796f8ffb52f1e0fa9bb3400ef467914045648",
+   "kind": "test"
+  },
+  "test/ui-check.test.mjs": {
+   "sha": "6f9139482c2b9c07faf0a0558bf3ceeb3d7d9aca",
+   "kind": "test"
+  },
+  "test/unit-nesting.test.mjs": {
+   "sha": "9b8a4d8dadefa0e30c69678e826e723d9c3f789d",
+   "kind": "test"
+  },
+  "test/vendor-additional-work-shape.test.mjs": {
+   "sha": "0ec220b835b15a6b7eebfa96937d02e81031c8df",
+   "kind": "test"
+  },
+  "test/vendor-additional-work-ui.test.mjs": {
+   "sha": "fc048819157a2126e8895b725281e175f195c49a",
+   "kind": "test"
+  },
+  "test/vendor-additional-work.test.mjs": {
+   "sha": "0176d360c5a549bfcc2225b2e3ec4a9682da37c8",
+   "kind": "test"
+  },
+  "test/vendor-admin-view.test.mjs": {
+   "sha": "5cc999d04ea781a5fce58c8ea5dbcacf62a8758b",
+   "kind": "test"
+  },
+  "test/vendor-assign-email.test.mjs": {
+   "sha": "ba28cc510d5ae8054d5fc7103cb20a9671d0b1b0",
+   "kind": "test"
+  },
+  "test/vendor-backcharge-send-e2e.test.mjs": {
+   "sha": "0bcbc4e20fcc1ca8119b260607f64d37d56ba595",
+   "kind": "test"
+  },
+  "test/vendor-backcharge.test.mjs": {
+   "sha": "a96a48e1c117ae92ef46a362251d313f634961cb",
+   "kind": "test"
+  },
+  "test/vendor-description-spanish.test.mjs": {
+   "sha": "f9cefa6652a5e0e0918823493fcce44cbba7ec06",
+   "kind": "test"
+  },
+  "test/vendor-doc-expiry.test.mjs": {
+   "sha": "25c2ead934d74d72f7e63aa7b1c15417c55f2fdc",
+   "kind": "test"
+  },
+  "test/vendor-home.test.mjs": {
+   "sha": "7a7029e2834e279fa4b4b2298060eda494ca3076",
+   "kind": "test"
+  },
+  "test/vendor-i18n.test.mjs": {
+   "sha": "0d4ca0cbe0a1c87e66fa9f1d051671d8bb837f08",
+   "kind": "test"
+  },
+  "test/vendor-internal-notes-strip.test.mjs": {
+   "sha": "4f554ed7feacfcff23b28c74e4512cf3b5f955e0",
+   "kind": "test"
+  },
+  "test/vendor-invoice-confirmation-email.test.mjs": {
+   "sha": "b7a5ba4e8d33996580b3c8ddd779a53a05f4cbff",
+   "kind": "test"
+  },
+  "test/vendor-invoice-extract.test.mjs": {
+   "sha": "3bba9dfcbf14d93888cf76b6f8eb8b156d72032e",
+   "kind": "test"
+  },
+  "test/vendor-invoice-v2-e2e.test.mjs": {
+   "sha": "2839d2807e2fbb3e16032a7ffc3f6328cdc1c84d",
+   "kind": "test"
+  },
+  "test/vendor-invoice-v2.test.mjs": {
+   "sha": "3af5a2c66819611b94cf934f71dcb3570ae40f63",
+   "kind": "test"
+  },
+  "test/vendor-job-order.test.mjs": {
+   "sha": "6df1fa1fa010315cf9534267d7b14b1ae326173e",
+   "kind": "test"
+  },
+  "test/vendor-loan-deduction.test.mjs": {
+   "sha": "819865fe9d3e5427083a963fcd799cef3fda21ec",
+   "kind": "test"
+  },
+  "test/vendor-nudges.test.mjs": {
+   "sha": "f3ddd8ee0d35fdc6c4bb082ac6edf9062274e655",
+   "kind": "test"
+  },
+  "test/vendor-onboarding.test.mjs": {
+   "sha": "c65cd4e766749cb8002f1225ed035beebe5a618c",
+   "kind": "test"
+  },
+  "test/vendor-paid-tab.test.mjs": {
+   "sha": "50f525b9aab47bec000290cf74c598860487b163",
+   "kind": "test"
+  },
+  "test/vendor-pay-rollover.test.mjs": {
+   "sha": "275e7a763b79031e5e95c03b4af739bd66914ee6",
+   "kind": "test"
+  },
+  "test/vendor-portal-link.test.mjs": {
+   "sha": "ef7f672a3f4409b34b0ff03a529405ae62bfd578",
+   "kind": "test"
+  },
+  "test/vendor-reconcile.test.mjs": {
+   "sha": "0825629994ad4ac02ed6bb39ce84f85d7c210a2e",
+   "kind": "test"
+  },
+  "test/vendor-spanish.test.mjs": {
+   "sha": "7087a70547d967a1811e86177cc2e2988a204591",
+   "kind": "test"
+  },
+  "test/vendor-standalone-billing-selfserve.test.mjs": {
+   "sha": "7faddc93a13801582e958f25988b34f73e4d31a2",
+   "kind": "test"
+  },
+  "test/vendor-suggest.test.mjs": {
+   "sha": "dc098d2f7cada3041d41be6b95f36d38aa187b0e",
+   "kind": "test"
+  },
+  "test/vendor-task-requests.test.mjs": {
+   "sha": "bd21f90dc52f25c38d1d113c503765d83630bebd",
+   "kind": "test"
+  },
+  "test/vendor-translation.test.mjs": {
+   "sha": "4cd7facadc1da7ed2b0e05ee5a0c981ccd375bd8",
+   "kind": "test"
+  },
+  "test/vendor-write-scope.test.mjs": {
+   "sha": "bae6be874e7dc7b80d7ca6c8d8f3010732750d8d",
+   "kind": "test"
+  },
+  "test/w9-check.test.mjs": {
+   "sha": "31fdceb2c0c1096b981ed45f33d2d2a6fe37a424",
+   "kind": "test"
+  },
+  "test/wa-publish.test.mjs": {
+   "sha": "05892dcbd4cc7e7d4e94a29456a066b024140059",
+   "kind": "test"
+  },
+  "test/wa-stale-touches.test.mjs": {
+   "sha": "758da2ae57430dc1942c299ecd26d69440c05f6b",
+   "kind": "test"
+  },
+  "test/web-push.test.mjs": {
+   "sha": "5ef4aa3bb83fd829cbf1334e47af76e50c356e44",
+   "kind": "test"
+  },
+  "test/welcome-send.test.mjs": {
+   "sha": "2960951465a1d638ab0348360a56e39c9cefc866",
+   "kind": "test"
+  },
+  "test/who-to-pay-clearing.test.mjs": {
+   "sha": "14dd1cc3ca750f2eea33e1f4a7ba0dfc727c5b9c",
+   "kind": "test"
+  },
+  "test/who-to-pay-duplicate-guard.test.mjs": {
+   "sha": "7422e16c518228ad7ac7b348b39c4c9331810058",
+   "kind": "test"
+  },
+  "test/who-to-pay-qb-link.test.mjs": {
+   "sha": "4eb16ac4068339941902c8b2fb90a96633210d7a",
+   "kind": "test"
+  },
+  "test/withdraw-approval.test.mjs": {
+   "sha": "10ff9db2ad196e07b9535fd7468244eed7b9fd3e",
+   "kind": "test"
+  },
+  "test/wo-bulk-void.test.mjs": {
+   "sha": "c8d77dafb3c1453f201b9df6375a387ca08b8d2f",
+   "kind": "test"
+  },
+  "test/wo-checklist-entry.test.mjs": {
+   "sha": "0365d54e17293e89e2f7d3b78bdb906f1d101dfb",
+   "kind": "test"
+  },
+  "test/wo-combine.test.mjs": {
+   "sha": "7d5db0a3c322c49836d1df1713c966288e2eabe7",
+   "kind": "test"
+  },
+  "test/wo-deposit-e2e.test.mjs": {
+   "sha": "868f016a14896602267e4a253e112a5ccf7d66cc",
+   "kind": "test"
+  },
+  "test/wo-deposit.test.mjs": {
+   "sha": "6dbdd623f2f3530cdc87188c78829cb0e534e871",
+   "kind": "test"
+  },
+  "test/wo-duplicate-race.test.mjs": {
+   "sha": "5069238b5ee03c039db474ca79887fa7ee7cb024",
+   "kind": "test"
+  },
+  "test/wo-duplicate.test.mjs": {
+   "sha": "916b0c6b3519c90116ec1139047150d0278df317",
+   "kind": "test"
+  },
+  "test/wo-en-route.test.mjs": {
+   "sha": "d3f56455d096b7314fb599f62f46c68f6963fff8",
+   "kind": "test"
+  },
+  "test/wo-job-label.test.mjs": {
+   "sha": "2e211bd0c5386d241501d953a7f70f424601e660",
+   "kind": "test"
+  },
+  "test/wo-max-price.test.mjs": {
+   "sha": "3ff4aa605aba87360fe4e955e9616b2f09266923",
+   "kind": "test"
+  },
+  "test/wo-photo-delete-size.test.mjs": {
+   "sha": "f50ab0837df54caa38cf86fc6ac6b101b3b76e3e",
+   "kind": "test"
+  },
+  "test/wo-picker-dates.test.mjs": {
+   "sha": "b6165143bed44065582e8a7f53078b6fb4915ac7",
+   "kind": "test"
+  },
+  "test/wo-push-to-scope.test.mjs": {
+   "sha": "1b2b26590d5cebd9bf0302f92e81172cb8befc2c",
+   "kind": "test"
+  },
+  "test/wo-share-send.test.mjs": {
+   "sha": "73840ec685015d515f51a734d2721b5c97c7ff74",
+   "kind": "test"
+  },
+  "test/wo-share.test.mjs": {
+   "sha": "7864e8eeedf5e9c85acecfc12239f37b7e1ef9c9",
+   "kind": "test"
+  },
+  "test/wo-silent-mode.test.mjs": {
+   "sha": "d12f5c0aa70b7a52a1964827eb3c86c0a03d221d",
+   "kind": "test"
+  },
+  "test/wo-similar.test.mjs": {
+   "sha": "506de799e6b12e8b68d62539f9517845562d0e21",
+   "kind": "test"
+  },
+  "test/wo-split.test.mjs": {
+   "sha": "6db3bed1819e5ccc5e5641baa819cd75e2b012a9",
+   "kind": "test"
+  },
+  "test/wo-status-helpers.test.mjs": {
+   "sha": "bdbbce9245965cbc6acc79e9ace7dae4a2ed514c",
+   "kind": "test"
+  },
+  "test/wo-status-popup.test.mjs": {
+   "sha": "f062446ef3d77df2a03b2013916b483412731c5a",
+   "kind": "test"
+  },
+  "test/wo-status-ssot.test.mjs": {
+   "sha": "16519626740d9b8b8ebb9103eae88aa2eec33eda",
+   "kind": "test"
+  },
+  "test/wo-triage.test.mjs": {
+   "sha": "f9251ae6d1a7cc76dc68314f75219b6fea84f3b8",
+   "kind": "test"
+  },
+  "test/wo-void.test.mjs": {
+   "sha": "d6005ba021e6e3728cd3411cc71b664371264d92",
+   "kind": "test"
+  },
+  "test/work-awareness-workflows.test.mjs": {
+   "sha": "413ded29d128cbfe2dd0000a3119fc09533ae0a5",
+   "kind": "test"
+  },
+  "test/workdone-config-failure-reports.test.mjs": {
+   "sha": "b2dac7c6371eb0b7f98e803575c541b778594639",
+   "kind": "test"
+  },
+  "context/ALLOWLIST_SIMPLIFICATION_BUILD_BRIEF_v1.0.md": {
+   "sha": "76cd1b3dbe1b940ac1e9dfca0b5a925670cc02db",
+   "kind": "doc"
+  },
+  "context/AR_REPORT_BUILD_BRIEF_v1.0.md": {
+   "sha": "26a71f5ea594785afe3361ab9425651698789a94",
+   "kind": "doc"
+  },
+  "context/AUTONOMY_GUARDRAILS_v1.0.md": {
+   "sha": "cc1d6a81d3e2dc796b689d63f9d20aff20f90a49",
+   "kind": "doc"
+  },
+  "context/AUTONOMY_RUNG2_SAFE_CLASS_BUILD_BRIEF_v1.0.md": {
+   "sha": "1eb96fa5b4f05d81f8c4f09b6b011d901159e5a6",
+   "kind": "doc"
+  },
+  "context/BACKGROUND_PHOTO_UPLOADS_BUILD_BRIEF_v1.0.md": {
+   "sha": "c48598318c8281a5651c63585ce058bcbb5f9e08",
+   "kind": "doc"
+  },
+  "context/BACKLOG.md": {
+   "sha": "79bfcc0550760570e6fbc240e4c9545a68e11557",
+   "kind": "doc"
+  },
+  "context/BANK_RECONCILIATION_FEE_TRACKING_PLANNING_BRIEF_v1.0.md": {
+   "sha": "4cae2051392babe4adc3d64d08f545a432e1d1e0",
+   "kind": "doc"
+  },
+  "context/BRANCH_POLICY_v1.0.md": {
+   "sha": "b118bda2c0cdc3390b9d6b760d2293b932d44aca",
+   "kind": "doc"
+  },
+  "context/BUILD_ORDER_v1.0.md": {
+   "sha": "2b58aaa25baf74f34dd1818ea7b9080b0ab59ce9",
+   "kind": "doc"
+  },
+  "context/Brett_Context_Document_v1.12.md": {
+   "sha": "fb1f5c3072492b82ebe76c6bbc1ba567fda5512c",
+   "kind": "doc"
+  },
+  "context/Brett_Cowork_Best_Practices_v1.4.md": {
+   "sha": "c4bd96f9fa80048880efd0cf387e069a5f1c01a3",
+   "kind": "doc"
+  },
+  "context/CABIN_SHOP_BUILD_BRIEF_v1.0.md": {
+   "sha": "e75afbf02f6c9d35acb588b8d3b735920d71f655",
+   "kind": "doc"
+  },
+  "context/CAPTURE_INBOX.md": {
+   "sha": "9fb0525e968eb97bc392575d26d8808922627339",
+   "kind": "doc"
+  },
+  "context/CODEMAP.md": {
+   "sha": "bede4b7b580d172f9b08da0dfdd6bcd3ee7247ba",
+   "kind": "doc"
+  },
+  "context/CONTACTS_SYNC_WORKER_MIGRATION_BRIEF_v1.0.md": {
+   "sha": "beb73dc5da00f2f2f96c87df6d2e459ae341c4be",
+   "kind": "doc"
+  },
+  "context/CONTINUOUS_IMPROVEMENT_STRATEGY_v1.0.md": {
+   "sha": "7e380f164f8151b50cdacbf8947674900600222f",
+   "kind": "doc"
+  },
+  "context/CONTINUOUS_IMPROVEMENT_STRATEGY_v1.1.md": {
+   "sha": "6678b863e537c8fb3a946aa3c5c5b8939ad8be82",
+   "kind": "doc"
+  },
+  "context/CONTINUOUS_IMPROVEMENT_STRATEGY_v1.2.md": {
+   "sha": "be75f4bcb17e692538127cc7c2d20878c89b0c3e",
+   "kind": "doc"
+  },
+  "context/CREDENTIALS_MAP.md": {
+   "sha": "6b1b00916f315dffb9f8fdb270476d817b2f52c7",
+   "kind": "doc"
+  },
+  "context/CURRENT.md": {
+   "sha": "06bf2fef831018b22e49b1538f01c5e0b80d4be5",
+   "kind": "doc"
+  },
+  "context/DELIVERY_INTAKE_SETUP_v1.0.md": {
+   "sha": "a5b7890c49b730161798414653554643820bd55c",
+   "kind": "doc"
+  },
+  "context/DELIVERY_SYSTEM_BUILD_BRIEF_v1.0.md": {
+   "sha": "437bc063811959508db93456ec00e768acc8f69e",
+   "kind": "doc"
+  },
+  "context/DOC_AUDIT_LOG.md": {
+   "sha": "b7c25ee4954593a26892d36c54bb2afb08728026",
+   "kind": "doc"
+  },
+  "context/DRIVE_FOLDER_CONVENTION_v1.0.md": {
+   "sha": "7ed6ff38f0475a0d139de1783a15261c3fb381de",
+   "kind": "doc"
+  },
+  "context/EMAIL_INTAKE_BUILD_BRIEF_v1.0.md": {
+   "sha": "bb7a46daf7e8f4b1b565f2cdf19794ab62a3ea9e",
+   "kind": "doc"
+  },
+  "context/FEATURE_LOG.md": {
+   "sha": "d3aa2c2b4e9361411226428d91025fe9c806154f",
+   "kind": "doc"
+  },
+  "context/FIELD_INSPECTION_BUILD_BRIEF_v1.0.md": {
+   "sha": "e4e387575f9e37bddae2c10b344b1621d969e428",
+   "kind": "doc"
+  },
+  "context/HANDWRITING_KEY.md": {
+   "sha": "2e0f31f643eaf6702fca7321cd20a2e514c46422",
+   "kind": "doc"
+  },
+  "context/HUB_UX_DESIGN_FOUNDATION_v1.1.md": {
+   "sha": "fbe25a2f7729acd52924c3cd61fcf3dd7496ec6b",
+   "kind": "doc"
+  },
+  "context/HYBRID_VENDOR_PAYMENTS_BUILD_BRIEF_v1.0.md": {
+   "sha": "39a383ee1ff18896ff4208c006930ddffb76dfab",
+   "kind": "doc"
+  },
+  "context/INSPECTION_BILLING_BUILD_BRIEF_v1.0.md": {
+   "sha": "e0801c07a3a6794291655acaac753999955393b3",
+   "kind": "doc"
+  },
+  "context/INSPECTION_BOOKING_BUILD_BRIEF_v1.0.md": {
+   "sha": "26875efa5ceb551e863a7c38edce7aaf6aae00f4",
+   "kind": "doc"
+  },
+  "context/INSPECTION_SCHEDULER_BUILD_BRIEF_v1.0.md": {
+   "sha": "e9d925f41073199414d56d5228eeda45ebd86690",
+   "kind": "doc"
+  },
+  "context/MODEL_ROUTING_BUILD_BRIEF_v1.0.md": {
+   "sha": "d937052f36e1920950678a04b9bfdcd8268a4acd",
+   "kind": "doc"
+  },
+  "context/NOTES_SYSTEM_BUILD_BRIEF_v1.0.md": {
+   "sha": "8656a93a15c8e9a984b63cffc5a055cc5cfe5080",
+   "kind": "doc"
+  },
+  "context/NO_SILENT_FAILURES_PROGRAM_v1.0.md": {
+   "sha": "ee38938622a416d4a2f7b8ed8313464456eb01ad",
+   "kind": "doc"
+  },
+  "context/OPTIMIZER_ROUND_LOG.md": {
+   "sha": "effe2e06d8c56c6b5eb2f79a7873840325e46aa7",
+   "kind": "doc"
+  },
+  "context/OWNER_IDENTITY_CONFLICT_BUILD_BRIEF_v1.0.md": {
+   "sha": "b3cbd093278bc0827345b48366d50300fa13af7e",
+   "kind": "doc"
+  },
+  "context/OWNER_SELF_ONBOARDING_BUILD_BRIEF_v1.0.md": {
+   "sha": "3e1648349d4609681d010e93e619f9474a8777ca",
+   "kind": "doc"
+  },
+  "context/OWNER_TENANT_ROSTER_BUILD_BRIEF_v1.0.md": {
+   "sha": "015f80e16491ff9212c72060d38ab8100ecc89ea",
+   "kind": "doc"
+  },
+  "context/PRE_BUILD_GATE_v1.0.md": {
+   "sha": "1ebbfc9b98705b989b2b92fc6d19276bd961f7fa",
+   "kind": "doc"
+  },
+  "context/PROD_READONLY_TOKEN_BUILD_BRIEF_v1.0.md": {
+   "sha": "7dc6586afd763d65b722bfc4210db5283497ff7b",
+   "kind": "doc"
+  },
+  "context/PROD_WRITE_TOKEN_BUILD_BRIEF_v1.0.md": {
+   "sha": "035d126315825757e6666bbce46bd81b3f4e1049",
+   "kind": "doc"
+  },
+  "context/PROPERTY_TOGGLES_DESIGN_v1.0.md": {
+   "sha": "30f26fe7bdbfcd6fd34239605b09232d1d9e993e",
+   "kind": "doc"
+  },
+  "context/PROPERTY_UNIT_LINK_AND_DUPE_CHECK_BUILD_BRIEF_v1.0.md": {
+   "sha": "fa62ee915e8463a3f74d91cad4514ef342532532",
+   "kind": "doc"
+  },
+  "context/QUALITY_BAR_v1.0.md": {
+   "sha": "651f863fab8bb5a5e8177094716fabe8719d44f7",
+   "kind": "doc"
+  },
+  "context/RECEIPT_FOLLOWUPS_HANDOFF_v1.0.md": {
+   "sha": "6bc5677bad1018245309604f05586677ec0d4767",
+   "kind": "doc"
+  },
+  "context/RECEIPT_MAIL_TO_HUB_v1.0.md": {
+   "sha": "f7f35a48dd068827f238e32881a99e3fc3acb33d",
+   "kind": "doc"
+  },
+  "context/RECEIPT_RECONCILER_ACCURACY_BUILD_BRIEF_v1.0.md": {
+   "sha": "7c732ba84cf1ae136c8da26d7395370782cbf930",
+   "kind": "doc"
+  },
+  "context/RECEIPT_RECONCILER_DUP_REFUND_BULK_BUILD_BRIEF_v1.0.md": {
+   "sha": "6b022b47893248f8d698197126d34faabc5f2173",
+   "kind": "doc"
+  },
+  "context/RidgeCo_Email_Intake_Build_Plan_v1.0.md": {
+   "sha": "d3c4f1878ecb0150f7f0bec1e5aea224e5ebf435",
+   "kind": "doc"
+  },
+  "context/SCOPE_INVOICE_AUTOMATION_BUILD_BRIEF_v1.0.md": {
+   "sha": "965d96c2b5e0a27aff81916e9c1516db96dda156",
+   "kind": "doc"
+  },
+  "context/SECOND_BRAIN_QUERY_BUILD_BRIEF_v1.0.md": {
+   "sha": "d6780c54bc502d1ead8cd6ea61293c5c993d4158",
+   "kind": "doc"
+  },
+  "context/SERVICE_DELIVERY_ROADMAP_v1.0.md": {
+   "sha": "5133341bf47a14755ab971ecd328cc09ab579af9",
+   "kind": "doc"
+  },
+  "context/SERVICE_DELIVERY_WAVE0_BUILD_BRIEF_v1.0.md": {
+   "sha": "8c4d5af690be75a4badddb430957562c70059272",
+   "kind": "doc"
+  },
+  "context/SESSION_EFFICIENCY_PROTOCOL_v1.0.md": {
+   "sha": "cb0214e3f5959930aaf4e37a277805d0b59f2382",
+   "kind": "doc"
+  },
+  "context/SESSION_START.md": {
+   "sha": "a820ac8c6c0f35f25ae6c14d7cc2d7221df20713",
+   "kind": "doc"
+  },
+  "context/SESSION_STATE.md": {
+   "sha": "21b001e30f80bc877081c50633df25f2c3d40ce6",
+   "kind": "doc"
+  },
+  "context/STATEMENT_RECEIPT_RECONCILIATION_BUILD_BRIEF_v1.0.md": {
+   "sha": "731e6fc6a2b199c66eebb3158375fa2f71e9dc78",
+   "kind": "doc"
+  },
+  "context/STR_CLEANING_SCHEDULER_BUILD_BRIEF_v1.0.md": {
+   "sha": "546a0a3559a16f2cec4d58e595c0ad7475fa51a8",
+   "kind": "doc"
+  },
+  "context/TASK_LINKING_BUILD_BRIEF_v1.0.md": {
+   "sha": "c44c42e365569dc3280eafd4f87742a6a16350fa",
+   "kind": "doc"
+  },
+  "context/TASK_MANAGER_BUILD_BRIEF_v1.0.md": {
+   "sha": "a223bb2282149ef1857db65a4c0dc15d92810b35",
+   "kind": "doc"
+  },
+  "context/TELEMETRY_SPINE_BUILD_BRIEF_v1.0.md": {
+   "sha": "5908608a463702076d4d4c7a738514a0693d3123",
+   "kind": "doc"
+  },
+  "context/TENANT_PLATFORM_BUILD_BRIEF_v1.0.md": {
+   "sha": "791833b9b254076b678969258d7127a950e3763c",
+   "kind": "doc"
+  },
+  "context/TENANT_WO_SETTINGS_UI_AND_HARDENING_BUILD_BRIEF_v1.0.md": {
+   "sha": "480d6d63c39f3d80f1b32e5188bc682b77ee55ca",
+   "kind": "doc"
+  },
+  "context/TEST_INFRASTRUCTURE_BUILD_BRIEF_v1.0.md": {
+   "sha": "5a29d4f9f66c7b0ec320e3e23de33679d1f24078",
+   "kind": "doc"
+  },
+  "context/THIRD_PARTY_SKILLS.md": {
+   "sha": "134f1d09c60eee9676214d97020b46cec247b6c3",
+   "kind": "doc"
+  },
+  "context/UI_QA_CHECKLIST.md": {
+   "sha": "e23c49372209fc40bb0df9f229d1b0f9b870f456",
+   "kind": "doc"
+  },
+  "context/VENDOR_ADDITIONAL_WORK_BUILD_BRIEF_v1.0.md": {
+   "sha": "fbe6b7e9b66e9c575399856ae8941e23920d5eb3",
+   "kind": "doc"
+  },
+  "context/VENDOR_INSTANT_PAY_FEE_BUILD_BRIEF_v1.1.md": {
+   "sha": "798aa0464f8a2fcedc4d8252578bfe7595b77827",
+   "kind": "doc"
+  },
+  "context/VENDOR_INVOICE_CONFIRMATION_EMAIL_BUILD_BRIEF_v1.0.md": {
+   "sha": "3f06bf245380b19d0f4db45bb4bcf99afb540120",
+   "kind": "doc"
+  },
+  "context/VENDOR_INVOICE_INBOX_BUILD_BRIEF_v1.0.md": {
+   "sha": "65316848cd7a29ca8c4e6ce1d64f471347e00974",
+   "kind": "doc"
+  },
+  "context/VENDOR_INVOICE_V2_BUILD_BRIEF_v1.0.md": {
+   "sha": "fbff562507595285a979877036d565c6576b7981",
+   "kind": "doc"
+  },
+  "context/VENDOR_ONBOARDING_BANKING_BUILD_BRIEF_v1.0.md": {
+   "sha": "d6a03289b2c1231349ecbd920c9497dd0fa0b49f",
+   "kind": "doc"
+  },
+  "context/VENDOR_STANDALONE_BILLING_AND_SELFSERVE_WO_BUILD_BRIEF_v1.0.md": {
+   "sha": "4ac9d5d51e5e1501a8be5bea3cb3c44402f636fd",
+   "kind": "doc"
+  },
+  "context/VENTURES.md": {
+   "sha": "6db5444f61f44e5239fbc626ee2d0dea65d03825",
+   "kind": "doc"
+  },
+  "context/WO_SILENT_MODE_AND_PHOTO_SKIP_BUILD_BRIEF_v1.0.md": {
+   "sha": "4279b94fc834a8b923c9a2ef84431c37c375dd2d",
+   "kind": "doc"
+  },
+  "context/WO_TO_SCOPE_CONVERSION_BUILD_BRIEF_v1.0.md": {
+   "sha": "5f44cc43f986d3dd014e6832323b1ad8e39127d7",
+   "kind": "doc"
+  },
+  "context/notes/20261021-stop-shared-line-collisions.md": {
+   "sha": "3d608de1886121803d7d05d11813633dcf514f79",
+   "kind": "doc"
+  },
+  "context/notes/20261023-appointment-shift.md": {
+   "sha": "e99b58101a7bc253b3003aa7a13277362efe96a3",
+   "kind": "doc"
+  },
+  "context/notes/20261024-property-toggles.md": {
+   "sha": "8d6098b02c9ab37c33f14e647a389939ed136ff2",
+   "kind": "doc"
+  },
+  "context/notes/20261029-mobile-tap-targets.md": {
+   "sha": "379ea2d77a194b6b3d99b6822ee748aa2ab4cfb2",
+   "kind": "doc"
+  },
+  "context/notes/20261102-broker-failure-update-recut.md": {
+   "sha": "83d597ab5a0b7c6e1ba3b6023fe873607fda491b",
+   "kind": "doc"
+  },
+  "context/notes/20261102-fi-areas-no-photo-marker.md": {
+   "sha": "d62a6f9b6e24ea5e1a1b756d824083bcb251567e",
+   "kind": "doc"
+  },
+  "context/notes/20261102-fi-attach-drive-originals.md": {
+   "sha": "2b9a00c57f017d5ba22a143ad181dfa327d2b196",
+   "kind": "doc"
+  },
+  "context/notes/20261102-fi-attach-full-size-inside-folder.md": {
+   "sha": "7f30d6400bc9134c2f2d023a43ba1daaf4ab179c",
+   "kind": "doc"
+  },
+  "context/notes/20261102-fi-duplicate-check-print-badge.md": {
+   "sha": "76ce9d0ebf09f56f3b965e695a1659ba58f3eb9a",
+   "kind": "doc"
+  },
+  "context/notes/20261102-fi-full-size-photos-move-issue-panel.md": {
+   "sha": "824b409567dfd5d98c5e923d74af0afb92d61e3a",
+   "kind": "doc"
+  },
+  "context/notes/20261102-fi-match-originals.md": {
+   "sha": "f809db423c8365ea6507895e123bf1e03369fade",
+   "kind": "doc"
+  },
+  "context/notes/20261102-insp-invoiced-wo-number.md": {
+   "sha": "459752d1bdb766500bd38d756ab5e19eedc66ef7",
+   "kind": "doc"
+  },
+  "context/notes/20261102-milestone-amount-edit-deposit-relink.md": {
+   "sha": "d76aa5b763e701a76f2afa8c25e2cfacdecd0337",
+   "kind": "doc"
+  },
+  "context/notes/20261102-second-sheets-identity.md": {
+   "sha": "fc90b8f670aa727565dcb2a501f19293ef262a89",
+   "kind": "doc"
+  },
+  "context/notes/20261103-judge-statement-recon-nov3.md": {
+   "sha": "b5097969dfc2418e6e760ef79dc29980a2936620",
+   "kind": "doc"
+  },
+  "context/notes/20261103-pre-build-gate-nov3.md": {
+   "sha": "d8cf23baf776f488284a52cf7ba8a1a023d8476a",
+   "kind": "doc"
+  },
+  "context/notes/20261103-premier-qb-only-switch.md": {
+   "sha": "b9412a72b0bd7670632e49e0af4c27758b9aac9f",
+   "kind": "doc"
+  },
+  "context/notes/20261103-premier-wo-backfill.md": {
+   "sha": "758656929cccad1693ef68889f0ce3926944e9ae",
+   "kind": "doc"
+  },
+  "context/notes/20261103-retrigger-prod-build-513.md": {
+   "sha": "593329dfdb1a8d972985db5856deade42c9c63e1",
+   "kind": "doc"
+  },
+  "context/notes/20261105-premier-payment-watch.md": {
+   "sha": "2f2af00dca390f78a31bc9b04734d2153656c40b",
+   "kind": "doc"
+  },
+  "context/notes/20261105-vendor-assign-email.md": {
+   "sha": "c34a1ee97d38b760c41259236ef539e0753fe903",
+   "kind": "doc"
+  },
+  "context/notes/20261106-hub-mobile-nav.md": {
+   "sha": "77f29268a2d3203d5bc372a92ac3688ad1cd138d",
+   "kind": "doc"
+  },
+  "context/notes/20261106-quiet-network-drop-log.md": {
+   "sha": "795247a38e54b2d2462cbd0fbaa70177de874d03",
+   "kind": "doc"
+  },
+  "context/notes/20261106-vendor-portal-spanish-descriptions.md": {
+   "sha": "fe6a8e6d80d683a751d2d179d0009b241826c6f5",
+   "kind": "doc"
+  },
+  "context/notes/20261109-fix-ventures-status-hauling.md": {
+   "sha": "fd2f549ea91f486526bae974594bb8c688ffd772",
+   "kind": "doc"
+  },
+  "context/notes/20261109-pre-build-gate-cutoff-fix.md": {
+   "sha": "29bf19e7dfa06b8b7a07bb423080d369e4ab1e18",
+   "kind": "doc"
+  },
+  "context/notes/20261109-str-rollover-cancel-hold.md": {
+   "sha": "8cafff1d90de0bb5bb98922f29209b097af87a99",
+   "kind": "doc"
+  },
+  "context/notes/20261111-company-brain-backlog.md": {
+   "sha": "b06e32db3832b3036d53bb1b496d7007eefc5e5d",
+   "kind": "doc"
+  },
+  "context/notes/20261111-demo-hub-screen.md": {
+   "sha": "e4dc34122722b0cd828af90ade7b062842ccca26",
+   "kind": "doc"
+  },
+  "context/notes/20261111-demo-safety-guard.md": {
+   "sha": "3ce32fc6ab0650fa677ea8d545f875bd02810d0b",
+   "kind": "doc"
+  },
+  "context/notes/20261111-demo-slots-backend.md": {
+   "sha": "b0cd1ce14075bfd28f2f28b07348af5a1f7576b7",
+   "kind": "doc"
+  },
+  "context/notes/20261112-demo-seed-data.md": {
+   "sha": "6fb7d6fc1ce610b398969ca3ec5c43485423182f",
+   "kind": "doc"
+  },
+  "context/notes/20261112-demo-test-send.md": {
+   "sha": "9571d841ab5ce27aba2474180b75d6918f1b4774",
+   "kind": "doc"
+  },
+  "context/notes/20261112-owner-tenants-tab-get-body.md": {
+   "sha": "5af82596bdfb0a3644eb2c43750bb4b4e6e23466",
+   "kind": "doc"
+  },
+  "context/notes/20261112-problems-badge-customer-pages.md": {
+   "sha": "451230ef49ba1fbb96d4bef4854ee8d7702ba59a",
+   "kind": "doc"
+  },
+  "context/notes/20261113-fi-multi-unit-building.md": {
+   "sha": "68ac60f72ace4808c074cd7463f162e2946b29db",
+   "kind": "doc"
+  },
+  "context/notes/20261113-qb-token-resilience.md": {
+   "sha": "fdbfebbe30a23eeb6d013541f04a9399212e07cd",
+   "kind": "doc"
+  },
+  "context/notes/20261116-feat-queue-145-asset-registry.md": {
+   "sha": "062a1a03e8a518ebd0ccc707f79976fc4f19a4ed",
+   "kind": "doc"
+  },
+  "context/notes/20261116-feat-queue-181-aging-sla.md": {
+   "sha": "c074b5b556106379ff52a44cb75ec6a514e0ee30",
+   "kind": "doc"
+  },
+  "context/notes/20261116-feat-queue-250-repeat-units.md": {
+   "sha": "4dae336826ffc7e67c3f5ef812b2bbdcfbf8e8a4",
+   "kind": "doc"
+  },
+  "context/notes/20261116-fix-vendor-spanish-complete-nov16.md": {
+   "sha": "1dda0c235058db58c1bf1a2bf62d3d9c711d5f42",
+   "kind": "doc"
+  },
+  "context/notes/20261116-owner-read-allowlist.md": {
+   "sha": "b6cbf064dc020a91ce20b86b64378881b08ae1ff",
+   "kind": "doc"
+  },
+  "context/notes/20261116-queue-v2.md": {
+   "sha": "6de765efe8d48f19a8f1d60f96b60182248571dc",
+   "kind": "doc"
+  },
+  "context/notes/20261116-skill-scan.md": {
+   "sha": "89c18b78e71cdb51b13e6be3191e5fce9e825deb",
+   "kind": "doc"
+  },
+  "context/notes/20261116-skills-stack.md": {
+   "sha": "08bc582b4c8a5c1a801bbde158bc410a595ae2f4",
+   "kind": "doc"
+  },
+  "context/notes/20261116-sms-inbound-signature.md": {
+   "sha": "d4118f74c383f3fcd0f27166aa84dde366ba337a",
+   "kind": "doc"
+  },
+  "context/notes/20261116-ui-phase0-portals.md": {
+   "sha": "bb76ca1e1a7a3c571acc9f62727d30a1ad4f8e78",
+   "kind": "doc"
+  },
+  "context/notes/20261116-ui-phase0-rc-ui.md": {
+   "sha": "a70f28bb5b86c441b9906765cb74bd0bece48b09",
+   "kind": "doc"
+  },
+  "context/notes/20261116-vendor-write-scope.md": {
+   "sha": "75a25eb4aa04c55b6dc49f36987b320e0208b89d",
+   "kind": "doc"
+  },
+  "context/notes/20261117-current-md-index.md": {
+   "sha": "d52a7c05d3b7da596819963ceba7fdc8b34781af",
+   "kind": "doc"
+  },
+  "context/notes/20261117-fix-qb-batch-and-reverse-nov17.md": {
+   "sha": "85ea327c90d8b4700868f96618fdc4b42cffa204",
+   "kind": "doc"
+  },
+  "context/notes/20261117-needs-attention-fixes.md": {
+   "sha": "b743abe92d2a1c6030b9d75d6655faebee89491f",
+   "kind": "doc"
+  },
+  "context/notes/20261117-queue-138-owner-approvals.md": {
+   "sha": "cbd0bcc73cac182f8f514f9cada6f6c976ffe80d",
+   "kind": "doc"
+  },
+  "context/notes/20261117-queue-142-triage.md": {
+   "sha": "77a2e3e31d2929ac49ff2ef0b82e5bf2ea315b0e",
+   "kind": "doc"
+  },
+  "context/notes/20261117-receipt-json-swallows.md": {
+   "sha": "c1e1fa52c67362a6ca597473c2277178d1ad68d4",
+   "kind": "doc"
+  },
+  "context/notes/20261117-receipt-recon-accuracy.md": {
+   "sha": "4edfb8d02992c77272d6739b979978b3d65a6ce7",
+   "kind": "doc"
+  },
+  "context/notes/20261117-receipt-recon-panels-card-hint.md": {
+   "sha": "c912266f411be8ff3c9ca3b826089c8cc97d941d",
+   "kind": "doc"
+  },
+  "context/notes/20261117-receipt-recon-stale-property.md": {
+   "sha": "48eb060122ce2b6f708705a75f887a245ee24047",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase0.md": {
+   "sha": "1f6b074f436e7f5b091451ee642e1ae9deaf7f98",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase1.md": {
+   "sha": "c9edf4e9f4e296178838f98e46ab2073ed3d629d",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase2.md": {
+   "sha": "d99323f8577f9f0c3761c6383a421f2a759e19f5",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase3a.md": {
+   "sha": "706a6de095631e3d16924c0b4e9534cf4905699e",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase3b.md": {
+   "sha": "50c225bc95b8aa866da3887b1dcd6f3fe100baa8",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase3c.md": {
+   "sha": "9bbd017a34d5a27dd602553295e6b258d1f3dc8a",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase4.md": {
+   "sha": "af0ee680f23a704212cd0a41e01e392d57aeed0b",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase5.md": {
+   "sha": "2e03b22f6659a44606db4846316286091171f176",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase6.md": {
+   "sha": "bed2efaba86afd52d9b607aa8852325c739ed678",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-burndown-phase7a.md": {
+   "sha": "7551fc460a47a8162e431aaafa35ccd5fe659de4",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-failure-lint.md": {
+   "sha": "951cd18c6f3f395d16350a65caf9011b69ca51a6",
+   "kind": "doc"
+  },
+  "context/notes/20261117-silent-lint-return-default.md": {
+   "sha": "4d5cf2468b63eac95e79c0379e7bafc8a098b645",
+   "kind": "doc"
+  },
+  "context/notes/20261117-vendor-job-order-gate.md": {
+   "sha": "e52594a4c43fec05960077e89785d8b905559244",
+   "kind": "doc"
+  },
+  "context/notes/20261118-queue-108-seasonal-pm-pack.md": {
+   "sha": "1545ead596e278ce4af3796d7d670aa39a1adc7b",
+   "kind": "doc"
+  },
+  "context/notes/20261118-silent-burndown-phase7b-money.md": {
+   "sha": "1dac9edc27f050b225af50bdfa4c43086052d635",
+   "kind": "doc"
+  },
+  "context/notes/20261118-silent-burndown-phase7b-safe.md": {
+   "sha": "733309abcaef685e9674871fcd7a9ed5f6d2b9df",
+   "kind": "doc"
+  },
+  "context/notes/20261118-silent-burndown-phase7c-gates.md": {
+   "sha": "6534a524a7917e762e73395f9ca46609de0e68d8",
+   "kind": "doc"
+  },
+  "context/notes/20261118-silent-burndown-phase7c-reads.md": {
+   "sha": "fe0eb53a507aabbf898f1cf05625eb40849779dd",
+   "kind": "doc"
+  },
+  "context/notes/20261118-silent-burndown-phase7c-workdone-config.md": {
+   "sha": "95ea93a27d39b19ef8c64bd97ab4c8615c85981b",
+   "kind": "doc"
+  },
+  "context/notes/20261118-silent-leftovers-565-566-600.md": {
+   "sha": "6b3fedd74efbe02e6f63946650eca40383b2d9a8",
+   "kind": "doc"
+  },
+  "context/notes/20261118-vendor-home-1a.md": {
+   "sha": "88228f158d7d939d1730586d2173ec85782e8409",
+   "kind": "doc"
+  },
+  "context/notes/20261119-github-token-401.md": {
+   "sha": "1bd0fb854d0afbea47ec9b944ffb3ef32985ecb3",
+   "kind": "doc"
+  },
+  "context/notes/20261119-queue-116-guided-intake.md": {
+   "sha": "016896916d9ae9bfdd79c3b31bf0a926137333fb",
+   "kind": "doc"
+  },
+  "context/notes/20261120-wo-en-route.md": {
+   "sha": "ab12dde41368a28ee1fa0e09c81967e5a19b10f6",
+   "kind": "doc"
+  },
+  "context/notes/20261121-bg-uploads-brief.md": {
+   "sha": "ce400badf122cd310d91edd828cbb9d147e9113c",
+   "kind": "doc"
+  },
+  "context/notes/20261121-fi-wo-convert-p1.md": {
+   "sha": "b30fdc8eca73de98736e9c10250c7579570a68ea",
+   "kind": "doc"
+  },
+  "context/notes/20261121-fix-vendor-assign-text-length.md": {
+   "sha": "d71eae6bc310947c9610af605deb8ac678f17c24",
+   "kind": "doc"
+  },
+  "context/notes/20261121-pm-plans-155.md": {
+   "sha": "3c5c0458db87fad5522f9bceafc95b9f3e2d720a",
+   "kind": "doc"
+  },
+  "context/notes/20261121-trash-invoice-add-photos.md": {
+   "sha": "44cd09fab2d53e1fc3e2e234ee08f2391d6024a7",
+   "kind": "doc"
+  },
+  "context/notes/20261122-ai-house-facts.md": {
+   "sha": "808299145c1feaa4b39fa5c40dc2a6c2d840ae02",
+   "kind": "doc"
+  },
+  "context/notes/20261122-duplicate-request-warning-phase1.md": {
+   "sha": "54eca732a8bbc55d7a981b0ac731c5c24dffa43e",
+   "kind": "doc"
+  },
+  "context/notes/20261122-owner-summary-email.md": {
+   "sha": "cd9e28f3a6515ad5b77e401652a1ca3ffb8b53c0",
+   "kind": "doc"
+  },
+  "context/notes/20261122-panel-error-states.md": {
+   "sha": "1d932cbb43fe1ce25b98d8259ba75c9e11ff9e10",
+   "kind": "doc"
+  },
+  "context/notes/20261122-photo-markup-phase1.md": {
+   "sha": "b56c6a11878b46b50d1607338c25621062220e21",
+   "kind": "doc"
+  },
+  "context/notes/20261122-queue-132-emergency-guide.md": {
+   "sha": "9f647bd395220cb59159e814d72b596c41db5f0a",
+   "kind": "doc"
+  },
+  "context/notes/20261122-queue-262-uptime-pages.md": {
+   "sha": "1cce9c48854e8b94893d305797e15a4ad6b74e73",
+   "kind": "doc"
+  },
+  "context/notes/20261122-queue-58-vendor-suggest.md": {
+   "sha": "6a6a6908287fc8c96c4232068e0c2d4e38112d95",
+   "kind": "doc"
+  },
+  "context/notes/20261122-quota-in-digest.md": {
+   "sha": "8913255096306f477eda28a73d2f2cbee03f8674",
+   "kind": "doc"
+  },
+  "context/notes/20261122-selftest-timing.md": {
+   "sha": "bbcb1e48c45557124cbf26ac1307ab68142acd5c",
+   "kind": "doc"
+  },
+  "context/notes/20261122-tenant-spanish.md": {
+   "sha": "7bec614b42eb3ff35c9c446bc2ac8cacbe4f512f",
+   "kind": "doc"
+  },
+  "context/notes/20261122-vendor-pay-run-phase1.md": {
+   "sha": "3fc14116ec06f27007210f8f50b694de86a23ff0",
+   "kind": "doc"
+  },
+  "context/notes/20261123-nearby-at-schedule.md": {
+   "sha": "990a44f4e3c9e9bcacbded7509642bab2020fbf1",
+   "kind": "doc"
+  },
+  "context/notes/20261124-fi-move-compare.md": {
+   "sha": "bc4831cbb527e7b8789977482200b71e2f59f2e9",
+   "kind": "doc"
+  },
+  "context/notes/20261124-invoice-draft-summary.md": {
+   "sha": "bdc167dddc2c3af0d27365c18fee7ce09f8b4c9b",
+   "kind": "doc"
+  },
+  "context/notes/20261124-quote-requests-slice-a-notes-strip.md": {
+   "sha": "d59762549582de87fc96723b00d4bc46f23cacf8",
+   "kind": "doc"
+  },
+  "context/notes/20261124-vendor-doc-expiry-phase1.md": {
+   "sha": "93699204dc0851a3c2add3815cfcb589c6e79a53",
+   "kind": "doc"
+  },
+  "context/notes/20261125-activity-log-phase1.md": {
+   "sha": "2106eb544cf12011ed3042f934474c4a0bdb2f1a",
+   "kind": "doc"
+  },
+  "context/notes/20261126-drive-folders-115-phase1.md": {
+   "sha": "41d913f32c204dbafa814249dbd308414e8b8bf8",
+   "kind": "doc"
+  },
+  "context/notes/20261126-tenant-renters-insurance-136.md": {
+   "sha": "491253d05bedbba230c1061bc243b15f445fd7bc",
+   "kind": "doc"
+  },
+  "context/notes/20261127-q140-wo-status-helpers.md": {
+   "sha": "78beae29a772ab4f0faa296e36e39aa6259e8238",
+   "kind": "doc"
+  },
+  "context/notes/20261128-queue-109-tenant-text-intake.md": {
+   "sha": "4bafbc43268435b32f2ac15e9a971b16a296f984",
+   "kind": "doc"
+  },
+  "context/notes/20261129-fix-row-autoclose.md": {
+   "sha": "5c37ed2ff2a2245599a2114d486e8c53961ddebf",
+   "kind": "doc"
+  },
+  "context/notes/20261129-watcher-health-line.md": {
+   "sha": "d406d73dd1b99314f7d63b18bb4417c8039f0860",
+   "kind": "doc"
+  },
+  "context/notes/20261130-after-photo-skip.md": {
+   "sha": "a1a1b7b72a408c32d4105e866c387d31fd8623e1",
+   "kind": "doc"
+  },
+  "context/notes/20261130-receipt-recon-company-card-pickers.md": {
+   "sha": "291f6f7702bcbe9289a90112c89de71b41b93d70",
+   "kind": "doc"
+  },
+  "context/notes/20261130-receipt-recon-company-confirm-swap.md": {
+   "sha": "ed4569040cb66b820249f2074c56bbed1bfbeeaa",
+   "kind": "doc"
+  },
+  "context/notes/20261130-receipt-split.md": {
+   "sha": "896355cb03542960bddaef03a437f5c10db3af0e",
+   "kind": "doc"
+  },
+  "context/notes/20261130-str-move-date.md": {
+   "sha": "e8ca67bc54a1b8c4558832aff4f622d9325239fb",
+   "kind": "doc"
+  },
+  "context/notes/20261130-tasks-app.md": {
+   "sha": "5dfad2a36a485a95fc2777d14372398fb78048f9",
+   "kind": "doc"
+  },
+  "context/notes/20261130-wo-silent-mode-brief.md": {
+   "sha": "012ef8478e478f44a1edadbc55ac6a6f8fbb3461",
+   "kind": "doc"
+  },
+  "context/notes/20261130-wo-silent-mode.md": {
+   "sha": "758f4706ed646b859b20bf125b146400d8ee5c76",
+   "kind": "doc"
+  },
+  "context/notes/20261130-wo-status-popup.md": {
+   "sha": "b83b341470d24cd899359ec09bc4af3c6974bec7",
+   "kind": "doc"
+  },
+  "context/notes/20261201-emergency-guide-lint.md": {
+   "sha": "5b25bbad49089e84694b6b23934051c3686a5b20",
+   "kind": "doc"
+  },
+  "context/notes/20261201-index-design-check.md": {
+   "sha": "9114016eacc1a237e7af9364ab135371daa13930",
+   "kind": "doc"
+  },
+  "context/notes/20261201-photo-markup-spanish.md": {
+   "sha": "f6ee6565d48800f1a82e292f32e004800ae4b464",
+   "kind": "doc"
+  },
+  "context/notes/20261201-queue-263-w9-check.md": {
+   "sha": "abae1f3bee2985d7844d8940c2ade5b8d2f29eab",
+   "kind": "doc"
+  },
+  "context/notes/20261201-queue-265-a2hs-card.md": {
+   "sha": "033c047410084f46a420fb2d9de2c842b43769d8",
+   "kind": "doc"
+  },
+  "context/notes/20261201-queue-291-ai-bench.md": {
+   "sha": "5adb6329651e0c522f6b84db31969f482069453b",
+   "kind": "doc"
+  },
+  "context/notes/20261201-scheduler-quiet-hours.md": {
+   "sha": "331dc87f8166f713696dd83dba5b4ecde861816d",
+   "kind": "doc"
+  },
+  "context/notes/20261201-tasks-ui-pass.md": {
+   "sha": "29cafb9b3632967ede9d5c799012fb54c664cafb",
+   "kind": "doc"
+  },
+  "context/notes/20261201-vendor-invoice-v2-pack.md": {
+   "sha": "0f2dd14f32a61128e417624a2200199bdf7bd56b",
+   "kind": "doc"
+  },
+  "context/notes/20261201-vendor-invoice-v2-worker.md": {
+   "sha": "a206752c7b680657d46a07636774af2b847c1d2a",
+   "kind": "doc"
+  },
+  "context/notes/20261202-bg-uploads-phase0.md": {
+   "sha": "b9352d5b02f1837809df81871fb71d15781eff39",
+   "kind": "doc"
+  },
+  "context/notes/20261202-bg-uploads-phase1.md": {
+   "sha": "070e9a51d56e482a90a556b61332fe579cc239b9",
+   "kind": "doc"
+  },
+  "context/notes/20261202-buildium-notice-intake.md": {
+   "sha": "200bee6ff231d8614405abe8e01f84509e93585b",
+   "kind": "doc"
+  },
+  "context/notes/20261202-overnight-heartbeat.md": {
+   "sha": "1a7da3837cf3e8456732c47bdbd46ecb534248a5",
+   "kind": "doc"
+  },
+  "context/notes/20261202-qb-raise-paid-invoice.md": {
+   "sha": "3654f0d385996be41db413464015bd1284905179",
+   "kind": "doc"
+  },
+  "context/notes/20261202-scope-return-to-wo.md": {
+   "sha": "5f5b24ba93c32855d1ed560becb7d18676dcbcbb",
+   "kind": "doc"
+  },
+  "context/notes/20261202-vendor-backcharge.md": {
+   "sha": "c19cbc86a26337dddeb1fc4e629cde2336591180",
+   "kind": "doc"
+  },
+  "context/notes/20261202-who-to-pay-bank-label.md": {
+   "sha": "4cf20ea654456e050623a5d38cd2a189f2b30861",
+   "kind": "doc"
+  },
+  "context/notes/20261202-work-awareness-p1.md": {
+   "sha": "8f3db40dff640ba1881d19c89d6aae6bd5b16589",
+   "kind": "doc"
+  },
+  "context/notes/20261203-digest-email.md": {
+   "sha": "ae23168b692dca6c97ba342e87509b23756420cb",
+   "kind": "doc"
+  },
+  "context/notes/20261203-house-style-lint.md": {
+   "sha": "80d59924ebcad673e59835132a9382cd1d0c4530",
+   "kind": "doc"
+  },
+  "context/notes/20261203-queue-sync-403-token-fallback.md": {
+   "sha": "a9823af323d555a84386be37404089b5bfe4d1e2",
+   "kind": "doc"
+  },
+  "context/notes/20261203-shared-link-type-coercion.md": {
+   "sha": "ef4feb06d67fe9de26666de096a58382f2b9a8f7",
+   "kind": "doc"
+  },
+  "context/notes/20261203-work-awareness-p2a.md": {
+   "sha": "ac12a3f17930bf24f14371c5bacdbbc99f73fb62",
+   "kind": "doc"
+  },
+  "context/notes/20261204-hindsight-registry.md": {
+   "sha": "3176f13ea17b9af34d23ef6c617bc6a4d06f6208",
+   "kind": "doc"
+  },
+  "context/notes/20261204-queue-sync-blocked-reason.md": {
+   "sha": "3e164a07e33f3fcbffe248b6f8f3a00727d524f2",
+   "kind": "doc"
+  },
+  "context/notes/20261204-route-ages.md": {
+   "sha": "7f19b5742d8218b5d5151f526c6af45c5f5f82fe",
+   "kind": "doc"
+  },
+  "context/notes/20261204-walib-tab-extraction.md": {
+   "sha": "001124e968f9c097b8ac344a7ae3a517253c3d07",
+   "kind": "doc"
+  },
+  "context/notes/20261205-fix-doc-audit-push-branch.md": {
+   "sha": "82c46d8126b553983970f2f1cc999902a2975dfa",
+   "kind": "doc"
+  },
+  "context/notes/README.md": {
+   "sha": "c2bdefe29ecb52391b919505ebaee46336bc46a5",
+   "kind": "doc"
+  },
+  "context/notes/apps-script-inventory-and-runtime-dec3.md": {
+   "sha": "8e95b7c1e96e3de2f7ccb6ae1636824ed1067713",
+   "kind": "doc"
+  },
+  "context/notes/apps-script-runtime-recovery-dec4.md": {
+   "sha": "e645ff72eed18f84e754c2ae52abe6de433c50a1",
+   "kind": "doc"
+  },
+  "context/notes/fi-urgent-items-to-requester-oct28.md": {
+   "sha": "085991577b7d48fe99bab420fc646ad1ef05afa1",
+   "kind": "doc"
+  },
+  "context/notes/gmail-filter-inventory-dec4.md": {
+   "sha": "ef6364040de35d208d3acd5573e3a248c72edc83",
+   "kind": "doc"
+  },
+  "context/notes/gmail-mail-hygiene-context-pack-dec3.md": {
+   "sha": "ebed3f79027756a1fd9aba74e1531b5e53144616",
+   "kind": "doc"
+  },
+  "context/notes/invoice-labor-detail-1767-oct23.md": {
+   "sha": "ccf6fb61a57da279e1ebd6a7583c64d56e545402",
+   "kind": "doc"
+  },
+  "context/notes/invoice-work-done-nov2.md": {
+   "sha": "db056ab529d50f0cfeb4ad1a5342a9559afeab68",
+   "kind": "doc"
+  },
+  "context/notes/p1-filter-remediation-build-brief-dec4.md": {
+   "sha": "b2c8ab36d9bf101836fcd3088472cba200292744",
+   "kind": "doc"
+  },
+  "context/notes/quota-calm-oct29.md": {
+   "sha": "e7efbab277795cb9decb0dc2916cebf4aa8ba00a",
+   "kind": "doc"
+  },
+  "context/notes/str-verify-soft-oct29.md": {
+   "sha": "a68b759a67c3e9c73569fe5502e3aa2e122e825d",
+   "kind": "doc"
+  },
+  "context/notes/vendor-open-as-and-money-firewall-nov24.md": {
+   "sha": "c2d13cccf48872352482037bfcebe1b8ffea28b5",
+   "kind": "doc"
+  }
+ }
+}
