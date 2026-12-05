@@ -27732,7 +27732,7 @@ ${JSON.stringify(metrics, null, 2)}`;
   return { text, items };
 }
 
-async function deliverReview(env, metrics, proposal, days) {
+async function deliverReview(env, metrics, proposal, days, mintLine) {
   const cfg = await fetchConfig(env);
   // Weekly review delivery has its own gate, separate from the daily digest's digest_enabled
   // (Brett, Sep 17 2026: turn weekly review delivery on while the daily digest stays off — the
