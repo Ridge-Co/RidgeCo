@@ -44,7 +44,9 @@ jobs:
           git add context/DOC_AUDIT_LOG.md
           if ! git diff --cached --quiet; then
             git commit -m "Documentation audit run $(date -u +%Y-%m-%d)"
-            git push
+            # main requires the "guard" and "Unit tests" checks, so a direct push is refused (Dec 4 2026 failure).
+            # The run log lives on its own branch instead; the next run reads it back from there.
+            git push --force origin HEAD:refs/heads/doc-audit-log
           fi
 
       - name: Summary
