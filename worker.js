@@ -27779,7 +27779,10 @@ async function runWeeklyReview(env, opts) {
   }
   // Deliver first (gated), so the history row records the REAL outcome (reviewer NIT-1).
   let delivery = null;
-  if (opts.deliver) { try { delivery = await deliverReview(env, metrics, proposal, days); } catch (e) { delivery = { delivered: false, reason: 'error', error: String((e && e.message) || e).slice(0, 200) }; } }
+  // Queue #242: the Monday review carries one line about the idea mint (what was filed, or why not). A failed read says so in the line; it never blocks the review.
+  let mintLine = '';
+  if (opts.deliver && opts.trigger === 'cron') { try { mintLine = ideaMintReviewLine(((await sheetsRequest(env, 'GET', '/values/' + OPS_REVIEW_TAB)).values || []).slice(1).map(r => ({ Timestamp: r[1], Trigger: r[11], Proposal: r[9] })), Date.now()); } catch (e) { mintLine = 'Idea mint: could not read its record (' + String((e && e.message) || e).slice(0, 80) + ')'; } }
+  if (opts.deliver) { try { delivery = await deliverReview(env, metrics, proposal, days, mintLine); } catch (e) { delivery = { delivered: false, reason: 'error', error: String((e && e.message) || e).slice(0, 200) }; } }
   const deliveredCol = !opts.deliver ? 'no' : (delivery && delivery.delivered) ? 'yes' : ('attempted:' + ((delivery && delivery.reason) || 'failed'));
   let logged = false, loggedError = '';
   try {
