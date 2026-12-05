@@ -28565,7 +28565,7 @@ function ideaMintPlan(inp, queueRows, nowMs) {
 
 // Pure. Validates the AI's build-on answer. Returns an item or null.
 function ideaMintParseBuildOn(text) {
-  let j; try { j = JSON.parse(String(text || '').replace(/^```(?:json)?\s*|\s*```$/g, '').trim()); } catch (e) { return null; }   // the caller records "AI answer failed validation" as the skip reason, so this is reported, not swallowed
+  let j; try { j = JSON.parse(String(text || '').replace(/^```(?:json)?\s*|\s*```$/g, '').trim()); } catch (e) { return null; }   // silent-ok: the caller records "AI answer failed validation" as the skip reason
   if (!j || typeof j !== 'object') return null;
   const title = String(j.title || '').trim(), step = String(j.first_step || '').trim(), why = String(j.why || '').trim();
   if (title.length < 12 || step.length < 12 || why.length < 12) return null;
