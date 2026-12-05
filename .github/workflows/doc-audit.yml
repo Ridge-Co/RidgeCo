@@ -32,6 +32,15 @@ jobs:
         with:
           fetch-depth: 0    # full history — the script needs real git log, not a shallow clone
 
+      - name: Load the previous run log from branch doc-audit-log
+        run: |
+          if git ls-remote --exit-code --heads origin doc-audit-log > /dev/null; then
+            git fetch origin doc-audit-log
+            git checkout origin/doc-audit-log -- context/DOC_AUDIT_LOG.md
+          else
+            echo "No doc-audit-log branch yet (first run after Dec 5 2026); starting from main's log."
+          fi
+
       - name: Run the audit
         id: audit
         run: |
