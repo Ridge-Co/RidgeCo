@@ -519,6 +519,11 @@ let firstDelivery;
   eq('S: delivered', dels()[0].Status, 'Delivered');
   t('S: delivered text', /Delivered/.test(toAdmin()[toAdmin().length - 1].body) && r.json.brett_sms_sent === true);
   eq('L: delivered keeps the event, retitled', [r.json.calendar.action, /^Delivered:/.test(r.json.calendar.title)], ['update', true]);
+  {   // queue #264: the real intake hook seeds the appliance registry once, on the Delivered transition only
+    const ar = rowsOf('Asset_Registry');
+    t('R (#264): the Delivered email seeded exactly ONE registry row, linked by Source to this delivery', ar.length === 1 && ar[0].Source === 'delivery:' + id && ar[0].Confirmed_By === '', ar);
+    t('R (#264): the delivery notes say "Registry: seeded <id>" and the intake answer carries no registry warning', new RegExp('Registry: seeded ' + (ar[0] && ar[0].ID)).test(dels()[0].Delivery_Notes) && !(r.json.warnings || []).some(w => /registry/i.test(w)), { notes: dels()[0].Delivery_Notes, warnings: r.json.warnings });
+  }
   const t2 = twilio.length;
   r = await send('reschedule');
   t('F: a reschedule on a DELIVERED order is flagged to Brett and NOT applied', dels()[0].Status === 'Delivered' && dels()[0].Expected_Date === '2026-10-16' && twilio.length === t2 + 1 && /Delivery problem/.test(toAdmin()[toAdmin().length - 1].body) && /already Delivered/.test(r.json.detail), [r.json, toAdmin().slice(-1)]);
