@@ -1317,7 +1317,7 @@ const _hubWorkerCore = {
         if (path === '/trash/mark-skipped')       return await trashMarkSkipped(env, body);
         if (path === '/trash/unmark-skipped')     return await trashUnmarkSkipped(env, body);
         if (path === '/delivery/add')             return await deliveryAdd(env, body);
-        if (path === '/delivery/update')          return await updateRow(env, 'Deliveries', body.id, body.fields);
+        if (path === '/delivery/update')          return await deliveryUpdateSeeding(env, body);   // #264: same updateRow, plus a registry seed when Status becomes Delivered
         if (path === '/delivery/relay')           return await deliveryRelay(env, body);
         if (path === '/proposal/sign')            return await proposalSign(env, body);
         if (path === '/proposal/book')            return await proposalBook(env, body);
@@ -1365,6 +1365,7 @@ const _hubWorkerCore = {
         if (path === '/fi/read-label')            return await fiRoute(env, 'read-label', () => fiReadLabel(env, body));
         if (path === '/assets/read-nameplate')    return await assetRoute(env, 'read-nameplate', () => assetReadNameplate(env, body));   // #145 admin only, proposes, writes nothing
         if (path === '/assets/save')              return await assetRoute(env, 'save', () => assetSave(env, body));   // #145 admin only, writes one row + read-back
+        if (path === '/assets/seed-from-deliveries') return await assetRoute(env, 'seed-from-deliveries', () => assetSeedFromDeliveries(env, body));   // #264 admin only: back-fill + retry; preview_only writes nothing
         if (path === '/fi/transcribe/json')       return await fiRoute(env, 'transcribe-json', () => fiTranscribeJson(env, body));
         if (path === '/fi/issue-types/save')      return await fiRoute(env, 'issue-types-save', () => fiTypesSave(env, body));
         if (path === '/fi/issue-types/touch')     return await fiRoute(env, 'issue-types-touch', () => fiTypesTouch(env, body));
@@ -46370,6 +46371,13 @@ async function deliveryEmailIntake(env, body) {
       }
     }
 
+    // Queue #264: a delivery that just became Delivered seeds the appliance registry. assetSeedForDelivery never throws and never changes the delivery; a failure is
+    // reported (Needs Attention P2 + a "Registry: failed" note) and shows up here as a warning. Only the run that won the claim seeds, never a stale email or a dry run.
+    if (newStatus === 'Delivered' && statusChanged && !stale && !lostClaim) {
+      try { const seed = await assetSeedForDelivery(env, deliveryId, { cfg }); if (seed.warning) warnings.push(seed.warning); }
+      catch (e) { warnings.push('registry: seed threw: ' + String((e && e.message) || e).slice(0, 120)); await assetTelemetry(env, '/assets/seed-from-deliveries', false, 'intake hook threw for delivery ' + deliveryId + ': ' + String((e && e.message) || e)); }
+    }
+
     // ── Brett's text (one per event; never on a repeat) ──
     stage = 'brett-sms';
     let smsRes = '', brettSent = null;
@@ -55257,8 +55265,7 @@ async function assetSave(env, body) {
     if (String(u.Property_ID || '') !== propertyId) return fiErr(400, 'unit_property_mismatch', 'That unit does not belong to that property. Nothing was saved.');
   }
   // New, isolated tab: ensureTab creates it on first save. ensureColumns then adds any header a later version introduces (never reorders or deletes).
-  await ensureTab(env, ASSET_TAB, ASSET_HEADERS);
-  await ensureColumns(env, ASSET_TAB, ASSET_HEADERS);
+  await assetEnsureTab(env);
   const dup = assetFindDuplicate(await assetRows(env), propertyId, unitId, eq);
   if (dup && body.allow_duplicate !== true) return fiErr(409, 'duplicate', 'This looks like an asset already in the registry (' + dup.reason.replace(/_/g, ' ') + '). Nothing was saved. Send allow_duplicate:true to save it anyway.', { duplicate_of: dup });
   const now = new Date().toISOString();
@@ -55281,6 +55288,154 @@ async function assetList(env, url) {
   rows.sort((a, b) => String(a.Kind).localeCompare(String(b.Kind)) || Number(a.ID) - Number(b.ID));
   await assetTelemetry(env, '/assets/list', true, 'rows=' + rows.length);
   return json({ ok: true, count: rows.length, assets: rows });
+}
+// ── Queue #264 (Dec 4 2026): a delivery that becomes Delivered seeds this registry ─────────────────────────────────────────────────────────────────
+// WHY: the delivery watcher already parses the product (Deliveries.Item_Type + New_Make_Model) and links the property/unit, but nothing copied it here, so
+// the registry only filled by photographing a data plate or typing. Now the first "Delivered" (email or a manual save in deliveries.html) adds ONE
+// unconfirmed row (Source 'delivery:<Deliveries.ID>', Warranty_Start = delivery date, Confirmed_By blank). No new columns anywhere: the link lives on THIS
+// tab (Source) and the human-readable result is one appended line in the delivery's Delivery_Notes ("Registry: seeded 12" / "linked 7" / "skipped: ..." /
+// "failed: ..."). Config asset_seed_from_delivery = FALSE turns it off (blank / anything else = on). A failure NEVER changes what the delivery did: it is reported
+// (Needs Attention P2 + telemetry + a "Registry: failed" note) and the intake / save carries on. POST /assets/seed-from-deliveries is the back-fill and the retry path.
+const ASSET_DELIVERY_KIND = { 'Refrigerator': 'refrigerator', 'Range': 'range', 'Dishwasher': 'dishwasher', 'Washer': 'washer', 'Dryer': 'dryer', 'Microwave': 'microwave', 'Water heater': 'water_heater' };
+// ensureTab creates the tab on first use, ensureColumns adds any header a later version introduces. One pair for assetSave and the seed (no new ensureTab call site).
+async function assetEnsureTab(env) {
+  await ensureTab(env, ASSET_TAB, ASSET_HEADERS);
+  await ensureColumns(env, ASSET_TAB, ASSET_HEADERS);
+}
+// Pure. Delivery row -> { ok, eq, source, date } or { ok:false, reason }. opts: { brands, caseSensitive, fallbackDate }. Splits a leading known brand off New_Make_Model.
+function assetFromDelivery(d, opts) {
+  d = d || {}; opts = opts || {};
+  const kind = ASSET_DELIVERY_KIND[String(d.Item_Type || '').trim()];
+  if (!kind) return { ok: false, reason: 'item type is not an appliance kind' };
+  if (!String(d.Property_ID || '').trim()) return { ok: false, reason: 'no property on the delivery' };
+  const mm = String(d.New_Make_Model || '').replace(/\s+/g, ' ').trim();
+  if (!mm) return { ok: false, reason: 'no make/model' };
+  const cs = new Set((opts.caseSensitive || []).map(b => String(b)));
+  const brand = (opts.brands || []).slice().sort((a, b) => b.length - a.length).find(b => {
+    const head = mm.slice(0, b.length);
+    const hit = cs.has(b) ? head === b : head.toLowerCase() === String(b).toLowerCase();
+    return hit && (mm.length === b.length || /[\s\-]/.test(mm.charAt(b.length)));
+  }) || '';
+  const model = (brand ? mm.slice(brand.length) : mm).replace(/^[\s\-]+/, '').trim();
+  const eq = fiNormalizeEquipment({ kind, brand: brand ? mm.slice(0, brand.length) : '', model, notes: [String(d.Store || '').trim(), String(d.Order_Number || '').trim() ? 'order ' + String(d.Order_Number).trim() : ''].filter(Boolean).join(' ') });
+  if (!eq || (!eq.brand && !eq.model)) return { ok: false, reason: 'no make/model' };
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(d.Expected_Date || '').trim()) ? String(d.Expected_Date).trim() : (/^\d{4}-\d{2}-\d{2}$/.test(String(opts.fallbackDate || '')) ? opts.fallbackDate : '');
+  return { ok: true, eq, source: 'delivery:' + String(d.ID || ''), date };
+}
+// IO. One delivery row -> { status: 'seeded'|'linked'|'already'|'skipped'|'would_seed'|'failed', asset_id?, reason? }. opts: { cfg, rows, dry }. Never edits an existing registry row.
+async function assetSeedFromDelivery(env, d, opts) {
+  opts = opts || {};
+  const cfg = opts.cfg || await fetchConfig(env);
+  if (String((cfg && cfg.asset_seed_from_delivery) || '').trim().toUpperCase() === 'FALSE') return { status: 'skipped', reason: 'switch off' };
+  const m = assetFromDelivery(d, { brands: DEP.brands, caseSensitive: DEP.caseSensitiveBrands, fallbackDate: deliveryEtDate(d && d.Last_Event_At) });
+  if (!m.ok) return { status: 'skipped', reason: m.reason };
+  const propertyId = String(d.Property_ID).trim(), unitId = String(d.Unit_ID || '').trim();
+  const [props, units] = await Promise.all([fetchTab(env, 'Properties'), unitId ? fetchTab(env, 'Units') : Promise.resolve([])]);
+  if (!props.some(p => String(p.ID) === propertyId)) return { status: 'skipped', reason: 'property ' + propertyId + ' not found' };
+  if (unitId) {
+    const u = units.find(x => String(x.ID) === unitId);
+    if (!u) return { status: 'skipped', reason: 'unit ' + unitId + ' not found' };
+    if (String(u.Property_ID || '') !== propertyId) return { status: 'skipped', reason: 'unit does not belong to the property' };
+  }
+  const rows = opts.rows || await assetRows(env);
+  const same = rows.find(r => String(r.Source || '') === m.source);                       // any row, active or not: this delivery was already handled
+  if (same) return { status: 'already', asset_id: String(same.ID) };
+  const dup = assetFindDuplicate(rows, propertyId, unitId, m.eq);
+  if (dup) return { status: 'linked', asset_id: String(dup.id) };                         // the unit already holds this appliance: no twin, existing row untouched
+  const older = rows.find(r => r.Active !== 'FALSE' && String(r.Property_ID) === propertyId && String(r.Unit_ID || '') === unitId && r.Kind === m.eq.kind);
+  const now = new Date().toISOString();
+  const rec = { Property_ID: propertyId, Unit_ID: unitId, Kind: m.eq.kind, Source: m.source, Confirmed_By: '', Confirmed_At: '', Warranty_Start: m.date, Created_At: now };
+  for (const [k, colName] of Object.entries(ASSET_CAP)) if (m.eq[k]) rec[colName] = m.eq[k];
+  if (older) rec.Notes = ((rec.Notes ? rec.Notes + ' | ' : '') + 'may replace asset ' + older.ID).slice(0, 600);   // flag only: the old row stays active
+  if (opts.dry) return { status: 'would_seed', replaces: older ? String(older.ID) : '' };
+  await assetEnsureTab(env);
+  const addResp = await addRow(env, ASSET_TAB, rec);
+  let added = null; try { added = await addResp.json(); } catch (e) { added = null; }
+  if (!addResp.ok || !added || !added.id) return { status: 'failed', reason: 'the registry did not accept the row' };
+  invalidateTabCache(ASSET_TAB);
+  const back = (await assetRows(env)).find(r => String(r.ID) === String(added.id));
+  const ok = !!back && back.Kind === m.eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (m.eq.brand || '') && (back.Model || '') === (m.eq.model || '') && back.Source === m.source;
+  if (!ok) return { status: 'failed', reason: 'not confirmed: the row did not read back as written (id ' + added.id + ')' };
+  return { status: 'seeded', asset_id: String(added.id) };
+}
+// IO. The one entry point both call sites (email intake, manual save) and the back-fill use. NEVER throws and never changes the delivery itself: it re-reads the
+// row, seeds, appends one "Registry: ..." line to Delivery_Notes (not for 'already', so repeats write nothing), and reports any failure loudly.
+async function assetSeedForDelivery(env, deliveryId, opts) {
+  opts = opts || {};
+  const out = { status: 'failed', reason: '', warning: '' };
+  const fail = async (what, e) => {
+    const msg = String((e && e.message) || e || what).slice(0, 200);
+    out.status = 'failed'; out.reason = msg; out.warning = 'registry: ' + what + ': ' + msg;
+    await assetTelemetry(env, '/assets/seed-from-deliveries', false, 'delivery ' + deliveryId + ' ' + what + ': ' + msg);
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'asset_seed_from_delivery', ref: 'delivery ' + deliveryId, severity: 'P2', message: 'The appliance registry could not be seeded from delivery ' + deliveryId + ' (' + what + '): ' + msg + '. The delivery itself was not changed. Retry with POST /assets/seed-from-deliveries.' }); }
+    catch (e2) { out.warning += ' (and the failure report itself failed: ' + String((e2 && e2.message) || e2).slice(0, 80) + ')'; }
+  };
+  let d = null;
+  try {
+    invalidateTabCache('Deliveries');
+    d = (await fetchTab(env, 'Deliveries')).find(x => String(x.ID) === String(deliveryId));
+    if (!d) throw new Error('delivery ' + deliveryId + ' was not found');
+    if (d.Status !== 'Delivered') return Object.assign(out, { status: 'skipped', reason: 'delivery is not Delivered' });
+    Object.assign(out, await assetSeedFromDelivery(env, d, { cfg: opts.cfg, dry: opts.dry }));
+  } catch (e) { await fail('seed', e); }
+  if (out.status === 'failed' && !out.warning) await fail('seed', new Error(out.reason || 'failed'));
+  if (opts.dry) return out;
+  if (out.status === 'seeded' || out.status === 'linked' || out.status === 'skipped' || out.status === 'failed') {
+    const label = out.status === 'seeded' ? 'seeded ' + out.asset_id : out.status === 'linked' ? 'linked to asset ' + out.asset_id : out.status + ': ' + (out.reason || '');
+    const line = 'Registry: ' + label;
+    if (d && String(d.Delivery_Notes || '').indexOf(line) < 0) {   // the same line is never written twice (back-fill / retry stay quiet)
+      try { await updateRowVerified(env, 'Deliveries', d.ID, { Delivery_Notes: deliveryNoteAppend(d.Delivery_Notes, line, new Date().toISOString()) }); }
+      catch (e) { out.warning = (out.warning ? out.warning + ' | ' : '') + 'registry note not saved: ' + String((e && e.message) || e).slice(0, 100); await assetTelemetry(env, '/assets/seed-from-deliveries', false, 'delivery ' + deliveryId + ' note not saved: ' + String((e && e.message) || e)); }
+    }
+  }
+  if (out.status !== 'failed') await assetTelemetry(env, '/assets/seed-from-deliveries', true, 'delivery ' + deliveryId + ' ' + out.status + (out.asset_id ? ' asset=' + out.asset_id : '') + (out.reason ? ' (' + out.reason + ')' : ''));
+  return out;
+}
+// POST /assets/seed-from-deliveries { preview_only?: bool, limit?: n }  admin only. Back-fill AND retry path for 'failed' rows. preview_only writes nothing.
+async function assetSeedFromDeliveries(env, body) {
+  body = body || {};
+  const preview = body.preview_only === true;
+  const limit = Math.max(1, Math.min(100, parseInt(body.limit, 10) || 25));
+  const cfg = await fetchConfig(env);
+  const deliveries = (await fetchTab(env, 'Deliveries')).filter(d => d.Status === 'Delivered' && d.Active !== 'FALSE');
+  const rows = await assetRows(env);
+  const results = []; let applied = 0, wouldSeed = 0;
+  for (const d of deliveries) {
+    const base = { delivery_id: String(d.ID) };
+    if (!preview && isStaging(env) && !/^TEST-/i.test(String(d.Order_Number || ''))) { results.push(Object.assign(base, { would: 'skip: staging only touches TEST- orders' })); continue; }
+    let r;
+    try { r = await assetSeedFromDelivery(env, d, { cfg, rows, dry: true }); }
+    catch (e) { r = { status: 'failed', reason: String((e && e.message) || e).slice(0, 160) }; }
+    if (r.status === 'would_seed') wouldSeed++;
+    if (preview || r.status === 'already' || r.status === 'failed' || (r.status === 'would_seed' && applied >= limit)) {
+      results.push(Object.assign(base, { would: r.status === 'would_seed' ? (preview ? 'seed' : 'skip: over the limit of ' + limit + ' per call (run again)') : r.status === 'linked' ? 'link' : r.status === 'already' ? 'already' : r.status === 'failed' ? 'failed: ' + r.reason : 'skip: ' + r.reason }));
+      continue;
+    }
+    if (r.status === 'skipped' || r.status === 'linked' || r.status === 'would_seed') {
+      const real = await assetSeedForDelivery(env, d.ID, { cfg });
+      if (r.status === 'would_seed') applied++;
+      results.push(Object.assign(base, { result: real.status, asset_id: real.asset_id || '', reason: real.reason || '', warning: real.warning || undefined }));
+    }
+  }
+  await assetTelemetry(env, '/assets/seed-from-deliveries', true, (preview ? 'preview' : 'apply') + ' deliveries=' + deliveries.length + ' would_seed=' + wouldSeed + ' applied=' + applied);
+  return json({ ok: true, preview_only: preview, delivered_rows: deliveries.length, would_seed: wouldSeed, applied, limit, results });
+}
+// POST /delivery/update (deliveries.html sends the whole form). Same updateRow call and the SAME response as before; the only addition (queue #264) is that when
+// the save moves Status to Delivered the appliance registry is seeded. The seed never throws into the save (assetSeedForDelivery reports its own failures).
+async function deliveryUpdateSeeding(env, body) {
+  const wantsSeed = !!(body && body.fields && body.fields.Status === 'Delivered');
+  let priorStatus = null;
+  if (wantsSeed) {
+    try { const p = (await fetchTab(env, 'Deliveries')).find(x => String(x.ID) === String(body.id)); priorStatus = p ? String(p.Status || '') : null; }
+    catch (e) { await assetTelemetry(env, '/delivery/update', false, 'registry seed: could not read the prior status of delivery ' + body.id + ': ' + String((e && e.message) || e)); }   // unknown prior status: still try, the seed is idempotent
+  }
+  const res = await updateRow(env, 'Deliveries', body.id, body.fields);
+  if (wantsSeed && priorStatus !== 'Delivered') {
+    let saved = false;
+    try { const j = await res.clone().json(); saved = !!(j && j.success === true); } catch (e) { saved = false; }   // silent-ok: no saved update means no registry seed
+    if (saved) { try { await assetSeedForDelivery(env, body.id, {}); } catch (e) { await assetTelemetry(env, '/delivery/update', false, 'registry seed threw for delivery ' + body.id + ': ' + String((e && e.message) || e)); } }
+  }
+  return res;
 }
 // ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
 
