@@ -1,0 +1,182 @@
+{
+ "pr": "720",
+ "head_ref": "feat/asset-seed-delivery",
+ "base_ref": "main",
+ "base_sha": "1aa25b633c3423d0fca7368151272794c9774cf6",
+ "head_sha": "49fda47b36a6064e281d34fe18903dc5b68aaad9",
+ "merge_base": "1aa25b633c3423d0fca7368151272794c9774cf6",
+ "files": [
+  {
+   "path": "context/notes/20261204-asset-seed-delivery.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/asset-seed-delivery.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/delivery-email-intake.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1473
+     ],
+     "new_lines": [
+      222,
+      1474
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1320,
+       "end": 1320
+      },
+      {
+       "side": "new",
+       "start": 1320,
+       "end": 1320
+      },
+      {
+       "side": "old",
+       "start": 1367,
+       "end": 1367
+      },
+      {
+       "side": "new",
+       "start": 1368,
+       "end": 1368
+      }
+     ]
+    },
+    {
+     "qualified": "assetEnsureTab",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      55301,
+      55304
+     ]
+    },
+    {
+     "qualified": "assetFromDelivery",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      55306,
+      55324
+     ]
+    },
+    {
+     "qualified": "assetSave",
+     "kind": "function",
+     "old_lines": [
+      55246,
+      55277
+     ],
+     "new_lines": [
+      55254,
+      55284
+     ]
+    },
+    {
+     "qualified": "assetSeedForDelivery",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      55363,
+      55393
+     ]
+    },
+    {
+     "qualified": "assetSeedFromDeliveries",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      55395,
+      55422
+     ]
+    },
+    {
+     "qualified": "assetSeedFromDelivery",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      55326,
+      55360
+     ]
+    },
+    {
+     "qualified": "deliveryEmailIntake",
+     "kind": "function",
+     "old_lines": [
+      46081,
+      46445
+     ],
+     "new_lines": [
+      46082,
+      46453
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 46372,
+       "end": 46372
+      },
+      {
+       "side": "new",
+       "start": 46374,
+       "end": 46380
+      }
+     ]
+    },
+    {
+     "qualified": "deliveryUpdateSeeding",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      55425,
+      55439
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 719,
+   "head_sha": "43882b16de38799da339d289f2ac7dd6d7d718d7",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 717,
+   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-05T03:45:23.168Z"
+}
