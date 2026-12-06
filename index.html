@@ -3406,7 +3406,7 @@ function openWODetail(woId) {
   else { if (bgIsOpenForDup(wo)) addBtn('⧉ Duplicate','secondary',function(){openDupModal(woId);}); addBtn('✂ Split','secondary',function(){openSplitModal(woId);}); addBtn('🗑 Void / Hide','danger',function(){openVoidModal(woId);}); }
   openModal('modal-wo-detail');
   fuRenderCard(woId);
-  try { loadWarrantyBanner(woId); } catch (eW) { /* #249: supplemental notice; the WO detail still opens */ }
+  try { loadWarrantyBanner(woId); } catch (eW) { console.error('warranty notice failed:', eW); }   // silent-ok: supplemental notice, the WO detail still opens
   // Inject photo section after modal opens (deferred so modal always shows)
   setTimeout(function(){
     try {
