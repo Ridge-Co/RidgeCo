@@ -737,6 +737,7 @@ const _hubWorkerCore = {
         if (path === '/stale-wos')              return await staleWos(env, url);
         if (path === '/repeat-units')           return await repeatUnitsResponse(env, url);   // #250 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
+        if (path === '/assets/warranty-check')  return await assetRoute(env, 'warranty-check', () => assetWarrantyCheck(env, url));   // #249 admin only (not in ROLE_SCOPES), read-only
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
         if (path === '/qb/test')                return await qbTest(env);
         if (path === '/gmail/test')             return await gmailTest(env, url);
@@ -55247,6 +55248,8 @@ async function assetSave(env, body) {
   body = body || {};
   const eq = fiNormalizeEquipment(body.equipment);   // never trust the shape the client sent
   if (!eq) return fiErr(400, 'empty', 'Nothing worth saving: fill in at least one detail (brand, model, serial...).');
+  const wIn = assetWarrantyInput(body);   // #249: both or neither; validated BEFORE any write
+  if (!wIn.ok) return fiErr(400, wIn.code, wIn.msg);
   const propertyId = String(body.property_id || '').trim(), unitId = String(body.unit_id || '').trim();
   if (!propertyId) return fiErr(400, 'bad_request', 'property_id is required.');
   const [props, units] = await Promise.all([fetchTab(env, 'Properties'), unitId ? fetchTab(env, 'Units') : Promise.resolve([])]);
@@ -55264,13 +55267,14 @@ async function assetSave(env, body) {
   const now = new Date().toISOString();
   const rec = { Property_ID: propertyId, Unit_ID: unitId, Kind: eq.kind, Source: body.source === 'manual' ? 'manual' : 'nameplate_ocr', Photo_Drive_File_ID: fiStr(body.photo_drive_file_id, 80), Confirmed_By: fiStr(body.confirmed_by, 60) || 'admin', Confirmed_At: now, Created_At: now };
   for (const [k, colName] of Object.entries(ASSET_CAP)) if (eq[k]) rec[colName] = eq[k];
+  if (wIn.start) { rec.Warranty_Start = wIn.start; rec.Warranty_Months = String(wIn.months); }
   const addResp = await addRow(env, ASSET_TAB, rec);
   let added = null; try { added = await addResp.json(); } catch (e) { added = null; }
   if (!addResp.ok || !added || !added.id) { await assetTelemetry(env, '/assets/save', false, 'add_failed'); return fiErr(502, 'not_saved', 'The registry did not accept the row. Nothing was saved. Retry; if it repeats, tell Brett.'); }
   // Read it back by ID from a fresh read; only then say ok (FEATURE_LOG rules 6/19, "verify the write").
   invalidateTabCache(ASSET_TAB);
   const back = (await assetRows(env)).find(r => String(r.ID) === String(added.id));
-  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '');
+  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '') && (back.Warranty_Start || '') === (wIn.start || '') && (back.Warranty_Months || '') === (wIn.start ? String(wIn.months) : '');
   if (!same) { await assetTelemetry(env, '/assets/save', false, 'read_back_mismatch id=' + added.id); return fiErr(502, 'not_confirmed', 'The row was sent but could not be confirmed in the registry. Do not assume it saved: check the list, then retry if it is missing.', { id: added.id }); }
   await assetTelemetry(env, '/assets/save', true, 'saved id=' + added.id + ' kind=' + eq.kind);
   return json({ ok: true, id: added.id, row: back });
@@ -55281,6 +55285,107 @@ async function assetList(env, url) {
   rows.sort((a, b) => String(a.Kind).localeCompare(String(b.Kind)) || Number(a.ID) - Number(b.ID));
   await assetTelemetry(env, '/assets/list', true, 'rows=' + rows.length);
   return json({ ok: true, count: rows.length, assets: rows });
+}
+// ── #249 WARRANTY FLAG, PHASE 1 of 2 (Ops_Build_Queue #249, Dec 5 2026). Registry columns Warranty_Start / Warranty_Months already exist (#145 reserved them).
+// Phase 1 = pure date math + kind guess + ONE read-only admin route + warranty fields on /assets/save. It WARNS, it never blocks a dispatch (B18).
+//   GET /assets/warranty-check?wo_id=   (or ?property_id=&unit_id=)   admin only, not in PUBLIC_PATHS / ROLE_SCOPES / HUB_PROD_WRITE_PATHS. Writes nothing.
+// Fail-closed on the money-adjacent side: a missing or unreadable date is `unknown` (no banner), never a false "covered". The check itself failing is
+// an error the Hub screen shows with Retry, never an empty "no warranty" (C3/C5).
+const ASSET_WARRANTY_MAX_MONTHS = 240;
+// 'YYYY-MM-DD...' or 'M/D/YYYY' -> 'YYYY-MM-DD' for a REAL calendar date, else ''.
+function assetIsoDate(s) {
+  s = String(s == null ? '' : s).trim();
+  let y, m, d, mt;
+  if ((mt = /^(\d{4})-(\d{2})-(\d{2})(?:$|[T\s])/.exec(s))) { y = +mt[1]; m = +mt[2]; d = +mt[3]; }
+  else if ((mt = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s))) { m = +mt[1]; d = +mt[2]; y = +mt[3]; }
+  else return '';
+  if (y < 1990 || y > 2200 || m < 1 || m > 12 || d < 1) return '';
+  const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (d > dim) return '';
+  return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
+// start + N months; a day that does not exist in the target month clamps to its last day (2024-02-29 + 12 = 2025-02-28; 2026-01-31 + 1 = 2026-02-28).
+function assetAddMonths(iso, months) {
+  const y = +iso.slice(0, 4), m = +iso.slice(5, 7), d = +iso.slice(8, 10);
+  const t = (m - 1) + months, ny = y + Math.floor(t / 12), nm = ((t % 12) + 12) % 12;
+  const dim = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+  return ny + '-' + String(nm + 1).padStart(2, '0') + '-' + String(Math.min(d, dim)).padStart(2, '0');
+}
+// PURE. Covered through the anniversary day itself (start 2026-03-04 + 12 months: active up to and including 2027-03-04, expired on 2027-03-05).
+// -> { state: 'active'|'expired'|'unknown', until: 'YYYY-MM-DD'|'', days_left: number|null }
+function assetWarrantyStatus(asset, todayIso) {
+  const unknown = { state: 'unknown', until: '', days_left: null };
+  const start = assetIsoDate(asset && asset.Warranty_Start), today = assetIsoDate(todayIso);
+  const mraw = String(asset && asset.Warranty_Months != null ? asset.Warranty_Months : '').trim();
+  if (!start || !today || !/^\d{1,3}$/.test(mraw)) return unknown;
+  const months = +mraw;
+  if (months < 1 || months > ASSET_WARRANTY_MAX_MONTHS) return unknown;
+  const until = assetAddMonths(start, months);
+  const days = Math.round((Date.parse(until + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 86400000);
+  return { state: days >= 0 ? 'active' : 'expired', until, days_left: days };
+}
+// PURE. Which registry kinds does this work-order text talk about? English plus the Spanish words tenants use. [] = no guess (the caller then shows ALL covered assets for the unit).
+const ASSET_KIND_WORDS = [
+  ['refrigerator', /\b(fridge|refrigerator|refrigerador|freezer|congelador|nevera|ice maker)\b/],
+  ['range', /\b(stove|range|oven|cooktop|burner|estufa|horno)\b/],
+  ['dishwasher', /\b(dishwasher|lavaplatos|lavavajillas)\b/],
+  ['microwave', /\b(microwave|microondas)\b/],
+  ['washer', /\b(washer|washing machine|lavadora)\b/],
+  ['dryer', /\b(dryer|secadora)\b/],
+  ['disposal', /\b(disposal|triturador)\b/],
+  ['water_heater', /\b(water heater|hot water|calentador|agua caliente)\b/],
+  ['furnace', /\b(furnace|no heat|heating|calefaccion)\b/],
+  ['heat_pump', /\b(heat pump|no heat|heating|calefaccion|a\/c|air condition\w*|central air|no cool\w*|aire acondicionado)\b/],
+  ['boiler', /\b(boiler|radiator|caldera|no heat|heating)\b/],
+  ['central_ac', /\b(a\/c|ac unit|air condition\w*|central air|no cool\w*|aire acondicionado)\b/],
+  ['electrical_panel', /\b(breaker|breaker box|electrical panel|fuse box|panel box)\b/],
+];
+function assetKindsForText(text) {
+  const t = String(text == null ? '' : text).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const out = [];
+  for (const [kind, re] of ASSET_KIND_WORDS) if (re.test(t)) out.push(kind);
+  return out;
+}
+// Validates the optional warranty pair on /assets/save. Both or neither. -> { ok, start, months } | { ok:false, code, msg }
+function assetWarrantyInput(body) {
+  const hasS = body && body.warranty_start != null && String(body.warranty_start).trim() !== '';
+  const hasM = body && body.warranty_months != null && String(body.warranty_months).trim() !== '';
+  if (!hasS && !hasM) return { ok: true, start: '', months: 0 };
+  if (!hasS || !hasM) return { ok: false, code: 'warranty_incomplete', msg: 'Send both warranty_start (a date) and warranty_months (1 to ' + ASSET_WARRANTY_MAX_MONTHS + '), or neither. Nothing was saved.' };
+  const start = assetIsoDate(body.warranty_start);
+  if (!start) return { ok: false, code: 'warranty_bad_date', msg: 'warranty_start must be a real date like 2026-03-04. Nothing was saved.' };
+  const mraw = String(body.warranty_months).trim();
+  if (!/^\d{1,3}$/.test(mraw) || +mraw < 1 || +mraw > ASSET_WARRANTY_MAX_MONTHS) return { ok: false, code: 'warranty_bad_months', msg: 'warranty_months must be a whole number from 1 to ' + ASSET_WARRANTY_MAX_MONTHS + '. Nothing was saved.' };
+  return { ok: true, start, months: +mraw };
+}
+const assetEasternToday = (now) => (now || new Date()).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+// READ-ONLY. Active-warranty assets for the unit a work order is about (plus property-level assets with a blank Unit_ID). With a wo_id the unit and the
+// words come from the WO row itself (never from the page). If the words point at specific kinds and some covered asset matches, only those are returned;
+// otherwise ALL covered assets for the unit (a wider reminder beats a missed one).
+async function assetWarrantyCheck(env, url, now) {
+  let pid = String(url.searchParams.get('property_id') || '').trim(), uid = String(url.searchParams.get('unit_id') || '').trim(), text = '';
+  const woId = String(url.searchParams.get('wo_id') || '').trim();
+  if (woId) {
+    const wo = (await fetchTab(env, 'Work_Orders')).find(w => String(w.ID) === woId);
+    if (!wo) return fiErr(404, 'wo_not_found', 'No work order with that id.');
+    pid = String(wo.Property_ID || '').trim(); uid = String(wo.Unit_ID || '').trim();
+    text = [wo.Description, wo.Trade, wo.Title, wo.Category].filter(Boolean).join(' ');
+  }
+  if (!pid) return fiErr(400, 'bad_request', 'wo_id (or property_id) is required.');
+  const today = assetEasternToday(now);
+  const rows = (await assetRows(env)).filter(r => r.Active !== 'FALSE' && String(r.Property_ID) === pid && (String(r.Unit_ID || '') === uid || !String(r.Unit_ID || '')));
+  const withStatus = rows.map(r => ({ r, s: assetWarrantyStatus(r, today) }));
+  const covered = withStatus.filter(x => x.s.state === 'active');
+  const unknown_count = withStatus.filter(x => x.s.state === 'unknown').length;
+  const kinds = assetKindsForText(text);
+  const hit = kinds.length ? covered.filter(x => kinds.includes(x.r.Kind)) : [];
+  const chosen = hit.length ? hit : covered;
+  const assets = chosen.map(({ r, s }) => ({
+    id: r.ID, kind: r.Kind, kind_label: (FI_EQUIP_KINDS[r.Kind] && FI_EQUIP_KINDS[r.Kind].label) || 'Equipment', brand: r.Brand || '', model: r.Model || '',
+    serial_last4: assetNormSerial(r.Serial).slice(-4), warranty_start: assetIsoDate(r.Warranty_Start), warranty_months: Number(r.Warranty_Months), until: s.until, days_left: s.days_left,
+  }));
+  assets.sort((a, b) => a.days_left - b.days_left || Number(a.id) - Number(b.id));
+  return json({ ok: true, today, wo_id: woId || null, property_id: pid, unit_id: uid, matched_by: hit.length ? 'kind' : 'all_for_unit', kinds_guessed: kinds, unknown_count, count: assets.length, assets });
 }
 // ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
 

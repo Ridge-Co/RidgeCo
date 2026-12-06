@@ -3001,7 +3001,7 @@ function openWODetail(woId) {
     _stStatuses.map(function(s){ return '<option value="'+s+'"'+(s===wo.Status?' selected':'')+'>→ '+s+'</option>'; }).join('') +
     '</select>' +
     '</div>';
-  document.getElementById('detail-body').innerHTML = stickyBar + '<div id="fu-card" style="margin-bottom:6px"></div>' + intakeDetailHTML(wo) + triageDetailHTML(wo) + propHtml +
+  document.getElementById('detail-body').innerHTML = stickyBar + '<div id="fu-card" style="margin-bottom:6px"></div><div id="warranty-slot"></div>' + intakeDetailHTML(wo) + triageDetailHTML(wo) + propHtml +
     '<div style="margin-bottom:14px">' +
     '<div style="color:var(--muted);font-size:10px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:6px">DESCRIPTION</div>' +
     '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:12px;font-size:13px;line-height:1.7;white-space:pre-wrap;word-break:break-word" class="wo-detail-desc">' +
@@ -3406,6 +3406,7 @@ function openWODetail(woId) {
   else { if (bgIsOpenForDup(wo)) addBtn('⧉ Duplicate','secondary',function(){openDupModal(woId);}); addBtn('✂ Split','secondary',function(){openSplitModal(woId);}); addBtn('🗑 Void / Hide','danger',function(){openVoidModal(woId);}); }
   openModal('modal-wo-detail');
   fuRenderCard(woId);
+  try { loadWarrantyBanner(woId); } catch (eW) { console.error('warranty notice failed:', eW); }   // silent-ok: supplemental notice, the WO detail still opens
   // Inject photo section after modal opens (deferred so modal always shows)
   setTimeout(function(){
     try {
@@ -12883,6 +12884,47 @@ function generateEstimateDoc(woId) {
 // ══════════════════════════════════════════════════════════════
 
 // Load nearby WOs into WO detail panel
+// #249 warranty flag, Phase 1: a read-only amber notice at the top of the admin work-order detail. It WARNS, it never blocks a dispatch (B18) and has no
+// button that commits anything. An error is its own grey state with Retry; a failed check is never shown as "no warranty" (C3/C5).
+function warrantyBannerFmtDate(iso) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+  if (!m) return iso || '';
+  return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2] - 1] + ' ' + (+m[3]) + ', ' + m[1];
+}
+function warrantyBannerHtml(stateName, data, woId) {
+  data = data || {};
+  if (stateName === 'loading') return '<div style="color:var(--muted);font-size:13px;margin-bottom:10px">Checking warranty…</div>';
+  if (stateName === 'error') {
+    return '<div role="alert" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px;color:var(--muted)">' +
+      '<span>Could not check warranty' + (data.message ? ' (' + esc(String(data.message).slice(0, 120)) + ')' : '') + '</span>' +
+      '<button class="btn small secondary" style="min-height:44px;font-size:15px;padding:0 16px" onclick="loadWarrantyBanner(\'' + esc(woId) + '\',true)">Retry</button></div>';
+  }
+  var assets = (data.assets || []);
+  if (!assets.length) return '';
+  var lines = assets.map(function (a) {
+    return '<div class="wr-line" style="margin-top:4px">' + esc((a.brand ? a.brand + ' ' : '') + (a.kind_label || 'Equipment')) +
+      (a.serial_last4 ? ' (serial …' + esc(a.serial_last4) + ')' : '') + ' until ' + esc(warrantyBannerFmtDate(a.until)) + '.</div>';
+  }).join('');
+  return '<div role="status" style="background:#fdf2e2;border:1px solid var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:14px;color:#8a4b00;line-height:1.4">' +
+    '<div style="font-weight:700">May be under warranty</div>' + lines + '<div style="margin-top:6px">Verify before a paid repair.</div></div>';
+}
+function loadWarrantyBanner(woId, isRetry) {
+  var slot = document.getElementById('warranty-slot');
+  if (!slot) return;
+  slot.setAttribute('data-wo', String(woId));
+  slot.innerHTML = warrantyBannerHtml('loading', {}, woId);
+  var stale = function () { return slot.getAttribute('data-wo') !== String(woId) || !document.body.contains(slot); };   // another WO was opened meanwhile
+  // A retry adds a throwaway parameter so api()'s short GET cache cannot hand back the failed answer.
+  api('GET', '/assets/warranty-check?wo_id=' + encodeURIComponent(woId) + (isRetry ? '&retry=' + Date.now() : '')).then(function (res) {
+    if (stale()) return;
+    if (!res || res.ok !== true) { slot.innerHTML = warrantyBannerHtml('error', { message: (res && (res.message || res.error)) || 'no answer' }, woId); return; }
+    slot.innerHTML = warrantyBannerHtml('ok', res, woId);
+  }).catch(function (e) {
+    if (stale()) return;
+    slot.innerHTML = warrantyBannerHtml('error', { message: (e && e.message) || 'network error' }, woId);
+  });
+}
+
 function loadHubNearbyWOs(woId, detailBody) {
   var holder = document.getElementById('nearby-wo-' + woId);
   if (!holder) {
