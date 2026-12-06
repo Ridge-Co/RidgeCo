@@ -3,7 +3,7 @@
  "head_ref": "feat/queue-249-warranty-flag",
  "base_ref": "main",
  "base_sha": "2c447bac95b2738dd62ce97393e0687507044d0b",
- "head_sha": "8b393ae32d61f21dd67114d20909b3f79f2a17d9",
+ "head_sha": "d6a25afe178b66c2da974807e4b52356dbdbbded",
  "merge_base": "2c447bac95b2738dd62ce97393e0687507044d0b",
  "files": [
   {
@@ -227,5 +227,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-06T03:31:13.915Z"
+ "built_at": "2026-12-06T03:33:51.332Z"
 }
