@@ -55266,6 +55266,7 @@ async function assetSave(env, body) {
   const now = new Date().toISOString();
   const rec = { Property_ID: propertyId, Unit_ID: unitId, Kind: eq.kind, Source: body.source === 'manual' ? 'manual' : 'nameplate_ocr', Photo_Drive_File_ID: fiStr(body.photo_drive_file_id, 80), Confirmed_By: fiStr(body.confirmed_by, 60) || 'admin', Confirmed_At: now, Created_At: now };
   for (const [k, colName] of Object.entries(ASSET_CAP)) if (eq[k]) rec[colName] = eq[k];
+  if (wIn.start) { rec.Warranty_Start = wIn.start; rec.Warranty_Months = String(wIn.months); }
   const addResp = await addRow(env, ASSET_TAB, rec);
   let added = null; try { added = await addResp.json(); } catch (e) { added = null; }
   if (!addResp.ok || !added || !added.id) { await assetTelemetry(env, '/assets/save', false, 'add_failed'); return fiErr(502, 'not_saved', 'The registry did not accept the row. Nothing was saved. Retry; if it repeats, tell Brett.'); }
