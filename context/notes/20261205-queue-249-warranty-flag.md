@@ -1,4 +1,4 @@
-# WARRANTY FLAG, PHASE 1 of 2 (queue #249) — Dec 5 2026 — PR into main, head `feat/queue-249-warranty-flag` (cut from main tip 2c447ba), merged: no
+# WARRANTY FLAG, PHASE 1 of 2 (queue #249) — Dec 5 2026 — PR #722 into main, head `feat/queue-249-warranty-flag` (cut from main tip 2c447ba), merged: no
 
 ## CURRENT
 **Status: built, unit-tested, waiting for Brett's merge. Nobody merges it for him: it edits `index.html` (the admin work-order screen, next to the assign-vendor / estimate flow) and `worker.js` `/assets/save`, so it stays at pr_open.**
