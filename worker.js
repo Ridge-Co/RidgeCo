@@ -55273,7 +55273,7 @@ async function assetSave(env, body) {
   // Read it back by ID from a fresh read; only then say ok (FEATURE_LOG rules 6/19, "verify the write").
   invalidateTabCache(ASSET_TAB);
   const back = (await assetRows(env)).find(r => String(r.ID) === String(added.id));
-  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '');
+  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '') && (back.Warranty_Start || '') === (wIn.start || '') && (back.Warranty_Months || '') === (wIn.start ? String(wIn.months) : '');
   if (!same) { await assetTelemetry(env, '/assets/save', false, 'read_back_mismatch id=' + added.id); return fiErr(502, 'not_confirmed', 'The row was sent but could not be confirmed in the registry. Do not assume it saved: check the list, then retry if it is missing.', { id: added.id }); }
   await assetTelemetry(env, '/assets/save', true, 'saved id=' + added.id + ' kind=' + eq.kind);
   return json({ ok: true, id: added.id, row: back });
