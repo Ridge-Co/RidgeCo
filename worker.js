@@ -30412,7 +30412,7 @@ async function w9Check(env, year) {
     const vendors = await fetchTab(env, 'Vendors');
     const token = await qbAccessToken(env);
     const qbVendors = await w9QbQueryAll(env, token, 'select Id, DisplayName, Vendor1099, TaxIdentifier, Active from Vendor', 'Vendor');
-    const bp = await w9QbQueryAll(env, token, `select Id, VendorRef, TotalAmt, TxnDate, PayType from BillPayment where TxnDate >= '${y}-01-01' and TxnDate <= '${y}-12-31'`, 'BillPayment');
+    const bp = await w9QbQueryAll(env, token, `select * from BillPayment where TxnDate >= '${y}-01-01' and TxnDate <= '${y}-12-31'`, 'BillPayment');
     const payments = bp.map(p => ({ vendor: p.VendorRef && p.VendorRef.value, amount: p.TotalAmt, date: p.TxnDate, pay_type: p.PayType }));
     return { ok: true, enabled: true, year: y, threshold, as_of: new Date().toISOString(), ...w9CheckCompute(vendors, qbVendors, payments, { year: y, threshold }) };
   } catch (e) { return { ok: false, year: y, error: schedErrText(e), as_of: new Date().toISOString() }; }
