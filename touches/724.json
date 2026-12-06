@@ -1,0 +1,72 @@
+{
+ "pr": "724",
+ "head_ref": "fix/w9-billpayment-query",
+ "base_ref": "main",
+ "base_sha": "2c447bac95b2738dd62ce97393e0687507044d0b",
+ "head_sha": "278790fe57c4c15421bf19f5b835666af970b1b5",
+ "merge_base": "2c447bac95b2738dd62ce97393e0687507044d0b",
+ "files": [
+  {
+   "path": "context/notes/20261206-fix-w9-billpayment-query.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "w9Check",
+     "kind": "function",
+     "old_lines": [
+      30406,
+      30419
+     ],
+     "new_lines": [
+      30406,
+      30419
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 722,
+   "head_sha": "d6a25afe178b66c2da974807e4b52356dbdbbded",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 720,
+   "head_sha": "49fda47b36a6064e281d34fe18903dc5b68aaad9",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 719,
+   "head_sha": "43882b16de38799da339d289f2ac7dd6d7d718d7",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 717,
+   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-06T11:10:45.256Z"
+}
