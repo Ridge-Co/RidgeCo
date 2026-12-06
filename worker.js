@@ -55247,6 +55247,8 @@ async function assetSave(env, body) {
   body = body || {};
   const eq = fiNormalizeEquipment(body.equipment);   // never trust the shape the client sent
   if (!eq) return fiErr(400, 'empty', 'Nothing worth saving: fill in at least one detail (brand, model, serial...).');
+  const wIn = assetWarrantyInput(body);   // #249: both or neither; validated BEFORE any write
+  if (!wIn.ok) return fiErr(400, wIn.code, wIn.msg);
   const propertyId = String(body.property_id || '').trim(), unitId = String(body.unit_id || '').trim();
   if (!propertyId) return fiErr(400, 'bad_request', 'property_id is required.');
   const [props, units] = await Promise.all([fetchTab(env, 'Properties'), unitId ? fetchTab(env, 'Units') : Promise.resolve([])]);
