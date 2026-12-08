@@ -328,7 +328,7 @@
 
   function viewLists() {
     var ls = live('lists').filter(function (l) { return !l.archived; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0) || a.name.localeCompare(b.name); });
-    if (!S.listId || !S.rows.lists[S.listId]) S.listId = ls[0] && ls[0].id;
+    if (!S.listId || !S.rows.lists[S.listId] || S.rows.lists[S.listId].trashed_at || S.rows.lists[S.listId].archived) { var gone = S.rows.lists[S.listId], twin = gone && ls.filter(function (l) { return normListName(l.name) === normListName(gone.name); })[0]; S.listId = (twin || ls[0] || {}).id; }   // a merged-away list: show its survivor, never a blank screen
     var sm = statusMap(), tasks = live('tasks').filter(function (t) { return t.list_id === S.listId && !t.project_id && !t.archived_at; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
     var open = tasks.filter(function (t) { return !(sm[t.status_id] || {}).is_done; }), done = tasks.filter(function (t) { return (sm[t.status_id] || {}).is_done; });
     var h = '<div class="noprint">' + ls.map(function (l) { return '<button class="chip ' + (l.id === S.listId ? 'on' : '') + '" data-list="' + l.id + '">' + esc(l.name) + '</button>'; }).join('') + '<button class="chip" id="newlist">+ List</button></div>';
