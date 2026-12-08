@@ -649,9 +649,11 @@ export class TasksStore {
     return { ok: true };
   }
   ensureListGid(name, gid, now) {
-    const l = this.one('SELECT * FROM lists WHERE name = ? AND (google_list_id IS NULL OR google_list_id = ?)', name, gid);
-    if (l && !l.google_list_id) this.run('UPDATE lists SET google_list_id = ? WHERE id = ?', gid, l.id);
-    else if (!l && !this.one('SELECT id FROM lists WHERE google_list_id = ?', gid)) this.insertRaw('lists', { id: ulid(now), name, google_list_id: gid, sort: 99, show_google: 1, archived: 0 }, 'system', now);
+    if (this.one('SELECT id FROM lists WHERE google_list_id = ?', gid)) return;   // some list already holds this id: never make a second one
+    const want = normListName(name);
+    const l = this.q('SELECT * FROM lists WHERE google_list_id IS NULL AND trashed_at IS NULL AND COALESCE(archived, 0) = 0 ORDER BY created, id').filter(x => normListName(x.name) === want)[0];
+    if (l) this.run('UPDATE lists SET google_list_id = ? WHERE id = ?', gid, l.id);
+    else this.insertRaw('lists', { id: ulid(now), name, google_list_id: gid, sort: 99, show_google: 1, archived: 0 }, 'system', now);
   }
 
   // ── Keep import (agent) ──
