@@ -602,6 +602,7 @@ export class TasksStore {
   }
   googleOps(since) {
     const ops = [], now = Date.now();
+    this.tx(() => { this.mergeDuplicateLists(now); this.selfHeal(since, now); });
     const gl = (lid) => { const l = this.one('SELECT * FROM lists WHERE id = ?', lid); return l; };
     const mapTask = (t, extra) => {
       const waiting = t.status_id && t.status_id === this.waitingStatusId();
