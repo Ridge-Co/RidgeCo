@@ -429,7 +429,7 @@
   function bindView() {
     var m = $('main');
     m.querySelectorAll('[data-list]').forEach(function (b) { b.onclick = function () { S.listId = b.getAttribute('data-list'); render(); }; });
-    var nl = $('newlist') || $('newlist2'); if (nl) nl.onclick = function () { var n = prompt('List name'); if (n && n.trim()) { var id = ulid(); mutate('upsert', 'lists', id, { name: n.trim(), sort: 50, show_google: 0 }); S.listId = id; render(); } };
+    var nl = $('newlist') || $('newlist2'); if (nl) nl.onclick = function () { var n = prompt('List name'); if (n && n.trim()) { var same = live('lists').filter(function (l) { return !l.archived && normListName(l.name) === normListName(n); })[0]; if (same) { S.listId = same.id; S.route = 'lists'; location.hash = 'lists'; render(); toast('"' + same.name + '" already exists, opened it'); return; } var id = ulid(); mutate('upsert', 'lists', id, { name: n.trim(), sort: 50, show_google: 1 }); S.listId = id; render(); } };
     if ($('donetog')) $('donetog').onclick = function () { S.openGroups.done = !S.openGroups.done; render(); };
     bindRows(m);
     m.querySelectorAll('[data-proj]').forEach(function (c) { c.onclick = function () { S.projectId = c.getAttribute('data-proj'); render(); }; });
