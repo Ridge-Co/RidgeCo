@@ -1804,6 +1804,10 @@ async function tasksWatchStep(env) {
     const r = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_google_bridge_silent', ref: 'tasks_bridge', severity: 'P1', message: 'The Tasks app has had no good Google Tasks sync for ' + d.minutes_silent + ' minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No text is sent (standing rule R-1).' });
     if (r && r.ok === false) throw new Error('could not write the Tasks bridge failure row: ' + String(r.error || '').slice(0, 160));
   }
+  if (d && d.nig_alarm) {   // Dec 8 2026: tasks sitting in a Google-synced list that never reached Google for 60+ minutes. A count only: no list name, no task text.
+    const r2 = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_not_in_google', ref: 'tasks_nig', severity: 'P1', message: d.tasks_not_in_google + ' Tasks app item(s) in lists that sync to Google have not reached Google Tasks for ' + d.minutes_not_in_google + ' minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No text is sent (standing rule R-1).' });
+    if (r2 && r2.ok === false) throw new Error('could not write the Tasks not-in-Google failure row: ' + String(r2.error || '').slice(0, 160));
+  }
   return d;
 }
 
