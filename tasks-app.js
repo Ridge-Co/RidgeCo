@@ -50,8 +50,10 @@
     return (L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? '#111827' : '#ffffff';   // contrast with black vs with white
   }
   function chipStyle(c) { c = safeColor(c); return c ? 'background:' + c + ';color:' + textOn(c) + ';' : ''; }
+  /** Same list name = trim, collapse spaces, lower-case. Identical to normListName in tasks-store.js (a test compares them). */
+  function normListName(s) { return String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase(); }
   var SWATCHES = ['#6b7280', '#2563eb', '#0891b2', '#16a34a', '#ca8a04', '#f97316', '#dc2626', '#db2777', '#7c3aed', '#92400e'];
-  var pure = { safeColor: safeColor, textOn: textOn, chipStyle: chipStyle, ulid: ulid, etToday: etToday, addDays: addDays, meterState: meterState, meterHtml: meterHtml, parseQuick: parseQuick, todayBuckets: todayBuckets };
+  var pure = { safeColor: safeColor, textOn: textOn, chipStyle: chipStyle, ulid: ulid, etToday: etToday, addDays: addDays, meterState: meterState, meterHtml: meterHtml, parseQuick: parseQuick, todayBuckets: todayBuckets, normListName: normListName };
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; return; }
   root.TasksPure = pure;
 
@@ -326,7 +328,7 @@
 
   function viewLists() {
     var ls = live('lists').filter(function (l) { return !l.archived; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0) || a.name.localeCompare(b.name); });
-    if (!S.listId || !S.rows.lists[S.listId]) S.listId = ls[0] && ls[0].id;
+    if (!S.listId || !S.rows.lists[S.listId] || S.rows.lists[S.listId].trashed_at || S.rows.lists[S.listId].archived) { var gone = S.rows.lists[S.listId], twin = gone && ls.filter(function (l) { return normListName(l.name) === normListName(gone.name); })[0]; S.listId = (twin || ls[0] || {}).id; }   // a merged-away list: show its survivor, never a blank screen
     var sm = statusMap(), tasks = live('tasks').filter(function (t) { return t.list_id === S.listId && !t.project_id && !t.archived_at; }).sort(function (a, b) { return (a.sort || 0) - (b.sort || 0); });
     var open = tasks.filter(function (t) { return !(sm[t.status_id] || {}).is_done; }), done = tasks.filter(function (t) { return (sm[t.status_id] || {}).is_done; });
     var h = '<div class="noprint">' + ls.map(function (l) { return '<button class="chip ' + (l.id === S.listId ? 'on' : '') + '" data-list="' + l.id + '">' + esc(l.name) + '</button>'; }).join('') + '<button class="chip" id="newlist">+ List</button></div>';
@@ -395,17 +397,31 @@
     var h = '<h2>Appearance</h2><div class="card"><div class="muted" style="margin-bottom:6px">Auto turns dark at 7pm and back to light at 6am (Eastern).</div>' + ['auto', 'light', 'dark'].map(function (m) { return '<button class="chip ' + (window.TasksTheme && TasksTheme.get() === m ? 'on' : '') + '" data-theme="' + m + '">' + ({ auto: 'Auto', light: 'Light', dark: 'Dark' }[m]) + '</button>'; }).join('') + '</div>';
     h += '<h2>Statuses</h2><p class="muted">Tap a status to rename it or change its colour.</p>' + sts.map(function (s) { return '<div class="row"><button class="tag colored" style="min-height:36px;font-size:14px;' + chipStyle(s.color) + '" data-edit-status="' + s.id + '">' + esc(s.name) + '</button><span class="muted">' + (s.is_done ? 'counts as done' : '') + '</span></div>'; }).join('') + '<p><button class="btn" id="addstatus">+ Add status</button></p>';
     h += '<h2>Facets & tags</h2><p class="muted">Tap a tag to rename it, change its colour or remove it. Tap a facet name to rename it.</p>' + all('facets').filter(function (f) { return !f.hidden && !f.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; }).map(function (f) { return '<div class="card"><button class="menu-btn" style="margin-bottom:6px" data-edit-facet="' + f.id + '"><b>' + esc(f.name) + '</b>' + (f.single ? '<span class="muted">pick one</span>' : '<span class="muted">edit</span>') + '</button><div>' + all('tags').filter(function (t) { return t.facet_id === f.id && !t.hidden && !t.trashed_at; }).sort(function (a, b) { return a.sort - b.sort; }).map(function (t) { var c = safeColor(t.color); return '<button class="pick" style="' + chipStyle(c) + '" data-edit-tag="' + t.id + '">' + esc(t.name) + '</button>'; }).join('') + '</div><p><button class="btn" data-addtag="' + f.id + '">+ Tag</button></p></div>'; }).join('') + '<p><button class="btn" id="addfacet">+ Add facet</button></p>';
-    h += '<h2>Lists</h2>' + live('lists').map(function (l) { return '<div class="row"><div class="tt">' + esc(l.name) + '</div><label class="muted"><input type="checkbox" data-gl="' + l.id + '" ' + (l.show_google ? 'checked' : '') + '> Show in Google Tasks</label></div>'; }).join('') + '<p><button class="btn" id="newlist2">+ List</button></p>';
+    h += '<h2>Lists</h2>' + live('lists').map(function (l) { return '<div class="row"><div class="tt">' + esc(l.name) + '</div><label class="muted"><input type="checkbox" data-gl="' + l.id + '" ' + (l.show_google ? 'checked' : '') + '> Show in Google Tasks</label></div>'; }).join('') + '<p class="muted">Off: new items stay in the app only. Nothing already in Google is removed.</p><p><button class="btn" id="newlist2">+ List</button></p>';
     h += '<h2>Automation numbers</h2>' + [['resurface_days', 'Follow-up after (days) when Waiting'], ['stale_days', 'Sweep: untouched for (days)'], ['archive_days', 'Archive Done after (days)'], ['stuck_days', 'Project is stuck after (days)']].map(function (x) { return '<div class="row"><div class="tt">' + x[1] + '</div><input type="number" data-set="' + x[0] + '" value="' + esc(setting(x[0], '')) + '" style="width:80px;min-height:44px;font-size:16px"></div>'; }).join('');
     h += '<h2>Sync health</h2><div id="health" class="card muted">Loading…</div><p><button class="btn" id="connect">Connect Google Tasks</button> <button class="btn" id="applyimp">Apply import</button></p>';
     h += '<h2>Signed-in devices</h2><div id="devices" class="muted">Loading…</div><h2>Password</h2><p><button class="btn" id="chpw">Change password</button> <button class="btn" id="logout">Sign out</button></p>';
     return h;
   }
+  /* Dec 8 2026: items that never reached Google must not hide. The server sends counts only; list names come from the local copy. */
+  function nigHtml(x) {
+    var n = Number(x.tasks_not_in_google || 0), out = '';
+    if (n > 0) { S.nigSince = S.nigSince || Date.now(); } else { S.nigSince = 0; }
+    if (n > 0) out += '<br><span style="' + (Date.now() - S.nigSince > 15 * 60000 ? 'color:#b42318;font-weight:600' : '') + '">' + n + ' item' + (n === 1 ? '' : 's') + ' not in Google Tasks yet</span>';
+    var sm = statusMap(), openByList = {};
+    live('tasks').forEach(function (t) { if (t.list_id && !t.project_id && !t.archived_at && !(sm[t.status_id] || {}).is_done) openByList[t.list_id] = (openByList[t.list_id] || 0) + 1; });
+    live('lists').filter(function (l) { return !l.archived && !l.show_google && openByList[l.id]; }).forEach(function (l) {
+      out += '<div class="row"><div class="tt">' + esc(l.name) + ' <span class="muted">(' + openByList[l.id] + ' open, app only)</span></div><button class="btn" data-gon="' + l.id + '">Turn on Google sync</button></div>';
+    });
+    if (Number(x.duplicate_list_names || 0) > 0) out += '<br><span style="color:#b42318">' + x.duplicate_list_names + ' list name' + (x.duplicate_list_names === 1 ? ' is' : 's are') + ' used by two different Google lists. Rename one of them in Google Tasks.</span>';
+    return out;
+  }
   function loadSettingsExtras() {
     api('GET', '/tasks/settings/sync-health').then(function (r) {
       var el = $('health'); if (!el) return; if (!r.j || !r.j.health) { el.textContent = 'Could not load (HTTP ' + r.status + ')'; return; }
       var x = r.j.health, mins = x.last_good_run ? Math.round((Date.now() - x.last_good_run) / 60000) : null;
-      el.innerHTML = 'Bridge: <b>' + esc(r.j.mode) + '</b> · last good run: ' + (mins == null ? 'never' : mins + ' min ago') + ' · waiting to send to Google: ' + x.pending_to_google + ' · projects whose next step is not in Google: ' + x.next_step_not_in_google + ' · search: ' + esc(x.fts) + ' · requests today: ' + x.requests_today + (x.last_errors && x.last_errors.length ? '<br><span style="color:#b42318">Errors: ' + esc(JSON.stringify(x.last_errors)) + '</span>' : '') + (r.j.import ? '<br><b>Import ready:</b> ' + r.j.import.totals.tasks + ' tasks in ' + r.j.import.totals.lists + ' lists (' + r.j.import.totals.open + ' open, ' + r.j.import.totals.completed + ' completed). Check these, then tap Apply import.' : '');
+      el.innerHTML = 'Bridge: <b>' + esc(r.j.mode) + '</b> · last good run: ' + (mins == null ? 'never' : mins + ' min ago') + ' · waiting to send to Google: ' + x.pending_to_google + ' · projects whose next step is not in Google: ' + x.next_step_not_in_google + ' · search: ' + esc(x.fts) + ' · requests today: ' + x.requests_today + (x.last_errors && x.last_errors.length ? '<br><span style="color:#b42318">Errors: ' + esc(JSON.stringify(x.last_errors)) + '</span>' : '') + nigHtml(x) + (r.j.import ? '<br><b>Import ready:</b> ' + r.j.import.totals.tasks + ' tasks in ' + r.j.import.totals.lists + ' lists (' + r.j.import.totals.open + ' open, ' + r.j.import.totals.completed + ' completed). Check these, then tap Apply import.' : '');
+      el.querySelectorAll('[data-gon]').forEach(function (b) { b.onclick = function () { mutate('upsert', 'lists', b.getAttribute('data-gon'), { show_google: 1 }); toast('Google sync turned on. Open items are sent within about 5 minutes.'); loadSettingsExtras(); }; });
     }).catch(function (e) { var el = $('health'); if (el) el.textContent = 'Could not load: ' + e.message; });
     api('GET', '/tasks/auth/sessions').then(function (r) { var el = $('devices'); if (!el || !r.j) return; el.innerHTML = (r.j.sessions || []).map(function (s) { return '<div class="row"><div class="tt">' + esc(s.device) + (s.id === r.j.current ? ' (this device)' : '') + '<div class="muted">last used ' + new Date(s.last_seen).toLocaleString() + '</div></div>' + (s.id === r.j.current ? '' : '<button data-revoke="' + s.id + '">Sign out</button>') + '</div>'; }).join(''); el.querySelectorAll('[data-revoke]').forEach(function (b) { b.onclick = function () { api('POST', '/tasks/auth/revoke', { id: b.getAttribute('data-revoke') }).then(loadSettingsExtras); }; }); });
   }
@@ -413,7 +429,7 @@
   function bindView() {
     var m = $('main');
     m.querySelectorAll('[data-list]').forEach(function (b) { b.onclick = function () { S.listId = b.getAttribute('data-list'); render(); }; });
-    var nl = $('newlist') || $('newlist2'); if (nl) nl.onclick = function () { var n = prompt('List name'); if (n && n.trim()) { var id = ulid(); mutate('upsert', 'lists', id, { name: n.trim(), sort: 50, show_google: 0 }); S.listId = id; render(); } };
+    var nl = $('newlist') || $('newlist2'); if (nl) nl.onclick = function () { var n = prompt('List name'); if (n && n.trim()) { var same = live('lists').filter(function (l) { return !l.archived && normListName(l.name) === normListName(n); })[0]; if (same) { S.listId = same.id; S.route = 'lists'; location.hash = 'lists'; render(); toast('"' + same.name + '" already exists, opened it'); return; } var id = ulid(); mutate('upsert', 'lists', id, { name: n.trim(), sort: 50, show_google: 1 }); S.listId = id; render(); } };
     if ($('donetog')) $('donetog').onclick = function () { S.openGroups.done = !S.openGroups.done; render(); };
     bindRows(m);
     m.querySelectorAll('[data-proj]').forEach(function (c) { c.onclick = function () { S.projectId = c.getAttribute('data-proj'); render(); }; });

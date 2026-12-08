@@ -1804,6 +1804,10 @@ async function tasksWatchStep(env) {
     const r = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_google_bridge_silent', ref: 'tasks_bridge', severity: 'P1', message: 'The Tasks app has had no good Google Tasks sync for ' + d.minutes_silent + ' minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No text is sent (standing rule R-1).' });
     if (r && r.ok === false) throw new Error('could not write the Tasks bridge failure row: ' + String(r.error || '').slice(0, 160));
   }
+  if (d && d.nig_alarm) {   // Dec 8 2026: tasks sitting in a Google-synced list that never reached Google for 60+ minutes. A count only: no list name, no task text.
+    const r2 = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_not_in_google', ref: 'tasks_nig', severity: 'P1', message: d.tasks_not_in_google + ' Tasks app item(s) in lists that sync to Google have not reached Google Tasks for ' + d.minutes_not_in_google + ' minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No text is sent (standing rule R-1).' });
+    if (r2 && r2.ok === false) throw new Error('could not write the Tasks not-in-Google failure row: ' + String(r2.error || '').slice(0, 160));
+  }
   return d;
 }
 
@@ -56187,6 +56191,9 @@ async function pbkdf2(password, saltHex) {
   return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERS }, key, 256));
 }
 
+// Dec 8 2026: ONE definition of "same list name": trim, collapse runs of whitespace, lower-case. tasks-app.js keeps an identical copy (a test compares them).
+function normListName(s) { return String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase(); }
+
 // ── Pure mapping helpers for the Google bridge (exported: Apps Script keeps a copy; tests cover both) ──
 function stripMarker(notes) {
   const lines = String(notes || '').replace(/\r/g, '').split('\n').filter(l => !MARKER_RE.test(l));
@@ -56393,7 +56400,10 @@ class TasksStore {
       if (tbl === 'tasks' || tbl === 'projects' || tbl === 'notes') { /* tag_ids validated below */ }
       if (f.tag_ids !== undefined) { const bad = this.checkSingleFacet(f.tag_ids); if (bad) return { ok: false, error: bad }; }
       if (tbl === 'tasks' && f.status_id) this.statusSideEffects(id, f, edited);
+      let wasOff = false;
+      if (tbl === 'lists') { const ex = this.one('SELECT show_google FROM lists WHERE id = ?', id); if (!ex && f.show_google === undefined) f.show_google = 1; wasOff = !!ex && !ex.show_google; }   // Dec 8 2026: a new list syncs to Google unless the client says 0 on purpose
       const r = this.upsertFields(tbl, id, f, origin, edited, now);
+      if (tbl === 'lists' && wasOff && r.changed.includes('show_google') && (this.one('SELECT show_google FROM lists WHERE id = ?', id) || {}).show_google) this.requeueListTasks(id, now);   // turning sync ON sends what is already in the list
       if (tbl === 'tags' && r.changed.includes('name')) this.reindexTag(id);
       return { ok: true, id, created: r.created, changed: r.changed, lost: r.lost };
     }
@@ -56548,8 +56558,68 @@ class TasksStore {
   listForGoogle(gid, title, now) {
     let l = this.one('SELECT * FROM lists WHERE google_list_id = ?', gid);
     if (l) return l.id;
+    // Dec 8 2026: a list made in the app and not yet linked is the same list when the name matches (trim, spaces, case). Link the oldest; mergeDuplicateLists handles any others.
+    const want = normListName(title || 'List');
+    const mine = this.q('SELECT * FROM lists WHERE google_list_id IS NULL AND trashed_at IS NULL AND COALESCE(archived, 0) = 0 ORDER BY created, id').filter(x => normListName(x.name) === want)[0];
+    if (mine) {
+      this.upsertFields('lists', mine.id, { google_list_id: gid, show_google: 1 }, 'system', now, now);
+      this.requeueListTasks(mine.id, now);
+      return mine.id;
+    }
     const id = ulid(now); this.insertRaw('lists', { id, name: title || 'List', google_list_id: gid, sort: 99, show_google: 1, archived: 0 }, 'google', now);
     return id;
+  }
+  // Re-send every open plain task of a list that Google does not have yet (a fresh seq makes googleOps emit it as a create).
+  requeueListTasks(listId, now) {
+    let n = 0;
+    for (const t of this.q('SELECT id FROM tasks WHERE list_id = ? AND project_id IS NULL AND trashed_at IS NULL AND archived_at IS NULL AND google_task_id IS NULL', listId)) {
+      this.run("UPDATE tasks SET seq = ?, origin = 'system', updated = ? WHERE id = ?", this.nextSeq(), now, t.id); this.afterWrite('tasks', t.id); n++;
+    }
+    return n;
+  }
+  // Live lists grouped by normalised name; only groups of 2+ are returned. gids = the distinct Google list ids in the group.
+  dupListGroups() {
+    const by = {};
+    for (const l of this.q('SELECT * FROM lists WHERE trashed_at IS NULL AND COALESCE(archived, 0) = 0 ORDER BY created, id')) (by[normListName(l.name)] = by[normListName(l.name)] || []).push(l);
+    return Object.values(by).filter(g => g.length > 1).map(g => ({ members: g, gids: [...new Set(g.filter(x => x.google_list_id).map(x => x.google_list_id))] }));
+  }
+  // Dec 8 2026: two live lists with the same name become one. The survivor is the list that holds the Google id (or the oldest if none does). Nothing is purged: the emptied twin goes to Trash.
+  mergeDuplicateLists(now) {
+    const groups = this.dupListGroups(); let skipped = 0;
+    for (const g of groups) {
+      if (g.gids.length > 1) continue;   // two real Google lists with the same name: never merge (counted in health as duplicate_list_names)
+      const surv = g.gids.length === 1 ? g.members.find(x => x.google_list_id) : g.members[0];
+      let moved = 0, movedP = 0, any = !!surv.show_google, mergedAny = false;
+      for (const d of g.members) {
+        if (d.id === surv.id) continue;
+        if (d.show_google) any = true;
+        let skip = 0;
+        for (const t of this.q('SELECT id, google_task_id FROM tasks WHERE list_id = ?', d.id)) {
+          if (t.google_task_id) { skip++; continue; }   // never move a Google task across lists silently
+          this.upsertFields('tasks', t.id, { list_id: surv.id }, 'system', now, now); moved++;
+        }
+        for (const p of this.q('SELECT id FROM projects WHERE list_id = ?', d.id)) { this.upsertFields('projects', p.id, { list_id: surv.id }, 'system', now, now); movedP++; }
+        skipped += skip;
+        if (!skip) { this.setTrash('lists', d.id, true, 'system', now); mergedAny = true; }
+        this.logSync('list-merge', !skip, { from: d.id, to: surv.id, tasks: moved, projects: movedP, skipped: skip });
+      }
+      if (mergedAny || moved) {
+        if ((any || surv.google_list_id) && !surv.show_google) this.upsertFields('lists', surv.id, { show_google: 1 }, 'system', now, now);
+        if (any || surv.google_list_id) this.requeueListTasks(surv.id, now);
+      }
+    }
+    this.bset('merge_skipped', skipped);
+    return groups.length;
+  }
+  // Open plain tasks in a Google-synced list that Google does not have (no google_task_id). Counts only.
+  notInGoogleWhere() { return "FROM tasks t JOIN lists l ON l.id = t.list_id WHERE l.show_google = 1 AND l.trashed_at IS NULL AND t.project_id IS NULL AND t.trashed_at IS NULL AND t.archived_at IS NULL AND t.google_task_id IS NULL"; }
+  notInGoogleCount() { return this.one('SELECT COUNT(*) AS n ' + this.notInGoogleWhere()).n; }
+  // Self-heal: a task that is in a synced list, has no Google id and is older than 10 minutes but sits behind the cursor gets a fresh seq so it is sent again.
+  selfHeal(since, now) {
+    const rows = this.q('SELECT t.id ' + this.notInGoogleWhere() + ' AND t.seq <= ? AND t.updated < ? ORDER BY t.seq LIMIT 100', since, now - 10 * 60000);
+    for (const r of rows) { this.run("UPDATE tasks SET seq = ?, origin = 'system', updated = ? WHERE id = ?", this.nextSeq(), now, r.id); this.afterWrite('tasks', r.id); }
+    if (rows.length) this.logSync('self-heal', true, { requeued: rows.length });
+    return rows.length;
   }
   // Apply one Google task to the app. Returns a short outcome string.
   applyGoogleTask(g, listId, now, parentMap) {
@@ -56599,6 +56669,7 @@ class TasksStore {
     const outcome = { created: 0, updated: 0, trashed: 0, unchanged: 0 };
     this.tx(() => {
       const listMap = {}; for (const l of lists) listMap[l.id] = this.listForGoogle(l.id, l.title, now);
+      this.mergeDuplicateLists(now);
       // parents first so children can find them
       const sorted = [...tasks].sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));
       for (const g of sorted) { const lid = listMap[g.list_id] || this.listForGoogle(g.list_id, g.list_title || 'List', now); const r = this.applyGoogleTask(g, lid, now, true); outcome[r] = (outcome[r] || 0) + 1; }
@@ -56649,6 +56720,7 @@ class TasksStore {
   }
   googleOps(since) {
     const ops = [], now = Date.now();
+    this.tx(() => { this.mergeDuplicateLists(now); this.selfHeal(since, now); });
     const gl = (lid) => { const l = this.one('SELECT * FROM lists WHERE id = ?', lid); return l; };
     const mapTask = (t, extra) => {
       const waiting = t.status_id && t.status_id === this.waitingStatusId();
@@ -56695,9 +56767,11 @@ class TasksStore {
     return { ok: true };
   }
   ensureListGid(name, gid, now) {
-    const l = this.one('SELECT * FROM lists WHERE name = ? AND (google_list_id IS NULL OR google_list_id = ?)', name, gid);
-    if (l && !l.google_list_id) this.run('UPDATE lists SET google_list_id = ? WHERE id = ?', gid, l.id);
-    else if (!l && !this.one('SELECT id FROM lists WHERE google_list_id = ?', gid)) this.insertRaw('lists', { id: ulid(now), name, google_list_id: gid, sort: 99, show_google: 1, archived: 0 }, 'system', now);
+    if (this.one('SELECT id FROM lists WHERE google_list_id = ?', gid)) return;   // some list already holds this id: never make a second one
+    const want = normListName(name);
+    const l = this.q('SELECT * FROM lists WHERE google_list_id IS NULL AND trashed_at IS NULL AND COALESCE(archived, 0) = 0 ORDER BY created, id').filter(x => normListName(x.name) === want)[0];
+    if (l) this.run('UPDATE lists SET google_list_id = ? WHERE id = ?', gid, l.id);
+    else this.insertRaw('lists', { id: ulid(now), name, google_list_id: gid, sort: 99, show_google: 1, archived: 0 }, 'system', now);
   }
 
   // ── Keep import (agent) ──
@@ -56755,8 +56829,17 @@ class TasksStore {
     const last = Number(this.bget('last_good_run') || 0);
     const silent = now - last > 60 * 60000;
     const already = Number(this.bget('alarm_at') || 0);
-    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); return { alarm: true, mode, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) }; }
-    return { alarm: false, mode, silent };
+    const out = { alarm: false, mode, silent };
+    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); Object.assign(out, { alarm: true, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) }); }
+    // Dec 8 2026: tasks that sit in a Google-synced list but never reached Google, for 60+ minutes in a row. Counts only; same 6-hour re-alarm throttle.
+    const nig = this.notInGoogleCount();
+    if (!nig) this.run('DELETE FROM bridge WHERE k = ?', 'nig_since');
+    else {
+      const since = Number(this.bget('nig_since') || 0);
+      if (!since) this.bset('nig_since', now);
+      else if (now - since >= 60 * 60000 && now - Number(this.bget('nig_alarm_at') || 0) > 6 * 3600000) { this.bset('nig_alarm_at', now); Object.assign(out, { nig_alarm: true, tasks_not_in_google: nig, minutes_not_in_google: Math.round((now - since) / 60000) }); }
+    }
+    return out;
   }
   mirror() {
     const rows = this.q("SELECT t.id, t.title, t.notes, s.name AS status, l.name AS list, t.due, t.completed_at, t.archived_at, t.project_id, t.tag_ids, t.updated FROM tasks t LEFT JOIN statuses s ON s.id = t.status_id LEFT JOIN lists l ON l.id = t.list_id WHERE t.trashed_at IS NULL ORDER BY t.updated DESC LIMIT 5000");
@@ -56767,7 +56850,7 @@ class TasksStore {
   health() {
     const day = new Date().toISOString().slice(0, 10);
     const pending = this.one("SELECT COUNT(*) AS n FROM tasks WHERE seq > ? AND (origin IS NULL OR origin != 'google')", Number(this.bget('google_cursor') || 0)).n;
-    return { store: true, fts: this.ftsOk ? 'fts5' : 'like-fallback', password_set: this.hasPassword(), mode: this.mode(), last_good_run: Number(this.bget('last_good_run') || 0) || null, last_run: Number(this.bget('last_run') || 0) || null, pending_to_google: pending, last_errors: JSON.parse(this.bget('last_errors') || '[]'), counts: { tasks: this.one('SELECT COUNT(*) AS n FROM tasks WHERE trashed_at IS NULL').n, notes: this.one('SELECT COUNT(*) AS n FROM notes WHERE trashed_at IS NULL').n, projects: this.one('SELECT COUNT(*) AS n FROM projects WHERE trashed_at IS NULL').n }, requests_today: this.pullsToday.day === day ? this.pullsToday.n : 0, next_step_not_in_google: this.q('SELECT p.id FROM projects p WHERE p.trashed_at IS NULL AND p.archived_at IS NULL').filter(p => { const pr = this.one('SELECT * FROM projects WHERE id = ?', p.id); const nt = this.nextStepFor(pr); return nt && !nt.removed_from_google && pr.google_next_task_id !== nt.id; }).length, last_daily: Number(this.bget('last_daily') || 0) || null };
+    return { store: true, fts: this.ftsOk ? 'fts5' : 'like-fallback', password_set: this.hasPassword(), mode: this.mode(), last_good_run: Number(this.bget('last_good_run') || 0) || null, last_run: Number(this.bget('last_run') || 0) || null, pending_to_google: pending, last_errors: JSON.parse(this.bget('last_errors') || '[]'), counts: { tasks: this.one('SELECT COUNT(*) AS n FROM tasks WHERE trashed_at IS NULL').n, notes: this.one('SELECT COUNT(*) AS n FROM notes WHERE trashed_at IS NULL').n, projects: this.one('SELECT COUNT(*) AS n FROM projects WHERE trashed_at IS NULL').n }, requests_today: this.pullsToday.day === day ? this.pullsToday.n : 0, next_step_not_in_google: this.q('SELECT p.id FROM projects p WHERE p.trashed_at IS NULL AND p.archived_at IS NULL').filter(p => { const pr = this.one('SELECT * FROM projects WHERE id = ?', p.id); const nt = this.nextStepFor(pr); return nt && !nt.removed_from_google && pr.google_next_task_id !== nt.id; }).length, last_daily: Number(this.bget('last_daily') || 0) || null, tasks_not_in_google: this.notInGoogleCount(), app_only_lists_with_open_tasks: this.one("SELECT COUNT(*) AS n FROM lists l WHERE l.trashed_at IS NULL AND COALESCE(l.archived, 0) = 0 AND COALESCE(l.show_google, 0) = 0 AND EXISTS (SELECT 1 FROM tasks t LEFT JOIN statuses s ON s.id = t.status_id WHERE t.list_id = l.id AND t.project_id IS NULL AND t.trashed_at IS NULL AND t.archived_at IS NULL AND COALESCE(s.is_done, 0) = 0)").n, duplicate_list_names: this.dupListGroups().filter(g => g.gids.length > 1).length, merge_skipped: Number(this.bget('merge_skipped') || 0) };   // counts only: this route is public, so never a list name or task text
   }
 
   // ── router ──
