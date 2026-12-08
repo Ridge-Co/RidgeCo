@@ -50,6 +50,8 @@
     return (L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? '#111827' : '#ffffff';   // contrast with black vs with white
   }
   function chipStyle(c) { c = safeColor(c); return c ? 'background:' + c + ';color:' + textOn(c) + ';' : ''; }
+  /** Same list name = trim, collapse spaces, lower-case. Identical to normListName in tasks-store.js (a test compares them). */
+  function normListName(s) { return String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase(); }
   var SWATCHES = ['#6b7280', '#2563eb', '#0891b2', '#16a34a', '#ca8a04', '#f97316', '#dc2626', '#db2777', '#7c3aed', '#92400e'];
   var pure = { safeColor: safeColor, textOn: textOn, chipStyle: chipStyle, ulid: ulid, etToday: etToday, addDays: addDays, meterState: meterState, meterHtml: meterHtml, parseQuick: parseQuick, todayBuckets: todayBuckets };
   if (typeof module !== 'undefined' && module.exports) { module.exports = pure; return; }
