@@ -403,6 +403,19 @@
     h += '<h2>Signed-in devices</h2><div id="devices" class="muted">Loading…</div><h2>Password</h2><p><button class="btn" id="chpw">Change password</button> <button class="btn" id="logout">Sign out</button></p>';
     return h;
   }
+  /* Dec 8 2026: items that never reached Google must not hide. The server sends counts only; list names come from the local copy. */
+  function nigHtml(x) {
+    var n = Number(x.tasks_not_in_google || 0), out = '';
+    if (n > 0) { S.nigSince = S.nigSince || Date.now(); } else { S.nigSince = 0; }
+    if (n > 0) out += '<br><span style="' + (Date.now() - S.nigSince > 15 * 60000 ? 'color:#b42318;font-weight:600' : '') + '">' + n + ' item' + (n === 1 ? '' : 's') + ' not in Google Tasks yet</span>';
+    var sm = statusMap(), openByList = {};
+    live('tasks').forEach(function (t) { if (t.list_id && !t.project_id && !t.archived_at && !(sm[t.status_id] || {}).is_done) openByList[t.list_id] = (openByList[t.list_id] || 0) + 1; });
+    live('lists').filter(function (l) { return !l.archived && !l.show_google && openByList[l.id]; }).forEach(function (l) {
+      out += '<div class="row"><div class="tt">' + esc(l.name) + ' <span class="muted">(' + openByList[l.id] + ' open, app only)</span></div><button class="btn" data-gon="' + l.id + '">Turn on Google sync</button></div>';
+    });
+    if (Number(x.duplicate_list_names || 0) > 0) out += '<br><span style="color:#b42318">' + x.duplicate_list_names + ' list name' + (x.duplicate_list_names === 1 ? ' is' : 's are') + ' used by two different Google lists. Rename one of them in Google Tasks.</span>';
+    return out;
+  }
   function loadSettingsExtras() {
     api('GET', '/tasks/settings/sync-health').then(function (r) {
       var el = $('health'); if (!el) return; if (!r.j || !r.j.health) { el.textContent = 'Could not load (HTTP ' + r.status + ')'; return; }
