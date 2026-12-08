@@ -1,4 +1,4 @@
-# Tasks app: lists made in the app now reach Google Tasks — 2026-12-08 — PR #TBD into main, head `fix/tasks-list-google-sync` (cut from main tip 2c447bac), merged: no
+# Tasks app: lists made in the app now reach Google Tasks — 2026-12-08 — PR #725 into main, head `fix/tasks-list-google-sync` (cut from main tip 2c447bac), merged: no
 ## CURRENT
 Built from `tasks-list-sync-fix-brief-dec8` (sections A to E). Files: `tasks-store.js` (inlined into `worker.js` with `node scripts/inline-tasks-store.mjs`; plus the `tasksWatchStep` alarm in `worker.js`), `tasks-app.js`, `test/tasks-list-sync.test.mjs` (new, 29 checks). No Apps Script change, no new route, no new secret, no cron.
 - A: "+ List" creates with `show_google: 1`; same normalized name opens the existing list with a toast. Server stores `show_google = 1` for a created list that did not say.
