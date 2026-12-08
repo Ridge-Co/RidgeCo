@@ -711,8 +711,17 @@ export class TasksStore {
     const last = Number(this.bget('last_good_run') || 0);
     const silent = now - last > 60 * 60000;
     const already = Number(this.bget('alarm_at') || 0);
-    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); return { alarm: true, mode, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) }; }
-    return { alarm: false, mode, silent };
+    const out = { alarm: false, mode, silent };
+    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); Object.assign(out, { alarm: true, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) }); }
+    // Dec 8 2026: tasks that sit in a Google-synced list but never reached Google, for 60+ minutes in a row. Counts only; same 6-hour re-alarm throttle.
+    const nig = this.notInGoogleCount();
+    if (!nig) this.run('DELETE FROM bridge WHERE k = ?', 'nig_since');
+    else {
+      const since = Number(this.bget('nig_since') || 0);
+      if (!since) this.bset('nig_since', now);
+      else if (now - since >= 60 * 60000 && now - Number(this.bget('nig_alarm_at') || 0) > 6 * 3600000) { this.bset('nig_alarm_at', now); Object.assign(out, { nig_alarm: true, tasks_not_in_google: nig, minutes_not_in_google: Math.round((now - since) / 60000) }); }
+    }
+    return out;
   }
   mirror() {
     const rows = this.q("SELECT t.id, t.title, t.notes, s.name AS status, l.name AS list, t.due, t.completed_at, t.archived_at, t.project_id, t.tag_ids, t.updated FROM tasks t LEFT JOIN statuses s ON s.id = t.status_id LEFT JOIN lists l ON l.id = t.list_id WHERE t.trashed_at IS NULL ORDER BY t.updated DESC LIMIT 5000");
