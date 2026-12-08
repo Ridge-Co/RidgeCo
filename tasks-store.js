@@ -73,6 +73,9 @@ async function pbkdf2(password, saltHex) {
   return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERS }, key, 256));
 }
 
+// Dec 8 2026: ONE definition of "same list name": trim, collapse runs of whitespace, lower-case. tasks-app.js keeps an identical copy (a test compares them).
+export function normListName(s) { return String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase(); }
+
 // ── Pure mapping helpers for the Google bridge (exported: Apps Script keeps a copy; tests cover both) ──
 export function stripMarker(notes) {
   const lines = String(notes || '').replace(/\r/g, '').split('\n').filter(l => !MARKER_RE.test(l));
