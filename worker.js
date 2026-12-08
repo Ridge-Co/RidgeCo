@@ -56665,6 +56665,7 @@ class TasksStore {
     const outcome = { created: 0, updated: 0, trashed: 0, unchanged: 0 };
     this.tx(() => {
       const listMap = {}; for (const l of lists) listMap[l.id] = this.listForGoogle(l.id, l.title, now);
+      this.mergeDuplicateLists(now);
       // parents first so children can find them
       const sorted = [...tasks].sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));
       for (const g of sorted) { const lid = listMap[g.list_id] || this.listForGoogle(g.list_id, g.list_title || 'List', now); const r = this.applyGoogleTask(g, lid, now, true); outcome[r] = (outcome[r] || 0) + 1; }
