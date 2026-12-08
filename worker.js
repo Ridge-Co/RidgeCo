@@ -56396,7 +56396,10 @@ class TasksStore {
       if (tbl === 'tasks' || tbl === 'projects' || tbl === 'notes') { /* tag_ids validated below */ }
       if (f.tag_ids !== undefined) { const bad = this.checkSingleFacet(f.tag_ids); if (bad) return { ok: false, error: bad }; }
       if (tbl === 'tasks' && f.status_id) this.statusSideEffects(id, f, edited);
+      let wasOff = false;
+      if (tbl === 'lists') { const ex = this.one('SELECT show_google FROM lists WHERE id = ?', id); if (!ex && f.show_google === undefined) f.show_google = 1; wasOff = !!ex && !ex.show_google; }   // Dec 8 2026: a new list syncs to Google unless the client says 0 on purpose
       const r = this.upsertFields(tbl, id, f, origin, edited, now);
+      if (tbl === 'lists' && wasOff && r.changed.includes('show_google') && (this.one('SELECT show_google FROM lists WHERE id = ?', id) || {}).show_google) this.requeueListTasks(id, now);   // turning sync ON sends what is already in the list
       if (tbl === 'tags' && r.changed.includes('name')) this.reindexTag(id);
       return { ok: true, id, created: r.created, changed: r.changed, lost: r.lost };
     }
