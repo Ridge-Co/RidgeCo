@@ -1,0 +1,5310 @@
+{
+ "version": 1,
+ "file": "worker.js",
+ "earliest_possible": "2026-07-14",
+ "note": "first_seen is the date of the first SAMPLED commit that contains the route (committer date, never earlier than the sample before it). at-or-before = present in the earliest sample, true age unknown. A route removed and re-added carries the re-add window and reappeared: true.",
+ "summary": {
+  "routes": 661,
+  "sampled_commits": 76,
+  "commits_touching_file": 2294,
+  "censored": 118,
+  "undated": 0,
+  "reappeared": 22,
+  "oldest": "2026-07-14",
+  "newest": "2026-12-11",
+  "median_window_commits": 38,
+  "newest_blob_recovery": 1,
+  "unreadable_samples": 0
+ },
+ "unreadable_samples": [],
+ "routes": {
+  "/admin-notify": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/ai-bench": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/ai-cache-test": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/ai-credit-resume": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "9bff15548f1c7fb2ac9d5c9b118af7d5b8a2f0ab",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/ai-credit-simulate": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "9bff15548f1c7fb2ac9d5c9b118af7d5b8a2f0ab",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/backfill-approval-stage": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/backfill-premier-wo": {
+   "first_seen": "2026-11-06",
+   "first_seen_bound": "exact",
+   "commit": "79f9b0e2b48d1a737dc47af128ca37368edcfacc",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/backfill-receipt-attachments": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/backfill-scope-wo-vendor": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "98c429fc678fd3476c808758cc86f246ec0defc4",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/drive-file-check": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "edd0e63a311e27fbc064f0e58191fe8cd0df010c",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/duplicate-owners": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/duplicate-properties": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/ensure-receipts-payment-source": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "edd0e63a311e27fbc064f0e58191fe8cd0df010c",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/fail-queue-reconcile": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/fi-originals-bridge": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/fi-premier-repair": {
+   "first_seen": "2026-10-30",
+   "first_seen_bound": "exact",
+   "commit": "020d4f589137c20bea260d790562277cc6c7f97e",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/fix-pins": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/admin/fix-stale-tenants": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/gemini-context-update": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "316d4b95e184a54deea4431bc360f573f00d5afa",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/items-summarize-test": {
+   "first_seen": "2026-09-19",
+   "first_seen_bound": "exact",
+   "commit": "0af750c28eb4016ced134a364ccc7aa84c52d9e9",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/merge-owner": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/merge-property": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/migrate-trades": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/owner-to-user": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/owner-view-session": {
+   "first_seen": "2026-11-25",
+   "first_seen_bound": "exact",
+   "commit": "8c6708d67daec6e0644e9e4e0d38c6c923a5ee9e",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/receipt-duplicate-audit/build-index": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "316d4b95e184a54deea4431bc360f573f00d5afa",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/receipt-duplicate-audit/flags": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "316d4b95e184a54deea4431bc360f573f00d5afa",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/receipt-duplicate-audit/mark": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "316d4b95e184a54deea4431bc360f573f00d5afa",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/receipt-duplicate-audit/scan": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "316d4b95e184a54deea4431bc360f573f00d5afa",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/receipts-image-check": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/reformat-sheets": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/admin/seed-test-fixtures": {
+   "first_seen": "2026-09-19",
+   "first_seen_bound": "exact",
+   "commit": "d451d08d336b868d06f2b7f77aa0a5f15c0aa4ee",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/seed-test-receipt": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "fc09d9d7f6667f9a034caebbb025b8af3134afa7",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/set-alert-flags": {
+   "first_seen": "2026-09-28",
+   "first_seen_bound": "exact",
+   "commit": "98280cfe7d0c34e8469526034463f2905193e6e0",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/share-attachments": {
+   "first_seen": "2026-08-09",
+   "first_seen_bound": "exact",
+   "commit": "cc3edc1f95eeda447520964932508c23f18c58de",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/sync-vendors-from-qbo": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "3f9dead3384e5ec9e03ca84bd98afcfb24faf28c",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/tenant-view-session": {
+   "first_seen": "2026-11-25",
+   "first_seen_bound": "exact",
+   "commit": "8c6708d67daec6e0644e9e4e0d38c6c923a5ee9e",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/admin/test-drive": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/admin/vendor-view-session": {
+   "first_seen": "2026-11-25",
+   "first_seen_bound": "exact",
+   "commit": "8c6708d67daec6e0644e9e4e0d38c6c923a5ee9e",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/agent-write": {
+   "first_seen": "2026-09-28",
+   "first_seen_bound": "exact",
+   "commit": "98280cfe7d0c34e8469526034463f2905193e6e0",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ai-credit/status": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "9bff15548f1c7fb2ac9d5c9b118af7d5b8a2f0ab",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ar-report/pay-link": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ar-report/view": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ar/aging": {
+   "first_seen": "2026-08-09",
+   "first_seen_bound": "exact",
+   "commit": "cc3edc1f95eeda447520964932508c23f18c58de",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ar/invoices": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ar/remind": {
+   "first_seen": "2026-08-09",
+   "first_seen_bound": "exact",
+   "commit": "cc3edc1f95eeda447520964932508c23f18c58de",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ar/report/opt-in": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ar/report/preview": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ar/report/revoke": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ar/report/send": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/assets/list": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": true
+  },
+  "/assets/read-nameplate": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/assets/save": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/assign": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/attachment/delete": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/attachments": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/backcharge/add": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/backcharge/apply-to-qb": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/backcharge/resolve": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/backcharge/void": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/backcharges": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/brettos-tasks-summary": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "1b2a3ef38b07108997f8ab8343ea957ad962cbd2",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/building-info": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/building-info/save": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/bulk-import": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/cache": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/cache/flag": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/cache/refresh": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/cache/save": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/cluster-suggestions": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/config": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/config/set": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/contact-card/extract": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/contact/augment": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/create-upload-session": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/cron/run": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "9069da793ef13180635c12fe265c5159b5cdee2e",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/cron/status": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "9069da793ef13180635c12fe265c5159b5cdee2e",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/cron/sweep": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/daily-digest": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/deliveries": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/delivery/add": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/delivery/relay": {
+   "first_seen": "2026-09-28",
+   "first_seen_bound": "exact",
+   "commit": "98280cfe7d0c34e8469526034463f2905193e6e0",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/delivery/rsvp": {
+   "first_seen": "2026-10-23",
+   "first_seen_bound": "exact",
+   "commit": "e3e3a04a7aac56795a84957b8cce029dee710869",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/delivery/update": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/demo/add": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/demo/convert": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/demo/reset": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/demo/slots": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/demo/sweep": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/demo/test-send": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/demo/test-status": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/estimate": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/estimate/approve": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/estimate/decline": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/estimate/needs-info": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/estimate/retranslate": {
+   "first_seen": "2026-09-30",
+   "first_seen_bound": "exact",
+   "commit": "200508e7deff932f568649d24d3c8a6259eb2200",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/estimate/unapprove": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/estimates": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/failure/report": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/failure/update": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/failures/open": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/billing": {
+   "first_seen": "2026-11-06",
+   "first_seen_bound": "exact",
+   "commit": "79f9b0e2b48d1a737dc47af128ca37368edcfacc",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/booking/start": {
+   "first_seen": "2026-10-30",
+   "first_seen_bound": "exact",
+   "commit": "020d4f589137c20bea260d790562277cc6c7f97e",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/bookings": {
+   "first_seen": "2026-10-30",
+   "first_seen_bound": "exact",
+   "commit": "020d4f589137c20bea260d790562277cc6c7f97e",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/brand/save": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/brand/scrape": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/compare": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/directory": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/email-report": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/folder/organize": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/inspection": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/issue-types": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/issue-types/save": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/issue-types/touch": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/list": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/photo": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/photo-sizes": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/photo/view": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/property/create": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/publish": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/read-label": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/report": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/reword": {
+   "first_seen": "2026-10-30",
+   "first_seen_bound": "exact",
+   "commit": "020d4f589137c20bea260d790562277cc6c7f97e",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/route": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/save": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/structure": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/summarize": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/transcribe": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/transcribe/json": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "b00093713f009eb0acc5f4d89c4df4da5cc41729",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/urgent-send": {
+   "first_seen": "2026-10-30",
+   "first_seen_bound": "exact",
+   "commit": "020d4f589137c20bea260d790562277cc6c7f97e",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fi/wo/create": {
+   "first_seen": "2026-11-21",
+   "first_seen_bound": "exact",
+   "commit": "3c6eda24230c2813e50a2cf583dad596494dfd99",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/fi/wo/plan": {
+   "first_seen": "2026-11-21",
+   "first_seen_bound": "exact",
+   "commit": "3c6eda24230c2813e50a2cf583dad596494dfd99",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/fi/wo/vendors": {
+   "first_seen": "2026-11-21",
+   "first_seen_bound": "exact",
+   "commit": "3c6eda24230c2813e50a2cf583dad596494dfd99",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/fix/answer": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fix/log-attachment": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fix/page": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/fix/upload-session": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/followup/close": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/followup/link": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/followup/list": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/followup/preview": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/followup/send": {
+   "first_seen": "2026-10-16",
+   "first_seen_bound": "exact",
+   "commit": "fa3f523711c9a4dcd04331c42d0ecb914bb90f60",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/gemini-context": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "98c429fc678fd3476c808758cc86f246ec0defc4",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/generate-estimate-text": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/geocode-property": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/gmail/callback": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "15c8697a494d1ad522cb1a7566ce5734f330dda6",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/gmail/connect-url": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "ad21c6f0af600e4739c2a91873abc3e25e896f6b",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/gmail/test": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/gmail/token-check": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "15c8697a494d1ad522cb1a7566ce5734f330dda6",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/health": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/heartbeat/latest": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/hub-bootstrap": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/import-key-registry": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/insp-book/approval": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-book/cancel": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-book/decide": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-book/ics": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-book/info": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-book/mine": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-book/request": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-book/slots": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-book/status": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-change/approve": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-change/info": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp-change/reschedule": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/availability": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/availability/add": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/availability/update": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/billing/check-paid": {
+   "first_seen": "2026-11-06",
+   "first_seen_bound": "exact",
+   "commit": "79f9b0e2b48d1a737dc47af128ca37368edcfacc",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/billing/complete": {
+   "first_seen": "2026-10-22",
+   "first_seen_bound": "exact",
+   "commit": "239fdbb9eaa0a2723c9db312e328174bff56c2b4",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/insp/billing/customer-config": {
+   "first_seen": "2026-10-22",
+   "first_seen_bound": "exact",
+   "commit": "239fdbb9eaa0a2723c9db312e328174bff56c2b4",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/insp/billing/mark-paid": {
+   "first_seen": "2026-11-06",
+   "first_seen_bound": "exact",
+   "commit": "79f9b0e2b48d1a737dc47af128ca37368edcfacc",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/billing/pdf": {
+   "first_seen": "2026-10-22",
+   "first_seen_bound": "exact",
+   "commit": "239fdbb9eaa0a2723c9db312e328174bff56c2b4",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/insp/billing/preview": {
+   "first_seen": "2026-10-22",
+   "first_seen_bound": "exact",
+   "commit": "239fdbb9eaa0a2723c9db312e328174bff56c2b4",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/insp/billing/queue": {
+   "first_seen": "2026-10-22",
+   "first_seen_bound": "exact",
+   "commit": "239fdbb9eaa0a2723c9db312e328174bff56c2b4",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/insp/billing/release-owner": {
+   "first_seen": "2026-10-22",
+   "first_seen_bound": "exact",
+   "commit": "239fdbb9eaa0a2723c9db312e328174bff56c2b4",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/insp/billing/set-wo": {
+   "first_seen": "2026-10-22",
+   "first_seen_bound": "exact",
+   "commit": "239fdbb9eaa0a2723c9db312e328174bff56c2b4",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": true
+  },
+  "/insp/blackout/add": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/blackout/update": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/booking/cancel": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/booking/decide": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/bookings": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/bulk-import": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/calendar-test": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/customer/add": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/customer/book-link": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/customer/key-pickup": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/customer/update": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/customers": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/open-block/add": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/open-block/reopen": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "c2930c8f39c48f799dc468a701079cbcfa95050c",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/open-block/update": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/open-blocks": {
+   "first_seen": "2026-10-07",
+   "first_seen_bound": "exact",
+   "commit": "5682ce95e80f6cf3a1764f1d89e9a747b9079e20",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/properties": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/property/add": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/property/update": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/str-guard/config": {
+   "first_seen": "2026-10-09",
+   "first_seen_bound": "exact",
+   "commit": "a6395b983e1f88f2f5b7106ac9530d5f52b23b5b",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/str-guard/run": {
+   "first_seen": "2026-10-09",
+   "first_seen_bound": "exact",
+   "commit": "a6395b983e1f88f2f5b7106ac9530d5f52b23b5b",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/str-guard/status": {
+   "first_seen": "2026-10-09",
+   "first_seen_bound": "exact",
+   "commit": "a6395b983e1f88f2f5b7106ac9530d5f52b23b5b",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/str-guard/uplisting-probe": {
+   "first_seen": "2026-10-09",
+   "first_seen_bound": "exact",
+   "commit": "a6395b983e1f88f2f5b7106ac9530d5f52b23b5b",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/unit/add": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/unit/update": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/insp/units": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/intake-queue": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/intake/ack": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/intake/deflected": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/intake/delivery-email": {
+   "first_seen": "2026-10-23",
+   "first_seen_bound": "exact",
+   "commit": "e3e3a04a7aac56795a84957b8cce029dee710869",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/intake/email": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/intake/retry": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/invoice": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/invoice-review/approve": {
+   "first_seen": "2026-07-20",
+   "first_seen_bound": "exact",
+   "commit": "a6dfa3ee940b391e911447f1d1b9b10de6779632",
+   "precision_days": 7,
+   "censored": false,
+   "reappeared": false
+  },
+  "/invoice-review/approve-bulk": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/invoice-review/unapprove": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/invoice/draft-summary": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/invoice/draft-summary/use": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/invoice/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/invoices": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/judge": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/key/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/key/delete": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/key/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/keys": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/keys-by-property": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/keys-by-unit": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/keys-history": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/log-attachment": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/master-key/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/master-key/bulk-assign": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/master-key/holders": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/master-key/set-holder": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/master-key/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/master-keys": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/material/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/material/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/materials": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/message-queue": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/message-queue/release": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/message-queue/skip": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/message-queue/translate": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "66074b13c620d54a218f7eed603bd2a8f1c2b10b",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/message-template/update": {
+   "first_seen": "2026-09-17",
+   "first_seen_bound": "exact",
+   "commit": "e2c281422c2db1596ae05c032fa2701bdc4f8a12",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/message-templates": {
+   "first_seen": "2026-09-17",
+   "first_seen_bound": "exact",
+   "commit": "e2c281422c2db1596ae05c032fa2701bdc4f8a12",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/message/send-custom": {
+   "first_seen": "2026-09-21",
+   "first_seen_bound": "exact",
+   "commit": "24434adbde3306b58d1b5c0525792df2dc4d28ea",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/model-registry": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/nearby-wos": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/notification-queue": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "edd0e63a311e27fbc064f0e58191fe8cd0df010c",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/notifications/pending": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/ops-approve": {
+   "first_seen": "2026-08-09",
+   "first_seen_bound": "exact",
+   "commit": "cc3edc1f95eeda447520964932508c23f18c58de",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-queue": {
+   "first_seen": "2026-08-09",
+   "first_seen_bound": "exact",
+   "commit": "cc3edc1f95eeda447520964932508c23f18c58de",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-queue-prepare": {
+   "first_seen": "2026-09-18",
+   "first_seen_bound": "exact",
+   "commit": "9a742a29f15c163e9b6e74a67e59270fbbd4a46a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-queue-stage": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-queue-status": {
+   "first_seen": "2026-09-19",
+   "first_seen_bound": "exact",
+   "commit": "d451d08d336b868d06f2b7f77aa0a5f15c0aa4ee",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-queue-update": {
+   "first_seen": "2026-08-09",
+   "first_seen_bound": "exact",
+   "commit": "cc3edc1f95eeda447520964932508c23f18c58de",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-queue/risk-check": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-queue/scout-submit": {
+   "first_seen": "2026-09-21",
+   "first_seen_bound": "exact",
+   "commit": "24434adbde3306b58d1b5c0525792df2dc4d28ea",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-queue/start-build": {
+   "first_seen": "2026-09-19",
+   "first_seen_bound": "exact",
+   "commit": "d451d08d336b868d06f2b7f77aa0a5f15c0aa4ee",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-queue/sync": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "e13be066e17b9bf24b839608bcd78ad2a41960bf",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-review": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-review-log": {
+   "first_seen": "2026-08-09",
+   "first_seen_bound": "exact",
+   "commit": "cc3edc1f95eeda447520964932508c23f18c58de",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/ops-telemetry": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-by-pin": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner-file/view": {
+   "first_seen": "2026-09-17",
+   "first_seen_bound": "exact",
+   "commit": "e2c281422c2db1596ae05c032fa2701bdc4f8a12",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-notifications": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner-onboard/check-pin": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-onboard/info": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-onboard/invite/create": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-onboard/invite/revoke": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-onboard/invites": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-onboard/submit": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-properties": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner-summary/build": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-summary/list": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-summary/save": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-summary/send": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-summary/skip": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-summary/test-send": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner-user/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner-user/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner-users": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner-workorders": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner/approval/respond": {
+   "first_seen": "2026-11-17",
+   "first_seen_bound": "exact",
+   "commit": "7424ae0af0d22fc893be20968017e39d5508ed89",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/approvals": {
+   "first_seen": "2026-11-17",
+   "first_seen_bound": "exact",
+   "commit": "7424ae0af0d22fc893be20968017e39d5508ed89",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/billing": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner/get-billing": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner/held-contact-note": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "a4e78dd12be4b295f43a41ea97b659709ec02290",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/notifications": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner/pin-suggest": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/property-toggle-apply": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/property-toggle-preview": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/set-pin": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owner/set-pins": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/tenant-roster": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "c2930c8f39c48f799dc468a701079cbcfa95050c",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/tenant-roster/apply": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "c2930c8f39c48f799dc468a701079cbcfa95050c",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/tenant-roster/preview": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "c2930c8f39c48f799dc468a701079cbcfa95050c",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/tenant-wo-toggle": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/owner/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/owners": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/pm/enroll": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/pm/enroll/preview": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/pm/enroll/status": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/pm/enrollments": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/pm/plan/save": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/pm/plans": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/pm/seasonal-pack": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/portal-access": {
+   "first_seen": "2026-10-23",
+   "first_seen_bound": "exact",
+   "commit": "fc43fe15d8c0b2e579dc25489be0f97d214380a9",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/portal-access/backfill": {
+   "first_seen": "2026-10-23",
+   "first_seen_bound": "exact",
+   "commit": "fc43fe15d8c0b2e579dc25489be0f97d214380a9",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/portal-access/backfill-preview": {
+   "first_seen": "2026-10-23",
+   "first_seen_bound": "exact",
+   "commit": "fc43fe15d8c0b2e579dc25489be0f97d214380a9",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/pricing-config": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/properties": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/property": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/property/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/property/detail": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/info-save": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/mark-duplicate": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/merge-apply": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/merge-preview": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/notice": {
+   "first_seen": "2026-09-17",
+   "first_seen_bound": "exact",
+   "commit": "e2c281422c2db1596ae05c032fa2701bdc4f8a12",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/tenant-wo-toggle": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/toggle": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/unit-save": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/unmark-duplicate": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/property/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/proposal/book": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/proposal/sign": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/proposal/signatures": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/proposal/unbook": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/public/entities-feed": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/push/device": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/push/devices": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/push/remove": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/push/send": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/push/subscribe": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/push/test": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/push/vapid-key": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/accounts": {
+   "first_seen": "2026-07-20",
+   "first_seen_bound": "exact",
+   "commit": "a6dfa3ee940b391e911447f1d1b9b10de6779632",
+   "precision_days": 7,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/attach-to-bill": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/backfill-emails": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/backfill-invoice-emails": {
+   "first_seen": "2026-08-09",
+   "first_seen_bound": "exact",
+   "commit": "cc3edc1f95eeda447520964932508c23f18c58de",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/clear-ir-bill": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/create-subcustomer": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/delete-bill": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/entities": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/find-bills": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/link-vendor-bills": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/map": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/notify-vendor-paid": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "9bff15548f1c7fb2ac9d5c9b118af7d5b8a2f0ab",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/pay-bills": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/pay-run": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/payables": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/proposal-billing-sweep": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "9bff15548f1c7fb2ac9d5c9b118af7d5b8a2f0ab",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/ready": {
+   "first_seen": "2026-07-20",
+   "first_seen_bound": "exact",
+   "commit": "a6dfa3ee940b391e911447f1d1b9b10de6779632",
+   "precision_days": 7,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/record-paid-bill": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/relabel-invoice": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/repair-invoice": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/repair-scope-invoice": {
+   "first_seen": "2026-11-06",
+   "first_seen_bound": "exact",
+   "commit": "79f9b0e2b48d1a737dc47af128ca37368edcfacc",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/repairable": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/repairable-scope": {
+   "first_seen": "2026-11-06",
+   "first_seen_bound": "exact",
+   "commit": "79f9b0e2b48d1a737dc47af128ca37368edcfacc",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/reparent-unit": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/reprice-invoice": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/send-invoice": {
+   "first_seen": "2026-07-20",
+   "first_seen_bound": "exact",
+   "commit": "a6dfa3ee940b391e911447f1d1b9b10de6779632",
+   "precision_days": 7,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/set-bill-docnumber": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/set-ir-bill": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/setup-trades": {
+   "first_seen": "2026-07-20",
+   "first_seen_bound": "exact",
+   "commit": "a6dfa3ee940b391e911447f1d1b9b10de6779632",
+   "precision_days": 7,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/sync-payments": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/test": {
+   "first_seen": "2026-07-20",
+   "first_seen_bound": "exact",
+   "commit": "a6dfa3ee940b391e911447f1d1b9b10de6779632",
+   "precision_days": 7,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/trade-map": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/undo-send": {
+   "first_seen": "2026-09-28",
+   "first_seen_bound": "exact",
+   "commit": "98280cfe7d0c34e8469526034463f2905193e6e0",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/unit-audit": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/vendor-in-house": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/qb/vendor-reconcile": {
+   "first_seen": "2026-08-09",
+   "first_seen_bound": "exact",
+   "commit": "cc3edc1f95eeda447520964932508c23f18c58de",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/read-meter": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "9bff15548f1c7fb2ac9d5c9b118af7d5b8a2f0ab",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/read-meter/daily": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-intake": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-queue": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-queue/approve": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/backfill-items-summary": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/bulk-action": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "5152445f588b384586d22ac7e1b67211d45b5558",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/cards": {
+   "first_seen": "2026-11-17",
+   "first_seen_bound": "exact",
+   "commit": "7424ae0af0d22fc893be20968017e39d5508ed89",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/check-duplicates": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "a4e78dd12be4b295f43a41ea97b659709ec02290",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/check-duplicates-bulk": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "a4e78dd12be4b295f43a41ea97b659709ec02290",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/confirm": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/confirm-duplicate": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/import-statement": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "d917bd3192fb0d65244bf33abace2b11ae17ffd1",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/mark-customer-card": {
+   "first_seen": "2026-11-17",
+   "first_seen_bound": "exact",
+   "commit": "7424ae0af0d22fc893be20968017e39d5508ed89",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/mark-refund": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "fc09d9d7f6667f9a034caebbb025b8af3134afa7",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/mark-refund-confirmed": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "fc09d9d7f6667f9a034caebbb025b8af3134afa7",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/purge-duplicates": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/queue": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/reassign": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "fc09d9d7f6667f9a034caebbb025b8af3134afa7",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/refund-candidates": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "5152445f588b384586d22ac7e1b67211d45b5558",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/refund-reverse": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "5152445f588b384586d22ac7e1b67211d45b5558",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/rules": {
+   "first_seen": "2026-11-17",
+   "first_seen_bound": "exact",
+   "commit": "7424ae0af0d22fc893be20968017e39d5508ed89",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/rules/deactivate": {
+   "first_seen": "2026-11-17",
+   "first_seen_bound": "exact",
+   "commit": "7424ae0af0d22fc893be20968017e39d5508ed89",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/scan": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/search": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "fc09d9d7f6667f9a034caebbb025b8af3134afa7",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/skip": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/skip-before-cutoff": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "98c429fc678fd3476c808758cc86f246ec0defc4",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/split": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/undo": {
+   "first_seen": "2026-09-28",
+   "first_seen_bound": "exact",
+   "commit": "98280cfe7d0c34e8469526034463f2905193e6e0",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-recon/unskip": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "98c429fc678fd3476c808758cc86f246ec0defc4",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt-scan": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/receipt/attach-only": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "5152445f588b384586d22ac7e1b67211d45b5558",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipt/delete": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/receipt/suggest": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipts": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/receipts-billed": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipts/qb-batch": {
+   "first_seen": "2026-11-18",
+   "first_seen_bound": "exact",
+   "commit": "a85a4e106d4d0d14205cc6e9cb2a4389c6eceb09",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipts/qb-batch/action": {
+   "first_seen": "2026-11-18",
+   "first_seen_bound": "exact",
+   "commit": "a85a4e106d4d0d14205cc6e9cb2a4389c6eceb09",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipts/qb-batch/delete-done": {
+   "first_seen": "2026-11-18",
+   "first_seen_bound": "exact",
+   "commit": "a85a4e106d4d0d14205cc6e9cb2a4389c6eceb09",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipts/qb-batch/send-now": {
+   "first_seen": "2026-11-18",
+   "first_seen_bound": "exact",
+   "commit": "a85a4e106d4d0d14205cc6e9cb2a4389c6eceb09",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/receipts/send-to-qb-email": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/regenerate-pin": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/repeat-units": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/return/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/return/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/returns": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/save-property-clusters": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/schedule": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/scope": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-deposit/sweep": {
+   "first_seen": "2026-10-01",
+   "first_seen_bound": "exact",
+   "commit": "31803928cb2bb9db7919c4951b6663a029cd4b5d",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/adjust-bill": {
+   "first_seen": "2026-09-18",
+   "first_seen_bound": "exact",
+   "commit": "9a742a29f15c163e9b6e74a67e59270fbbd4a46a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/bill-milestones": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/book": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/book-final": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/milestone/set-amount": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/milestone/set-pending-info": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "1b2a3ef38b07108997f8ab8343ea957ad962cbd2",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": true
+  },
+  "/scope-proposal/px": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "66074b13c620d54a218f7eed603bd2a8f1c2b10b",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/sign": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/signed": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/unbook": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/unbook-final": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope-proposal/view": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/approve": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/command": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/create": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/drive-list": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/estimate": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/generate": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/ingest": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/payment-schedule": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/proposal": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/proposal/link": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/proposal/link-revoke": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/proposal/send": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/return-to-wo": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/split": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/to-wo": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scope/update": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/scopes": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/selftest": {
+   "first_seen": "2026-09-19",
+   "first_seen_bound": "exact",
+   "commit": "0af750c28eb4016ced134a364ccc7aa84c52d9e9",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/selftest/invoice-extract": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/selftest/vendor-file-view": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "a4e78dd12be4b295f43a41ea97b659709ec02290",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/send-pin": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/set-pin": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/sheets-identities": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/shift/apply": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/shift/force-apply": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/shift/preview": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/shift/proposal/cancel": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/shift/proposals": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/shift/test-seed": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/sms-inbound": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/sms-intake": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/sms-intake/add-to-wo": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/sms-intake/confirm": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/sms-intake/dismiss": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/sms-intake/link": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/sms-intake/media": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/sms-intake/restore": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/sms-intake/retry-photos": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/sms/gate-preview": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/smslog": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/staging/ui-test-session": {
+   "first_seen": "2026-09-30",
+   "first_seen_bound": "exact",
+   "commit": "200508e7deff932f568649d24d3c8a6259eb2200",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/staging/ui-test-window": {
+   "first_seen": "2026-09-30",
+   "first_seen_bound": "exact",
+   "commit": "200508e7deff932f568649d24d3c8a6259eb2200",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/stale-wos": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/status": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/status/preview": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "5548c0b1d3b9946487d232ffc519e844a1d8d203",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/alert/ack": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/assign": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/calendar-check": {
+   "first_seen": "2026-10-23",
+   "first_seen_bound": "exact",
+   "commit": "fc43fe15d8c0b2e579dc25489be0f97d214380a9",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/cancel-decision": {
+   "first_seen": "2026-11-16",
+   "first_seen_bound": "exact",
+   "commit": "0d6938a049afb6662a3084b933764298d09eb5c4",
+   "precision_days": 11,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/change/apply": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "ae9a5c322e7cac5806afd784db1b109fe5626264",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/change/preview": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "ae9a5c322e7cac5806afd784db1b109fe5626264",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/cleaner/new-link": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/cleaner/save": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/config": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/digest-run": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/move-date": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "5548c0b1d3b9946487d232ffc519e844a1d8d203",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/offer-now": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/pending/cancel": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "ae9a5c322e7cac5806afd784db1b109fe5626264",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/pending/convert": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "ae9a5c322e7cac5806afd784db1b109fe5626264",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/pending/create": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "ae9a5c322e7cac5806afd784db1b109fe5626264",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/pending/preview": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "ae9a5c322e7cac5806afd784db1b109fe5626264",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/pending/send-now": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "ae9a5c322e7cac5806afd784db1b109fe5626264",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/preview-messages": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/run": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/admin/state": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/c/cancel": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/c/ics": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/c/mark": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/c/offer": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/str/c/page": {
+   "first_seen": "2026-10-14",
+   "first_seen_bound": "exact",
+   "commit": "11a2885121565a10c58fa97fd48ff86dd8bc8d1f",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/telemetry/log": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/templates": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/tenant-by-pin": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/tenant-session-refresh": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "15c8697a494d1ad522cb1a7566ce5734f330dda6",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/tenant-wo-settings": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/tenant-workorders": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/tenant/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/tenant/insurance-cert": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/tenant/move-out": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/tenant/schedule-move-out": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/tenant/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/tenants": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/time-entries": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/time-entry/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/time-entry/delete": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/time-entry/use-notes": {
+   "first_seen": "2026-10-23",
+   "first_seen_bound": "exact",
+   "commit": "e3e3a04a7aac56795a84957b8cce029dee710869",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/invoice": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/log-visit": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/mark-skipped": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/properties": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/property/add": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/property/update": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/qb-customers": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/qb-items": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/unbilled": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/unmark-skipped": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/trash/week": {
+   "first_seen": "2026-08-07",
+   "first_seen_bound": "exact",
+   "commit": "2f303900da330fe16f84b7990d6f29e0cb7967c9",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/turnover/start": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/twilio/account-status": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/twilio/message-status": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/unit/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/unit/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/units": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/upload-photo": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/upload/attach": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/upload/intent": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-access-requests": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-access-requests/approve": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-bill/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/vendor-bill/add-standalone": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-bill/edit-receipts": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "f192ff50654c2f93ddf2f40e4c40b8a257398d6c",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-bill/extract": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-bill/move-to-new-wo": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-bill/reconcile-receipts": {
+   "first_seen": "2026-09-14",
+   "first_seen_bound": "exact",
+   "commit": "69502be80b0f1b257efa3c81563efd38c4a449a3",
+   "precision_days": 12,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-bill/replace": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-bill/review": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-bill/set-pending-info": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "1b2a3ef38b07108997f8ab8343ea957ad962cbd2",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": true
+  },
+  "/vendor-bill/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/vendor-bill/withdraw": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-bills": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/vendor-bills/truck-stock": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-by-pin": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/vendor-fee-credit": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "9bff15548f1c7fb2ac9d5c9b118af7d5b8a2f0ab",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-fee-credit/add": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "9bff15548f1c7fb2ac9d5c9b118af7d5b8a2f0ab",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-file/view": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "a4e78dd12be4b295f43a41ea97b659709ec02290",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-loan": {
+   "first_seen": "2026-09-28",
+   "first_seen_bound": "exact",
+   "commit": "98280cfe7d0c34e8469526034463f2905193e6e0",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-loan/add": {
+   "first_seen": "2026-09-28",
+   "first_seen_bound": "exact",
+   "commit": "98280cfe7d0c34e8469526034463f2905193e6e0",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-onboarding-gaps": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "7d5bd9f37b01f0e4fa68614e1874c43b99757e18",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-onboarding-status": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "7d5bd9f37b01f0e4fa68614e1874c43b99757e18",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-performance": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "15c8697a494d1ad522cb1a7566ce5734f330dda6",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-request/create": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-requests": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-setup/contact-extract": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-setup/submit": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-suggest": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor-task-request/create": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "1ee7768b483b2925f293eeeb4584510f93e6c439",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": true
+  },
+  "/vendor-task-request/mark-done": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "1ee7768b483b2925f293eeeb4584510f93e6c439",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": true
+  },
+  "/vendor-task-request/mark-reviewed": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "1ee7768b483b2925f293eeeb4584510f93e6c439",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": true
+  },
+  "/vendor-task-requests": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "1ee7768b483b2925f293eeeb4584510f93e6c439",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": true
+  },
+  "/vendor-task-requests/pending-review": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "1ee7768b483b2925f293eeeb4584510f93e6c439",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": true
+  },
+  "/vendor-workorders": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/vendor/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/vendor/complete-onboarding": {
+   "first_seen": "2026-09-24",
+   "first_seen_bound": "exact",
+   "commit": "7d5bd9f37b01f0e4fa68614e1874c43b99757e18",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor/request-property-access": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor/set-billing-property-access": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor/set-can-bill-no-wo": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor/set-can-create-own-wo": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor/set-instant-pay": {
+   "first_seen": "2026-10-20",
+   "first_seen_bound": "exact",
+   "commit": "9bff15548f1c7fb2ac9d5c9b118af7d5b8a2f0ab",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendor/set-pin": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/vendor/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/vendor/update-contact": {
+   "first_seen": "2026-09-17",
+   "first_seen_bound": "exact",
+   "commit": "822fd06901ddc8e71a80c50dd82d99a0dafa5b90",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/vendors": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/vendors/w9-check": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/version": {
+   "first_seen": "2026-08-04",
+   "first_seen_bound": "exact",
+   "commit": "651abcd524a044b4c93b21506ffcf22c0787383b",
+   "precision_days": 14,
+   "censored": false,
+   "reappeared": false
+  },
+  "/watchdog/door-system": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/watchdog/door-system/test": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/welcome/send": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wishlist": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wishlist/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wishlist/delete": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wishlist/status": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo-audit": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo-snippet/add": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo-snippet/update": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo-snippets": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo-template/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo-template/copy": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo-template/link": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo-template/post-now": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo-template/preview": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo-template/seed-seasonal": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "80a4c428fd7b9b6151d13514d757c4862dfe251a",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo-template/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo-templates": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo-tenant/add": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo-tenant/remove": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo-tenants": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo/add-note": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo/additional-work": {
+   "first_seen": "2026-10-01",
+   "first_seen_bound": "exact",
+   "commit": "31803928cb2bb9db7919c4951b6663a029cd4b5d",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/additional-work/owner-notice": {
+   "first_seen": "2026-10-01",
+   "first_seen_bound": "exact",
+   "commit": "31803928cb2bb9db7919c4951b6663a029cd4b5d",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/additional-work/start": {
+   "first_seen": "2026-10-01",
+   "first_seen_bound": "exact",
+   "commit": "31803928cb2bb9db7919c4951b6663a029cd4b5d",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/additional-work/submit": {
+   "first_seen": "2026-10-01",
+   "first_seen_bound": "exact",
+   "commit": "31803928cb2bb9db7919c4951b6663a029cd4b5d",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/additional-work/withdraw": {
+   "first_seen": "2026-10-01",
+   "first_seen_bound": "exact",
+   "commit": "31803928cb2bb9db7919c4951b6663a029cd4b5d",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/admin-update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo/after-photo-skip": {
+   "first_seen": "2026-11-30",
+   "first_seen_bound": "exact",
+   "commit": "7c94e601e005b362b9b48a4e93ba00f8fa1fdec1",
+   "precision_days": 1,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/append-description": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo/bid-group": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": true
+  },
+  "/wo/bid-group/cancel": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": true
+  },
+  "/wo/bid-group/unlink": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": true
+  },
+  "/wo/bulk-void": {
+   "first_seen": "2026-09-23",
+   "first_seen_bound": "exact",
+   "commit": "fc09d9d7f6667f9a034caebbb025b8af3134afa7",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/checklist": {
+   "first_seen": "2026-08-18",
+   "first_seen_bound": "exact",
+   "commit": "0fbbb67302e6cf87a512d5d2e5f67cde29bd8333",
+   "precision_days": 6,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/combine": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "98c429fc678fd3476c808758cc86f246ec0defc4",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/deposit-approve": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "edd0e63a311e27fbc064f0e58191fe8cd0df010c",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/deposit-clear": {
+   "first_seen": "2026-09-16",
+   "first_seen_bound": "exact",
+   "commit": "edd0e63a311e27fbc064f0e58191fe8cd0df010c",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/deposit-link": {
+   "first_seen": "2026-11-03",
+   "first_seen_bound": "exact",
+   "commit": "0d36fd9846d91c47b5807c5536964b14e19d636f",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/duplicate": {
+   "first_seen": "2026-10-13",
+   "first_seen_bound": "exact",
+   "commit": "3d12c6a2bd31208d9abd7723d24de9cad9145091",
+   "precision_days": 4,
+   "censored": false,
+   "reappeared": true
+  },
+  "/wo/en-route": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/max-price": {
+   "first_seen": "2026-11-06",
+   "first_seen_bound": "exact",
+   "commit": "79f9b0e2b48d1a737dc47af128ca37368edcfacc",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/notify-mode": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "5548c0b1d3b9946487d232ffc519e844a1d8d203",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/owner-update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo/push-to-scope": {
+   "first_seen": "2026-09-29",
+   "first_seen_bound": "exact",
+   "commit": "2999739fa7da61b0d5ad39e59c7e47481cef1201",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/set-qbo-info": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo/set-tenant-visibility": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/wo/share-link": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/share-revoke": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/share-send": {
+   "first_seen": "2026-09-30",
+   "first_seen_bound": "exact",
+   "commit": "200508e7deff932f568649d24d3c8a6259eb2200",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared/bill": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared/bill-extract": {
+   "first_seen": "2026-09-03",
+   "first_seen_bound": "exact",
+   "commit": "cfc20cc717d95b70139b2700e6513599b04d4f01",
+   "precision_days": 15,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared/checklist": {
+   "first_seen": "2026-11-06",
+   "first_seen_bound": "exact",
+   "commit": "79f9b0e2b48d1a737dc47af128ca37368edcfacc",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared/log-attachment": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared/note": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared/receipt": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared/status": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared/unlock": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/shared/upload-session": {
+   "first_seen": "2026-08-12",
+   "first_seen_bound": "exact",
+   "commit": "318c917c291ea1c84d9aec1a6f6d8d2595224e38",
+   "precision_days": 3,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/split": {
+   "first_seen": "2026-09-22",
+   "first_seen_bound": "exact",
+   "commit": "98c429fc678fd3476c808758cc86f246ec0defc4",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/tenant-update-manual": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/triage-preview": {
+   "first_seen": "2026-11-17",
+   "first_seen_bound": "exact",
+   "commit": "7424ae0af0d22fc893be20968017e39d5508ed89",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/triage-set": {
+   "first_seen": "2026-11-17",
+   "first_seen_bound": "exact",
+   "commit": "7424ae0af0d22fc893be20968017e39d5508ed89",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/unvoid": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/wo/void": {
+   "first_seen": "2026-09-15",
+   "first_seen_bound": "exact",
+   "commit": "de59dcadd88c1152ff09328037c6c3dd6fa38b0a",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/workorder": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/workorder/notes": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/workorder/notify-preview": {
+   "first_seen": "2026-12-01",
+   "first_seen_bound": "exact",
+   "commit": "5548c0b1d3b9946487d232ffc519e844a1d8d203",
+   "precision_days": 0,
+   "censored": false,
+   "reappeared": false
+  },
+  "/workorder/self-serve": {
+   "first_seen": "2026-09-26",
+   "first_seen_bound": "exact",
+   "commit": "6c9e1059260d27cf905417e41bcb51e64a3f6779",
+   "precision_days": 2,
+   "censored": false,
+   "reappeared": false
+  },
+  "/workorder/similar-check": {
+   "first_seen": "2026-12-11",
+   "first_seen_bound": "exact",
+   "commit": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
+   "precision_days": 10,
+   "censored": false,
+   "reappeared": false
+  },
+  "/workorder/update": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  },
+  "/workorders": {
+   "first_seen": "2026-07-14",
+   "first_seen_bound": "at-or-before",
+   "commit": "5635adbbf0dae576f50b4ba76bc66725f4bce6f1",
+   "precision_days": null,
+   "censored": true,
+   "reappeared": false
+  }
+ }
+}
