@@ -3,12 +3,18 @@
  "head_ref": "fix/gate-b24-owner-receipts",
  "base_ref": "main",
  "base_sha": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
- "head_sha": "3cc6a0782eb6083c9a55381bf29cb55e4eb36239",
+ "head_sha": "32860f82b785326cac902770af3b74d90dcfe749",
  "merge_base": "a723b87cb4ecee31b249ccd7c77fb8e2793273ad",
  "files": [
   {
    "path": "context/PRE_BUILD_GATE_v1.0.md",
    "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "context/notes/20261211-fix-gate-b24-owner-receipts.md",
+   "status": "A",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   }
@@ -65,5 +71,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-11T16:53:42.018Z"
+ "built_at": "2026-12-11T16:56:31.793Z"
 }
