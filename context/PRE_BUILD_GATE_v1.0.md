@@ -96,7 +96,7 @@ Columns: **ID - check (answer Y / N / n-a)** | shapes | default if Brett is not 
 - **B23 Photos: print and PDF** - Does it print/save as PDF correctly: every photo loaded, thumbnails clickable to full size, no Hub failure badge on the printout?  
   *shapes:* `photo doc` | *default:* Y - all photos load, thumbnails open full size, no Hub badge on print.  
   *evidence:* note fi-full-size-photos ("Photo could not be loaded" in PDFs of Gilmor); note fi-duplicate-check-print-badge (N problems badge never prints).
-- **B24 Photos: who may see which file** - Which file types are visible to which role (owners see receipts but never vendor bills; receipts never Drive-shared; tenants never get cost docs)?  
+- **B24 Photos: who may see which file** - Which file types are visible to which role (owners see purchase receipts as documentation of a charge; vendor bills and invoices are never shared with anyone by any path; receipts never appear on the vendor share link; tenants never get cost docs; how owners reach receipts, and whether any link share is allowed, follows DRIVE_FOLDER_CONVENTION_v1.0.md and FEATURE_LOG rule 13) (Brett, Dec 3 2026)?  
   *shapes:* `photo role` | *default:* Owners see receipts, never vendor bills; tenants never see cost docs.  
   *evidence:* rule 13 (receipt folder privacy); rules 176-178 ("visible to me and the respective vendor but not the owner"); FL-20261014-0640-ats (ATTACHMENT_COST_DOC_TYPES).
 - **B25 Role matrix** - For each role (admin, owner, tenant, vendor, partner link, anonymous link) what can they see and do here, and what must they NOT see? Does it take identity from the signed session, never from the page?  
