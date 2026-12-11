@@ -28114,9 +28114,16 @@ async function opsQueuePrepare(env, body) {
     if (v.length > 1) { const hs = v[0]; rows = v.slice(1).map(r => { const o = {}; hs.forEach((hh, i) => o[hh] = (r[i] !== undefined) ? r[i] : ''); return o; }); }
   } catch (e) { if (!isMissingTabError(e)) throw e; }
   const row = rows.find(r => String(r.ID) === String(id));
-  if (!row) return json({ error: 'not found' }, 404);
-  if (row.Status !== 'greenlit') return json({ error: `item is '${row.Status}', not 'greenlit' — cannot prepare` }, 409);
-  return await updateRow(env, OPS_QUEUE_TAB, id, { Status: 'prepared', Build_Brief: brief.slice(0, 45000) });
+  const plan = queuePreparePlan(row, brief, Date.now());
+  if (!plan.ok) return json({ error: plan.error }, plan.status);
+  try {
+    await updateRowVerified(env, OPS_QUEUE_TAB, id, plan.fields);
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_prepare_write_lost', ref: 'queue#' + id, severity: 'P1', message: 'Queue row #' + id + ' brief could not be confirmed as saved: ' + msg });
+    return json({ ok: false, error: 'the brief could not be confirmed as saved (' + msg + '). Re-read the queue before trying again: a retry on a row that now has a brief is refused, so nothing is written twice.' }, 500);
+  }
+  return json({ success: true, ok: true, id: String(id), stage: plan.stage, status: plan.fields.Status || String(row.Status || ''), brief_chars: plan.fields.Build_Brief.length });
 }
 
 // POST /ops-queue-status {id, status, note?} — the narrow per-item callback a Start-Build-fired
