@@ -28069,12 +28069,37 @@ async function agentWrite(env, body) {
 
 // POST /ops-queue-prepare {id, brief} — the Rung-1 Prepare agent's ONLY write path (B-240,
 // Sep 18 2026). Accepted via the narrow OPS_QUEUE_TOKEN (same token already used for
-// GET /ops-queue) or the full admin secret. Moves exactly one item from 'greenlit' to
-// 'prepared' and attaches its finished build-ready brief to Build_Brief. Refuses any item
-// whose current Status isn't 'greenlit' — a Rung-1 agent can never re-prepare an already-
-// prepared item, jump straight to building/done, or drop anything; those stay behind the full
-// admin secret via /ops-queue-update, reached by Brett or the future Ship cron. SAFE class:
-// internal Ops_Build_Queue metadata only — no money, PII, auth, or deploy.
+// GET /ops-queue) or the full admin secret. Attaches a finished build-ready brief to Build_Brief.
+// Which rows it may touch is decided by queuePreparePlan (PURE, pinned by test/ops-queue-prepare.test.mjs):
+//   - Status 'greenlit': as before, the brief is saved and Status moves to 'prepared'.
+//   - Stage 'approved' or 'queued' (Brett approved it, or pinned / moved it to queued) — D-35, Dec 11 2026:
+//     ONLY the brief is saved; Status, Build_State, Stage and Pinned are not touched, so the nightly runner
+//     (which picks pinned / queued rows that have a brief) still picks it up. Such a row that already has a
+//     brief is refused (409) so a saved brief is never replaced behind Brett's back.
+//   - Everything else (review, building, pr_open, merged, live, done, blocked, snoozed, dropped) is refused (409).
+// It can never move a row to building or done, and never drop anything; those stay behind
+// /ops-queue-stage and the full admin secret. SAFE class: internal Ops_Build_Queue metadata only —
+// no money, PII, auth, or deploy. The write is read back; a write that did not stick is a 500 plus a failure row.
+const QUEUE_PREPARE_STAGES = ['approved', 'queued'];
+const QUEUE_BRIEF_MAX = 45000;
+
+// PURE — what POST /ops-queue-prepare does to one row: { ok:true, fields, stage } or { ok:false, status, error }.
+function queuePreparePlan(row, brief, nowMs) {
+  if (!row) return { ok: false, status: 404, error: 'not found' };
+  const text = String(brief || '');
+  if (!text) return { ok: false, status: 400, error: 'brief required' };
+  const st = String(row.Status || '');
+  const stage = queueStageOf(row, nowMs || Date.now());
+  if (!QUEUE_PREPARE_STAGES.includes(stage)) {
+    return { ok: false, status: 409, error: `item is '${st}' (stage '${stage}'), not greenlit, approved or queued — cannot prepare` };
+  }
+  if (st === 'greenlit') return { ok: true, stage, fields: { Status: 'prepared', Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+  if (String(row.Build_Brief || '').trim()) {
+    return { ok: false, status: 409, error: `item already has a saved brief (stage '${stage}') — not replaced; Brett can clear it first` };
+  }
+  return { ok: true, stage, fields: { Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+}
+
 async function opsQueuePrepare(env, body) {
   const id = body && body.id;
   const brief = String((body && body.brief) || '');
