@@ -5916,6 +5916,11 @@ async function receiptReconReassign(env, body) {
     Description: (original.Description || '') + ` [reassigned ${new Date().toISOString().slice(0, 10)} — replaced by a new Receipts row on ` + (wo_id ? `WO ${wo_id}` : `Property ${property_id}`) + (wasSentToQB ? '; it was already emailed to QuickBooks, delete that entry by hand' : '') + ']',
   }, wasSentToQB ? { QB_Reversed_Date: new Date().toISOString(), QB_Delete_Confirmed: 'FALSE' } : {}));
 
+  // Queue #322 (Dec 9 2026): the OLD work order's gallery row must go too, or the receipt image stays on the old WO and in the owner portal. Same helper the undo/refund core uses,
+  // keyed on the OLD receipt id and run BEFORE addReceipt so it can never hit the new row. A failure here does not undo the money-side move; it is logged so Brett sees it.
+  const attachmentVoid = await voidAttachmentForReceipt(env, original.ID);
+  if (attachmentVoid && attachmentVoid.error) await softFail(env, 'receiptReconReassign:attachmentVoid', new Error(attachmentVoid.error), { severity: 'P2', ref: String(original.ID || ''), source: 'write', context: 'the reassign worked but the old work order still shows the receipt image' });
+
   const category = wo_id ? 'billable' : 'company';
   const addResp = await addReceipt(env, {
     wo_id, property_id, amount, description, store, date,
@@ -5945,7 +5950,7 @@ async function receiptReconReassign(env, body) {
     });
   }
 
-  return json({ ok: true, wo_id, property_id, voided_receipt_id: original.ID, ...addJson, invoice_link: invoiceLink, qb_email: qbEmail, qb_delete_needed: qbDeleteNeededFor });
+  return json({ ok: true, wo_id, property_id, voided_receipt_id: original.ID, attachment_void: attachmentVoid, ...addJson, invoice_link: invoiceLink, qb_email: qbEmail, qb_delete_needed: qbDeleteNeededFor });
 }
 
 // POST /receipt-recon/mark-refund { id, refund } — manual override for a PENDING receipt the
