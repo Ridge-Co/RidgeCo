@@ -354,9 +354,9 @@ const _hubWorkerCore = {
         // smoke-test harness, DONE Aug 22): accepted for
         // GET /ops-queue — the greenlit build backlog (Title/Problem/Rank/Impact/action, no
         // money, no PII) — and, as of Sep 18 2026, POST /ops-queue-prepare, its ONE narrow
-        // write: attach a finished brief and move a single item from 'greenlit' to 'prepared'
-        // (opsQueuePrepare refuses anything not currently 'greenlit', so this token can never
-        // reach building/done/dropped). Lets the headless Prepare agent draft AND hand off
+        // write: attach a finished brief and move a single item from 'greenlit' to 'prepared', or
+        // (D-35, Dec 11 2026) save the brief alone on a row at stage approved/queued (queuePreparePlan
+        // refuses every other row, so this token can never reach building/done/dropped). Lets the headless Prepare agent draft AND hand off
         // build-ready briefs WITHOUT ever carrying the admin secret (which can deploy). The
         // full status lifecycle (POST /ops-queue-update) still requires the full admin secret.
         // Fully inert unless env.OPS_QUEUE_TOKEN is set, so deploying this has zero effect
