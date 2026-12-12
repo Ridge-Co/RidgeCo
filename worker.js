@@ -24315,7 +24315,14 @@ const SCHED_JOBS = [
   { name: 'str_digest_wed',     kind: 'weekly',   dow: 3, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
   { name: 'str_digest_fri',     kind: 'weekly',   dow: 5, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
   { name: 'overnight_heartbeat', kind: 'daily',   at: '06:45', retry: false, run: (env) => schedRunOvernightHeartbeat(env) },   // Nov 3 2026: the one morning report (ran / failed / never ran / home PC). Email only, never a text. retry:false - it may already have emailed.
+  { name: 'idea_mint_mon',      kind: 'weekly',   dow: 1, at: '06:45', retry: false, run: (env) => schedRunIdeaMint(env) },   // queue #242 (Dec 4 2026): five proposed rows every Monday; retry:false so a retry can never double-file
 ];
+
+async function schedRunIdeaMint(env) {
+  const errors = [];
+  const r = await schedStep('idea_mint', () => ideaMintRun(env, {}), errors);   // schedStep already turns the run's own errors[] / ok:false into one failure entry
+  return { ok: !errors.length, errors, detail: r ? { week: r.week, filed: r.filed, skipped: r.skipped } : null };
+}
 
 // Pure. Is this one job due at `now` given its recorded state? Returns { key } or null.
 function schedJobDue(job, js, nowDate, aiPausedAt) {
@@ -25254,6 +25261,7 @@ const SCHED_PF_WHAT = {
   str_digest_mon: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
   str_digest_wed: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
   str_digest_fri: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
+  idea_mint_mon: 'files five new proposed rows on the Proposals page (2 fixes, 2 repo adoptions, 1 build-on) once a week; files nothing when fewer than five good ones exist',
   overnight_heartbeat: 'builds the one morning report: which jobs ran, failed or never ran, whether the home PC runner finished, what is open on Needs Attention; emails Brett (never a text)',
 };
 async function schedPfTab(env, tab) {
@@ -27728,14 +27736,14 @@ ${JSON.stringify(metrics, null, 2)}`;
   return { text, items };
 }
 
-async function deliverReview(env, metrics, proposal, days) {
+async function deliverReview(env, metrics, proposal, days, mintLine) {
   const cfg = await fetchConfig(env);
   // Weekly review delivery has its own gate, separate from the daily digest's digest_enabled
   // (Brett, Sep 17 2026: turn weekly review delivery on while the daily digest stays off — the
   // two used to share one flag, so there was no way to enable one without the other).
   if (String(cfg.weekly_review_enabled || '').toUpperCase() !== 'TRUE') return { delivered: false, reason: 'weekly_review_enabled not TRUE (dormant)' };
   const pct = (x) => (x == null ? 'n/a' : Math.round(x * 100) + '%');
-  const text = `Ridge Co — Weekly Ops Review (${days}d)\n${metrics.total} jobs · success ${pct(metrics.success_rate)} · escalation ${pct(metrics.escalation_rate)} · $${metrics.est_cost_total}\n\n${proposal}`;
+  const text = `Ridge Co — Weekly Ops Review (${days}d)\n${metrics.total} jobs · success ${pct(metrics.success_rate)} · escalation ${pct(metrics.escalation_rate)} · $${metrics.est_cost_total}\n\n${proposal}` + (mintLine ? `\n\n${mintLine}` : '');
   const out = {};
   const wantEmail = String(cfg.digest_email_enabled || '').toUpperCase() === 'TRUE';
   if (String(cfg.digest_sms_enabled || '').toUpperCase() === 'TRUE' && cfg.digest_sms_to && env.TWILIO_FROM) out.sms = await sendSMS(env, cfg.digest_sms_to, text.slice(0, 1400));
@@ -27775,7 +27783,10 @@ async function runWeeklyReview(env, opts) {
   }
   // Deliver first (gated), so the history row records the REAL outcome (reviewer NIT-1).
   let delivery = null;
-  if (opts.deliver) { try { delivery = await deliverReview(env, metrics, proposal, days); } catch (e) { delivery = { delivered: false, reason: 'error', error: String((e && e.message) || e).slice(0, 200) }; } }
+  // Queue #242: the Monday review carries one line about the idea mint (what was filed, or why not). A failed read says so in the line; it never blocks the review.
+  let mintLine = '';
+  if (opts.deliver && opts.trigger === 'cron') { try { mintLine = ideaMintReviewLine(((await sheetsRequest(env, 'GET', '/values/' + OPS_REVIEW_TAB)).values || []).slice(1).map(r => ({ Timestamp: r[1], Trigger: r[11], Proposal: r[9] })), Date.now()); } catch (e) { mintLine = 'Idea mint: could not read its record (' + String((e && e.message) || e).slice(0, 80) + ')'; } }
+  if (opts.deliver) { try { delivery = await deliverReview(env, metrics, proposal, days, mintLine); } catch (e) { delivery = { delivered: false, reason: 'error', error: String((e && e.message) || e).slice(0, 200) }; } }
   const deliveredCol = !opts.deliver ? 'no' : (delivery && delivery.delivered) ? 'yes' : ('attempted:' + ((delivery && delivery.reason) || 'failed'));
   let logged = false, loggedError = '';
   try {
@@ -28456,6 +28467,176 @@ async function opsQueueScoutSubmit(env, body) {
     });
   } catch (_) { /* history write is best-effort; the queue insert above already succeeded */ }
   return json({ ok: true, queued, queued_items, skipped_duplicates, flagged_overlaps, rechecked, recheck_errors, shipped_check: shipped.ok ? 'ok' : ('unavailable: ' + shipped.error) });
+}
+
+// ── Weekly idea mint (queue #242, Dec 4 2026) ─────────────────────────────────────────────────────────────────────────
+// Every Monday 06:45 ET the scheduler job `idea_mint_mon` files FIVE proposed rows on the Proposals page: 2 fixes (open Failures-ledger rows that nobody
+// queued), 2 repo adoptions (best radar items in the private data repo) and 1 build-on (one small AI call). Rows are always Status 'proposed' (they go
+// through opsQueueScoutSubmit / buildScoutQueueRow), so Brett still approves everything. "No padding": fewer than 5 survivors = file nothing and say why.
+// Decisions taken as the brief's recommended defaults: skip a short week; the summary line rides in the Monday review (no Decision Inbox write access);
+// one REASON-tier AI call a week for the build-on slot (empty when AI is paused); the Monday Claude Scout keeps running (same duplicate guard).
+const IDEA_MINT_JOB = 'idea_mint_mon';
+const IDEA_MINT_TRIGGER = 'idea_mint';
+const IDEA_MINT_WANT = { fix: 2, adopt: 2, buildon: 1 };
+const IDEA_MINT_LOOKBACK_MS = 7 * 86400000;
+
+// Pure. 'YYYY-Www' for an instant, by the Eastern calendar date (the key the job uses to refuse a second run in one week).
+function ideaMintWeekKey(ms) {
+  const et = schedEtParts(new Date(ms)).date.split('-').map(Number);
+  const d = new Date(Date.UTC(et[0], et[1] - 1, et[2]));
+  const dn = (d.getUTCDay() + 6) % 7;                       // Monday = 0
+  d.setUTCDate(d.getUTCDate() - dn + 3);                    // the Thursday of this ISO week decides the year
+  const y = d.getUTCFullYear();
+  const jan4 = new Date(Date.UTC(y, 0, 4));
+  const wk = 1 + Math.round(((d - jan4) / 86400000 - 3 + ((jan4.getUTCDay() + 6) % 7)) / 7);
+  return y + '-W' + String(wk).padStart(2, '0');
+}
+
+// Pure. Ledger rows -> up to `max` fix candidates, best first. Skips closed rows, rows already queued, switches Brett flips himself, and rows quiet for 7+ days.
+function ideaMintFixCandidates(ledger, nowMs, max) {
+  const sev = { P0: 0, P1: 1, P2: 2, P3: 3 };
+  const out = [];
+  for (const r of ledger || []) {
+    if (!r || FAIL_OPEN.indexOf(r.Status) < 0) continue;
+    if (/queued: Ops_Build_Queue #/.test(r.Notes || '')) continue;
+    if (FAIL_NO_QUEUE_KEYS.some(k => r.Fingerprint === 'cond|' + k)) continue;
+    const seen = Date.parse(r.Last_Seen || '');
+    if (!isFinite(seen) || nowMs - seen > IDEA_MINT_LOOKBACK_MS) continue;
+    const reopens = (String(r.Notes || '').match(/reopened/g) || []).length;
+    out.push({ r, reopens, count: Number(r.Count) || 0, sev: sev[r.Severity] == null ? 9 : sev[r.Severity] });
+  }
+  out.sort((a, b) => (b.reopens - a.reopens) || (b.count - a.count) || (a.sev - b.sev) || String(a.r.ID).localeCompare(String(b.r.ID)));
+  return out.slice(0, max || 12).map(x => ({
+    title: failTrim('Fix: ' + x.r.Where + ' - ' + x.r.Message, 190),
+    problem: 'Seen ' + x.count + ' time(s), last ' + x.r.Last_Seen + (x.reopens ? '; reopened ' + x.reopens + 'x' : '') + '. System ' + x.r.System + '. Severity ' + x.r.Severity + '. Needs Attention ID ' + x.r.ID + '.',
+    impact: 'Important: a failing path that keeps coming back.',
+    tag: 'fix', lens: "fixing what's broken", effort: 'S',
+    first_step: failTrim('Needs Attention item ' + x.r.ID + ' (' + x.r.Where + ': ' + x.r.Message + '): "Copy for Claude", find the cause, fix it with a test.', 300),   // specifics, not the shared boilerplate, so five different fixes never look like copies of each other
+    ledger_id: String(x.r.ID),
+  }));
+}
+
+// Pure. Radar shortlist items -> adoption candidates. ADOPT / PLUG IN only, best fit then health first, not already named in any queue row, no copyleft-as-COPY.
+function ideaMintAdoptCandidates(items, queueRows, max) {
+  const hay = (queueRows || []).map(q => [q.Title, q.Problem, q.First_Step, q.Workaround].join(' ').toLowerCase()).join('\n');
+  const seen = new Set(), out = [];
+  const ranked = (Array.isArray(items) ? items : []).filter(i => i && i.repo && /^(ADOPT|PLUG IN)$/i.test(String(i.verdict || '')))
+    .sort((a, b) => ((Number(b.fit) || 0) - (Number(a.fit) || 0)) || ((Number(b.health) || 0) - (Number(a.health) || 0)) || String(a.repo).localeCompare(String(b.repo)));
+  for (const i of ranked) {
+    const repo = String(i.repo).toLowerCase();
+    if (seen.has(repo) || hay.indexOf(repo) >= 0) continue;
+    if (/copyleft/i.test(String(i.license_class || '')) && /^copy$/i.test(String(i.kind || ''))) continue;
+    seen.add(repo);
+    out.push({
+      title: failTrim('Adopt: ' + i.repo + ' (' + (i.kind || 'tool') + ')', 190),
+      problem: failTrim((i.reason || '') + ' [' + (i.license || 'license unknown') + '; health ' + (i.health == null ? '?' : i.health) + ', fit ' + (i.fit == null ? '?' : i.fit) + (i.hosting ? '; ' + i.hosting : '') + ']' + ((i.flags || []).length ? ' Flags: ' + i.flags.join('; ') + '.' : '') + (i.risk ? ' Risk: ' + i.risk : '') + ' ' + (i.url || ''), 590),
+      impact: 'Reuse a maintained tool instead of building one.',
+      tag: 'adopt', lens: 'adopting more repos', effort: (/^[SML]$/.test(String(i.effort || '')) ? i.effort : 'S'),
+      first_step: failTrim('Vet ' + i.repo + ' (license, what it runs), then trial it on one real task: ' + (i.reason || '').slice(0, 120), 300),
+    });
+    if (out.length >= (max || 8)) break;
+  }
+  return out;
+}
+
+// Pure. Is `item` a near copy of anything in `pool` (or of a pick already taken)? Uses the queue's own similarity rule; never changes its thresholds.
+function ideaMintIsDup(item, pool) { return !!findQueueMatch(item, pool, 'same'); }
+
+// Pure. The plan: fills each bucket from its candidates, replacing a duplicate with the next one. buildOn is one item or null (with buildOnWhy). Returns
+// { ok, picked[], counts, skip } - ok:false means "file nothing", and skip says why in one sentence.
+function ideaMintPlan(inp, queueRows, nowMs) {
+  inp = inp || {};
+  const pool = (queueRows || []).map(r => ({ ID: r.ID, Title: r.Title, Problem: r.Problem, First_Step: r.First_Step, Status: r.Status }));
+  const picked = [], counts = { fix: 0, adopt: 0, buildon: 0 };
+  const take = (list, bucket) => {
+    for (const c of list || []) {
+      if (counts[bucket] >= IDEA_MINT_WANT[bucket]) break;
+      if (ideaMintIsDup(c, pool)) continue;
+      pool.push({ ID: 'mint-' + picked.length, Title: c.title, Problem: c.problem, First_Step: c.first_step, Status: 'proposed' });
+      picked.push(Object.assign({ bucket }, c)); counts[bucket]++;
+    }
+  };
+  take(ideaMintFixCandidates(inp.ledger || [], nowMs, 12), 'fix');
+  take(ideaMintAdoptCandidates(inp.radar || [], queueRows, 12), 'adopt');
+  if (inp.buildOn) take([inp.buildOn], 'buildon');
+  const short = [];
+  if (counts.fix < IDEA_MINT_WANT.fix) short.push('fix ' + counts.fix + '/' + IDEA_MINT_WANT.fix);
+  if (counts.adopt < IDEA_MINT_WANT.adopt) short.push('adopt ' + counts.adopt + '/' + IDEA_MINT_WANT.adopt);
+  if (counts.buildon < IDEA_MINT_WANT.buildon) short.push('build-on ' + counts.buildon + '/' + IDEA_MINT_WANT.buildon + (inp.buildOnWhy ? ' (' + inp.buildOnWhy + ')' : ''));
+  if (short.length) return { ok: false, picked: [], counts, skip: 'only ' + picked.length + ' of 5 good ideas this week (' + short.join(', ') + '); filed nothing' };
+  return { ok: true, picked, counts, skip: '' };
+}
+
+// Pure. Validates the AI's build-on answer. Returns an item or null.
+function ideaMintParseBuildOn(text) {
+  let j; try { j = JSON.parse(String(text || '').replace(/^```(?:json)?\s*|\s*```$/g, '').trim()); } catch (e) { return null; }   // silent-ok: the caller records "AI answer failed validation" as the skip reason
+  if (!j || typeof j !== 'object') return null;
+  const title = String(j.title || '').trim(), step = String(j.first_step || '').trim(), why = String(j.why || '').trim();
+  if (title.length < 12 || step.length < 12 || why.length < 12) return null;
+  return { title: failTrim('Build on: ' + title.replace(/^build on:\s*/i, ''), 190), problem: failTrim(why, 590), impact: 'Extends something that just shipped.', tag: 'build-on', lens: 'building on what shipped', effort: 'S', first_step: failTrim(step, 490) };
+}
+
+// IO. Reads ledger, queue, radar (private data repo) and merged PR titles, asks the model for the build-on idea, files the five rows. Never throws on a
+// normal "skip" - a skip is a result. Read failures are returned in errors (the scheduler job turns them into a failed run).
+async function ideaMintRun(env, opts) {
+  opts = opts || {};
+  const nowMs = opts.nowMs || Date.now(), errors = [], week = ideaMintWeekKey(nowMs);
+  const res = { ok: true, week, filed: [], skipped: '', errors };
+  await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);   // both tabs are live: columns only, never ensureTab
+  await ensureColumns(env, OPS_REVIEW_TAB, OPS_REVIEW_COLS);
+  const readObjs = async (tab) => { const v = (await sheetsRequest(env, 'GET', '/values/' + tab)).values || []; return v.length > 1 ? v.slice(1).map(r => { const o = {}; v[0].forEach((h, i) => o[h] = r[i] !== undefined ? r[i] : ''); return o; }) : []; };
+  // Once a week, however often it is called: a review-log row with this trigger in the same ISO week means it already ran.
+  const log = await readObjs(OPS_REVIEW_TAB);
+  const done = log.find(r => String(r.Trigger || '') === IDEA_MINT_TRIGGER && ideaMintWeekKey(Date.parse(r.Timestamp || '')) === week);
+  if (done && !opts.force) { res.skipped = 'already ran this week (' + week + ')'; return res; }
+  const queue = await readObjs(OPS_QUEUE_TAB);
+  let ledger = []; try { ledger = failRowsToObjects(((await sheetsRequest(env, 'GET', '/values/' + FAIL_LEDGER_TAB)).values || []).slice(1), FAIL_LEDGER_COLS, 2); } catch (e) { if (!isMissingTabError(e)) errors.push({ step: 'ledger_read', error: String((e && e.message) || e).slice(0, 200) }); }
+  let radar = [];
+  try {
+    const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';
+    if (!tok) throw new Error('no GITHUB_READ_TOKEN is set on the Worker');
+    const r = await fetch('https://api.github.com/repos/' + WATCH_REPO + '/contents/radar/shortlist/latest.json', { headers: { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github.raw+json', 'Authorization': 'Bearer ' + tok } });
+    if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status);
+    const j = JSON.parse(await r.text()); radar = Array.isArray(j && j.items) ? j.items : [];
+  } catch (e) { errors.push({ step: 'radar_read', error: String((e && e.message) || e).slice(0, 200) }); }
+  let prTitles = [];
+  try { const prs = await ghPublicJson('/pulls?state=closed&sort=updated&direction=desc&per_page=40', env); prTitles = (prs || []).filter(p => p && p.merged_at && nowMs - Date.parse(p.merged_at) < IDEA_MINT_LOOKBACK_MS).map(p => String(p.title || '').slice(0, 120)).slice(0, 25); }
+  catch (e) { errors.push({ step: 'merged_prs_read', error: String((e && e.message) || e).slice(0, 200) }); }
+  let buildOn = null, buildOnWhy = '';
+  if (!prTitles.length) buildOnWhy = 'no merged PRs read';
+  else {
+    try {
+      const themes = ideaMintFixCandidates(ledger, nowMs, 5).map(c => c.title).join('; ');
+      const prompt = 'You propose ONE small, safe extension of something the Ridge Co Hub (property-maintenance coordination) shipped this week. PRs merged this week: ' + prTitles.join(' | ') + '. Open failure themes: ' + (themes || 'none') + '. Answer ONLY JSON: {"title":"<=12 words","why":"one or two sentences, plain words","first_step":"one concrete first step"}. No money, texting, login or customer-facing wording changes.';
+      const a = await routeAI(env, { type: 'idea_mint_buildon', tier: 'REASON', prompt, maxTokens: 400, schema: true, source: 'ideaMintRun' });
+      buildOn = ideaMintParseBuildOn(a && a.result); if (!buildOn) buildOnWhy = 'AI answer failed validation';
+    } catch (e) { buildOnWhy = aiCreditIsPausedError(e) ? 'AI paused' : 'AI call failed'; if (!aiCreditIsPausedError(e)) errors.push({ step: 'buildon_ai', error: String((e && e.message) || e).slice(0, 200) }); }
+  }
+  if (errors.some(x => x.step === 'radar_read' || x.step === 'ledger_read' || x.step === 'merged_prs_read')) { res.ok = false; res.skipped = 'a read failed, so nothing was filed (see errors)'; return res; }
+  const plan = ideaMintPlan({ ledger, radar, buildOn, buildOnWhy }, queue, nowMs);
+  if (!plan.ok) { res.skipped = plan.skip; await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': ' + plan.skip, [], errors, true); return res; }
+  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step })) });
+  let body = null;
+  try { body = await out.json(); } catch (e) { errors.push({ step: 'submit_parse', error: 'the queue answer could not be read: ' + String((e && e.message) || e).slice(0, 120) }); }
+  if (!body || body.ok !== true || body.queued !== 5) { res.ok = false; errors.push({ step: 'submit', error: 'expected 5 rows filed, got ' + JSON.stringify(body && { queued: body.queued, error: body.error, dup: (body.skipped_duplicates || []).length }) }); await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': FAILED to file five rows', [], errors); return res; }
+  res.filed = plan.picked.map(p => p.title);
+  await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': 5 new proposals filed', res.filed, errors);
+  return res;
+}
+// Telemetry row so a skipped or failed week is visible in /cron/status and the ops log (never a quiet pass).
+async function ideaMintRecord(env, nowMs, text, filed, errors, asReviewRow) {
+  if (asReviewRow) {   // a skipped week leaves its reason in Ops_Review_Log (same tab the filed weeks use), so the Monday review can say why and a re-run the same week files nothing
+    try { await addRow(env, OPS_REVIEW_TAB, { Timestamp: new Date(nowMs).toISOString(), Window_Days: '', Total_Jobs: '', Success_Rate: '', Escalation_Rate: '', Human_Corrected: '', Est_Cost: '', Stuck_Patterns: '', Proposal: String(text).slice(0, 2000), Proposal_JSON: '[]', Trigger: IDEA_MINT_TRIGGER, Delivered: 'no' }); }
+    catch (e) { errors.push({ step: 'review_row', error: String((e && e.message) || e).slice(0, 160) }); }
+  }
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'idea_mint', Skill_Or_Endpoint: 'ideaMintRun', Success: errors && errors.length ? 'FALSE' : 'TRUE', Notes: (text + (filed && filed.length ? ' | ' + filed.map(t => t.slice(0, 50)).join(' / ') : '')).slice(0, 300) }); }
+  catch (e) { errors.push({ step: 'telemetry', error: String((e && e.message) || e).slice(0, 160) }); }
+}
+// The one line the Monday review carries (also used when the mint skipped). Reads the newest idea_mint history row; says so when there is none.
+function ideaMintReviewLine(logRows, nowMs) {
+  const week = ideaMintWeekKey(nowMs);
+  const r = (logRows || []).filter(x => String(x.Trigger || '') === IDEA_MINT_TRIGGER && ideaMintWeekKey(Date.parse(x.Timestamp || '')) === week).pop();
+  return r ? String(r.Proposal || '').slice(0, 200) : 'Idea mint ' + week + ': no run recorded yet this week.';
 }
 
 // ── Ops queue upgrade (Oct 13 2026): duplicate guard, shipped-index flag, snooze, PR sync ────────
