@@ -737,6 +737,7 @@ const _hubWorkerCore = {
         if (path === '/stale-wos')              return await staleWos(env, url);
         if (path === '/repeat-units')           return await repeatUnitsResponse(env, url);   // #250 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
+        if (path === '/assets/recalls')         return await assetRoute(env, 'recalls', () => recallList(env, url));   // #257 admin only (not in ROLE_SCOPES)
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
         if (path === '/qb/test')                return await qbTest(env);
         if (path === '/gmail/test')             return await gmailTest(env, url);
@@ -1365,6 +1366,7 @@ const _hubWorkerCore = {
         if (path === '/fi/read-label')            return await fiRoute(env, 'read-label', () => fiReadLabel(env, body));
         if (path === '/assets/read-nameplate')    return await assetRoute(env, 'read-nameplate', () => assetReadNameplate(env, body));   // #145 admin only, proposes, writes nothing
         if (path === '/assets/save')              return await assetRoute(env, 'save', () => assetSave(env, body));   // #145 admin only, writes one row + read-back
+        if (path === '/assets/recall/status')     return await assetRoute(env, 'recall-status', () => recallSetStatus(env, body));   // #257 admin only, read back
         if (path === '/fi/transcribe/json')       return await fiRoute(env, 'transcribe-json', () => fiTranscribeJson(env, body));
         if (path === '/fi/issue-types/save')      return await fiRoute(env, 'issue-types-save', () => fiTypesSave(env, body));
         if (path === '/fi/issue-types/touch')     return await fiRoute(env, 'issue-types-touch', () => fiTypesTouch(env, body));
@@ -23258,6 +23260,8 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^selftest/, 'P1'],
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
+  [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
+  [/^asset_recall_check/, 'P2'],           // Dec 11 2026 (#257): CPSC could not be reached for some brands; they are retried next run
   [/^watch_pipeline/, 'P1'],                // Nov 29 2026 (#239): idea pipeline went quiet; shows on Needs Attention, never texts
   [/^insp_billing_money/, 'P0'],            // Oct 22 2026: a failed QuickBooks invoice / email / stamp on inspection billing is money
   [/^insp_billing_write/, 'P1'],            // Oct 22 2026: a failed customer-config / work-order-number write
@@ -24314,7 +24318,8 @@ const SCHED_JOBS = [
   { name: 'str_digest_mon',     kind: 'weekly',   dow: 1, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
   { name: 'str_digest_wed',     kind: 'weekly',   dow: 3, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
   { name: 'str_digest_fri',     kind: 'weekly',   dow: 5, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
-  { name: 'overnight_heartbeat', kind: 'daily',   at: '06:45', retry: false, run: (env) => schedRunOvernightHeartbeat(env) },   // Nov 3 2026: the one morning report (ran / failed / never ran / home PC). Email only, never a text. retry:false - it may already have emailed.
+  { name: 'overnight_heartbeat', kind: 'daily',   at: '06:45', retry: false, run: (env) => schedRunOvernightHeartbeat(env) },
+  { name: 'asset_recall_check', kind: 'weekly', dow: 2, at: '07:45', retry: false, run: (env) => schedRunAssetRecallCheck(env) },   // queue #257 (Dec 11 2026): registry brand + model vs the CPSC recall list; matches go to Needs Attention, nothing is sent to anyone. retry:false: a CPSC outage is reported and retried next week, a partial run resumes on later ticks   // Nov 3 2026: the one morning report (ran / failed / never ran / home PC). Email only, never a text. retry:false - it may already have emailed.
 ];
 
 // Pure. Is this one job due at `now` given its recorded state? Returns { key } or null.
@@ -25243,6 +25248,7 @@ const SCHED_PF_WHAT = {
   sms_delivery_check: 'reads the last day of outbound texts from Twilio, flags carrier-filtered / unregistered / link texts that fail, and emails Brett the result',
   twilio_balance_log: 'saves today\'s Twilio balance as one row in the Twilio_Balance_Log tab (uses the balance the daily integrity check already fetched; no extra Twilio call)',
   review_mon: 'runs the Monday weekly review and delivers it',
+  asset_recall_check: 'compares the brand and model of every appliance in the registry with the U.S. CPSC recall list and puts any match on Needs Attention (Brett only; nothing is sent to owners or tenants)',
   review_wed: 'runs the Wednesday weekly review (logged only)',
   ar_report_mon: 'builds and delivers the Monday AR aging report',
   hub_impr_mon: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
@@ -55287,6 +55293,222 @@ async function assetList(env, url) {
   return json({ ok: true, count: rows.length, assets: rows });
 }
 // ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
+
+// ═══ RECALL-BLOCK-START ════════════════════════════════════════════════════════════════════════
+// APPLIANCE RECALL CHECK, PHASE 1 of 3 (Ops_Build_Queue #257, Dec 11 2026). Once a week the scheduler job `asset_recall_check` compares the brand + model of
+// every ACTIVE Asset_Registry row (#145) with the U.S. CPSC recall list and tells Brett (and only Brett) about a match: one row in the isolated
+// `Asset_Recalls` tab and, for an EXACT match, one P1 row on Needs Attention. "Possible" matches are saved and listed, never alerted.
+// CPSC service, checked live Dec 11 2026 (free, no key): GET https://www.saferproducts.gov/RestWebServices/Recall?format=json&Manufacturer=<brand>&RecallDateStart=YYYY-MM-DD
+//   -> JSON array of { RecallID, RecallNumber, RecallDate, Title, Description, URL, Products:[{Name, Model, Type, Description}], Manufacturers:[{Name}] }.
+//   The Products[].Model field is usually BLANK; model numbers are in Description / Title / Products[].Name, so the matcher searches that text.
+// Nothing is ever sent to an owner or tenant (Phase 3, GATED). No cron: SCHED_JOBS + the Apps Script JOBS row only.
+//   GET  /assets/recalls              admin only, lists Asset_Recalls (?status=open|handled|not_ours, default open)
+//   POST /assets/recall/status        admin only, {id, status:'handled'|'not_ours'|'open', note}: written with updateRowVerified (read back)
+const RECALL_TAB = 'Asset_Recalls';
+const RECALL_HEADERS = ['ID', 'Asset_ID', 'Property_ID', 'Unit_ID', 'Kind', 'Brand', 'Model', 'Recall_Number', 'Recall_Date', 'Recall_Title', 'Recall_URL', 'Match_Kind', 'First_Seen', 'Last_Seen', 'Status', 'Status_By', 'Status_At', 'Status_Note', 'Active'];
+const RECALL_BRAND_CAP = 40;            // brands per run; the rest resume on the next tick (progress in Config `asset_recall_progress`)
+const RECALL_FIRST_RUN_YEARS = 15;      // first run looks back this far
+const RECALL_OVERLAP_DAYS = 30;         // later runs look back to (last good run - 30 days)
+const RECALL_TIMEOUT_MS = 10000;
+const RECALL_STATUSES = ['open', 'handled', 'not_ours'];
+const RECALL_KIND_WORDS = { furnace: ['furnace'], boiler: ['boiler'], central_ac: ['air conditioner', 'a/c', 'conditioner'], heat_pump: ['heat pump'], water_heater: ['water heater'], refrigerator: ['refrigerator', 'freezer', 'fridge'], range: ['range', 'oven', 'cooktop', 'stove'], dishwasher: ['dishwasher'], microwave: ['microwave'], washer: ['washer', 'washing machine'], dryer: ['dryer'], disposal: ['disposal'], electrical_panel: ['panel', 'breaker', 'load center'] };
+// Uppercase letters and digits only: "NE63-A6511/SS" -> "NE63A6511SS".
+const recallNormModel = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const recallNormBrand = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, '');
+// All the text of one recall that can name a model. Products may arrive as an array (live) or be missing.
+function recallText(r) {
+  const prods = Array.isArray(r && r.Products) ? r.Products : [];
+  return [r && r.Title, r && r.Description].concat(prods.map(p => [p && p.Name, p && p.Model, p && p.Description].join(' '))).join(' ');
+}
+// Pure. asset = {Brand, Model, Kind}; recall = one CPSC record fetched for that asset's brand. Returns 'exact', 'possible' or null.
+//   exact    = the asset's model (5+ characters with at least one digit, letters and digits only) appears in the recall text.
+//   possible = the recall names the same kind of appliance, or shares a 6+ character model prefix. Only ever listed, never alerted.
+function recallMatch(asset, recall) {
+  const model = recallNormModel(asset && asset.Model);
+  const raw = recallText(recall);
+  const hay = recallNormModel(raw);
+  if (model.length >= 5 && /\d/.test(model) && hay.includes(model)) return 'exact';
+  const low = raw.toLowerCase();
+  const words = RECALL_KIND_WORDS[asset && asset.Kind] || [];
+  if (words.some(w => low.includes(w))) return 'possible';
+  if (model.length >= 6 && hay.includes(model.slice(0, 6))) return 'possible';
+  return null;
+}
+// Pure. The CPSC request URL for one brand and an ISO start date (YYYY-MM-DD).
+function recallUrl(brand, sinceDate) {
+  return 'https://www.saferproducts.gov/RestWebServices/Recall?format=json&Manufacturer=' + encodeURIComponent(String(brand || '').trim()) + '&RecallDateStart=' + encodeURIComponent(sinceDate);
+}
+// One CPSC call for one brand: 10 s timeout, one retry. ANY failure (network, timeout, non-200, non-JSON, not an array) throws: it is never "no recalls".
+async function recallFetch(brand, sinceDate, fetchFn) {
+  const f = fetchFn || fetch;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), RECALL_TIMEOUT_MS) : null;
+      let res;
+      try { res = await f(recallUrl(brand, sinceDate), ctl ? { signal: ctl.signal } : {}); } finally { if (timer) clearTimeout(timer); }
+      if (!res || res.status !== 200) throw new Error('CPSC answered HTTP ' + (res ? res.status : 'none'));
+      const txt = await res.text();
+      let data; try { data = JSON.parse(txt); } catch (e) { throw new Error('CPSC answer was not JSON'); }
+      if (!Array.isArray(data)) throw new Error('CPSC answer was not a list');
+      return data;
+    } catch (e) { lastErr = e; }
+  }
+  throw new Error('CPSC check failed for ' + brand + ': ' + String((lastErr && lastErr.message) || lastErr).slice(0, 120));
+}
+// Pure. Which date to ask CPSC from: first run = 15 years back; later = last good run minus 30 days.
+function recallSince(lastOkIso, nowMs) {
+  const now = nowMs || Date.now(), t = Date.parse(lastOkIso || '');
+  const ms = isFinite(t) ? t - RECALL_OVERLAP_DAYS * 86400000 : now - RECALL_FIRST_RUN_YEARS * 365.25 * 86400000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+// Pure. Active registry rows that have a brand AND a model, grouped by normalized brand (one CPSC call per distinct brand, never per appliance).
+function recallGroupByBrand(assets) {
+  const groups = new Map();
+  for (const a of assets || []) {
+    if (a.Active === 'FALSE') continue;
+    const key = recallNormBrand(a.Brand);
+    if (!key || !recallNormModel(a.Model)) continue;
+    if (!groups.has(key)) groups.set(key, { key, brand: String(a.Brand).trim(), assets: [] });
+    groups.get(key).assets.push(a);
+  }
+  return [...groups.values()].sort((x, y) => x.key.localeCompare(y.key));
+}
+async function recallRows(env) {
+  try { return await fetchTab(env, RECALL_TAB); }
+  catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+async function recallTelemetry(env, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'asset_recall_check', Skill_Or_Endpoint: 'asset_recall_check', Success: ok ? 'TRUE' : 'FALSE', Notes: String(notes || '').slice(0, 200) }); }
+  catch (e) { console.error('asset_recall_check telemetry failed (best-effort):', e && e.message); }   // silent-ok: audit trail only, the job result already carries the outcome
+}
+// Config progress: {run_key, done:[brand keys], since, errors:[brand]} while a run is mid-way; '' when finished.
+async function recallReadProgress(env) {
+  const cfg = await fetchConfig(env);
+  let prog = null;
+  if (cfg.asset_recall_progress) { try { prog = JSON.parse(cfg.asset_recall_progress); } catch (e) { prog = null; } }   // a corrupt cell restarts the run (safe: matches dedupe)
+  return { cfg, prog };
+}
+async function recallWriteConfig(env, key, value) {
+  const r = await setConfigKey(env, { key, value });
+  let j = null; try { j = await r.clone().json(); } catch (e) { j = null; }
+  if (!r.ok || !j || j.success !== true) throw new Error('Config ' + key + ' was not saved');
+}
+// Pure. Builds the Asset_Recalls row for one asset + recall.
+function recallBuildRow(asset, recall, kind, nowIso) {
+  return { Asset_ID: String(asset.ID), Property_ID: String(asset.Property_ID || ''), Unit_ID: String(asset.Unit_ID || ''), Kind: String(asset.Kind || ''), Brand: String(asset.Brand || ''), Model: String(asset.Model || ''),
+    Recall_Number: String(recall.RecallNumber || ''), Recall_Date: String(recall.RecallDate || '').slice(0, 10), Recall_Title: String(recall.Title || '').slice(0, 300), Recall_URL: String(recall.URL || ''),
+    Match_Kind: kind, First_Seen: nowIso, Last_Seen: nowIso, Status: 'open', Active: 'TRUE' };
+}
+// The weekly job. Returns { ok, errors, detail, partial?, progress_made? } (never throws: every failure is an `errors` entry with a step name).
+//   opts.fetchFn / opts.now are for tests.
+async function schedRunAssetRecallCheck(env, opts) {
+  opts = opts || {};
+  const errors = [], detail = { brands_checked: 0, brands_failed: [], new_exact: 0, new_possible: 0, seen_again: 0 };
+  const nowMs = opts.now || Date.now(), nowIso = new Date(nowMs).toISOString();
+  let assets;
+  try { assets = await fetchTab(env, ASSET_TAB); }
+  catch (e) {
+    if (isMissingTabError(e)) { detail.registry = 'not_set_up'; await recallTelemetry(env, true, 'registry not set up (no Asset_Registry tab yet)'); return { ok: true, errors, detail, message: 'registry not set up' }; }
+    errors.push({ step: 'read_registry', error: String((e && e.message) || e).slice(0, 200) }); return { ok: false, errors, detail };
+  }
+  const groups = recallGroupByBrand(assets);
+  if (!groups.length) { await recallTelemetry(env, true, 'no registry rows with brand and model'); return { ok: true, errors, detail, message: 'nothing to check' }; }
+  let cfg, prog;
+  try { ({ cfg, prog } = await recallReadProgress(env)); }
+  catch (e) { errors.push({ step: 'read_progress', error: String((e && e.message) || e).slice(0, 200) }); return { ok: false, errors, detail }; }
+  const since = (prog && prog.since) || recallSince(cfg.asset_recall_last_ok, nowMs);
+  const done = new Set((prog && Array.isArray(prog.done)) ? prog.done : []);
+  const failedBrands = (prog && Array.isArray(prog.failed)) ? prog.failed.slice() : [];
+  const failedKeysNow = () => new Set(failedBrands.map(recallNormBrand));   // a brand that failed earlier in this cycle is skipped until the cycle ends, so it cannot starve the others
+  const todo = groups.filter(g => !done.has(g.key) && !failedKeysNow().has(g.key)).slice(0, RECALL_BRAND_CAP);
+  let existing;
+  try { await ensureTab(env, RECALL_TAB, RECALL_HEADERS); await ensureColumns(env, RECALL_TAB, RECALL_HEADERS); existing = await recallRows(env); }
+  catch (e) { errors.push({ step: 'recall_tab', error: String((e && e.message) || e).slice(0, 200) }); return { ok: false, errors, detail }; }
+  const seen = new Map(existing.map(r => [String(r.Asset_ID) + '|' + String(r.Recall_Number), r]));
+  const newExact = [];
+  let props = null, units = null;
+  for (const g of todo) {
+    let recalls;
+    try { recalls = await recallFetch(g.brand, since, opts.fetchFn); }
+    catch (e) { if (!failedKeysNow().has(g.key)) failedBrands.push(g.brand); errors.push({ step: 'cpsc_fetch:' + g.brand, error: String((e && e.message) || e).slice(0, 200) }); continue; }   // NOT marked done: retried next run, no all-clear recorded
+    detail.brands_checked++;
+    for (const a of g.assets) {
+      for (const rc of recalls) {
+        const kind = recallMatch(a, rc);
+        if (!kind || !rc.RecallNumber) continue;
+        const key = String(a.ID) + '|' + String(rc.RecallNumber), prev = seen.get(key);
+        try {
+          if (prev) {
+            if (prev.Last_Seen !== nowIso) await updateRowVerified(env, RECALL_TAB, prev.ID, { Last_Seen: nowIso });
+            detail.seen_again++; continue;
+          }
+          const addResp = await addRow(env, RECALL_TAB, recallBuildRow(a, rc, kind, nowIso));
+          let added = null; try { added = await addResp.json(); } catch (e2) { added = null; }
+          if (!addResp.ok || !added || !added.id) throw new Error('Asset_Recalls did not accept the row');
+          invalidateTabCache(RECALL_TAB);
+          const back = (await recallRows(env)).find(r => String(r.ID) === String(added.id));
+          if (!back || String(back.Recall_Number) !== String(rc.RecallNumber)) throw new Error('Asset_Recalls row did not read back');
+          seen.set(key, back);
+          if (kind === 'exact') { newExact.push({ a, rc, id: added.id }); detail.new_exact++; } else detail.new_possible++;
+        } catch (e) { errors.push({ step: 'save_match:' + a.ID + ':' + rc.RecallNumber, error: String((e && e.message) || e).slice(0, 200) }); }
+      }
+    }
+    done.add(g.key);
+  }
+  // One P1 Needs Attention row per NEW exact match (never again for the same recall: it is only raised when its Asset_Recalls row was just created).
+  if (newExact.length) {
+    try { props = await fetchTab(env, 'Properties'); units = await fetchTab(env, 'Units'); } catch (e) { errors.push({ step: 'read_addresses', error: String((e && e.message) || e).slice(0, 200) }); props = props || []; units = units || []; }
+  }
+  for (const m of newExact) {
+    const p = (props || []).find(x => String(x.ID) === String(m.a.Property_ID)), u = (units || []).find(x => String(x.ID) === String(m.a.Unit_ID));
+    const where = (p && p.Address ? p.Address : 'property ' + m.a.Property_ID) + (u && u.Unit_Label ? ' ' + u.Unit_Label : '');
+    const rep = await reportFailure(env, { system: 'hub', source: 'worker', where: 'asset_recall_match:' + m.a.ID, ref: String(m.id), severity: 'P1',
+      message: ('Recall: ' + (m.a.Brand || '') + ' ' + (m.a.Model || '') + ' at ' + where + ': ' + (m.rc.Title || '') + '. ' + (m.rc.URL || '')).slice(0, 480), context: 'CPSC recall ' + m.rc.RecallNumber + '. Mark it handled in the Asset_Recalls list.' });
+    if (!rep || rep.ok === false) errors.push({ step: 'alert:' + m.a.ID + ':' + m.rc.RecallNumber, error: 'the Needs Attention row could not be saved: ' + String((rep && rep.error) || 'dropped').slice(0, 120) });
+  }
+  const remaining = groups.filter(g => !done.has(g.key) && !failedKeysNow().has(g.key)).length;
+  detail.brands_failed = failedBrands;
+  try {
+    if (remaining > 0) {
+      await recallWriteConfig(env, 'asset_recall_progress', JSON.stringify({ since, done: [...done], failed: failedBrands }));
+      await recallTelemetry(env, !errors.length, 'slice done, brands left=' + remaining);
+      return { ok: !errors.length, errors, detail, partial: true, progress_made: todo.length > 0 };
+    }
+    if (failedBrands.length) {
+      // Failed brands stay un-done so the next run retries only them; the clean ones are not asked again. No all-clear is recorded (asset_recall_last_ok is NOT moved).
+      await recallWriteConfig(env, 'asset_recall_progress', JSON.stringify({ since, done: [...done], failed: [] }));
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'asset_recall_check', severity: 'P2', message: 'The recall check could not reach CPSC for: ' + failedBrands.join(', ') + '. Those brands were NOT checked and will be retried on the next run.', context: 'no all-clear was recorded for them' });
+      await recallTelemetry(env, false, 'brands not checked: ' + failedBrands.join(', '));
+      return { ok: false, errors, detail };
+    }
+    await recallWriteConfig(env, 'asset_recall_progress', '');
+    await recallWriteConfig(env, 'asset_recall_last_ok', nowIso);
+  } catch (e) { errors.push({ step: 'save_progress', error: String((e && e.message) || e).slice(0, 200) }); }
+  await recallTelemetry(env, !errors.length, 'checked=' + detail.brands_checked + ' new_exact=' + detail.new_exact + ' possible=' + detail.new_possible + ' again=' + detail.seen_again);
+  return { ok: !errors.length, errors, detail };
+}
+async function recallList(env, url) {
+  const want = String(url.searchParams.get('status') || 'open').toLowerCase();
+  if (!RECALL_STATUSES.includes(want)) return fiErr(400, 'bad_status', 'status must be open, handled or not_ours.');
+  const rows = (await recallRows(env)).filter(r => r.Active !== 'FALSE' && String(r.Status || 'open') === want);
+  rows.sort((a, b) => (a.Match_Kind === b.Match_Kind ? 0 : a.Match_Kind === 'exact' ? -1 : 1) || Number(b.ID) - Number(a.ID));
+  return json({ ok: true, status: want, count: rows.length, recalls: rows, last_checked: (await fetchConfig(env)).asset_recall_last_ok || '' });
+}
+async function recallSetStatus(env, body) {
+  body = body || {};
+  const id = String(body.id || '').trim(), status = String(body.status || '').toLowerCase();
+  if (!id) return fiErr(400, 'bad_request', 'id is required.');
+  if (!RECALL_STATUSES.includes(status)) return fiErr(400, 'bad_status', 'status must be open, handled or not_ours.');
+  const row = (await recallRows(env)).find(r => String(r.ID) === id);
+  if (!row) return fiErr(404, 'not_found', 'No recall row with that id. Nothing was changed.');
+  const by = String(body.by || 'admin').slice(0, 60);
+  const fields = { Status: status, Status_By: by, Status_At: new Date().toISOString(), Status_Note: String(body.note || '').slice(0, 300) };
+  const back = await updateRowVerified(env, RECALL_TAB, id, fields);   // throws if not saved or not read back: the route wrapper reports it
+  return json({ ok: true, id, row: back });
+}
+// ═══ RECALL-BLOCK-END ══════════════════════════════════════════════════════════════════════════
 
 // ═══ INSB-BLOCK-START ══════════════════════════════════════════════════════
 // INSPECTION BILLING (Oct 22 2026) — "complete the inspection, everything else follows".
