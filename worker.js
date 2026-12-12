@@ -737,6 +737,7 @@ const _hubWorkerCore = {
         if (path === '/stale-wos')              return await staleWos(env, url);
         if (path === '/repeat-units')           return await repeatUnitsResponse(env, url);   // #250 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
+        if (path === '/assets/recalls')         return await assetRoute(env, 'recalls', () => recallList(env, url));   // #257 admin only (not in ROLE_SCOPES)
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
         if (path === '/qb/test')                return await qbTest(env);
         if (path === '/gmail/test')             return await gmailTest(env, url);
