@@ -1021,7 +1021,7 @@ const _hubWorkerCore = {
         if (path === '/tenant/insurance-cert')    return await tenantInsuranceCert(env, body);   // queue #136, ADMIN-ONLY (in no ROLE_SCOPES list)
         // Billing_* already exist on the live sheet; ensureColumns keeps a fresh/staging sheet from silently dropping them (addRow/updateRow map by existing header only).
         if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await addOwnerWithQBSync(env, body); }
-        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await updateRow(env, 'Owners', body.id, body.fields); }
+        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'], OWNER_NTE_COLS)); return await ownerUpdateWithNte(env, body); }
         if (path === '/owner/tenant-wo-toggle')   return await setOwnerTenantWOToggle(env, body);
         if (path === '/demo/add')                 return await demoAddProspect(env, body);      // demo portals: admin only (in no role scope)
         if (path === '/demo/reset')               return await demoResetEndpoint(env, body);
