@@ -11791,6 +11791,35 @@ function loadHubEstimateView(woId, detailBody, beforeEl) {
   refreshHubEstimateView(woId);
 }
 
+// Per-owner approval limit chip (queue #133 Phase 1). Admin screen only; shows the LIMIT, never the marked-up amount.
+// Compares the limit with the customer-facing total of the estimate (the same tiered price used for the invoice charge).
+// Fails open on purpose: if the owner or the pricing cannot be read the chip says so and nothing is blocked.
+function nteDecisionJS(nte, amount) {
+  var raw = (nte == null ? '' : String(nte)).replace(/[$,\s]/g, '');
+  if (raw === '' || !/^\d+(\.\d+)?$/.test(raw)) return { state: 'no_limit' };
+  var n = Math.round(parseFloat(raw) * 100) / 100, a = parseFloat(amount);
+  if (!isFinite(a) || a <= 0) return { state: 'no_amount', nte: n };
+  return { state: (Math.round(a * 100) / 100) <= n + 1e-9 ? 'under' : 'over', nte: n };
+}
+function nteChipHTML(woId, current) {
+  try {
+    var wo = safeArray(state.workorders).find(function(w){ return String(w.ID) === String(woId); });
+    var prop = wo && safeArray(state.properties).find(function(p){ return String(p.ID) === String(wo.Property_ID); });
+    var owner = prop && prop.Owner_ID && safeArray(state.owners).find(function(o){ return String(o.ID) === String(prop.Owner_ID); });
+    if (!owner) return '<div class="nte-chip" style="margin-top:8px;font-size:12px;color:var(--muted)">Owner limit unknown (could not read the owner for this job)</div>';
+    var priced = calcTieredEstimate(parseFloat(current.Subtotal));
+    var d = nteDecisionJS(owner.NTE_Amount, priced ? priced.finalPrice : NaN);
+    var money = d.nte != null ? '$' + d.nte.toFixed(2).replace(/\.00$/, '') : '';
+    var st = { no_limit: ['#eef0f2', 'var(--muted)', 'No owner limit set'],
+      under: ['#eaf6ee', 'var(--accent2)', 'Under owner limit (' + money + ')'],
+      over: ['#fdecea', 'var(--danger)', 'OVER owner limit (' + money + ') — owner approval needed'],
+      no_amount: ['#eef0f2', 'var(--muted)', priced ? 'Owner limit ' + money + ' — no amount yet' : 'Owner limit ' + money + ' — could not price this estimate'] }[d.state];
+    return '<div class="nte-chip" data-nte="' + d.state + '" style="margin-top:8px;display:inline-block;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:bold;background:' + st[0] + ';color:' + st[1] + '">' + esc(st[2]) + '</div>';
+  } catch (e) {
+    console.error('owner limit chip failed', e);
+    return '<div class="nte-chip" style="margin-top:8px;font-size:12px;color:var(--danger)">Owner limit could not be checked — approval is not blocked</div>';
+  }
+}
 function renderHubEstimateView(woId, estimates, holder) {
   if (!holder) return;
   if (!estimates.length) {
