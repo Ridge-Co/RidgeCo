@@ -53,6 +53,8 @@ const TOOLS = {
   'migrate-trades': 'migrateTrades(false)',
   'dup-properties': 'checkDuplicateProperties()',
   'dup-owners': 'checkDuplicateOwners()',
+  'dup-tenants': "checkDuplicateContacts('tenant',this)",
+  'dup-vendors': "checkDuplicateContacts('vendor',this)",
   'reformat-sheets': "runAdminTool('reformat-sheets')",
   'share-photos': 'shareAttachments(false)',
   'ops-review': 'runOpsReview()',
