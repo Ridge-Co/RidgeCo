@@ -19452,6 +19452,88 @@ async function adminDuplicateOwners(env) {
   return json({ success: true, duplicates, shared_ids: sharedIds });
 }
 
+// GET /admin/duplicate-contacts?type=tenant|vendor   (queue #165, phase 1 of 3: READ-ONLY finder; no merge, no undo, no last-name fill yet)
+// Active rows only, grouped by normalized phone first, then email, then normalized name (tenants: same property; vendors: name alone).
+// A row sits in at most one group (first rule that catches it wins). Each row shows how many work orders, bills and other links hang off it
+// and whether it has a login PIN. ONE batched read of the tabs needed. A failed read is an ERROR (500) and one Failures row, never "no duplicates".
+// Writes nothing to any contact, work order, bill or unit. Admin only: not in ROLE_SCOPES, so portal sessions never reach it.
+const CONTACT_DUP_REFS = {
+  tenant: { tab: 'Tenants', refs: [
+    { tab: 'Work_Orders', col: 'Tenant_ID', bucket: 'work_orders' },
+    { tab: 'WO_Tenants',  col: 'Tenant_ID', bucket: 'links' },
+    { tab: 'Units',       col: 'Tenant_ID', bucket: 'links' } ], extra: ['Units'] },
+  vendor: { tab: 'Vendors', refs: [
+    { tab: 'Work_Orders',  col: 'Vendor_ID', bucket: 'work_orders' },
+    { tab: 'Vendor_Bills', col: 'Vendor_ID', bucket: 'bills' },
+    { tab: 'Estimates',    col: 'Vendor_ID', bucket: 'links' },
+    { tab: 'Time_Entries', col: 'Vendor_ID', bucket: 'links' } ], extra: [] },
+};
+function contactDupName(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function contactDupPhone(s) { const d = String(s == null ? '' : s).replace(/\D/g, ''); if (d.length < 10) return ''; return normalizePhone(s); }
+function contactDupGroups(rows, nameOf, propOf) {
+  const used = new Set(), groups = [];
+  const pass = (reason, keyOf) => {
+    const m = new Map();
+    for (const r of rows) { if (used.has(r)) continue; const k = keyOf(r); if (!k) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+    for (const [k, list] of m) { if (list.length < 2) continue; list.forEach(r => used.add(r)); groups.push({ reason, key: k, rows: list }); }
+  };
+  pass('phone', r => contactDupPhone(r.Phone));
+  pass('email', r => String(r.Email || '').trim().toLowerCase());
+  pass('name', r => { const n = contactDupName(nameOf(r)); if (!n) return ''; const pr = propOf ? String(propOf(r) || '').trim() : ''; if (propOf && !pr) return ''; return propOf ? n + '|' + pr : n; });
+  return groups;
+}
+async function adminDuplicateContacts(env, url) {
+  const type = String((url && url.searchParams && url.searchParams.get('type')) || '').trim().toLowerCase();
+  const cfg = CONTACT_DUP_REFS[type];
+  if (!cfg) return json({ error: 'type must be tenant or vendor' }, 400);
+  const tabs = [cfg.tab, ...cfg.refs.map(r => r.tab).filter((t, i, a) => a.indexOf(t) === i), ...cfg.extra.filter(t => t !== cfg.tab)]
+    .filter((t, i, a) => a.indexOf(t) === i);
+  let data;
+  try { data = await fetchTabs(env, tabs); }
+  catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'duplicate_contacts_read', ref: type, severity: 'P2', message: 'The duplicate ' + type + ' finder could not read the sheet (' + String((e && e.message) || e).slice(0, 200) + '). Nothing was changed.' }); } catch (e2) { console.error('duplicate-contacts failure report threw:', e2 && e2.message); }   // silent-ok: reportFailure never throws and logs to console itself; the caller still gets the 500
+    return json({ error: 'Could not check contacts. Nothing was changed.', detail: String((e && e.message) || e).slice(0, 200) }, 500);
+  }
+  const byTab = {}; tabs.forEach((t, i) => { byTab[t] = Array.isArray(data[i]) ? data[i] : []; });
+  const people = demoHide(byTab[cfg.tab]).filter(r => String(r.Active == null ? '' : r.Active).toUpperCase() !== 'FALSE');
+  const unitProp = new Map((byTab.Units || []).map(u => [String(u.ID), String(u.Property_ID || '')]));
+  const isTenant = type === 'tenant';
+  const nameOf = isTenant ? (r => ((r.First_Name || '') + ' ' + (r.Last_Name || '')).trim()) : (r => r.Name || '');
+  const propOf = isTenant ? (r => r.Property_ID || unitProp.get(String(r.Unit_ID || '')) || '') : null;
+  // Tenants: a first name alone ("John") at one property is too thin to call a duplicate, so a name match needs 2+ words.
+  const matchName = isTenant ? (r => (contactDupName(nameOf(r)).split(' ').filter(Boolean).length >= 2 ? nameOf(r) : '')) : nameOf;
+  const groups = contactDupGroups(people, matchName, propOf);
+  // Count references once per tab (Map by id), not once per row.
+  const counts = {};
+  for (const ref of cfg.refs) {
+    const m = new Map();
+    for (const r of byTab[ref.tab]) {
+      if (ref.tab === 'Work_Orders' ? String(r.Voided || '').toUpperCase() === 'TRUE' : String(r.Active == null ? '' : r.Active).toUpperCase() === 'FALSE') continue;
+      const k = String(r[ref.col] || '').trim(); if (k) m.set(k, (m.get(k) || 0) + 1);
+    }
+    counts[ref.tab + '.' + ref.col] = m;
+  }
+  const idCounts = {}; people.forEach(r => { const k = String(r.ID || ''); idCounts[k] = (idCounts[k] || 0) + 1; });
+  const order = { phone: 0, email: 1, name: 2 };
+  const duplicates = groups.sort((a, b) => order[a.reason] - order[b.reason]).map(g => ({
+    reason: g.reason,
+    reason_text: g.reason === 'phone' ? 'Same phone number' : g.reason === 'email' ? 'Same email' : (isTenant ? 'Same name at the same property' : 'Same name'),
+    match: g.reason === 'phone' ? contactDupPhone(g.rows[0].Phone) : g.reason === 'email' ? String(g.rows[0].Email || '').trim().toLowerCase() : nameOf(g.rows[0]),
+    shared_id: new Set(g.rows.map(r => String(r.ID))).size < g.rows.length,
+    may_be_two_people: isTenant && g.reason !== 'name',
+    rows: g.rows.map(r => {
+      const refs = {}, bucket = { work_orders: 0, bills: 0, links: 0 };
+      for (const ref of cfg.refs) { const n = counts[ref.tab + '.' + ref.col].get(String(r.ID)) || 0; refs[ref.tab] = (refs[ref.tab] || 0) + n; bucket[ref.bucket] += n; }
+      return { id: r.ID, name: nameOf(r), phone: r.Phone || '', email: r.Email || '', property_id: propOf ? (propOf(r) || '') : '',
+        has_login: !!String(r.PIN || '').trim(), qb_id: isTenant ? '' : (r.QBO_Vendor_ID || ''),
+        work_orders: bucket.work_orders, bills: bucket.bills, links: bucket.links, refs,
+        total_refs: bucket.work_orders + bucket.bills + bucket.links };
+    }),
+  }));
+  const sharedIds = Object.keys(idCounts).filter(k => k && idCounts[k] > 1);
+  return json({ success: true, type, duplicates, shared_ids: sharedIds, checked: people.length });
+}
+
 // POST /admin/merge-owner { from_id, to_id, apply? }
 async function adminMergeOwner(env, body) {
   const fromId = String(body.from_id || '').trim();
