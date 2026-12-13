@@ -17154,7 +17154,9 @@ function submitEditOwner() {
     Billing_Zip: document.getElementById('eo-b-zip').value.trim(), Billing_Phone: document.getElementById('eo-b-phone').value.trim(), Billing_Email: document.getElementById('eo-b-email').value.trim(),
     Active: document.getElementById('eo-active').value,
     Monthly_Summary: document.getElementById('eo-monthly').value,
+    NTE_Amount: document.getElementById('eo-nte').value.trim(),
   };
+  if (fields.NTE_Amount !== '' && !/^\$?\s*\d[\d,]*(\.\d+)?$/.test(fields.NTE_Amount)) { document.getElementById('eo-msg').innerHTML='<div style="color:var(--danger);font-size:12px">Approval limit must be a dollar amount like 500, or blank for no limit.</div>'; return; }
   var twoToggle = document.getElementById('eo-two-toggle').value;
   var twoPropIds = document.getElementById('eo-two-propids').value.trim();
   var heldNote = document.getElementById('eo-held-note').value;
