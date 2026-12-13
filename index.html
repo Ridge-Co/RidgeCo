@@ -11916,6 +11916,7 @@ function renderHubEstimateView(woId, estimates, holder) {
       reasonBlock +
       '<div style="display:flex;justify-content:space-between;font-weight:bold;border-top:1px solid var(--border);margin-top:6px;padding-top:6px">' +
       '<span>Total</span><span style="color:var(--accent2)">$' + parseFloat(current.Subtotal).toFixed(2) + '</span></div>' +
+      nteChipHTML(woId, current) +
       approvalBlock +
       pushToScopeBlock +
       histRows +
