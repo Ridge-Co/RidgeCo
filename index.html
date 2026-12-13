@@ -17125,6 +17125,8 @@ function openEditOwnerModal(id) {
   document.getElementById('eo-two-toggle').value = o.Tenant_WO_Toggle==='ON'||o.Tenant_WO_Toggle==='OFF' ? o.Tenant_WO_Toggle : '';
   document.getElementById('eo-two-propids').value = o.Tenant_WO_Property_IDs||'';
   document.getElementById('eo-held-note').value = o.Held_Contact_Note||'';
+  document.getElementById('eo-nte').value = (o.NTE_Amount!=null && String(o.NTE_Amount).trim()!=='') ? String(o.NTE_Amount) : '';
+  document.getElementById('eo-nte-hist').textContent = o.NTE_Updated_At ? ('Last changed ' + String(o.NTE_Updated_At).slice(0,10) + (o.NTE_Updated_By ? ' by ' + o.NTE_Updated_By : '')) : '';
   document.getElementById('eo-two-effective').textContent = '';
   document.getElementById('eo-msg').innerHTML = '';
   openModal('modal-edit-owner');
