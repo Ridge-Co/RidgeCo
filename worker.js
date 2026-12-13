@@ -33352,7 +33352,7 @@ async function ownerUpdateWithNte(env, body) {
   const write = Object.assign({}, rest, { NTE_Amount: newVal, NTE_Updated_At: now, NTE_Updated_By: 'Brett (Hub)' });
   const nonNte = Object.assign({}, rest);
   try {
-    if (Object.keys(nonNte).length) { const r = await updateRow(env, 'Owners', body.id, nonNte); const j = await r.clone().json().catch(() => null); if (!j || j.success !== true) return r; }
+    if (Object.keys(nonNte).length) { const r = await updateRow(env, 'Owners', body.id, nonNte); const j = await r.clone().json(); if (!j || j.success !== true) return r; }
     await updateRowVerified(env, 'Owners', body.id, { NTE_Amount: newVal, NTE_Updated_At: now, NTE_Updated_By: write.NTE_Updated_By });
   } catch (e) {
     await softFail(env, 'ownerUpdateWithNte', e, { severity: 'P1', ref: String(body.id), source: 'write', context: 'the owner approval limit did not save, so the limit shown may be out of date' });
