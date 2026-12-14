@@ -31,7 +31,8 @@ Skills live in `.claude/skills/`. These rules apply to every session, scheduled 
    `archive/current-md-history`: never read it whole, grep it.** Other context files: the ALWAYS-LOAD set CURRENT.md lists, the rest on demand (grep
    first; SESSION_EFFICIENCY_PROTOCOL_v1.0 governs) (CURRENT.md names the active
    versions of the Context Document, Best Practices, CREDENTIALS_MAP, VENTURES, FEATURE_LOG,
-   BACKLOG, CAPTURE_INBOX, HANDWRITING_KEY). Read every file it lists. **Exception:**
+   BACKLOG, CAPTURE_INBOX, HANDWRITING_KEY). Read only its ALWAYS-LOAD set; grep the rest when the task
+   needs it (FEATURE_LOG is about 900 KB: never read it whole). **Exception:**
    `CREDENTIALS_MAP.md` itself now lives in `brett332/data/CREDENTIALS_MAP.md` (private repo,
    moved Sep 16, 2026) — `context/CREDENTIALS_MAP.md` here is just a redirect stub.
 2. **Business / private context** lives in the private repo `brett332/data` (business briefs,
