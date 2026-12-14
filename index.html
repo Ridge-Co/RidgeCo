@@ -18770,6 +18770,16 @@ function enOnly(s) {
   var t = String(s == null ? '' : s), m = t.match(/\[EN\]\s*([\s\S]*)$/);
   return (m && m[1].trim()) ? m[1].trim() : t.replace(/^\[ES\]\s*/, '');
 }
+// Dec 14 2026: one place that shows a vendor bill's Invoice_Description (the customer-facing "what I did" text the vendor
+// types in the portal). Labelled as invoice text so it is never confused with private Notes. Empty -> nothing, so bills
+// without it look exactly as before.
+function irVendorInvoiceDescHtml(b) {
+  var d = String((b && b.Invoice_Description) || '').trim();
+  if (!d) return '';
+  return '<div class="vb-invdesc" style="margin-top:6px;padding:6px 8px;border-left:3px solid var(--accent2);background:var(--surface2);color:var(--text);font-size:12px;border-radius:4px">' +
+    '<div style="color:var(--muted);font-size:10.5px;letter-spacing:.04em;margin-bottom:2px">VENDOR\'S DESCRIPTION, GOES ON THE INVOICE LINE</div>' + renderVendorText(d) + '</div>';
+}
+
 function renderVendorText(s) {
   var t = String(s == null ? '' : s), m = t.match(/^([\s\S]*?)\[ES\]\s*([\s\S]*?)\s*\[EN\]\s*([\s\S]*)$/);
   if (!m) return esc(t);
