@@ -1,26 +1,14 @@
 {
- "pr": "736",
- "head_ref": "docs/harness-audit-dec14",
+ "pr": "737",
+ "head_ref": "docs/ventures-handyman-mhic-blocker-dec14",
  "base_ref": "main",
- "base_sha": "1cc625b6031012432e48a909d8636490c5136727",
- "head_sha": "ec4a27ff34e2ad6ab24a12a13e4d2ebe90036c34",
- "merge_base": "1cc625b6031012432e48a909d8636490c5136727",
+ "base_sha": "f250c0a82c740b99d3617eb7d273d5c836b50da3",
+ "head_sha": "3519dac20aa715becd54e995812720aa7a2591f3",
+ "merge_base": "f250c0a82c740b99d3617eb7d273d5c836b50da3",
  "files": [
   {
-   "path": "CLAUDE.md",
+   "path": "context/VENTURES.md",
    "status": "M",
-   "level": "file",
-   "note": "not an indexed code file (compared at file level)"
-  },
-  {
-   "path": "context/SESSION_EFFICIENCY_PROTOCOL_v1.0.md",
-   "status": "M",
-   "level": "file",
-   "note": "not an indexed code file (compared at file level)"
-  },
-  {
-   "path": "context/notes/20261214-harness-audit-dec14.md",
-   "status": "A",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   }
@@ -95,5 +83,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-14T19:00:31.129Z"
+ "built_at": "2026-12-14T19:30:00.042Z"
 }
