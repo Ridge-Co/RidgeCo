@@ -1,0 +1,227 @@
+{
+ "pr": "738",
+ "head_ref": "fix/who-to-pay-old-unpaid-and-vendor-desc",
+ "base_ref": "main",
+ "base_sha": "112ecd94f66f257e7417ff392d12f4607a6d0b09",
+ "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
+ "merge_base": "112ecd94f66f257e7417ff392d12f4607a6d0b09",
+ "files": [
+  {
+   "path": "context/notes/20261214-who-to-pay-old-unpaid-and-vendor-desc.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "invRefreshMemoDefault",
+     "kind": "function",
+     "old_lines": [
+      11174,
+      11187
+     ],
+     "new_lines": [
+      11175,
+      11193
+     ]
+    },
+    {
+     "qualified": "irVendorInvoiceDescHtml",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      18776,
+      18781
+     ]
+    },
+    {
+     "qualified": "openWODetail",
+     "kind": "function",
+     "old_lines": [
+      2954,
+      3439
+     ],
+     "new_lines": [
+      2954,
+      3440
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 3129,
+       "end": 3129
+      },
+      {
+       "side": "new",
+       "start": 3130,
+       "end": 3130
+      }
+     ]
+    },
+    {
+     "qualified": "renderIRCard",
+     "kind": "function",
+     "old_lines": [
+      13770,
+      14023
+     ],
+     "new_lines": [
+      13776,
+      14032
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 13801,
+       "end": 13801
+      },
+      {
+       "side": "new",
+       "start": 13808,
+       "end": 13810
+      }
+     ]
+    },
+    {
+     "qualified": "voidVendorBill",
+     "kind": "function",
+     "old_lines": [
+      18398,
+      18449
+     ],
+     "new_lines": [
+      18407,
+      18459
+     ]
+    }
+   ]
+  },
+  {
+   "path": "test/payables-old-unpaid-and-vendor-desc.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "qbPayables",
+     "kind": "function",
+     "old_lines": [
+      38768,
+      39078
+     ],
+     "new_lines": [
+      38768,
+      39085
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 38831,
+       "end": 38831
+      },
+      {
+       "side": "new",
+       "start": 38832,
+       "end": 38837
+      },
+      {
+       "side": "old",
+       "start": 38836,
+       "end": 38836
+      },
+      {
+       "side": "new",
+       "start": 38842,
+       "end": 38843
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 735,
+   "head_sha": "b51b95558b4a928ba942dae99a5ad72da48af833",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 734,
+   "head_sha": "204a145c63e11ea72f474eeb66b3d224fde8155d",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 733,
+   "head_sha": "ce4f80d8e76f630f774ac6d2a95b7dfc02a93063",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 732,
+   "head_sha": "c7760681196300add98293c67590c7a21fd2be87",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 730,
+   "head_sha": "f6c2971ee0d792530573783c12f363fc098c8fb2",
+   "conflicted_files": [
+    "apps-script/hub-scheduler/HubScheduler.gs",
+    "test/no-cron-anywhere.test.mjs",
+    "test/scheduler.test.mjs",
+    "worker.js"
+   ],
+   "conflicted_with_main": [
+    "apps-script/hub-scheduler/HubScheduler.gs",
+    "test/no-cron-anywhere.test.mjs",
+    "test/scheduler.test.mjs",
+    "worker.js"
+   ],
+   "result": "pre_existing",
+   "caused_by_this_pr": [
+    "worker.js"
+   ]
+  },
+  {
+   "number": 728,
+   "head_sha": "c01ac76e4efff0e9d038797ecf80186fd052d8c8",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 717,
+   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-14T23:32:03.956Z"
+}
