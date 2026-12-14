@@ -18,9 +18,14 @@ heavy reads, and break at phase boundaries — not at random.**
 On session start, **classify the task first** (Rule 4), then load only what that task needs.
 
 - **Minimal always-set (read every session, small + cheap):** `CURRENT.md`, `Brett_Context_Document`
-  (PATs + stack), `Brett_Cowork_Best_Practices`, this file, `CREDENTIALS_MAP`, `VENTURES`,
-  `FEATURE_LOG`, and the private `00_INDEX.md`. **Grep-only**, never full-read: `BACKLOG` and
-  `CAPTURE_INBOX` (read their top Quick-Index block; open a full entry only when the task cites it).
+  (PATs + stack), `Brett_Cowork_Best_Practices`, this file, `VENTURES`, and the private `00_INDEX.md`.
+  **Grep-only**, never full-read: `FEATURE_LOG` (about 900 KB, roughly 230k tokens if read whole: grep
+  the rules touching the code you change), `BACKLOG` and `CAPTURE_INBOX` (read their top Quick-Index
+  block; open a full entry only when the task cites it). **On demand:** `brett332/data/CREDENTIALS_MAP.md`,
+  only when the task needs a tool or credential map.
+  *(Dec 14 2026 fix: this list used to name FEATURE_LOG and CREDENTIALS_MAP as read-every-session, which
+  contradicted CURRENT.md and brett-context; since this file wins on loading, a literal reading pulled the
+  whole 900 KB log into every session.)*
 - **Everything else is on-demand and task-scoped.** Read the ONE venture brief in play — not all ten.
   Touch `HANDWRITING_KEY` only for handwriting photos, the repair playbook only for a physical
   diagnosis, `business_map` / `theme_map` / the Gemini archive only to trace a specific `(#N)` citation,
