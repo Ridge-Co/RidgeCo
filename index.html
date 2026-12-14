@@ -11181,7 +11181,12 @@ function invRefreshMemoDefault(k) {
   var composed = invComposeMemo(bill && bill.ID, _invAllTime[k], bill, wo);
   if (!composed) return;   // nothing new to offer — leave whatever's already in the box
   var current = box.value || '';
-  var isOurs = current === '' || current === _invAutoMemo[k];
+  // Dec 14 2026: the box is first drawn with the work order's own text (Invoice_Memo or Description). When the bill has
+  // a vendor Invoice_Description, that is what the invoice line actually says (worker buildLaborDescription), so leaving
+  // the work order text in the box showed Brett words the customer would never see. Treat that first-drawn text as ours.
+  var woDefault = String((wo && (wo.Invoice_Memo || wo.Description)) || '');
+  var billHasDesc = !!enOnly((bill && bill.Invoice_Description) || '').trim();
+  var isOurs = current === '' || current === _invAutoMemo[k] || (billHasDesc && current === woDefault);
   if (!isOurs) return;
   box.value = composed;
   _invAutoMemo[k] = composed;
