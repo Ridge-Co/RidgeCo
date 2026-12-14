@@ -13799,6 +13799,9 @@ function renderIRCard(b, i) {
   var truckLine = truckStock > 0
     ? '<div style="color:var(--warn)">Truck stock (vendor\'s own inventory — always owed to them): <b>$' + truckStock.toFixed(2) + '</b>' + (b.Truck_Desc ? ' — ' + esc(b.Truck_Desc) : '') + '</div>' : '';
   var noteLine = notes ? '<div style="color:var(--muted);font-style:italic;margin-top:4px">"' + esc(notes) + '"</div>' : '';
+  // Dec 14 2026: the vendor's Invoice_Description is what the customer reads on the invoice line (buildLaborDescription leads with it).
+  // It was saved but never shown here, so a fully described bill looked like it had no explanation at all (Eddie Smith, WO-1147/1195/1265).
+  noteLine += irVendorInvoiceDescHtml(b);
   // Vendor's own invoice — the file (Invoice_File_URL) had no upload control anywhere until
   // now (vendor.html uploadBillInvoiceFile), and even the number (Vendor_Invoice_No) was
   // captured on submit but never shown back to Brett on this card. Surface both together.
