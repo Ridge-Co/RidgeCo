@@ -60,8 +60,11 @@ lines. Use the cheapest agent/model that fits the job:
 ## Rule 3 — CHECKPOINT-AND-RESUME (the "prompt me to start a new chat" mechanism)
 
 Long chats get expensive because history compounds. Self-monitor context weight. **At a checkpoint —
-roughly every ~15–20 substantive turns, or at any natural phase boundary in a multi-phase build — STOP
-and offer the handoff**, in this exact shape:
+a natural phase boundary in a multi-phase build, or when the context is genuinely heavy (several big
+reads or tool dumps piled up) — STOP and offer the handoff**, in this exact shape. Do not checkpoint on a
+turn count alone (Dec 14 2026: the old "every ~15–20 turns" rule was an artificial budget. Anthropic's
+Dec 8 2026 harness study found undersized budgets cut finished work from 100% to 41% while the agent wrote
+hand-off notes nobody picked up, and a continuous chat re-reads its history from cache cheaply):
 
 > 🔴 **CHECKPOINT.** We're getting heavy. I've saved state to `context/SESSION_STATE.md`
 > (or a CAP entry). **Open a NEW chat and paste:** `resume ridgeco` + your next ask. The new chat
