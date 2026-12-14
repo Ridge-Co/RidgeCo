@@ -1,5 +1,5 @@
 # BrettOS Ventures Overview
-**Version:** v1.1 | **Last Updated:** November 9, 2026 (v1.0 was July 2026)
+**Version:** v1.2 | **Last Updated:** December 14, 2026 (v1.2 adds the handyman MHIC/taxes/books blocker chain; v1.1 Nov 9; v1.0 July 2026)
 **Rule:** Load at session start. This file defines every venture, its REAL current status, tools, Claude's access level, and what remains manual. Update after each session that changes a venture's status.
 
 ## READ THIS FIRST — how to use this file (added Nov 9, 2026)
