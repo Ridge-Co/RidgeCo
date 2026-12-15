@@ -15608,13 +15608,10 @@ function invoiceV2Check(i) {
   if (i.photos === null || i.photos === undefined) {
     if (i.photoCheckFailedFlag === true) photoCheckFailed = true; else add('photos_unreadable');
   } else {
-    const b = Number(i.photos.before) || 0, a = Number(i.photos.after) || 0;
-    const sk = i.skip && typeof i.skip === 'object' ? i.skip : null;
-    const skOk = sk && INVOICE_V2_SKIP_REASONS.indexOf(sk.reason) >= 0 && (sk.side === 'before' || sk.side === 'after') && String(sk.note || '').trim().length >= 3 ? sk : null;
-    if (sk && !skOk) add('skip_invalid');
-    if (b < 1 && a < 1) add('photos_none');   // no photos at all is blocked; a skip can only stand in for ONE of the two
-    else if (b < 1) { if (skOk && skOk.side === 'before' && !i.afterSkippedOnWO) skipOut = skOk; else add('before'); }
-    else if (a < 1) { if (skOk && skOk.side === 'after') skipOut = skOk; else if (!i.afterSkippedOnWO) add('after'); }
+    const pr = photoRuleV2(i.photos, skips);
+    pr.missing.forEach(k => add(k));
+    used = pr.used;
+    if (pr.bothSkipped) reasons.push('photos_skipped');
   }
   if (String(i.description || '').replace(/\s+/g, ' ').trim().length < INVOICE_V2_MIN_DESC) add('desc');
   (i.receipts || []).forEach((r, idx) => { if (r.pay === 'reimburse' && r.amount > 0 && !r.hasImage) add('receipt', { n: idx + 1, id: r.id }); });
