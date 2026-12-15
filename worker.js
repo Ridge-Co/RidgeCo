@@ -1022,7 +1022,7 @@ const _hubWorkerCore = {
         if (path === '/tenant/insurance-cert')    return await tenantInsuranceCert(env, body);   // queue #136, ADMIN-ONLY (in no ROLE_SCOPES list)
         // Billing_* already exist on the live sheet; ensureColumns keeps a fresh/staging sheet from silently dropping them (addRow/updateRow map by existing header only).
         if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await addOwnerWithQBSync(env, body); }
-        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await updateRow(env, 'Owners', body.id, body.fields); }
+        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'], OWNER_NTE_COLS)); return await ownerUpdateWithNte(env, body); }
         if (path === '/owner/tenant-wo-toggle')   return await setOwnerTenantWOToggle(env, body);
         if (path === '/demo/add')                 return await demoAddProspect(env, body);      // demo portals: admin only (in no role scope)
         if (path === '/demo/reset')               return await demoResetEndpoint(env, body);
@@ -33392,6 +33392,58 @@ async function vendorSetupSubmit(env, body) {
 // the daily selftest all enforce it — plus a uniqueness check across Owners/Owner_Users/Vendors/Tenants.
 
 const OWNER_BILLING_COLS = ['Billing_Name','Billing_Address','Billing_City','Billing_State','Billing_Zip','Billing_Phone','Billing_Email'];
+
+// ── Per-owner approval limit / NTE (queue #133, Phase 1 of 3, Dec 12 2026) ────────────────────────────────
+// A dollar limit saved on each owner. Phase 1 only RECORDS it and shows a chip on the estimate panel; nothing is
+// blocked and nothing is texted. ADMIN-ONLY: /owner/update is in no portal's ROLE_SCOPES and the limit is never added to a
+// vendor, tenant or owner response. Blank = no limit set = today's behaviour exactly. This is the CUSTOMER-side number and
+// must never be mixed with Work_Orders.Max_Price (the vendor-side cap).
+const OWNER_NTE_COLS = ['NTE_Amount', 'NTE_Updated_At', 'NTE_Updated_By'];
+// PURE. '' / null / undefined -> blank (no limit). A real number >= 0 -> money2. Anything else -> NaN (caller refuses).
+function nteParse(v) {
+  if (v === null || v === undefined) return '';
+  const raw = String(v).replace(/[$,\s]/g, '');
+  if (raw === '') return '';
+  if (!/^\d+(\.\d+)?$/.test(raw)) return NaN;
+  return money2(parseFloat(raw));
+}
+// PURE. state: 'no_limit' | 'under' | 'over' | 'no_amount'. Equal to the limit counts as under (at or under = fine).
+// A limit of 0 is a real limit ("ask me about everything"); only blank means no limit.
+function nteDecision(o) {
+  const n = nteParse(o && o.nte);
+  const a = (o && o.amount !== null && o.amount !== undefined && String(o.amount).trim() !== '') ? Number(o.amount) : NaN;
+  if (n === '' || Number.isNaN(n)) return { state: 'no_limit', nte: '', amount: Number.isFinite(a) ? money2(a) : null };
+  if (!Number.isFinite(a) || a <= 0) return { state: 'no_amount', nte: n, amount: null };
+  const amt = money2(a);
+  return { state: amt <= n + 1e-9 ? 'under' : 'over', nte: n, amount: amt };
+}
+// POST /owner/update with history for the limit: who / when / old / new go to Ops_Telemetry and the Owners row.
+// Every other field passes straight through to updateRow exactly as before.
+async function ownerUpdateWithNte(env, body) {
+  const fields = body && body.fields;
+  if (!fields || typeof fields !== 'object' || !Object.prototype.hasOwnProperty.call(fields, 'NTE_Amount')) return await updateRow(env, 'Owners', body && body.id, fields);
+  const parsed = nteParse(fields.NTE_Amount);
+  if (Number.isNaN(parsed)) return json({ error: 'Approval limit must be a dollar amount like 500 or 1250.50 (or blank for no limit).' }, 400);
+  const owners = await fetchTab(env, 'Owners');
+  const cur = owners.find(o => String(o.ID) === String(body.id));
+  if (!cur) return json({ error: 'Owner not found' }, 404);
+  const oldVal = String(cur.NTE_Amount == null ? '' : cur.NTE_Amount).trim();
+  const newVal = parsed === '' ? '' : String(parsed);
+  const rest = Object.assign({}, fields); delete rest.NTE_Amount;
+  if (oldVal === newVal) { return Object.keys(rest).length ? await updateRow(env, 'Owners', body.id, rest) : json({ success: true, message: 'Limit unchanged' }); }
+  const now = new Date().toISOString();
+  const write = Object.assign({}, rest, { NTE_Amount: newVal, NTE_Updated_At: now, NTE_Updated_By: 'Brett (Hub)' });
+  const nonNte = Object.assign({}, rest);
+  try {
+    if (Object.keys(nonNte).length) { const r = await updateRow(env, 'Owners', body.id, nonNte); const j = await r.clone().json(); if (!j || j.success !== true) return r; }
+    await updateRowVerified(env, 'Owners', body.id, { NTE_Amount: newVal, NTE_Updated_At: now, NTE_Updated_By: write.NTE_Updated_By });
+  } catch (e) {
+    await softFail(env, 'ownerUpdateWithNte', e, { severity: 'P1', ref: String(body.id), source: 'write', context: 'the owner approval limit did not save, so the limit shown may be out of date' });
+    return json({ error: 'The approval limit did not save: ' + String((e && e.message) || e).slice(0, 200) }, 500);
+  }
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_nte_changed', Skill_Or_Endpoint: '/owner/update', Success: 'TRUE', Notes: ('owner=' + body.id + ' old=' + (oldVal || 'blank') + ' new=' + (newVal || 'blank') + ' by=Brett (Hub) at=' + now).slice(0, 300) });
+  return json({ success: true, nte_amount: newVal, nte_updated_at: now });
+}
 const OWNER_INVITE_HEADERS = ['ID','Token','Status','Created_Date','Expires_Date','Prefill_Name','Prefill_Phone','Prefill_Email','Note','Check_Attempts','Claim_Nonce','Used_Date','Owner_ID','Needs_Review','Result_Summary','Active'];
 const OWNER_ONBOARD_TYPES = ['house','rowhome','multi','condo','commercial'];
 const OWNER_ONBOARD_SUBTYPES = ['retail','mixed_use','industrial','office'];

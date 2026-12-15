@@ -11793,6 +11793,35 @@ function loadHubEstimateView(woId, detailBody, beforeEl) {
   refreshHubEstimateView(woId);
 }
 
+// Per-owner approval limit chip (queue #133 Phase 1). Admin screen only; shows the LIMIT, never the marked-up amount.
+// Compares the limit with the customer-facing total of the estimate (the same tiered price used for the invoice charge).
+// Fails open on purpose: if the owner or the pricing cannot be read the chip says so and nothing is blocked.
+function nteDecisionJS(nte, amount) {
+  var raw = (nte == null ? '' : String(nte)).replace(/[$,\s]/g, '');
+  if (raw === '' || !/^\d+(\.\d+)?$/.test(raw)) return { state: 'no_limit' };
+  var n = Math.round(parseFloat(raw) * 100) / 100, a = parseFloat(amount);
+  if (!isFinite(a) || a <= 0) return { state: 'no_amount', nte: n };
+  return { state: (Math.round(a * 100) / 100) <= n + 1e-9 ? 'under' : 'over', nte: n };
+}
+function nteChipHTML(woId, current) {
+  try {
+    var wo = safeArray(state.workorders).find(function(w){ return String(w.ID) === String(woId); });
+    var prop = wo && safeArray(state.properties).find(function(p){ return String(p.ID) === String(wo.Property_ID); });
+    var owner = prop && prop.Owner_ID && safeArray(state.owners).find(function(o){ return String(o.ID) === String(prop.Owner_ID); });
+    if (!owner) return '<div class="nte-chip" style="margin-top:8px;font-size:12px;color:var(--muted)">Owner limit unknown (could not read the owner for this job)</div>';
+    var priced = calcTieredEstimate(parseFloat(current.Subtotal));
+    var d = nteDecisionJS(owner.NTE_Amount, priced ? priced.finalPrice : NaN);
+    var money = d.nte != null ? '$' + d.nte.toFixed(2).replace(/\.00$/, '') : '';
+    var st = { no_limit: ['#eef0f2', 'var(--muted)', 'No owner limit set'],
+      under: ['#eaf6ee', 'var(--accent2)', 'Under owner limit (' + money + ')'],
+      over: ['#fdecea', 'var(--danger)', 'OVER owner limit (' + money + ') — owner approval needed'],
+      no_amount: ['#eef0f2', 'var(--muted)', priced ? 'Owner limit ' + money + ' — no amount yet' : 'Owner limit ' + money + ' — could not price this estimate'] }[d.state];
+    return '<div class="nte-chip" data-nte="' + d.state + '" style="margin-top:8px;display:inline-block;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:bold;background:' + st[0] + ';color:' + st[1] + '">' + esc(st[2]) + '</div>';
+  } catch (e) {
+    console.error('owner limit chip failed', e);
+    return '<div class="nte-chip" style="margin-top:8px;font-size:12px;color:var(--danger)">Owner limit could not be checked — approval is not blocked</div>';
+  }
+}
 function renderHubEstimateView(woId, estimates, holder) {
   if (!holder) return;
   if (!estimates.length) {
@@ -11889,6 +11918,7 @@ function renderHubEstimateView(woId, estimates, holder) {
       reasonBlock +
       '<div style="display:flex;justify-content:space-between;font-weight:bold;border-top:1px solid var(--border);margin-top:6px;padding-top:6px">' +
       '<span>Total</span><span style="color:var(--accent2)">$' + parseFloat(current.Subtotal).toFixed(2) + '</span></div>' +
+      nteChipHTML(woId, current) +
       approvalBlock +
       pushToScopeBlock +
       histRows +
@@ -16868,6 +16898,9 @@ function qbSendRows(rows, btn, statusEl, heldBack) {
         <input type="text" id="eo-two-propids" placeholder="e.g. 14, 27"></div>
       <div class="form-group full"><label>Message shown on a job this owner has claimed as their own <span style="font-weight:normal;color:var(--muted)">— e.g. "Check your Buildium portal" or a phone number</span></label>
         <textarea id="eo-held-note" placeholder="Shown to the tenant instead of the usual Ridge Co contact." style="min-height:56px;resize:vertical"></textarea></div>
+      <div class="form-group full"><label>Approval limit (not-to-exceed) $ <span style="font-weight:normal;color:var(--muted)">— jobs at or under this amount can go ahead without asking this owner. Blank = no limit set.</span></label>
+        <input type="text" id="eo-nte" inputmode="decimal" placeholder="e.g. 500" style="font-size:16px">
+        <div id="eo-nte-hist" style="font-size:12px;color:var(--muted);margin-top:4px"></div></div>
     </div>
     <div id="eo-msg"></div>
     <div class="modal-actions">
@@ -17124,6 +17157,8 @@ function openEditOwnerModal(id) {
   document.getElementById('eo-two-toggle').value = o.Tenant_WO_Toggle==='ON'||o.Tenant_WO_Toggle==='OFF' ? o.Tenant_WO_Toggle : '';
   document.getElementById('eo-two-propids').value = o.Tenant_WO_Property_IDs||'';
   document.getElementById('eo-held-note').value = o.Held_Contact_Note||'';
+  document.getElementById('eo-nte').value = (o.NTE_Amount!=null && String(o.NTE_Amount).trim()!=='') ? String(o.NTE_Amount) : '';
+  document.getElementById('eo-nte-hist').textContent = o.NTE_Updated_At ? ('Last changed ' + String(o.NTE_Updated_At).slice(0,10) + (o.NTE_Updated_By ? ' by ' + o.NTE_Updated_By : '')) : '';
   document.getElementById('eo-two-effective').textContent = '';
   document.getElementById('eo-msg').innerHTML = '';
   openModal('modal-edit-owner');
@@ -17151,7 +17186,9 @@ function submitEditOwner() {
     Billing_Zip: document.getElementById('eo-b-zip').value.trim(), Billing_Phone: document.getElementById('eo-b-phone').value.trim(), Billing_Email: document.getElementById('eo-b-email').value.trim(),
     Active: document.getElementById('eo-active').value,
     Monthly_Summary: document.getElementById('eo-monthly').value,
+    NTE_Amount: document.getElementById('eo-nte').value.trim(),
   };
+  if (fields.NTE_Amount !== '' && !/^\$?\s*\d[\d,]*(\.\d+)?$/.test(fields.NTE_Amount)) { document.getElementById('eo-msg').innerHTML='<div style="color:var(--danger);font-size:12px">Approval limit must be a dollar amount like 500, or blank for no limit.</div>'; return; }
   var twoToggle = document.getElementById('eo-two-toggle').value;
   var twoPropIds = document.getElementById('eo-two-propids').value.trim();
   var heldNote = document.getElementById('eo-held-note').value;
