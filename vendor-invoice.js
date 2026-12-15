@@ -157,6 +157,17 @@ var VendorInvoice = (function () {
     parts.forEach(function (p) { p = String(p || '').replace(/\s+/g, ' ').trim(); if (p && !seen[p.toLowerCase()]) { seen[p.toLowerCase()] = 1; out.push(p); } });
     return out.join('\n');
   }
+  // PURE (Dec 15 2026, validator). Which photo sides step 1 shows as red, driven ONLY by JobOrder.photoRule's missing list (the same rule the
+  // Worker runs), so step 1 can never be green while Send would refuse. 'photos_none' = no photos at all: every side whose skip has no note
+  // of 3+ characters (a skip Brett set on the job with no note, for example) still needs one.
+  function photoSidesToFix(missing, skips) {
+    var m = missing || [], sk = skips || {}, out = [];
+    ['before', 'after'].forEach(function (side) {
+      var noted = !!sk[side] && String(sk[side].note || '').trim().length >= 3;
+      if (m.indexOf(side) >= 0 || (m.indexOf('photos_none') >= 0 && !noted)) out.push(side);
+    });
+    return out;
+  }
   // What the vendor card says about a sent invoice. 'old' = an invoice from before v2 (no Estimate_Items_JSON).
   function billPhase(b) {
     if (!b || isOff(b)) return 'none';
