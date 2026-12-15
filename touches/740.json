@@ -3,9 +3,15 @@
  "head_ref": "feat/q381-duplicate-property-sweep",
  "base_ref": "main",
  "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
- "head_sha": "7a4b4506fbefa65417480154dda2f16023fc0185",
+ "head_sha": "a6d20c670b169371b6ea87e4546e59140cbf1691",
  "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
+  {
+   "path": "context/notes/20261215-q381-duplicate-property-sweep.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
   {
    "path": "index.html",
    "status": "M",
@@ -315,5 +321,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T20:34:13.274Z"
+ "built_at": "2026-12-15T20:34:52.708Z"
 }
