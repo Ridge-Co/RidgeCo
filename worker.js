@@ -15727,7 +15727,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
   let photos = null;
   try { const att = (await fetchTab(env, 'Attachments')).filter(a => String(a.WO_ID) === woId && String(a.Active || '').toUpperCase() !== 'FALSE'); photos = { before: att.filter(a => String(a.File_Type || '').toLowerCase() === 'before').length, after: att.filter(a => String(a.File_Type || '').toLowerCase() === 'after').length }; }
   catch (e) { await softFail(env, 'invoiceV2Plan:Attachments', e, { severity: 'P1', ref: woId, source: 'read', context: 'the photo list could not be read for a v2 invoice' }); photos = null; }
-  const skipIn = body.photo_skip && typeof body.photo_skip === 'object' ? body.photo_skip : null;
+  const skipIn = body.photo_skip && typeof body.photo_skip === 'object' ? body.photo_skip : null;   // one skip or a list (both sides); read by photoSkipsRead
   const check = invoiceV2Check({
     type, total: calc.total, flat: body.Flat_Rate, estTotal: approved ? invoiceV2Round(estimateSubtotalOf(approved, env)) : 0, hasApprovedEstimate: !!approved, estLines: lines,
     estItems: Array.isArray(body.estimate_items) ? body.estimate_items : [], ceiling: vendorBillCeilingV2(wo, estimates, env), reason: body.increase_reason,
