@@ -5054,7 +5054,7 @@ function openPropertyDetail(id, tab){
   document.getElementById('pd-body').innerHTML='<div class="loading"><span class="spinner"></span>Loading…</div>';
   pdRenderTabs();
   openModal('modal-prop-detail');
-  pdLoad();
+  return pdLoad();
 }
 function pdLoad(){
   var id=PD.id;
