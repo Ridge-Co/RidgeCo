@@ -15629,8 +15629,8 @@ function invoiceV2Check(i) {
   }
   if (i.ceiling > 0 && i.total > i.ceiling + 0.004) reasons.push('ceiling');
   const needsReview = reasons.length > 0;
-  if (needsReview && String(i.reason || '').trim().length < 3) add('reason');
-  return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skip: skipOut };
+  if (reasons.some(r => r !== 'photos_skipped') && String(i.reason || '').trim().length < 3) add('reason');
+  return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skips: used };
 }
 // PURE (Done #8, last clause). Receipt rows that share one photo (Source_File_ID) and are charged on 2+ jobs for more than the photo's receipt total.
 function invoiceV2SharedReceiptWarnings(receiptRows) {
