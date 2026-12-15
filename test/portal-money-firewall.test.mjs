@@ -77,7 +77,7 @@ ok(true, 'owner keeps what THEY are charged (they are the customer)');
 // ── 4. the portal pages themselves never read a forbidden field ─────────────────────────────────────────────────
 // Field-like tokens only (snake_case / Snake_Case): CSS words like "margin" have no underscore and are not data fields.
 const PAGES = {
-  vendor: ['vendor.html', 'vendor-home.js', 'vendor-job-order.js', 'vendor-setup.html', 'wo.html'],
+  vendor: ['vendor.html', 'vendor-home.js', 'vendor-job-order.js', 'vendor-invoice.js', 'vendor-setup.html', 'wo.html'],
   tenant: ['tenant.html', 'submit.html'],
   owner: ['owner.html', 'owner-submit.html', 'owner-setup.html', 'owner-onboard.html'],
 };

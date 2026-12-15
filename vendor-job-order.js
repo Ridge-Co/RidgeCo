@@ -352,8 +352,38 @@ var JobOrder = (function () {
     }).catch(function () { btn.disabled = false; btn.textContent = t('Continue without an after photo'); say(t('Could not save. Try again.')); });
   }
 
+  // ── ONE photo-skip reader (Dec 15 2026, Brett) ─────────────────────────────────────────────────────────────
+  // Same rule as photoSkipsRead / photoRuleV2 in worker.js (test/vendor-invoice-v2-portal.test.mjs runs both on the same cases).
+  // A skip can live on the invoice (the vendor skipped a photo in the invoice's first step: { side, reason, note }, one or a list)
+  // or on the work order (After_Photo_Skip + After_Photo_Skip_Reason today; Before_Photo_Skip + Before_Photo_Skip_Reason when the job page adds it).
+  // Returns { before, after, invalid }; each side is { side, reason, note, source: 'bill'|'wo' } or null.
+  function readPhotoSkips(w, billSkips) {
+    var out = { before: null, after: null, invalid: false };
+    var list = Object.prototype.toString.call(billSkips) === '[object Array]' ? billSkips : (billSkips && typeof billSkips === 'object' ? [billSkips] : []);
+    list.forEach(function (sk) {
+      var side = sk && sk.side, reason = String((sk && sk.reason) || ''), note = String((sk && sk.note) || '').replace(/\s+/g, ' ').trim();
+      if ((side !== 'before' && side !== 'after') || !skipReasonLabel(reason) || note.length < 3) { out.invalid = true; return; }
+      out[side] = { side: side, reason: reason, note: note, source: 'bill' };
+    });
+    var wo = w || {};
+    [['before', 'Before_Photo_Skip', 'Before_Photo_Skip_Reason'], ['after', 'After_Photo_Skip', 'After_Photo_Skip_Reason']].forEach(function (f) {
+      if (!out[f[0]] && String(wo[f[1]] || '').trim()) out[f[0]] = { side: f[0], reason: 'wo', note: String(wo[f[2]] || '').replace(/\s+/g, ' ').trim(), source: 'wo' };
+    });
+    return out;
+  }
+  // photos = { before, after } counts. Both present: fine. One missing: needs a skip for that side. Both missing: both skipped WITH reasons
+  // = allowed, but the invoice waits for Brett (bothSkipped); otherwise blocked ('photos_none'). Returns { missing: [keys], bothSkipped }.
+  function photoRule(photos, skips) {
+    var b = Number(photos && photos.before) || 0, a = Number(photos && photos.after) || 0, sk = skips || {};
+    function hasReason(x) { return !!x && String(x.note || '').trim().length >= 3; }
+    if (b >= 1 && a >= 1) return { missing: [], bothSkipped: false };
+    if (b < 1 && a < 1) return (hasReason(sk.before) && hasReason(sk.after)) ? { missing: [], bothSkipped: true } : { missing: ['photos_none'], bothSkipped: false };
+    var side = b < 1 ? 'before' : 'after';
+    return sk[side] ? { missing: [], bothSkipped: false } : { missing: [side], bothSkipped: false };
+  }
+
   return {
-    SKIP_REASONS: SKIP_REASONS, checkSkipReason: checkSkipReason, skipReasonText: skipReasonText, openSkipAfter: openSkipAfter, isSkipped: isSkipped,
+    SKIP_REASONS: SKIP_REASONS, skipReasonLabel: skipReasonLabel, readPhotoSkips: readPhotoSkips, photoRule: photoRule, checkSkipReason: checkSkipReason, skipReasonText: skipReasonText, openSkipAfter: openSkipAfter, isSkipped: isSkipped,
     HOLD_REASONS: HOLD_REASONS, MIN_DESC: MIN_DESC,
     addDays: addDays, validDate: validDate, checkHold: checkHold, holdText: holdText, missingForBill: missingForBill,
     billNeedsComplete: billNeedsComplete, billMissing: billMissing, refreshBillPanel: refreshBillPanel, cardNeeds: cardNeeds, setAfter: setAfter,
