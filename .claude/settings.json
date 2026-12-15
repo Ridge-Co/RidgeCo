@@ -19,9 +19,11 @@
       "Bash(npm run:*)",
       "Bash(npm test:*)",
       "Bash(npm install:*)",
-      "Bash(curl:*)",
+      "Bash(curl https://maintenance-hub-staging.brett-2f8.workers.dev:*)",
       "Bash(jq:*)",
-      "Bash(node:*)",
+      "Bash(node --check:*)",
+      "Bash(node --test:*)",
+      "Bash(node scripts/:*)",
       "WebFetch(domain:developers.cloudflare.com)",
       "WebFetch(domain:developer.intuit.com)",
       "WebFetch(domain:developers.google.com)",
@@ -33,6 +35,11 @@
       "Bash(git push:* main)",
       "Bash(rm -rf:*)",
       "Bash(git reset --hard:*)"
+    ],
+    "deny": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Read(.env*)"
     ]
   }
 }
