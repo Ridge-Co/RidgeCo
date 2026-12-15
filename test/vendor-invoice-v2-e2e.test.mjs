@@ -196,6 +196,11 @@ t('a vendor not in the switch still goes the old way', r.status === 200 && r.jso
   t('staging token: v2 switch refused for a real vendor', (await post({ key: 'vendor_invoice_v2', value: 'V1' })) === 403);
   t('staging token: v2 switch refused when a real vendor rides along', (await post({ key: 'vendor_invoice_v2', value: 'TV7,V1' })) === 403);
   t('staging token: v2 switch allowed for TEST- vendors only', (await post({ key: 'vendor_invoice_v2', value: 'TV7' })) === 200 && store.cfg().vendor_invoice_v2 === 'TV7');
+  // production: the same token, a TEST- vendor list, but no staging env and a production host -> never reaches the Config write
+  const envP = Object.assign({}, env, { HUB_TEST_TOKEN: 'staging-test-token-0123456789' }); delete envP.STAGING;
+  skew += 10000;
+  const resP = await worker.fetch(new Request(BASE + '/config/set', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': 'staging-test-token-0123456789' }, body: JSON.stringify({ key: 'vendor_invoice_v2', value: 'TV7,V1' }) }), envP, { waitUntil() {} });
+  t('production: HUB_TEST_TOKEN cannot set vendor_invoice_v2 (401, Config unchanged)', resP.status === 401 && store.cfg().vendor_invoice_v2 === 'TV7', resP.status);
   store.setCfg('vendor_invoice_v2', 'V9'); }
 console.log(`vendor-invoice-v2-e2e: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
