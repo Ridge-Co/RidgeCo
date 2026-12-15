@@ -35619,6 +35619,29 @@ function propertyMergePlan({ headersByTab, rowsByTab, fromId, toId }) {
   const canon = JSON.stringify({ f: String(fromId), t: String(toId), tabs: tabs.filter(t => t.count).map(t => [t.tab, t.col, t.hits.map(h => [h.row, h.id, h.to])]), auto: fieldPlan.auto, conf: fieldPlan.conflicts.map(c => [c.col, c.from, c.to]), uc: unitCountNow });
   return { ok: blocks.length === 0, blocks, warnings, from: { id: String(fromId), address: from.Address || '', city: from.City || '' }, to: { id: String(toId), address: to.Address || '', city: to.City || '' }, fieldPlan, tabs, unknown, twins, total, unit_count_after: unitCountNow, canon };
 }
+// PURE (q381 validator). Warnings, not blocks: after a merge both properties' maintenance-plan enrollments and assets land on one building, so the
+// same plan twice or the same kind of equipment in the same unit is probably a twin Brett should look at before applying.
+function propertyMergeTwinWarnings(rowsByTab, fromId, toId) {
+  const out = [];
+  const rows = (tab, id) => { const raw = (rowsByTab || {})[tab] || [], h = raw[0] || [], pc = ppIdx(h, 'Property_ID'), ac = ppIdx(h, 'Active');
+    if (pc < 0) return { h, list: [] };
+    return { h, list: raw.slice(1).filter(r => String(r[pc] == null ? '' : r[pc]).trim() === String(id) && !(ac >= 0 && String(r[ac]).toUpperCase() === 'FALSE')) }; };
+  const pmF = rows('PM_Enrollments', fromId), pmT = rows('PM_Enrollments', toId), pl = pmF.h.indexOf('Plan_ID'), pst = pmF.h.indexOf('Status');
+  if (pl >= 0) {
+    const live = r => pst < 0 || String(r[pst] || '').toLowerCase() !== 'ended';
+    const plansT = new Set(pmT.list.filter(live).map(r => String(r[pl] || '').trim()).filter(Boolean));
+    const both = Array.from(new Set(pmF.list.filter(live).map(r => String(r[pl] || '').trim()).filter(p => p && plansT.has(p))));
+    if (both.length) out.push('Both properties are enrolled in maintenance plan ' + both.join(', ') + '. After the merge that is two enrollments on one building: check for a twin before applying.');
+  }
+  const asF = rows('Asset_Registry', fromId), asT = rows('Asset_Registry', toId), kc = asF.h.indexOf('Kind'), uc = asF.h.indexOf('Unit_ID');
+  if (kc >= 0) {
+    const key = r => String(r[kc] || '').trim().toLowerCase() + '|' + (uc >= 0 ? String(r[uc] || '').trim() : '');
+    const keysT = new Set(asT.list.map(key));
+    const both = Array.from(new Set(asF.list.filter(r => String(r[kc] || '').trim() && keysT.has(key(r))).map(r => String(r[kc]).trim() + (uc >= 0 && String(r[uc] || '').trim() ? ' (unit ' + String(r[uc]).trim() + ')' : ''))));
+    if (both.length) out.push('Both properties list the same equipment: ' + both.join(', ') + '. After the merge it shows twice: check for a twin before applying.');
+  }
+  return out;
+}
 const ppMergeView = plan => ({ ok: plan.ok, blocks: plan.blocks, warnings: plan.warnings, from: plan.from, to: plan.to, auto: plan.fieldPlan ? plan.fieldPlan.auto : [], conflicts: plan.fieldPlan ? plan.fieldPlan.conflicts : [], same_fields: plan.fieldPlan ? plan.fieldPlan.same : 0, tabs: (plan.tabs || []).map(t => ({ tab: t.tab, col: t.col, count: t.count })).filter(t => t.count), tabs_checked: (plan.tabs || []).length, unknown_columns: plan.unknown || [], total_rows_to_move: plan.total, unit_count_after: plan.unit_count_after });
 
 // POST /property/merge-preview { from_id, to_id }   (writes nothing)
