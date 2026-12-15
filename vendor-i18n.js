@@ -66,6 +66,7 @@ var ES_EXTRA = {
 "Mark the job Complete now": "Marcar el trabajo como Completo ahora",
 "Materials": "Materiales",
 "Message Brett": "Escribirle a Brett",
+"Call Brett": "Llamar a Brett",
 "Message Brett about work order {wo}.": "Escríbale a Brett sobre la orden de trabajo {wo}.",
 "Message Brett to change this.": "Escríbale a Brett para cambiar esto.",
 "My own money: paid back to you": "Mi propio dinero: se le devuelve",
