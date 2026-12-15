@@ -15733,7 +15733,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     estItems: Array.isArray(body.estimate_items) ? body.estimate_items : [], ceiling: vendorBillCeilingV2(wo, estimates, env), reason: body.increase_reason,
     entryCount: pickT.length, rateMissing: calc.rateMissing, description: body.Invoice_Description,
     receipts: calc.receiptsJson.map((r, idx) => ({ id: r.id, amount: r.amount, pay: r.pay, hasImage: !!(String(pickR[idx].Source_File_ID || '').trim() || String(pickR[idx].Source_File_URL || '').trim()) })),
-    photos, afterSkippedOnWO: String(wo.After_Photo_Skip || '').trim() !== '', skip: skipIn, photoCheckFailedFlag: body.photo_check_failed === true,
+    photos, skips: photoSkipsRead(wo, skipIn), photoCheckFailedFlag: body.photo_check_failed === true,
     openChecklist: checklistUnresolvedItems(wo.Checklist, env, wo.ID), jobDone: WOStatus.inSet('DONE_THROUGH_PAID', wo.Status),
   });
   // Brett's own entries (Hub) are never hard-blocked when he says "Save anyway", and he never waits on himself.
