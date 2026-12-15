@@ -22548,9 +22548,20 @@ function propertyRefTargets(headersByTab) {
   return { targets, unknown, ignored };
 }
 // PURE. Does this cell point at `id`? and what should it say after the move?
+// PURE. A Targets cell as a list of {p,u}, or null when it is not a readable JSON list (blank = []).
+function propertyRefTargetsCell(v) {
+  if (!v) return [];
+  try { const a = JSON.parse(v); return Array.isArray(a) ? a : null; } catch (_) { return null; }   // silent-ok: null means unreadable; the caller fails closed (counts it as a hit that cannot be moved)
+}
 function propertyRefCellHits(value, mode, id) {
   const v = String(value == null ? '' : value).trim();
   if (mode === 'list') return v.split(',').map(s => s.trim()).filter(Boolean).includes(String(id));
+  if (mode === 'targets') {
+    const a = propertyRefTargetsCell(v);
+    // Unreadable cell that mentions the id: count it as a hit. Repoint leaves it unchanged, so the post-move re-scan stops the merge (fail closed).
+    if (a === null) return v.includes('"' + String(id) + '"');
+    return a.some(x => x && String(x.p) === String(id));
+  }
   return v === String(id);
 }
 function propertyRefCellRepoint(value, mode, fromId, toId) {
