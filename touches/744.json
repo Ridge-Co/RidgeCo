@@ -2,8 +2,8 @@
  "pr": "744",
  "head_ref": "feat/vendor-invoice-v2-hub",
  "base_ref": "main",
- "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
- "head_sha": "79c35e8791a78059527c2614eab528de42a26307",
+ "base_sha": "184d10c9420ee7b68d426aed107588aa21b5e401",
+ "head_sha": "ab4437c7a76ae8056a4613c0000d35faa3bba30d",
  "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
   {
@@ -214,7 +214,7 @@
     {
      "side": "new",
      "start": 12,
-     "end": 178
+     "end": 179
     }
    ]
   },
@@ -440,8 +440,8 @@
       15766
      ],
      "new_lines": [
-      15779,
-      15828
+      15787,
+      15836
      ]
     },
     {
@@ -452,8 +452,8 @@
       15583
      ],
      "new_lines": [
-      15607,
-      15641
+      15615,
+      15649
      ]
     },
     {
@@ -461,8 +461,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15558,
-      15560
+      15566,
+      15568
      ]
     },
     {
@@ -473,8 +473,8 @@
       15706
      ],
      "new_lines": [
-      15686,
-      15764
+      15694,
+      15772
      ]
     },
     {
@@ -482,8 +482,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15553,
-      15556
+      15561,
+      15564
      ]
     },
     {
@@ -494,8 +494,8 @@
       16253
      ],
      "new_lines": [
-      16298,
-      16318
+      16306,
+      16326
      ]
     },
     {
@@ -503,8 +503,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15585,
-      15595
+      15593,
+      15603
      ]
     },
     {
@@ -512,8 +512,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15597,
-      15602
+      15605,
+      15610
      ]
     },
     {
@@ -521,21 +521,42 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15567,
-      15580
+      15575,
+      15588
+     ]
+    },
+    {
+     "qualified": "vendorContactSms",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15472,
+      15475
+     ]
+    },
+    {
+     "qualified": "vendorWorkorders",
+     "kind": "function",
+     "old_lines": [
+      14351,
+      14392
+     ],
+     "new_lines": [
+      14358,
+      14401
      ]
     }
    ],
    "outside_functions": [
     {
      "side": "new",
-     "start": 15454,
-     "end": 15454
+     "start": 15456,
+     "end": 15456
     },
     {
      "side": "new",
-     "start": 15605,
-     "end": 15606
+     "start": 15613,
+     "end": 15614
     }
    ]
   }
@@ -543,16 +564,8 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
-   "number": 746,
-   "head_sha": "1d3f80da007cd90d27fff8fe7d8e869567c58e13",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
    "number": 742,
-   "head_sha": "b2b1a1e5e1feeff661ddbfe672ff74eb41b403f5",
+   "head_sha": "6fdebc62ebe449b6e697dc68351759f15d724624",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -601,17 +614,9 @@
  ],
  "skipped_prs": [
   {
-   "number": 745,
-   "reason": "base is staging, not main"
-  },
-  {
    "number": 743,
-   "reason": "base is staging, not main"
-  },
-  {
-   "number": 741,
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T21:35:07.560Z"
+ "built_at": "2026-12-15T22:09:35.978Z"
 }
