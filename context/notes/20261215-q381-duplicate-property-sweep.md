@@ -59,4 +59,10 @@ Validator fixes (independent review, Dec 15 2026, before Brett's merge), all on 
    immediately before writing and applies the change on top of what is there, then reads back (a lost save is a visible 500 + P2).
 4. Sweep and not-duplicate error handlers still return their plain 500 if `ppFail` itself throws.
 5. Each merge plan warns (does not block) when both properties are enrolled in the same maintenance plan or list the same kind of equipment in the same unit.
+Staging run (twin #749, TEST- properties 92/93/94/95): sweep, preview = plan (3 rows: Units, Work_Orders, PM_Enrollments), apply, re-sweep and the
+inactive-target block all passed. Found and fixed: (6) WO_Templates.Targets (JSON [{p,u}], written by maintenance plans) was not re-pointed, so templates kept
+posting to the hidden property; now registered with mode 'targets' (fails closed on an unreadable cell). (7) Asset_Recalls.Property_ID (new from #746) registered.
+(8) The staging test token may call the retired /admin/merge-property (it changes nothing) so the 410 is provable. Fix twin: #750.
+Not verifiable with the test token: an Asset_Registry row (/assets/save is admin-only); unit-tested only. Recurring_Templates.Property_IDs shows as an unknown
+column on staging (no code writes it, 0 matches) and is left for Brett to name.
 New gate default worth keeping: a merge/move target must be active; and any report that may be pasted around never repeats free-text or code columns.
