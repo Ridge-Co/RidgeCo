@@ -369,7 +369,7 @@ var VendorInvoice = (function () {
   function postReceipt(p, fileId, fileUrl) {
     var body = { wo_id: p.wo_id, amount: p.charge, receipt_total: p.total, store: p.store, description: p.desc, date: p.date,
       added_by: sess().vendor_name || 'Vendor', added_by_id: vendorId(), role: 'vendor', payment_source: p.pay };
-    if (fileId) { body.source_file_id = fileId; body.source_file_url = fileUrl || ''; }
+    if (fileId) { body.source_file_id = fileId; body.source_file_url = fileUrl || ''; body.from_upload_queue = true; }   // the Worker links the queue's gallery row instead of adding a second one
     return call('POST', '/receipt/add', body);
   }
   // A receipt whose photo finished uploading: save it now. Called by the upload queue and by resume().
