@@ -725,9 +725,9 @@ var VendorInvoice = (function () {
         lines.push('<div>✗ ' + esc(T('We could not read your photos.')) + '</div><div class="vi-btns">' + btn(T('Try again'), 'photoretry', 'secondary') +
           (s.photoTries >= 2 ? btn(T('Send anyway (Brett will see the photos were not checked)'), 'photoanyway', 'danger') : '') + '</div>');
       } else if (!ps.unreadable) {
-        var c = ps.counts;
-        if (c.before < 1 && !s.skips.before && !readSkips().before) lines.push('<div>✗ ' + esc(T('Add at least 1 BEFORE photo, or skip it with a reason')) + '</div>' + skipForm('before'));
-        if (c.after < 1 && !s.skips.after && !readSkips().after) lines.push('<div>✗ ' + esc(T('Add at least 1 AFTER photo, or skip it with a reason')) + '</div>' + skipForm('after'));
+        photoSidesToFix(ps.missing, readSkips()).forEach(function (side) {
+          lines.push('<div>✗ ' + esc(side === 'before' ? T('Add at least 1 BEFORE photo, or skip it with a reason') : T('Add at least 1 AFTER photo, or skip it with a reason')) + '</div>' + skipForm(side));
+        });
       }
       var skipped = ['before', 'after'].filter(function (k) { return s.skips[k]; }).map(function (k) {
         return '<div class="vi-row"><div class="vi-grow">' + esc(k === 'before' ? T('Before photo skipped:') : T('After photo skipped:')) + ' ' + esc(T((jo() && jo().skipReasonLabel ? jo().skipReasonLabel(s.skips[k].reason) : s.skips[k].reason))) + ' · ' + esc(s.skips[k].note) + '</div>' +
