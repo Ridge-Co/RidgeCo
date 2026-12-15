@@ -19608,8 +19608,9 @@ function dupPairKey(a, b) { const x = [String(a), String(b)].sort(); return x[0]
 function propertySweepRedact(view) {
   const hide = c => PROPERTY_SWEEP_HIDE_RE.test(String(c || ''));
   const v = Object.assign({}, view);
-  v.auto = (view.auto || []).map(a => hide(a.col) ? { col: a.col, value: '(hidden: access info)' } : a);
-  v.conflicts = (view.conflicts || []).map(c => hide(c.col) ? { col: c.col, from: '(hidden: access info)', to: '(hidden: access info)' } : c);
+  const text = c => PROPERTY_SWEEP_TEXT_RE.test(String(c || ''));
+  v.auto = (view.auto || []).map(a => hide(a.col) ? { col: a.col, value: '(hidden: access info)' } : text(a.col) ? { col: a.col, value: '(text, not shown)' } : a);
+  v.conflicts = (view.conflicts || []).map(c => hide(c.col) ? { col: c.col, from: '(hidden: access info)', to: '(hidden: access info)' } : text(c.col) ? { col: c.col, from: 'differs', to: 'differs' } : c);
   return v;
 }
 // PURE. Proposed keeper: an active row first (never merge a live building into a hidden one), then the row linked to QuickBooks,
