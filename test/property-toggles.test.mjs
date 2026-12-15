@@ -22,7 +22,7 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; }; const eq = (a, b, m) 
 
 // ───────────────────────── pure pieces ─────────────────────────
 const PURE_CONSTS = ['smsToggleOn', 'PROPERTY_TOGGLES', 'propToggleDef', 'propToggleRaw', 'SMS_GATE_REASONS', 'PROPERTY_DUP_COLS', 'PROPERTY_MERGE_SKIP_FIELDS', 'PROPERTY_MERGE_BLOCK_IF_DIFFERENT', 'PROPERTY_REF_REGISTRY', 'PROPERTY_REF_IGNORE', 'PROPERTY_REF_COL_RE'];
-const PURE_FNS = ['smsGateDecision', 'propToggleOn', 'propToggleStates', 'smsPropertyGateFlags', 'propertyOwnerEmailOn', 'smsGateReasonsFor', 'smsGatePreview', 'ownerToggleApplyPlan', 'propertyMergeFieldPlan', 'propertyMergeWrites', 'propertyRefTargets', 'propertyRefCellHits', 'propertyRefCellRepoint', 'addonEmailGate', 'tenantMovedOut'];
+const PURE_FNS = ['smsGateDecision', 'propToggleOn', 'propToggleStates', 'smsPropertyGateFlags', 'propertyOwnerEmailOn', 'smsGateReasonsFor', 'smsGatePreview', 'ownerToggleApplyPlan', 'propertyMergeFieldPlan', 'propertyMergeWrites', 'propertyRefTargets', 'propertyRefTargetsCell', 'propertyRefCellHits', 'propertyRefCellRepoint', 'addonEmailGate', 'tenantMovedOut'];
 const pureCode = PURE_CONSTS.map(grabConst).join('\n') + '\n' + PURE_FNS.map(grab).join('\n');
 const P = new Function('stubs', 'const { normalizePhone, isQuietHoursNow, nextQuietHoursEnd, quietHoldUntil } = stubs;\n' + pureCode + '\nreturn { ' + PURE_CONSTS.concat(PURE_FNS).join(', ') + ' };')({
   normalizePhone: p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : d.length === 11 && d[0] === '1' ? '+' + d : ''; },
@@ -301,7 +301,7 @@ function makeWorld(db, hooks = {}) {
   const consts = ['PP_TOGGLE_COLS', 'PP_SYSTEM_COLS', 'PROPERTY_INFO_GROUPS', 'PP_UNIT_FIELDS', 'PP_UNIT_NEW_COLS', 'ppStr', 'ppIdx', 'ppOwnerName', 'ppFail', 'ppAudit', 'ppSheetRange', 'ppRawObj', 'ppMergeView'];
   const code = consts.map(grabConst).join('\n') + '\n' + names.map(grab).join('\n');
   const stubNames = Object.keys(stubs);
-  const API = new Function('stubs', 'P', 'const { ' + stubNames.join(', ') + ' } = stubs;\nconst { PROPERTY_TOGGLES, propToggleDef, propToggleRaw, propToggleOn, propToggleStates, ownerToggleApplyPlan, propertyMergeFieldPlan, propertyMergeWrites, propertyRefTargets, propertyRefCellHits, propertyRefCellRepoint, PROPERTY_DUP_COLS, smsGatePreview, propertyOwnerEmailOn } = P;\nconst isStaging = () => false;\n' + code + '\nreturn { ' + names.join(', ') + ' };')(stubs, P);
+  const API = new Function('stubs', 'P', 'const { ' + stubNames.join(', ') + ' } = stubs;\nconst { PROPERTY_TOGGLES, propToggleDef, propToggleRaw, propToggleOn, propToggleStates, ownerToggleApplyPlan, propertyMergeFieldPlan, propertyMergeWrites, propertyRefTargets, propertyRefTargetsCell, propertyRefCellHits, propertyRefCellRepoint, PROPERTY_DUP_COLS, smsGatePreview, propertyOwnerEmailOn } = P;\nconst isStaging = () => false;\n' + code + '\nreturn { ' + names.join(', ') + ' };')(stubs, P);
   return { API, db, failures, telemetry, batchWrites, fake };
 }
 const freshDb = () => ({

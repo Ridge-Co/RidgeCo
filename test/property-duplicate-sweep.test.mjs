@@ -32,7 +32,7 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; }; const eq = (a, b, m) 
 
 const CONSTS = ['PROPERTY_DUP_COLS', 'PROPERTY_MERGE_SKIP_FIELDS', 'PROPERTY_MERGE_BLOCK_IF_DIFFERENT', 'PROPERTY_REF_REGISTRY', 'PROPERTY_REF_IGNORE', 'PROPERTY_REF_COL_RE',
   'QB_ADDR_WORDS', 'DUP_PROPERTY_IGNORE_KEY', 'PROPERTY_SWEEP_HIDE_RE', 'PROPERTY_SWEEP_TEXT_RE', 'PROPERTY_MERGE_RETIRED_MSG', 'ppStr', 'ppIdx', 'ppRawObj', 'ppMergeView'];
-const FNS = ['propertyMergeFieldPlan', 'propertyRefTargets', 'propertyRefCellHits', 'propertyRefCellRepoint', 'propertyMergePlan', 'qbNormAddress', 'demoTrue', 'demoIsDemoRow', 'idColIndex',
+const FNS = ['propertyMergeFieldPlan', 'propertyRefTargets', 'propertyRefTargetsCell', 'propertyRefCellHits', 'propertyRefCellRepoint', 'propertyMergePlan', 'qbNormAddress', 'demoTrue', 'demoIsDemoRow', 'idColIndex',
   'dupIgnorePairs', 'dupPairKey', 'propertySweepRedact', 'propertySweepKeeper', 'propertyDuplicateSweep', 'adminDuplicateProperties', 'adminMergePropertyRetired',
   'propertyMergeTwinWarnings', 'adminDuplicatePropertiesIgnore', 'propertyMergeWrites', 'propertyMergeHandler'];
 function build(stubs) {
@@ -265,5 +265,17 @@ function world(extra) {
   ok(plan.ok, 'V5: warnings do not block');
   const quiet = W.propertyDuplicateSweep(Object.assign(world(), { ignore: new Set() })).duplicates.find(d => d.rows.some(x => x.id === '2')).plans[0];
   ok(!quiet.warnings.some(x => /check for a twin/.test(x)), 'V5: no twin warning when only one side has them');
+}
+// V6. WO_Templates.Targets (JSON [{p,u}]) is a property reference: counted, re-pointed in place, deduped; unreadable cells fail closed (found on staging Dec 15 2026)
+{
+  eq(W.propertyRefCellRepoint('[{"p":"2","u":""},{"p":"5","u":"9"}]', 'targets', '2', '11'), '[{"p":"11","u":""},{"p":"5","u":"9"}]', 'V6: p re-pointed, units and others kept');
+  eq(W.propertyRefCellRepoint('[{"p":"2","u":""},{"p":"11","u":""}]', 'targets', '2', '11'), '[{"p":"11","u":""}]', 'V6: no duplicate target after the move');
+  ok(W.propertyRefCellHits('[{"p":"2","u":""}]', 'targets', '2') && !W.propertyRefCellHits('[{"p":"22","u":""}]', 'targets', '2') && !W.propertyRefCellHits('', 'targets', '2'), 'V6: whole-id match only');
+  ok(W.propertyRefCellHits('[{"p":"2",', 'targets', '2'), 'V6: an unreadable cell that mentions the id counts as a hit');
+  eq(W.propertyRefCellRepoint('[{"p":"2",', 'targets', '2', '11'), '[{"p":"2",', 'V6: and is left unchanged, so the post-move re-scan stops the merge');
+  const w = world({ WO_Templates: [['ID', 'Name', 'Targets'], ['t1', 'Winterize', '[{"p":"2","u":""},{"p":"11","u":""}]'], ['t2', 'HVAC', '[]']] });
+  const g = W.propertyDuplicateSweep(Object.assign(w, { ignore: new Set() })).duplicates.find(d => d.rows.some(x => x.id === '2'));
+  eq(g.rows.find(x => x.id === '2').refs.WO_Templates, 1, 'V6: sweep counts the template');
+  eq((g.plans[0].tabs.find(t => t.tab === 'WO_Templates') || {}).count, 1, 'V6: plan moves the template target');
 }
 console.log('# property-duplicate-sweep: ' + n + ' passed, 0 failed');

@@ -19715,7 +19715,8 @@ function propertyDuplicateSweep({ headersByTab, rowsByTab, ignore }) {
     const tr = rowsByTab[t.tab] || [], ci = (tr[0] || []).indexOf(t.col);
     for (let r = 1; r < tr.length; r++) {
       const v = String(tr[r][ci] == null ? '' : tr[r][ci]).trim(); if (!v) continue;
-      const ids = t.mode === 'list' ? Array.from(new Set(v.split(',').map(s => s.trim()).filter(Boolean))) : [v];
+      const ids = t.mode === 'list' ? Array.from(new Set(v.split(',').map(s => s.trim()).filter(Boolean)))
+        : t.mode === 'targets' ? Array.from(new Set((propertyRefTargetsCell(v) || []).filter(x => x && x.p).map(x => String(x.p)))) : [v];
       for (const id of ids) { const m = (refCounts[id] = refCounts[id] || {}); m[t.tab] = (m[t.tab] || 0) + 1; }
     }
   }
@@ -22594,6 +22595,9 @@ const PROPERTY_REF_REGISTRY = [
   // (Hub_Property_ID, written when a booking is linked to a Hub property) all hold Properties IDs. Before this, any of them blocked a merge as unknown.
   { tab: 'Asset_Registry', col: 'Property_ID' }, { tab: 'PM_Enrollments', col: 'Property_ID' }, { tab: 'Receipt_Rules', col: 'Property_ID' }, { tab: 'Insp_Bookings', col: 'Hub_Property_ID' },
   { tab: 'Asset_Recalls', col: 'Property_ID' },   // #257: copied from the asset's Asset_Registry row, so it is a Properties ID and moves with it
+  // Recurring work order templates (and maintenance-plan visits, which write them): Targets is a JSON list [{p:<property id>, u:<unit id>}].
+  // Found on staging Dec 15 2026: a merge left the template posting visits to the hidden property. mode 'targets' re-points p in place.
+  { tab: 'WO_Templates', col: 'Targets', mode: 'targets' },
   { tab: 'Master_Keys', col: 'Property_IDs', mode: 'list' }, { tab: 'Owners', col: 'Tenant_WO_Property_IDs', mode: 'list' }, { tab: 'Vendors', col: 'Billing_Property_Access', mode: 'list' },
 ];
 const PROPERTY_REF_IGNORE = [
@@ -22618,13 +22622,31 @@ function propertyRefTargets(headersByTab) {
   return { targets, unknown, ignored };
 }
 // PURE. Does this cell point at `id`? and what should it say after the move?
+// PURE. A Targets cell as a list of {p,u}, or null when it is not a readable JSON list (blank = []).
+function propertyRefTargetsCell(v) {
+  if (!v) return [];
+  try { const a = JSON.parse(v); return Array.isArray(a) ? a : null; } catch (_) { return null; }   // silent-ok: null means unreadable; the caller fails closed (counts it as a hit that cannot be moved)
+}
 function propertyRefCellHits(value, mode, id) {
   const v = String(value == null ? '' : value).trim();
   if (mode === 'list') return v.split(',').map(s => s.trim()).filter(Boolean).includes(String(id));
+  if (mode === 'targets') {
+    const a = propertyRefTargetsCell(v);
+    // Unreadable cell that mentions the id: count it as a hit. Repoint leaves it unchanged, so the post-move re-scan stops the merge (fail closed).
+    if (a === null) return v.includes('"' + String(id) + '"');
+    return a.some(x => x && String(x.p) === String(id));
+  }
   return v === String(id);
 }
 function propertyRefCellRepoint(value, mode, fromId, toId) {
   const v = String(value == null ? '' : value).trim();
+  if (mode === 'targets') {
+    const a = propertyRefTargetsCell(v);
+    if (a === null) return v;   // unreadable: left as is, so the re-scan after the move refuses to mark the old property
+    const seen = new Set(), out = [];
+    for (const x of a) { if (!x) continue; const t = Object.assign({}, x, { p: String(x.p) === String(fromId) ? String(toId) : String(x.p) }); const k = t.p + '|' + (t.u || ''); if (!seen.has(k)) { seen.add(k); out.push(t); } }
+    return JSON.stringify(out);
+  }
   if (mode !== 'list') return String(toId);
   const toks = v.split(',').map(s => s.trim()).filter(Boolean);
   const hasTo = toks.includes(String(toId));
@@ -37376,6 +37398,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return String((body && body.Name) || '').startsWith('TEST-');
   }
   if (path === '/workorder/notify-preview') return !!(body && body.property_id) && await isTestRecord(env, 'Properties', body.property_id);   // sends nothing; TEST property only
+  if (path === '/admin/merge-property') return true;   // q381: retired path; it changes no record (410 + one FAILED telemetry row), so the staging token may prove the refusal
   if (path === '/workorder') {
     const _pid = body && body.property_id;
     const _prows = await fetchTab(env, 'Properties');
