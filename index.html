@@ -5322,6 +5322,7 @@ function pdPickerFill(kind){
   var cur=PD.pick[kind] || (kind==='merge' && PD.data.duplicate.of) || '';
   var list=PD.data.candidates.filter(function(c){ return !q || String(c.id)===String(cur) || (c.address+' '+c.city+' #'+c.id).toLowerCase().indexOf(q)>=0; });
   var shown=list.slice(0,40);
+  if(cur && !shown.some(function(c){ return String(c.id)===String(cur); })){ var cc=list.find(function(c){ return String(c.id)===String(cur); }); if(cc) shown.unshift(cc); }
   sel.innerHTML='<option value="">— choose a property —</option>'+shown.map(function(c){
     return '<option value="'+esc(c.id)+'"'+(String(c.id)===String(cur)?' selected':'')+'>#'+esc(c.id)+' · '+esc(c.address)+(c.city?', '+esc(c.city):'')+(c.active?'':' (hidden)')+'</option>';
   }).join('')+(list.length>40 ? '<option value="" disabled>… '+(list.length-40)+' more, keep typing to narrow</option>' : '');
