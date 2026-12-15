@@ -85,10 +85,18 @@ var HubInvoiceV2 = (function () {
     if (!el) return Promise.resolve();
     wo = wo || { ID: woId };
     var billsPath = '/vendor-bills?wo_id=' + encodeURIComponent(woId);   // same path the work order screen already asked for (the Hub's 3-second read cache answers it); a fresh read only after a decision
-    return Promise.all([api('GET', bust ? fresh(billsPath) : billsPath), api('GET', '/estimates?wo_id=' + encodeURIComponent(woId)), api('GET', '/receipts?wo_id=' + encodeURIComponent(woId))])
-      .then(function (r) {
-        var bills = r[0], ests = r[1], rcs = r[2];
+    // Dec 15 2026 (validator): the estimate and receipts are read only when this job can have a v2 invoice (its vendor is switched on, or a
+    // v2 invoice is already on it), not on every work order Brett opens. The bills read is the one the work order screen already made.
+    var cfgErr = '';
+    return Promise.all([api('GET', bust ? fresh(billsPath) : billsPath), v2List().catch(function (e) { cfgErr = (e && e.message) || 'Config could not be read'; return null; })])
+      .then(function (r0) {
+        var bills = r0[0];
         if (!Array.isArray(bills)) throw new Error((bills && bills.error) || 'the vendor bills could not be read');
+        if (!needsV2(bills, r0[1], wo)) return [bills, null, null, false];
+        return Promise.all([api('GET', '/estimates?wo_id=' + encodeURIComponent(woId)), api('GET', '/receipts?wo_id=' + encodeURIComponent(woId))]).then(function (r) { return [bills, r[0], r[1], true]; });
+      })
+      .then(function (r) {
+        var bills = r[0], ests = r[1], rcs = r[2], v2 = r[3];
         var v = VI(), estTotal = v && Array.isArray(ests) ? v.estimateTotal(v.newestApproved(ests, woId)) : 0, ceiling = v && Array.isArray(ests) ? v.ceilingFor(wo, ests) : 0;
         var waiting = bills.filter(isWaiting), html = '';
         html += waiting.map(function (b) { return reviewCardHtml(b, { estTotal: estTotal, ceiling: ceiling }); }).join('');
