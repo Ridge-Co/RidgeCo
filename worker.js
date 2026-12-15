@@ -37325,6 +37325,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return String((body && body.Name) || '').startsWith('TEST-');
   }
   if (path === '/workorder/notify-preview') return !!(body && body.property_id) && await isTestRecord(env, 'Properties', body.property_id);   // sends nothing; TEST property only
+  if (path === '/admin/merge-property') return true;   // q381: retired path; it changes no record (410 + one FAILED telemetry row), so the staging token may prove the refusal
   if (path === '/workorder') {
     const _pid = body && body.property_id;
     const _prows = await fetchTab(env, 'Properties');
