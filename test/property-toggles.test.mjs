@@ -297,7 +297,7 @@ function makeWorld(db, hooks = {}) {
     etTodayISO: () => '2026-10-24', col: colLetter, idColIndex: h => Math.max(0, h.indexOf('ID')), resolveTenantWOAccess: () => false, smsToggleOn: P.smsToggleOn,
     PORTAL_BASE: 'https://x.test', SCOPE_SMS_QUIET_WINDOW: { start: 20, end: 8 }, fetchConfig: async () => CFG_OPEN, findWO: (w, id) => w.find(x => x.ID === id),
   };
-  const names = ['ppWriteCells', 'propertyToggleSet', 'propertyInfoSave', 'propertyUnitSave', 'ownerToggleApplyHandler', 'propertyMarkDuplicate', 'propertyMergeLoad', 'propertyMergePlan', 'propertyMergeHandler', 'propertyDetail', 'smsGatePreviewHandler', 'ppResolveGateProperty'];
+  const names = ['ppWriteCells', 'propertyToggleSet', 'propertyInfoSave', 'propertyUnitSave', 'ownerToggleApplyHandler', 'propertyMarkDuplicate', 'propertyMergeLoad', 'propertyMergePlan', 'propertyMergeTwinWarnings', 'propertyMergeHandler', 'propertyDetail', 'smsGatePreviewHandler', 'ppResolveGateProperty'];
   const consts = ['PP_TOGGLE_COLS', 'PP_SYSTEM_COLS', 'PROPERTY_INFO_GROUPS', 'PP_UNIT_FIELDS', 'PP_UNIT_NEW_COLS', 'ppStr', 'ppIdx', 'ppOwnerName', 'ppFail', 'ppAudit', 'ppSheetRange', 'ppRawObj', 'ppMergeView'];
   const code = consts.map(grabConst).join('\n') + '\n' + names.map(grab).join('\n');
   const stubNames = Object.keys(stubs);
