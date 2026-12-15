@@ -175,7 +175,7 @@ var VendorInvoice = (function () {
     var st = String(b.Status || '').toLowerCase(), dec = String(b.Review_Decision || '').toLowerCase();
     if (st === 'waiting_review') return 'waiting';
     if (st === 'declined') return 'declined';
-    if (dec === 'approve' || st === 'reviewed') return 'locked';
+    if (dec === 'approve' || (st !== '' && st !== 'submitted')) return 'locked';   // reviewed, paid and anything later: only Brett can change it
     return 'sent';
   }
   // Truck stock lives on this phone until the invoice is sent (D15). Key per vendor and job.
