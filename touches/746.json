@@ -1,10 +1,10 @@
 {
- "pr": "730",
- "head_ref": "feat/asset-recall-queue-257",
+ "pr": "746",
+ "head_ref": "feat/queue-257-recall-v2",
  "base_ref": "main",
- "base_sha": "021624daafa6d0744a093eddaedeee9fab5b1d2d",
- "head_sha": "f6c2971ee0d792530573783c12f363fc098c8fb2",
- "merge_base": "021624daafa6d0744a093eddaedeee9fab5b1d2d",
+ "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
+ "head_sha": "1d3f80da007cd90d27fff8fe7d8e869567c58e13",
+ "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
   {
    "path": "apps-script/hub-scheduler/HubScheduler.gs",
@@ -14,8 +14,8 @@
    "outside_functions": [
     {
      "side": "new",
-     "start": 112,
-     "end": 112
+     "start": 113,
+     "end": 113
     }
    ]
   },
@@ -53,33 +53,33 @@
      "kind": "method",
      "old_lines": [
       222,
-      1473
+      1476
      ],
      "new_lines": [
       222,
-      1475
+      1478
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 739,
-       "end": 739
-      },
-      {
-       "side": "new",
        "start": 740,
        "end": 740
       },
       {
+       "side": "new",
+       "start": 741,
+       "end": 741
+      },
+      {
        "side": "old",
-       "start": 1367,
-       "end": 1367
+       "start": 1370,
+       "end": 1370
       },
       {
        "side": "new",
-       "start": 1369,
-       "end": 1369
+       "start": 1372,
+       "end": 1372
       }
      ]
     },
@@ -88,8 +88,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55399,
-      55403
+      55980,
+      55984
      ]
     },
     {
@@ -97,8 +97,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55342,
-      55359
+      55923,
+      55940
      ]
     },
     {
@@ -106,8 +106,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55367,
-      55377
+      55948,
+      55958
      ]
     },
     {
@@ -115,8 +115,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55492,
-      55498
+      56073,
+      56079
      ]
     },
     {
@@ -124,8 +124,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55326,
-      55336
+      55907,
+      55917
      ]
     },
     {
@@ -133,8 +133,8 @@
      "kind": "arrow",
      "old_lines": null,
      "new_lines": [
-      55317,
-      55317
+      55898,
+      55898
      ]
     },
     {
@@ -142,8 +142,8 @@
      "kind": "arrow",
      "old_lines": null,
      "new_lines": [
-      55316,
-      55316
+      55897,
+      55897
      ]
     },
     {
@@ -151,8 +151,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55387,
-      55392
+      55968,
+      55973
      ]
     },
     {
@@ -160,8 +160,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55378,
-      55381
+      55959,
+      55962
      ]
     },
     {
@@ -169,8 +169,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55499,
-      55510
+      56080,
+      56091
      ]
     },
     {
@@ -178,8 +178,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55361,
-      55365
+      55942,
+      55946
      ]
     },
     {
@@ -187,8 +187,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55382,
-      55385
+      55963,
+      55966
      ]
     },
     {
@@ -196,8 +196,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55319,
-      55322
+      55900,
+      55903
      ]
     },
     {
@@ -205,8 +205,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55338,
-      55340
+      55919,
+      55921
      ]
     },
     {
@@ -214,8 +214,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55393,
-      55397
+      55974,
+      55978
      ]
     },
     {
@@ -223,26 +223,26 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      55406,
-      55491
+      55987,
+      56072
      ]
     }
    ],
    "outside_functions": [
     {
      "side": "new",
-     "start": 23263,
-     "end": 23264
+     "start": 23353,
+     "end": 23354
     },
     {
      "side": "new",
-     "start": 24321,
-     "end": 24322
+     "start": 24413,
+     "end": 24413
     },
     {
      "side": "new",
-     "start": 25251,
-     "end": 25251
+     "start": 25348,
+     "end": 25348
     }
    ]
   }
@@ -250,62 +250,52 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
+   "number": 744,
+   "head_sha": "6b6ec7779f77f02c45549f54db2cc61c110208ad",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 742,
+   "head_sha": "16caa04e38c6290395665a48fa73653054ec7139",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 740,
+   "head_sha": "9feb1a9c57ee8710bc7292530bf9d27886ec5bca",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 738,
+   "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 735,
+   "head_sha": "b51b95558b4a928ba942dae99a5ad72da48af833",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
    "number": 728,
    "head_sha": "c01ac76e4efff0e9d038797ecf80186fd052d8c8",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
    "caused_by_this_pr": []
-  },
-  {
-   "number": 727,
-   "head_sha": "ac80c494b3cb504453339f04176ebc37a709961b",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 722,
-   "head_sha": "d6a25afe178b66c2da974807e4b52356dbdbbded",
-   "conflicted_files": [
-    "worker.js"
-   ],
-   "conflicted_with_main": [],
-   "result": "conflict",
-   "caused_by_this_pr": [
-    "worker.js"
-   ]
-  },
-  {
-   "number": 720,
-   "head_sha": "49fda47b36a6064e281d34fe18903dc5b68aaad9",
-   "conflicted_files": [
-    "worker.js"
-   ],
-   "conflicted_with_main": [],
-   "result": "conflict",
-   "caused_by_this_pr": [
-    "worker.js"
-   ]
-  },
-  {
-   "number": 719,
-   "head_sha": "43882b16de38799da339d289f2ac7dd6d7d718d7",
-   "conflicted_files": [
-    "apps-script/hub-scheduler/HubScheduler.gs",
-    "test/no-cron-anywhere.test.mjs",
-    "test/scheduler.test.mjs",
-    "worker.js"
-   ],
-   "conflicted_with_main": [],
-   "result": "conflict",
-   "caused_by_this_pr": [
-    "apps-script/hub-scheduler/HubScheduler.gs",
-    "test/no-cron-anywhere.test.mjs",
-    "test/scheduler.test.mjs",
-    "worker.js"
-   ]
   },
   {
    "number": 717,
@@ -316,6 +306,19 @@
    "caused_by_this_pr": []
   }
  ],
- "skipped_prs": [],
- "built_at": "2026-12-12T03:32:50.368Z"
+ "skipped_prs": [
+  {
+   "number": 745,
+   "reason": "base is staging, not main"
+  },
+  {
+   "number": 743,
+   "reason": "base is staging, not main"
+  },
+  {
+   "number": 741,
+   "reason": "base is staging, not main"
+  }
+ ],
+ "built_at": "2026-12-15T21:10:12.176Z"
 }
