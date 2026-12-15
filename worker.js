@@ -22566,6 +22566,13 @@ function propertyRefCellHits(value, mode, id) {
 }
 function propertyRefCellRepoint(value, mode, fromId, toId) {
   const v = String(value == null ? '' : value).trim();
+  if (mode === 'targets') {
+    const a = propertyRefTargetsCell(v);
+    if (a === null) return v;   // unreadable: left as is, so the re-scan after the move refuses to mark the old property
+    const seen = new Set(), out = [];
+    for (const x of a) { if (!x) continue; const t = Object.assign({}, x, { p: String(x.p) === String(fromId) ? String(toId) : String(x.p) }); const k = t.p + '|' + (t.u || ''); if (!seen.has(k)) { seen.add(k); out.push(t); } }
+    return JSON.stringify(out);
+  }
   if (mode !== 'list') return String(toId);
   const toks = v.split(',').map(s => s.trim()).filter(Boolean);
   const hasTo = toks.includes(String(toId));
