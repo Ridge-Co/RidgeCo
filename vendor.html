@@ -3792,6 +3792,7 @@ function _openBillModalGated(woId, vendorName) {
 }
 
 function _openBillModalReal(woId, vendorName) {
+  if (viOn(woId)) { viOpenInvoice(woId); return; }   // Dec 15 2026: invoice v2 vendors get the 4-step invoice (vendor-invoice.js); everyone else below, unchanged
   _billWOId = woId;
   _billType = 'hourly';
   _billTypeUserPicked = false;
