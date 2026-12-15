@@ -18,5 +18,8 @@ Vendors open a job and know what's expected from start to finish without effort.
 ## Exists already
 vendor.html (job cards, Phase 1a home list, `checklistGate`, `persistChecklist`), `vendor-job-order.js`, `vendor-i18n.js`, vendor invoice v2 (Worker PR 684 merged Dec 3; screen PR status to check), background uploads, After_Photo_Skip.
 
+## Pre-build gate
+Planning pack only (no code in this PR). Shapes for the build: `ui` `role` `photo` `money-adjacent`; GATED. The gate walk is done in the build brief once an approach is chosen.
+
 ## Open
 Open-source options and approaches; whether invoice v2 screens are live for any vendor.
