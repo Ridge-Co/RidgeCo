@@ -19210,24 +19210,6 @@ async function getOwnerBilling(env, url) {
 //
 // Nothing here deletes. The loser is deactivated, and every reference is repointed first.
 
-// Every tab that stores a Property_ID, and what else needs repointing alongside it.
-const PROPERTY_REFS = [
-  { tab: 'Work_Orders',  col: 'Property_ID' },
-  { tab: 'Units',        col: 'Property_ID' },
-  { tab: 'Keys',         col: 'Property_ID' },
-  { tab: 'Tenants',      col: 'Property_ID' },
-  { tab: 'Attachments',  col: 'Property_ID' },
-  { tab: 'Receipts',     col: 'Property_ID' },
-  { tab: 'Estimates',    col: 'Property_ID' },
-  { tab: 'Materials',    col: 'Property_ID' },
-  // Not called Property_ID. A queued receipt auto-linked to the losing row would otherwise
-  // stay pointed at a property that no longer exists as far as the Hub is concerned.
-  { tab: 'Receipts_Queue', col: 'Suggested_Property_ID' },
-];
-
-// GET /admin/duplicate-properties
-// Addresses appearing more than once, with a full reference count per ID so you can see
-// which row the work actually lives on before touching anything.
 // POST /admin/migrate-trades { apply?: true }
 // One-time sweep bringing stored trade names onto the canonical list. The worker already
 // aliases on read, so the MONEY was never wrong — but every client-side filter compares
