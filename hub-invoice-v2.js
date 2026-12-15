@@ -124,6 +124,11 @@ var HubInvoiceV2 = (function () {
         el.onclick = function (ev) { if (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-hv') === 'retry') mountWO(k, woId, wo); };
       });
   }
+  // PURE. Does this job need the v2 extras (estimate, receipts)? Yes when a live v2 invoice is on it, or its vendor is on the v2 list.
+  function needsV2(bills, cfgValue, wo) {
+    var anyV2 = (bills || []).some(function (b) { return String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.Estimate_Items_JSON || '').trim() !== ''; });
+    return anyV2 || (cfgValue != null && listed(cfgValue, wo && wo.Vendor_ID));
+  }
   function bindReview(root, after) {
     root.onclick = function (ev) {
       var b = ev.target, act = b && b.getAttribute && b.getAttribute('data-hv');
