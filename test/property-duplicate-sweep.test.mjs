@@ -200,4 +200,70 @@ function world(extra) {
   ok(/does not mean there are no duplicates/.test(tool) && /Try again/.test(tool), 'B32: a failed sweep shows an error with retry, never "no duplicates"');
   ok(!/confirm\(|alert\(|prompt\(/.test(tool), 'no browser pop-ups in the new UI');
 }
+// ── validator fixes (Dec 15 2026) ──
+// V1. a merge INTO an inactive property is blocked (hidden_unmerged plan and the Cleanup-tab preview/apply use the same plan)
+{
+  const w = world(); w.rowsByTab.Properties = w.rowsByTab.Properties.map(r => r[0] === '31' ? r.slice(0, 9).concat(['FALSE', '', '']) : r);
+  const r = W.propertyDuplicateSweep(Object.assign(w, { ignore: new Set() }));
+  const h = r.hidden_unmerged.find(x => x.id === '30');
+  ok(h.plan.blocks.some(b => /merging into is turned off/.test(b)), 'V1: hidden_unmerged plan into an inactive property shows a block');
+  eq(h.plan.ok, false, 'V1: and is not ok');
+  const WH = build(Object.assign(baseStubs(), { propertyMergeLoad: async () => w }));
+  const pv = await WH.propertyMergeHandler({}, { from_id: '30', to_id: '31' }, false);
+  ok(pv.body.blocks.some(b => /turned off/.test(b)), 'V1: Cleanup-tab preview shows the same block');
+  const ap = await WH.propertyMergeHandler({}, { from_id: '30', to_id: '31', token: pv.body.token, confirm: true, resolutions: {} }, true);
+  eq(ap.status, 409, 'V1: apply refuses (409) and writes nothing'); ok(/turned off/.test(ap.body.error), 'V1: with the plain reason');
+  const ok2 = W.propertyDuplicateSweep(Object.assign(world(), { ignore: new Set() })).hidden_unmerged.find(x => x.id === '30');
+  ok(!ok2.plan.blocks.some(b => /turned off/.test(b)), 'V1: an active target is not blocked');
+}
+// V2. wider access-code hiding, and free-text columns never echoed
+{
+  const v = W.propertySweepRedact({ auto: [{ col: 'Key_Code', value: '1111' }, { col: 'Notes', value: 'tenant gate 2222' }, { col: 'Type', value: 'multi' }],
+    conflicts: [['Keycode', '3'], ['Gate_Combo', '4'], ['Keypad_Info', '5'], ['Lockbox', '6'], ['Door_Code', '7'], ['Alarm_Code', '8'], ['Code', '9'], ['Access_Notes', '10'], ['Known_Issues', 'leak 555'], ['Parking_Notes', 'spot 12'], ['Description', 'x 13'], ['City', 'Balt']].map(([col, x]) => ({ col, from: 'A' + x, to: 'B' + x })) });
+  const s = JSON.stringify(v);
+  for (const x of ['1111', '2222', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'leak 555', 'spot 12', 'x 13']) ok(!s.includes(x), 'V2: value not echoed: ' + x);
+  ok(v.conflicts.find(c => c.col === 'Known_Issues').from === 'differs' && v.conflicts.find(c => c.col === 'Parking_Notes').to === 'differs', 'V2: Notes-like conflicts say "differs"');
+  eq(v.conflicts.find(c => c.col === 'City'), { col: 'City', from: 'ABalt', to: 'BBalt' }, 'V2: ordinary columns still shown');
+  eq(v.auto.find(a => a.col === 'Type').value, 'multi', 'V2: ordinary auto values still shown');
+  ok(!W.PROPERTY_SWEEP_HIDE_RE.test('Zip') && !W.PROPERTY_SWEEP_HIDE_RE.test('Postal_Codex'), 'V2: does not hide unrelated columns');
+}
+// V3. "not a duplicate": only real property IDs, no separators, and two saves both survive
+{
+  let cfg = '';
+  const fake = { sheetsRequest: async (e, m, p) => { if (m === 'GET' && p === '/values/Config') return { values: [['Key', 'Value']].concat(cfg ? [['DUP_PROPERTY_IGNORE', cfg]] : []) }; throw new Error('unexpected'); },
+    setConfigKey: async (e, b) => { cfg = b.value; return { status: 200 }; }, fetchTab: async () => [{ ID: '2' }, { ID: '11' }, { ID: '5' }, { ID: '7' }] };
+  const WI = build(Object.assign(baseStubs(), fake));
+  eq((await WI.adminDuplicatePropertiesIgnore({}, { ids: ['2', '99'] })).status, 404, 'V3: an ID that is not a property is refused');
+  eq((await WI.adminDuplicatePropertiesIgnore({}, { ids: ['2', '1,1'] })).status, 400, 'V3: comma refused');
+  eq((await WI.adminDuplicatePropertiesIgnore({}, { ids: ['2+3', '11'] })).status, 400, 'V3: plus sign refused');
+  eq(cfg, '', 'V3: nothing written for refused calls');
+  eq((await WI.adminDuplicatePropertiesIgnore({}, { ids: ['2', '11'] })).body.ok, true, 'V3: first save');
+  cfg = cfg + ',5+7';   // another save landed in between
+  eq((await WI.adminDuplicatePropertiesIgnore({}, { ids: ['11', '2'], undo: true })).body.ok, true, 'V3: undo');
+  eq(cfg, '5+7', 'V3: the other save survives an undo of this pair');
+  await WI.adminDuplicatePropertiesIgnore({}, { ids: ['2', '11'] });
+  eq(W.dupIgnorePairs(cfg), new Set(['11+2', '5+7']), 'V3: saves merge with what is there, never overwrite it');
+  // someone overwrote between write and read-back -> visible failure, not a fake success
+  rec.fails.length = 0;
+  const WR = build(Object.assign(baseStubs(), fake, { setConfigKey: async () => { cfg = ''; return { status: 200 }; } }));
+  const lost = await WR.adminDuplicatePropertiesIgnore({}, { ids: ['5', '7'] });
+  eq(lost.status, 500, 'V3: a save that did not stick is a 500'); eq(rec.fails.length, 1, 'V3: and reported');
+}
+// V4. ppFail itself throwing still gives the plain 500
+{
+  const WF = build(Object.assign(baseStubs(), { propertyMergeLoad: async () => { throw new Error('Sheets down'); }, ppFail: async () => { throw new Error('ledger down too'); } }));
+  const out = await WF.adminDuplicateProperties({});
+  eq(out.status, 500, 'V4: still 500 when the failure log is down'); ok(/does NOT mean there are none/.test(out.body.error), 'V4: same plain message');
+}
+// V5. twin warnings (not blocks) for the same maintenance plan or the same equipment in the same unit
+{
+  const w = world({ PM_Enrollments: [['ID', 'Plan_ID', 'Property_ID', 'Status'], ['e1', 'p1', '2', 'Active'], ['e2', 'p1', '11', 'Active'], ['e3', 'p2', '2', 'Active']],
+    Asset_Registry: [['ID', 'Property_ID', 'Unit_ID', 'Kind', 'Active'], ['a1', '2', '', 'Furnace', 'TRUE'], ['a2', '11', '', 'furnace', 'TRUE'], ['a3', '2', '', 'Water heater', 'TRUE'], ['a4', '11', 'u1', 'Water heater', 'TRUE']] });
+  const plan = W.propertyDuplicateSweep(Object.assign(w, { ignore: new Set() })).duplicates.find(d => d.rows.some(x => x.id === '2')).plans[0];
+  ok(plan.warnings.some(x => /maintenance plan p1/.test(x) && !/p2/.test(x)), 'V5: same plan on both -> warning naming that plan only');
+  ok(plan.warnings.some(x => /same equipment: Furnace/.test(x) && !/Water heater/.test(x)), 'V5: same kind in the same place -> warning; different unit is not a twin');
+  ok(plan.ok, 'V5: warnings do not block');
+  const quiet = W.propertyDuplicateSweep(Object.assign(world(), { ignore: new Set() })).duplicates.find(d => d.rows.some(x => x.id === '2')).plans[0];
+  ok(!quiet.warnings.some(x => /check for a twin/.test(x)), 'V5: no twin warning when only one side has them');
+}
 console.log('# property-duplicate-sweep: ' + n + ' passed, 0 failed');
