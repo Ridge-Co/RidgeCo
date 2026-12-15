@@ -15787,6 +15787,10 @@ async function invoiceV2Add(env, body) {
   if (gate) return json({ error: gate.message, code: 'bid_group_cancelled', refusal_logged: gate.logged }, 409);
   const plan = await invoiceV2Plan(env, body, null);
   if (plan.response) return plan.response;
+  // Dec 15 2026 (validator): one live v2 invoice per vendor per job. A second NEW one is refused; the vendor edits the one they have
+  // (/vendor-bill/replace) or withdraws it if declined. A double tap never reaches here (invoiceV2Plan answers it with the first bill).
+  { const _prior = invoiceV2LiveBillFor(plan.bills, plan.fields.Vendor_ID, plan.fields.WO_ID);
+    if (_prior) return invoiceV2Refuse(409, 'v2_bill_exists', 'You already have an invoice on this job. Open it and edit it instead of sending a second one.', 'Ya tiene una factura en este trabajo. Ábrala y edítela en lugar de enviar otra.', { bill_id: String(_prior.ID), status: String(_prior.Status || '') }); }
   try { await ensureColumns(env, 'Vendor_Bills', INVOICE_V2_BILL_COLUMNS.concat(['Submitted_At', 'Receipts_Reimburse_Total'], Object.keys(plan.fields).filter(k => ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method', 'Invoice_Description'].includes(k)))); }
   catch (e) { return invoiceV2Refuse(500, 'columns', 'The invoice was not saved (the sheet could not be prepared). Try again.', 'La factura no se guardó (no se pudo preparar la hoja). Intente de nuevo.'); }
   const res = await addRow(env, 'Vendor_Bills', plan.fields);
