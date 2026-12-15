@@ -15602,7 +15602,9 @@ function invoiceV2Check(i) {
   const add = (key, extra) => missing.push(Object.assign({ key }, INVOICE_V2_TEXT[key] || {}, extra || {}));
   if (!i.jobDone) add('complete');
   if (i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
-  let photoCheckFailed = false, skipOut = null;
+  let photoCheckFailed = false, used = [];
+  const skips = i.skips || { before: null, after: null, invalid: false };
+  if (skips.invalid) add('skip_invalid');
   if (i.photos === null || i.photos === undefined) {
     if (i.photoCheckFailedFlag === true) photoCheckFailed = true; else add('photos_unreadable');
   } else {
