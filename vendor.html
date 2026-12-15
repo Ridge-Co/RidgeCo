@@ -319,6 +319,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
 
 <script src="vendor-i18n.js"></script>
 <script src="vendor-job-order.js"></script>
+<script src="vendor-invoice.js"></script>
 <script src="vendor-home.js"></script>
 <script src="rc-upload-queue.js"></script>
 <script>
@@ -1640,6 +1641,7 @@ function renderWOs(wos, opts) {
   if (window.VendorHome && VendorHome.on()) VendorHome.resetLoaded();   // new layout: a card's six panels load when it is opened (toggleCard)
   else wos.forEach(function(wo, idx) { loadPortalAttachments(wo.ID); loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx); });
   if (wos.some(awEligible)) loadVendorAddons();   // one request for every card's add-on list
+  if (window.VendorInvoice && wos.some(function(w) { return w.invoice_v2 === true; })) VendorInvoice.resume();   // v2: receipts whose photo finished uploading while the page was closed get saved now
   // Deep-link from an SMS ("?wo=WO-1234") — filter straight to that job on first load only,
   // so the vendor doesn't have to search for the job the text was actually about. Applied
   // once per page load (not on every re-render after accepting/submitting something) so the
@@ -1913,10 +1915,82 @@ function scrollToCard(woId) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+// ── Vendor invoice v2 glue (Dec 15 2026) ──────────────────────────────────────────────────────
+// Only for jobs the Worker marks invoice_v2 === true (Config vendor_invoice_v2). The component (vendor-invoice.js) takes the work order
+// object and a container; nothing in it depends on this card's ids, so the coming vendor job page can embed the same parts.
+function viWO(woId) {
+  var l = window._wos || window._allWos || [];
+  for (var i = 0; i < l.length; i++) if (String(l[i].ID) === String(woId)) return l[i];
+  return null;
+}
+function viOn(woId) { var w = viWO(woId); return !!(w && w.invoice_v2 === true && window.VendorInvoice); }
+function viIdx(woId) { var l = window._wos || []; for (var i = 0; i < l.length; i++) if (String(l[i].ID) === String(woId)) return i; return -1; }
+function viMountVisits(wrap, wo) {
+  wrap.innerHTML = '<div class="action-section" style="padding:0;border:0"><div class="action-title">' + esc(t('JOB LOG')) + '</div><div data-vi-slot="visits"></div></div>';
+  VendorInvoice.renderVisits(wrap.querySelector('[data-vi-slot="visits"]'), wo);
+}
+function viMountReceipts(wrap, wo) {
+  wrap.innerHTML = '<div style="font-size:13px;font-weight:600;margin:12px 0 4px">' + esc(t('Receipts')) + '</div><div data-vi-slot="receipts"></div>' +
+    '<div style="font-size:13px;font-weight:600;margin:12px 0 4px">' + esc(t('Truck stock')) + '</div><div data-vi-slot="truck"></div>';
+  VendorInvoice.renderReceipts(wrap.querySelector('[data-vi-slot="receipts"]'), wo);
+  VendorInvoice.renderTruckStock(wrap.querySelector('[data-vi-slot="truck"]'), wo);
+}
+// Returns true when it drew the card's invoice area (there is a v2 invoice on the job); false = draw the old summary as today.
+function viShowBills(woId, idx, bills, wrap, badge, btn) {
+  var live = bills.filter(function(b) { return b.Active !== 'FALSE'; });
+  var v2 = live.filter(function(b) { return VendorInvoice.billPhase(b) !== 'old' && VendorInvoice.billPhase(b) !== 'none'; });
+  if (!v2.length) { if (btn) btn.style.display = ''; return false; }
+  window._vendorBillCache = window._vendorBillCache || {};
+  window._vendorBillCache[woId] = v2[v2.length - 1];
+  var ph = VendorInvoice.billPhase(v2[v2.length - 1]);
+  if (badge) badge.innerHTML = '<span class="badge" style="margin-top:4px;display:inline-block">' + esc(ph === 'waiting' ? t('Waiting on Brett') : ph === 'declined' ? t('Declined') : ph === 'locked' ? t('Approved') : t('Invoice sent')) + '</span>';
+  if (btn) btn.style.display = 'none';   // the invoice is changed from its own box below (Edit / Withdraw), never by starting a second one
+  VendorInvoice.renderBillState(wrap, v2, viWO(woId));
+  return true;
+}
+// "Send invoice" / "Submit Invoice" on a v2 job: a v2 invoice already on the job is opened for editing (replace in place), never a second one.
+function viOpenInvoice(woId) {
+  var say = function(m) { if (window.rcToast) rcToast(m); else toast(m, 'info'); };
+  var cached = (window._vendorBillCache || {})[woId];
+  if (cached) return viOpenWith(woId, cached);
+  // Dec 15 2026 (validator): nothing cached is NOT proof there is no invoice (the card may not have loaded yet, or its read failed).
+  // Ask the Worker first; if that read fails, say so with a Retry and do not open the form, so a second invoice is never started blind.
+  var vendorId = (window.session && session.vendor_id) ? String(session.vendor_id) : '', idx = viIdx(woId);
+  return api('/vendor-bills?wo_id=' + woId + '&vendor_id=' + vendorId).then(function(bills) {
+    if (!Array.isArray(bills)) throw new Error((bills && (LANG === 'es' && bills.error_es || bills.error)) || 'Unexpected response');
+    var v2 = bills.filter(function(x) { var ph = VendorInvoice.billPhase(x); return ph !== 'old' && ph !== 'none'; });
+    if (v2.length) { window._vendorBillCache = window._vendorBillCache || {}; window._vendorBillCache[woId] = v2[v2.length - 1]; }
+    viOpenWith(woId, v2.length ? v2[v2.length - 1] : null);
+  }).catch(function(e) {
+    console.error('viOpenInvoice', e);
+    showLoadFailed('bill-summary-' + idx, 'invoice status — check before submitting an invoice so it is not sent twice', e && e.message, function() { loadVendorBillSummary(woId, idx); }, woId);
+    say(t('Could not load') + ': ' + t('invoice status — check before submitting an invoice so it is not sent twice') + '. ' + t('Retry'));
+  });
+}
+function viOpenWith(woId, b) {
+  var ph = b ? VendorInvoice.billPhase(b) : 'none';
+  var say = function(m) { if (window.rcToast) rcToast(m); else toast(m, 'info'); };
+  if (ph === 'locked') { say(t('Message Brett to change this.')); return; }
+  if (ph === 'waiting') { say(t('Brett will look at this invoice before it is paid. You will get a text when he decides.')); return; }   // Waiting on Brett: no actions but Message Brett
+  VendorInvoice.openCreate(viWO(woId), (ph === 'sent' || ph === 'declined') ? { bill: b } : {});
+}
+if (window.VendorInvoice) {
+  // After the component saves something, refresh this card's invoice box (the component already refreshed its own lists).
+  VendorInvoice.onChange(function(ev) {
+    var idx = viIdx(ev.wo_id);
+    if (idx < 0) return;
+    if (ev.type === 'bill' || ev.type === 'status') loadVendorBillSummary(ev.wo_id, idx);
+    if (ev.type === 'bill') { var tw = document.getElementById('time-wrap-' + idx), rw = document.getElementById('receipt-wrap-' + idx); if (tw) loadVendorTimeTracking(ev.wo_id, idx); if (rw) loadVendorReceipts(ev.wo_id, idx); }
+  });
+  // "Propose a new estimate" inside the invoice opens this card's estimate editor.
+  window.viProposeEstimate = function(wo) { var idx = viIdx(wo.ID); if (idx >= 0) openEstimateEditor(wo.ID, idx); };
+}
+
 // ── Vendor Receipt Tracking ───────────────────────────────────
 function loadVendorReceipts(woId, idx) {
   var wrap = document.getElementById('receipt-wrap-' + idx);
   if (!wrap) return;
+  if (viOn(woId)) { viMountReceipts(wrap, viWO(woId)); return; }   // Dec 15 2026: invoice v2 vendors get the Job Log (vendor-invoice.js); everyone else below, unchanged
   var vendorId = (window.session && session.vendor_id) ? String(session.vendor_id) : '';
   api('/receipts?wo_id=' + woId + '&vendor_id=' + vendorId).then(function(receipts) {
     if (!Array.isArray(receipts)) throw new Error((receipts && receipts.error) || 'Unexpected response');
@@ -2063,6 +2137,7 @@ function loadVendorBillSummary(woId, idx) {
     var badge = document.getElementById('bill-badge-' + idx);
     var btn = document.getElementById('bill-btn-' + idx);
     if (!Array.isArray(bills)) throw new Error((bills && bills.error) || 'Unexpected response');
+    if (viOn(woId) && viShowBills(woId, idx, bills, wrap, badge, btn)) return;   // Dec 15 2026: a v2 invoice shows Waiting on Brett / Declined / Approved (vendor-invoice.js)
     if (!bills.length) {
       wrap.innerHTML = '';
       if (badge) badge.innerHTML = '';
@@ -2146,6 +2221,7 @@ function loadVendorBillSummary(woId, idx) {
 function loadVendorTimeTracking(woId, idx) {
   var wrap = document.getElementById('time-wrap-' + idx);
   if (!wrap) return;
+  if (viOn(woId)) { viMountVisits(wrap, viWO(woId)); return; }   // Dec 15 2026: invoice v2 vendors get the Job Log (vendor-invoice.js); everyone else below, unchanged
   var vendorId = (window.session && session.vendor_id) ? String(session.vendor_id) : '';
   api('/time-entries?wo_id=' + woId + '&vendor_id=' + vendorId).then(function(entries) {
     if (!Array.isArray(entries)) throw new Error((entries && entries.error) || 'Unexpected response');
@@ -3734,6 +3810,7 @@ function _openBillModalGated(woId, vendorName) {
 }
 
 function _openBillModalReal(woId, vendorName) {
+  if (viOn(woId)) { viOpenInvoice(woId); return; }   // Dec 15 2026: invoice v2 vendors get the 4-step invoice (vendor-invoice.js); everyone else below, unchanged
   _billWOId = woId;
   _billType = 'hourly';
   _billTypeUserPicked = false;
