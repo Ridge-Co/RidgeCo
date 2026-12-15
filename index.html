@@ -959,6 +959,8 @@ window.addEventListener('pageshow', function(e){
         <div class="dl-tool" data-tool="migrate-trades" data-kind="fix"><button type="button" class="btn small dl-tool-btn" onclick="migrateTrades(false)">🔧 Update Old Trade Names</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Rename old trade names (like Electric to Electrical) so filters find old jobs.</p><p class="dl-kind fix">Fixes data. Shows you first, then asks.</p></div>
         <div class="dl-tool" data-tool="dup-properties" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateProperties()">🏢 Find Duplicate Properties</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Spot the same address entered twice. Merging asks first.</p></div>
         <div class="dl-tool" data-tool="dup-owners" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateOwners()">👤 Find Duplicate Owners</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Spot the same owner entered twice. Merging asks first.</p></div>
+        <div class="dl-tool" data-tool="dup-tenants" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateContacts('tenant',this)">🏠 Find Duplicate Tenants</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Look only: shows tenants who may be entered twice. Nothing is changed.</p></div>
+        <div class="dl-tool" data-tool="dup-vendors" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateContacts('vendor',this)">🔧 Find Duplicate Vendors</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Look only: shows vendors who may be entered twice. Nothing is changed.</p></div>
         <div class="dl-tool" data-tool="reformat-sheets" data-kind="careful"><button type="button" class="btn small danger dl-tool-btn" onclick="runAdminTool('reformat-sheets')">🗂 Reformat All Sheets</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Fill missing IDs and PINs and standardize phones across the main sheets.</p><p class="dl-kind careful">Careful: changes live data right away. No preview.</p></div>
         <div class="dl-tool" data-tool="share-photos" data-kind="fix"><button type="button" class="btn small dl-tool-btn" onclick="shareAttachments(false)">🖼 Fix Photo/Video Sharing</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Make older job photos and videos open for vendors without a Google login.</p><p class="dl-kind fix">Fixes data. Shows you first, then asks.</p></div>
       </div></div>
@@ -19170,6 +19172,46 @@ function ownerToUser(fromId, toId, apply) {
       '<br><button class="btn small" onclick="ownerToUser(\'' + esc(fromId) + '\',\'' + esc(toId) + '\',true)" ' +
         'style="background:var(--accent2);color:#fff;margin-top:6px">Do it</button></div>';
   }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; });
+}
+
+function checkDuplicateContacts(type, btn) {
+  // queue #165 phase 1: look only. No merge button exists yet; nothing here writes.
+  var el = document.getElementById('admin-tool-result');
+  var word = type === 'vendor' ? 'vendors' : 'tenants';
+  if (btn) { if (btn.disabled) return; btn.disabled = true; }
+  function done() { if (btn) btn.disabled = false; }
+  function plural(n, w) { n = n || 0; return n + ' ' + w + (n === 1 ? '' : 's'); }
+  if (el) el.textContent = 'Checking contacts…';
+  function fail() {
+    done();
+    if (!el) return;
+    el.innerHTML = '<div style="color:var(--danger);line-height:1.5">Could not check contacts. Nothing was changed.</div>' +
+      '<button type="button" class="btn small" id="dup-contacts-retry" style="min-height:44px;margin-top:6px">Retry</button>';
+    var rb = document.getElementById('dup-contacts-retry');
+    if (rb) rb.onclick = function() { rb.disabled = true; checkDuplicateContacts(type, btn); };
+  }
+  api('GET', '/admin/duplicate-contacts?type=' + encodeURIComponent(type)).then(function(res) {
+    if (!res || res.error || res.success !== true || !Array.isArray(res.duplicates)) { fail(); return; }
+    done();
+    var dupes = res.duplicates;
+    if (!dupes.length) { if (el) el.innerHTML = '<span style="color:var(--accent2)">No duplicate ' + word + ' found.</span>'; return; }
+    var cards = dupes.map(function(d) {
+      var rows = safeArray(d.rows);
+      return '<div class="dup-contact-card" style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:10px;box-sizing:border-box">' +
+        '<div style="color:var(--warn);margin-bottom:4px">⚠ ' + esc(d.reason_text || '') + ': ' + esc(String(d.match || '')) + ' (' + rows.length + ' rows)</div>' +
+        (d.shared_id ? '<div style="color:var(--danger);line-height:1.5;margin-bottom:4px">Two rows carry the SAME ID in the sheet. That is a spreadsheet problem; give one a unique ID in the sheet first.</div>' : '') +
+        (d.may_be_two_people ? '<div style="color:var(--muted);line-height:1.5;margin-bottom:4px">Two people can share a phone or email. Check before treating these as one.</div>' : '') +
+        rows.map(function(r) {
+          return '<div style="padding:6px 0;border-top:1px solid var(--border);line-height:1.5">' +
+            '<b>' + esc(r.name || '(no name)') + '</b> <span style="color:var(--muted)">ID ' + esc(String(r.id)) + '</span>' +
+            '<div style="color:var(--muted)">' + esc(r.phone || 'no phone') + ' · ' + esc(r.email || 'no email') + (r.qb_id ? ' · QuickBooks #' + esc(r.qb_id) : '') + '</div>' +
+            '<div>' + plural(r.work_orders, 'work order') + ' · ' + plural(r.bills, 'bill') + ' · ' + plural(r.links, 'link') +
+            (r.has_login ? ' <span style="color:var(--warn)">· has login</span>' : '') + '</div></div>';
+        }).join('') + '</div>';
+    }).join('');
+    if (el) el.innerHTML = '<div style="color:var(--muted);margin-bottom:8px">Look only. Nothing was changed. ' + dupes.length + ' possible duplicate group' + (dupes.length === 1 ? '' : 's') + '. Phone matches first.</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px">' + cards + '</div>';
+  }).catch(function() { fail(); });
 }
 
 function checkDuplicateOwners() {
