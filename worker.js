@@ -15448,7 +15448,7 @@ const INVOICE_V2_TEXT = {
   complete: { en: 'Mark the job Complete first.', es: 'Marque el trabajo como Completo primero.' },
   checklist: { en: 'Every task on the checklist must be checked off.', es: 'Cada tarea de la lista debe estar marcada.' },
   photos_unreadable: { en: 'We could not read your photos. Try again.', es: 'No pudimos leer sus fotos. Intente de nuevo.' },
-  photos_none: { en: 'Add at least 1 BEFORE photo and 1 AFTER photo. You can skip only one of them.', es: 'Agregue al menos 1 foto de ANTES y 1 de DESPUES. Solo puede omitir una.' },
+  photos_none: { en: 'Add at least 1 BEFORE photo and 1 AFTER photo. If you cannot take them, skip each one with a reason and a note; Brett will review the invoice before it is paid.', es: 'Agregue al menos 1 foto de ANTES y 1 de DESPUÉS. Si no puede tomarlas, omita cada una con un motivo y una nota; Brett revisará la factura antes de pagarla.' },
   before: { en: 'Add at least 1 BEFORE photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de ANTES (o omítala con un motivo).' },
   after: { en: 'Add at least 1 AFTER photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de DESPUES (o omítala con un motivo).' },
   skip_invalid: { en: 'To skip a photo, pick a reason and write a short note.', es: 'Para omitir una foto, elija un motivo y escriba una nota corta.' },
