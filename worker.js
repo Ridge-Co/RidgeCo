@@ -19708,15 +19708,23 @@ async function adminDuplicateProperties(env) {
 // POST /admin/duplicate-properties/not-duplicate { ids:[a,b], undo? }   Remembers (or forgets) Brett's "not a duplicate" answer in Config
 // DUP_PROPERTY_IGNORE so the sweep stops listing that pair. Nothing about either property changes. Read back after writing.
 async function adminDuplicatePropertiesIgnore(env, body) {
-  const ids = Array.isArray(body && body.ids) ? body.ids.map(ppStr).filter(Boolean) : [];
+  const raw = Array.isArray(body && body.ids) ? body.ids.map(ppStr).filter(Boolean) : [];
+  const ids = Array.from(new Set(raw));
   if (ids.length < 2) return json({ error: 'ids (two or more property IDs) required' }, 400);
+  if (ids.some(id => /[,+;\s|]/.test(id))) return json({ error: 'A property ID cannot contain a comma, plus sign or space.' }, 400);
   const undo = body.undo === true;
   try {
+    // Only real property IDs: a typo would otherwise sit in Config forever and hide nothing.
+    const props = await fetchTab(env, 'Properties');
+    const known = new Set((props || []).map(p => ppStr(p.ID)));
+    const unknown = ids.filter(id => !known.has(id));
+    if (unknown.length) return json({ error: 'No property with ID ' + unknown.join(', ') + '. Nothing was saved.' }, 404);
     // Read Config directly (throws on a read error): fetchConfig answers {} on a failed read, and writing back from {} would wipe every earlier answer.
-    const readKey = async () => { const d = await sheetsRequest(env, 'GET', '/values/Config'); const row = ((d && d.values) || []).find(r => String(r[0] || '').trim() === DUP_PROPERTY_IGNORE_KEY); return row ? row[1] : ''; };
-    const pairs = dupIgnorePairs(await readKey());
+    const readKey = async () => { const d = await sheetsRequest(env, 'GET', '/values/Config'); const row = ((d && d.values) || []).find(r => String(r[0] || '').trim() === DUP_PROPERTY_IGNORE_KEY); return row ? String(row[1] == null ? '' : row[1]) : ''; };
     const want = [];
     for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) want.push(dupPairKey(ids[i], ids[j]));
+    // Re-read immediately before writing and apply THIS change on top of whatever is there now, so two saves close together both survive.
+    const pairs = dupIgnorePairs(await readKey());
     want.forEach(k => { if (undo) pairs.delete(k); else pairs.add(k); });
     const value = Array.from(pairs).sort().join(',');
     const res = await setConfigKey(env, { key: DUP_PROPERTY_IGNORE_KEY, value });
