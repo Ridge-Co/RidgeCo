@@ -15465,6 +15465,12 @@ const INVOICE_V2_TEXT = {
   reason: { en: 'Type a reason. Brett will review this invoice before it is paid.', es: 'Escriba un motivo. Brett revisará esta factura antes de pagarla.' },
 };
 function invoiceV2Round(n) { return Math.round((parseFloat(n) || 0) * 100) / 100; }
+// PURE (Dec 15 2026, Brett). The number vendors text or call from "Message Brett": Config vendor_contact_sms, else the office default.
+const VENDOR_CONTACT_SMS_DEFAULT = '+14439617927';
+function vendorContactSms(config) {
+  const v = String((config && config.vendor_contact_sms) || '').replace(/[^\d+]/g, '');
+  return v.replace(/\D/g, '').length >= 10 ? v : VENDOR_CONTACT_SMS_DEFAULT;
+}
 // PURE. Config `vendor_invoice_v2` is a comma list of vendor ids. Missing / blank = nobody (today's behaviour).
 function invoiceV2Listed(value, vendorId) {
   const id = String(vendorId == null ? '' : vendorId).trim();
