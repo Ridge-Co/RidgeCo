@@ -13,6 +13,7 @@ const TAB_OF = {
   MSG_QUEUE_COLS: 'Message_Queue', PM_ENROLL_COLS: 'PM_Enrollments', RECEIPTS_QUEUE_HEADERS: 'Receipts_Queue', FU_COLS: 'WO_Followups',
   TRASH_VISIT_HEADERS: 'Trash_Visits', TRASH_SKIP_HEADERS: 'Trash_Skips', DELIVERY_HEADERS: 'Deliveries', INSP_UNIT_HEADERS: 'Insp_Units',
   INSP_BOOKING_HEADERS: 'Insp_Bookings', FI_INSP_HEADERS: 'FI_Inspections', ASSET_HEADERS: 'Asset_Registry',
+  RECALL_HEADERS: 'Asset_Recalls',
 };
 
 // The real registry, ignore list and column pattern, evaluated from worker.js (never copied).
