@@ -119,3 +119,30 @@ test('PR #738 overlap: openWODetail, renderIRCard, voidVendorBill, invRefreshMem
 test('the Hub review card never puts customer price, markup or margin on screen', () => {
   assert.ok(!/Customer_|Markup|Margin|Profit|Invoice_Total|Sell_Price/.test(hsrc));
 });
+
+// ── validator fixes (Dec 15 2026) ───────────────────────────────────────────────────────────────
+test('mountWO: a work order whose vendor is not on v2 and has no v2 invoice reads NO estimate and NO receipts', async () => {
+  const run = async (cfg, bills, wo) => {
+    const calls = [], el = { innerHTML: '', onclick: null };
+    const { HV } = hub((m, p) => { calls.push(p); if (p.startsWith('/config')) return cfg; if (p.startsWith('/vendor-bills')) return bills; return []; }, { 'hubv2-wo-K': el });
+    await HV.mountWO('K', 'TEST-WO-7', wo); await flush(); await flush();
+    return { calls, el };
+  };
+  let r = await run({ vendor_invoice_v2: 'TV2' }, [{ ID: 'B1', Vendor_ID: 'TV1', Status: 'submitted', Total: '10' }], { ID: 'TEST-WO-7', Vendor_ID: 'TV1' });
+  assert.ok(!r.calls.some((p) => p.startsWith('/estimates') || p.startsWith('/receipts')), JSON.stringify(r.calls));
+  assert.equal(r.el.innerHTML, '');
+  r = await run({ vendor_invoice_v2: 'TV2' }, [], { ID: 'TEST-WO-7', Vendor_ID: 'TV2' });
+  assert.ok(r.calls.some((p) => p.startsWith('/estimates')) && r.calls.some((p) => p.startsWith('/receipts')), 'a v2 vendor gets the extras');
+  r = await run({ vendor_invoice_v2: '' }, [{ ID: 'B2', Vendor_ID: 'TV1', Status: 'waiting_review', Estimate_Items_JSON: '[]', Total: '10' }], { ID: 'TEST-WO-7', Vendor_ID: 'TV1' });
+  assert.ok(r.calls.some((p) => p.startsWith('/estimates')), 'a v2 invoice already on the job gets the extras even if the vendor was switched off');
+  r = await run({ error: 'Config could not be read' }, [], { ID: 'TEST-WO-7', Vendor_ID: 'TV2' });
+  assert.ok(/Could not read which vendors use the new invoice/.test(r.el.innerHTML), 'a failed /config read is said, not hidden');
+  assert.ok(!r.calls.some((p) => p.startsWith('/estimates')));
+});
+test('Hub callers of /vendor-bills show a failed read instead of "no bills" (pinned #738 functions left alone)', () => {
+  const f1 = grab(idx, 'function loadSplitReassignRows('), f2 = grab(idx, 'function loadVendorBillForInvoice('), f3 = grab(idx, 'function loadInvoiceReview('), f4 = grab(idx, 'function bvRenderPreview(');
+  assert.ok(/if \(!Array\.isArray\(results\[1\]\)\)/.test(f1) && /Could not read the vendor bills on this job/.test(f1) && !/catch\(function\(\)\{ return \[\]; \}\),\s*\]\)/.test(f1));
+  assert.ok(f2.indexOf('if (!Array.isArray(bills)) {') < f2.indexOf('No bill on this job yet.') && /Could not read the vendor bills for this job/.test(f2) && /Retry/.test(f2));
+  assert.ok(/if \(!Array\.isArray\(bills\)\) throw new Error/.test(f3) && !/_irBills = Array\.isArray\(bills\) \? bills : \[\]/.test(f3));
+  assert.ok(/could not check its vendor bills/.test(f4) && !/\/vendor-bills[^\n]*catch\(function\(\) \{ return \[\]; \}\)/.test(f4));
+});
