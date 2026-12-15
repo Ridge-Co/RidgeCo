@@ -9966,6 +9966,7 @@ function hubBillToggle(k) {
   if (b) b.textContent = showing ? 'Show' : 'Hide';
   if (showing) { hubBillReadReceipts(k); return; }          // keep what was typed before hiding
   hubBillVendorChanged(k); hubBillRenderReceipts(k); hubBillType(k, hubBillState(k).type);
+  if (window.HubInvoiceV2) HubInvoiceV2.panelShown(k);   // Dec 15 2026: a vendor switched to invoice v2 gets the four-step panel (hub-invoice-v2.js)
 }
 
 // Open the panel and scroll to it, without toggling it shut if it's already open. Called
