@@ -19635,85 +19635,16 @@ async function adminDuplicateProperties(env) {
   return json({ success: true, duplicates });
 }
 
-// POST /admin/merge-property { from_id, to_id, apply? }
-// Repoints every reference from the duplicate onto the keeper, then deactivates the
-// duplicate. Reports what it WOULD do unless apply is explicitly true.
-async function adminMergeProperty(env, body) {
-  const fromId = String(body.from_id || '').trim();
-  const toId   = String(body.to_id || '').trim();
-  const apply  = body.apply === true || String(body.apply).toUpperCase() === 'TRUE';
-  if (!fromId || !toId) return json({ error: 'from_id and to_id required' }, 400);
-  if (fromId === toId)  return json({ error: 'from_id and to_id are the same row' }, 400);
-
-  const properties = await fetchTab(env, 'Properties');
-  const from = properties.find(p => String(p.ID) === fromId);
-  const to   = properties.find(p => String(p.ID) === toId);
-  if (!from) return json({ error: `No property ${fromId}` }, 404);
-  if (!to)   return json({ error: `No property ${toId}` }, 404);
-
-  // Merging two genuinely different buildings would be far worse than the duplicate.
-  if (qbNormAddress(from.Address || '') !== qbNormAddress(to.Address || '')) {
-    return json({ error: `"${from.Address}" and "${to.Address}" are not the same address. Refusing to merge.` }, 409);
-  }
-  if (qbNormAddress(from.City || '') !== qbNormAddress(to.City || '')) {
-    return json({ error: `Same street address but different cities (${from.City || 'blank'} vs ${to.City || 'blank'}). Those are two different buildings.` }, 409);
-  }
-  if (String(from.Owner_ID || '') !== String(to.Owner_ID || '')) {
-    return json({ error: `Those two rows have different owners (${from.Owner_ID || 'none'} vs ${to.Owner_ID || 'none'}). Fix the owner first — merging would move work onto the wrong ledger.` }, 409);
-  }
-
-  const plan = [];
-  for (const ref of PROPERTY_REFS) {
-    let rows;
-    try { rows = await fetchTab(env, ref.tab); }
-    catch (e) {
-      // A tab this system has never created can't be holding references to anything.
-      // Only a real read failure justifies stopping — that one could hide rows that
-      // need moving, and a half-merge is worse than no merge.
-      if (isMissingTabError(e)) continue;
-      return json({ error: `Could not read ${ref.tab} — stopping rather than half-merging.` }, 500);
-    }
-    const hits = rows.filter(r => String(r[ref.col] || '') === fromId && r.Active !== 'FALSE');
-    if (hits.length) plan.push({ tab: ref.tab, col: ref.col, ids: hits.map(r => r.ID), count: hits.length });
-  }
-
-  // Two units called "Apt 1" on one property will collide when they're linked to
-  // QuickBooks: the second create hits a duplicate-name fault, resolves to the SAME
-  // sub-customer, and both units end up billing to one ledger. Worth knowing before the
-  // merge, not after.
-  let labelClashes = [];
+// POST /admin/merge-property: RETIRED Dec 15 2026. The old merge moved only 9 tabs, skipped inactive rows, counted a row it could not
+// find as moved (updateRow returns a 404 Response instead of throwing) and then hid the property. Use /property/merge-preview|apply
+// (the property's Cleanup tab). A stale cached Hub page may still call this: refuse, change nothing, and leave a FAILED telemetry row.
+const PROPERTY_MERGE_RETIRED_MSG = "This merge tool was retired because it could hide a property before everything moved. Use the property's Cleanup tab (Merge into another property).";
+async function adminMergePropertyRetired(env, body) {
   try {
-    const units = await fetchTab(env, 'Units');
-    const labelOf = u => String(u.Unit_Label || '').trim().toLowerCase();
-    const toLabels = new Set(units.filter(u => String(u.Property_ID) === toId && u.Active !== 'FALSE').map(labelOf).filter(Boolean));
-    labelClashes = units.filter(u => String(u.Property_ID) === fromId && u.Active !== 'FALSE' && toLabels.has(labelOf(u)))
-                        .map(u => u.Unit_Label);
-  } catch (e) { /* advisory only */ }
-
-  if (!apply) {
-    return json({ success: true, applied: false, from: fromId, to: toId, address: from.Address,
-                  plan, total: plan.reduce((n, p) => n + p.count, 0), label_clashes: labelClashes });
-  }
-
-  // Repoint everything BEFORE deactivating, so a failure part-way leaves both rows live
-  // and the references still resolve. A half-merge that has already hidden the source
-  // would strand whatever hadn't moved yet.
-  const moved = [], failed = [];
-  for (const step of plan) {
-    for (const id of step.ids) {
-      try { await updateRow(env, step.tab, id, { [step.col]: toId }); moved.push(step.tab + ':' + id); }
-      catch (e) { failed.push(step.tab + ':' + id); }
-    }
-  }
-  if (failed.length) {
-    return json({ success: false, applied: true, moved: moved.length, failed,
-      error: `Moved ${moved.length} reference(s) but ${failed.length} failed. Both properties are still active — nothing was hidden. Re-run to finish.` }, 500);
-  }
-
-  await updateRow(env, 'Properties', fromId, { Active: 'FALSE' });
-  return json({ success: true, applied: true, from: fromId, to: toId, moved: moved.length,
-                label_clashes: labelClashes,
-                note: `Property ${fromId} is deactivated, not deleted — its row is still in the sheet if you need to look at it.` });
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'property_merge_old_path', Skill_Or_Endpoint: '/admin/merge-property', Success: 'FALSE',
+      Notes: 'Retired merge path called (from_id=' + ppStr(body && body.from_id) + ' to_id=' + ppStr(body && body.to_id) + '). Refused with 410; nothing changed. A Hub page open since before Dec 15 2026 probably needs a reload.' });
+  } catch (_) { /* silent-ok: the 410 below still tells the caller; logTelemetry already routes FALSE rows to reportFailure */ }
+  return json({ error: PROPERTY_MERGE_RETIRED_MSG, retired: true }, 410);
 }
 
 async function adminFixStaleTenants(env, body) {
