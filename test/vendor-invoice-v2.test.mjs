@@ -62,7 +62,7 @@ t('check: a clean hourly invoice passes', ck({}).ok && !ck({}).needsReview);
 t('check: job must be complete', keys(ck({ jobDone: false })).includes('complete'));
 t('check: open checklist blocks', keys(ck({ openChecklist: [{}] })).includes('checklist'));
 t('check: short description blocks', keys(ck({ description: 'ok' })).includes('desc'));
-t('check: no photos blocks even with a skip', keys(ck({ photos: { before: 0, after: 0 }, skip: { side: 'before', reason: 'phone', note: 'cam broke' } })).includes('photos_none'));
+t('check: no photos with only ONE skip is still blocked', keys(ck({ photos: { before: 0, after: 0 }, skip: { side: 'before', reason: 'phone', note: 'cam broke' } })).includes('photos_none'));
 t('check: one side may be skipped with reason + note', ck({ photos: { before: 0, after: 2 }, skip: { side: 'before', reason: 'hidden', note: 'under sink' } }).ok);
 t('check: skip without a note is refused', !ck({ photos: { before: 0, after: 2 }, skip: { side: 'before', reason: 'hidden', note: '' } }).ok);
 t('check: missing after photo blocks', keys(ck({ photos: { before: 1, after: 0 } })).includes('after'));
