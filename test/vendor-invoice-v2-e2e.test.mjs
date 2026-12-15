@@ -189,5 +189,18 @@ t('charge over the receipt total is refused with Spanish', r.status === 422 && r
 store.setCfg('vendor_invoice_v2', 'V9');
 r = await call('POST', '/vendor-bill/add', V1, { WO_ID: 'WO-1', Vendor_ID: 'V1', Vendor_Name: 'Vee One', Bill_Type: 'flat', Flat_Rate: '10', Total: '10.00', Receipts_JSON: '[]', Receipts_Total: '0.00', Status: 'submitted' });
 t('a vendor not in the switch still goes the old way', r.status === 200 && r.json.success && !r.json.status, r.json);
+// staging token: may switch v2 on only for TEST- vendors (Dec 15 2026 staging run)
+{ const envS = Object.assign({}, env, { STAGING: '1', HUB_TEST_TOKEN: 'staging-test-token-0123456789' });
+  const vrows = store.tabs.get('Vendors'); const vh = vrows[0]; const tv = vh.map(h => h === 'ID' ? 'TV7' : h === 'Name' ? 'TEST-VENDOR-007' : ''); vrows.push(tv);
+  const post = async (body) => { skew += 10000; const res = await worker.fetch(new Request(BASE + '/config/set', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': 'staging-test-token-0123456789' }, body: JSON.stringify(body) }), envS, { waitUntil() {} }); return res.status; };
+  t('staging token: v2 switch refused for a real vendor', (await post({ key: 'vendor_invoice_v2', value: 'V1' })) === 403);
+  t('staging token: v2 switch refused when a real vendor rides along', (await post({ key: 'vendor_invoice_v2', value: 'TV7,V1' })) === 403);
+  t('staging token: v2 switch allowed for TEST- vendors only', (await post({ key: 'vendor_invoice_v2', value: 'TV7' })) === 200 && store.cfg().vendor_invoice_v2 === 'TV7');
+  // production: the same token, a TEST- vendor list, but no staging env and a production host -> never reaches the Config write
+  const envP = Object.assign({}, env, { HUB_TEST_TOKEN: 'staging-test-token-0123456789' }); delete envP.STAGING;
+  skew += 10000;
+  const resP = await worker.fetch(new Request(BASE + '/config/set', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': 'staging-test-token-0123456789' }, body: JSON.stringify({ key: 'vendor_invoice_v2', value: 'TV7,V1' }) }), envP, { waitUntil() {} });
+  t('production: HUB_TEST_TOKEN cannot set vendor_invoice_v2 (401, Config unchanged)', resP.status === 401 && store.cfg().vendor_invoice_v2 === 'TV7', resP.status);
+  store.setCfg('vendor_invoice_v2', 'V9'); }
 console.log(`vendor-invoice-v2-e2e: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
