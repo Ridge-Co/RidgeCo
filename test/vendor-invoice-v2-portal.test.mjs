@@ -267,7 +267,121 @@ test('snapshot: the old invoice window, MY TIME, PURCHASE RECEIPTS and checklist
 });
 
 // ── 7. Worker: a receipt photo uploaded through the queue is linked, not copied ─────────────────
-test('addReceipt links the already-uploaded photo row instead of adding a second gallery copy', () => {
+// Behaviour test (validator Dec 15): addReceipt runs against stubbed Sheets helpers. Only a vendor request from the upload queue links the
+// existing gallery row; the Receipt Reconciler, the Hub and a vendor request without the flag add their own gallery row exactly as before.
+async function runAddReceipt(body) {
+  const ops = [];
+  const att = [{ ID: 'A1', WO_ID: 'W1', Drive_File_ID: 'F1', Active: 'TRUE', Receipt_ID: '' }];
   const fn = grab(wsrc, 'async function addReceipt(');
-  assert.ok(/String\(a\.Drive_File_ID \|\| ''\) === String\(source_file_id\)/.test(fn) && /updateRowVerified\(env, 'Attachments', _already\.ID, \{ Receipt_ID/.test(fn));
+  const names = [...new Set((fn.match(/\b[A-Za-z_$][\w$]*(?=\()/g) || []))].filter((n) => !['addReceipt', 'if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'String', 'Number', 'parseFloat', 'parseInt', 'isNaN', 'isFinite', 'Boolean', 'Date', 'Array', 'Object', 'JSON', 'Math', 'Promise', 'Set', 'Map', 'RegExp', 'Error'].includes(n));
+  const stubs = {
+    json: (o, st) => ({ status: st || 200, body: o }),
+    fetchTab: async (env, tab) => { ops.push('read ' + tab); return tab === 'Attachments' ? att : tab === 'Work_Orders' || tab === 'Workorders' ? [{ ID: 'W1', Property_ID: 'P1', Status: 'In Progress' }] : []; },
+    addRow: async (env, tab, row) => { ops.push('add ' + tab + (row && row.Drive_File_ID ? ' ' + row.Drive_File_ID : '')); return new Response(JSON.stringify({ success: true, id: 'R9' })); },
+    findRecentDuplicate: async () => null, ensureColumns: async () => {},
+    updateRowVerified: async (env, tab, id, f) => { ops.push('update ' + tab + ' ' + id + ' ' + JSON.stringify(f)); return { success: true }; },
+  };
+  const env = {};
+  const proxy = new Proxy({}, { has: (t, k) => k in stubs || names.includes(k), get: (t, k) => {
+    if (k in stubs) return stubs[k];
+    if (k === Symbol.unscopables) return undefined;
+    if (typeof k === 'string' && names.includes(k)) return async () => ({ success: true, id: 'R9', ID: 'R9' });
+    return globalThis[k];
+  } });
+  const run = new Function('scope', 'env', 'body', `with (scope) { return (${fn})(env, body); }`);
+  let res, err = null;
+  try { res = await run(proxy, env, body); } catch (e) { err = e; }
+  if (err) throw err;
+  return { ops, res };
+}
+const RB = (over) => Object.assign({ wo_id: 'W1', amount: '20', receipt_total: '20', description: 'TEST pipe', store: 'TEST Store', date: '2026-12-15', added_by: 'TEST', added_by_id: 'V9', payment_source: 'company_card', source_file_id: 'F1', source_file_url: 'u' }, over);
+test('addReceipt: a vendor receipt from the upload queue links the existing gallery row (no second copy)', async () => {
+  const r = await runAddReceipt(RB({ role: 'vendor', from_upload_queue: true }));
+  assert.ok(r.ops.some((o) => /^update Attachments A1 .*Receipt_ID/.test(o)), JSON.stringify(r));
+  assert.ok(!r.ops.some((o) => o === 'add Attachments F1'), 'no second gallery row');
+});
+test('addReceipt: the Receipt Reconciler, the Hub and a vendor without the flag keep today\'s behaviour (own gallery row, nothing linked)', async () => {
+  for (const b of [RB({ role: 'admin', from_upload_queue: true }), RB({ role: 'vendor' }), RB({ role: '', added_by: 'Receipt Reconciler' }), RB({ role: 'vendor', from_upload_queue: 'true' })]) {
+    const r = await runAddReceipt(b);
+    assert.ok(!r.ops.some((o) => /^update Attachments/.test(o)), 'nothing linked: ' + JSON.stringify(r.ops));
+    assert.ok(!r.ops.includes('read Attachments'), 'the gallery is not even read for the link: ' + JSON.stringify(r.ops));
+  }
+});
+test('postReceipt sends from_upload_queue only for a receipt whose photo came through the queue', async () => {
+  const sent = [];
+  const ctx = { call: (m, p, b) => { sent.push([p, b]); return Promise.resolve({ success: true }); }, sess: () => ({ vendor_name: 'TEST' }), vendorId: () => 'V9' };
+  vm.createContext(ctx); vm.runInContext(grab(visrc, 'function postReceipt(') + '; this.postReceipt = postReceipt;', ctx);
+  const p = { wo_id: 'W1', charge: 20, total: 20, store: 'TEST Store', desc: 'TEST pipe', date: '2026-12-15', pay: 'company_card' };
+  await ctx.postReceipt(p, 'F1', 'u'); await ctx.postReceipt(p, '', '');
+  assert.equal(sent[0][0], '/receipt/add'); assert.equal(sent[0][1].from_upload_queue, true); assert.equal(sent[0][1].role, 'vendor');
+  assert.equal(sent[1][1].from_upload_queue, undefined, 'no photo, no flag');
+});
+
+// ── 8. validator fixes (Dec 15 2026) ────────────────────────────────────────────────────────────
+test('billPhase: paid and any status past reviewed are locked (Message Brett), never Edit', () => {
+  const sb = sandbox('en');
+  for (const st of ['paid', 'reviewed', 'Paid', 'approved', 'qb_pushed']) assert.equal(sb.VI.billPhase({ Status: st, Estimate_Items_JSON: '[]' }), 'locked', st);
+  assert.equal(sb.VI.billPhase({ Status: '', Estimate_Items_JSON: '[]' }), 'sent');
+  assert.equal(sb.VI.billPhase({ Status: 'submitted', Estimate_Items_JSON: '[]' }), 'sent');
+});
+// step 1 is driven by the same rule as the Worker: the exact case the validator found
+function openStep1(wo, bill, photos) {
+  const sb = sandbox('en', (m, p) => Promise.resolve(p.startsWith('/attachments') ? photos : []));
+  const body = { innerHTML: '', className: '', onclick: null, querySelector: () => null, querySelectorAll: () => [] };
+  sb.VI.configure({ JobOrder: sb.JO, rcSheet: () => ({ close() {} }), document: { createElement: () => body, getElementById: () => null, head: { appendChild() {} }, createTextNode: () => ({}) } });
+  sb.VI.openCreate(wo, bill ? { bill } : {});
+  return { sb, body };
+}
+test('step 1: after skip set by Brett with NO note + a before skip on the invoice + 0/0 photos -> red after line and the after skip form (the Worker refuses photos_none too)', async () => {
+  const wo = { ID: 'W1', Status: 'Complete', After_Photo_Skip: 'admin', Checklist: '[]' };
+  const bill = { ID: 'B1', Status: 'declined', Estimate_Items_JSON: '[]', Bill_Type: 'hourly', Photo_Skip_JSON: JSON.stringify({ side: 'before', reason: 'hidden', note: 'under the slab' }) };
+  const { body } = openStep1(wo, bill, []);
+  for (let i = 0; i < 6; i++) await flush();
+  // the Worker on the same facts
+  const ws = W.photoSkipsRead(wo, [{ side: 'before', reason: 'hidden', note: 'under the slab' }]);
+  assert.deepEqual(W.photoRuleV2({ before: 0, after: 0 }, ws).missing, ['photos_none'], 'the Worker refuses this');
+  assert.ok(body.innerHTML.includes('Add at least 1 AFTER photo, or skip it with a reason'), 'red after line shown');
+  assert.ok(body.innerHTML.includes('Skip the after photo'), 'the invoice-level after skip is offered');
+  assert.ok(!body.innerHTML.includes('Add at least 1 BEFORE photo'), 'the before side is already skipped with a note');
+  assert.ok(!body.innerHTML.includes('The job is complete and the photos are in.'), 'never green');
+  assert.ok(/data-vi="next"[^>]*disabled/.test(body.innerHTML), 'Next is disabled');
+});
+test('step 1 and the Worker agree on every photo case (photoSidesToFix is empty exactly when the Worker passes)', () => {
+  const sb = sandbox('en');
+  const SBk = { side: 'before', reason: 'hidden', note: 'under the slab' }, SAk = { side: 'after', reason: 'denied', note: 'tenant said no' };
+  const cases = [
+    [{ before: 0, after: 0 }, [], {}], [{ before: 0, after: 0 }, [SBk], { After_Photo_Skip: 'admin' }], [{ before: 0, after: 0 }, [SBk], { After_Photo_Skip: 'admin', After_Photo_Skip_Reason: 'tenant moved out' }],
+    [{ before: 0, after: 0 }, [SBk, SAk], {}], [{ before: 0, after: 0 }, [], { After_Photo_Skip: 'admin', Before_Photo_Skip: 'admin' }],
+    [{ before: 2, after: 0 }, [], { After_Photo_Skip: 'admin' }], [{ before: 2, after: 0 }, [], {}], [{ before: 0, after: 1 }, [SBk], {}], [{ before: 1, after: 1 }, [], {}],
+  ];
+  for (const [p, bill, wo] of cases) {
+    const wr = W.photoRuleV2(p, W.photoSkipsRead(wo, bill));
+    const js = sb.JO.readPhotoSkips(wo, bill), jr = sb.JO.photoRule(p, js), sides = Array.from(sb.VI.photoSidesToFix(jr.missing, js));
+    assert.equal(sides.length === 0, wr.missing.length === 0, JSON.stringify([p, bill, wo, sides, wr.missing]));
+  }
+});
+test('viOpenInvoice: nothing cached -> asks /vendor-bills first; a failed read shows an error + Retry and never opens the form', async () => {
+  const src = grab(vsrc, 'function viOpenInvoice(') + '\n' + grab(vsrc, 'function viOpenWith(');
+  const opened = [], toasts = [], failed = [];
+  const mk = (apiRes) => {
+    const ctx = { window: {}, session: { vendor_id: 'V9' }, LANG: 'en', console: { error() {} }, Array, String, Promise, Error,
+      t: (k) => k, viIdx: () => 3, viWO: (id) => ({ ID: id, invoice_v2: true }), toast: (m) => toasts.push(m), loadVendorBillSummary() {},
+      showLoadFailed: (id, what) => failed.push([id, what]),
+      api: () => (apiRes instanceof Error ? Promise.reject(apiRes) : Promise.resolve(apiRes)),
+      VendorInvoice: { billPhase: sandbox('en').VI.billPhase, openCreate: (wo, o) => { opened.push(o); } } };
+    vm.createContext(ctx); vm.runInContext(src, ctx); return ctx;
+  };
+  let c = mk({ error: 'The invoices list could not be read.', code: 'vendor_bills_unreadable' });
+  await c.viOpenInvoice('W1'); await flush();
+  assert.equal(opened.length, 0, 'no Create invoice / Submit on a failed read');
+  assert.deepEqual(failed[0], ['bill-summary-3', 'invoice status — check before submitting an invoice so it is not sent twice']);
+  assert.ok(toasts.length === 1);
+  c = mk(new Error('offline')); await c.viOpenInvoice('W1'); await flush();
+  assert.equal(opened.length, 0); assert.equal(failed.length, 2);
+  c = mk([{ ID: 'B1', Status: 'submitted', Estimate_Items_JSON: '[]', Active: 'TRUE' }]); await c.viOpenInvoice('W1'); await flush();
+  assert.equal(opened.length, 1); assert.equal(opened[0].bill.ID, 'B1', 'an existing invoice opens for EDIT, never a second one');
+  c = mk([]); await c.viOpenInvoice('W1'); await flush();
+  assert.equal(opened.length, 2); assert.equal(opened[1].bill, undefined, 'no invoice yet -> a new one');
+  c = mk([{ ID: 'B2', Status: 'paid', Estimate_Items_JSON: '[]', Active: 'TRUE' }]); await c.viOpenInvoice('W1'); await flush();
+  assert.equal(opened.length, 2, 'a paid invoice is locked'); assert.ok(toasts.includes('Message Brett to change this.'));
 });
