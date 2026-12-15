@@ -18348,6 +18348,7 @@ function bvRenderPreview() {
     var voidable = [], skips = [];
     ids.forEach(function(id, i) {
       var wo = safeArray(state.workorders).find(function(w) { return w.ID === id; });
+      if (!Array.isArray(billLists[i])) { skips.push({ id: id, reason: 'could not check its vendor bills (' + ((billLists[i] && billLists[i].error) || 'unexpected answer') + ')' }); return; }   // Dec 15 2026: unread bills are never treated as none
       var bills = safeArray(billLists[i]).filter(function(b) { return b.Active !== 'FALSE'; });
       var reason = bvComputeMoneyReason(wo, bills[0]);
       if (reason) skips.push({ id: id, reason: reason }); else voidable.push(id);
