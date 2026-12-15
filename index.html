@@ -5,6 +5,8 @@
 <script src="failure-reporter.js"></script>
 <script src="wo-status.js"></script>
 <script src="vendor-job-order.js"></script>
+<script src="vendor-invoice.js"></script>
+<script src="hub-invoice-v2.js"></script>
 <script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -321,6 +323,8 @@ window.addEventListener('pageshow', function(e){
   @media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } .stats-row { grid-template-columns: repeat(2, 1fr); } .wo-right { flex-direction: column; gap: 4px; } }
   .w9-open{flex:1 1 140px}
   @media (min-width:700px){.w9-open{flex:0 0 180px}}
+/* Dec 15 2026 (vendor invoice v2): a vendor switched to v2 is billed through the four-step panel; the old bill fields are hidden for them. */
+.hubv2-on > :not(.hubv2-keep) { display: none !important; }
 </style>
 <style id="mobile-input-font">
 /* Ops_Build_Queue #96 (Oct 9 2026): inputs must be >=16px on touch screens or Android/iOS zoom the page on focus. Mouse/desktop density unchanged. */
@@ -4137,8 +4141,14 @@ function renderSplitCards() {
 function loadSplitReassignRows(woId) {
   Promise.all([
     api('GET', '/time-entries?wo_id=' + encodeURIComponent(woId)).catch(function(){ return []; }),
-    api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(woId)).catch(function(){ return []; }),
+    api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(woId)).catch(function(e){ return { error: (e && e.message) || 'no connection' }; }),
   ]).then(function(results){
+    if (!Array.isArray(results[1])) {   // Dec 15 2026 (invoice v2 validator): a failed bills read is shown, never read as "no bills"
+      var w = document.getElementById('split-reassign-wrap'), rr = document.getElementById('split-reassign-rows');
+      _splitVendorBills = [];
+      if (w && rr) { w.style.display = ''; rr.innerHTML = '<div style="color:var(--danger);font-size:12px;padding:6px 0">Could not read the vendor bills on this job (' + esc((results[1] && results[1].error) || 'unexpected answer') + '). Hours and bills stay on the original work order; close Split and open it again to move them.</div>'; }
+      return;
+    }
     _splitTimeEntries = safeArray(results[0]).filter(function(t){ return t.Active !== 'FALSE'; });
     _splitVendorBills = safeArray(results[1]);
     renderSplitReassignOptions();
@@ -9869,7 +9879,11 @@ function hubBillHtml(k, woId, wo) {
       esc(String(parseFloat(v.Hourly_Rate) || 0)) + '" data-vtype="' + esc(v.Vendor_Type || 'labor') + '">' + esc(nm) + (String(v.ID) === assigned ? ' (assigned)' : '') + '</option>';
   })).join('');
 
-  return '<div style="margin-top:14px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px" id="hubbill-' + k + '">' +
+  // Dec 15 2026 (vendor invoice v2, hub-invoice-v2.js): the "Waiting on Brett" review cards and v2 flags for this job sit just above this panel,
+  // and a vendor switched to v2 gets the four-step invoice inside it. Mounted once the HTML below is on the page.
+  setTimeout(function() { if (window.HubInvoiceV2) { HubInvoiceV2.mountWO(k, woId, wo); HubInvoiceV2.mountBillPanel(k, woId, wo); } }, 0);
+  return '<div id="hubv2-wo-' + k + '"></div>' +
+    '<div style="margin-top:14px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px" id="hubbill-' + k + '">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
       '<div style="color:var(--muted);font-size:11px;letter-spacing:.1em;text-transform:uppercase">🧾 ENTER A VENDOR BILL</div>' +
       '<button class="btn small" onclick="hubBillToggle(\'' + k + '\')" id="hubbill-toggle-' + k + '" ' +
@@ -9880,10 +9894,11 @@ function hubBillHtml(k, woId, wo) {
     '</div>' +
     '<div id="hubbill-form-' + k + '" style="display:none">' +
 
-      '<div style="margin-bottom:8px">' +
+      '<div style="margin-bottom:8px" class="hubv2-keep">' +
         '<label style="font-size:10px;color:var(--muted);display:block;margin-bottom:3px">BILLING AS</label>' +
         '<select id="hb-vendor-' + k + '" onchange="hubBillVendorChanged(\'' + k + '\')" style="width:100%;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:6px;border-radius:4px;font-family:var(--font);font-size:12px">' + opts + '</select>' +
       '</div>' +
+      '<div id="hubv2-bill-' + k + '" class="hubv2-keep"></div>' +
 
       '<div style="margin-bottom:8px">' +
         '<label style="font-size:10px;color:var(--muted);display:block;margin-bottom:3px">HOW THIS GETS PAID</label>' +
@@ -9958,6 +9973,7 @@ function hubBillToggle(k) {
   if (b) b.textContent = showing ? 'Show' : 'Hide';
   if (showing) { hubBillReadReceipts(k); return; }          // keep what was typed before hiding
   hubBillVendorChanged(k); hubBillRenderReceipts(k); hubBillType(k, hubBillState(k).type);
+  if (window.HubInvoiceV2) HubInvoiceV2.panelShown(k);   // Dec 15 2026: a vendor switched to invoice v2 gets the four-step panel (hub-invoice-v2.js)
 }
 
 // Open the panel and scroll to it, without toggling it shut if it's already open. Called
@@ -10920,6 +10936,10 @@ function loadVendorBillForInvoice(k) {
   var el = document.getElementById('inv-vendor-breakdown-' + k);
   if (!el) return;
   api('GET', '/vendor-bills?wo_id=' + woId).then(function(bills) {
+    if (!Array.isArray(bills)) {   // Dec 15 2026 (invoice v2 validator): a failed read is not "No bill on this job yet"
+      el.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read the vendor bills for this job: ' + esc((bills && bills.error) || 'unexpected answer') + ' <button type="button" class="btn small" onclick="loadVendorBillForInvoice(\'' + esc(k) + '\')">Retry</button></div>';
+      return;
+    }
     // Whatever the answer, it's now known — the time section stays quiet until it is.
     _invBillLoaded[woId] = true;
     setTimeout(function() { hubTimeRenderNextStep(woId); }, 0);
@@ -10930,7 +10950,15 @@ function loadVendorBillForInvoice(k) {
       return;
     }
     // Ignore voided bills, and bill against the newest live one.
-    var live = bills.filter(function(b) { return b.Active !== 'FALSE'; });
+    // Dec 15 2026 (vendor invoice v2): a bill Waiting on Brett or Declined is not priced here (approve it on the work order first).
+    var live = bills.filter(function(b) { return b.Active !== 'FALSE' && (!window.HubInvoiceV2 || HubInvoiceV2.billPickable(b)); });
+    var held = bills.filter(function(b) { return b.Active !== 'FALSE' && window.HubInvoiceV2 && !HubInvoiceV2.billPickable(b); });
+    if (!live.length && held.length) {
+      el.innerHTML = invNoBillHtml(k, held.some(HubInvoiceV2.isWaiting) ? 'The vendor\'s invoice is waiting on your review. Approve or decline it on the work order first.' : 'The vendor\'s invoice was declined. It can be invoiced once they resend it and it is approved.');
+      _invBill[k] = null;
+      invLoadStatus(k);
+      return;
+    }
     if (!live.length) {
       el.innerHTML = invNoBillHtml(k, 'Every bill on this job is voided.');
       _invBill[k] = null;
@@ -13526,7 +13554,8 @@ function loadInvoiceReview() {
   Promise.all(prep).then(function() {
     return api('GET', '/vendor-bills?status=submitted');
   }).then(function(bills) {
-    _irBills = Array.isArray(bills) ? bills : [];
+    if (!Array.isArray(bills)) throw new Error((bills && bills.error) || 'unexpected answer');   // Dec 15 2026 (invoice v2 validator): never "No vendor bills pending review" on a failed read
+    _irBills = bills;
     // CAP-036 #14: bills flagged "Invoiced — Pending Info" sort to the TOP of the queue, so
     // whatever's blocking payment is the first thing Brett sees, not buried in the list.
     _irBills.sort(function(a, b) {
@@ -18315,11 +18344,12 @@ function bvUpdateConfirmGate() {
 function bvRenderPreview() {
   var ids = _bulkVoidIds;
   Promise.all(ids.map(function(id) {
-    return api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(id)).catch(function() { return []; });
+    return api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(id)).catch(function(e) { return { error: (e && e.message) || 'no connection' }; });
   })).then(function(billLists) {
     var voidable = [], skips = [];
     ids.forEach(function(id, i) {
       var wo = safeArray(state.workorders).find(function(w) { return w.ID === id; });
+      if (!Array.isArray(billLists[i])) { skips.push({ id: id, reason: 'could not check its vendor bills (' + ((billLists[i] && billLists[i].error) || 'unexpected answer') + ')' }); return; }   // Dec 15 2026: unread bills are never treated as none
       var bills = safeArray(billLists[i]).filter(function(b) { return b.Active !== 'FALSE'; });
       var reason = bvComputeMoneyReason(wo, bills[0]);
       if (reason) skips.push({ id: id, reason: reason }); else voidable.push(id);
