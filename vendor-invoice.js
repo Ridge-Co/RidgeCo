@@ -935,7 +935,7 @@ var VendorInvoice = (function () {
     // pure helpers (tests)
     VISIT_TYPES: VISIT_TYPES, MIN_DESC: MIN_DESC, tf: tf, visitRows: visitRows, freeVisits: freeVisits, takenReceipts: takenReceipts, computeTotals: computeTotals,
     newestApproved: newestApproved, estimateLines: estimateLines, estimateTotal: estimateTotal, ceilingFor: ceilingFor, checkReceiptForm: checkReceiptForm,
-    reviewReasons: reviewReasons, descriptionFrom: descriptionFrom, billPhase: billPhase, truckKey: truckKey, truckLoad: truckLoad, truckSave: truckSave,
+    reviewReasons: reviewReasons, descriptionFrom: descriptionFrom, billPhase: billPhase, photoSidesToFix: photoSidesToFix, truckKey: truckKey, truckLoad: truckLoad, truckSave: truckSave,
     truckSum: truckSum, buildPayload: buildPayload, fmtMinutes: fmtMinutes
   };
 })();
