@@ -19697,7 +19697,8 @@ async function adminDuplicateProperties(env) {
     report = propertyDuplicateSweep({ headersByTab: loaded.headersByTab, rowsByTab: loaded.rowsByTab, ignore: dupIgnorePairs(cfgRow ? cfgRow[1] : '') });
   } catch (e) {
     const msg = String((e && e.message) || e).slice(0, 300);
-    await ppFail(env, 'property_duplicate_sweep', 'Properties', 'duplicate property sweep could not read the sheet: ' + msg, 'P2');
+    try { await ppFail(env, 'property_duplicate_sweep', 'Properties', 'duplicate property sweep could not read the sheet: ' + msg, 'P2'); }
+    catch (_) { }   // silent-ok: the failure log itself is down; the plain 500 below still tells Brett the check did not run
     // Never "duplicates: []" on a read error: that would read as "no duplicates" (B32).
     return json({ success: false, error: 'Could not check for duplicate properties: ' + msg + '. This does NOT mean there are none. Try again in a minute.', scan_error: msg }, 500);
   }
