@@ -21,7 +21,10 @@ Shapes: ui write money message role.
 Companion actions included: decline needs a note (the vendor reads it), Save anyway, failed-text warning, Retry on every failed load.
 
 ## Late requests
-(none yet)
+### Late requests: validator fixes (Dec 15 2026)
+This branch carries PR 2's validator fixes (same commits re-applied, still stacked on #742) plus the Hub side:
+- 1 (Hub callers of `/vendor-bills`, which now answers a failed read with a 500 error instead of `[]`): Split's reassign list, the invoice builder's vendor-bill box ("No bill on this job yet." only on a real empty list, else a red line with Retry), Review Bills (the existing "Error loading bills" line, never "No vendor bills pending review"), and Bulk void (a WO whose bills could not be read is skipped with that reason, never voided as bill-free). Left alone on purpose: `openWODetail` and `voidVendorBill` (open PR #738 edits them; the test pins them to main). In `openWODetail` a failed read still shows no bill box; `voidVendorBill` re-reads and the Worker re-checks. Follow-up after #738 lands.
+- 5: `HubInvoiceV2.mountWO` reads only the bills (the work order screen's own cached read) and the cached `/config`. `/estimates` and `/receipts` are read only when the WO's vendor is on `vendor_invoice_v2` or a live v2 invoice is already on the job. A failed `/config` read falls back to the bills check and shows a red line. Test: no `/estimates` or `/receipts` call for a non-v2 vendor with no v2 bills; extras for a v2 vendor or an existing v2 invoice; red line on a failed config read.
 
 ## FEATURE_LOG
 **[FL-20261215-vendor-invoice-v2-hub]** Hub side of vendor invoice v2: review card (Approve / Decline with note, both photo-skip reasons shown, failed vendor text shown) on the work order and in Needs Attention; waiting / declined bills never priced by the invoice builder; v2 bill entry with Save anyway. Regression rules: `HubInvoiceV2.billPickable` gates `loadVendorBillForInvoice`; the functions open PR #738 edits stay untouched. Tests: `test/vendor-invoice-v2-hub.test.mjs`.
