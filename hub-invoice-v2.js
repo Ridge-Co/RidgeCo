@@ -270,5 +270,5 @@ var HubInvoiceV2 = (function () {
     }).catch(function (e) { p.msg = '<span style="color:#b42318;font-weight:700">Not saved: ' + esc((e && e.message) || 'no connection') + '</span>'; drawPanel(k); });
   }
 
-  return { mountWO: mountWO, mountList: mountList, mountBillPanel: mountBillPanel, panelShown: panelShown, reviewCardHtml: reviewCardHtml, reviewResultHtml: reviewResultHtml, waitingReasons: waitingReasons, skipsOf: skipsOf, billPickable: billPickable, isWaiting: isWaiting, listed: listed };
+  return { mountWO: mountWO, mountList: mountList, mountBillPanel: mountBillPanel, panelShown: panelShown, reviewCardHtml: reviewCardHtml, reviewResultHtml: reviewResultHtml, waitingReasons: waitingReasons, skipsOf: skipsOf, billPickable: billPickable, isWaiting: isWaiting, listed: listed, needsV2: needsV2 };
 })();
