@@ -3,7 +3,7 @@
  "head_ref": "feat/q381-duplicate-property-sweep",
  "base_ref": "main",
  "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
- "head_sha": "a6d20c670b169371b6ea87e4546e59140cbf1691",
+ "head_sha": "9feb1a9c57ee8710bc7292530bf9d27886ec5bca",
  "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
   {
@@ -120,6 +120,12 @@
    "note": "not an indexed code file (compared at file level)"
   },
   {
+   "path": "test/property-toggles.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
    "path": "worker.js",
    "status": "M",
    "level": "function",
@@ -157,8 +163,8 @@
       19653
      ],
      "new_lines": [
-      19689,
-      19702
+      19692,
+      19706
      ]
     },
     {
@@ -166,8 +172,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19706,
-      19729
+      19710,
+      19742
      ]
     },
     {
@@ -184,8 +190,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19735,
-      19741
+      19748,
+      19754
      ]
     },
     {
@@ -193,8 +199,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19596,
-      19603
+      19598,
+      19605
      ]
     },
     {
@@ -202,8 +208,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19604,
-      19604
+      19606,
+      19606
      ]
     },
     {
@@ -211,8 +217,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19627,
-      19688
+      19630,
+      19691
      ]
     },
     {
@@ -223,8 +229,29 @@
       35556
      ],
      "new_lines": [
-      35555,
-      35567
+      35568,
+      35580
+     ]
+    },
+    {
+     "qualified": "propertyMergePlan",
+     "kind": "function",
+     "old_lines": [
+      35560,
+      35607
+     ],
+     "new_lines": [
+      35584,
+      35634
+     ]
+    },
+    {
+     "qualified": "propertyMergeTwinWarnings",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      35637,
+      35657
      ]
     },
     {
@@ -232,8 +259,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19615,
-      19625
+      19618,
+      19628
      ]
     },
     {
@@ -241,8 +268,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19606,
-      19612
+      19608,
+      19615
      ]
     }
    ],
@@ -254,14 +281,38 @@
     },
     {
      "side": "new",
-     "start": 22505,
-     "end": 22507
+     "start": 22518,
+     "end": 22520
     }
    ]
   }
  ],
  "conflicts_with_main": [],
  "trial_merges": [
+  {
+   "number": 746,
+   "head_sha": "1d3f80da007cd90d27fff8fe7d8e869567c58e13",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 744,
+   "head_sha": "6b6ec7779f77f02c45549f54db2cc61c110208ad",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 742,
+   "head_sha": "16caa04e38c6290395665a48fa73653054ec7139",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
   {
    "number": 738,
    "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
@@ -277,26 +328,6 @@
    "conflicted_with_main": [],
    "result": "clean",
    "caused_by_this_pr": []
-  },
-  {
-   "number": 730,
-   "head_sha": "f6c2971ee0d792530573783c12f363fc098c8fb2",
-   "conflicted_files": [
-    "apps-script/hub-scheduler/HubScheduler.gs",
-    "test/no-cron-anywhere.test.mjs",
-    "test/scheduler.test.mjs",
-    "worker.js"
-   ],
-   "conflicted_with_main": [
-    "apps-script/hub-scheduler/HubScheduler.gs",
-    "test/no-cron-anywhere.test.mjs",
-    "test/scheduler.test.mjs",
-    "worker.js"
-   ],
-   "result": "pre_existing",
-   "caused_by_this_pr": [
-    "worker.js"
-   ]
   },
   {
    "number": 728,
@@ -317,9 +348,17 @@
  ],
  "skipped_prs": [
   {
+   "number": 745,
+   "reason": "base is staging, not main"
+  },
+  {
+   "number": 743,
+   "reason": "base is staging, not main"
+  },
+  {
    "number": 741,
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T20:34:52.708Z"
+ "built_at": "2026-12-15T21:10:45.046Z"
 }
