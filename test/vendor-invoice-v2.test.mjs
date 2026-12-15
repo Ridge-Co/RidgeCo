@@ -66,7 +66,7 @@ t('check: no photos with only ONE skip is still blocked', keys(ck({ photos: { be
 t('check: one side may be skipped with reason + note', ck({ photos: { before: 0, after: 2 }, skip: { side: 'before', reason: 'hidden', note: 'under sink' } }).ok);
 t('check: skip without a note is refused', !ck({ photos: { before: 0, after: 2 }, skip: { side: 'before', reason: 'hidden', note: '' } }).ok);
 t('check: missing after photo blocks', keys(ck({ photos: { before: 1, after: 0 } })).includes('after'));
-t('check: after skipped on the WO counts', ck({ photos: { before: 1, after: 0 }, afterSkippedOnWO: true }).ok);
+t('check: after skipped on the WO counts', ck({ photos: { before: 1, after: 0 }, wo: { After_Photo_Skip: 'vendor' } }).ok);
 t('check: unreadable photo list blocks', keys(ck({ photos: null })).includes('photos_unreadable'));
 t('check: unreadable photo list with the flag passes and is recorded', (() => { const r = ck({ photos: null, photoCheckFailedFlag: true }); return r.ok && r.photoCheckFailed; })());
 t('check: own-money receipt needs its picture', keys(ck({ receipts: [{ id: 'R1', amount: 10, pay: 'reimburse', hasImage: false }] })).includes('receipt'));
