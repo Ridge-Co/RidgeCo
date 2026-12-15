@@ -2,9 +2,9 @@
  "pr": "740",
  "head_ref": "feat/q381-duplicate-property-sweep",
  "base_ref": "main",
- "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
- "head_sha": "2f0eb9038c0317887ee77d472ffa0a4807a21311",
- "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
+ "base_sha": "184d10c9420ee7b68d426aed107588aa21b5e401",
+ "head_sha": "a96877b614c27a42cc00cfc6d0846ebdf66b836d",
+ "merge_base": "184d10c9420ee7b68d426aed107588aa21b5e401",
  "files": [
   {
    "path": "context/notes/20261215-q381-duplicate-property-sweep.md",
@@ -140,23 +140,23 @@
      "kind": "method",
      "old_lines": [
       222,
-      1476
+      1478
      ],
      "new_lines": [
       222,
-      1477
+      1479
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 1116,
-       "end": 1116
+       "start": 1117,
+       "end": 1117
       },
       {
        "side": "new",
-       "start": 1116,
-       "end": 1117
+       "start": 1117,
+       "end": 1118
       }
      ]
     },
@@ -164,12 +164,12 @@
      "qualified": "adminDuplicateProperties",
      "kind": "function",
      "old_lines": [
-      19604,
-      19653
+      19606,
+      19655
      ],
      "new_lines": [
-      19692,
-      19706
+      19694,
+      19708
      ]
     },
     {
@@ -177,16 +177,16 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19710,
-      19742
+      19712,
+      19744
      ]
     },
     {
      "qualified": "adminMergeProperty",
      "kind": "function",
      "old_lines": [
-      19658,
-      19734
+      19660,
+      19736
      ],
      "new_lines": null
     },
@@ -195,8 +195,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19748,
-      19754
+      19750,
+      19756
      ]
     },
     {
@@ -204,8 +204,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19598,
-      19605
+      19600,
+      19607
      ]
     },
     {
@@ -213,8 +213,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19606,
-      19606
+      19608,
+      19608
      ]
     },
     {
@@ -222,32 +222,32 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19630,
-      19691
+      19632,
+      19693
      ]
     },
     {
      "qualified": "propertyMergeLoad",
      "kind": "function",
      "old_lines": [
-      35544,
-      35556
+      35550,
+      35562
      ],
      "new_lines": [
-      35568,
-      35580
+      35575,
+      35587
      ]
     },
     {
      "qualified": "propertyMergePlan",
      "kind": "function",
      "old_lines": [
-      35560,
-      35607
+      35566,
+      35613
      ],
      "new_lines": [
-      35584,
-      35634
+      35591,
+      35641
      ]
     },
     {
@@ -255,8 +255,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      35637,
-      35657
+      35644,
+      35664
      ]
     },
     {
@@ -264,8 +264,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19618,
-      19628
+      19620,
+      19630
      ]
     },
     {
@@ -273,21 +273,21 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19608,
-      19615
+      19610,
+      19617
      ]
     }
    ],
    "outside_functions": [
     {
      "side": "old",
-     "start": 19212,
-     "end": 19229
+     "start": 19214,
+     "end": 19231
     },
     {
      "side": "new",
-     "start": 22518,
-     "end": 22520
+     "start": 22520,
+     "end": 22523
     }
    ]
   }
@@ -295,16 +295,8 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
-   "number": 746,
-   "head_sha": "1d3f80da007cd90d27fff8fe7d8e869567c58e13",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
    "number": 744,
-   "head_sha": "6b6ec7779f77f02c45549f54db2cc61c110208ad",
+   "head_sha": "f9fec2528e9b23405a3961aa2c9a92e452372351",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -312,7 +304,7 @@
   },
   {
    "number": 742,
-   "head_sha": "16caa04e38c6290395665a48fa73653054ec7139",
+   "head_sha": "8723ca5590bead7d7bb1e213dc085df5c2a46e66",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -353,17 +345,13 @@
  ],
  "skipped_prs": [
   {
-   "number": 745,
+   "number": 749,
    "reason": "base is staging, not main"
   },
   {
    "number": 743,
    "reason": "base is staging, not main"
-  },
-  {
-   "number": 741,
-   "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T21:18:50.921Z"
+ "built_at": "2026-12-15T22:12:23.633Z"
 }
