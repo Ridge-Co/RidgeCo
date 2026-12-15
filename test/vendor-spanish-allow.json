@@ -63,5 +63,8 @@
  "Open-as-vendor link could not be read:",
  "Open-as-vendor view failed to draw:",
  "this vendor",
- "’s portal exactly as they do. Anything you save here is saved as them."
+ "’s portal exactly as they do. Anything you save here is saved as them.",
+ "no upload row",
+ "rcSheet is missing",
+ "vendor_invoice:"
 ]
