@@ -35615,6 +35615,7 @@ function propertyMergePlan({ headersByTab, rowsByTab, fromId, toId }) {
   const unitsMoving = (tabs.find(t => t.tab === 'Units') || { count: 0 }).count;
   const unitCountNow = Math.max(Number(to.Unit_Count) || 0, Number(from.Unit_Count) || 0, unitsMoving + (function () { let n = 0; for (let r = 1; r < uRaw.length; r++) if (String(uRaw[r][upc]) === String(toId)) n++; return n; })());
   warnings.push('Text that merely mentions the old address (notes, message text, descriptions) is not rewritten.');
+  propertyMergeTwinWarnings(rowsByTab, fromId, toId).forEach(w => warnings.push(w));
   const canon = JSON.stringify({ f: String(fromId), t: String(toId), tabs: tabs.filter(t => t.count).map(t => [t.tab, t.col, t.hits.map(h => [h.row, h.id, h.to])]), auto: fieldPlan.auto, conf: fieldPlan.conflicts.map(c => [c.col, c.from, c.to]), uc: unitCountNow });
   return { ok: blocks.length === 0, blocks, warnings, from: { id: String(fromId), address: from.Address || '', city: from.City || '' }, to: { id: String(toId), address: to.Address || '', city: to.City || '' }, fieldPlan, tabs, unknown, twins, total, unit_count_after: unitCountNow, canon };
 }
