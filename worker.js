@@ -4037,7 +4037,10 @@ async function addReceipt(env, body) {
       await ensureColumns(env, 'Attachments', ['Receipt_ID']);
       // Dec 15 2026 (vendor invoice v2 Job Log): the receipt photo was already uploaded through the background upload queue, which wrote its own
       // Attachments row. Link THAT row to this receipt instead of adding a second copy of the same picture to the job's gallery.
-      const _already = source_file_id ? (await fetchTab(env, 'Attachments')).find(a => String(a.WO_ID) === String(wo_id) && String(a.Drive_File_ID || '') === String(source_file_id) && String(a.Active || '').toUpperCase() !== 'FALSE') : null;
+      // Only for a vendor's own receipt whose photo came through the upload queue (the page says so with from_upload_queue); the Receipt
+      // Reconciler and every other caller keep adding their own gallery row exactly as before.
+      const _fromQueue = String(role || '') === 'vendor' && body.from_upload_queue === true;
+      const _already = (source_file_id && _fromQueue) ? (await fetchTab(env, 'Attachments')).find(a => String(a.WO_ID) === String(wo_id) && String(a.Drive_File_ID || '') === String(source_file_id) && String(a.Active || '').toUpperCase() !== 'FALSE') : null;
       if (_already) { if (!String(_already.Receipt_ID || '').trim()) await updateRowVerified(env, 'Attachments', _already.ID, { Receipt_ID: String(newId) }); }
       else await addRow(env, 'Attachments', {
         WO_ID: wo_id, File_Name: ((store || 'Receipt') + (date ? ' ' + date : '')).trim(),
