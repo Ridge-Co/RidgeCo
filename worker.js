@@ -37827,6 +37827,9 @@ async function hubTestWriteAllowed(env, path, body) {
     // Clear-only: the staging Config sheet can hold a stale token copied from another environment, and the
     // Config value outranks the env secret in qbAccessToken. Empty string only - never writes a token.
     if (_k === 'QB_REFRESH_TOKEN') return _b.value === '';
+    // Dec 15 2026 (vendor invoice v2 staging run): the staging token may switch v2 on ONLY for TEST- vendors (every id in the comma list
+    // must be a TEST- vendor; blank switches everyone off). This token never exists on production.
+    if (_k === 'vendor_invoice_v2') { for (const _id of String(_b.value || '').split(',').map(x => x.trim()).filter(Boolean)) { if (!(await isTestRecord(env, 'Vendors', _id))) return false; } return typeof _b.value === 'string'; }
     if (!['pricing_config', 'Access_Trade_Defaults', 'US_HOLIDAYS', 'STR_GUARD_FIXTURE', 'STR_GUARD_NOTIFIED'].includes(_k)) return false;
     if (_k === 'pricing_config') { try { return !!JSON.parse(String(_b.value || '')); } catch (_) { return false; } }   // silent-ok: an unreadable pricing_config value is refused, which is the intended result of this check
     return typeof _b.value === 'string' && _b.value.length < 5000;
