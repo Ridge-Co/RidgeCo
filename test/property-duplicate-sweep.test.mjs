@@ -33,7 +33,8 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; }; const eq = (a, b, m) 
 const CONSTS = ['PROPERTY_DUP_COLS', 'PROPERTY_MERGE_SKIP_FIELDS', 'PROPERTY_MERGE_BLOCK_IF_DIFFERENT', 'PROPERTY_REF_REGISTRY', 'PROPERTY_REF_IGNORE', 'PROPERTY_REF_COL_RE',
   'QB_ADDR_WORDS', 'DUP_PROPERTY_IGNORE_KEY', 'PROPERTY_SWEEP_HIDE_RE', 'PROPERTY_SWEEP_TEXT_RE', 'PROPERTY_MERGE_RETIRED_MSG', 'ppStr', 'ppIdx', 'ppRawObj', 'ppMergeView'];
 const FNS = ['propertyMergeFieldPlan', 'propertyRefTargets', 'propertyRefCellHits', 'propertyRefCellRepoint', 'propertyMergePlan', 'qbNormAddress', 'demoTrue', 'demoIsDemoRow', 'idColIndex',
-  'dupIgnorePairs', 'dupPairKey', 'propertySweepRedact', 'propertySweepKeeper', 'propertyDuplicateSweep', 'adminDuplicateProperties', 'adminMergePropertyRetired'];
+  'dupIgnorePairs', 'dupPairKey', 'propertySweepRedact', 'propertySweepKeeper', 'propertyDuplicateSweep', 'adminDuplicateProperties', 'adminMergePropertyRetired',
+  'propertyMergeTwinWarnings', 'adminDuplicatePropertiesIgnore', 'propertyMergeWrites', 'propertyMergeHandler'];
 function build(stubs) {
   const code = CONSTS.map(grabConst).join(';\n') + ';\n' + FNS.map(grab).join('\n');
   const names = Object.keys(stubs);
