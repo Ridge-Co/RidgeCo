@@ -14395,6 +14395,8 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
   if (vendorWantsSpanish(vendorRow)) await localizeVendorDescriptions(env, vendorRow, enriched);
   const _v2on = invoiceV2Listed(config && config.vendor_invoice_v2, vendorId);   // Dec 1 2026: the per-vendor switch rides on each job (D10); the login response is not touched
   enriched.forEach(w => { w.invoice_v2 = _v2on; });
+  // Dec 15 2026 (Brett): the number behind "Message Brett" / "Call Brett" on a v2 job, from Config vendor_contact_sms (blank = the office default).
+  if (_v2on) { const _sms = vendorContactSms(config); enriched.forEach(w => { w.contact_sms = _sms; }); }
   return json(enriched);
 }
 
