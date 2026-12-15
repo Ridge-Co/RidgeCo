@@ -13553,7 +13553,8 @@ function loadInvoiceReview() {
   Promise.all(prep).then(function() {
     return api('GET', '/vendor-bills?status=submitted');
   }).then(function(bills) {
-    _irBills = Array.isArray(bills) ? bills : [];
+    if (!Array.isArray(bills)) throw new Error((bills && bills.error) || 'unexpected answer');   // Dec 15 2026 (invoice v2 validator): never "No vendor bills pending review" on a failed read
+    _irBills = bills;
     // CAP-036 #14: bills flagged "Invoiced — Pending Info" sort to the TOP of the queue, so
     // whatever's blocking payment is the first thing Brett sees, not buried in the list.
     _irBills.sort(function(a, b) {
