@@ -19591,7 +19591,9 @@ async function adminMergeOwner(env, body) {
 // included: an inactive twin can still hold work orders (928 N Calvert St IDs 2 and 11 is that case), and its history is split.
 // Access codes are never in this output (C7): the report gets pasted around; the Cleanup tab shows them to an admin when picking.
 const DUP_PROPERTY_IGNORE_KEY = 'DUP_PROPERTY_IGNORE';   // Config: "2+11,5+7" = pairs Brett said are NOT duplicates
-const PROPERTY_SWEEP_HIDE_RE = /lock|door_?code|gate_?code|alarm|password|access|(^|_)pin$/i;
+const PROPERTY_SWEEP_HIDE_RE = /lock|door_?code|gate_?code|key_?code|combo|keypad|alarm|password|access|(^|_)pin$|(^|_)codes?$/i;
+// Free-text columns: the sweep says the two values differ but never repeats them (they can hold codes, phone numbers or tenant notes).
+const PROPERTY_SWEEP_TEXT_RE = /notes?$|comments?$|description|instructions|issues$|(^|_)memo$/i;
 // PURE. Config value -> Set of "a+b" (sorted) pair keys.
 function dupIgnorePairs(value) {
   const out = new Set();
