@@ -4141,8 +4141,14 @@ function renderSplitCards() {
 function loadSplitReassignRows(woId) {
   Promise.all([
     api('GET', '/time-entries?wo_id=' + encodeURIComponent(woId)).catch(function(){ return []; }),
-    api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(woId)).catch(function(){ return []; }),
+    api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(woId)).catch(function(e){ return { error: (e && e.message) || 'no connection' }; }),
   ]).then(function(results){
+    if (!Array.isArray(results[1])) {   // Dec 15 2026 (invoice v2 validator): a failed bills read is shown, never read as "no bills"
+      var w = document.getElementById('split-reassign-wrap'), rr = document.getElementById('split-reassign-rows');
+      _splitVendorBills = [];
+      if (w && rr) { w.style.display = ''; rr.innerHTML = '<div style="color:var(--danger);font-size:12px;padding:6px 0">Could not read the vendor bills on this job (' + esc((results[1] && results[1].error) || 'unexpected answer') + '). Hours and bills stay on the original work order; close Split and open it again to move them.</div>'; }
+      return;
+    }
     _splitTimeEntries = safeArray(results[0]).filter(function(t){ return t.Active !== 'FALSE'; });
     _splitVendorBills = safeArray(results[1]);
     renderSplitReassignOptions();
