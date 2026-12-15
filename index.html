@@ -9872,7 +9872,11 @@ function hubBillHtml(k, woId, wo) {
       esc(String(parseFloat(v.Hourly_Rate) || 0)) + '" data-vtype="' + esc(v.Vendor_Type || 'labor') + '">' + esc(nm) + (String(v.ID) === assigned ? ' (assigned)' : '') + '</option>';
   })).join('');
 
-  return '<div style="margin-top:14px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px" id="hubbill-' + k + '">' +
+  // Dec 15 2026 (vendor invoice v2, hub-invoice-v2.js): the "Waiting on Brett" review cards and v2 flags for this job sit just above this panel,
+  // and a vendor switched to v2 gets the four-step invoice inside it. Mounted once the HTML below is on the page.
+  setTimeout(function() { if (window.HubInvoiceV2) { HubInvoiceV2.mountWO(k, woId, wo); HubInvoiceV2.mountBillPanel(k, woId, wo); } }, 0);
+  return '<div id="hubv2-wo-' + k + '"></div>' +
+    '<div style="margin-top:14px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px" id="hubbill-' + k + '">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
       '<div style="color:var(--muted);font-size:11px;letter-spacing:.1em;text-transform:uppercase">🧾 ENTER A VENDOR BILL</div>' +
       '<button class="btn small" onclick="hubBillToggle(\'' + k + '\')" id="hubbill-toggle-' + k + '" ' +
