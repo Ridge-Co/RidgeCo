@@ -2119,6 +2119,7 @@ function loadVendorBillSummary(woId, idx) {
     var badge = document.getElementById('bill-badge-' + idx);
     var btn = document.getElementById('bill-btn-' + idx);
     if (!Array.isArray(bills)) throw new Error((bills && bills.error) || 'Unexpected response');
+    if (viOn(woId) && viShowBills(woId, idx, bills, wrap, badge, btn)) return;   // Dec 15 2026: a v2 invoice shows Waiting on Brett / Declined / Approved (vendor-invoice.js)
     if (!bills.length) {
       wrap.innerHTML = '';
       if (badge) badge.innerHTML = '';
