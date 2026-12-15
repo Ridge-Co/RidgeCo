@@ -33,6 +33,8 @@ An independent validator failed this PR on one money issue; all six items fixed 
 4. `billPhase`: any status other than ''/submitted (reviewed, paid, ...) is `locked` ("Message Brett to change this"). Test with paid.
 6. `invoiceV2Plan`: "WO not found" / "Vendor not found" now carry `error_es` and a code. Tests in e2e.
 (5 is the Hub, PR 3.)
+### Late requests: Message Brett number (Dec 15 2026, Brett)
+"Message Brett" is now always a real button: an sms: link plus a "Call Brett" tel: link ("Escribirle a Brett" / "Llamar a Brett") to the number in Config `vendor_contact_sms` (new key; blank = the office default). The Worker puts it on each v2 job as `contact_sms` in /vendor-workorders (non-v2 responses unchanged); the page falls back to the same default. Replaces the unset `RC.config.office_sms`. Test: portal test 9. Config key to add on staging/production when Brett wants a different number: `vendor_contact_sms`.
 
 ## FEATURE_LOG
 **[FL-20261215-vendor-invoice-v2-portal]** Vendor invoice v2 in the vendor portal: Job Log (visits with no dollar amounts, receipts with background photo upload, truck stock on the device) and the 4-step Create invoice, per vendor behind Config `vendor_invoice_v2` (OFF by default). Both photos skipped with reasons = waiting_review (Dec 15). Regression rules: the component never reads card ids; the old invoice window, MY TIME and PURCHASE RECEIPTS stay byte-identical for non-v2 vendors (`test/vendor-invoice-v2-snapshot.json`); one photo-skip reader per side (Worker and vendor-job-order.js). Tests: `test/vendor-invoice-v2-portal.test.mjs`, `test/vendor-invoice-v2.test.mjs`, `test/vendor-spanish.test.mjs`, `test/portal-money-firewall.test.mjs`.
