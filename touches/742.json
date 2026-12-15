@@ -3,7 +3,7 @@
  "head_ref": "feat/vendor-invoice-v2-portal",
  "base_ref": "main",
  "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
- "head_sha": "f5a9556ddb5bc54e7020182fe1e3b441bb655d9b",
+ "head_sha": "b2b1a1e5e1feeff661ddbfe672ff74eb41b403f5",
  "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
   {
@@ -20,6 +20,12 @@
   },
   {
    "path": "test/portal-money-firewall.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2-e2e.test.mjs",
    "status": "M",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
@@ -462,5 +468,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T21:25:52.012Z"
+ "built_at": "2026-12-15T21:26:44.807Z"
 }
