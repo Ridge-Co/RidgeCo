@@ -163,6 +163,23 @@ t('flat double tap returns the first bill (no second payable bill)', r.status ==
 const flatBill = rowsOf('Vendor_Bills').find(b => b.WO_ID === 'WO-2' && b.Active !== 'FALSE');
 r = await call('POST', '/vendor-bill/replace', V1, Object.assign(flatB({ Flat_Rate: '250' }), { bill_id: flatBill.ID }));
 t('lowering a flat amount edits in place', r.status === 200 && rowsOf('Vendor_Bills').find(b => b.ID === flatBill.ID).Total === '250.00', r.json);
+// Dec 15 2026 (validator): one live v2 invoice per vendor per job; a second NEW one is refused (edit the one you have)
+r = await call('POST', '/vendor-bill/add', V1, flatB({ Flat_Rate: '280' }));
+t('a second new flat invoice on the same job is refused 409 with Spanish', r.status === 409 && r.json.code === 'v2_bill_exists' && r.json.bill_id === flatBill.ID && /edit/i.test(r.json.error) && /edítela/.test(r.json.error_es || ''), r.json);
+t('still one live invoice on WO-2', rowsOf('Vendor_Bills').filter(b => b.WO_ID === 'WO-2' && b.Active !== 'FALSE').length === 1);
+r = await call('POST', '/vendor-bill/add', SECRET, flatB({ WO_ID: 'WO-404' }));   // the hub path (a vendor is stopped earlier by the WO scope check)
+t('WO not found answers in Spanish too', r.status === 404 && r.json.code === 'wo_not_found' && r.json.error_es, r.json);
+{ const was = store.cfg().vendor_invoice_v2; store.setCfg('vendor_invoice_v2', was + ',V404');
+r = await call('POST', '/vendor-bill/add', SECRET, flatB({ Vendor_ID: 'V404' }));
+store.setCfg('vendor_invoice_v2', was); }
+t('Vendor not found answers in Spanish too', r.status === 404 && r.json.code === 'vendor_not_found' && r.json.error_es, r.json);
+// a failed bills read is an error, never an empty list that reads as "no invoice yet"
+store.failWhen = (m, p) => m === 'GET' && /Vendor_Bills/.test(p);
+r = await call('GET', '/vendor-bills?wo_id=WO-2', SECRET);
+store.failWhen = null;
+t('a failed /vendor-bills read is a 500 with error + error_es, not []', r.status === 500 && !Array.isArray(r.json) && r.json.code === 'vendor_bills_unreadable' && r.json.error_es, r);
+r = await call('GET', '/vendor-bills?wo_id=WO-2', SECRET);
+t('the next read works again', r.status === 200 && Array.isArray(r.json) && r.json.length >= 1, r.json);
 r = await call('POST', '/time-entry/add', V1, { wo_id: 'WO-1', entered_by: 'Vee One', entered_by_id: 'V1', role: 'vendor', start_datetime: '2026-11-22T14:00:00Z', duration_minutes_raw: 60, invoice_description: 'Checked the valve', billable: 'TRUE', hourly_rate: 900 });
 t('a v2 vendor cannot set their own pay rate', r.status === 200 && Number(r.json.hourly_rate) === 50, r.json);
 // receipt cap
