@@ -50,4 +50,13 @@ Companion actions included: undo for "not a duplicate" (List again); retry butto
 - Pre-pick: if the keeper cannot be picked in the Cleanup tab, a visible message says so (no silent wrong pick).
 
 ## Late requests
-None yet.
+Validator fixes (independent review, Dec 15 2026, before Brett's merge), all on this PR with tests (`V1`-`V5` in `test/property-duplicate-sweep.test.mjs`):
+1. `propertyMergePlan` blocks a merge INTO an inactive property ("The building you are merging into is turned off. Turn it back on first, or merge the other way.").
+   Covers hidden_unmerged plans in the sweep and the Cleanup-tab preview/apply (apply returns 409, writes nothing).
+2. Sweep hides more access columns (key code, keycode, combo, keypad, lockbox, any `_code` column) and never echoes free-text values (Notes, comments,
+   description, instructions, issues): conflicts say "differs", auto values say "(text, not shown)".
+3. `/admin/duplicate-properties/not-duplicate` refuses IDs that are not real properties (404) or contain a comma, plus sign or space (400); re-reads Config
+   immediately before writing and applies the change on top of what is there, then reads back (a lost save is a visible 500 + P2).
+4. Sweep and not-duplicate error handlers still return their plain 500 if `ppFail` itself throws.
+5. Each merge plan warns (does not block) when both properties are enrolled in the same maintenance plan or list the same kind of equipment in the same unit.
+New gate default worth keeping: a merge/move target must be active; and any report that may be pasted around never repeats free-text or code columns.
