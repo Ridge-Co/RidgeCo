@@ -1113,7 +1113,8 @@ const _hubWorkerCore = {
         if (path === '/property/notice')          return await sendPropertyNotice(env, body);
         if (path === '/admin/fix-pins')           return await adminFixPins(env, body);
         if (path === '/admin/fix-stale-tenants')  return await adminFixStaleTenants(env, body);
-        if (path === '/admin/merge-property')     return await adminMergeProperty(env, body);
+        if (path === '/admin/merge-property')     return await adminMergePropertyRetired(env, body);   // retired Dec 15 2026: 410 + telemetry, never a partial merge
+        if (path === '/admin/duplicate-properties/not-duplicate') return await adminDuplicatePropertiesIgnore(env, body);   // admin only (not in ROLE_SCOPES); Config DUP_PROPERTY_IGNORE
         if (path === '/admin/merge-owner')        return await adminMergeOwner(env, body);
         if (path === '/admin/owner-to-user')      return await adminOwnerToUser(env, body);
         if (path === '/admin/migrate-trades')     return await adminMigrateTrades(env, body);
