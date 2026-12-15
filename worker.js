@@ -19642,7 +19642,8 @@ function propertyDuplicateSweep({ headersByTab, rowsByTab, ignore }) {
     const tr = rowsByTab[t.tab] || [], ci = (tr[0] || []).indexOf(t.col);
     for (let r = 1; r < tr.length; r++) {
       const v = String(tr[r][ci] == null ? '' : tr[r][ci]).trim(); if (!v) continue;
-      const ids = t.mode === 'list' ? Array.from(new Set(v.split(',').map(s => s.trim()).filter(Boolean))) : [v];
+      const ids = t.mode === 'list' ? Array.from(new Set(v.split(',').map(s => s.trim()).filter(Boolean)))
+        : t.mode === 'targets' ? Array.from(new Set((propertyRefTargetsCell(v) || []).filter(x => x && x.p).map(x => String(x.p)))) : [v];
       for (const id of ids) { const m = (refCounts[id] = refCounts[id] || {}); m[t.tab] = (m[t.tab] || 0) + 1; }
     }
   }
