@@ -182,6 +182,9 @@ r = await call('GET', '/vendor-bills?wo_id=WO-2', SECRET);
 t('the next read works again', r.status === 200 && Array.isArray(r.json) && r.json.length >= 1, r.json);
 r = await call('POST', '/time-entry/add', V1, { wo_id: 'WO-1', entered_by: 'Vee One', entered_by_id: 'V1', role: 'vendor', start_datetime: '2026-11-22T14:00:00Z', duration_minutes_raw: 60, invoice_description: 'Checked the valve', billable: 'TRUE', hourly_rate: 900 });
 t('a v2 vendor cannot set their own pay rate', r.status === 200 && Number(r.json.hourly_rate) === 50, r.json);
+r = await call('POST', '/time-entry/add', V1, { wo_id: 'WO-1', entered_by: 'Vee One', entered_by_id: 'V1', role: 'vendor', duration_minutes_raw: 30, date: '2026-12-10', invoice_description: 'TEST quick visit on an earlier day', billable: 'TRUE' });
+{ const te = rowsOf('Time_Entries').find(e => e.Invoice_Description === 'TEST quick visit on an earlier day');
+  t('a quick-duration visit keeps the day the vendor picked (Work_Date)', r.status === 200 && te && te.Work_Date === '2026-12-10' && te.Start_DateTime === '', te); }
 // receipt cap
 r = await call('POST', '/receipt/add', V1, { wo_id: 'WO-1', amount: 30, receipt_total: 20, description: 'x', store: 'HD', date: '2026-11-16', added_by: 'Vee One', added_by_id: 'V1', role: 'vendor', payment_source: 'company_card' });
 t('charge over the receipt total is refused with Spanish', r.status === 422 && r.json.error_es, r.json);
