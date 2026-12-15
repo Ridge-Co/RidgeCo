@@ -22521,6 +22521,9 @@ const PROPERTY_REF_REGISTRY = [
   // (Hub_Property_ID, written when a booking is linked to a Hub property) all hold Properties IDs. Before this, any of them blocked a merge as unknown.
   { tab: 'Asset_Registry', col: 'Property_ID' }, { tab: 'PM_Enrollments', col: 'Property_ID' }, { tab: 'Receipt_Rules', col: 'Property_ID' }, { tab: 'Insp_Bookings', col: 'Hub_Property_ID' },
   { tab: 'Asset_Recalls', col: 'Property_ID' },   // #257: copied from the asset's Asset_Registry row, so it is a Properties ID and moves with it
+  // Recurring work order templates (and maintenance-plan visits, which write them): Targets is a JSON list [{p:<property id>, u:<unit id>}].
+  // Found on staging Dec 15 2026: a merge left the template posting visits to the hidden property. mode 'targets' re-points p in place.
+  { tab: 'WO_Templates', col: 'Targets', mode: 'targets' },
   { tab: 'Master_Keys', col: 'Property_IDs', mode: 'list' }, { tab: 'Owners', col: 'Tenant_WO_Property_IDs', mode: 'list' }, { tab: 'Vendors', col: 'Billing_Property_Access', mode: 'list' },
 ];
 const PROPERTY_REF_IGNORE = [
