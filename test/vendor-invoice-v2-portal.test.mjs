@@ -385,3 +385,22 @@ test('viOpenInvoice: nothing cached -> asks /vendor-bills first; a failed read s
   c = mk([{ ID: 'B2', Status: 'paid', Estimate_Items_JSON: '[]', Active: 'TRUE' }]); await c.viOpenInvoice('W1'); await flush();
   assert.equal(opened.length, 2, 'a paid invoice is locked'); assert.ok(toasts.includes('Message Brett to change this.'));
 });
+
+// ── 9. "Message Brett" goes to the number in Config vendor_contact_sms (Dec 15 2026) ───────────
+test('Message Brett / Call Brett: sms: and tel: links to the job\'s contact_sms, default when blank; Worker reads Config vendor_contact_sms', () => {
+  const sb = sandbox('en');
+  const c = stubContainer();
+  sb.VI.renderBillState(c, [{ ID: 'B1', Status: 'waiting_review', Estimate_Items_JSON: '[]', Total: '80' }], { ID: 'W1', contact_sms: '+1 (410) 555-0100' });
+  assert.ok(c.innerHTML.includes('href="sms:+14105550100?body=') && c.innerHTML.includes('href="tel:+14105550100"') && c.innerHTML.includes('Call Brett'), c.innerHTML);
+  const d = stubContainer();
+  sb.VI.renderBillState(d, [{ ID: 'B1', Status: 'waiting_review', Estimate_Items_JSON: '[]', Total: '80' }], { ID: 'W1' });
+  assert.ok(d.innerHTML.includes('href="sms:+14439617927?body=') && d.innerHTML.includes('href="tel:+14439617927"'));
+  const es = sandbox('es'), e = stubContainer();
+  es.VI.renderBillState(e, [{ ID: 'B1', Status: 'waiting_review', Estimate_Items_JSON: '[]', Total: '80' }], { ID: 'W1' });
+  assert.ok(e.innerHTML.includes('Escribirle a Brett') && e.innerHTML.includes('Llamar a Brett'));
+  const fn = new Function(grab(wsrc, 'function vendorContactSms(').replace('VENDOR_CONTACT_SMS_DEFAULT', "'+14439617927'") + '; return vendorContactSms;')();
+  assert.equal(fn({ vendor_contact_sms: '' }), '+14439617927');
+  assert.equal(fn({ vendor_contact_sms: '410-555-0100' }), '4105550100');
+  assert.equal(fn(null), '+14439617927');
+  assert.ok(/if \(_v2on\) \{ const _sms = vendorContactSms\(config\);/.test(wsrc), 'only v2 jobs carry the number (non-v2 responses unchanged)');
+});
