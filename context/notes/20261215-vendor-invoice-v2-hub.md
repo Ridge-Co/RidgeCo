@@ -1,0 +1,29 @@
+# Vendor invoice v2, PR 3 of 3: the Hub (review card, Needs Attention, invoice builder, v2 bill entry) — Dec 15 2026 — PR #744 into main, head `feat/vendor-invoice-v2-hub` (stacked on `feat/vendor-invoice-v2-portal`, PR #742, which was cut from main tip 3f8ac6e4), merged: no
+
+Brief: `context/VENDOR_INVOICE_V2_BUILD_BRIEF_v1.0.md` (PR 3 section) plus Brett's Dec 15 update on Ops_Build_Queue row 382. **Stacked on PR #742 (unmerged):** merge #742 first; this PR then shows only its own changes.
+
+## CURRENT
+- New `hub-invoice-v2.js` (loaded by index.html and failures.html after `vendor-invoice.js`, whose pure helpers it reuses so the Hub and the portal add up an invoice the same way).
+- **Work order:** above "Enter a vendor bill", a "Waiting on Brett" card for every v2 invoice that waits: why (flat price above the estimate, total above the most the job may cost, own-money receipts on a flat job, **Both photos skipped** with both reasons), the vendor's reason, what they did, and Approve / Decline with a note (calls `/vendor-bill/review`, PR 1). The result says whether the vendor was texted; a text that did not go out is shown in red and is not retried. Also on the work order: a declined invoice and your note, "Photos were not checked" (the vendor used Send anyway), and one receipt photo charged on several jobs for more than its total.
+- **Needs Attention (failures.html):** "Vendor invoices waiting on you (n)" at the top, same card, same buttons.
+- **Invoice builder:** a bill that is Waiting on Brett or Declined is never priced (`loadVendorBillForInvoice` skips it and says why). Hours and receipts linked to a v2 bill were already not offered (PR 1: `Billed_Bill_ID`, `/receipts-billed`).
+- **Enter a vendor bill:** when the vendor picked is in Config `vendor_invoice_v2`, the old fields are hidden and a four-section panel built from that vendor's Job Log takes their place (1 are they done, 2 hourly from their visits or flat with estimate Done ticks, 3 their receipts + truck stock, 4 review). Save posts a v2 hub bill (`Entered_By: hub`, `invoice_v2: true`); a refusal shows the red list and a **Save anyway** button (`save_anyway`, PR 1). Brett's own entries never wait on himself (PR 1). Builder's call: only for v2 vendors; everyone else keeps today's form. Nothing is read until the panel is opened.
+- Not touched (open PR #738 edits them): `openWODetail`, `renderIRCard`, `voidVendorBill`, `invRefreshMemoDefault` (test pins them to main).
+- Staging twin: test-only PR (see PR #744), not the path to main; not merged by this session. Not verified: staging run (twin not merged by this session), the Hub screens in the real index.html in a browser (the review card and Needs Attention list were rendered in Chromium at 412 and 1366 from a mock page with the real scripts), real SMS on a decision.
+
+## Pre-build gate
+Shapes: ui write money message role.
+- A1-A4: Hub page (12px allowed for dense cells); review card buttons 44px, note box 16px. `ui-check.mjs index.html failures.html` PASS.
+- B9 / B13: one vendor text per decision is PR 1's `/vendor-bill/review`; this PR only shows the result, loudly when it failed.
+- B27 where else: work order, Needs Attention, invoice builder: all three in this PR.
+- C9 GATED. Brett merges.
+Companion actions included: decline needs a note (the vendor reads it), Save anyway, failed-text warning, Retry on every failed load.
+
+## Late requests
+(none yet)
+
+## FEATURE_LOG
+**[FL-20261215-vendor-invoice-v2-hub]** Hub side of vendor invoice v2: review card (Approve / Decline with note, both photo-skip reasons shown, failed vendor text shown) on the work order and in Needs Attention; waiting / declined bills never priced by the invoice builder; v2 bill entry with Save anyway. Regression rules: `HubInvoiceV2.billPickable` gates `loadVendorBillForInvoice`; the functions open PR #738 edits stay untouched. Tests: `test/vendor-invoice-v2-hub.test.mjs`.
+
+## Silent-failure check
+Every load shows what failed with Retry (never an empty box that reads as "nothing waiting"); a decision that did not save says "Not saved ... Nothing was sent"; a decision whose text failed says so in red; the one `silent-ok` is an unreadable Photo_Skip_JSON cell, which is shown to Brett as its raw text. `node scripts/silent-failure-lint.mjs`: pass, none new.
