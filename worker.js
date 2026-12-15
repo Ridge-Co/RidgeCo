@@ -19584,55 +19584,148 @@ async function adminMergeOwner(env, body) {
                 note: `Owner ${fromId} is deactivated, not deleted — the row is still in the sheet.` });
 }
 
-async function adminDuplicateProperties(env) {
-  const properties = await fetchTab(env, 'Properties');
-  const live = properties.filter(p => p.Active !== 'FALSE');
-
-  // Group on address AND city. Same street number and name in two different towns is a
-  // realistic shape in a Baltimore-area portfolio, and presenting those as duplicates with
-  // a proposed keeper is how you'd merge two genuinely different buildings.
+// GET /admin/duplicate-properties   (Dec 15 2026, P0 of Tracked Service Items; read-only, writes nothing)
+// The sweep now uses EXACTLY the same view of the sheet as the merge (propertyMergeLoad + the pure propertyMergePlan), so the counts
+// Brett reads in the report are the counts the Cleanup tab's Preview will show. One fresh load (1 metadata read + 2 batch reads),
+// no per-tab loop. Rows already merged (Merge_Log filled) and demo rows are left out. Inactive rows that were never merged ARE
+// included: an inactive twin can still hold work orders (928 N Calvert St IDs 2 and 11 is that case), and its history is split.
+// Access codes are never in this output (C7): the report gets pasted around; the Cleanup tab shows them to an admin when picking.
+const DUP_PROPERTY_IGNORE_KEY = 'DUP_PROPERTY_IGNORE';   // Config: "2+11,5+7" = pairs Brett said are NOT duplicates
+const PROPERTY_SWEEP_HIDE_RE = /lock|door_?code|gate_?code|alarm|password|access|(^|_)pin$/i;
+// PURE. Config value -> Set of "a+b" (sorted) pair keys.
+function dupIgnorePairs(value) {
+  const out = new Set();
+  for (const tok of String(value == null ? '' : value).split(/[,;\s]+/)) {
+    const ids = tok.split('+').map(s => s.trim()).filter(Boolean);
+    if (ids.length === 2 && ids[0] !== ids[1]) out.add(dupPairKey(ids[0], ids[1]));
+  }
+  return out;
+}
+function dupPairKey(a, b) { const x = [String(a), String(b)].sort(); return x[0] + '+' + x[1]; }
+// PURE. Drop access-code values from a merge view (auto values and conflict values), keep the column names so Brett still sees a pick is needed.
+function propertySweepRedact(view) {
+  const hide = c => PROPERTY_SWEEP_HIDE_RE.test(String(c || ''));
+  const v = Object.assign({}, view);
+  v.auto = (view.auto || []).map(a => hide(a.col) ? { col: a.col, value: '(hidden: access info)' } : a);
+  v.conflicts = (view.conflicts || []).map(c => hide(c.col) ? { col: c.col, from: '(hidden: access info)', to: '(hidden: access info)' } : c);
+  return v;
+}
+// PURE. Proposed keeper: an active row first (never merge a live building into a hidden one), then the row linked to QuickBooks,
+// then the row with the most references, then the lower ID. Returns { id, reason }.
+function propertySweepKeeper(rows) {
+  const idCmp = (a, b) => { const na = Number(a), nb = Number(b); return (isFinite(na) && isFinite(nb) && String(a).trim() !== '' && String(b).trim() !== '') ? na - nb : String(a).localeCompare(String(b)); };
+  const sorted = rows.slice().sort((a, b) => (b.active - a.active) || ((b.qb_linked === 'yes') - (a.qb_linked === 'yes')) || (b.total_refs - a.total_refs) || idCmp(a.id, b.id));
+  const k = sorted[0], r = sorted[1];
+  let reason;
+  if (r && k.active !== r.active) reason = 'the only active row';
+  else if (r && (k.qb_linked === 'yes') !== (r.qb_linked === 'yes')) reason = 'linked to QuickBooks';
+  else if (r && k.total_refs !== r.total_refs) reason = 'most linked records (' + k.total_refs + ' vs ' + r.total_refs + ')';
+  else reason = 'lower ID (everything else is a tie)';
+  return { id: k.id, reason };
+}
+// PURE. The whole report from already-loaded sheet data. headersByTab/rowsByTab come from propertyMergeLoad.
+function propertyDuplicateSweep({ headersByTab, rowsByTab, ignore }) {
+  const raw = rowsByTab.Properties || [];
+  if (!raw.length || !(raw[0] || []).length) throw new Error('the Properties tab came back empty');
+  const hdr = raw[0], idc = idColIndex(hdr);
+  const objs = raw.slice(1).map(r => { const o = {}; hdr.forEach((k, i) => { o[k] = r[i] == null ? '' : String(r[i]); }); return o; })
+    .filter(o => ppStr(o[hdr[idc]] || o.ID) && !demoIsDemoRow(o));
+  const refs = propertyRefTargets(headersByTab);
+  // One pass per reference column builds id -> count, instead of re-scanning every tab for every row.
+  const refCounts = {}, unkCounts = {};
+  for (const t of refs.targets) {
+    const tr = rowsByTab[t.tab] || [], ci = (tr[0] || []).indexOf(t.col);
+    for (let r = 1; r < tr.length; r++) {
+      const v = String(tr[r][ci] == null ? '' : tr[r][ci]).trim(); if (!v) continue;
+      const ids = t.mode === 'list' ? Array.from(new Set(v.split(',').map(s => s.trim()).filter(Boolean))) : [v];
+      for (const id of ids) { const m = (refCounts[id] = refCounts[id] || {}); m[t.tab] = (m[t.tab] || 0) + 1; }
+    }
+  }
+  for (const u of refs.unknown) {
+    const tr = rowsByTab[u.tab] || [], ci = (tr[0] || []).indexOf(u.col);
+    for (let r = 1; r < tr.length; r++) for (const id of new Set(String(tr[r][ci] == null ? '' : tr[r][ci]).split(/[,\s;|]+/).filter(Boolean))) {
+      const k = u.tab + '.' + u.col, m = (unkCounts[id] = unkCounts[id] || {}); m[k] = (m[k] || 0) + 1;
+    }
+  }
+  const tabsChecked = Array.from(new Set(refs.targets.map(t => t.tab)));
+  const rowInfo = p => {
+    const id = ppStr(p.ID), c = refCounts[id] || {}, counts = {}; let total = 0;
+    for (const tab of tabsChecked) { counts[tab] = c[tab] || 0; total += counts[tab]; }
+    const u = unkCounts[id] || {};
+    return { id, address: p.Address || '', city: p.City || '', active: String(p.Active).toUpperCase() !== 'FALSE', owner_id: ppStr(p.Owner_ID),
+      qb_linked: ppStr(p.QBO_Customer_ID) ? 'yes' : 'no', unit_count_field: ppStr(p.Unit_Count), duplicate_of: ppStr(p.Duplicate_Of),
+      refs: counts, total_refs: total, unknown_columns: Object.keys(u).map(k => ({ tab: k.split('.')[0], col: k.slice(k.indexOf('.') + 1), count: u[k] })) };
+  };
+  const planView = (fromId, toId) => propertySweepRedact(ppMergeView(propertyMergePlan({ headersByTab, rowsByTab, fromId, toId })));
+  // Rows already merged, or marked as a duplicate (listed under hidden_unmerged with a plan into what they were marked against), are not grouped again.
+  const cands = objs.filter(o => !ppStr(o.Merge_Log) && !ppStr(o.Duplicate_Of));
   const groups = {};
-  for (const p of live) {
-    const addr = qbNormAddress(p.Address || '');
-    if (!addr) continue;
+  for (const p of cands) {
+    const addr = qbNormAddress(p.Address || ''); if (!addr) continue;
     const key = addr + '|' + qbNormAddress(p.City || '');
     (groups[key] = groups[key] || []).push(p);
   }
-  const dupeKeys = Object.keys(groups).filter(k => groups[k].length > 1);
-  if (!dupeKeys.length) return json({ success: true, duplicates: [] });
-
-  // Only read the reference tabs when there's actually something to report on.
-  const refData = {};
-  for (const ref of PROPERTY_REFS) {
-    if (refData[ref.tab] !== undefined) continue;
-    // A tab that doesn't exist holds no references — that's an answer, not a failure.
-    // Only a genuine read error is unknown, and that's what null means here.
-    try { refData[ref.tab] = await fetchTab(env, ref.tab); }
-    catch (e) { refData[ref.tab] = isMissingTabError(e) ? [] : null; }
+  const ign = ignore || new Set();
+  const duplicates = [], ignored_groups = [];
+  for (const key of Object.keys(groups)) {
+    const g = groups[key];
+    if (g.length < 2 || !g.some(p => String(p.Active).toUpperCase() !== 'FALSE')) continue;
+    const ids = g.map(p => ppStr(p.ID));
+    let allIgnored = true;
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) if (!ign.has(dupPairKey(ids[i], ids[j]))) allIgnored = false;
+    if (allIgnored) { ignored_groups.push({ address: g[0].Address || '', ids }); continue; }
+    const rows = g.map(rowInfo);
+    const keeper = propertySweepKeeper(rows);
+    const plans = rows.filter(r => r.id !== keeper.id).map(r => Object.assign({ from_id: r.id, to_id: keeper.id }, planView(r.id, keeper.id)));
+    duplicates.push({ address: g[0].Address || '', city: g[0].City || '', rows, proposed_keeper: keeper.id, keeper_reason: keeper.reason, plans });
   }
+  // Hidden with "Mark as duplicate" but never merged: hidden from lists, yet everything still points at it (10b.1).
+  const hidden_unmerged = objs.filter(o => ppStr(o.Duplicate_Of) && !ppStr(o.Merge_Log)).map(o => {
+    const r = rowInfo(o);
+    return Object.assign(r, { plan: Object.assign({ from_id: r.id, to_id: r.duplicate_of }, planView(r.id, r.duplicate_of)) });
+  });
+  return { duplicates, hidden_unmerged, ignored_groups, tabs_checked: tabsChecked.length, scan_error: '' };
+}
+async function adminDuplicateProperties(env) {
+  let report;
+  try {
+    const loaded = await propertyMergeLoad(env, ['Config']);
+    const cfgRow = (loaded.rowsByTab.Config || []).find(r => String(r[0] || '').trim() === DUP_PROPERTY_IGNORE_KEY);
+    report = propertyDuplicateSweep({ headersByTab: loaded.headersByTab, rowsByTab: loaded.rowsByTab, ignore: dupIgnorePairs(cfgRow ? cfgRow[1] : '') });
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await ppFail(env, 'property_duplicate_sweep', 'Properties', 'duplicate property sweep could not read the sheet: ' + msg, 'P2');
+    // Never "duplicates: []" on a read error: that would read as "no duplicates" (B32).
+    return json({ success: false, error: 'Could not check for duplicate properties: ' + msg + '. This does NOT mean there are none. Try again in a minute.', scan_error: msg }, 500);
+  }
+  return json(Object.assign({ success: true }, report));
+}
 
-  const duplicates = dupeKeys.map(key => ({
-    address: groups[key][0].Address,
-    rows: groups[key].map(p => {
-      const counts = {}; let total = 0;
-      for (const ref of PROPERTY_REFS) {
-        const rows = refData[ref.tab];
-        if (!rows) { counts[ref.tab] = null; continue; }   // unreadable, not zero
-        const n = rows.filter(r => String(r[ref.col] || '') === String(p.ID) && r.Active !== 'FALSE').length;
-        counts[ref.tab] = n; total += n;
-      }
-      return {
-        id: p.ID,
-        unit_count_field: p.Unit_Count || '',
-        owner_id: p.Owner_ID || '',
-        lockbox: p.Lockbox_Code || '',
-        qb_id: p.QBO_Customer_ID || '',
-        refs: counts,
-        total_refs: total,
-      };
-    }),
-  }));
-  return json({ success: true, duplicates });
+// POST /admin/duplicate-properties/not-duplicate { ids:[a,b], undo? }   Remembers (or forgets) Brett's "not a duplicate" answer in Config
+// DUP_PROPERTY_IGNORE so the sweep stops listing that pair. Nothing about either property changes. Read back after writing.
+async function adminDuplicatePropertiesIgnore(env, body) {
+  const ids = Array.isArray(body && body.ids) ? body.ids.map(ppStr).filter(Boolean) : [];
+  if (ids.length < 2) return json({ error: 'ids (two or more property IDs) required' }, 400);
+  const undo = body.undo === true;
+  try {
+    // Read Config directly (throws on a read error): fetchConfig answers {} on a failed read, and writing back from {} would wipe every earlier answer.
+    const readKey = async () => { const d = await sheetsRequest(env, 'GET', '/values/Config'); const row = ((d && d.values) || []).find(r => String(r[0] || '').trim() === DUP_PROPERTY_IGNORE_KEY); return row ? row[1] : ''; };
+    const pairs = dupIgnorePairs(await readKey());
+    const want = [];
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) want.push(dupPairKey(ids[i], ids[j]));
+    want.forEach(k => { if (undo) pairs.delete(k); else pairs.add(k); });
+    const value = Array.from(pairs).sort().join(',');
+    const res = await setConfigKey(env, { key: DUP_PROPERTY_IGNORE_KEY, value });
+    if (res && res.status && res.status >= 400) throw new Error('Config write refused (' + res.status + ')');
+    const back = dupIgnorePairs(await readKey());
+    if (want.some(k => back.has(k) === undo)) throw new Error('Config did not keep the change');
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await ppFail(env, 'property_duplicate_ignore', 'Properties ' + ids.join('+'), 'could not save the "not a duplicate" answer for ' + ids.join(', ') + ': ' + msg, 'P2');
+    return json({ ok: false, error: 'Not saved: ' + msg }, 500);
+  }
+  await ppAudit(env, 'property_duplicate_ignore', (undo ? 'undo ' : '') + 'ids=' + ids.join(','));
+  return json({ ok: true, ids, undo, note: undo ? 'The sweep will list these again.' : 'The sweep will stop listing these as duplicates. Nothing about either property changed.' });
 }
 
 // POST /admin/merge-property: RETIRED Dec 15 2026. The old merge moved only 9 tabs, skipped inactive rows, counted a row it could not
