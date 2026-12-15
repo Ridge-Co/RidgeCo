@@ -1,0 +1,319 @@
+{
+ "pr": "740",
+ "head_ref": "feat/q381-duplicate-property-sweep",
+ "base_ref": "main",
+ "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
+ "head_sha": "7a4b4506fbefa65417480154dda2f16023fc0185",
+ "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
+ "files": [
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "checkDuplicateProperties",
+     "kind": "function",
+     "old_lines": [
+      19336,
+      19370
+     ],
+     "new_lines": [
+      19366,
+      19398
+     ]
+    },
+    {
+     "qualified": "dupSweepNotDuplicate",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19411,
+      19417
+     ]
+    },
+    {
+     "qualified": "dupSweepOpenMerge",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19400,
+      19410
+     ]
+    },
+    {
+     "qualified": "dupSweepPlanHtml",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19356,
+      19365
+     ]
+    },
+    {
+     "qualified": "dupSweepRowHtml",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19340,
+      19355
+     ]
+    },
+    {
+     "qualified": "mergeProperty",
+     "kind": "function",
+     "old_lines": [
+      19372,
+      19397
+     ],
+     "new_lines": null
+    },
+    {
+     "qualified": "openPropertyDetail",
+     "kind": "function",
+     "old_lines": [
+      5047,
+      5058
+     ],
+     "new_lines": [
+      5047,
+      5058
+     ]
+    },
+    {
+     "qualified": "pdPickerFill",
+     "kind": "function",
+     "old_lines": [
+      5319,
+      5329
+     ],
+     "new_lines": [
+      5319,
+      5330
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 960,
+     "end": 960
+    }
+   ]
+  },
+  {
+   "path": "test/property-duplicate-sweep.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/property-ref-registry.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1476
+     ],
+     "new_lines": [
+      222,
+      1477
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1116,
+       "end": 1116
+      },
+      {
+       "side": "new",
+       "start": 1116,
+       "end": 1117
+      }
+     ]
+    },
+    {
+     "qualified": "adminDuplicateProperties",
+     "kind": "function",
+     "old_lines": [
+      19604,
+      19653
+     ],
+     "new_lines": [
+      19689,
+      19702
+     ]
+    },
+    {
+     "qualified": "adminDuplicatePropertiesIgnore",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19706,
+      19729
+     ]
+    },
+    {
+     "qualified": "adminMergeProperty",
+     "kind": "function",
+     "old_lines": [
+      19658,
+      19734
+     ],
+     "new_lines": null
+    },
+    {
+     "qualified": "adminMergePropertyRetired",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19735,
+      19741
+     ]
+    },
+    {
+     "qualified": "dupIgnorePairs",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19596,
+      19603
+     ]
+    },
+    {
+     "qualified": "dupPairKey",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19604,
+      19604
+     ]
+    },
+    {
+     "qualified": "propertyDuplicateSweep",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19627,
+      19688
+     ]
+    },
+    {
+     "qualified": "propertyMergeLoad",
+     "kind": "function",
+     "old_lines": [
+      35544,
+      35556
+     ],
+     "new_lines": [
+      35555,
+      35567
+     ]
+    },
+    {
+     "qualified": "propertySweepKeeper",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19615,
+      19625
+     ]
+    },
+    {
+     "qualified": "propertySweepRedact",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      19606,
+      19612
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "old",
+     "start": 19212,
+     "end": 19229
+    },
+    {
+     "side": "new",
+     "start": 22505,
+     "end": 22507
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 738,
+   "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 735,
+   "head_sha": "b51b95558b4a928ba942dae99a5ad72da48af833",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 730,
+   "head_sha": "f6c2971ee0d792530573783c12f363fc098c8fb2",
+   "conflicted_files": [
+    "apps-script/hub-scheduler/HubScheduler.gs",
+    "test/no-cron-anywhere.test.mjs",
+    "test/scheduler.test.mjs",
+    "worker.js"
+   ],
+   "conflicted_with_main": [
+    "apps-script/hub-scheduler/HubScheduler.gs",
+    "test/no-cron-anywhere.test.mjs",
+    "test/scheduler.test.mjs",
+    "worker.js"
+   ],
+   "result": "pre_existing",
+   "caused_by_this_pr": [
+    "worker.js"
+   ]
+  },
+  {
+   "number": 728,
+   "head_sha": "c01ac76e4efff0e9d038797ecf80186fd052d8c8",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 717,
+   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [
+  {
+   "number": 741,
+   "reason": "base is staging, not main"
+  }
+ ],
+ "built_at": "2026-12-15T20:34:13.274Z"
+}
