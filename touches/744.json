@@ -3,7 +3,7 @@
  "head_ref": "feat/vendor-invoice-v2-hub",
  "base_ref": "main",
  "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
- "head_sha": "ce67c7ab9fed555950c31845295c879bb8538f6e",
+ "head_sha": "6b6ec7779f77f02c45549f54db2cc61c110208ad",
  "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
   {
@@ -107,6 +107,11 @@
      "side": "new",
      "start": 326,
      "end": 327
+    },
+    {
+     "side": "new",
+     "start": 16919,
+     "end": 16919
     }
    ]
   },
@@ -536,5 +541,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T20:53:08.941Z"
+ "built_at": "2026-12-15T20:58:02.062Z"
 }
