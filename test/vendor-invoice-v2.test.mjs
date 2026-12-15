@@ -55,7 +55,8 @@ t('compute: flat ignores hours', c2.total === 400 && c2.labor === 0 && c2.hours 
 
 // check
 const good = { type: 'hourly', total: 100, jobDone: true, openChecklist: [], photos: { before: 1, after: 1 }, description: 'Replaced the kitchen faucet', receipts: [], entryCount: 1, rateMissing: false, ceiling: 0 };
-const ck = (o) => F.invoiceV2Check(Object.assign({}, good, o));
+// Dec 15 2026: skips go through the one reader (photoSkipsRead); a test may give { skip } (bill body) and { wo } (work order fields).
+const ck = (o) => { const x = Object.assign({}, good, o); x.skips = F.photoSkipsRead(x.wo || {}, x.skip || null); return F.invoiceV2Check(x); };
 const keys = (r) => r.missing.map(m => m.key);
 t('check: a clean hourly invoice passes', ck({}).ok && !ck({}).needsReview);
 t('check: job must be complete', keys(ck({ jobDone: false })).includes('complete'));
