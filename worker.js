@@ -22520,6 +22520,7 @@ const PROPERTY_REF_REGISTRY = [
   // Dec 15 2026 (P0 tracked service items): the asset list, maintenance-plan enrollments, receipt "Always" rules and inspection bookings
   // (Hub_Property_ID, written when a booking is linked to a Hub property) all hold Properties IDs. Before this, any of them blocked a merge as unknown.
   { tab: 'Asset_Registry', col: 'Property_ID' }, { tab: 'PM_Enrollments', col: 'Property_ID' }, { tab: 'Receipt_Rules', col: 'Property_ID' }, { tab: 'Insp_Bookings', col: 'Hub_Property_ID' },
+  { tab: 'Asset_Recalls', col: 'Property_ID' },   // #257: copied from the asset's Asset_Registry row, so it is a Properties ID and moves with it
   { tab: 'Master_Keys', col: 'Property_IDs', mode: 'list' }, { tab: 'Owners', col: 'Tenant_WO_Property_IDs', mode: 'list' }, { tab: 'Vendors', col: 'Billing_Property_Access', mode: 'list' },
 ];
 const PROPERTY_REF_IGNORE = [
