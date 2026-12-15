@@ -404,3 +404,10 @@ test('Message Brett / Call Brett: sms: and tel: links to the job\'s contact_sms,
   assert.equal(fn(null), '+14439617927');
   assert.ok(/if \(_v2on\) \{ const _sms = vendorContactSms\(config\);/.test(wsrc), 'only v2 jobs carry the number (non-v2 responses unchanged)');
 });
+
+// ── 10. a quick-duration visit shows the day the vendor picked (staging run, Dec 15 2026) ──────────
+test('visits: Work_Date (quick-duration visit) is the visit day, not the day it was typed in', () => {
+  const sb = sandbox('en');
+  const v = sb.VI.freeVisits([{ ID: 'T9', WO_ID: 'W1', Role: 'vendor', Entered_By_ID: 'V9', Duration_Minutes: '60', Work_Date: '2026-12-10', Created_Date: '2026-12-15T22:30:00Z', Billed_Bill_ID: '' }], '');
+  assert.equal(v[0].day, '2026-12-10');
+});
