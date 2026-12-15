@@ -10939,7 +10939,15 @@ function loadVendorBillForInvoice(k) {
       return;
     }
     // Ignore voided bills, and bill against the newest live one.
-    var live = bills.filter(function(b) { return b.Active !== 'FALSE'; });
+    // Dec 15 2026 (vendor invoice v2): a bill Waiting on Brett or Declined is not priced here (approve it on the work order first).
+    var live = bills.filter(function(b) { return b.Active !== 'FALSE' && (!window.HubInvoiceV2 || HubInvoiceV2.billPickable(b)); });
+    var held = bills.filter(function(b) { return b.Active !== 'FALSE' && window.HubInvoiceV2 && !HubInvoiceV2.billPickable(b); });
+    if (!live.length && held.length) {
+      el.innerHTML = invNoBillHtml(k, held.some(HubInvoiceV2.isWaiting) ? 'The vendor\'s invoice is waiting on your review. Approve or decline it on the work order first.' : 'The vendor\'s invoice was declined. It can be invoiced once they resend it and it is approved.');
+      _invBill[k] = null;
+      invLoadStatus(k);
+      return;
+    }
     if (!live.length) {
       el.innerHTML = invNoBillHtml(k, 'Every bill on this job is voided.');
       _invBill[k] = null;
