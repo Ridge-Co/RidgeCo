@@ -132,6 +132,7 @@ function saveTok(){const v=document.getElementById('tok').value.trim();if(!v)ret
 async function load(){
   if(!TOKEN) return noToken();
   document.getElementById('tokbar').style.display='none';
+  if(window.HubInvoiceV2) HubInvoiceV2.mountList(document.getElementById('hubv2-waiting'));   // Dec 15 2026: vendor invoices waiting on Brett (approve / decline here too)
   const all=document.getElementById('showAll').checked;
   try{
     DATA=await api('GET','/failures/open'+(all?'?all=1':''));
