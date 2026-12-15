@@ -1950,7 +1950,25 @@ function viShowBills(woId, idx, bills, wrap, badge, btn) {
 }
 // "Send invoice" / "Submit Invoice" on a v2 job: a v2 invoice already on the job is opened for editing (replace in place), never a second one.
 function viOpenInvoice(woId) {
-  var b = (window._vendorBillCache || {})[woId], ph = b ? VendorInvoice.billPhase(b) : 'none';
+  var say = function(m) { if (window.rcToast) rcToast(m); else toast(m, 'info'); };
+  var cached = (window._vendorBillCache || {})[woId];
+  if (cached) return viOpenWith(woId, cached);
+  // Dec 15 2026 (validator): nothing cached is NOT proof there is no invoice (the card may not have loaded yet, or its read failed).
+  // Ask the Worker first; if that read fails, say so with a Retry and do not open the form, so a second invoice is never started blind.
+  var vendorId = (window.session && session.vendor_id) ? String(session.vendor_id) : '', idx = viIdx(woId);
+  return api('/vendor-bills?wo_id=' + woId + '&vendor_id=' + vendorId).then(function(bills) {
+    if (!Array.isArray(bills)) throw new Error((bills && (LANG === 'es' && bills.error_es || bills.error)) || 'Unexpected response');
+    var v2 = bills.filter(function(x) { var ph = VendorInvoice.billPhase(x); return ph !== 'old' && ph !== 'none'; });
+    if (v2.length) { window._vendorBillCache = window._vendorBillCache || {}; window._vendorBillCache[woId] = v2[v2.length - 1]; }
+    viOpenWith(woId, v2.length ? v2[v2.length - 1] : null);
+  }).catch(function(e) {
+    console.error('viOpenInvoice', e);
+    showLoadFailed('bill-summary-' + idx, 'invoice status — check before submitting an invoice so it is not sent twice', e && e.message, function() { loadVendorBillSummary(woId, idx); }, woId);
+    say(t('Could not load') + ': ' + t('invoice status — check before submitting an invoice so it is not sent twice') + '. ' + t('Retry'));
+  });
+}
+function viOpenWith(woId, b) {
+  var ph = b ? VendorInvoice.billPhase(b) : 'none';
   var say = function(m) { if (window.rcToast) rcToast(m); else toast(m, 'info'); };
   if (ph === 'locked') { say(t('Message Brett to change this.')); return; }
   if (ph === 'waiting') { say(t('Brett will look at this invoice before it is paid. You will get a text when he decides.')); return; }   // Waiting on Brett: no actions but Message Brett
