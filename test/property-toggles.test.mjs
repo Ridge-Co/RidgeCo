@@ -301,7 +301,7 @@ function makeWorld(db, hooks = {}) {
   const consts = ['PP_TOGGLE_COLS', 'PP_SYSTEM_COLS', 'PROPERTY_INFO_GROUPS', 'PP_UNIT_FIELDS', 'PP_UNIT_NEW_COLS', 'ppStr', 'ppIdx', 'ppOwnerName', 'ppFail', 'ppAudit', 'ppSheetRange', 'ppRawObj', 'ppMergeView'];
   const code = consts.map(grabConst).join('\n') + '\n' + names.map(grab).join('\n');
   const stubNames = Object.keys(stubs);
-  const API = new Function('stubs', 'P', 'const { ' + stubNames.join(', ') + ' } = stubs;\nconst { PROPERTY_TOGGLES, propToggleDef, propToggleRaw, propToggleOn, propToggleStates, ownerToggleApplyPlan, propertyMergeFieldPlan, propertyMergeWrites, propertyRefTargets, propertyRefCellHits, propertyRefCellRepoint, PROPERTY_DUP_COLS, smsGatePreview, propertyOwnerEmailOn } = P;\nconst isStaging = () => false;\n' + code + '\nreturn { ' + names.join(', ') + ' };')(stubs, P);
+  const API = new Function('stubs', 'P', 'const { ' + stubNames.join(', ') + ' } = stubs;\nconst { PROPERTY_TOGGLES, propToggleDef, propToggleRaw, propToggleOn, propToggleStates, ownerToggleApplyPlan, propertyMergeFieldPlan, propertyMergeWrites, propertyRefTargets, propertyRefTargetsCell, propertyRefCellHits, propertyRefCellRepoint, PROPERTY_DUP_COLS, smsGatePreview, propertyOwnerEmailOn } = P;\nconst isStaging = () => false;\n' + code + '\nreturn { ' + names.join(', ') + ' };')(stubs, P);
   return { API, db, failures, telemetry, batchWrites, fake };
 }
 const freshDb = () => ({
