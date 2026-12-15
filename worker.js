@@ -19740,7 +19740,7 @@ async function adminMergePropertyRetired(env, body) {
   try {
     await logTelemetry(env, { Source: 'worker', Job_Type: 'property_merge_old_path', Skill_Or_Endpoint: '/admin/merge-property', Success: 'FALSE',
       Notes: 'Retired merge path called (from_id=' + ppStr(body && body.from_id) + ' to_id=' + ppStr(body && body.to_id) + '). Refused with 410; nothing changed. A Hub page open since before Dec 15 2026 probably needs a reload.' });
-  } catch (_) { /* silent-ok: the 410 below still tells the caller; logTelemetry already routes FALSE rows to reportFailure */ }
+  } catch (_) { }   // silent-ok: the 410 below still tells the caller; logTelemetry already routes FALSE rows to reportFailure
   return json({ error: PROPERTY_MERGE_RETIRED_MSG, retired: true }, 410);
 }
 
