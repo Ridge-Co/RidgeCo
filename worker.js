@@ -4035,7 +4035,11 @@ async function addReceipt(env, body) {
   if (wo_id && newId && (source_file_id || source_file_url)) {
     try {
       await ensureColumns(env, 'Attachments', ['Receipt_ID']);
-      await addRow(env, 'Attachments', {
+      // Dec 15 2026 (vendor invoice v2 Job Log): the receipt photo was already uploaded through the background upload queue, which wrote its own
+      // Attachments row. Link THAT row to this receipt instead of adding a second copy of the same picture to the job's gallery.
+      const _already = source_file_id ? (await fetchTab(env, 'Attachments')).find(a => String(a.WO_ID) === String(wo_id) && String(a.Drive_File_ID || '') === String(source_file_id) && String(a.Active || '').toUpperCase() !== 'FALSE') : null;
+      if (_already) { if (!String(_already.Receipt_ID || '').trim()) await updateRowVerified(env, 'Attachments', _already.ID, { Receipt_ID: String(newId) }); }
+      else await addRow(env, 'Attachments', {
         WO_ID: wo_id, File_Name: ((store || 'Receipt') + (date ? ' ' + date : '')).trim(),
         File_Type: 'receipt', Drive_File_ID: source_file_id || '', Drive_URL: source_file_url || '',
         Mime_Type: '', Receipt_ID: String(newId),
