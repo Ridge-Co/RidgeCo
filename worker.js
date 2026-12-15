@@ -16311,7 +16311,10 @@ async function listVendorBills(env, url, callerRole) {
     if (woId)     results = results.filter(b => b.WO_ID     === woId);
     if (vendorId) results = results.filter(b => b.Vendor_ID === vendorId);
     return json(vendorBillsOut(results, callerRole));
-  } catch(e) { return json([]); }
+  } catch(e) {   // Dec 15 2026 (validator): a failed read is an error the page shows, never an empty list that reads as "no invoice yet" (which invites a second one)
+    await softFail(env, 'listVendorBills', e, { severity: 'P1', ref: woId || vendorId || statusFilter, source: 'read', context: 'the vendor bills list could not be read' });
+    return json({ error: 'The invoices list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de facturas. Recargue e intente de nuevo.', code: 'vendor_bills_unreadable' }, 500);
+  }
 }
 
 // GET /vendor-bills/truck-stock — Brett, Sep 2026: "I need to be able to review all truck
