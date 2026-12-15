@@ -57,6 +57,9 @@ A (extend snippets) rejected; **B (one tracked-item system, phased) chosen**; C 
 - P5 later: owner history, auto-post, dispatch agent.
 Tests: property item done on one unit counts for the building; one-time item absent next issue at that unit, present at another; replaced appliance brings one-time items back; Complete and billing refused while unresolved; not-done reappears; no "not present"/na when equipment known present or item is safety; reported-missing keeps returning until confirmed; later plate photo flips a confirmed-absent unit and flags; tier boundaries; dryer vent clears the seasonal visit; safety item can't be removed by owner setting; property beats owner beats item; Due view read failure shows an error.
 
+## Pre-build gate
+Planning pack only (no code in this PR). Shapes for the build: `record` `list` `ui` `endpoint` `write` `photo` `role` `money-adjacent`; GATED. Each phase brief (P0, P1a, P1) carries its own gate walk; see Continuous Improvement project `claude/tracked-items-brief-*-dec15.md`.
+
 ## 9. Words
 Items / the list, package, waiting list / waiting here, walkthrough, required (safety), reported missing, Due view, ride along.
 
