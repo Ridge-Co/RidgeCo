@@ -46,6 +46,9 @@ const baseStubs = () => ({
   ppFail: async (env, where, ref, message, severity) => { rec.fails.push({ where, ref, message, severity }); },
   logTelemetry: async (env, r) => { rec.telemetry.push(r); },
   propertyMergeLoad: async () => { throw new Error('not stubbed'); },
+  sheetsRequest: async () => { throw new Error('not stubbed'); }, setConfigKey: async () => { throw new Error('not stubbed'); }, fetchTab: async () => [],
+  ppAudit: async () => {}, fuSha256: async s => 'H' + String(s).length, ensureColumns: async () => { throw new Error('must not write'); },
+  updateRowVerified: async () => { throw new Error('must not write'); }, ppWriteCells: async () => { throw new Error('must not write'); }, invalidateTabCache: () => {}, etTodayISO: () => '2026-12-15',
 });
 const W = build(baseStubs());
 
