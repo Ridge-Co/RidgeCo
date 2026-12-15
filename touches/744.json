@@ -3,7 +3,7 @@
  "head_ref": "feat/vendor-invoice-v2-hub",
  "base_ref": "main",
  "base_sha": "184d10c9420ee7b68d426aed107588aa21b5e401",
- "head_sha": "ab4437c7a76ae8056a4613c0000d35faa3bba30d",
+ "head_sha": "1a3585f4c1531c33592036d69005adad2a195aa6",
  "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
   {
@@ -433,6 +433,31 @@
      ]
     },
     {
+     "qualified": "hubTestWriteAllowed",
+     "kind": "function",
+     "old_lines": [
+      37152,
+      37877
+     ],
+     "new_lines": [
+      37225,
+      37953
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 37756,
+       "end": 37756
+      },
+      {
+       "side": "new",
+       "start": 37830,
+       "end": 37832
+      }
+     ]
+    },
+    {
      "qualified": "invoiceV2Add",
      "kind": "function",
      "old_lines": [
@@ -565,7 +590,7 @@
  "trial_merges": [
   {
    "number": 742,
-   "head_sha": "6fdebc62ebe449b6e697dc68351759f15d724624",
+   "head_sha": "e4bb3acaba3646d2c65134d4f8d3ce1b28bb258f",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -573,7 +598,7 @@
   },
   {
    "number": 740,
-   "head_sha": "2f0eb9038c0317887ee77d472ffa0a4807a21311",
+   "head_sha": "38280f9dc9e4ca4281ca0176a0457f8d219773d9",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -618,5 +643,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T22:09:35.978Z"
+ "built_at": "2026-12-15T22:11:31.439Z"
 }
