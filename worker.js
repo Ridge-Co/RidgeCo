@@ -19730,10 +19730,11 @@ async function adminDuplicatePropertiesIgnore(env, body) {
     const res = await setConfigKey(env, { key: DUP_PROPERTY_IGNORE_KEY, value });
     if (res && res.status && res.status >= 400) throw new Error('Config write refused (' + res.status + ')');
     const back = dupIgnorePairs(await readKey());
-    if (want.some(k => back.has(k) === undo)) throw new Error('Config did not keep the change');
+    if (want.some(k => back.has(k) === undo)) throw new Error('Config did not keep the change (someone else may have saved at the same moment). Try again.');
   } catch (e) {
     const msg = String((e && e.message) || e).slice(0, 300);
-    await ppFail(env, 'property_duplicate_ignore', 'Properties ' + ids.join('+'), 'could not save the "not a duplicate" answer for ' + ids.join(', ') + ': ' + msg, 'P2');
+    try { await ppFail(env, 'property_duplicate_ignore', 'Properties ' + ids.join('+'), 'could not save the "not a duplicate" answer for ' + ids.join(', ') + ': ' + msg, 'P2'); }
+    catch (_) { }   // silent-ok: the 500 below still tells the caller nothing was saved
     return json({ ok: false, error: 'Not saved: ' + msg }, 500);
   }
   await ppAudit(env, 'property_duplicate_ignore', (undo ? 'undo ' : '') + 'ids=' + ids.join(','));
