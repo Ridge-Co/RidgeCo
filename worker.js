@@ -15690,9 +15690,9 @@ async function invoiceV2Plan(env, body, replaceBill) {
   if (type !== 'hourly' && type !== 'flat') return { response: invoiceV2Refuse(422, 'bill_type', 'Choose Hourly or Flat.', 'Elija Por hora o Precio fijo.') };
   const [wos, vendors, estimates, entries, receipts, bills] = await fetchTabs(env, ['Work_Orders', 'Vendors', 'Estimates', 'Time_Entries', 'Receipts', 'Vendor_Bills']);
   const wo = findWO(wos, woId);
-  if (!wo) return { response: json({ error: 'WO not found' }, 404) };
+  if (!wo) return { response: invoiceV2Refuse(404, 'wo_not_found', 'This work order was not found. Reload the page.', 'No se encontró esta orden de trabajo. Recargue la página.') };
   const vendor = vendors.find(v => String(v.ID) === vendorId);
-  if (!vendor) return { response: json({ error: 'Vendor not found' }, 404) };
+  if (!vendor) return { response: invoiceV2Refuse(404, 'vendor_not_found', 'Your vendor record was not found. Message Brett.', 'No se encontró su registro de contratista. Escríbale a Brett.') };
   const selfId = replaceBill ? String(replaceBill.ID) : '';
   const wantT = parseIdList(body.time_entry_ids), wantR = parseIdList(body.receipt_ids);
   const liveOther = bills.filter(b => String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.ID) !== selfId);
