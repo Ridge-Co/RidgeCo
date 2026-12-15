@@ -106,8 +106,9 @@ var HubInvoiceV2 = (function () {
         bills.filter(function (b) { return String(b.Active || '').toUpperCase() !== 'FALSE' && !isWaiting(b) && String(b.Photo_Check_Failed || '').toUpperCase() === 'TRUE'; }).forEach(function (b) {
           html += '<div style="margin-top:10px;background:#fdecea;border:1px solid #b42318;border-radius:8px;padding:10px;font-size:13px;color:#b42318"><b>Photos were not checked</b> on invoice ' + esc(b.ID) + ' from ' + esc(b.Vendor_Name || b.Vendor_ID) + ' (the vendor used Send anyway).</div>';
         });
-        if (!Array.isArray(rcs)) html += '<div style="margin-top:10px;color:#b42318;font-size:13px">The receipts list could not be read, so the shared-photo check did not run. ' + esc((rcs && rcs.error) || '') + '</div>';
-        else {
+        if (cfgErr && !v2 && String(wo.Vendor_ID || '').trim()) html += '<div style="margin-top:10px;color:#b42318;font-size:13px">Could not read which vendors use the new invoice (' + esc(cfgErr) + '), so only invoices already on this job were checked.</div>';
+        if (v2 && !Array.isArray(rcs)) html += '<div style="margin-top:10px;color:#b42318;font-size:13px">The receipts list could not be read, so the shared-photo check did not run. ' + esc((rcs && rcs.error) || '') + '</div>';
+        else if (v2) {   // the shared-photo check only runs where a v2 invoice can be
           var seen = {};
           rcs.forEach(function (rc) {
             (Array.isArray(rc.Shared_Photo_Warning) ? rc.Shared_Photo_Warning : rc.Shared_Photo_Warning ? [rc.Shared_Photo_Warning] : []).forEach(function (w) {
