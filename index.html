@@ -10935,6 +10935,10 @@ function loadVendorBillForInvoice(k) {
   var el = document.getElementById('inv-vendor-breakdown-' + k);
   if (!el) return;
   api('GET', '/vendor-bills?wo_id=' + woId).then(function(bills) {
+    if (!Array.isArray(bills)) {   // Dec 15 2026 (invoice v2 validator): a failed read is not "No bill on this job yet"
+      el.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read the vendor bills for this job: ' + esc((bills && bills.error) || 'unexpected answer') + ' <button type="button" class="btn small" onclick="loadVendorBillForInvoice(\'' + esc(k) + '\')">Retry</button></div>';
+      return;
+    }
     // Whatever the answer, it's now known — the time section stays quiet until it is.
     _invBillLoaded[woId] = true;
     setTimeout(function() { hubTimeRenderNextStep(woId); }, 0);
