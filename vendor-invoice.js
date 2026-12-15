@@ -54,7 +54,7 @@ var VendorInvoice = (function () {
   function isOff(x) { return String((x && x.Active) || '').toUpperCase() === 'FALSE'; }
   function idList(v) { return String(v == null ? '' : v).split(',').map(function (s) { return s.trim(); }).filter(Boolean); }
   function fmtMinutes(m) { m = Math.round(parseFloat(m) || 0); var h = Math.floor(m / 60), mn = m % 60; return h > 0 ? h + 'h' + (mn ? ' ' + mn + 'm' : '') : mn + 'm'; }
-  function dayOf(e) { return String((e && (e.Start_DateTime || e.Date || e.Created_Date)) || '').slice(0, 10); }
+  function dayOf(e) { return String((e && (e.Start_DateTime || e.Work_Date || e.Date || e.Created_Date)) || '').slice(0, 10); }   // Work_Date: the day picked for a quick-duration visit
   function fmtDay(iso) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || '')); if (!m) return '';
     var d = new Date(+m[1], +m[2] - 1, +m[3]);
