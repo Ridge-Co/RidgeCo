@@ -9887,10 +9887,11 @@ function hubBillHtml(k, woId, wo) {
     '</div>' +
     '<div id="hubbill-form-' + k + '" style="display:none">' +
 
-      '<div style="margin-bottom:8px">' +
+      '<div style="margin-bottom:8px" class="hubv2-keep">' +
         '<label style="font-size:10px;color:var(--muted);display:block;margin-bottom:3px">BILLING AS</label>' +
         '<select id="hb-vendor-' + k + '" onchange="hubBillVendorChanged(\'' + k + '\')" style="width:100%;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:6px;border-radius:4px;font-family:var(--font);font-size:12px">' + opts + '</select>' +
       '</div>' +
+      '<div id="hubv2-bill-' + k + '" class="hubv2-keep"></div>' +
 
       '<div style="margin-bottom:8px">' +
         '<label style="font-size:10px;color:var(--muted);display:block;margin-bottom:3px">HOW THIS GETS PAID</label>' +
