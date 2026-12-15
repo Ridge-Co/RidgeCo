@@ -35536,7 +35536,7 @@ async function propertyMergeLoad(env, extraTabs) {
   const headersByTab = {};
   titles.forEach((t, i) => { headersByTab[t] = ((hd.valueRanges || [])[i] && hd.valueRanges[i].values && hd.valueRanges[i].values[0]) || []; });
   const refs = propertyRefTargets(headersByTab);
-  const need = Array.from(new Set(refs.targets.map(x => x.tab).concat(refs.unknown.map(x => x.tab), ['Properties', 'Units'])));
+  const need = Array.from(new Set(refs.targets.map(x => x.tab).concat(refs.unknown.map(x => x.tab), ['Properties', 'Units'], (extraTabs || []).filter(t => titles.includes(t)))));
   const data = await sheetsRequest(env, 'GET', '/values:batchGet?' + need.map(t => 'ranges=' + ppSheetRange(t)).join('&'));
   const rowsByTab = {}; need.forEach((t, i) => { rowsByTab[t] = ((data.valueRanges || [])[i] && data.valueRanges[i].values) || []; });
   return { headersByTab, rowsByTab };
