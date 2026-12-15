@@ -957,7 +957,7 @@ window.addEventListener('pageshow', function(e){
         <div class="dl-tool" data-tool="fix-pins" data-kind="careful"><button type="button" class="btn small danger dl-tool-btn" onclick="runAdminTool('fix-pins')">🔑 Fix PINs + Phones</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Standardize phone numbers and replace badly formatted PINs for vendors, owners and tenants.</p><p class="dl-kind careful">Careful: changes live data right away. No preview.</p></div>
         <div class="dl-tool" data-tool="stale-tenants" data-kind="fix"><button type="button" class="btn small dl-tool-btn" onclick="checkStaleTenants(false)">🏠 Check Units for Moved-Out Tenants</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">List units still naming a tenant who left, then clear them if you agree.</p><p class="dl-kind fix">Fixes data. Shows you first, then asks.</p></div>
         <div class="dl-tool" data-tool="migrate-trades" data-kind="fix"><button type="button" class="btn small dl-tool-btn" onclick="migrateTrades(false)">🔧 Update Old Trade Names</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Rename old trade names (like Electric to Electrical) so filters find old jobs.</p><p class="dl-kind fix">Fixes data. Shows you first, then asks.</p></div>
-        <div class="dl-tool" data-tool="dup-properties" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateProperties()">🏢 Find Duplicate Properties</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Spot the same address entered twice. Merging asks first.</p></div>
+        <div class="dl-tool" data-tool="dup-properties" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateProperties()">🏢 Find Duplicate Properties</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Spot the same address entered twice. Preview opens the property's Cleanup tab.</p></div>
         <div class="dl-tool" data-tool="dup-owners" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateOwners()">👤 Find Duplicate Owners</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Spot the same owner entered twice. Merging asks first.</p></div>
         <div class="dl-tool" data-tool="dup-tenants" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateContacts('tenant',this)">🏠 Find Duplicate Tenants</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Look only: shows tenants who may be entered twice. Nothing is changed.</p></div>
         <div class="dl-tool" data-tool="dup-vendors" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateContacts('vendor',this)">🔧 Find Duplicate Vendors</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Look only: shows vendors who may be entered twice. Nothing is changed.</p></div>
@@ -5054,7 +5054,7 @@ function openPropertyDetail(id, tab){
   document.getElementById('pd-body').innerHTML='<div class="loading"><span class="spinner"></span>Loading…</div>';
   pdRenderTabs();
   openModal('modal-prop-detail');
-  pdLoad();
+  return pdLoad();
 }
 function pdLoad(){
   var id=PD.id;
@@ -5322,6 +5322,7 @@ function pdPickerFill(kind){
   var cur=PD.pick[kind] || (kind==='merge' && PD.data.duplicate.of) || '';
   var list=PD.data.candidates.filter(function(c){ return !q || String(c.id)===String(cur) || (c.address+' '+c.city+' #'+c.id).toLowerCase().indexOf(q)>=0; });
   var shown=list.slice(0,40);
+  if(cur && !shown.some(function(c){ return String(c.id)===String(cur); })){ var cc=list.find(function(c){ return String(c.id)===String(cur); }); if(cc) shown.unshift(cc); }
   sel.innerHTML='<option value="">— choose a property —</option>'+shown.map(function(c){
     return '<option value="'+esc(c.id)+'"'+(String(c.id)===String(cur)?' selected':'')+'>#'+esc(c.id)+' · '+esc(c.address)+(c.city?', '+esc(c.city):'')+(c.active?'':' (hidden)')+'</option>';
   }).join('')+(list.length>40 ? '<option value="" disabled>… '+(list.length-40)+' more, keep typing to narrow</option>' : '');
@@ -16898,7 +16899,7 @@ function qbSendRows(rows, btn, statusEl, heldBack) {
         <input type="text" id="eo-two-propids" placeholder="e.g. 14, 27"></div>
       <div class="form-group full"><label>Message shown on a job this owner has claimed as their own <span style="font-weight:normal;color:var(--muted)">— e.g. "Check your Buildium portal" or a phone number</span></label>
         <textarea id="eo-held-note" placeholder="Shown to the tenant instead of the usual Ridge Co contact." style="min-height:56px;resize:vertical"></textarea></div>
-      <div class="form-group full"><label>Approval limit (not-to-exceed) $ <span style="font-weight:normal;color:var(--muted)">— jobs at or under this amount can go ahead without asking this owner. Blank = no limit set.</span></label>
+      <div class="form-group full"><label>Approval limit (not-to-exceed) $ <span style="font-weight:normal;color:var(--muted);text-transform:none;letter-spacing:normal">— jobs at or under this amount can go ahead without asking this owner. Blank = no limit set.</span></label>
         <input type="text" id="eo-nte" inputmode="decimal" placeholder="e.g. 500" style="font-size:16px">
         <div id="eo-nte-hist" style="font-size:12px;color:var(--muted);margin-top:4px"></div></div>
     </div>
@@ -19333,67 +19334,86 @@ function mergeOwner(fromId, toId, apply) {
   }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; });
 }
 
+// Dec 15 2026 (P0 tracked service items): the sweep report. Read-only. Each "Preview" opens the duplicate's Cleanup tab with the
+// proposed keeper already picked and runs the same preview the merge uses, so the numbers match. The old one-tap "Do it" merge is gone
+// (POST /admin/merge-property now answers 410). Access codes are never shown here.
+function dupSweepRowHtml(r, keeperId, reason) {
+  var refs = Object.keys(r.refs || {}).filter(function(t) { return r.refs[t]; })
+    .map(function(t) { return r.refs[t] + ' ' + t.replace(/_/g, ' ').toLowerCase(); }).join(', ');
+  var unk = safeArray(r.unknown_columns).map(function(u) { return u.count + ' in ' + u.tab + '.' + u.col; }).join(', ');
+  var isK = String(r.id) === String(keeperId);
+  return '<div style="font-size:13px;padding:6px 0;border-top:1px solid var(--border)">' +
+    '<b style="color:' + (isK ? 'var(--accent2)' : 'var(--text)') + '">ID ' + esc(String(r.id)) + '</b>' +
+    (isK ? ' <span style="color:var(--accent2);font-size:12px">keep: ' + esc(reason || '') + '</span>' : '') +
+    (r.active === false ? ' <span style="color:var(--warn);font-size:12px">hidden</span>' : '') +
+    '<span style="color:var(--muted);font-size:12px"> · ' + esc(r.address || '') + (r.city ? ', ' + esc(r.city) : '') +
+      ' · owner ' + esc(String(r.owner_id || 'none')) + ' · Unit_Count ' + esc(String(r.unit_count_field || '—')) + '</span>' +
+    (r.qb_linked === 'yes' ? '<span style="color:var(--info);font-size:12px"> · linked to QuickBooks</span>' : '') +
+    '<div style="color:var(--muted);font-size:12px">' + (refs || 'nothing attached') + '</div>' +
+    (unk ? '<div style="color:var(--danger);font-size:12px">Not on the merge list: ' + esc(unk) + '</div>' : '') +
+  '</div>';
+}
+function dupSweepPlanHtml(pl) {
+  var tabs = safeArray(pl.tabs).map(function(t) { return t.count + ' ' + t.tab.replace(/_/g, ' ').toLowerCase(); }).join(', ');
+  var h = '<div style="font-size:13px;margin-top:8px;line-height:1.5">Move <b>ID ' + esc(String(pl.from_id)) + '</b> into <b>ID ' + esc(String(pl.to_id)) + '</b>: ' +
+    (pl.total_rows_to_move ? pl.total_rows_to_move + ' row' + (pl.total_rows_to_move === 1 ? '' : 's') + ' (' + esc(tabs) + ')' : 'nothing to move') +
+    (pl.unit_count_after !== undefined ? '; unit count afterwards ' + esc(String(pl.unit_count_after)) : '') + '.';
+  if (safeArray(pl.blocks).length) h += '<div style="color:var(--danger);font-size:12px">Blocked: ' + pl.blocks.map(esc).join(' ') + '</div>';
+  if (safeArray(pl.conflicts).length) h += '<div style="color:var(--warn);font-size:12px">You will pick a value for: ' + pl.conflicts.map(function(c) { return esc(c.col.replace(/_/g, ' ')); }).join(', ') + '.</div>';
+  h += '<div style="margin-top:6px"><button type="button" class="btn small secondary" onclick="dupSweepOpenMerge(\'' + esc(String(pl.from_id)) + '\',\'' + esc(String(pl.to_id)) + '\')">Preview: move ID ' + esc(String(pl.from_id)) + ' into ID ' + esc(String(pl.to_id)) + '</button></div></div>';
+  return h;
+}
 function checkDuplicateProperties() {
   var el = document.getElementById('admin-tool-result');
   if (el) el.textContent = '⏳ Checking…';
-  api('GET', '/admin/duplicate-properties').then(function(res) {
-    if (!res || res.error) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc((res && res.error) || 'failed') + '</span>'; return; }
-    var dupes = safeArray(res.duplicates);
-    if (!dupes.length) { if (el) el.innerHTML = '<span style="color:var(--accent2)">✓ No duplicate addresses.</span>'; return; }
-
-    if (el) el.innerHTML = dupes.map(function(d) {
-      var rows = safeArray(d.rows).slice().sort(function(a, b) { return b.total_refs - a.total_refs; });
-      var keeper = rows[0];
+  var fail = function(msg) {
+    if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(msg) + ' This does not mean there are no duplicates.</span>' +
+      ' <button type="button" class="btn small secondary" onclick="checkDuplicateProperties()">Try again</button>';
+  };
+  api('GET', '/admin/duplicate-properties', null, 90000).then(function(res) {
+    if (!res || res.error || res.success !== true) { fail((res && res.error) || 'No answer from the server.'); return; }
+    var dupes = safeArray(res.duplicates), hidden = safeArray(res.hidden_unmerged), ign = safeArray(res.ignored_groups);
+    var h = '';
+    if (!dupes.length && !hidden.length) h += '<span style="color:var(--accent2)">✓ No duplicate addresses (checked ' + esc(String(res.tabs_checked || 0)) + ' sheets).</span>';
+    h += dupes.map(function(d) {
+      var rows = safeArray(d.rows), ids = rows.map(function(r) { return String(r.id); });
       return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px">' +
-        '<div style="color:var(--warn);font-size:12px;margin-bottom:6px">⚠ ' + esc(d.address) + ' appears ' + rows.length + ' times</div>' +
-        rows.map(function(r) {
-          var refs = Object.keys(r.refs || {}).filter(function(t) { return r.refs[t]; })
-            .map(function(t) { return r.refs[t] + ' ' + t.replace(/_/g, ' ').toLowerCase(); }).join(', ');
-          return '<div style="font-size:11.5px;padding:4px 0;border-top:1px solid var(--border)">' +
-            '<b style="color:' + (r === keeper ? 'var(--accent2)' : 'var(--text)') + '">ID ' + esc(String(r.id)) + '</b>' +
-            (r === keeper ? ' <span style="color:var(--accent2);font-size:10px">most attached to</span>' : '') +
-            '<span style="color:var(--muted)"> · Unit_Count field says ' + esc(String(r.unit_count_field || '—')) + '</span>' +
-            (r.lockbox ? '<span style="color:var(--muted)"> · lockbox ' + esc(r.lockbox) + '</span>' : '') +
-            (r.qb_id ? '<span style="color:var(--info)"> · linked to QuickBooks</span>' : '') +
-            '<div style="color:var(--muted);font-size:10.5px">' + (refs || 'nothing attached') + '</div>' +
-          '</div>';
-        }).join('') +
-        '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' +
-          rows.filter(function(r) { return r !== keeper; }).map(function(r) {
-            return '<button class="btn small" onclick="mergeProperty(\'' + esc(String(r.id)) + '\',\'' + esc(String(keeper.id)) + '\',false)" ' +
-              'style="background:var(--surface2);color:var(--text);font-size:10.5px">Preview: move ID ' + esc(String(r.id)) + ' into ID ' + esc(String(keeper.id)) + '</button>';
-          }).join('') +
-        '</div>' +
+        '<div style="color:var(--warn);font-size:13px;margin-bottom:6px">⚠ ' + esc(d.address) + (d.city ? ', ' + esc(d.city) : '') + ' appears ' + rows.length + ' times</div>' +
+        rows.map(function(r) { return dupSweepRowHtml(r, d.proposed_keeper, d.keeper_reason); }).join('') +
+        safeArray(d.plans).map(dupSweepPlanHtml).join('') +
+        '<div style="margin-top:8px"><button type="button" class="btn small secondary" onclick="dupSweepNotDuplicate(' + esc(JSON.stringify(ids)) + ',false)">Not a duplicate</button></div>' +
       '</div>';
     }).join('');
-  }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; });
+    if (hidden.length) h += '<div style="font-size:13px;margin:10px 0 6px"><b>Hidden as a duplicate but never merged (' + hidden.length + ')</b><div style="color:var(--muted);font-size:12px">These were marked as duplicates, so they are hidden, but their records still point at them.</div></div>' +
+      hidden.map(function(r) {
+        return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px">' +
+          dupSweepRowHtml(r, '', '') + '<div style="font-size:12px;color:var(--muted)">Marked as a duplicate of ID ' + esc(String(r.duplicate_of)) + '</div>' +
+          (r.plan ? dupSweepPlanHtml(r.plan) : '') + '</div>';
+      }).join('');
+    if (ign.length) h += '<div style="font-size:12px;color:var(--muted);margin-top:8px">Marked "not a duplicate": ' + ign.map(function(g) {
+      return esc(g.address) + ' (IDs ' + esc(safeArray(g.ids).join(', ')) + ') <button type="button" class="btn small secondary" onclick="dupSweepNotDuplicate(' + esc(JSON.stringify(safeArray(g.ids))) + ',true)">List again</button>';
+    }).join('; ') + '</div>';
+    if (el) el.innerHTML = h;
+  }).catch(function(e) { fail(e.message); });
 }
-
-function mergeProperty(fromId, toId, apply) {
-  var el = document.getElementById('admin-tool-result');
-  api('POST', '/admin/merge-property', { from_id: fromId, to_id: toId, apply: !!apply }).then(function(res) {
-    if (!res || res.error) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc((res && res.error) || 'failed') + '</span>'; return; }
-    if (apply) {
-      toast('Merged — ' + res.moved + ' reference(s) moved', 'success');
-      if (el) el.innerHTML = '<span style="color:var(--accent2)">✓ Moved ' + res.moved + ' reference(s) onto ID ' + esc(String(toId)) +
-        '. ' + esc(res.note || '') + '</span>';
-      loadAll();
-      return;
-    }
-    var plan = safeArray(res.plan);
-    if (el) el.innerHTML =
-      '<div style="line-height:1.6">Moving <b>ID ' + esc(fromId) + '</b> into <b>ID ' + esc(toId) + '</b> (' + esc(res.address || '') + ') would repoint:<br>' +
-      (plan.length ? plan.map(function(pl) { return '· ' + pl.count + ' × ' + esc(pl.tab.replace(/_/g, ' ')); }).join('<br>')
-                   : '· nothing — that row has no references at all') +
-      (safeArray(res.label_clashes).length
-        ? '<div style="color:var(--warn);font-size:10.5px;margin-top:5px">⚠ Both rows have a unit called ' +
-          safeArray(res.label_clashes).map(function(l) { return '"' + esc(l) + '"'; }).join(', ') +
-          '. After merging you would have two of each — sort those out before linking any unit to QuickBooks, or both will bill to one ledger.</div>'
-        : '') +
-      '<br><span style="color:var(--muted);font-size:10.5px">ID ' + esc(fromId) + ' is then deactivated, not deleted. Its row stays in the sheet.</span>' +
-      '<br><button class="btn small" onclick="mergeProperty(\'' + esc(fromId) + '\',\'' + esc(toId) + '\',true)" ' +
-        'style="background:var(--danger);color:#fff;margin-top:6px">Do it</button></div>';
-  }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; });
+// Opens the duplicate's Cleanup tab with the keeper picked, then runs the merge preview. Picking happens AFTER openPropertyDetail (it resets PD.pick).
+function dupSweepOpenMerge(fromId, toId) {
+  var p = openPropertyDetail(fromId, 'cleanup');
+  PD.pick.merge = String(toId);
+  Promise.resolve(p).then(function() {
+    if (!PD || PD.id !== String(fromId) || !PD.data) return;
+    PD.pick.merge = String(toId);
+    pdPickerFill('merge');
+    if (PD.pick.merge === String(toId)) pdMergePreview();
+    else pdMsg('Property #' + esc(String(toId)) + ' could not be picked here (it may be hidden or marked as a duplicate itself). Pick the property to keep by hand.', 'warn');
+  });
+}
+function dupSweepNotDuplicate(ids, undo) {
+  api('POST', '/admin/duplicate-properties/not-duplicate', { ids: ids, undo: !!undo }).then(function(res) {
+    if (!res || res.ok !== true) { toast('Not saved: ' + ((res && res.error) || 'no answer from the server'), 'error'); return; }
+    toast(undo ? 'Will be listed again' : 'Saved: not a duplicate', 'success');
+    checkDuplicateProperties();
+  }).catch(function(e) { toast('Not saved: ' + e.message, 'error'); logError('Duplicate sweep', e.message); });
 }
 
 function runAdminTool(tool) {
