@@ -3,7 +3,7 @@
  "head_ref": "feat/vendor-invoice-v2-portal",
  "base_ref": "main",
  "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
- "head_sha": "16caa04e38c6290395665a48fa73653054ec7139",
+ "head_sha": "f5a9556ddb5bc54e7020182fe1e3b441bb655d9b",
  "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
   {
@@ -118,8 +118,8 @@
       3807
      ],
      "new_lines": [
-      3794,
-      3866
+      3812,
+      3884
      ]
     },
     {
@@ -130,8 +130,8 @@
       2144
      ],
      "new_lines": [
-      2114,
-      2201
+      2132,
+      2219
      ]
     },
     {
@@ -142,8 +142,8 @@
       1927
      ],
      "new_lines": [
-      1972,
-      1983
+      1990,
+      2001
      ]
     },
     {
@@ -154,8 +154,8 @@
       2156
      ],
      "new_lines": [
-      2203,
-      2214
+      2221,
+      2232
      ]
     },
     {
@@ -225,7 +225,16 @@
      "old_lines": null,
      "new_lines": [
       1952,
-      1958
+      1969
+     ]
+    },
+    {
+     "qualified": "viOpenWith",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1970,
+      1976
      ]
     },
     {
@@ -269,7 +278,19 @@
      ],
      "new_lines": [
       3972,
-      4052
+      4055
+     ]
+    },
+    {
+     "qualified": "invoiceV2Add",
+     "kind": "function",
+     "old_lines": [
+      15721,
+      15766
+     ],
+     "new_lines": [
+      15779,
+      15828
      ]
     },
     {
@@ -280,8 +301,17 @@
       15583
      ],
      "new_lines": [
-      15600,
-      15634
+      15607,
+      15641
+     ]
+    },
+    {
+     "qualified": "invoiceV2LiveBillFor",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15558,
+      15560
      ]
     },
     {
@@ -292,8 +322,8 @@
       15706
      ],
      "new_lines": [
-      15679,
-      15757
+      15686,
+      15764
      ]
     },
     {
@@ -301,8 +331,20 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15550,
-      15553
+      15553,
+      15556
+     ]
+    },
+    {
+     "qualified": "listVendorBills",
+     "kind": "function",
+     "old_lines": [
+      16236,
+      16253
+     ],
+     "new_lines": [
+      16298,
+      16318
      ]
     },
     {
@@ -310,8 +352,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15578,
-      15588
+      15585,
+      15595
      ]
     },
     {
@@ -319,8 +361,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15590,
-      15595
+      15597,
+      15602
      ]
     },
     {
@@ -328,21 +370,21 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15560,
-      15573
+      15567,
+      15580
      ]
     }
    ],
    "outside_functions": [
     {
      "side": "new",
-     "start": 15451,
-     "end": 15451
+     "start": 15454,
+     "end": 15454
     },
     {
      "side": "new",
-     "start": 15598,
-     "end": 15599
+     "start": 15605,
+     "end": 15606
     }
    ]
   }
@@ -350,8 +392,24 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
+   "number": 746,
+   "head_sha": "1d3f80da007cd90d27fff8fe7d8e869567c58e13",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 744,
+   "head_sha": "6b6ec7779f77f02c45549f54db2cc61c110208ad",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
    "number": 740,
-   "head_sha": "a6d20c670b169371b6ea87e4546e59140cbf1691",
+   "head_sha": "2f0eb9038c0317887ee77d472ffa0a4807a21311",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -374,26 +432,6 @@
    "caused_by_this_pr": []
   },
   {
-   "number": 730,
-   "head_sha": "f6c2971ee0d792530573783c12f363fc098c8fb2",
-   "conflicted_files": [
-    "apps-script/hub-scheduler/HubScheduler.gs",
-    "test/no-cron-anywhere.test.mjs",
-    "test/scheduler.test.mjs",
-    "worker.js"
-   ],
-   "conflicted_with_main": [
-    "apps-script/hub-scheduler/HubScheduler.gs",
-    "test/no-cron-anywhere.test.mjs",
-    "test/scheduler.test.mjs",
-    "worker.js"
-   ],
-   "result": "pre_existing",
-   "caused_by_this_pr": [
-    "worker.js"
-   ]
-  },
-  {
    "number": 728,
    "head_sha": "c01ac76e4efff0e9d038797ecf80186fd052d8c8",
    "conflicted_files": [],
@@ -412,6 +450,10 @@
  ],
  "skipped_prs": [
   {
+   "number": 745,
+   "reason": "base is staging, not main"
+  },
+  {
    "number": 743,
    "reason": "base is staging, not main"
   },
@@ -420,5 +462,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T20:46:30.367Z"
+ "built_at": "2026-12-15T21:25:52.012Z"
 }
