@@ -15546,9 +15546,57 @@ function vendorBillCeilingV2(wo, estimates, env) {
   const estTotal = est ? invoiceV2Round(estimateSubtotalOf(est, env)) : 0;
   return max ? Math.max(max, estTotal) : estTotal;
 }
-// PURE. Every rule a v2 invoice must pass (Done #2, #3, #5, #8, #9). Returns { ok, missing:[{key,en,es,...}], needsReview, reasons:[], photoCheckFailed, skip }.
+// PURE. What a bill stores in Photo_Skip_JSON: '' (no skip used), one object (one side, PR 1 shape) or a list (both sides skipped).
+function invoiceV2SkipJson(used) {
+  const out = (used || []).map(x => { const o = { side: x.side, reason: x.reason, note: String(x.note || '').trim() }; if (x.source === 'wo') { o.source = 'wo'; if (x.by) o.by = x.by; } return o; });
+  return !out.length ? '' : JSON.stringify(out.length === 1 ? out[0] : out);
+}
+// PURE (Dec 15 2026, Brett: ONE photo-skip reader). Every place a before / after photo skip can live, read the same way:
+//  - the bill body `photo_skip`: one { side, reason, note } (as PR 1 built it) or a list of them (both sides);
+//  - the work order: After_Photo_Skip (+ After_Photo_Skip_Reason) today, Before_Photo_Skip (+ Before_Photo_Skip_Reason) once the vendor job page adds it.
+// A skip sent with the bill must carry a reason code from the list and a note of 3+ characters, else `invalid`. A bill skip wins over a WO skip for the same side.
+// Returns { before: skip|null, after: skip|null, invalid: bool }; skip = { side, reason, note, source: 'bill'|'wo', by? }.
+// vendor-job-order.js JobOrder.readPhotoSkips is the same rule on the page; test/vendor-invoice-v2-portal.test.mjs runs both on the same cases.
+function photoSkipsRead(wo, billSkip) {
+  const out = { before: null, after: null, invalid: false };
+  const list = Array.isArray(billSkip) ? billSkip : (billSkip && typeof billSkip === 'object' ? [billSkip] : []);
+  for (const sk of list) {
+    const side = sk && sk.side, reason = String((sk && sk.reason) || ''), note = String((sk && sk.note) || '').replace(/\s+/g, ' ').trim();
+    if ((side !== 'before' && side !== 'after') || INVOICE_V2_SKIP_REASONS.indexOf(reason) < 0 || note.length < 3) { out.invalid = true; continue; }
+    out[side] = { side, reason, note, source: 'bill' };
+  }
+  const w = wo || {};
+  [['before', 'Before_Photo_Skip', 'Before_Photo_Skip_Reason'], ['after', 'After_Photo_Skip', 'After_Photo_Skip_Reason']].forEach(([side, k, kr]) => {
+    if (!out[side] && String(w[k] || '').trim()) out[side] = { side, reason: 'wo', note: String(w[kr] || '').replace(/\s+/g, ' ').trim(), source: 'wo', by: String(w[k]).trim() };
+  });
+  return out;
+}
+// PURE. The photo part of the v2 rule (Dec 15 2026 update). photos = { before, after } counts; skips = photoSkipsRead(...).
+//  both present -> ok; one side missing -> that side needs a skip; BOTH missing -> both skipped, each with a reason -> waiting_review ("Waiting on Brett"),
+//  otherwise blocked ('photos_none'). A WO skip with no reason text still covers ONE side (today's behaviour) but never counts toward "both skipped".
+// Returns { missing: [keys], bothSkipped, used: [skips that stood in for a missing photo] }.
+function photoRuleV2(photos, skips) {
+  const b = Number(photos && photos.before) || 0, a = Number(photos && photos.after) || 0, sk = skips || {};
+  const hasReason = (x) => !!x && String(x.note || '').trim().length >= 3;
+  if (b >= 1 && a >= 1) return { missing: [], bothSkipped: false, used: [] };
+  if (b < 1 && a < 1) {
+    if (hasReason(sk.before) && hasReason(sk.after)) return { missing: [], bothSkipped: true, used: [sk.before, sk.after] };
+    return { missing: ['photos_none'], bothSkipped: false, used: [] };
+  }
+  const side = b < 1 ? 'before' : 'after';
+  return sk[side] ? { missing: [], bothSkipped: false, used: [sk[side]] } : { missing: [side], bothSkipped: false, used: [] };
+}
+// PURE. Photo_Skip_JSON as stored on a bill: '' | one skip object (PR 1 shape) | a list of skips (both sides). Always returns a list.
+function photoSkipsFromJson(cell) {
+  const v = String(cell == null ? '' : cell).trim();
+  if (!v) return [];
+  try { const j = JSON.parse(v); return Array.isArray(j) ? j.filter(x => x && typeof x === 'object') : (j && typeof j === 'object' ? [j] : []); }
+  catch (e) { return [{ side: '?', reason: 'unreadable', note: v.slice(0, 200) }]; }   // silent-ok: an unreadable cell is shown to Brett as its raw text, never dropped
+}
+// PURE. Every rule a v2 invoice must pass (Done #2, #3, #5, #8, #9). Returns { ok, missing:[{key,en,es,...}], needsReview, reasons:[], photoCheckFailed, skips:[used skips] }.
 //  i: { type, total, flat, estTotal, hasApprovedEstimate, estLines:[{desc}], estItems (what the page ticked), ceiling, reason, entryCount, rateMissing, description,
-//       receipts:[{amount,pay,hasImage,id}], photos:{before,after}|null, afterSkippedOnWO, skip:{side,reason,note}|null, photoCheckFailedFlag, openChecklist:[], jobDone }
+//       receipts:[{amount,pay,hasImage,id}], photos:{before,after}|null, skips: photoSkipsRead(...) , photoCheckFailedFlag, openChecklist:[], jobDone }
+// Dec 15 2026 (Brett): both photos skipped, each with a reason, saves as waiting_review (reason 'photos_skipped'); the skip notes ARE the reason, so no extra typed reason is asked for it.
 function invoiceV2Check(i) {
   const missing = [], reasons = [];
   const add = (key, extra) => missing.push(Object.assign({ key }, INVOICE_V2_TEXT[key] || {}, extra || {}));
