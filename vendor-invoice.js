@@ -254,12 +254,17 @@ var VendorInvoice = (function () {
       var h = handlers[t.getAttribute('data-vi')]; if (h) { if (ev.preventDefault) ev.preventDefault(); h(t, ev); }
     };
   }
-  // "Message Brett": a text to the number in RC.config.office_sms when Brett has set one; otherwise a plain sentence (no dead button).
+  // "Message Brett" (Dec 15 2026, Brett): a text (sms:) plus a Call (tel:) to the number in Config `vendor_contact_sms`, which the Worker puts
+  // on each v2 job as contact_sms (blank key = the office default), so the number changes without code. The page keeps the same default.
+  var CONTACT_DEFAULT = '+14439617927';
+  function contactNumber(wo) {
+    var n = String((wo && wo.contact_sms) || '').replace(/[^\d+]/g, '');
+    return n.replace(/\D/g, '').length >= 10 ? n : CONTACT_DEFAULT;
+  }
   function messageBrettHtml(wo) {
-    var rc = E('RC'), num = rc && rc.config ? String(rc.config.office_sms || '') : '';
-    var body = tf('About work order {wo}:', { wo: (wo && wo.ID) || '' }) + ' ';
-    if (num) return '<a class="rc-btn rc-btn--secondary" style="flex:1 1 140px" href="sms:' + esc(num) + '?body=' + encodeURIComponent(body) + '">' + esc(T('Message Brett')) + '</a>';
-    return '<div class="vi-hint" style="flex:1 1 100%">' + esc(tf('Message Brett about work order {wo}.', { wo: (wo && wo.ID) || '' })) + '</div>';
+    var num = contactNumber(wo), body = tf('About work order {wo}:', { wo: (wo && wo.ID) || '' }) + ' ';
+    return '<a class="rc-btn rc-btn--secondary" style="flex:1 1 140px" href="sms:' + esc(num) + '?body=' + encodeURIComponent(body) + '">' + esc(T('Message Brett')) + '</a>' +
+      '<a class="rc-btn rc-btn--ghost" style="flex:0 1 110px" href="tel:' + esc(num) + '">' + esc(T('Call Brett')) + '</a>';
   }
 
   // ── Visits (no dollar amounts, ever) ───────────────────────────────────────────────────────
