@@ -35527,7 +35527,8 @@ async function propertyMarkDuplicate(env, body, restore) {
 // ── MERGE ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const ppSheetRange = t => encodeURIComponent("'" + String(t).replace(/'/g, "''") + "'");
 // Reads (uncached, fresh) every tab's header row, then every tab that can hold a property id. Returns { headersByTab, rowsByTab }.
-async function propertyMergeLoad(env) {
+// extraTabs (optional): more whole tabs to fetch in the SAME data batch (the duplicate sweep adds Config); a name that is not a tab is skipped.
+async function propertyMergeLoad(env, extraTabs) {
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = ((meta && meta.sheets) || []).map(s => s.properties.title);
   if (!titles.length) throw new Error('could not list the sheet tabs');
