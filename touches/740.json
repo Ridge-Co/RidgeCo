@@ -3,7 +3,7 @@
  "head_ref": "feat/q381-duplicate-property-sweep",
  "base_ref": "main",
  "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
- "head_sha": "9feb1a9c57ee8710bc7292530bf9d27886ec5bca",
+ "head_sha": "2f0eb9038c0317887ee77d472ffa0a4807a21311",
  "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
   {
@@ -104,6 +104,11 @@
      "side": "new",
      "start": 960,
      "end": 960
+    },
+    {
+     "side": "new",
+     "start": 16902,
+     "end": 16902
     }
    ]
   },
@@ -360,5 +365,5 @@
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T21:10:45.046Z"
+ "built_at": "2026-12-15T21:18:50.921Z"
 }
