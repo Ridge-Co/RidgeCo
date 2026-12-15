@@ -4037,7 +4037,14 @@ async function addReceipt(env, body) {
   if (wo_id && newId && (source_file_id || source_file_url)) {
     try {
       await ensureColumns(env, 'Attachments', ['Receipt_ID']);
-      await addRow(env, 'Attachments', {
+      // Dec 15 2026 (vendor invoice v2 Job Log): the receipt photo was already uploaded through the background upload queue, which wrote its own
+      // Attachments row. Link THAT row to this receipt instead of adding a second copy of the same picture to the job's gallery.
+      // Only for a vendor's own receipt whose photo came through the upload queue (the page says so with from_upload_queue); the Receipt
+      // Reconciler and every other caller keep adding their own gallery row exactly as before.
+      const _fromQueue = String(role || '') === 'vendor' && body.from_upload_queue === true;
+      const _already = (source_file_id && _fromQueue) ? (await fetchTab(env, 'Attachments')).find(a => String(a.WO_ID) === String(wo_id) && String(a.Drive_File_ID || '') === String(source_file_id) && String(a.Active || '').toUpperCase() !== 'FALSE') : null;
+      if (_already) { if (!String(_already.Receipt_ID || '').trim()) await updateRowVerified(env, 'Attachments', _already.ID, { Receipt_ID: String(newId) }); }
+      else await addRow(env, 'Attachments', {
         WO_ID: wo_id, File_Name: ((store || 'Receipt') + (date ? ' ' + date : '')).trim(),
         File_Type: 'receipt', Drive_File_ID: source_file_id || '', Drive_URL: source_file_url || '',
         Mime_Type: '', Receipt_ID: String(newId),
@@ -14390,6 +14397,8 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
   if (vendorWantsSpanish(vendorRow)) await localizeVendorDescriptions(env, vendorRow, enriched);
   const _v2on = invoiceV2Listed(config && config.vendor_invoice_v2, vendorId);   // Dec 1 2026: the per-vendor switch rides on each job (D10); the login response is not touched
   enriched.forEach(w => { w.invoice_v2 = _v2on; });
+  // Dec 15 2026 (Brett): the number behind "Message Brett" / "Call Brett" on a v2 job, from Config vendor_contact_sms (blank = the office default).
+  if (_v2on) { const _sms = vendorContactSms(config); enriched.forEach(w => { w.contact_sms = _sms; }); }
   return json(enriched);
 }
 
@@ -15446,7 +15455,7 @@ const INVOICE_V2_TEXT = {
   complete: { en: 'Mark the job Complete first.', es: 'Marque el trabajo como Completo primero.' },
   checklist: { en: 'Every task on the checklist must be checked off.', es: 'Cada tarea de la lista debe estar marcada.' },
   photos_unreadable: { en: 'We could not read your photos. Try again.', es: 'No pudimos leer sus fotos. Intente de nuevo.' },
-  photos_none: { en: 'Add at least 1 BEFORE photo and 1 AFTER photo. You can skip only one of them.', es: 'Agregue al menos 1 foto de ANTES y 1 de DESPUES. Solo puede omitir una.' },
+  photos_none: { en: 'Add at least 1 BEFORE photo and 1 AFTER photo. If you cannot take them, skip each one with a reason and a note; Brett will review the invoice before it is paid.', es: 'Agregue al menos 1 foto de ANTES y 1 de DESPUÉS. Si no puede tomarlas, omita cada una con un motivo y una nota; Brett revisará la factura antes de pagarla.' },
   before: { en: 'Add at least 1 BEFORE photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de ANTES (o omítala con un motivo).' },
   after: { en: 'Add at least 1 AFTER photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de DESPUES (o omítala con un motivo).' },
   skip_invalid: { en: 'To skip a photo, pick a reason and write a short note.', es: 'Para omitir una foto, elija un motivo y escriba una nota corta.' },
@@ -15460,6 +15469,12 @@ const INVOICE_V2_TEXT = {
   reason: { en: 'Type a reason. Brett will review this invoice before it is paid.', es: 'Escriba un motivo. Brett revisará esta factura antes de pagarla.' },
 };
 function invoiceV2Round(n) { return Math.round((parseFloat(n) || 0) * 100) / 100; }
+// PURE (Dec 15 2026, Brett). The number vendors text or call from "Message Brett": Config vendor_contact_sms, else the office default.
+const VENDOR_CONTACT_SMS_DEFAULT = '+14439617927';
+function vendorContactSms(config) {
+  const v = String((config && config.vendor_contact_sms) || '').replace(/[^\d+]/g, '');
+  return v.replace(/\D/g, '').length >= 10 ? v : VENDOR_CONTACT_SMS_DEFAULT;
+}
 // PURE. Config `vendor_invoice_v2` is a comma list of vendor ids. Missing / blank = nobody (today's behaviour).
 function invoiceV2Listed(value, vendorId) {
   const id = String(vendorId == null ? '' : vendorId).trim();
@@ -15544,25 +15559,76 @@ function vendorBillCeilingV2(wo, estimates, env) {
   const estTotal = est ? invoiceV2Round(estimateSubtotalOf(est, env)) : 0;
   return max ? Math.max(max, estTotal) : estTotal;
 }
-// PURE. Every rule a v2 invoice must pass (Done #2, #3, #5, #8, #9). Returns { ok, missing:[{key,en,es,...}], needsReview, reasons:[], photoCheckFailed, skip }.
+// PURE. What a bill stores in Photo_Skip_JSON: '' (no skip used), one object (one side, PR 1 shape) or a list (both sides skipped).
+function invoiceV2SkipJson(used) {
+  const out = (used || []).map(x => { const o = { side: x.side, reason: x.reason, note: String(x.note || '').trim() }; if (x.source === 'wo') { o.source = 'wo'; if (x.by) o.by = x.by; } return o; });
+  return !out.length ? '' : JSON.stringify(out.length === 1 ? out[0] : out);
+}
+// PURE (Dec 15 2026, validator). The vendor's live v2 invoice on this job (any status; only Active=FALSE, i.e. voided or withdrawn, frees the job), or null.
+function invoiceV2LiveBillFor(bills, vendorId, woId) {
+  return (bills || []).find(b => String(b.Active || '').toUpperCase() !== 'FALSE' && invoiceV2IsV2Bill(b) && String(b.Vendor_ID) === String(vendorId) && String(b.WO_ID) === String(woId)) || null;
+}
+// PURE (Dec 15 2026, Brett: ONE photo-skip reader). Every place a before / after photo skip can live, read the same way:
+//  - the bill body `photo_skip`: one { side, reason, note } (as PR 1 built it) or a list of them (both sides);
+//  - the work order: After_Photo_Skip (+ After_Photo_Skip_Reason) today, Before_Photo_Skip (+ Before_Photo_Skip_Reason) once the vendor job page adds it.
+// A skip sent with the bill must carry a reason code from the list and a note of 3+ characters, else `invalid`. A bill skip wins over a WO skip for the same side.
+// Returns { before: skip|null, after: skip|null, invalid: bool }; skip = { side, reason, note, source: 'bill'|'wo', by? }.
+// vendor-job-order.js JobOrder.readPhotoSkips is the same rule on the page; test/vendor-invoice-v2-portal.test.mjs runs both on the same cases.
+function photoSkipsRead(wo, billSkip) {
+  const out = { before: null, after: null, invalid: false };
+  const list = Array.isArray(billSkip) ? billSkip : (billSkip && typeof billSkip === 'object' ? [billSkip] : []);
+  for (const sk of list) {
+    const side = sk && sk.side, reason = String((sk && sk.reason) || ''), note = String((sk && sk.note) || '').replace(/\s+/g, ' ').trim();
+    if ((side !== 'before' && side !== 'after') || INVOICE_V2_SKIP_REASONS.indexOf(reason) < 0 || note.length < 3) { out.invalid = true; continue; }
+    out[side] = { side, reason, note, source: 'bill' };
+  }
+  const w = wo || {};
+  [['before', 'Before_Photo_Skip', 'Before_Photo_Skip_Reason'], ['after', 'After_Photo_Skip', 'After_Photo_Skip_Reason']].forEach(([side, k, kr]) => {
+    if (!out[side] && String(w[k] || '').trim()) out[side] = { side, reason: 'wo', note: String(w[kr] || '').replace(/\s+/g, ' ').trim(), source: 'wo', by: String(w[k]).trim() };
+  });
+  return out;
+}
+// PURE. The photo part of the v2 rule (Dec 15 2026 update). photos = { before, after } counts; skips = photoSkipsRead(...).
+//  both present -> ok; one side missing -> that side needs a skip; BOTH missing -> both skipped, each with a reason -> waiting_review ("Waiting on Brett"),
+//  otherwise blocked ('photos_none'). A WO skip with no reason text still covers ONE side (today's behaviour) but never counts toward "both skipped".
+// Returns { missing: [keys], bothSkipped, used: [skips that stood in for a missing photo] }.
+function photoRuleV2(photos, skips) {
+  const b = Number(photos && photos.before) || 0, a = Number(photos && photos.after) || 0, sk = skips || {};
+  const hasReason = (x) => !!x && String(x.note || '').trim().length >= 3;
+  if (b >= 1 && a >= 1) return { missing: [], bothSkipped: false, used: [] };
+  if (b < 1 && a < 1) {
+    if (hasReason(sk.before) && hasReason(sk.after)) return { missing: [], bothSkipped: true, used: [sk.before, sk.after] };
+    return { missing: ['photos_none'], bothSkipped: false, used: [] };
+  }
+  const side = b < 1 ? 'before' : 'after';
+  return sk[side] ? { missing: [], bothSkipped: false, used: [sk[side]] } : { missing: [side], bothSkipped: false, used: [] };
+}
+// PURE. Photo_Skip_JSON as stored on a bill: '' | one skip object (PR 1 shape) | a list of skips (both sides). Always returns a list.
+function photoSkipsFromJson(cell) {
+  const v = String(cell == null ? '' : cell).trim();
+  if (!v) return [];
+  try { const j = JSON.parse(v); return Array.isArray(j) ? j.filter(x => x && typeof x === 'object') : (j && typeof j === 'object' ? [j] : []); }
+  catch (e) { return [{ side: '?', reason: 'unreadable', note: v.slice(0, 200) }]; }   // silent-ok: an unreadable cell is shown to Brett as its raw text, never dropped
+}
+// PURE. Every rule a v2 invoice must pass (Done #2, #3, #5, #8, #9). Returns { ok, missing:[{key,en,es,...}], needsReview, reasons:[], photoCheckFailed, skips:[used skips] }.
 //  i: { type, total, flat, estTotal, hasApprovedEstimate, estLines:[{desc}], estItems (what the page ticked), ceiling, reason, entryCount, rateMissing, description,
-//       receipts:[{amount,pay,hasImage,id}], photos:{before,after}|null, afterSkippedOnWO, skip:{side,reason,note}|null, photoCheckFailedFlag, openChecklist:[], jobDone }
+//       receipts:[{amount,pay,hasImage,id}], photos:{before,after}|null, skips: photoSkipsRead(...) , photoCheckFailedFlag, openChecklist:[], jobDone }
+// Dec 15 2026 (Brett): both photos skipped, each with a reason, saves as waiting_review (reason 'photos_skipped'); the skip notes ARE the reason, so no extra typed reason is asked for it.
 function invoiceV2Check(i) {
   const missing = [], reasons = [];
   const add = (key, extra) => missing.push(Object.assign({ key }, INVOICE_V2_TEXT[key] || {}, extra || {}));
   if (!i.jobDone) add('complete');
   if (i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
-  let photoCheckFailed = false, skipOut = null;
+  let photoCheckFailed = false, used = [];
+  const skips = i.skips || { before: null, after: null, invalid: false };
+  if (skips.invalid) add('skip_invalid');
   if (i.photos === null || i.photos === undefined) {
     if (i.photoCheckFailedFlag === true) photoCheckFailed = true; else add('photos_unreadable');
   } else {
-    const b = Number(i.photos.before) || 0, a = Number(i.photos.after) || 0;
-    const sk = i.skip && typeof i.skip === 'object' ? i.skip : null;
-    const skOk = sk && INVOICE_V2_SKIP_REASONS.indexOf(sk.reason) >= 0 && (sk.side === 'before' || sk.side === 'after') && String(sk.note || '').trim().length >= 3 ? sk : null;
-    if (sk && !skOk) add('skip_invalid');
-    if (b < 1 && a < 1) add('photos_none');   // no photos at all is blocked; a skip can only stand in for ONE of the two
-    else if (b < 1) { if (skOk && skOk.side === 'before' && !i.afterSkippedOnWO) skipOut = skOk; else add('before'); }
-    else if (a < 1) { if (skOk && skOk.side === 'after') skipOut = skOk; else if (!i.afterSkippedOnWO) add('after'); }
+    const pr = photoRuleV2(i.photos, skips);
+    pr.missing.forEach(k => add(k));
+    used = pr.used;
+    if (pr.bothSkipped) reasons.push('photos_skipped');
   }
   if (String(i.description || '').replace(/\s+/g, ' ').trim().length < INVOICE_V2_MIN_DESC) add('desc');
   (i.receipts || []).forEach((r, idx) => { if (r.pay === 'reimburse' && r.amount > 0 && !r.hasImage) add('receipt', { n: idx + 1, id: r.id }); });
@@ -15580,8 +15646,8 @@ function invoiceV2Check(i) {
   }
   if (i.ceiling > 0 && i.total > i.ceiling + 0.004) reasons.push('ceiling');
   const needsReview = reasons.length > 0;
-  if (needsReview && String(i.reason || '').trim().length < 3) add('reason');
-  return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skip: skipOut };
+  if (reasons.some(r => r !== 'photos_skipped') && String(i.reason || '').trim().length < 3) add('reason');
+  return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skips: used };
 }
 // PURE (Done #8, last clause). Receipt rows that share one photo (Source_File_ID) and are charged on 2+ jobs for more than the photo's receipt total.
 function invoiceV2SharedReceiptWarnings(receiptRows) {
@@ -15634,9 +15700,9 @@ async function invoiceV2Plan(env, body, replaceBill) {
   if (type !== 'hourly' && type !== 'flat') return { response: invoiceV2Refuse(422, 'bill_type', 'Choose Hourly or Flat.', 'Elija Por hora o Precio fijo.') };
   const [wos, vendors, estimates, entries, receipts, bills] = await fetchTabs(env, ['Work_Orders', 'Vendors', 'Estimates', 'Time_Entries', 'Receipts', 'Vendor_Bills']);
   const wo = findWO(wos, woId);
-  if (!wo) return { response: json({ error: 'WO not found' }, 404) };
+  if (!wo) return { response: invoiceV2Refuse(404, 'wo_not_found', 'This work order was not found. Reload the page.', 'No se encontró esta orden de trabajo. Recargue la página.') };
   const vendor = vendors.find(v => String(v.ID) === vendorId);
-  if (!vendor) return { response: json({ error: 'Vendor not found' }, 404) };
+  if (!vendor) return { response: invoiceV2Refuse(404, 'vendor_not_found', 'Your vendor record was not found. Message Brett.', 'No se encontró su registro de contratista. Escríbale a Brett.') };
   const selfId = replaceBill ? String(replaceBill.ID) : '';
   const wantT = parseIdList(body.time_entry_ids), wantR = parseIdList(body.receipt_ids);
   const liveOther = bills.filter(b => String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.ID) !== selfId);
@@ -15678,13 +15744,13 @@ async function invoiceV2Plan(env, body, replaceBill) {
   let photos = null;
   try { const att = (await fetchTab(env, 'Attachments')).filter(a => String(a.WO_ID) === woId && String(a.Active || '').toUpperCase() !== 'FALSE'); photos = { before: att.filter(a => String(a.File_Type || '').toLowerCase() === 'before').length, after: att.filter(a => String(a.File_Type || '').toLowerCase() === 'after').length }; }
   catch (e) { await softFail(env, 'invoiceV2Plan:Attachments', e, { severity: 'P1', ref: woId, source: 'read', context: 'the photo list could not be read for a v2 invoice' }); photos = null; }
-  const skipIn = body.photo_skip && typeof body.photo_skip === 'object' ? body.photo_skip : null;
+  const skipIn = body.photo_skip && typeof body.photo_skip === 'object' ? body.photo_skip : null;   // one skip or a list (both sides); read by photoSkipsRead
   const check = invoiceV2Check({
     type, total: calc.total, flat: body.Flat_Rate, estTotal: approved ? invoiceV2Round(estimateSubtotalOf(approved, env)) : 0, hasApprovedEstimate: !!approved, estLines: lines,
     estItems: Array.isArray(body.estimate_items) ? body.estimate_items : [], ceiling: vendorBillCeilingV2(wo, estimates, env), reason: body.increase_reason,
     entryCount: pickT.length, rateMissing: calc.rateMissing, description: body.Invoice_Description,
     receipts: calc.receiptsJson.map((r, idx) => ({ id: r.id, amount: r.amount, pay: r.pay, hasImage: !!(String(pickR[idx].Source_File_ID || '').trim() || String(pickR[idx].Source_File_URL || '').trim()) })),
-    photos, afterSkippedOnWO: String(wo.After_Photo_Skip || '').trim() !== '', skip: skipIn, photoCheckFailedFlag: body.photo_check_failed === true,
+    photos, skips: photoSkipsRead(wo, skipIn), photoCheckFailedFlag: body.photo_check_failed === true,
     openChecklist: checklistUnresolvedItems(wo.Checklist, env, wo.ID), jobDone: WOStatus.inSet('DONE_THROUGH_PAID', wo.Status),
   });
   // Brett's own entries (Hub) are never hard-blocked when he says "Save anyway", and he never waits on himself.
@@ -15701,7 +15767,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     Receipt_IDs: pickR.filter(r => invoiceV2PayMode(r.Payment_Source) === 'reimburse').map(r => String(r.ID)).join(','),   // Brett Dec 2: only the vendor's OWN-money receipts count as billed; Ridge Co card receipts stay offered for the customer invoice
     Estimate_Items_JSON: JSON.stringify(type === 'flat' ? lines.map((l, idx) => ({ desc: l.desc, amount: l.amount, done: !!(Array.isArray(body.estimate_items) && body.estimate_items[idx] && body.estimate_items[idx].done === true) })) : []),
     Increase_Reason: check.needsReview ? String(body.increase_reason || '').trim() : '', Review_Decision: '', Review_Note: '', Reviewed_At: '',
-    Photo_Skip_JSON: check.skip ? JSON.stringify({ side: check.skip.side, reason: check.skip.reason, note: String(check.skip.note).trim() }) : '', Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
+    Photo_Skip_JSON: invoiceV2SkipJson(check.skips), Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
   };
   ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method'].forEach(k => { if (body[k]) fields[k] = String(body[k]); });
   return { fields, timeIds: pickT.map(e => String(e.ID)), receiptIds: pickR.map(r => String(r.ID)), status, check, wo, vendor, bills, hub };
@@ -15731,6 +15797,10 @@ async function invoiceV2Add(env, body) {
   if (gate) return json({ error: gate.message, code: 'bid_group_cancelled', refusal_logged: gate.logged }, 409);
   const plan = await invoiceV2Plan(env, body, null);
   if (plan.response) return plan.response;
+  // Dec 15 2026 (validator): one live v2 invoice per vendor per job. A second NEW one is refused; the vendor edits the one they have
+  // (/vendor-bill/replace) or withdraws it if declined. A double tap never reaches here (invoiceV2Plan answers it with the first bill).
+  { const _prior = invoiceV2LiveBillFor(plan.bills, plan.fields.Vendor_ID, plan.fields.WO_ID);
+    if (_prior) return invoiceV2Refuse(409, 'v2_bill_exists', 'You already have an invoice on this job. Open it and edit it instead of sending a second one.', 'Ya tiene una factura en este trabajo. Ábrala y edítela en lugar de enviar otra.', { bill_id: String(_prior.ID), status: String(_prior.Status || '') }); }
   try { await ensureColumns(env, 'Vendor_Bills', INVOICE_V2_BILL_COLUMNS.concat(['Submitted_At', 'Receipts_Reimburse_Total'], Object.keys(plan.fields).filter(k => ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method', 'Invoice_Description'].includes(k)))); }
   catch (e) { return invoiceV2Refuse(500, 'columns', 'The invoice was not saved (the sheet could not be prepared). Try again.', 'La factura no se guardó (no se pudo preparar la hoja). Intente de nuevo.'); }
   const res = await addRow(env, 'Vendor_Bills', plan.fields);
@@ -16251,7 +16321,10 @@ async function listVendorBills(env, url, callerRole) {
     if (woId)     results = results.filter(b => b.WO_ID     === woId);
     if (vendorId) results = results.filter(b => b.Vendor_ID === vendorId);
     return json(vendorBillsOut(results, callerRole));
-  } catch(e) { return json([]); }
+  } catch(e) {   // Dec 15 2026 (validator): a failed read is an error the page shows, never an empty list that reads as "no invoice yet" (which invites a second one)
+    await softFail(env, 'listVendorBills', e, { severity: 'P1', ref: woId || vendorId || statusFilter, source: 'read', context: 'the vendor bills list could not be read' });
+    return json({ error: 'The invoices list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de facturas. Recargue e intente de nuevo.', code: 'vendor_bills_unreadable' }, 500);
+  }
 }
 
 // GET /vendor-bills/truck-stock — Brett, Sep 2026: "I need to be able to review all truck
