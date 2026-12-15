@@ -3,7 +3,7 @@
  "head_ref": "feat/vendor-invoice-v2-portal",
  "base_ref": "main",
  "base_sha": "184d10c9420ee7b68d426aed107588aa21b5e401",
- "head_sha": "8723ca5590bead7d7bb1e213dc085df5c2a46e66",
+ "head_sha": "dbc504902b5023894e1ddd0759bc9c1101c9720f",
  "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
  "files": [
   {
@@ -288,6 +288,18 @@
      ]
     },
     {
+     "qualified": "addTimeEntry",
+     "kind": "function",
+     "old_lines": [
+      9268,
+      9315
+     ],
+     "new_lines": [
+      9275,
+      9325
+     ]
+    },
+    {
      "qualified": "hubTestWriteAllowed",
      "kind": "function",
      "old_lines": [
@@ -295,8 +307,8 @@
       37877
      ],
      "new_lines": [
-      37225,
-      37953
+      37228,
+      37956
      ],
      "large": true,
      "windows": [
@@ -307,8 +319,8 @@
       },
       {
        "side": "new",
-       "start": 37830,
-       "end": 37832
+       "start": 37833,
+       "end": 37835
       }
      ]
     },
@@ -320,8 +332,8 @@
       15766
      ],
      "new_lines": [
-      15787,
-      15836
+      15790,
+      15839
      ]
     },
     {
@@ -332,8 +344,8 @@
       15583
      ],
      "new_lines": [
-      15615,
-      15649
+      15618,
+      15652
      ]
     },
     {
@@ -341,8 +353,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15566,
-      15568
+      15569,
+      15571
      ]
     },
     {
@@ -353,8 +365,8 @@
       15706
      ],
      "new_lines": [
-      15694,
-      15772
+      15697,
+      15775
      ]
     },
     {
@@ -362,8 +374,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15561,
-      15564
+      15564,
+      15567
      ]
     },
     {
@@ -374,8 +386,8 @@
       16253
      ],
      "new_lines": [
-      16306,
-      16326
+      16309,
+      16329
      ]
     },
     {
@@ -383,8 +395,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15593,
-      15603
+      15596,
+      15606
      ]
     },
     {
@@ -392,8 +404,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15605,
-      15610
+      15608,
+      15613
      ]
     },
     {
@@ -401,8 +413,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15575,
-      15588
+      15578,
+      15591
      ]
     },
     {
@@ -410,8 +422,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15472,
-      15475
+      15475,
+      15478
      ]
     },
     {
@@ -422,21 +434,21 @@
       14392
      ],
      "new_lines": [
-      14358,
-      14401
+      14361,
+      14404
      ]
     }
    ],
    "outside_functions": [
     {
      "side": "new",
-     "start": 15456,
-     "end": 15456
+     "start": 15459,
+     "end": 15459
     },
     {
      "side": "new",
-     "start": 15613,
-     "end": 15614
+     "start": 15616,
+     "end": 15617
     }
    ]
   }
@@ -445,7 +457,7 @@
  "trial_merges": [
   {
    "number": 744,
-   "head_sha": "f9fec2528e9b23405a3961aa2c9a92e452372351",
+   "head_sha": "3c11673d61acbb56246b20220bc97482c6dc733a",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -453,7 +465,7 @@
   },
   {
    "number": 740,
-   "head_sha": "a96877b614c27a42cc00cfc6d0846ebdf66b836d",
+   "head_sha": "8dade8fdb8dd9cce89a27175f04606c26f220372",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -494,9 +506,13 @@
  ],
  "skipped_prs": [
   {
+   "number": 751,
+   "reason": "base is staging, not main"
+  },
+  {
    "number": 743,
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T22:12:36.442Z"
+ "built_at": "2026-12-15T22:57:36.206Z"
 }
