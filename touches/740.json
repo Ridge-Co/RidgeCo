@@ -3,7 +3,7 @@
  "head_ref": "feat/q381-duplicate-property-sweep",
  "base_ref": "main",
  "base_sha": "184d10c9420ee7b68d426aed107588aa21b5e401",
- "head_sha": "a96877b614c27a42cc00cfc6d0846ebdf66b836d",
+ "head_sha": "41633b930b21f26bfa54f2930df28e0e03a920e2",
  "merge_base": "184d10c9420ee7b68d426aed107588aa21b5e401",
  "files": [
   {
@@ -168,8 +168,8 @@
       19655
      ],
      "new_lines": [
-      19694,
-      19708
+      19695,
+      19709
      ]
     },
     {
@@ -177,8 +177,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19712,
-      19744
+      19713,
+      19745
      ]
     },
     {
@@ -195,8 +195,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19750,
-      19756
+      19751,
+      19757
      ]
     },
     {
@@ -218,12 +218,37 @@
      ]
     },
     {
+     "qualified": "hubTestWriteAllowed",
+     "kind": "function",
+     "old_lines": [
+      37158,
+      37883
+     ],
+     "new_lines": [
+      37231,
+      37957
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 37254,
+       "end": 37254
+      },
+      {
+       "side": "new",
+       "start": 37328,
+       "end": 37328
+      }
+     ]
+    },
+    {
      "qualified": "propertyDuplicateSweep",
      "kind": "function",
      "old_lines": null,
      "new_lines": [
       19632,
-      19693
+      19694
      ]
     },
     {
@@ -234,8 +259,8 @@
       35562
      ],
      "new_lines": [
-      35575,
-      35587
+      35597,
+      35609
      ]
     },
     {
@@ -246,8 +271,8 @@
       35613
      ],
      "new_lines": [
-      35591,
-      35641
+      35613,
+      35663
      ]
     },
     {
@@ -255,8 +280,41 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      35644,
-      35664
+      35666,
+      35686
+     ]
+    },
+    {
+     "qualified": "propertyRefCellHits",
+     "kind": "function",
+     "old_lines": [
+      22524,
+      22528
+     ],
+     "new_lines": [
+      22557,
+      22567
+     ]
+    },
+    {
+     "qualified": "propertyRefCellRepoint",
+     "kind": "function",
+     "old_lines": [
+      22529,
+      22536
+     ],
+     "new_lines": [
+      22568,
+      22582
+     ]
+    },
+    {
+     "qualified": "propertyRefTargetsCell",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      22553,
+      22556
      ]
     },
     {
@@ -286,8 +344,8 @@
     },
     {
      "side": "new",
-     "start": 22520,
-     "end": 22523
+     "start": 22521,
+     "end": 22527
     }
    ]
   }
@@ -345,13 +403,9 @@
  ],
  "skipped_prs": [
   {
-   "number": 749,
-   "reason": "base is staging, not main"
-  },
-  {
    "number": 743,
    "reason": "base is staging, not main"
   }
  ],
- "built_at": "2026-12-15T22:12:23.633Z"
+ "built_at": "2026-12-15T22:29:23.769Z"
 }
