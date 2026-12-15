@@ -15750,7 +15750,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     Receipt_IDs: pickR.filter(r => invoiceV2PayMode(r.Payment_Source) === 'reimburse').map(r => String(r.ID)).join(','),   // Brett Dec 2: only the vendor's OWN-money receipts count as billed; Ridge Co card receipts stay offered for the customer invoice
     Estimate_Items_JSON: JSON.stringify(type === 'flat' ? lines.map((l, idx) => ({ desc: l.desc, amount: l.amount, done: !!(Array.isArray(body.estimate_items) && body.estimate_items[idx] && body.estimate_items[idx].done === true) })) : []),
     Increase_Reason: check.needsReview ? String(body.increase_reason || '').trim() : '', Review_Decision: '', Review_Note: '', Reviewed_At: '',
-    Photo_Skip_JSON: check.skip ? JSON.stringify({ side: check.skip.side, reason: check.skip.reason, note: String(check.skip.note).trim() }) : '', Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
+    Photo_Skip_JSON: invoiceV2SkipJson(check.skips), Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
   };
   ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method'].forEach(k => { if (body[k]) fields[k] = String(body[k]); });
   return { fields, timeIds: pickT.map(e => String(e.ID)), receiptIds: pickR.map(r => String(r.ID)), status, check, wo, vendor, bills, hub };
