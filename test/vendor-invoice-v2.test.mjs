@@ -23,6 +23,8 @@ const F = new Function(`
   ${grab(wsrc, 'function invoiceV2OldBillFor(')}
   ${grab(wsrc, 'function invoiceV2PayMode(')}
   ${grab(wsrc, 'function invoiceV2Compute(')}
+  ${grab(wsrc, 'function photoSkipsRead(')}
+  ${grab(wsrc, 'function photoRuleV2(')}
   ${grab(wsrc, 'function invoiceV2Check(')}
   ${grab(wsrc, 'function invoiceV2SharedReceiptWarnings(')}
   ${grab(wsrc, 'function invoiceV2LockedReason(')}
