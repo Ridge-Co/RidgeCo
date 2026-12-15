@@ -15554,6 +15554,10 @@ function invoiceV2SkipJson(used) {
   const out = (used || []).map(x => { const o = { side: x.side, reason: x.reason, note: String(x.note || '').trim() }; if (x.source === 'wo') { o.source = 'wo'; if (x.by) o.by = x.by; } return o; });
   return !out.length ? '' : JSON.stringify(out.length === 1 ? out[0] : out);
 }
+// PURE (Dec 15 2026, validator). The vendor's live v2 invoice on this job (any status; only Active=FALSE, i.e. voided or withdrawn, frees the job), or null.
+function invoiceV2LiveBillFor(bills, vendorId, woId) {
+  return (bills || []).find(b => String(b.Active || '').toUpperCase() !== 'FALSE' && invoiceV2IsV2Bill(b) && String(b.Vendor_ID) === String(vendorId) && String(b.WO_ID) === String(woId)) || null;
+}
 // PURE (Dec 15 2026, Brett: ONE photo-skip reader). Every place a before / after photo skip can live, read the same way:
 //  - the bill body `photo_skip`: one { side, reason, note } (as PR 1 built it) or a list of them (both sides);
 //  - the work order: After_Photo_Skip (+ After_Photo_Skip_Reason) today, Before_Photo_Skip (+ Before_Photo_Skip_Reason) once the vendor job page adds it.
