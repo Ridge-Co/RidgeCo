@@ -35578,6 +35578,8 @@ function propertyMergePlan({ headersByTab, rowsByTab, fromId, toId }) {
   if (!from || !to) return { ok: false, blocks, warnings, tabs: [], total: 0 };
   if (ppStr(from.Duplicate_Of) && ppStr(from.Merge_Log)) blocks.push('Property ' + fromId + ' was already merged into ' + ppStr(from.Duplicate_Of) + '.');
   if (ppStr(to.Duplicate_Of)) blocks.push('Property ' + toId + ' (the one to keep) is itself marked as a duplicate of ' + ppStr(to.Duplicate_Of) + '. Pick the real one.');
+  // Dec 15 2026 (q381 validator): never move everything onto a hidden property.
+  if (ppStr(to.Active).toUpperCase() === 'FALSE') blocks.push('The building you are merging into is turned off. Turn it back on first, or merge the other way.');
   const fieldPlan = propertyMergeFieldPlan(from, to, propsRaw[0] || []);
   fieldPlan.blocks.forEach(b => blocks.push(b));
   const refs = propertyRefTargets(headersByTab);
