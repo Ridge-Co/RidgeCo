@@ -65,4 +65,8 @@ posting to the hidden property; now registered with mode 'targets' (fails closed
 (8) The staging test token may call the retired /admin/merge-property (it changes nothing) so the 410 is provable. Fix twin: #750.
 Not verifiable with the test token: an Asset_Registry row (/assets/save is admin-only); unit-tested only. Recurring_Templates.Property_IDs shows as an unknown
 column on staging (no code writes it, 0 matches) and is left for Brett to name.
+After #750 deployed: merging TEST 92 into 96 moved 8 rows incl. WO_Templates 2 (targets 92 -> 96); the staging token got the retired path's 410 (staging only).
+Open findings for Brett: (a) a property merged BEFORE this fix keeps stale template targets (TEST 93 still listed); prod properties merged through the Cleanup tab
+since Oct may have the same, and the merge refuses a second run on a merged property, so a small repair is needed. (b) /pm/enroll answered 500 "not saved"
+on a Sheets quota error after it had already written the enrollment row (TEST property 97), without updating the templates: separate PM bug.
 New gate default worth keeping: a merge/move target must be active; and any report that may be pasted around never repeats free-text or code columns.
