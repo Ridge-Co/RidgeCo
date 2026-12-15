@@ -1,0 +1,540 @@
+{
+ "pr": "744",
+ "head_ref": "feat/vendor-invoice-v2-hub",
+ "base_ref": "main",
+ "base_sha": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
+ "head_sha": "ce67c7ab9fed555950c31845295c879bb8538f6e",
+ "merge_base": "3f8ac6e40514314a65194732dc0fb5f46cd5c5e6",
+ "files": [
+  {
+   "path": "context/notes/20261215-vendor-invoice-v2-hub.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "context/notes/20261215-vendor-invoice-v2-portal.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "failures.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "load",
+     "kind": "function",
+     "old_lines": [
+      129,
+      144
+     ],
+     "new_lines": [
+      132,
+      148
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 9,
+     "end": 10
+    },
+    {
+     "side": "new",
+     "start": 88,
+     "end": 88
+    }
+   ]
+  },
+  {
+   "path": "hub-invoice-v2.js",
+   "status": "A",
+   "level": "file",
+   "note": "file added"
+  },
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "hubBillHtml",
+     "kind": "function",
+     "old_lines": [
+      9861,
+      9950
+     ],
+     "new_lines": [
+      9865,
+      9959
+     ]
+    },
+    {
+     "qualified": "hubBillToggle",
+     "kind": "function",
+     "old_lines": [
+      9952,
+      9960
+     ],
+     "new_lines": [
+      9961,
+      9970
+     ]
+    },
+    {
+     "qualified": "loadVendorBillForInvoice",
+     "kind": "function",
+     "old_lines": [
+      10917,
+      11019
+     ],
+     "new_lines": [
+      10927,
+      11037
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 8,
+     "end": 9
+    },
+    {
+     "side": "new",
+     "start": 326,
+     "end": 327
+    }
+   ]
+  },
+  {
+   "path": "test/client-quota-resilience.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/portal-money-firewall.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2-hub.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2-portal.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2-snapshot.json",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-spanish-allow.json",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-spanish.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "vendor-i18n.js",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 12,
+     "end": 178
+    }
+   ]
+  },
+  {
+   "path": "vendor-invoice.js",
+   "status": "A",
+   "level": "file",
+   "note": "file added"
+  },
+  {
+   "path": "vendor-job-order.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "JobOrder.photoRule",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      376,
+      383
+     ]
+    },
+    {
+     "qualified": "JobOrder.readPhotoSkips",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      360,
+      373
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 386,
+     "end": 386
+    }
+   ]
+  },
+  {
+   "path": "vendor.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_openBillModalReal",
+     "kind": "function",
+     "old_lines": [
+      3736,
+      3807
+     ],
+     "new_lines": [
+      3794,
+      3866
+     ]
+    },
+    {
+     "qualified": "loadVendorBillSummary",
+     "kind": "function",
+     "old_lines": [
+      2058,
+      2144
+     ],
+     "new_lines": [
+      2114,
+      2201
+     ]
+    },
+    {
+     "qualified": "loadVendorReceipts",
+     "kind": "function",
+     "old_lines": [
+      1917,
+      1927
+     ],
+     "new_lines": [
+      1972,
+      1983
+     ]
+    },
+    {
+     "qualified": "loadVendorTimeTracking",
+     "kind": "function",
+     "old_lines": [
+      2146,
+      2156
+     ],
+     "new_lines": [
+      2203,
+      2214
+     ]
+    },
+    {
+     "qualified": "renderWOs",
+     "kind": "function",
+     "old_lines": [
+      1474,
+      1652
+     ],
+     "new_lines": [
+      1475,
+      1654
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1642,
+       "end": 1642
+      },
+      {
+       "side": "new",
+       "start": 1644,
+       "end": 1644
+      }
+     ]
+    },
+    {
+     "qualified": "viIdx",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1927,
+      1927
+     ]
+    },
+    {
+     "qualified": "viMountReceipts",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1932,
+      1937
+     ]
+    },
+    {
+     "qualified": "viMountVisits",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1928,
+      1931
+     ]
+    },
+    {
+     "qualified": "viOn",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1926,
+      1926
+     ]
+    },
+    {
+     "qualified": "viOpenInvoice",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1952,
+      1958
+     ]
+    },
+    {
+     "qualified": "viShowBills",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1939,
+      1950
+     ]
+    },
+    {
+     "qualified": "viWO",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1921,
+      1925
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 322,
+     "end": 322
+    }
+   ]
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "addReceipt",
+     "kind": "function",
+     "old_lines": [
+      3972,
+      4048
+     ],
+     "new_lines": [
+      3972,
+      4052
+     ]
+    },
+    {
+     "qualified": "invoiceV2Check",
+     "kind": "function",
+     "old_lines": [
+      15548,
+      15583
+     ],
+     "new_lines": [
+      15600,
+      15634
+     ]
+    },
+    {
+     "qualified": "invoiceV2Plan",
+     "kind": "function",
+     "old_lines": [
+      15628,
+      15706
+     ],
+     "new_lines": [
+      15679,
+      15757
+     ]
+    },
+    {
+     "qualified": "invoiceV2SkipJson",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15550,
+      15553
+     ]
+    },
+    {
+     "qualified": "photoRuleV2",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15578,
+      15588
+     ]
+    },
+    {
+     "qualified": "photoSkipsFromJson",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15590,
+      15595
+     ]
+    },
+    {
+     "qualified": "photoSkipsRead",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15560,
+      15573
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 15451,
+     "end": 15451
+    },
+    {
+     "side": "new",
+     "start": 15598,
+     "end": 15599
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 742,
+   "head_sha": "16caa04e38c6290395665a48fa73653054ec7139",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 740,
+   "head_sha": "a6d20c670b169371b6ea87e4546e59140cbf1691",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 738,
+   "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 735,
+   "head_sha": "b51b95558b4a928ba942dae99a5ad72da48af833",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 730,
+   "head_sha": "f6c2971ee0d792530573783c12f363fc098c8fb2",
+   "conflicted_files": [
+    "apps-script/hub-scheduler/HubScheduler.gs",
+    "test/no-cron-anywhere.test.mjs",
+    "test/scheduler.test.mjs",
+    "worker.js"
+   ],
+   "conflicted_with_main": [
+    "apps-script/hub-scheduler/HubScheduler.gs",
+    "test/no-cron-anywhere.test.mjs",
+    "test/scheduler.test.mjs",
+    "worker.js"
+   ],
+   "result": "pre_existing",
+   "caused_by_this_pr": [
+    "worker.js"
+   ]
+  },
+  {
+   "number": 728,
+   "head_sha": "c01ac76e4efff0e9d038797ecf80186fd052d8c8",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 717,
+   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [
+  {
+   "number": 745,
+   "reason": "base is staging, not main"
+  },
+  {
+   "number": 743,
+   "reason": "base is staging, not main"
+  },
+  {
+   "number": 741,
+   "reason": "base is staging, not main"
+  }
+ ],
+ "built_at": "2026-12-15T20:53:08.941Z"
+}
