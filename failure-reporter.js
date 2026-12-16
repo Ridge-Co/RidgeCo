@@ -134,7 +134,7 @@
       if (!isHub || url.indexOf('/failure/report') >= 0) return p;
       var path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0].slice(0, 60);
       p.then(function (r) {
-        try { if (r && r.status >= 500) { if (report('api ' + path, 'HTTP ' + r.status + ' from ' + path)) toast(); } } catch (e) { consoleErr('[failure-reporter] status check failed', e); }
+        try { if (r && r.status >= 500) { if (report('api ' + path, 'HTTP ' + r.status + ' from ' + path, { hub: url })) toast(); } } catch (e) { consoleErr('[failure-reporter] status check failed', e); }
       }, function (e) {
         try {
           if (e && e.name === 'AbortError') return;
