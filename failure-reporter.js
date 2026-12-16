@@ -205,7 +205,7 @@
       var old = document.getElementById('hub-fail-badge'); if (old) old.remove();
       if (!n) return;
       var a = document.createElement('a');
-      a.id = 'hub-fail-badge'; a.href = 'failures.html' + (STAGING ? '?staging=1' : '');
+      a.id = 'hub-fail-badge'; a.href = 'failures.html' + (hubFor() === STAGING_HUB ? '?staging=1' : '');
       a.textContent = n < 0 ? '⚠ problem list unavailable' : '⚠ ' + n + (n === 1 ? ' problem' : ' problems');
       a.title = 'Open failures in the Hub (Needs Attention)';
       var bg = (n < 0 || worst === 'P0') ? '#c0242b' : (worst === 'P1' ? '#b26a00' : '#5b6672');
