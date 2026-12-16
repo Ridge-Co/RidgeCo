@@ -3391,8 +3391,14 @@ async function woKeyedReadDenied(env, path, url, role, sessionId) {
   const woId = url.searchParams.get('wo_id') || '';
   if (!woId) return null;                                   // handlers that need a wo_id 400 on their own
   const [workorders, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
-  if (attachmentScopeAllows(role, sessionId, findWO(workorders, woId), tenants, properties)) return null;
-  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` });
+  const wo = findWO(workorders, woId);
+  if (attachmentScopeAllows(role, sessionId, wo, tenants, properties)) return null;
+  // Dec 16 2026 (ledger F-1796261441932-jev7): WO-1303 moved from Oscar to Alex; Oscar later opened it from his old text link and the portal
+  // just failed to load. A vendor asking about a job that EXISTS and is assigned to someone else gets a plain reason (code wo_not_yours) the
+  // portal turns into "this job is no longer assigned to you". Which vendor has it is never said. Anything else stays a bare 404. Still logged.
+  const movedAway = role === 'vendor' && !!wo && String(wo.Vendor_ID || '') !== String(sessionId || '');
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` + (movedAway ? ' (job is assigned to another vendor; old link or a page open from before it moved)' : '') });
+  if (movedAway) return json({ error: 'This job is no longer assigned to you.', error_es: 'Este trabajo ya no está asignado a usted.', code: 'wo_not_yours' }, 404);
   return json({ error: 'Not found' }, 404);
 }
 
