@@ -36093,9 +36093,23 @@ async function sheetsIdentitiesReport(env) {
 }
 
 async function importPrivateKey(pem) {
+  pem = saKeyPem(pem);
   const pemBody=pem.replace(/-----BEGIN PRIVATE KEY-----/,'').replace(/-----END PRIVATE KEY-----/,'').replace(/\s/g,'');
   const der=Uint8Array.from(atob(pemBody),c=>c.charCodeAt(0));
   return crypto.subtle.importKey('pkcs8',der.buffer,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
+}
+
+// Dec 16 2026 (Decision Inbox D-49, staging gets its own Google service account): GOOGLE_SA_KEY may now hold the WHOLE key file Google downloads
+// (starts with {), or a private key copied out of it with its line breaks still written as \n. Both used to fail with a bare atob error.
+// A plain PEM (what production has today) comes back unchanged. PURE.
+function saKeyPem(v) {
+  let s = String(v == null ? '' : v).trim();
+  if (s.charAt(0) === '{') {
+    let j; try { j = JSON.parse(s); } catch (e) { throw new Error('GOOGLE_SA_KEY starts with { but is not valid JSON (cut off while pasting?). Paste the whole key file again.'); }
+    s = String((j && j.private_key) || '');
+    if (!s) throw new Error('GOOGLE_SA_KEY is a JSON file with no private_key in it. Paste the service account key file Google downloaded.');
+  }
+  return s.replace(/\\n/g, '\n');
 }
 
 async function signRS256(input, key) {
