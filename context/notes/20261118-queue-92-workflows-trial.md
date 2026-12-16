@@ -50,4 +50,5 @@ None yet.
 3. **`/workflow-trial/*` is admin-only and answers 403 on production.** Do not add them to any ROLE_SCOPES list or to `HUB_PROD_WRITE_PATHS`.
 4. **Every step failure throws** (so Workflows retries it); the final failure is reported to `/workflow-trial/report` (a `Success=FALSE` telemetry row = failure-ledger row). Never swallow it.
 5. **No cron.** A run starts only from `POST /workflow-trial/start`.
+6. **Every `[[workflows]]` block in `wrangler.toml` carries `script_name = "maintenance-hub-staging"`** (or another single owner). Production and staging deploy the same file and Workflow names are unique per account; without it each deploy reassigns the Workflow to the other Worker.
 Tests: `test/workflow-trial.test.mjs`.
