@@ -114,7 +114,8 @@ t('the entry re-exports EVERY Durable Object class worker.js exports (a missing 
   return classes.length >= 3 && classes.every(c => exported.includes(c));
 })());
 t('wrangler main points at the entry file', /^main = "src\/workflows-entry\.js"/m.test(TOML));
-t('wrangler binds RECEIPT_SCAN_TRIAL to the class', /\[\[workflows\]\]\s*\nname = "receipt-scan-trial-staging"\s*\nbinding = "RECEIPT_SCAN_TRIAL"\s*\nclass_name = "ReceiptScanTrialWorkflow"/.test(TOML));
+t('wrangler binds RECEIPT_SCAN_TRIAL to the class', /\[\[workflows\]\]\s*\nname = "receipt-scan-trial-staging"\s*\nbinding = "RECEIPT_SCAN_TRIAL"\s*\nclass_name = "ReceiptScanTrialWorkflow"\s*\nscript_name = "maintenance-hub-staging"/.test(TOML));
+t('only the staging Worker owns the Workflow (production and staging deploy the same file; names are unique per account)', (TOML.match(/\[\[workflows\]\]/g) || []).length === 1 && /\[\[workflows\]\][^\[]*script_name = "maintenance-hub-staging"/.test(TOML));
 t('NO CRON: crons stays empty and no schedule was added', /crons\s*=\s*\[\s*\]/.test(TOML) && !/schedule\s*:/.test(FLOW + ENTRY));
 t('ReadMeterStore binding and migration untouched', /new_sqlite_classes = \["ReadMeterStore"\]/.test(TOML) && /name = "READ_METER_STORE"/.test(TOML));
 t('the class name in the entry matches the toml', ENTRY.includes('ReceiptScanTrialWorkflow') && TOML.includes('class_name = "ReceiptScanTrialWorkflow"'));
