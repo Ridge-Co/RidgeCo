@@ -102,7 +102,8 @@ const tab = (name, headers, rows) => store.tabs.set(name, [headers, ...rows.map(
 // ── world ──
 const WOH = ['ID', 'Property_ID', 'Unit_ID', 'Vendor_ID', 'Tenant_ID', 'Status', 'Voided', 'Type', 'Created_Date', 'Trade', 'Description', 'Notes', 'Checklist', 'Completed_Date', 'Max_Price', 'After_Photo_Skip', 'Tenant_Notify_Updates', 'Tenant_Visible', 'Managed_By'];
 tab('Work_Orders', WOH, [{ ID: 'WO-1', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Complete', Created_Date: '2026-11-01', Trade: 'Plumbing', Description: 'mine', Tenant_Notify_Updates: 'FALSE', Checklist: '[]' },
-  { ID: 'WO-2', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Complete', Created_Date: '2026-11-02', Trade: 'Plumbing', Description: 'flat job', Tenant_Notify_Updates: 'FALSE', Checklist: '[]', Max_Price: '400' }]);
+  { ID: 'WO-2', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Complete', Created_Date: '2026-11-02', Trade: 'Plumbing', Description: 'flat job', Tenant_Notify_Updates: 'FALSE', Checklist: '[]', Max_Price: '400' },
+  { ID: 'WO-3', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Accepted', Created_Date: '2026-12-12', Trade: 'Electrical', Description: 'about to move', Tenant_Notify_Updates: 'FALSE', Checklist: '[]' }]);
 tab('Properties', ['ID', 'Owner_ID', 'Address', 'Active'], [{ ID: 'P1', Owner_ID: 'O1', Address: '1 Main', Active: 'TRUE' }]);
 tab('Units', ['ID', 'Property_ID', 'Unit_Label', 'Tenant_ID'], [{ ID: 'U1', Property_ID: 'P1', Unit_Label: '1A', Tenant_ID: '' }]);
 tab('Tenants', ['ID', 'Property_ID', 'Unit_ID', 'Active', 'First_Name', 'Last_Name', 'Phone', 'Move_In_Date'], []);
