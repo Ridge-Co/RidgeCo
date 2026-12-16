@@ -133,7 +133,7 @@ const V2 = mint('vendor', 'V2');
   t('A1 ... plain English + Spanish, and never names the other vendor', /no longer assigned to you/.test(r.json.error) && /ya no está asignado/.test(r.json.error_es) && !/V1|Vee One/.test(r.text), r.json);
   const rows = telem().slice(before).filter(x => x.Job_Type === 'wo_scope_denied');
   t('A1 ... still logged as wo_scope_denied (Success FALSE, the row the failure ledger picks up), saying it is a moved job / old link',
-    rows.length === 1 && rows[0].Success === 'FALSE' && /role=vendor session=V2 wo=WO-1 \(job is assigned to another vendor/.test(rows[0].Notes), rows);
+    rows.length === 1 && rows[0].Success === 'FALSE' && /role=vendor session=V2 wo=WO-1 \(job is assigned to vendor V1 on a fresh read/.test(rows[0].Notes), rows);
 }
 { // A2: same path for the other WO-keyed reads the card opens
   for (const p of ['/time-entries?wo_id=WO-2&vendor_id=V2', '/estimates?wo_id=WO-2', '/receipts?wo_id=WO-2&vendor_id=V2']) {
