@@ -695,6 +695,9 @@ function http_(method, url, headers, payload) {
   return { ok: true, code: code, body: j, text: text };
 }
 
+// True only for errors where no connection was made (so the request cannot have reached the other side).
+function httpNoConnection_(e) { return /Address unavailable|DNS error|unknown host|Name or service not known/i.test(String((e && e.message) || e)); }
+
 var RUNNERS = { pinterest: runPinterest_, barrelco_entry: runBarrelEntry_, str_tick: runStrTick_, brettos_sync: runBrettos_, github: runGithub_, gmail_watch: runPaymentWatch_ };
 
 // Pinterest: the same loop the weekly GitHub Action ran - list the boards, then sync each in batches until nothing is left.
