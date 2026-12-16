@@ -79,7 +79,8 @@ function buildVendor(fetchImpl) {
   const doc = { getElementById: id => els[id] || (els[id] = { id, innerHTML: '' }) };
   const reports = [];
   const loaders = [grab(v, 'function loadEstimateWidget('), grab(v, 'function loadVendorBillSummary('), grab(v, 'function loadVendorTimeTracking('), grab(v, 'function loadVendorReceipts(')].join('\n');
-  const helpers = 'var _loadRetry = {}, _loadReported = {};\n' + grab(v, 'function showLoadFailed(') + '\n' + grab(v, 'function retryLoad(') + '\n' + grab(v, 'function sheetsBusy(');
+  const helpers = 'var _loadRetry = {}, _loadReported = {};\n' + grab(v, 'function showLoadFailed(') + '\n' + grab(v, 'function retryLoad(') + '\n' + grab(v, 'function sheetsBusy(') +
+    '\n' + grab(v, 'function viWO(') + '\n' + grab(v, 'function viOn(');   // Dec 15 2026: the loaders check the per-job invoice v2 switch first (off here)
   let calls = 0; let mode = 'busy';
   const apiFake = (...a) => { calls++; return Promise.resolve(mode === 'busy' ? BUSY : (String(a[1] || a[0]).indexOf('/estimates') > -1 ? [{ ID: 'E1', Status: 'Pending', Line_Items: [] }] : [])); };
   const g = new Function('document', 'window', 'session', 'api', 'esc', 't', 'fetch', 'WORKER', 'SECRET', 'console', 'renderEstimateWidget', 'renderVendorTimeSection', 'renderVendorReceipts',

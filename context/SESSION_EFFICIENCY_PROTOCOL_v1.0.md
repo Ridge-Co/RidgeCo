@@ -18,9 +18,14 @@ heavy reads, and break at phase boundaries — not at random.**
 On session start, **classify the task first** (Rule 4), then load only what that task needs.
 
 - **Minimal always-set (read every session, small + cheap):** `CURRENT.md`, `Brett_Context_Document`
-  (PATs + stack), `Brett_Cowork_Best_Practices`, this file, `CREDENTIALS_MAP`, `VENTURES`,
-  `FEATURE_LOG`, and the private `00_INDEX.md`. **Grep-only**, never full-read: `BACKLOG` and
-  `CAPTURE_INBOX` (read their top Quick-Index block; open a full entry only when the task cites it).
+  (PATs + stack), `Brett_Cowork_Best_Practices`, this file, `VENTURES`, and the private `00_INDEX.md`.
+  **Grep-only**, never full-read: `FEATURE_LOG` (about 900 KB, roughly 230k tokens if read whole: grep
+  the rules touching the code you change), `BACKLOG` and `CAPTURE_INBOX` (read their top Quick-Index
+  block; open a full entry only when the task cites it). **On demand:** `brett332/data/CREDENTIALS_MAP.md`,
+  only when the task needs a tool or credential map.
+  *(Dec 14 2026 fix: this list used to name FEATURE_LOG and CREDENTIALS_MAP as read-every-session, which
+  contradicted CURRENT.md and brett-context; since this file wins on loading, a literal reading pulled the
+  whole 900 KB log into every session.)*
 - **Everything else is on-demand and task-scoped.** Read the ONE venture brief in play — not all ten.
   Touch `HANDWRITING_KEY` only for handwriting photos, the repair playbook only for a physical
   diagnosis, `business_map` / `theme_map` / the Gemini archive only to trace a specific `(#N)` citation,
@@ -55,8 +60,11 @@ lines. Use the cheapest agent/model that fits the job:
 ## Rule 3 — CHECKPOINT-AND-RESUME (the "prompt me to start a new chat" mechanism)
 
 Long chats get expensive because history compounds. Self-monitor context weight. **At a checkpoint —
-roughly every ~15–20 substantive turns, or at any natural phase boundary in a multi-phase build — STOP
-and offer the handoff**, in this exact shape:
+a natural phase boundary in a multi-phase build, or when the context is genuinely heavy (several big
+reads or tool dumps piled up) — STOP and offer the handoff**, in this exact shape. Do not checkpoint on a
+turn count alone (Dec 14 2026: the old "every ~15–20 turns" rule was an artificial budget. Anthropic's
+Dec 8 2026 harness study found undersized budgets cut finished work from 100% to 41% while the agent wrote
+hand-off notes nobody picked up, and a continuous chat re-reads its history from cache cheaply):
 
 > 🔴 **CHECKPOINT.** We're getting heavy. I've saved state to `context/SESSION_STATE.md`
 > (or a CAP entry). **Open a NEW chat and paste:** `resume ridgeco` + your next ask. The new chat

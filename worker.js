@@ -354,9 +354,9 @@ const _hubWorkerCore = {
         // smoke-test harness, DONE Aug 22): accepted for
         // GET /ops-queue — the greenlit build backlog (Title/Problem/Rank/Impact/action, no
         // money, no PII) — and, as of Sep 18 2026, POST /ops-queue-prepare, its ONE narrow
-        // write: attach a finished brief and move a single item from 'greenlit' to 'prepared'
-        // (opsQueuePrepare refuses anything not currently 'greenlit', so this token can never
-        // reach building/done/dropped). Lets the headless Prepare agent draft AND hand off
+        // write: attach a finished brief and move a single item from 'greenlit' to 'prepared', or
+        // (D-35, Dec 11 2026) save the brief alone on a row at stage approved/queued (queuePreparePlan
+        // refuses every other row, so this token can never reach building/done/dropped). Lets the headless Prepare agent draft AND hand off
         // build-ready briefs WITHOUT ever carrying the admin secret (which can deploy). The
         // full status lifecycle (POST /ops-queue-update) still requires the full admin secret.
         // Fully inert unless env.OPS_QUEUE_TOKEN is set, so deploying this has zero effect
@@ -738,6 +738,7 @@ const _hubWorkerCore = {
         if (path === '/repeat-units')           return await repeatUnitsResponse(env, url);   // #250 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
         if (path === '/assets/warranty-check')  return await assetRoute(env, 'warranty-check', () => assetWarrantyCheck(env, url));   // #249 admin only (not in ROLE_SCOPES), read-only
+        if (path === '/assets/recalls')         return await assetRoute(env, 'recalls', () => recallList(env, url));   // #257 admin only (not in ROLE_SCOPES)
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
         if (path === '/qb/test')                return await qbTest(env);
         if (path === '/gmail/test')             return await gmailTest(env, url);
@@ -749,6 +750,7 @@ const _hubWorkerCore = {
         if (path === '/qb/entities')            return await qbEntities(env, url);
         if (path === '/admin/duplicate-properties') return await adminDuplicateProperties(env);
         if (path === '/admin/duplicate-owners')     return await adminDuplicateOwners(env);
+        if (path === '/admin/duplicate-contacts')   return await adminDuplicateContacts(env, url);   // queue #165 phase 1: read-only, admin only (not in ROLE_SCOPES)
         if (path === '/qb/trade-map')           return await qbTradeMap(env);
         if (path === '/qb/unit-audit')          return await qbUnitAudit(env, url);
         if (path === '/qb/repairable')          return await qbRepairable(env, url);
@@ -1022,7 +1024,7 @@ const _hubWorkerCore = {
         if (path === '/tenant/insurance-cert')    return await tenantInsuranceCert(env, body);   // queue #136, ADMIN-ONLY (in no ROLE_SCOPES list)
         // Billing_* already exist on the live sheet; ensureColumns keeps a fresh/staging sheet from silently dropping them (addRow/updateRow map by existing header only).
         if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await addOwnerWithQBSync(env, body); }
-        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await updateRow(env, 'Owners', body.id, body.fields); }
+        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'], OWNER_NTE_COLS)); return await ownerUpdateWithNte(env, body); }
         if (path === '/owner/tenant-wo-toggle')   return await setOwnerTenantWOToggle(env, body);
         if (path === '/demo/add')                 return await demoAddProspect(env, body);      // demo portals: admin only (in no role scope)
         if (path === '/demo/reset')               return await demoResetEndpoint(env, body);
@@ -1113,7 +1115,8 @@ const _hubWorkerCore = {
         if (path === '/property/notice')          return await sendPropertyNotice(env, body);
         if (path === '/admin/fix-pins')           return await adminFixPins(env, body);
         if (path === '/admin/fix-stale-tenants')  return await adminFixStaleTenants(env, body);
-        if (path === '/admin/merge-property')     return await adminMergeProperty(env, body);
+        if (path === '/admin/merge-property')     return await adminMergePropertyRetired(env, body);   // retired Dec 15 2026: 410 + telemetry, never a partial merge
+        if (path === '/admin/duplicate-properties/not-duplicate') return await adminDuplicatePropertiesIgnore(env, body);   // admin only (not in ROLE_SCOPES); Config DUP_PROPERTY_IGNORE
         if (path === '/admin/merge-owner')        return await adminMergeOwner(env, body);
         if (path === '/admin/owner-to-user')      return await adminOwnerToUser(env, body);
         if (path === '/admin/migrate-trades')     return await adminMigrateTrades(env, body);
@@ -1370,6 +1373,7 @@ const _hubWorkerCore = {
         if (path === '/assets/read-nameplate')    return await assetRoute(env, 'read-nameplate', () => assetReadNameplate(env, body));   // #145 admin only, proposes, writes nothing
         if (path === '/assets/save')              return await assetRoute(env, 'save', () => assetSave(env, body));   // #145 admin only, writes one row + read-back
         if (path === '/assets/seed-from-deliveries') return await assetRoute(env, 'seed-from-deliveries', () => assetSeedFromDeliveries(env, body));   // #264 admin only: back-fill + retry; preview_only writes nothing
+        if (path === '/assets/recall/status')     return await assetRoute(env, 'recall-status', () => recallSetStatus(env, body));   // #257 admin only, read back
         if (path === '/fi/transcribe/json')       return await fiRoute(env, 'transcribe-json', () => fiTranscribeJson(env, body));
         if (path === '/fi/issue-types/save')      return await fiRoute(env, 'issue-types-save', () => fiTypesSave(env, body));
         if (path === '/fi/issue-types/touch')     return await fiRoute(env, 'issue-types-touch', () => fiTypesTouch(env, body));
@@ -4091,7 +4095,14 @@ async function addReceipt(env, body) {
   if (wo_id && newId && (source_file_id || source_file_url)) {
     try {
       await ensureColumns(env, 'Attachments', ['Receipt_ID']);
-      await addRow(env, 'Attachments', {
+      // Dec 15 2026 (vendor invoice v2 Job Log): the receipt photo was already uploaded through the background upload queue, which wrote its own
+      // Attachments row. Link THAT row to this receipt instead of adding a second copy of the same picture to the job's gallery.
+      // Only for a vendor's own receipt whose photo came through the upload queue (the page says so with from_upload_queue); the Receipt
+      // Reconciler and every other caller keep adding their own gallery row exactly as before.
+      const _fromQueue = String(role || '') === 'vendor' && body.from_upload_queue === true;
+      const _already = (source_file_id && _fromQueue) ? (await fetchTab(env, 'Attachments')).find(a => String(a.WO_ID) === String(wo_id) && String(a.Drive_File_ID || '') === String(source_file_id) && String(a.Active || '').toUpperCase() !== 'FALSE') : null;
+      if (_already) { if (!String(_already.Receipt_ID || '').trim()) await updateRowVerified(env, 'Attachments', _already.ID, { Receipt_ID: String(newId) }); }
+      else await addRow(env, 'Attachments', {
         WO_ID: wo_id, File_Name: ((store || 'Receipt') + (date ? ' ' + date : '')).trim(),
         File_Type: 'receipt', Drive_File_ID: source_file_id || '', Drive_URL: source_file_url || '',
         Mime_Type: '', Receipt_ID: String(newId),
@@ -9365,8 +9376,11 @@ async function addTimeEntry(env, body) {
   // every other additive field in this file: a write to a column the sheet doesn't have yet
   // reports success and stores nothing (rule 37), so this has to run before the write.
   if (invoice_description) { try { await ensureColumns(env, 'Time_Entries', ['Invoice_Description']); } catch (e) {} }
+  // Dec 15 2026 (staging run): a quick-duration visit ("2h", no start/end time) keeps the day the vendor picked, not the day it was typed in.
+  const _workDate = (!start_datetime && /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || ''))) ? String(body.date) : '';
+  if (_workDate) await ensureColumns(env, 'Time_Entries', ['Work_Date']);   // ensureColumns reports its own failure (rule 174); a missing column must not silently drop the day
 
-  await addRow(env, 'Time_Entries', { WO_ID: wo_id, Entered_By: entered_by||'', Entered_By_ID: String(entered_by_id||''), Role: role, Entry_Type: entry_type || (role === 'hub' ? 'Admin' : 'Labor'), Start_DateTime: start_datetime||'', End_DateTime: end_datetime||'', Duration_Minutes: String(durationMinutes), Notes: notes||'', Invoice_Description: invoice_description||'', Billable: role === 'hub' ? String(billable === 'TRUE' || billable === true) : 'TRUE', Hourly_Rate: String(rate), Billable_Amount: String(billableAmt.toFixed(2)), Created_Date: new Date().toISOString(), Active: 'TRUE' });
+  await addRow(env, 'Time_Entries', { WO_ID: wo_id, Entered_By: entered_by||'', Entered_By_ID: String(entered_by_id||''), Role: role, Entry_Type: entry_type || (role === 'hub' ? 'Admin' : 'Labor'), Start_DateTime: start_datetime||'', End_DateTime: end_datetime||'', Duration_Minutes: String(durationMinutes), Notes: notes||'', Invoice_Description: invoice_description||'', Billable: role === 'hub' ? String(billable === 'TRUE' || billable === true) : 'TRUE', Hourly_Rate: String(rate), Billable_Amount: String(billableAmt.toFixed(2)), Created_Date: new Date().toISOString(), Active: 'TRUE', ...(_workDate ? { Work_Date: _workDate } : {}) });
   return json({ success: true, duration_minutes: durationMinutes, hourly_rate: rate });
 }
 
@@ -14444,6 +14458,8 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
   if (vendorWantsSpanish(vendorRow)) await localizeVendorDescriptions(env, vendorRow, enriched);
   const _v2on = invoiceV2Listed(config && config.vendor_invoice_v2, vendorId);   // Dec 1 2026: the per-vendor switch rides on each job (D10); the login response is not touched
   enriched.forEach(w => { w.invoice_v2 = _v2on; });
+  // Dec 15 2026 (Brett): the number behind "Message Brett" / "Call Brett" on a v2 job, from Config vendor_contact_sms (blank = the office default).
+  if (_v2on) { const _sms = vendorContactSms(config); enriched.forEach(w => { w.contact_sms = _sms; }); }
   return json(enriched);
 }
 
@@ -15500,7 +15516,7 @@ const INVOICE_V2_TEXT = {
   complete: { en: 'Mark the job Complete first.', es: 'Marque el trabajo como Completo primero.' },
   checklist: { en: 'Every task on the checklist must be checked off.', es: 'Cada tarea de la lista debe estar marcada.' },
   photos_unreadable: { en: 'We could not read your photos. Try again.', es: 'No pudimos leer sus fotos. Intente de nuevo.' },
-  photos_none: { en: 'Add at least 1 BEFORE photo and 1 AFTER photo. You can skip only one of them.', es: 'Agregue al menos 1 foto de ANTES y 1 de DESPUES. Solo puede omitir una.' },
+  photos_none: { en: 'Add at least 1 BEFORE photo and 1 AFTER photo. If you cannot take them, skip each one with a reason and a note; Brett will review the invoice before it is paid.', es: 'Agregue al menos 1 foto de ANTES y 1 de DESPUÉS. Si no puede tomarlas, omita cada una con un motivo y una nota; Brett revisará la factura antes de pagarla.' },
   before: { en: 'Add at least 1 BEFORE photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de ANTES (o omítala con un motivo).' },
   after: { en: 'Add at least 1 AFTER photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de DESPUES (o omítala con un motivo).' },
   skip_invalid: { en: 'To skip a photo, pick a reason and write a short note.', es: 'Para omitir una foto, elija un motivo y escriba una nota corta.' },
@@ -15514,6 +15530,12 @@ const INVOICE_V2_TEXT = {
   reason: { en: 'Type a reason. Brett will review this invoice before it is paid.', es: 'Escriba un motivo. Brett revisará esta factura antes de pagarla.' },
 };
 function invoiceV2Round(n) { return Math.round((parseFloat(n) || 0) * 100) / 100; }
+// PURE (Dec 15 2026, Brett). The number vendors text or call from "Message Brett": Config vendor_contact_sms, else the office default.
+const VENDOR_CONTACT_SMS_DEFAULT = '+14439617927';
+function vendorContactSms(config) {
+  const v = String((config && config.vendor_contact_sms) || '').replace(/[^\d+]/g, '');
+  return v.replace(/\D/g, '').length >= 10 ? v : VENDOR_CONTACT_SMS_DEFAULT;
+}
 // PURE. Config `vendor_invoice_v2` is a comma list of vendor ids. Missing / blank = nobody (today's behaviour).
 function invoiceV2Listed(value, vendorId) {
   const id = String(vendorId == null ? '' : vendorId).trim();
@@ -15598,25 +15620,76 @@ function vendorBillCeilingV2(wo, estimates, env) {
   const estTotal = est ? invoiceV2Round(estimateSubtotalOf(est, env)) : 0;
   return max ? Math.max(max, estTotal) : estTotal;
 }
-// PURE. Every rule a v2 invoice must pass (Done #2, #3, #5, #8, #9). Returns { ok, missing:[{key,en,es,...}], needsReview, reasons:[], photoCheckFailed, skip }.
+// PURE. What a bill stores in Photo_Skip_JSON: '' (no skip used), one object (one side, PR 1 shape) or a list (both sides skipped).
+function invoiceV2SkipJson(used) {
+  const out = (used || []).map(x => { const o = { side: x.side, reason: x.reason, note: String(x.note || '').trim() }; if (x.source === 'wo') { o.source = 'wo'; if (x.by) o.by = x.by; } return o; });
+  return !out.length ? '' : JSON.stringify(out.length === 1 ? out[0] : out);
+}
+// PURE (Dec 15 2026, validator). The vendor's live v2 invoice on this job (any status; only Active=FALSE, i.e. voided or withdrawn, frees the job), or null.
+function invoiceV2LiveBillFor(bills, vendorId, woId) {
+  return (bills || []).find(b => String(b.Active || '').toUpperCase() !== 'FALSE' && invoiceV2IsV2Bill(b) && String(b.Vendor_ID) === String(vendorId) && String(b.WO_ID) === String(woId)) || null;
+}
+// PURE (Dec 15 2026, Brett: ONE photo-skip reader). Every place a before / after photo skip can live, read the same way:
+//  - the bill body `photo_skip`: one { side, reason, note } (as PR 1 built it) or a list of them (both sides);
+//  - the work order: After_Photo_Skip (+ After_Photo_Skip_Reason) today, Before_Photo_Skip (+ Before_Photo_Skip_Reason) once the vendor job page adds it.
+// A skip sent with the bill must carry a reason code from the list and a note of 3+ characters, else `invalid`. A bill skip wins over a WO skip for the same side.
+// Returns { before: skip|null, after: skip|null, invalid: bool }; skip = { side, reason, note, source: 'bill'|'wo', by? }.
+// vendor-job-order.js JobOrder.readPhotoSkips is the same rule on the page; test/vendor-invoice-v2-portal.test.mjs runs both on the same cases.
+function photoSkipsRead(wo, billSkip) {
+  const out = { before: null, after: null, invalid: false };
+  const list = Array.isArray(billSkip) ? billSkip : (billSkip && typeof billSkip === 'object' ? [billSkip] : []);
+  for (const sk of list) {
+    const side = sk && sk.side, reason = String((sk && sk.reason) || ''), note = String((sk && sk.note) || '').replace(/\s+/g, ' ').trim();
+    if ((side !== 'before' && side !== 'after') || INVOICE_V2_SKIP_REASONS.indexOf(reason) < 0 || note.length < 3) { out.invalid = true; continue; }
+    out[side] = { side, reason, note, source: 'bill' };
+  }
+  const w = wo || {};
+  [['before', 'Before_Photo_Skip', 'Before_Photo_Skip_Reason'], ['after', 'After_Photo_Skip', 'After_Photo_Skip_Reason']].forEach(([side, k, kr]) => {
+    if (!out[side] && String(w[k] || '').trim()) out[side] = { side, reason: 'wo', note: String(w[kr] || '').replace(/\s+/g, ' ').trim(), source: 'wo', by: String(w[k]).trim() };
+  });
+  return out;
+}
+// PURE. The photo part of the v2 rule (Dec 15 2026 update). photos = { before, after } counts; skips = photoSkipsRead(...).
+//  both present -> ok; one side missing -> that side needs a skip; BOTH missing -> both skipped, each with a reason -> waiting_review ("Waiting on Brett"),
+//  otherwise blocked ('photos_none'). A WO skip with no reason text still covers ONE side (today's behaviour) but never counts toward "both skipped".
+// Returns { missing: [keys], bothSkipped, used: [skips that stood in for a missing photo] }.
+function photoRuleV2(photos, skips) {
+  const b = Number(photos && photos.before) || 0, a = Number(photos && photos.after) || 0, sk = skips || {};
+  const hasReason = (x) => !!x && String(x.note || '').trim().length >= 3;
+  if (b >= 1 && a >= 1) return { missing: [], bothSkipped: false, used: [] };
+  if (b < 1 && a < 1) {
+    if (hasReason(sk.before) && hasReason(sk.after)) return { missing: [], bothSkipped: true, used: [sk.before, sk.after] };
+    return { missing: ['photos_none'], bothSkipped: false, used: [] };
+  }
+  const side = b < 1 ? 'before' : 'after';
+  return sk[side] ? { missing: [], bothSkipped: false, used: [sk[side]] } : { missing: [side], bothSkipped: false, used: [] };
+}
+// PURE. Photo_Skip_JSON as stored on a bill: '' | one skip object (PR 1 shape) | a list of skips (both sides). Always returns a list.
+function photoSkipsFromJson(cell) {
+  const v = String(cell == null ? '' : cell).trim();
+  if (!v) return [];
+  try { const j = JSON.parse(v); return Array.isArray(j) ? j.filter(x => x && typeof x === 'object') : (j && typeof j === 'object' ? [j] : []); }
+  catch (e) { return [{ side: '?', reason: 'unreadable', note: v.slice(0, 200) }]; }   // silent-ok: an unreadable cell is shown to Brett as its raw text, never dropped
+}
+// PURE. Every rule a v2 invoice must pass (Done #2, #3, #5, #8, #9). Returns { ok, missing:[{key,en,es,...}], needsReview, reasons:[], photoCheckFailed, skips:[used skips] }.
 //  i: { type, total, flat, estTotal, hasApprovedEstimate, estLines:[{desc}], estItems (what the page ticked), ceiling, reason, entryCount, rateMissing, description,
-//       receipts:[{amount,pay,hasImage,id}], photos:{before,after}|null, afterSkippedOnWO, skip:{side,reason,note}|null, photoCheckFailedFlag, openChecklist:[], jobDone }
+//       receipts:[{amount,pay,hasImage,id}], photos:{before,after}|null, skips: photoSkipsRead(...) , photoCheckFailedFlag, openChecklist:[], jobDone }
+// Dec 15 2026 (Brett): both photos skipped, each with a reason, saves as waiting_review (reason 'photos_skipped'); the skip notes ARE the reason, so no extra typed reason is asked for it.
 function invoiceV2Check(i) {
   const missing = [], reasons = [];
   const add = (key, extra) => missing.push(Object.assign({ key }, INVOICE_V2_TEXT[key] || {}, extra || {}));
   if (!i.jobDone) add('complete');
   if (i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
-  let photoCheckFailed = false, skipOut = null;
+  let photoCheckFailed = false, used = [];
+  const skips = i.skips || { before: null, after: null, invalid: false };
+  if (skips.invalid) add('skip_invalid');
   if (i.photos === null || i.photos === undefined) {
     if (i.photoCheckFailedFlag === true) photoCheckFailed = true; else add('photos_unreadable');
   } else {
-    const b = Number(i.photos.before) || 0, a = Number(i.photos.after) || 0;
-    const sk = i.skip && typeof i.skip === 'object' ? i.skip : null;
-    const skOk = sk && INVOICE_V2_SKIP_REASONS.indexOf(sk.reason) >= 0 && (sk.side === 'before' || sk.side === 'after') && String(sk.note || '').trim().length >= 3 ? sk : null;
-    if (sk && !skOk) add('skip_invalid');
-    if (b < 1 && a < 1) add('photos_none');   // no photos at all is blocked; a skip can only stand in for ONE of the two
-    else if (b < 1) { if (skOk && skOk.side === 'before' && !i.afterSkippedOnWO) skipOut = skOk; else add('before'); }
-    else if (a < 1) { if (skOk && skOk.side === 'after') skipOut = skOk; else if (!i.afterSkippedOnWO) add('after'); }
+    const pr = photoRuleV2(i.photos, skips);
+    pr.missing.forEach(k => add(k));
+    used = pr.used;
+    if (pr.bothSkipped) reasons.push('photos_skipped');
   }
   if (String(i.description || '').replace(/\s+/g, ' ').trim().length < INVOICE_V2_MIN_DESC) add('desc');
   (i.receipts || []).forEach((r, idx) => { if (r.pay === 'reimburse' && r.amount > 0 && !r.hasImage) add('receipt', { n: idx + 1, id: r.id }); });
@@ -15634,8 +15707,8 @@ function invoiceV2Check(i) {
   }
   if (i.ceiling > 0 && i.total > i.ceiling + 0.004) reasons.push('ceiling');
   const needsReview = reasons.length > 0;
-  if (needsReview && String(i.reason || '').trim().length < 3) add('reason');
-  return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skip: skipOut };
+  if (reasons.some(r => r !== 'photos_skipped') && String(i.reason || '').trim().length < 3) add('reason');
+  return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skips: used };
 }
 // PURE (Done #8, last clause). Receipt rows that share one photo (Source_File_ID) and are charged on 2+ jobs for more than the photo's receipt total.
 function invoiceV2SharedReceiptWarnings(receiptRows) {
@@ -15688,9 +15761,9 @@ async function invoiceV2Plan(env, body, replaceBill) {
   if (type !== 'hourly' && type !== 'flat') return { response: invoiceV2Refuse(422, 'bill_type', 'Choose Hourly or Flat.', 'Elija Por hora o Precio fijo.') };
   const [wos, vendors, estimates, entries, receipts, bills] = await fetchTabs(env, ['Work_Orders', 'Vendors', 'Estimates', 'Time_Entries', 'Receipts', 'Vendor_Bills']);
   const wo = findWO(wos, woId);
-  if (!wo) return { response: json({ error: 'WO not found' }, 404) };
+  if (!wo) return { response: invoiceV2Refuse(404, 'wo_not_found', 'This work order was not found. Reload the page.', 'No se encontró esta orden de trabajo. Recargue la página.') };
   const vendor = vendors.find(v => String(v.ID) === vendorId);
-  if (!vendor) return { response: json({ error: 'Vendor not found' }, 404) };
+  if (!vendor) return { response: invoiceV2Refuse(404, 'vendor_not_found', 'Your vendor record was not found. Message Brett.', 'No se encontró su registro de contratista. Escríbale a Brett.') };
   const selfId = replaceBill ? String(replaceBill.ID) : '';
   const wantT = parseIdList(body.time_entry_ids), wantR = parseIdList(body.receipt_ids);
   const liveOther = bills.filter(b => String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.ID) !== selfId);
@@ -15732,13 +15805,13 @@ async function invoiceV2Plan(env, body, replaceBill) {
   let photos = null;
   try { const att = (await fetchTab(env, 'Attachments')).filter(a => String(a.WO_ID) === woId && String(a.Active || '').toUpperCase() !== 'FALSE'); photos = { before: att.filter(a => String(a.File_Type || '').toLowerCase() === 'before').length, after: att.filter(a => String(a.File_Type || '').toLowerCase() === 'after').length }; }
   catch (e) { await softFail(env, 'invoiceV2Plan:Attachments', e, { severity: 'P1', ref: woId, source: 'read', context: 'the photo list could not be read for a v2 invoice' }); photos = null; }
-  const skipIn = body.photo_skip && typeof body.photo_skip === 'object' ? body.photo_skip : null;
+  const skipIn = body.photo_skip && typeof body.photo_skip === 'object' ? body.photo_skip : null;   // one skip or a list (both sides); read by photoSkipsRead
   const check = invoiceV2Check({
     type, total: calc.total, flat: body.Flat_Rate, estTotal: approved ? invoiceV2Round(estimateSubtotalOf(approved, env)) : 0, hasApprovedEstimate: !!approved, estLines: lines,
     estItems: Array.isArray(body.estimate_items) ? body.estimate_items : [], ceiling: vendorBillCeilingV2(wo, estimates, env), reason: body.increase_reason,
     entryCount: pickT.length, rateMissing: calc.rateMissing, description: body.Invoice_Description,
     receipts: calc.receiptsJson.map((r, idx) => ({ id: r.id, amount: r.amount, pay: r.pay, hasImage: !!(String(pickR[idx].Source_File_ID || '').trim() || String(pickR[idx].Source_File_URL || '').trim()) })),
-    photos, afterSkippedOnWO: String(wo.After_Photo_Skip || '').trim() !== '', skip: skipIn, photoCheckFailedFlag: body.photo_check_failed === true,
+    photos, skips: photoSkipsRead(wo, skipIn), photoCheckFailedFlag: body.photo_check_failed === true,
     openChecklist: checklistUnresolvedItems(wo.Checklist, env, wo.ID), jobDone: WOStatus.inSet('DONE_THROUGH_PAID', wo.Status),
   });
   // Brett's own entries (Hub) are never hard-blocked when he says "Save anyway", and he never waits on himself.
@@ -15755,7 +15828,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     Receipt_IDs: pickR.filter(r => invoiceV2PayMode(r.Payment_Source) === 'reimburse').map(r => String(r.ID)).join(','),   // Brett Dec 2: only the vendor's OWN-money receipts count as billed; Ridge Co card receipts stay offered for the customer invoice
     Estimate_Items_JSON: JSON.stringify(type === 'flat' ? lines.map((l, idx) => ({ desc: l.desc, amount: l.amount, done: !!(Array.isArray(body.estimate_items) && body.estimate_items[idx] && body.estimate_items[idx].done === true) })) : []),
     Increase_Reason: check.needsReview ? String(body.increase_reason || '').trim() : '', Review_Decision: '', Review_Note: '', Reviewed_At: '',
-    Photo_Skip_JSON: check.skip ? JSON.stringify({ side: check.skip.side, reason: check.skip.reason, note: String(check.skip.note).trim() }) : '', Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
+    Photo_Skip_JSON: invoiceV2SkipJson(check.skips), Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
   };
   ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method'].forEach(k => { if (body[k]) fields[k] = String(body[k]); });
   return { fields, timeIds: pickT.map(e => String(e.ID)), receiptIds: pickR.map(r => String(r.ID)), status, check, wo, vendor, bills, hub };
@@ -15785,6 +15858,10 @@ async function invoiceV2Add(env, body) {
   if (gate) return json({ error: gate.message, code: 'bid_group_cancelled', refusal_logged: gate.logged }, 409);
   const plan = await invoiceV2Plan(env, body, null);
   if (plan.response) return plan.response;
+  // Dec 15 2026 (validator): one live v2 invoice per vendor per job. A second NEW one is refused; the vendor edits the one they have
+  // (/vendor-bill/replace) or withdraws it if declined. A double tap never reaches here (invoiceV2Plan answers it with the first bill).
+  { const _prior = invoiceV2LiveBillFor(plan.bills, plan.fields.Vendor_ID, plan.fields.WO_ID);
+    if (_prior) return invoiceV2Refuse(409, 'v2_bill_exists', 'You already have an invoice on this job. Open it and edit it instead of sending a second one.', 'Ya tiene una factura en este trabajo. Ábrala y edítela en lugar de enviar otra.', { bill_id: String(_prior.ID), status: String(_prior.Status || '') }); }
   try { await ensureColumns(env, 'Vendor_Bills', INVOICE_V2_BILL_COLUMNS.concat(['Submitted_At', 'Receipts_Reimburse_Total'], Object.keys(plan.fields).filter(k => ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method', 'Invoice_Description'].includes(k)))); }
   catch (e) { return invoiceV2Refuse(500, 'columns', 'The invoice was not saved (the sheet could not be prepared). Try again.', 'La factura no se guardó (no se pudo preparar la hoja). Intente de nuevo.'); }
   const res = await addRow(env, 'Vendor_Bills', plan.fields);
@@ -16305,7 +16382,10 @@ async function listVendorBills(env, url, callerRole) {
     if (woId)     results = results.filter(b => b.WO_ID     === woId);
     if (vendorId) results = results.filter(b => b.Vendor_ID === vendorId);
     return json(vendorBillsOut(results, callerRole));
-  } catch(e) { return json([]); }
+  } catch(e) {   // Dec 15 2026 (validator): a failed read is an error the page shows, never an empty list that reads as "no invoice yet" (which invites a second one)
+    await softFail(env, 'listVendorBills', e, { severity: 'P1', ref: woId || vendorId || statusFilter, source: 'read', context: 'the vendor bills list could not be read' });
+    return json({ error: 'The invoices list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de facturas. Recargue e intente de nuevo.', code: 'vendor_bills_unreadable' }, 500);
+  }
 }
 
 // GET /vendor-bills/truck-stock — Brett, Sep 2026: "I need to be able to review all truck
@@ -19265,24 +19345,6 @@ async function getOwnerBilling(env, url) {
 //
 // Nothing here deletes. The loser is deactivated, and every reference is repointed first.
 
-// Every tab that stores a Property_ID, and what else needs repointing alongside it.
-const PROPERTY_REFS = [
-  { tab: 'Work_Orders',  col: 'Property_ID' },
-  { tab: 'Units',        col: 'Property_ID' },
-  { tab: 'Keys',         col: 'Property_ID' },
-  { tab: 'Tenants',      col: 'Property_ID' },
-  { tab: 'Attachments',  col: 'Property_ID' },
-  { tab: 'Receipts',     col: 'Property_ID' },
-  { tab: 'Estimates',    col: 'Property_ID' },
-  { tab: 'Materials',    col: 'Property_ID' },
-  // Not called Property_ID. A queued receipt auto-linked to the losing row would otherwise
-  // stay pointed at a property that no longer exists as far as the Hub is concerned.
-  { tab: 'Receipts_Queue', col: 'Suggested_Property_ID' },
-];
-
-// GET /admin/duplicate-properties
-// Addresses appearing more than once, with a full reference count per ID so you can see
-// which row the work actually lives on before touching anything.
 // POST /admin/migrate-trades { apply?: true }
 // One-time sweep bringing stored trade names onto the canonical list. The worker already
 // aliases on read, so the MONEY was never wrong — but every client-side filter compares
@@ -19508,6 +19570,88 @@ async function adminDuplicateOwners(env) {
   return json({ success: true, duplicates, shared_ids: sharedIds });
 }
 
+// GET /admin/duplicate-contacts?type=tenant|vendor   (queue #165, phase 1 of 3: READ-ONLY finder; no merge, no undo, no last-name fill yet)
+// Active rows only, grouped by normalized phone first, then email, then normalized name (tenants: same property; vendors: name alone).
+// A row sits in at most one group (first rule that catches it wins). Each row shows how many work orders, bills and other links hang off it
+// and whether it has a login PIN. ONE batched read of the tabs needed. A failed read is an ERROR (500) and one Failures row, never "no duplicates".
+// Writes nothing to any contact, work order, bill or unit. Admin only: not in ROLE_SCOPES, so portal sessions never reach it.
+const CONTACT_DUP_REFS = {
+  tenant: { tab: 'Tenants', refs: [
+    { tab: 'Work_Orders', col: 'Tenant_ID', bucket: 'work_orders' },
+    { tab: 'WO_Tenants',  col: 'Tenant_ID', bucket: 'links' },
+    { tab: 'Units',       col: 'Tenant_ID', bucket: 'links' } ], extra: ['Units'] },
+  vendor: { tab: 'Vendors', refs: [
+    { tab: 'Work_Orders',  col: 'Vendor_ID', bucket: 'work_orders' },
+    { tab: 'Vendor_Bills', col: 'Vendor_ID', bucket: 'bills' },
+    { tab: 'Estimates',    col: 'Vendor_ID', bucket: 'links' },
+    { tab: 'Time_Entries', col: 'Vendor_ID', bucket: 'links' } ], extra: [] },
+};
+function contactDupName(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function contactDupPhone(s) { const d = String(s == null ? '' : s).replace(/\D/g, ''); if (d.length < 10) return ''; return normalizePhone(s); }
+function contactDupGroups(rows, nameOf, propOf) {
+  const used = new Set(), groups = [];
+  const pass = (reason, keyOf) => {
+    const m = new Map();
+    for (const r of rows) { if (used.has(r)) continue; const k = keyOf(r); if (!k) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+    for (const [k, list] of m) { if (list.length < 2) continue; list.forEach(r => used.add(r)); groups.push({ reason, key: k, rows: list }); }
+  };
+  pass('phone', r => contactDupPhone(r.Phone));
+  pass('email', r => String(r.Email || '').trim().toLowerCase());
+  pass('name', r => { const n = contactDupName(nameOf(r)); if (!n) return ''; const pr = propOf ? String(propOf(r) || '').trim() : ''; if (propOf && !pr) return ''; return propOf ? n + '|' + pr : n; });
+  return groups;
+}
+async function adminDuplicateContacts(env, url) {
+  const type = String((url && url.searchParams && url.searchParams.get('type')) || '').trim().toLowerCase();
+  const cfg = CONTACT_DUP_REFS[type];
+  if (!cfg) return json({ error: 'type must be tenant or vendor' }, 400);
+  const tabs = [cfg.tab, ...cfg.refs.map(r => r.tab).filter((t, i, a) => a.indexOf(t) === i), ...cfg.extra.filter(t => t !== cfg.tab)]
+    .filter((t, i, a) => a.indexOf(t) === i);
+  let data;
+  try { data = await fetchTabs(env, tabs); }
+  catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'duplicate_contacts_read', ref: type, severity: 'P2', message: 'The duplicate ' + type + ' finder could not read the sheet (' + String((e && e.message) || e).slice(0, 200) + '). Nothing was changed.' }); } catch (e2) { console.error('duplicate-contacts failure report threw:', e2 && e2.message); }   // silent-ok: reportFailure never throws and logs to console itself; the caller still gets the 500
+    return json({ error: 'Could not check contacts. Nothing was changed.', detail: String((e && e.message) || e).slice(0, 200) }, 500);
+  }
+  const byTab = {}; tabs.forEach((t, i) => { byTab[t] = Array.isArray(data[i]) ? data[i] : []; });
+  const people = demoHide(byTab[cfg.tab]).filter(r => String(r.Active == null ? '' : r.Active).toUpperCase() !== 'FALSE');
+  const unitProp = new Map((byTab.Units || []).map(u => [String(u.ID), String(u.Property_ID || '')]));
+  const isTenant = type === 'tenant';
+  const nameOf = isTenant ? (r => ((r.First_Name || '') + ' ' + (r.Last_Name || '')).trim()) : (r => r.Name || '');
+  const propOf = isTenant ? (r => r.Property_ID || unitProp.get(String(r.Unit_ID || '')) || '') : null;
+  // Tenants: a first name alone ("John") at one property is too thin to call a duplicate, so a name match needs 2+ words.
+  const matchName = isTenant ? (r => (contactDupName(nameOf(r)).split(' ').filter(Boolean).length >= 2 ? nameOf(r) : '')) : nameOf;
+  const groups = contactDupGroups(people, matchName, propOf);
+  // Count references once per tab (Map by id), not once per row.
+  const counts = {};
+  for (const ref of cfg.refs) {
+    const m = new Map();
+    for (const r of byTab[ref.tab]) {
+      if (ref.tab === 'Work_Orders' ? String(r.Voided || '').toUpperCase() === 'TRUE' : String(r.Active == null ? '' : r.Active).toUpperCase() === 'FALSE') continue;
+      const k = String(r[ref.col] || '').trim(); if (k) m.set(k, (m.get(k) || 0) + 1);
+    }
+    counts[ref.tab + '.' + ref.col] = m;
+  }
+  const idCounts = {}; people.forEach(r => { const k = String(r.ID || ''); idCounts[k] = (idCounts[k] || 0) + 1; });
+  const order = { phone: 0, email: 1, name: 2 };
+  const duplicates = groups.sort((a, b) => order[a.reason] - order[b.reason]).map(g => ({
+    reason: g.reason,
+    reason_text: g.reason === 'phone' ? 'Same phone number' : g.reason === 'email' ? 'Same email' : (isTenant ? 'Same name at the same property' : 'Same name'),
+    match: g.reason === 'phone' ? contactDupPhone(g.rows[0].Phone) : g.reason === 'email' ? String(g.rows[0].Email || '').trim().toLowerCase() : nameOf(g.rows[0]),
+    shared_id: new Set(g.rows.map(r => String(r.ID))).size < g.rows.length,
+    may_be_two_people: isTenant && g.reason !== 'name',
+    rows: g.rows.map(r => {
+      const refs = {}, bucket = { work_orders: 0, bills: 0, links: 0 };
+      for (const ref of cfg.refs) { const n = counts[ref.tab + '.' + ref.col].get(String(r.ID)) || 0; refs[ref.tab] = (refs[ref.tab] || 0) + n; bucket[ref.bucket] += n; }
+      return { id: r.ID, name: nameOf(r), phone: r.Phone || '', email: r.Email || '', property_id: propOf ? (propOf(r) || '') : '',
+        has_login: !!String(r.PIN || '').trim(), qb_id: isTenant ? '' : (r.QBO_Vendor_ID || ''),
+        work_orders: bucket.work_orders, bills: bucket.bills, links: bucket.links, refs,
+        total_refs: bucket.work_orders + bucket.bills + bucket.links };
+    }),
+  }));
+  const sharedIds = Object.keys(idCounts).filter(k => k && idCounts[k] > 1);
+  return json({ success: true, type, duplicates, shared_ids: sharedIds, checked: people.length });
+}
+
 // POST /admin/merge-owner { from_id, to_id, apply? }
 async function adminMergeOwner(env, body) {
   const fromId = String(body.from_id || '').trim();
@@ -19575,136 +19719,174 @@ async function adminMergeOwner(env, body) {
                 note: `Owner ${fromId} is deactivated, not deleted — the row is still in the sheet.` });
 }
 
-async function adminDuplicateProperties(env) {
-  const properties = await fetchTab(env, 'Properties');
-  const live = properties.filter(p => p.Active !== 'FALSE');
-
-  // Group on address AND city. Same street number and name in two different towns is a
-  // realistic shape in a Baltimore-area portfolio, and presenting those as duplicates with
-  // a proposed keeper is how you'd merge two genuinely different buildings.
+// GET /admin/duplicate-properties   (Dec 15 2026, P0 of Tracked Service Items; read-only, writes nothing)
+// The sweep now uses EXACTLY the same view of the sheet as the merge (propertyMergeLoad + the pure propertyMergePlan), so the counts
+// Brett reads in the report are the counts the Cleanup tab's Preview will show. One fresh load (1 metadata read + 2 batch reads),
+// no per-tab loop. Rows already merged (Merge_Log filled) and demo rows are left out. Inactive rows that were never merged ARE
+// included: an inactive twin can still hold work orders (928 N Calvert St IDs 2 and 11 is that case), and its history is split.
+// Access codes are never in this output (C7): the report gets pasted around; the Cleanup tab shows them to an admin when picking.
+const DUP_PROPERTY_IGNORE_KEY = 'DUP_PROPERTY_IGNORE';   // Config: "2+11,5+7" = pairs Brett said are NOT duplicates
+const PROPERTY_SWEEP_HIDE_RE = /lock|door_?code|gate_?code|key_?code|combo|keypad|alarm|password|access|(^|_)pin$|(^|_)codes?$/i;
+// Free-text columns: the sweep says the two values differ but never repeats them (they can hold codes, phone numbers or tenant notes).
+const PROPERTY_SWEEP_TEXT_RE = /notes?$|comments?$|description|instructions|issues$|(^|_)memo$/i;
+// PURE. Config value -> Set of "a+b" (sorted) pair keys.
+function dupIgnorePairs(value) {
+  const out = new Set();
+  for (const tok of String(value == null ? '' : value).split(/[,;\s]+/)) {
+    const ids = tok.split('+').map(s => s.trim()).filter(Boolean);
+    if (ids.length === 2 && ids[0] !== ids[1]) out.add(dupPairKey(ids[0], ids[1]));
+  }
+  return out;
+}
+function dupPairKey(a, b) { const x = [String(a), String(b)].sort(); return x[0] + '+' + x[1]; }
+// PURE. Drop access-code values from a merge view (auto values and conflict values), keep the column names so Brett still sees a pick is needed.
+function propertySweepRedact(view) {
+  const hide = c => PROPERTY_SWEEP_HIDE_RE.test(String(c || ''));
+  const v = Object.assign({}, view);
+  const text = c => PROPERTY_SWEEP_TEXT_RE.test(String(c || ''));
+  v.auto = (view.auto || []).map(a => hide(a.col) ? { col: a.col, value: '(hidden: access info)' } : text(a.col) ? { col: a.col, value: '(text, not shown)' } : a);
+  v.conflicts = (view.conflicts || []).map(c => hide(c.col) ? { col: c.col, from: '(hidden: access info)', to: '(hidden: access info)' } : text(c.col) ? { col: c.col, from: 'differs', to: 'differs' } : c);
+  return v;
+}
+// PURE. Proposed keeper: an active row first (never merge a live building into a hidden one), then the row linked to QuickBooks,
+// then the row with the most references, then the lower ID. Returns { id, reason }.
+function propertySweepKeeper(rows) {
+  const idCmp = (a, b) => { const na = Number(a), nb = Number(b); return (isFinite(na) && isFinite(nb) && String(a).trim() !== '' && String(b).trim() !== '') ? na - nb : String(a).localeCompare(String(b)); };
+  const sorted = rows.slice().sort((a, b) => (b.active - a.active) || ((b.qb_linked === 'yes') - (a.qb_linked === 'yes')) || (b.total_refs - a.total_refs) || idCmp(a.id, b.id));
+  const k = sorted[0], r = sorted[1];
+  let reason;
+  if (r && k.active !== r.active) reason = 'the only active row';
+  else if (r && (k.qb_linked === 'yes') !== (r.qb_linked === 'yes')) reason = 'linked to QuickBooks';
+  else if (r && k.total_refs !== r.total_refs) reason = 'most linked records (' + k.total_refs + ' vs ' + r.total_refs + ')';
+  else reason = 'lower ID (everything else is a tie)';
+  return { id: k.id, reason };
+}
+// PURE. The whole report from already-loaded sheet data. headersByTab/rowsByTab come from propertyMergeLoad.
+function propertyDuplicateSweep({ headersByTab, rowsByTab, ignore }) {
+  const raw = rowsByTab.Properties || [];
+  if (!raw.length || !(raw[0] || []).length) throw new Error('the Properties tab came back empty');
+  const hdr = raw[0], idc = idColIndex(hdr);
+  const objs = raw.slice(1).map(r => { const o = {}; hdr.forEach((k, i) => { o[k] = r[i] == null ? '' : String(r[i]); }); return o; })
+    .filter(o => ppStr(o[hdr[idc]] || o.ID) && !demoIsDemoRow(o));
+  const refs = propertyRefTargets(headersByTab);
+  // One pass per reference column builds id -> count, instead of re-scanning every tab for every row.
+  const refCounts = {}, unkCounts = {};
+  for (const t of refs.targets) {
+    const tr = rowsByTab[t.tab] || [], ci = (tr[0] || []).indexOf(t.col);
+    for (let r = 1; r < tr.length; r++) {
+      const v = String(tr[r][ci] == null ? '' : tr[r][ci]).trim(); if (!v) continue;
+      const ids = t.mode === 'list' ? Array.from(new Set(v.split(',').map(s => s.trim()).filter(Boolean)))
+        : t.mode === 'targets' ? Array.from(new Set((propertyRefTargetsCell(v) || []).filter(x => x && x.p).map(x => String(x.p)))) : [v];
+      for (const id of ids) { const m = (refCounts[id] = refCounts[id] || {}); m[t.tab] = (m[t.tab] || 0) + 1; }
+    }
+  }
+  for (const u of refs.unknown) {
+    const tr = rowsByTab[u.tab] || [], ci = (tr[0] || []).indexOf(u.col);
+    for (let r = 1; r < tr.length; r++) for (const id of new Set(String(tr[r][ci] == null ? '' : tr[r][ci]).split(/[,\s;|]+/).filter(Boolean))) {
+      const k = u.tab + '.' + u.col, m = (unkCounts[id] = unkCounts[id] || {}); m[k] = (m[k] || 0) + 1;
+    }
+  }
+  const tabsChecked = Array.from(new Set(refs.targets.map(t => t.tab)));
+  const rowInfo = p => {
+    const id = ppStr(p.ID), c = refCounts[id] || {}, counts = {}; let total = 0;
+    for (const tab of tabsChecked) { counts[tab] = c[tab] || 0; total += counts[tab]; }
+    const u = unkCounts[id] || {};
+    return { id, address: p.Address || '', city: p.City || '', active: String(p.Active).toUpperCase() !== 'FALSE', owner_id: ppStr(p.Owner_ID),
+      qb_linked: ppStr(p.QBO_Customer_ID) ? 'yes' : 'no', unit_count_field: ppStr(p.Unit_Count), duplicate_of: ppStr(p.Duplicate_Of),
+      refs: counts, total_refs: total, unknown_columns: Object.keys(u).map(k => ({ tab: k.split('.')[0], col: k.slice(k.indexOf('.') + 1), count: u[k] })) };
+  };
+  const planView = (fromId, toId) => propertySweepRedact(ppMergeView(propertyMergePlan({ headersByTab, rowsByTab, fromId, toId })));
+  // Rows already merged, or marked as a duplicate (listed under hidden_unmerged with a plan into what they were marked against), are not grouped again.
+  const cands = objs.filter(o => !ppStr(o.Merge_Log) && !ppStr(o.Duplicate_Of));
   const groups = {};
-  for (const p of live) {
-    const addr = qbNormAddress(p.Address || '');
-    if (!addr) continue;
+  for (const p of cands) {
+    const addr = qbNormAddress(p.Address || ''); if (!addr) continue;
     const key = addr + '|' + qbNormAddress(p.City || '');
     (groups[key] = groups[key] || []).push(p);
   }
-  const dupeKeys = Object.keys(groups).filter(k => groups[k].length > 1);
-  if (!dupeKeys.length) return json({ success: true, duplicates: [] });
-
-  // Only read the reference tabs when there's actually something to report on.
-  const refData = {};
-  for (const ref of PROPERTY_REFS) {
-    if (refData[ref.tab] !== undefined) continue;
-    // A tab that doesn't exist holds no references — that's an answer, not a failure.
-    // Only a genuine read error is unknown, and that's what null means here.
-    try { refData[ref.tab] = await fetchTab(env, ref.tab); }
-    catch (e) { refData[ref.tab] = isMissingTabError(e) ? [] : null; }
+  const ign = ignore || new Set();
+  const duplicates = [], ignored_groups = [];
+  for (const key of Object.keys(groups)) {
+    const g = groups[key];
+    if (g.length < 2 || !g.some(p => String(p.Active).toUpperCase() !== 'FALSE')) continue;
+    const ids = g.map(p => ppStr(p.ID));
+    let allIgnored = true;
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) if (!ign.has(dupPairKey(ids[i], ids[j]))) allIgnored = false;
+    if (allIgnored) { ignored_groups.push({ address: g[0].Address || '', ids }); continue; }
+    const rows = g.map(rowInfo);
+    const keeper = propertySweepKeeper(rows);
+    const plans = rows.filter(r => r.id !== keeper.id).map(r => Object.assign({ from_id: r.id, to_id: keeper.id }, planView(r.id, keeper.id)));
+    duplicates.push({ address: g[0].Address || '', city: g[0].City || '', rows, proposed_keeper: keeper.id, keeper_reason: keeper.reason, plans });
   }
-
-  const duplicates = dupeKeys.map(key => ({
-    address: groups[key][0].Address,
-    rows: groups[key].map(p => {
-      const counts = {}; let total = 0;
-      for (const ref of PROPERTY_REFS) {
-        const rows = refData[ref.tab];
-        if (!rows) { counts[ref.tab] = null; continue; }   // unreadable, not zero
-        const n = rows.filter(r => String(r[ref.col] || '') === String(p.ID) && r.Active !== 'FALSE').length;
-        counts[ref.tab] = n; total += n;
-      }
-      return {
-        id: p.ID,
-        unit_count_field: p.Unit_Count || '',
-        owner_id: p.Owner_ID || '',
-        lockbox: p.Lockbox_Code || '',
-        qb_id: p.QBO_Customer_ID || '',
-        refs: counts,
-        total_refs: total,
-      };
-    }),
-  }));
-  return json({ success: true, duplicates });
+  // Hidden with "Mark as duplicate" but never merged: hidden from lists, yet everything still points at it (10b.1).
+  const hidden_unmerged = objs.filter(o => ppStr(o.Duplicate_Of) && !ppStr(o.Merge_Log)).map(o => {
+    const r = rowInfo(o);
+    return Object.assign(r, { plan: Object.assign({ from_id: r.id, to_id: r.duplicate_of }, planView(r.id, r.duplicate_of)) });
+  });
+  return { duplicates, hidden_unmerged, ignored_groups, tabs_checked: tabsChecked.length, scan_error: '' };
+}
+async function adminDuplicateProperties(env) {
+  let report;
+  try {
+    const loaded = await propertyMergeLoad(env, ['Config']);
+    const cfgRow = (loaded.rowsByTab.Config || []).find(r => String(r[0] || '').trim() === DUP_PROPERTY_IGNORE_KEY);
+    report = propertyDuplicateSweep({ headersByTab: loaded.headersByTab, rowsByTab: loaded.rowsByTab, ignore: dupIgnorePairs(cfgRow ? cfgRow[1] : '') });
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    try { await ppFail(env, 'property_duplicate_sweep', 'Properties', 'duplicate property sweep could not read the sheet: ' + msg, 'P2'); }
+    catch (_) { }   // silent-ok: the failure log itself is down; the plain 500 below still tells Brett the check did not run
+    // Never "duplicates: []" on a read error: that would read as "no duplicates" (B32).
+    return json({ success: false, error: 'Could not check for duplicate properties: ' + msg + '. This does NOT mean there are none. Try again in a minute.', scan_error: msg }, 500);
+  }
+  return json(Object.assign({ success: true }, report));
 }
 
-// POST /admin/merge-property { from_id, to_id, apply? }
-// Repoints every reference from the duplicate onto the keeper, then deactivates the
-// duplicate. Reports what it WOULD do unless apply is explicitly true.
-async function adminMergeProperty(env, body) {
-  const fromId = String(body.from_id || '').trim();
-  const toId   = String(body.to_id || '').trim();
-  const apply  = body.apply === true || String(body.apply).toUpperCase() === 'TRUE';
-  if (!fromId || !toId) return json({ error: 'from_id and to_id required' }, 400);
-  if (fromId === toId)  return json({ error: 'from_id and to_id are the same row' }, 400);
-
-  const properties = await fetchTab(env, 'Properties');
-  const from = properties.find(p => String(p.ID) === fromId);
-  const to   = properties.find(p => String(p.ID) === toId);
-  if (!from) return json({ error: `No property ${fromId}` }, 404);
-  if (!to)   return json({ error: `No property ${toId}` }, 404);
-
-  // Merging two genuinely different buildings would be far worse than the duplicate.
-  if (qbNormAddress(from.Address || '') !== qbNormAddress(to.Address || '')) {
-    return json({ error: `"${from.Address}" and "${to.Address}" are not the same address. Refusing to merge.` }, 409);
-  }
-  if (qbNormAddress(from.City || '') !== qbNormAddress(to.City || '')) {
-    return json({ error: `Same street address but different cities (${from.City || 'blank'} vs ${to.City || 'blank'}). Those are two different buildings.` }, 409);
-  }
-  if (String(from.Owner_ID || '') !== String(to.Owner_ID || '')) {
-    return json({ error: `Those two rows have different owners (${from.Owner_ID || 'none'} vs ${to.Owner_ID || 'none'}). Fix the owner first — merging would move work onto the wrong ledger.` }, 409);
-  }
-
-  const plan = [];
-  for (const ref of PROPERTY_REFS) {
-    let rows;
-    try { rows = await fetchTab(env, ref.tab); }
-    catch (e) {
-      // A tab this system has never created can't be holding references to anything.
-      // Only a real read failure justifies stopping — that one could hide rows that
-      // need moving, and a half-merge is worse than no merge.
-      if (isMissingTabError(e)) continue;
-      return json({ error: `Could not read ${ref.tab} — stopping rather than half-merging.` }, 500);
-    }
-    const hits = rows.filter(r => String(r[ref.col] || '') === fromId && r.Active !== 'FALSE');
-    if (hits.length) plan.push({ tab: ref.tab, col: ref.col, ids: hits.map(r => r.ID), count: hits.length });
-  }
-
-  // Two units called "Apt 1" on one property will collide when they're linked to
-  // QuickBooks: the second create hits a duplicate-name fault, resolves to the SAME
-  // sub-customer, and both units end up billing to one ledger. Worth knowing before the
-  // merge, not after.
-  let labelClashes = [];
+// POST /admin/duplicate-properties/not-duplicate { ids:[a,b], undo? }   Remembers (or forgets) Brett's "not a duplicate" answer in Config
+// DUP_PROPERTY_IGNORE so the sweep stops listing that pair. Nothing about either property changes. Read back after writing.
+async function adminDuplicatePropertiesIgnore(env, body) {
+  const raw = Array.isArray(body && body.ids) ? body.ids.map(ppStr).filter(Boolean) : [];
+  const ids = Array.from(new Set(raw));
+  if (ids.length < 2) return json({ error: 'ids (two or more property IDs) required' }, 400);
+  if (ids.some(id => /[,+;\s|]/.test(id))) return json({ error: 'A property ID cannot contain a comma, plus sign or space.' }, 400);
+  const undo = body.undo === true;
   try {
-    const units = await fetchTab(env, 'Units');
-    const labelOf = u => String(u.Unit_Label || '').trim().toLowerCase();
-    const toLabels = new Set(units.filter(u => String(u.Property_ID) === toId && u.Active !== 'FALSE').map(labelOf).filter(Boolean));
-    labelClashes = units.filter(u => String(u.Property_ID) === fromId && u.Active !== 'FALSE' && toLabels.has(labelOf(u)))
-                        .map(u => u.Unit_Label);
-  } catch (e) { /* advisory only */ }
-
-  if (!apply) {
-    return json({ success: true, applied: false, from: fromId, to: toId, address: from.Address,
-                  plan, total: plan.reduce((n, p) => n + p.count, 0), label_clashes: labelClashes });
+    // Only real property IDs: a typo would otherwise sit in Config forever and hide nothing.
+    const props = await fetchTab(env, 'Properties');
+    const known = new Set((props || []).map(p => ppStr(p.ID)));
+    const unknown = ids.filter(id => !known.has(id));
+    if (unknown.length) return json({ error: 'No property with ID ' + unknown.join(', ') + '. Nothing was saved.' }, 404);
+    // Read Config directly (throws on a read error): fetchConfig answers {} on a failed read, and writing back from {} would wipe every earlier answer.
+    const readKey = async () => { const d = await sheetsRequest(env, 'GET', '/values/Config'); const row = ((d && d.values) || []).find(r => String(r[0] || '').trim() === DUP_PROPERTY_IGNORE_KEY); return row ? String(row[1] == null ? '' : row[1]) : ''; };
+    const want = [];
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) want.push(dupPairKey(ids[i], ids[j]));
+    // Re-read immediately before writing and apply THIS change on top of whatever is there now, so two saves close together both survive.
+    const pairs = dupIgnorePairs(await readKey());
+    want.forEach(k => { if (undo) pairs.delete(k); else pairs.add(k); });
+    const value = Array.from(pairs).sort().join(',');
+    const res = await setConfigKey(env, { key: DUP_PROPERTY_IGNORE_KEY, value });
+    if (res && res.status && res.status >= 400) throw new Error('Config write refused (' + res.status + ')');
+    const back = dupIgnorePairs(await readKey());
+    if (want.some(k => back.has(k) === undo)) throw new Error('Config did not keep the change (someone else may have saved at the same moment). Try again.');
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    try { await ppFail(env, 'property_duplicate_ignore', 'Properties ' + ids.join('+'), 'could not save the "not a duplicate" answer for ' + ids.join(', ') + ': ' + msg, 'P2'); }
+    catch (_) { }   // silent-ok: the 500 below still tells the caller nothing was saved
+    return json({ ok: false, error: 'Not saved: ' + msg }, 500);
   }
+  await ppAudit(env, 'property_duplicate_ignore', (undo ? 'undo ' : '') + 'ids=' + ids.join(','));
+  return json({ ok: true, ids, undo, note: undo ? 'The sweep will list these again.' : 'The sweep will stop listing these as duplicates. Nothing about either property changed.' });
+}
 
-  // Repoint everything BEFORE deactivating, so a failure part-way leaves both rows live
-  // and the references still resolve. A half-merge that has already hidden the source
-  // would strand whatever hadn't moved yet.
-  const moved = [], failed = [];
-  for (const step of plan) {
-    for (const id of step.ids) {
-      try { await updateRow(env, step.tab, id, { [step.col]: toId }); moved.push(step.tab + ':' + id); }
-      catch (e) { failed.push(step.tab + ':' + id); }
-    }
-  }
-  if (failed.length) {
-    return json({ success: false, applied: true, moved: moved.length, failed,
-      error: `Moved ${moved.length} reference(s) but ${failed.length} failed. Both properties are still active — nothing was hidden. Re-run to finish.` }, 500);
-  }
-
-  await updateRow(env, 'Properties', fromId, { Active: 'FALSE' });
-  return json({ success: true, applied: true, from: fromId, to: toId, moved: moved.length,
-                label_clashes: labelClashes,
-                note: `Property ${fromId} is deactivated, not deleted — its row is still in the sheet if you need to look at it.` });
+// POST /admin/merge-property: RETIRED Dec 15 2026. The old merge moved only 9 tabs, skipped inactive rows, counted a row it could not
+// find as moved (updateRow returns a 404 Response instead of throwing) and then hid the property. Use /property/merge-preview|apply
+// (the property's Cleanup tab). A stale cached Hub page may still call this: refuse, change nothing, and leave a FAILED telemetry row.
+const PROPERTY_MERGE_RETIRED_MSG = "This merge tool was retired because it could hide a property before everything moved. Use the property's Cleanup tab (Merge into another property).";
+async function adminMergePropertyRetired(env, body) {
+  try {
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'property_merge_old_path', Skill_Or_Endpoint: '/admin/merge-property', Success: 'FALSE',
+      Notes: 'Retired merge path called (from_id=' + ppStr(body && body.from_id) + ' to_id=' + ppStr(body && body.to_id) + '). Refused with 410; nothing changed. A Hub page open since before Dec 15 2026 probably needs a reload.' });
+  } catch (_) { }   // silent-ok: the 410 below still tells the caller; logTelemetry already routes FALSE rows to reportFailure
+  return json({ error: PROPERTY_MERGE_RETIRED_MSG, retired: true }, 410);
 }
 
 async function adminFixStaleTenants(env, body) {
@@ -22469,6 +22651,13 @@ const PROPERTY_REF_REGISTRY = [
   { tab: 'Notes', col: 'Property_ID' }, { tab: 'Building_Info', col: 'Property_ID' },
   { tab: 'Estimates', col: 'Property_ID' }, { tab: 'Materials', col: 'Property_ID' }, { tab: 'Attachments', col: 'Property_ID' }, { tab: 'Vendor_Bills', col: 'Property_ID' }, { tab: 'WO_Followups', col: 'Property_ID' },
   { tab: 'Receipt_Recon_Queue', col: 'Suggested_Property_ID' }, { tab: 'Receipts_Queue', col: 'Suggested_Property_ID' }, { tab: 'Vendor_Access_Requests', col: 'Requested_Property_ID' },
+  // Dec 15 2026 (P0 tracked service items): the asset list, maintenance-plan enrollments, receipt "Always" rules and inspection bookings
+  // (Hub_Property_ID, written when a booking is linked to a Hub property) all hold Properties IDs. Before this, any of them blocked a merge as unknown.
+  { tab: 'Asset_Registry', col: 'Property_ID' }, { tab: 'PM_Enrollments', col: 'Property_ID' }, { tab: 'Receipt_Rules', col: 'Property_ID' }, { tab: 'Insp_Bookings', col: 'Hub_Property_ID' },
+  { tab: 'Asset_Recalls', col: 'Property_ID' },   // #257: copied from the asset's Asset_Registry row, so it is a Properties ID and moves with it
+  // Recurring work order templates (and maintenance-plan visits, which write them): Targets is a JSON list [{p:<property id>, u:<unit id>}].
+  // Found on staging Dec 15 2026: a merge left the template posting visits to the hidden property. mode 'targets' re-points p in place.
+  { tab: 'WO_Templates', col: 'Targets', mode: 'targets' },
   { tab: 'Master_Keys', col: 'Property_IDs', mode: 'list' }, { tab: 'Owners', col: 'Tenant_WO_Property_IDs', mode: 'list' }, { tab: 'Vendors', col: 'Billing_Property_Access', mode: 'list' },
 ];
 const PROPERTY_REF_IGNORE = [
@@ -22493,13 +22682,31 @@ function propertyRefTargets(headersByTab) {
   return { targets, unknown, ignored };
 }
 // PURE. Does this cell point at `id`? and what should it say after the move?
+// PURE. A Targets cell as a list of {p,u}, or null when it is not a readable JSON list (blank = []).
+function propertyRefTargetsCell(v) {
+  if (!v) return [];
+  try { const a = JSON.parse(v); return Array.isArray(a) ? a : null; } catch (_) { return null; }   // silent-ok: null means unreadable; the caller fails closed (counts it as a hit that cannot be moved)
+}
 function propertyRefCellHits(value, mode, id) {
   const v = String(value == null ? '' : value).trim();
   if (mode === 'list') return v.split(',').map(s => s.trim()).filter(Boolean).includes(String(id));
+  if (mode === 'targets') {
+    const a = propertyRefTargetsCell(v);
+    // Unreadable cell that mentions the id: count it as a hit. Repoint leaves it unchanged, so the post-move re-scan stops the merge (fail closed).
+    if (a === null) return v.includes('"' + String(id) + '"');
+    return a.some(x => x && String(x.p) === String(id));
+  }
   return v === String(id);
 }
 function propertyRefCellRepoint(value, mode, fromId, toId) {
   const v = String(value == null ? '' : value).trim();
+  if (mode === 'targets') {
+    const a = propertyRefTargetsCell(v);
+    if (a === null) return v;   // unreadable: left as is, so the re-scan after the move refuses to mark the old property
+    const seen = new Set(), out = [];
+    for (const x of a) { if (!x) continue; const t = Object.assign({}, x, { p: String(x.p) === String(fromId) ? String(toId) : String(x.p) }); const k = t.p + '|' + (t.u || ''); if (!seen.has(k)) { seen.add(k); out.push(t); } }
+    return JSON.stringify(out);
+  }
   if (mode !== 'list') return String(toId);
   const toks = v.split(',').map(s => s.trim()).filter(Boolean);
   const hasTo = toks.includes(String(toId));
@@ -23322,6 +23529,8 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^selftest/, 'P1'],
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
+  [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
+  [/^asset_recall_check/, 'P2'],           // Dec 11 2026 (#257): CPSC could not be reached for some brands; they are retried next run
   [/^watch_pipeline/, 'P1'],                // Nov 29 2026 (#239): idea pipeline went quiet; shows on Needs Attention, never texts
   [/^insp_billing_money/, 'P0'],            // Oct 22 2026: a failed QuickBooks invoice / email / stamp on inspection billing is money
   [/^insp_billing_write/, 'P1'],            // Oct 22 2026: a failed customer-config / work-order-number write
@@ -24380,6 +24589,7 @@ const SCHED_JOBS = [
   { name: 'str_digest_fri',     kind: 'weekly',   dow: 5, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
   { name: 'overnight_heartbeat', kind: 'daily',   at: '06:45', retry: false, run: (env) => schedRunOvernightHeartbeat(env) },   // Nov 3 2026: the one morning report (ran / failed / never ran / home PC). Email only, never a text. retry:false - it may already have emailed.
   { name: 'idea_mint_mon',      kind: 'weekly',   dow: 1, at: '06:45', retry: false, run: (env) => schedRunIdeaMint(env) },   // queue #242 (Dec 4 2026): five proposed rows every Monday; retry:false so a retry can never double-file
+  { name: 'asset_recall_check', kind: 'weekly', dow: 2, at: '07:45', retry: false, run: (env) => schedRunAssetRecallCheck(env) },   // queue #257 (Dec 11 2026): registry brand + model vs the CPSC recall list; matches go to Needs Attention, nothing is sent to anyone. retry:false: a CPSC outage is reported and retried next week, a partial run resumes on later ticks
 ];
 
 async function schedRunIdeaMint(env) {
@@ -25314,6 +25524,7 @@ const SCHED_PF_WHAT = {
   sms_delivery_check: 'reads the last day of outbound texts from Twilio, flags carrier-filtered / unregistered / link texts that fail, and emails Brett the result',
   twilio_balance_log: 'saves today\'s Twilio balance as one row in the Twilio_Balance_Log tab (uses the balance the daily integrity check already fetched; no extra Twilio call)',
   review_mon: 'runs the Monday weekly review and delivers it',
+  asset_recall_check: 'compares the brand and model of every appliance in the registry with the U.S. CPSC recall list and puts any match on Needs Attention (Brett only; nothing is sent to owners or tenants)',
   review_wed: 'runs the Wednesday weekly review (logged only)',
   ar_report_mon: 'builds and delivers the Monday AR aging report',
   hub_impr_mon: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
@@ -28144,12 +28355,37 @@ async function agentWrite(env, body) {
 
 // POST /ops-queue-prepare {id, brief} — the Rung-1 Prepare agent's ONLY write path (B-240,
 // Sep 18 2026). Accepted via the narrow OPS_QUEUE_TOKEN (same token already used for
-// GET /ops-queue) or the full admin secret. Moves exactly one item from 'greenlit' to
-// 'prepared' and attaches its finished build-ready brief to Build_Brief. Refuses any item
-// whose current Status isn't 'greenlit' — a Rung-1 agent can never re-prepare an already-
-// prepared item, jump straight to building/done, or drop anything; those stay behind the full
-// admin secret via /ops-queue-update, reached by Brett or the future Ship cron. SAFE class:
-// internal Ops_Build_Queue metadata only — no money, PII, auth, or deploy.
+// GET /ops-queue) or the full admin secret. Attaches a finished build-ready brief to Build_Brief.
+// Which rows it may touch is decided by queuePreparePlan (PURE, pinned by test/ops-queue-prepare.test.mjs):
+//   - Status 'greenlit': as before, the brief is saved and Status moves to 'prepared'.
+//   - Stage 'approved' or 'queued' (Brett approved it, or pinned / moved it to queued) — D-35, Dec 11 2026:
+//     ONLY the brief is saved; Status, Build_State, Stage and Pinned are not touched, so the nightly runner
+//     (which picks pinned / queued rows that have a brief) still picks it up. Such a row that already has a
+//     brief is refused (409) so a saved brief is never replaced behind Brett's back.
+//   - Everything else (review, building, pr_open, merged, live, done, blocked, snoozed, dropped) is refused (409).
+// It can never move a row to building or done, and never drop anything; those stay behind
+// /ops-queue-stage and the full admin secret. SAFE class: internal Ops_Build_Queue metadata only —
+// no money, PII, auth, or deploy. The write is read back; a write that did not stick is a 500 plus a failure row.
+const QUEUE_PREPARE_STAGES = ['approved', 'queued'];
+const QUEUE_BRIEF_MAX = 45000;
+
+// PURE — what POST /ops-queue-prepare does to one row: { ok:true, fields, stage } or { ok:false, status, error }.
+function queuePreparePlan(row, brief, nowMs) {
+  if (!row) return { ok: false, status: 404, error: 'not found' };
+  const text = String(brief || '');
+  if (!text) return { ok: false, status: 400, error: 'brief required' };
+  const st = String(row.Status || '');
+  const stage = queueStageOf(row, nowMs || Date.now());
+  if (!QUEUE_PREPARE_STAGES.includes(stage)) {
+    return { ok: false, status: 409, error: `item is '${st}' (stage '${stage}'), not greenlit, approved or queued — cannot prepare` };
+  }
+  if (st === 'greenlit') return { ok: true, stage, fields: { Status: 'prepared', Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+  if (String(row.Build_Brief || '').trim()) {
+    return { ok: false, status: 409, error: `item already has a saved brief (stage '${stage}') — not replaced; Brett can clear it first` };
+  }
+  return { ok: true, stage, fields: { Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+}
+
 async function opsQueuePrepare(env, body) {
   const id = body && body.id;
   const brief = String((body && body.brief) || '');
@@ -28164,9 +28400,16 @@ async function opsQueuePrepare(env, body) {
     if (v.length > 1) { const hs = v[0]; rows = v.slice(1).map(r => { const o = {}; hs.forEach((hh, i) => o[hh] = (r[i] !== undefined) ? r[i] : ''); return o; }); }
   } catch (e) { if (!isMissingTabError(e)) throw e; }
   const row = rows.find(r => String(r.ID) === String(id));
-  if (!row) return json({ error: 'not found' }, 404);
-  if (row.Status !== 'greenlit') return json({ error: `item is '${row.Status}', not 'greenlit' — cannot prepare` }, 409);
-  return await updateRow(env, OPS_QUEUE_TAB, id, { Status: 'prepared', Build_Brief: brief.slice(0, 45000) });
+  const plan = queuePreparePlan(row, brief, Date.now());
+  if (!plan.ok) return json({ error: plan.error }, plan.status);
+  try {
+    await updateRowVerified(env, OPS_QUEUE_TAB, id, plan.fields);
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_prepare_write_lost', ref: 'queue#' + id, severity: 'P1', message: 'Queue row #' + id + ' brief could not be confirmed as saved: ' + msg });
+    return json({ ok: false, error: 'the brief could not be confirmed as saved (' + msg + '). Re-read the queue before trying again: a retry on a row that now has a brief is refused, so nothing is written twice.' }, 500);
+  }
+  return json({ success: true, ok: true, id: String(id), stage: plan.stage, status: plan.fields.Status || String(row.Status || ''), brief_chars: plan.fields.Build_Brief.length });
 }
 
 // POST /ops-queue-status {id, status, note?} — the narrow per-item callback a Start-Build-fired
@@ -33366,6 +33609,58 @@ async function vendorSetupSubmit(env, body) {
 // the daily selftest all enforce it — plus a uniqueness check across Owners/Owner_Users/Vendors/Tenants.
 
 const OWNER_BILLING_COLS = ['Billing_Name','Billing_Address','Billing_City','Billing_State','Billing_Zip','Billing_Phone','Billing_Email'];
+
+// ── Per-owner approval limit / NTE (queue #133, Phase 1 of 3, Dec 12 2026) ────────────────────────────────
+// A dollar limit saved on each owner. Phase 1 only RECORDS it and shows a chip on the estimate panel; nothing is
+// blocked and nothing is texted. ADMIN-ONLY: /owner/update is in no portal's ROLE_SCOPES and the limit is never added to a
+// vendor, tenant or owner response. Blank = no limit set = today's behaviour exactly. This is the CUSTOMER-side number and
+// must never be mixed with Work_Orders.Max_Price (the vendor-side cap).
+const OWNER_NTE_COLS = ['NTE_Amount', 'NTE_Updated_At', 'NTE_Updated_By'];
+// PURE. '' / null / undefined -> blank (no limit). A real number >= 0 -> money2. Anything else -> NaN (caller refuses).
+function nteParse(v) {
+  if (v === null || v === undefined) return '';
+  const raw = String(v).replace(/[$,\s]/g, '');
+  if (raw === '') return '';
+  if (!/^\d+(\.\d+)?$/.test(raw)) return NaN;
+  return money2(parseFloat(raw));
+}
+// PURE. state: 'no_limit' | 'under' | 'over' | 'no_amount'. Equal to the limit counts as under (at or under = fine).
+// A limit of 0 is a real limit ("ask me about everything"); only blank means no limit.
+function nteDecision(o) {
+  const n = nteParse(o && o.nte);
+  const a = (o && o.amount !== null && o.amount !== undefined && String(o.amount).trim() !== '') ? Number(o.amount) : NaN;
+  if (n === '' || Number.isNaN(n)) return { state: 'no_limit', nte: '', amount: Number.isFinite(a) ? money2(a) : null };
+  if (!Number.isFinite(a) || a <= 0) return { state: 'no_amount', nte: n, amount: null };
+  const amt = money2(a);
+  return { state: amt <= n + 1e-9 ? 'under' : 'over', nte: n, amount: amt };
+}
+// POST /owner/update with history for the limit: who / when / old / new go to Ops_Telemetry and the Owners row.
+// Every other field passes straight through to updateRow exactly as before.
+async function ownerUpdateWithNte(env, body) {
+  const fields = body && body.fields;
+  if (!fields || typeof fields !== 'object' || !Object.prototype.hasOwnProperty.call(fields, 'NTE_Amount')) return await updateRow(env, 'Owners', body && body.id, fields);
+  const parsed = nteParse(fields.NTE_Amount);
+  if (Number.isNaN(parsed)) return json({ error: 'Approval limit must be a dollar amount like 500 or 1250.50 (or blank for no limit).' }, 400);
+  const owners = await fetchTab(env, 'Owners');
+  const cur = owners.find(o => String(o.ID) === String(body.id));
+  if (!cur) return json({ error: 'Owner not found' }, 404);
+  const oldVal = String(cur.NTE_Amount == null ? '' : cur.NTE_Amount).trim();
+  const newVal = parsed === '' ? '' : String(parsed);
+  const rest = Object.assign({}, fields); delete rest.NTE_Amount;
+  if (oldVal === newVal) { return Object.keys(rest).length ? await updateRow(env, 'Owners', body.id, rest) : json({ success: true, message: 'Limit unchanged' }); }
+  const now = new Date().toISOString();
+  const write = Object.assign({}, rest, { NTE_Amount: newVal, NTE_Updated_At: now, NTE_Updated_By: 'Brett (Hub)' });
+  const nonNte = Object.assign({}, rest);
+  try {
+    if (Object.keys(nonNte).length) { const r = await updateRow(env, 'Owners', body.id, nonNte); const j = await r.clone().json(); if (!j || j.success !== true) return r; }
+    await updateRowVerified(env, 'Owners', body.id, { NTE_Amount: newVal, NTE_Updated_At: now, NTE_Updated_By: write.NTE_Updated_By });
+  } catch (e) {
+    await softFail(env, 'ownerUpdateWithNte', e, { severity: 'P1', ref: String(body.id), source: 'write', context: 'the owner approval limit did not save, so the limit shown may be out of date' });
+    return json({ error: 'The approval limit did not save: ' + String((e && e.message) || e).slice(0, 200) }, 500);
+  }
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_nte_changed', Skill_Or_Endpoint: '/owner/update', Success: 'TRUE', Notes: ('owner=' + body.id + ' old=' + (oldVal || 'blank') + ' new=' + (newVal || 'blank') + ' by=Brett (Hub) at=' + now).slice(0, 300) });
+  return json({ success: true, nte_amount: newVal, nte_updated_at: now });
+}
 const OWNER_INVITE_HEADERS = ['ID','Token','Status','Created_Date','Expires_Date','Prefill_Name','Prefill_Phone','Prefill_Email','Note','Check_Attempts','Claim_Nonce','Used_Date','Owner_ID','Needs_Review','Result_Summary','Active'];
 const OWNER_ONBOARD_TYPES = ['house','rowhome','multi','condo','commercial'];
 const OWNER_ONBOARD_SUBTYPES = ['retail','mixed_use','industrial','office'];
@@ -35463,7 +35758,8 @@ async function propertyMarkDuplicate(env, body, restore) {
 // ── MERGE ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const ppSheetRange = t => encodeURIComponent("'" + String(t).replace(/'/g, "''") + "'");
 // Reads (uncached, fresh) every tab's header row, then every tab that can hold a property id. Returns { headersByTab, rowsByTab }.
-async function propertyMergeLoad(env) {
+// extraTabs (optional): more whole tabs to fetch in the SAME data batch (the duplicate sweep adds Config); a name that is not a tab is skipped.
+async function propertyMergeLoad(env, extraTabs) {
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = ((meta && meta.sheets) || []).map(s => s.properties.title);
   if (!titles.length) throw new Error('could not list the sheet tabs');
@@ -35471,7 +35767,7 @@ async function propertyMergeLoad(env) {
   const headersByTab = {};
   titles.forEach((t, i) => { headersByTab[t] = ((hd.valueRanges || [])[i] && hd.valueRanges[i].values && hd.valueRanges[i].values[0]) || []; });
   const refs = propertyRefTargets(headersByTab);
-  const need = Array.from(new Set(refs.targets.map(x => x.tab).concat(refs.unknown.map(x => x.tab), ['Properties', 'Units'])));
+  const need = Array.from(new Set(refs.targets.map(x => x.tab).concat(refs.unknown.map(x => x.tab), ['Properties', 'Units'], (extraTabs || []).filter(t => titles.includes(t)))));
   const data = await sheetsRequest(env, 'GET', '/values:batchGet?' + need.map(t => 'ranges=' + ppSheetRange(t)).join('&'));
   const rowsByTab = {}; need.forEach((t, i) => { rowsByTab[t] = ((data.valueRanges || [])[i] && data.valueRanges[i].values) || []; });
   return { headersByTab, rowsByTab };
@@ -35489,6 +35785,8 @@ function propertyMergePlan({ headersByTab, rowsByTab, fromId, toId }) {
   if (!from || !to) return { ok: false, blocks, warnings, tabs: [], total: 0 };
   if (ppStr(from.Duplicate_Of) && ppStr(from.Merge_Log)) blocks.push('Property ' + fromId + ' was already merged into ' + ppStr(from.Duplicate_Of) + '.');
   if (ppStr(to.Duplicate_Of)) blocks.push('Property ' + toId + ' (the one to keep) is itself marked as a duplicate of ' + ppStr(to.Duplicate_Of) + '. Pick the real one.');
+  // Dec 15 2026 (q381 validator): never move everything onto a hidden property.
+  if (ppStr(to.Active).toUpperCase() === 'FALSE') blocks.push('The building you are merging into is turned off. Turn it back on first, or merge the other way.');
   const fieldPlan = propertyMergeFieldPlan(from, to, propsRaw[0] || []);
   fieldPlan.blocks.forEach(b => blocks.push(b));
   const refs = propertyRefTargets(headersByTab);
@@ -35524,8 +35822,32 @@ function propertyMergePlan({ headersByTab, rowsByTab, fromId, toId }) {
   const unitsMoving = (tabs.find(t => t.tab === 'Units') || { count: 0 }).count;
   const unitCountNow = Math.max(Number(to.Unit_Count) || 0, Number(from.Unit_Count) || 0, unitsMoving + (function () { let n = 0; for (let r = 1; r < uRaw.length; r++) if (String(uRaw[r][upc]) === String(toId)) n++; return n; })());
   warnings.push('Text that merely mentions the old address (notes, message text, descriptions) is not rewritten.');
+  propertyMergeTwinWarnings(rowsByTab, fromId, toId).forEach(w => warnings.push(w));
   const canon = JSON.stringify({ f: String(fromId), t: String(toId), tabs: tabs.filter(t => t.count).map(t => [t.tab, t.col, t.hits.map(h => [h.row, h.id, h.to])]), auto: fieldPlan.auto, conf: fieldPlan.conflicts.map(c => [c.col, c.from, c.to]), uc: unitCountNow });
   return { ok: blocks.length === 0, blocks, warnings, from: { id: String(fromId), address: from.Address || '', city: from.City || '' }, to: { id: String(toId), address: to.Address || '', city: to.City || '' }, fieldPlan, tabs, unknown, twins, total, unit_count_after: unitCountNow, canon };
+}
+// PURE (q381 validator). Warnings, not blocks: after a merge both properties' maintenance-plan enrollments and assets land on one building, so the
+// same plan twice or the same kind of equipment in the same unit is probably a twin Brett should look at before applying.
+function propertyMergeTwinWarnings(rowsByTab, fromId, toId) {
+  const out = [];
+  const rows = (tab, id) => { const raw = (rowsByTab || {})[tab] || [], h = raw[0] || [], pc = ppIdx(h, 'Property_ID'), ac = ppIdx(h, 'Active');
+    if (pc < 0) return { h, list: [] };
+    return { h, list: raw.slice(1).filter(r => String(r[pc] == null ? '' : r[pc]).trim() === String(id) && !(ac >= 0 && String(r[ac]).toUpperCase() === 'FALSE')) }; };
+  const pmF = rows('PM_Enrollments', fromId), pmT = rows('PM_Enrollments', toId), pl = pmF.h.indexOf('Plan_ID'), pst = pmF.h.indexOf('Status');
+  if (pl >= 0) {
+    const live = r => pst < 0 || String(r[pst] || '').toLowerCase() !== 'ended';
+    const plansT = new Set(pmT.list.filter(live).map(r => String(r[pl] || '').trim()).filter(Boolean));
+    const both = Array.from(new Set(pmF.list.filter(live).map(r => String(r[pl] || '').trim()).filter(p => p && plansT.has(p))));
+    if (both.length) out.push('Both properties are enrolled in maintenance plan ' + both.join(', ') + '. After the merge that is two enrollments on one building: check for a twin before applying.');
+  }
+  const asF = rows('Asset_Registry', fromId), asT = rows('Asset_Registry', toId), kc = asF.h.indexOf('Kind'), uc = asF.h.indexOf('Unit_ID');
+  if (kc >= 0) {
+    const key = r => String(r[kc] || '').trim().toLowerCase() + '|' + (uc >= 0 ? String(r[uc] || '').trim() : '');
+    const keysT = new Set(asT.list.map(key));
+    const both = Array.from(new Set(asF.list.filter(r => String(r[kc] || '').trim() && keysT.has(key(r))).map(r => String(r[kc]).trim() + (uc >= 0 && String(r[uc] || '').trim() ? ' (unit ' + String(r[uc]).trim() + ')' : ''))));
+    if (both.length) out.push('Both properties list the same equipment: ' + both.join(', ') + '. After the merge it shows twice: check for a twin before applying.');
+  }
+  return out;
 }
 const ppMergeView = plan => ({ ok: plan.ok, blocks: plan.blocks, warnings: plan.warnings, from: plan.from, to: plan.to, auto: plan.fieldPlan ? plan.fieldPlan.auto : [], conflicts: plan.fieldPlan ? plan.fieldPlan.conflicts : [], same_fields: plan.fieldPlan ? plan.fieldPlan.same : 0, tabs: (plan.tabs || []).map(t => ({ tab: t.tab, col: t.col, count: t.count })).filter(t => t.count), tabs_checked: (plan.tabs || []).length, unknown_columns: plan.unknown || [], total_rows_to_move: plan.total, unit_count_after: plan.unit_count_after });
 
@@ -37169,6 +37491,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return String((body && body.Name) || '').startsWith('TEST-');
   }
   if (path === '/workorder/notify-preview') return !!(body && body.property_id) && await isTestRecord(env, 'Properties', body.property_id);   // sends nothing; TEST property only
+  if (path === '/admin/merge-property') return true;   // q381: retired path; it changes no record (410 + one FAILED telemetry row), so the staging token may prove the refusal
   if (path === '/workorder') {
     const _pid = body && body.property_id;
     const _prows = await fetchTab(env, 'Properties');
@@ -37677,6 +38000,9 @@ async function hubTestWriteAllowed(env, path, body) {
     // Clear-only: the staging Config sheet can hold a stale token copied from another environment, and the
     // Config value outranks the env secret in qbAccessToken. Empty string only - never writes a token.
     if (_k === 'QB_REFRESH_TOKEN') return _b.value === '';
+    // Dec 15 2026 (vendor invoice v2 staging run): the staging token may switch v2 on ONLY for TEST- vendors (every id in the comma list
+    // must be a TEST- vendor; blank switches everyone off). This token never exists on production.
+    if (_k === 'vendor_invoice_v2') { for (const _id of String(_b.value || '').split(',').map(x => x.trim()).filter(Boolean)) { if (!(await isTestRecord(env, 'Vendors', _id))) return false; } return typeof _b.value === 'string'; }
     if (!['pricing_config', 'Access_Trade_Defaults', 'US_HOLIDAYS', 'STR_GUARD_FIXTURE', 'STR_GUARD_NOTIFIED'].includes(_k)) return false;
     if (_k === 'pricing_config') { try { return !!JSON.parse(String(_b.value || '')); } catch (_) { return false; } }   // silent-ok: an unreadable pricing_config value is refused, which is the intended result of this check
     return typeof _b.value === 'string' && _b.value.length < 5000;
@@ -55791,6 +56117,222 @@ async function assetWarrantyCheck(env, url, now) {
   return json({ ok: true, today, wo_id: woId || null, property_id: pid, unit_id: uid, matched_by: hit.length ? 'kind' : 'all_for_unit', kinds_guessed: kinds, unknown_count, count: assets.length, assets });
 }
 // ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
+
+// ═══ RECALL-BLOCK-START ════════════════════════════════════════════════════════════════════════
+// APPLIANCE RECALL CHECK, PHASE 1 of 3 (Ops_Build_Queue #257, Dec 11 2026). Once a week the scheduler job `asset_recall_check` compares the brand + model of
+// every ACTIVE Asset_Registry row (#145) with the U.S. CPSC recall list and tells Brett (and only Brett) about a match: one row in the isolated
+// `Asset_Recalls` tab and, for an EXACT match, one P1 row on Needs Attention. "Possible" matches are saved and listed, never alerted.
+// CPSC service, checked live Dec 11 2026 (free, no key): GET https://www.saferproducts.gov/RestWebServices/Recall?format=json&Manufacturer=<brand>&RecallDateStart=YYYY-MM-DD
+//   -> JSON array of { RecallID, RecallNumber, RecallDate, Title, Description, URL, Products:[{Name, Model, Type, Description}], Manufacturers:[{Name}] }.
+//   The Products[].Model field is usually BLANK; model numbers are in Description / Title / Products[].Name, so the matcher searches that text.
+// Nothing is ever sent to an owner or tenant (Phase 3, GATED). No cron: SCHED_JOBS + the Apps Script JOBS row only.
+//   GET  /assets/recalls              admin only, lists Asset_Recalls (?status=open|handled|not_ours, default open)
+//   POST /assets/recall/status        admin only, {id, status:'handled'|'not_ours'|'open', note}: written with updateRowVerified (read back)
+const RECALL_TAB = 'Asset_Recalls';
+const RECALL_HEADERS = ['ID', 'Asset_ID', 'Property_ID', 'Unit_ID', 'Kind', 'Brand', 'Model', 'Recall_Number', 'Recall_Date', 'Recall_Title', 'Recall_URL', 'Match_Kind', 'First_Seen', 'Last_Seen', 'Status', 'Status_By', 'Status_At', 'Status_Note', 'Active'];
+const RECALL_BRAND_CAP = 40;            // brands per run; the rest resume on the next tick (progress in Config `asset_recall_progress`)
+const RECALL_FIRST_RUN_YEARS = 15;      // first run looks back this far
+const RECALL_OVERLAP_DAYS = 30;         // later runs look back to (last good run - 30 days)
+const RECALL_TIMEOUT_MS = 10000;
+const RECALL_STATUSES = ['open', 'handled', 'not_ours'];
+const RECALL_KIND_WORDS = { furnace: ['furnace'], boiler: ['boiler'], central_ac: ['air conditioner', 'a/c', 'conditioner'], heat_pump: ['heat pump'], water_heater: ['water heater'], refrigerator: ['refrigerator', 'freezer', 'fridge'], range: ['range', 'oven', 'cooktop', 'stove'], dishwasher: ['dishwasher'], microwave: ['microwave'], washer: ['washer', 'washing machine'], dryer: ['dryer'], disposal: ['disposal'], electrical_panel: ['panel', 'breaker', 'load center'] };
+// Uppercase letters and digits only: "NE63-A6511/SS" -> "NE63A6511SS".
+const recallNormModel = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const recallNormBrand = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, '');
+// All the text of one recall that can name a model. Products may arrive as an array (live) or be missing.
+function recallText(r) {
+  const prods = Array.isArray(r && r.Products) ? r.Products : [];
+  return [r && r.Title, r && r.Description].concat(prods.map(p => [p && p.Name, p && p.Model, p && p.Description].join(' '))).join(' ');
+}
+// Pure. asset = {Brand, Model, Kind}; recall = one CPSC record fetched for that asset's brand. Returns 'exact', 'possible' or null.
+//   exact    = the asset's model (5+ characters with at least one digit, letters and digits only) appears in the recall text.
+//   possible = the recall names the same kind of appliance, or shares a 6+ character model prefix. Only ever listed, never alerted.
+function recallMatch(asset, recall) {
+  const model = recallNormModel(asset && asset.Model);
+  const raw = recallText(recall);
+  const hay = recallNormModel(raw);
+  if (model.length >= 5 && /\d/.test(model) && hay.includes(model)) return 'exact';
+  const low = raw.toLowerCase();
+  const words = RECALL_KIND_WORDS[asset && asset.Kind] || [];
+  if (words.some(w => low.includes(w))) return 'possible';
+  if (model.length >= 6 && hay.includes(model.slice(0, 6))) return 'possible';
+  return null;
+}
+// Pure. The CPSC request URL for one brand and an ISO start date (YYYY-MM-DD).
+function recallUrl(brand, sinceDate) {
+  return 'https://www.saferproducts.gov/RestWebServices/Recall?format=json&Manufacturer=' + encodeURIComponent(String(brand || '').trim()) + '&RecallDateStart=' + encodeURIComponent(sinceDate);
+}
+// One CPSC call for one brand: 10 s timeout, one retry. ANY failure (network, timeout, non-200, non-JSON, not an array) throws: it is never "no recalls".
+async function recallFetch(brand, sinceDate, fetchFn) {
+  const f = fetchFn || fetch;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), RECALL_TIMEOUT_MS) : null;
+      let res;
+      try { res = await f(recallUrl(brand, sinceDate), ctl ? { signal: ctl.signal } : {}); } finally { if (timer) clearTimeout(timer); }
+      if (!res || res.status !== 200) throw new Error('CPSC answered HTTP ' + (res ? res.status : 'none'));
+      const txt = await res.text();
+      let data; try { data = JSON.parse(txt); } catch (e) { throw new Error('CPSC answer was not JSON'); }
+      if (!Array.isArray(data)) throw new Error('CPSC answer was not a list');
+      return data;
+    } catch (e) { lastErr = e; }
+  }
+  throw new Error('CPSC check failed for ' + brand + ': ' + String((lastErr && lastErr.message) || lastErr).slice(0, 120));
+}
+// Pure. Which date to ask CPSC from: first run = 15 years back; later = last good run minus 30 days.
+function recallSince(lastOkIso, nowMs) {
+  const now = nowMs || Date.now(), t = Date.parse(lastOkIso || '');
+  const ms = isFinite(t) ? t - RECALL_OVERLAP_DAYS * 86400000 : now - RECALL_FIRST_RUN_YEARS * 365.25 * 86400000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+// Pure. Active registry rows that have a brand AND a model, grouped by normalized brand (one CPSC call per distinct brand, never per appliance).
+function recallGroupByBrand(assets) {
+  const groups = new Map();
+  for (const a of assets || []) {
+    if (a.Active === 'FALSE') continue;
+    const key = recallNormBrand(a.Brand);
+    if (!key || !recallNormModel(a.Model)) continue;
+    if (!groups.has(key)) groups.set(key, { key, brand: String(a.Brand).trim(), assets: [] });
+    groups.get(key).assets.push(a);
+  }
+  return [...groups.values()].sort((x, y) => x.key.localeCompare(y.key));
+}
+async function recallRows(env) {
+  try { return await fetchTab(env, RECALL_TAB); }
+  catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+async function recallTelemetry(env, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'asset_recall_check', Skill_Or_Endpoint: 'asset_recall_check', Success: ok ? 'TRUE' : 'FALSE', Notes: String(notes || '').slice(0, 200) }); }
+  catch (e) { console.error('asset_recall_check telemetry failed (best-effort):', e && e.message); }   // silent-ok: audit trail only, the job result already carries the outcome
+}
+// Config progress: {run_key, done:[brand keys], since, errors:[brand]} while a run is mid-way; '' when finished.
+async function recallReadProgress(env) {
+  const cfg = await fetchConfig(env);
+  let prog = null;
+  if (cfg.asset_recall_progress) { try { prog = JSON.parse(cfg.asset_recall_progress); } catch (e) { prog = null; } }   // a corrupt cell restarts the run (safe: matches dedupe)
+  return { cfg, prog };
+}
+async function recallWriteConfig(env, key, value) {
+  const r = await setConfigKey(env, { key, value });
+  let j = null; try { j = await r.clone().json(); } catch (e) { j = null; }
+  if (!r.ok || !j || j.success !== true) throw new Error('Config ' + key + ' was not saved');
+}
+// Pure. Builds the Asset_Recalls row for one asset + recall.
+function recallBuildRow(asset, recall, kind, nowIso) {
+  return { Asset_ID: String(asset.ID), Property_ID: String(asset.Property_ID || ''), Unit_ID: String(asset.Unit_ID || ''), Kind: String(asset.Kind || ''), Brand: String(asset.Brand || ''), Model: String(asset.Model || ''),
+    Recall_Number: String(recall.RecallNumber || ''), Recall_Date: String(recall.RecallDate || '').slice(0, 10), Recall_Title: String(recall.Title || '').slice(0, 300), Recall_URL: String(recall.URL || ''),
+    Match_Kind: kind, First_Seen: nowIso, Last_Seen: nowIso, Status: 'open', Active: 'TRUE' };
+}
+// The weekly job. Returns { ok, errors, detail, partial?, progress_made? } (never throws: every failure is an `errors` entry with a step name).
+//   opts.fetchFn / opts.now are for tests.
+async function schedRunAssetRecallCheck(env, opts) {
+  opts = opts || {};
+  const errors = [], detail = { brands_checked: 0, brands_failed: [], new_exact: 0, new_possible: 0, seen_again: 0 };
+  const nowMs = opts.now || Date.now(), nowIso = new Date(nowMs).toISOString();
+  let assets;
+  try { assets = await fetchTab(env, ASSET_TAB); }
+  catch (e) {
+    if (isMissingTabError(e)) { detail.registry = 'not_set_up'; await recallTelemetry(env, true, 'registry not set up (no Asset_Registry tab yet)'); return { ok: true, errors, detail, message: 'registry not set up' }; }
+    errors.push({ step: 'read_registry', error: String((e && e.message) || e).slice(0, 200) }); return { ok: false, errors, detail };
+  }
+  const groups = recallGroupByBrand(assets);
+  if (!groups.length) { await recallTelemetry(env, true, 'no registry rows with brand and model'); return { ok: true, errors, detail, message: 'nothing to check' }; }
+  let cfg, prog;
+  try { ({ cfg, prog } = await recallReadProgress(env)); }
+  catch (e) { errors.push({ step: 'read_progress', error: String((e && e.message) || e).slice(0, 200) }); return { ok: false, errors, detail }; }
+  const since = (prog && prog.since) || recallSince(cfg.asset_recall_last_ok, nowMs);
+  const done = new Set((prog && Array.isArray(prog.done)) ? prog.done : []);
+  const failedBrands = (prog && Array.isArray(prog.failed)) ? prog.failed.slice() : [];
+  const failedKeysNow = () => new Set(failedBrands.map(recallNormBrand));   // a brand that failed earlier in this cycle is skipped until the cycle ends, so it cannot starve the others
+  const todo = groups.filter(g => !done.has(g.key) && !failedKeysNow().has(g.key)).slice(0, RECALL_BRAND_CAP);
+  let existing;
+  try { await ensureTab(env, RECALL_TAB, RECALL_HEADERS); await ensureColumns(env, RECALL_TAB, RECALL_HEADERS); existing = await recallRows(env); }   // house-ok: Asset_Recalls is new, created here
+  catch (e) { errors.push({ step: 'recall_tab', error: String((e && e.message) || e).slice(0, 200) }); return { ok: false, errors, detail }; }
+  const seen = new Map(existing.map(r => [String(r.Asset_ID) + '|' + String(r.Recall_Number), r]));
+  const newExact = [];
+  let props = null, units = null;
+  for (const g of todo) {
+    let recalls;
+    try { recalls = await recallFetch(g.brand, since, opts.fetchFn); }
+    catch (e) { if (!failedKeysNow().has(g.key)) failedBrands.push(g.brand); errors.push({ step: 'cpsc_fetch:' + g.brand, error: String((e && e.message) || e).slice(0, 200) }); continue; }   // NOT marked done: retried next run, no all-clear recorded
+    detail.brands_checked++;
+    for (const a of g.assets) {
+      for (const rc of recalls) {
+        const kind = recallMatch(a, rc);
+        if (!kind || !rc.RecallNumber) continue;
+        const key = String(a.ID) + '|' + String(rc.RecallNumber), prev = seen.get(key);
+        try {
+          if (prev) {
+            if (prev.Last_Seen !== nowIso) await updateRowVerified(env, RECALL_TAB, prev.ID, { Last_Seen: nowIso });
+            detail.seen_again++; continue;
+          }
+          const addResp = await addRow(env, RECALL_TAB, recallBuildRow(a, rc, kind, nowIso));
+          let added = null; try { added = await addResp.json(); } catch (e2) { added = null; }
+          if (!addResp.ok || !added || !added.id) throw new Error('Asset_Recalls did not accept the row');
+          invalidateTabCache(RECALL_TAB);
+          const back = (await recallRows(env)).find(r => String(r.ID) === String(added.id));
+          if (!back || String(back.Recall_Number) !== String(rc.RecallNumber)) throw new Error('Asset_Recalls row did not read back');
+          seen.set(key, back);
+          if (kind === 'exact') { newExact.push({ a, rc, id: added.id }); detail.new_exact++; } else detail.new_possible++;
+        } catch (e) { errors.push({ step: 'save_match:' + a.ID + ':' + rc.RecallNumber, error: String((e && e.message) || e).slice(0, 200) }); }
+      }
+    }
+    done.add(g.key);
+  }
+  // One P1 Needs Attention row per NEW exact match (never again for the same recall: it is only raised when its Asset_Recalls row was just created).
+  if (newExact.length) {
+    try { props = await fetchTab(env, 'Properties'); units = await fetchTab(env, 'Units'); } catch (e) { errors.push({ step: 'read_addresses', error: String((e && e.message) || e).slice(0, 200) }); props = props || []; units = units || []; }
+  }
+  for (const m of newExact) {
+    const p = (props || []).find(x => String(x.ID) === String(m.a.Property_ID)), u = (units || []).find(x => String(x.ID) === String(m.a.Unit_ID));
+    const where = (p && p.Address ? p.Address : 'property ' + m.a.Property_ID) + (u && u.Unit_Label ? ' ' + u.Unit_Label : '');
+    const rep = await reportFailure(env, { system: 'hub', source: 'worker', where: 'asset_recall_match:' + m.a.ID, ref: String(m.id), severity: 'P1',
+      message: ('Recall: ' + (m.a.Brand || '') + ' ' + (m.a.Model || '') + ' at ' + where + ': ' + (m.rc.Title || '') + '. ' + (m.rc.URL || '')).slice(0, 480), context: 'CPSC recall ' + m.rc.RecallNumber + '. Mark it handled in the Asset_Recalls list.' });
+    if (!rep || rep.ok === false) errors.push({ step: 'alert:' + m.a.ID + ':' + m.rc.RecallNumber, error: 'the Needs Attention row could not be saved: ' + String((rep && rep.error) || 'dropped').slice(0, 120) });
+  }
+  const remaining = groups.filter(g => !done.has(g.key) && !failedKeysNow().has(g.key)).length;
+  detail.brands_failed = failedBrands;
+  try {
+    if (remaining > 0) {
+      await recallWriteConfig(env, 'asset_recall_progress', JSON.stringify({ since, done: [...done], failed: failedBrands }));
+      await recallTelemetry(env, !errors.length, 'slice done, brands left=' + remaining);
+      return { ok: !errors.length, errors, detail, partial: true, progress_made: todo.length > 0 };
+    }
+    if (failedBrands.length) {
+      // Failed brands stay un-done so the next run retries only them; the clean ones are not asked again. No all-clear is recorded (asset_recall_last_ok is NOT moved).
+      await recallWriteConfig(env, 'asset_recall_progress', JSON.stringify({ since, done: [...done], failed: [] }));
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'asset_recall_check', severity: 'P2', message: 'The recall check could not reach CPSC for: ' + failedBrands.join(', ') + '. Those brands were NOT checked and will be retried on the next run.', context: 'no all-clear was recorded for them' });
+      await recallTelemetry(env, false, 'brands not checked: ' + failedBrands.join(', '));
+      return { ok: false, errors, detail };
+    }
+    await recallWriteConfig(env, 'asset_recall_progress', '');
+    await recallWriteConfig(env, 'asset_recall_last_ok', nowIso);
+  } catch (e) { errors.push({ step: 'save_progress', error: String((e && e.message) || e).slice(0, 200) }); }
+  await recallTelemetry(env, !errors.length, 'checked=' + detail.brands_checked + ' new_exact=' + detail.new_exact + ' possible=' + detail.new_possible + ' again=' + detail.seen_again);
+  return { ok: !errors.length, errors, detail };
+}
+async function recallList(env, url) {
+  const want = String(url.searchParams.get('status') || 'open').toLowerCase();
+  if (!RECALL_STATUSES.includes(want)) return fiErr(400, 'bad_status', 'status must be open, handled or not_ours.');
+  const rows = (await recallRows(env)).filter(r => r.Active !== 'FALSE' && String(r.Status || 'open') === want);
+  rows.sort((a, b) => (a.Match_Kind === b.Match_Kind ? 0 : a.Match_Kind === 'exact' ? -1 : 1) || Number(b.ID) - Number(a.ID));
+  return json({ ok: true, status: want, count: rows.length, recalls: rows, last_checked: (await fetchConfig(env)).asset_recall_last_ok || '' });
+}
+async function recallSetStatus(env, body) {
+  body = body || {};
+  const id = String(body.id || '').trim(), status = String(body.status || '').toLowerCase();
+  if (!id) return fiErr(400, 'bad_request', 'id is required.');
+  if (!RECALL_STATUSES.includes(status)) return fiErr(400, 'bad_status', 'status must be open, handled or not_ours.');
+  const row = (await recallRows(env)).find(r => String(r.ID) === id);
+  if (!row) return fiErr(404, 'not_found', 'No recall row with that id. Nothing was changed.');
+  const by = String(body.by || 'admin').slice(0, 60);
+  const fields = { Status: status, Status_By: by, Status_At: new Date().toISOString(), Status_Note: String(body.note || '').slice(0, 300) };
+  const back = await updateRowVerified(env, RECALL_TAB, id, fields);   // throws if not saved or not read back: the route wrapper reports it
+  return json({ ok: true, id, row: back });
+}
+// ═══ RECALL-BLOCK-END ══════════════════════════════════════════════════════════════════════════
 
 // ═══ INSB-BLOCK-START ══════════════════════════════════════════════════════
 // INSPECTION BILLING (Oct 22 2026) — "complete the inspection, everything else follows".
