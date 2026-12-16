@@ -1,4 +1,4 @@
-# Staging check noise in production's Needs Attention + quota 500s on list reads + PR touches cleanup trigger - Dec 16 2026 - PR #TBD into main, head `fix/staging-ledger-noise-dec16` (cut from main tip d3624f8), merged: no
+# Staging check noise in production's Needs Attention + quota 500s on list reads + PR touches cleanup trigger - Dec 16 2026 - PR #757 into main, head `fix/staging-ledger-noise-dec16` (cut from main tip d3624f8), merged: no
 
 ## CURRENT
 **Status: built and tested locally; PR open.** Brett pasted 12 open Hub problems on Dec 16 and asked for the ones in one area to be fixed in one build.
