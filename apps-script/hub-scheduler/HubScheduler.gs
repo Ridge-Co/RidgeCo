@@ -678,13 +678,25 @@ function http_(method, url, headers, payload) {
   var opts = { method: method, headers: headers || {}, muteHttpExceptions: true, followRedirects: false };
   if (method === 'post') { opts.contentType = 'application/json'; opts.payload = payload !== undefined ? JSON.stringify(payload) : '{}'; }
   var resp;
-  try { resp = UrlFetchApp.fetch(url, opts); }
-  catch (e) { return { ok: false, code: 0, problem: 'could not reach ' + url.replace(/\?.*$/, '') + ': ' + e }; }
+  // Dec 16 2026 (ledger F-1796649496320-mu92): Google's own network now and then cannot open a connection at all ("Address unavailable", a DNS
+  // miss). ci_context_sync hit that 5 times since Dec 7, always alone, and every next run worked; each one reopened the P1. The request never left
+  // Google in that case (nothing reached GitHub, so a dispatch cannot happen twice), so it is tried ONCE more after 3 s. A second failure, or any
+  // other error (a timeout could mean the request did arrive), is returned exactly as before and still reaches the failure ledger.
+  for (var attempt = 1; ; attempt++) {
+    try { resp = UrlFetchApp.fetch(url, opts); break; }
+    catch (e) {
+      if (attempt === 1 && httpNoConnection_(e)) { Utilities.sleep(3000); continue; }
+      return { ok: false, code: 0, problem: 'could not reach ' + url.replace(/\?.*$/, '') + ': ' + e + (attempt > 1 ? ' (tried twice)' : '') };
+    }
+  }
   var code = resp.getResponseCode(), text = String(resp.getContentText() || ''), j = null;
   try { j = JSON.parse(text); } catch (e) { /* not JSON: handled by callers that need it */ }
   if (code < 200 || code >= 300) return { ok: false, code: code, body: j, text: text, problem: 'answered HTTP ' + code + ' for ' + url.replace(/\?.*$/, '') + ': ' + text.slice(0, 300) };
   return { ok: true, code: code, body: j, text: text };
 }
+
+// True only for errors where no connection was made (so the request cannot have reached the other side).
+function httpNoConnection_(e) { return /Address unavailable|DNS error|unknown host|Name or service not known/i.test(String((e && e.message) || e)); }
 
 var RUNNERS = { pinterest: runPinterest_, barrelco_entry: runBarrelEntry_, str_tick: runStrTick_, brettos_sync: runBrettos_, github: runGithub_, gmail_watch: runPaymentWatch_ };
 
