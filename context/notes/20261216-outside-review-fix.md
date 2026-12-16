@@ -11,6 +11,15 @@
 
 **Open, not fixed:** `PR touches cleanup` (`pr-touches-cleanup.yml`, `pull_request_target`) has ended in `startup_failure` on every PR close since it landed Dec 3 (never ran once). actionlint finds nothing; the startup error text is not readable from a session (Actions pages blocked by the proxy, GitHub page fetches rate-limited). Impact is low: each normal `PR touches` run prunes closed PRs' files. Next step: read the run page's error banner in a browser.
 
+## Pre-build gate
+Shapes: `job` (CI workflow) and config (`wrangler.toml`). Brett asked for both fixes directly in chat, so items took their defaults.
+- C2 no cron: yes (no `schedule:` added; a test pins it). C3 failure visibility: the whole point (crashed or partial review = PR comment, annotation, run summary). C8 branch first + staging: #735 went to staging (#754) and was run there before main; the CI-only PRs have no Worker effect. C9 GATED: #735 (wrangler config) merged on Brett's "if valid, merge"; #753/#755 are CI-only.
+- D9 staging can't prove external systems: partly. The Workflow conflict behavior was taken from wrangler 4.174 source plus dry-runs for both Worker names, then confirmed by real deploys (production 18:50Z healthy, staging run complete afterwards).
+- N: no UI. No new settings (concurrency 2 is a constant in the workflow file).
+
+## Late requests
+None yet.
+
 ## FEATURE_LOG
 **[FL-20261216-outside-review-fix]** Regression rules:
 1. `outside-review.yml` keeps `OCR_NO_UPDATE: '1'`, the pinned `ocr_version` and action commit, `review_concurrency` 1-3, and `continue-on-error` on the review step only, never the job.
