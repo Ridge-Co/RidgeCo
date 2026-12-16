@@ -148,6 +148,22 @@ const V2 = mint('vendor', 'V2');
   t('A3 the assigned vendor still reads normally', r.status === 200 && Array.isArray(r.json), r);
 }
 
+{ // C (the real WO-1303 case): the job was just moved V1 -> V2 and this Worker still holds the old copy of Work_Orders. The new vendor must NOT be refused.
+  let r = await call('GET', '/vendor-bills?wo_id=WO-3&vendor_id=V1', V1);          // warms the tab cache with WO-3 on V1
+  t('C0 setup: V1 reads WO-3 while it is his', r.status === 200, r);
+  const rows = store.tabs.get('Work_Orders'); const vi = rows[0].indexOf('Vendor_ID'); rows.find(x => x[0] === 'WO-3')[vi] = 'V2';   // another isolate moved it
+  const before = telem().length;
+  skew -= 10000;                                                                   // same moment: the cached copy is still "fresh"
+  r = await call('GET', '/vendor-bills?wo_id=WO-3&vendor_id=V2', V2);
+  t('C1 the newly assigned vendor reads his job even though this Worker had the old copy', r.status === 200 && Array.isArray(r.json), r);
+  const tl = telem().slice(before);
+  t('C2 no wo_scope_denied row is filed (nothing for the failure ledger)', !tl.some(x => x.Job_Type === 'wo_scope_denied'), tl);
+  t('C3 the re-check is logged as a success with both vendor ids', tl.some(x => x.Job_Type === 'wo_scope_recheck_allowed' && x.Success === 'TRUE' && /first read had vendor V1, fresh read had V2/.test(x.Notes)), tl);
+  skew -= 10000;
+  r = await call('GET', '/vendor-bills?wo_id=WO-3&vendor_id=V1', V1);
+  t('C4 the old vendor is now told it moved (fresh copy), not served', r.status === 404 && r.json && r.json.code === 'wo_not_yours', r);
+}
+
 // ── B. vendor.html ──
 const vh = fs.readFileSync(root + 'vendor.html', 'utf8');
 const i18n = fs.readFileSync(root + 'vendor-i18n.js', 'utf8');
