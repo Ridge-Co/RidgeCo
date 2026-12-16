@@ -429,7 +429,7 @@ function api(path, opts) {
     opts.body = JSON.stringify(opts.body);
     if (!opts.headers['Content-Type']) opts.headers['Content-Type'] = 'application/json';
   }
-  function once() { return fetch(WORKER + path, opts).then(function(r){ return r.json(); }); }
+  function once() { return fetch(WORKER + path, opts).then(function(r){ return r.json(); }).then(function(d){ if (d && d.code === 'wo_not_yours') vendorJobMoved(path); return d; }); }
   var m = String(opts.method || 'GET').toUpperCase();
   if (m !== 'GET') return once();   // writes are never queued behind reads and never re-sent from the browser
   // Reads (Oct 19 2026, Sheets quota): a portal with many work-order cards used to fire ~6 requests per card at the same
