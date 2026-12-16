@@ -146,14 +146,14 @@
           setTimeout(function () {
             try {
               if (unloading || recentlyHidden()) return;
-              realFetch(WORKER + '/version', { cache: 'no-store' }).then(function (r) {
+              realFetch(hubFor(url) + '/version', { cache: 'no-store' }).then(function (r) {
                 if (r && r.status < 500) { try { console.warn('[failure-reporter] one request failed but the Hub answers; not reported:', path); } catch (w) { /* silent-ok: console may be unavailable in locked-down webviews */ } return; } // silent-ok: console may be unavailable in locked-down webviews, debug note only
-                if (report('api ' + path, msg + ' (Hub check: HTTP ' + (r && r.status) + ')')) toast();
+                if (report('api ' + path, msg + ' (Hub check: HTTP ' + (r && r.status) + ')', { hub: url })) toast();
               }, function (probeErr) {
                 if (unloading || recentlyHidden()) return;
-                if (report('api ' + path, msg + ' (and the Hub did not answer a check: ' + (probeErr && probeErr.message || probeErr) + ')')) toast();
+                if (report('api ' + path, msg + ' (and the Hub did not answer a check: ' + (probeErr && probeErr.message || probeErr) + ')', { hub: url })) toast();
               });
-            } catch (x2) { consoleErr('[failure-reporter] hub check failed', x2); report('api ' + path, msg); }
+            } catch (x2) { consoleErr('[failure-reporter] hub check failed', x2); report('api ' + path, msg, { hub: url }); }
           }, 3000);
         } catch (x) { consoleErr('[failure-reporter] network check failed', x); }
       });
