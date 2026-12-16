@@ -153,6 +153,12 @@ async function load(){
     document.getElementById('summary').className='summary bad';
     document.getElementById('sTitle').textContent='Could not load the problem list';
     document.getElementById('sSub').textContent='That itself is a problem: '+e.message;
+    if(e&&e.refused){   // Dec 16 2026: a refused token is a sign-in step, not a Hub failure. Ask for the admin token; nothing is filed.
+      document.getElementById('sSub').textContent='This device\'s saved token was refused'+(STAGING?' by the STAGING Worker':'')+'. Paste the admin token below.';
+      document.getElementById('body').innerHTML='';
+      document.getElementById('tokbar').style.display='block';
+      return;
+    }
     document.getElementById('body').innerHTML='<div class="errbox">'+h(e.message)+'<br><br>If the Hub is down, text alerts and the morning check still run from outside it.</div>';
     if(window.hubReportFailure) window.hubReportFailure('failures.html load',e.message);
   }
