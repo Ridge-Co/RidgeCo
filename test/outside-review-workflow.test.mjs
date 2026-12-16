@@ -19,9 +19,20 @@ test('the version stays pinned to the audited release and commit', () => {
 test('a failed review is reported, not hidden as a green check', () => {
   assert.doesNotMatch(code.split('steps:')[0], /continue-on-error/, 'continue-on-error must sit on the review step only, never on the whole job');
   assert.match(code, /id:\s*ocr/);
-  assert.match(code, /if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*steps\.ocr\.outcome != 'success'\s*\}\}/);
+  assert.match(code, /if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}/);
   assert.match(code, /gh pr comment/);
-  assert.match(code, /::warning::Outside Review did NOT review/);
+  assert.match(code, /::warning::Outside Review \$\{kind\}/);
+});
+
+test('a partial review (some files failed) is reported with the files it skipped', () => {
+  assert.match(code, /\[ "\$status" = "complete" \]/, 'only a complete result counts as reviewed');
+  assert.match(code, /manifest\.coverage\.failed/);
+  assert.match(code, /NOT reviewed:/);
+});
+
+test('reviewer concurrency stays low enough for the Gemini rate limit', () => {
+  const m = code.match(/review_concurrency:\s*'(\d+)'/);
+  assert.ok(m && Number(m[1]) >= 1 && Number(m[1]) <= 3, 'review_concurrency must be set to 1-3');
 });
 
 test('no cron / schedule trigger', () => {
