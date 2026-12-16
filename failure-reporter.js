@@ -87,7 +87,7 @@
       if (sent >= MAX_REPORTS) { consoleErr('[failure-reporter] report cap reached on this page; dropped:', where, message); return false; }
       sent++;
       var body = { system: 'hub', source: 'browser', where: 'page:' + page + (where ? ' ' + where : ''), ref: clip(extra && extra.ref || '', 70), message: message };
-      realFetch(WORKER + '/failure/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true })
+      realFetch(hubFor(extra && extra.hub) + '/failure/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true })
         .then(function (r) { if (!r.ok) consoleErr('[failure-reporter] the Hub did not accept the report (HTTP ' + r.status + '):', where, message); })
         .catch(function (e) { consoleErr('[failure-reporter] could not send report:', where, message, e); });
       return true;
