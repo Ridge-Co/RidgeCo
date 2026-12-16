@@ -2,8 +2,8 @@
  "pr": "735",
  "head_ref": "feat/queue-92-workflows-trial-v2",
  "base_ref": "main",
- "base_sha": "75030a586ca9204aa590c50f686007d3782f343e",
- "head_sha": "abf0b3745de8687ce38d2c4314f8f1622f5af3c2",
+ "base_sha": "7f394c199a8910ecf22f4e86d63e724c9c66ffe1",
+ "head_sha": "a9a9f8de890d5b75edef8333af0cbb1d855a8b8d",
  "merge_base": "75030a586ca9204aa590c50f686007d3782f343e",
  "files": [
   {
@@ -143,14 +143,6 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
-   "number": 753,
-   "head_sha": "7092a0550f5e76de264427adc665d4c029e7c005",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
    "number": 752,
    "head_sha": "7addc0fe7c259d144669b3b384f4c4d30b91bd01",
    "conflicted_files": [],
@@ -176,5 +168,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-16T18:12:05.095Z"
+ "built_at": "2026-12-16T18:12:58.365Z"
 }
