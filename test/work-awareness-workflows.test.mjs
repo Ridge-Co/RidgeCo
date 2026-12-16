@@ -22,7 +22,8 @@ t('pr-touches: concurrency is per PR number', /group: pr-touches-\$\{\{ github\.
 t('pr-touches: appends (never orphan/force) to branch pr-touches with up to 5 tries, and never targets index-data', /--mode append --branch pr-touches/.test(pt) && /--max-tries 5/.test(pt) && !/index-data/.test(pt) && !/orphan/.test(pt));
 t('pr-touches: fetches every open PR head and passes base and other PRs to the script', /refs\/pull\//.test(pt) && /--others/.test(pt) && /--base-ref/.test(pt));
 // phase 2a: closed PRs
-t('pr-touches-cleanup: runs only on pull_request_target closed (no timer, no pull_request, no dispatch)', /^on:\n  pull_request_target:\n    types: \[closed\]\n/m.test(pc) && !/schedule:|cron:|^  pull_request:|workflow_dispatch/m.test(pc));
+// Dec 16 2026: pull_request_target never started on this public repo (GitHub's default policy: every run was "startup_failure"), so the trigger is pull_request closed.
+t('pr-touches-cleanup: runs only on pull_request closed (no timer, no pull_request_target, no dispatch)', /^on:\n  pull_request:\n    types: \[closed\]\n/m.test(pc) && !/schedule:|cron:|^  pull_request_target:|workflow_dispatch/m.test(pc));
 t('pr-touches-cleanup: checks out main ONLY (never PR code), no fetch of pull refs, no PR head ref used', /ref: main/.test(pc) && !/refs\/pull|head\.sha|head\.ref|github\.head_ref|pull_request\.head/.test(pc));
 t('pr-touches-cleanup: job-level contents: write only, per-PR concurrency shared with pr-touches, cancel-in-progress', /^    permissions:\n      contents: write$/m.test(pc) && !/^permissions:/m.test(pc) && /group: pr-touches-\$\{\{ github\.event\.pull_request\.number \}\}\n  cancel-in-progress: true/.test(pc));
 t('pr-touches-cleanup: removes touches/<pr>.json through wa-publish append mode with retry, never force, never index-data', /wa-publish\.mjs --mode append --branch pr-touches --remove "touches\/\$\{PR\}\.json" --max-tries 5/.test(pc) && !/git push|orphan|index-data/.test(pc));
