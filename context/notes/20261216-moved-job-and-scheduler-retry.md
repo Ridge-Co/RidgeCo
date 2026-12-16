@@ -1,4 +1,4 @@
-# Vendor portal explains a job that moved away + scheduler retries a no-connection GitHub call - Dec 16 2026 - PR #TBD into main, head `fix/moved-job-and-scheduler-retry-dec16` (cut from main tip 82203ff), merged: no
+# Vendor portal explains a job that moved away + scheduler retries a no-connection GitHub call - Dec 16 2026 - PR #758 into main, head `fix/moved-job-and-scheduler-retry-dec16` (cut from main tip 82203ff), merged: no
 
 ## CURRENT
 **Status: built and tested locally (full suite 616/616); PR open.** Follow-up to PR #757 (same day). Brett asked: "fix 2" (ci_context_sync) and "update the portal to explain it more clearly" (WO-1303).
