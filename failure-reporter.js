@@ -16,9 +16,21 @@
   window.__hubFailureReporter = true;
 
   var params = new URLSearchParams(location.search);
-  var STAGING = params.has('staging') || params.get('env') === 'staging';
-  var WORKER = STAGING ? 'https://maintenance-hub-staging.brett-2f8.workers.dev' : 'https://maintenance-hub.brett-2f8.workers.dev';
+  var PROD_HUB = 'https://maintenance-hub.brett-2f8.workers.dev', STAGING_HUB = 'https://maintenance-hub-staging.brett-2f8.workers.dev';
+  var HUB_RE = /^https:\/\/maintenance-hub(?:-staging)?\.brett-2f8\.workers\.dev/;
+  var STAGING = params.has('staging') || params.get('env') === 'staging' || params.get('api') === 'staging';
+  var WORKER = STAGING ? STAGING_HUB : PROD_HUB;   // fallback only: see hubFor()
   var AUTH_KEY = STAGING ? 'mh_auth_staging' : 'mh_auth';
+  // Dec 16 2026 (ledger rows F-1797373852406-mkuu, -thgu, -xttn, -mgu2, -w3sk, -0138): a staging check run on Dec 15 put six "problems" into PRODUCTION's
+  // Needs Attention. The pages pick staging with ?api=staging and then REMEMBER it (index.html in localStorage, the portals in sessionStorage), but this
+  // file only knew ?staging / ?env=staging, so every staging error was reported to the production Worker. Rule now: a report goes to the Worker the page
+  // is actually talking to. An API failure goes to the Worker that answered it; anything else goes to the page's own WORKER (the Hub pages and portals set one).
+  function hubFor(url) {
+    try { var m = HUB_RE.exec(String(url || '')); if (m) return m[0]; } catch (e) { /* not a string: fall through */ } // silent-ok: an odd value just means "use the page's Worker"
+    try { var pm = HUB_RE.exec(String(window.WORKER || '')); if (pm) return pm[0]; } catch (e) { /* no page Worker yet */ } // silent-ok: page script not run yet, the query-string choice decides
+    try { if (window.__testmode) return STAGING_HUB; } catch (e) { /* no test mode flag */ } // silent-ok: no flag means not a test tab
+    return WORKER;
+  }
   var MAX_REPORTS = 8, sent = 0, seen = {}, unloading = false, lastToast = 0;
   var realFetch = window.fetch ? window.fetch.bind(window) : null;
   var page = (location.pathname.split('/').pop() || 'index.html').slice(0, 60);
