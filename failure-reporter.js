@@ -226,7 +226,7 @@
       var cached = null;
       try { cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || 'null'); } catch (e) { cached = null; /* private mode: just fetch */ }
       if (cached && Date.now() - cached.t < 60000) { paint(cached.n, cached.w); return; }
-      realFetch(WORKER + '/failures/open', { headers: { 'X-Auth-Token': token } })
+      realFetch(hubFor() + '/failures/open', { headers: { 'X-Auth-Token': token } })
         .then(function (r) {
           if (r.status === 401 || r.status === 403) return null;                       // not an admin token on this device: no badge
           if (!r.ok) { consoleErr('[failure-reporter] could not read the open-failures list (HTTP ' + r.status + ')'); paint(-1, 'P0'); return null; }
