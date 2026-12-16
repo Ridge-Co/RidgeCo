@@ -9,6 +9,9 @@
 // later (cards, modals, toasts). alert/confirm/prompt are translated too. Only exact dictionary
 // matches are touched, so work-order text, names and addresses are never altered.
 var ES_EXTRA = {
+// ── Job moved / not in list (Dec 16 2026). Not checked by a native speaker. ──
+"This job is no longer assigned to you, so it was taken off your list. If you think that is a mistake, contact Ridge Co.": "Este trabajo ya no está asignado a usted, así que se quitó de su lista. Si cree que es un error, comuníquese con Ridge Co.",
+"This job is not in your current list. It may be finished (look under ALL JOBS) or it may have been moved to another vendor.": "Este trabajo no está en su lista actual. Puede que ya esté terminado (busque en TODOS LOS TRABAJOS) o que se haya pasado a otro proveedor.",
 // ── Vendor invoice v2: Job Log + Create invoice (Dec 15 2026, vendor-invoice.js). Not checked by a native speaker. Templates keep {placeholders}. ──
 "+ Add receipt": "+ Agregar recibo de compra",
 "+ Add truck stock": "+ Agregar material de la camioneta",
