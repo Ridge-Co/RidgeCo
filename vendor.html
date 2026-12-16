@@ -1666,6 +1666,11 @@ function renderWOs(wos, opts) {
     _deepLinkApplied = true;
     var searchBox = document.getElementById('woSearch');
     if (searchBox) { searchBox.value = _deepLinkWoId; filterVendorWOs(); if (window.VendorHome && VendorHome.on() && window._wos && window._wos.length === 1) VendorHome.openCard(0); }
+    // Dec 16 2026: the text link names a job that is not in this list (finished, or moved to another vendor). Say so instead of showing an empty list.
+    if (searchBox && window._wos && window._wos.length === 0) {
+      searchBox.value = ''; filterVendorWOs();
+      vendorNotice(_deepLinkWoId + ': ' + t('This job is not in your current list. It may be finished (look under ALL JOBS) or it may have been moved to another vendor.'));
+    }
   }
 }
 
