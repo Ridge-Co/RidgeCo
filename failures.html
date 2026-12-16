@@ -95,11 +95,22 @@
 
 <script>
 const _params=new URLSearchParams(location.search);
-const STAGING=_params.has('staging')||_params.get('env')==='staging';
-const WORKER=STAGING?'https://maintenance-hub-staging.brett-2f8.workers.dev':'https://maintenance-hub.brett-2f8.workers.dev';
+// Dec 16 2026 (ledger F-1797374795807-0138): the Hub and portals choose staging with ?api=staging and remember it (index.html: localStorage,
+// portals: this tab's sessionStorage). This page only knew ?staging, so during a staging check it asked PRODUCTION with the staging token and filed
+// "token not allowed" as a production problem. It now follows the same choice (?api=prod overrides it for this page) and says so in a banner.
+function _stagingChoice(){
+  if(_params.get('api')==='prod') return false;
+  if(_params.has('staging')||_params.get('env')==='staging'||_params.get('api')==='staging') return true;
+  try{ if(sessionStorage.getItem('mh_api_staging')==='1') return true; }catch(e){ /* storage blocked: production */ } // silent-ok: blocked storage means the default, production
+  try{ if(localStorage.getItem('mh_api_staging')==='1') return true; }catch(e){ /* storage blocked: production */ } // silent-ok: blocked storage means the default, production
+  return false;
+}
+const STAGING=_stagingChoice();
+var WORKER=STAGING?'https://maintenance-hub-staging.brett-2f8.workers.dev':'https://maintenance-hub.brett-2f8.workers.dev';   // var (not const) so failure-reporter.js reports to this same Worker
 const AUTH_KEY=STAGING?'mh_auth_staging':'mh_auth';
 let TOKEN='';
-try{TOKEN=localStorage.getItem(AUTH_KEY)||''}catch(e){ /* storage blocked: the token box below handles it */ }
+try{TOKEN=localStorage.getItem(AUTH_KEY)||(STAGING?(localStorage.getItem('mh_auth')||''):'')}catch(e){ /* storage blocked: the token box below handles it */ }
+if(STAGING) document.addEventListener('DOMContentLoaded',function(){const b=document.createElement('div');b.textContent='STAGING: this list is the test Worker\'s, not production. Open failures.html?api=prod for the real list.';b.style.cssText='background:#7c2d12;color:#fff;font:12px/1.4 system-ui,sans-serif;text-align:center;padding:4px 8px';document.body.insertBefore(b,document.body.firstChild);});
 let DATA=null;
 
 function h(s){return (s==null?'':(''+s)).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
