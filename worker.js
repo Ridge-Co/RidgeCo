@@ -3411,7 +3411,7 @@ async function woKeyedReadDenied(env, path, url, role, sessionId) {
   // just failed to load. A vendor asking about a job that EXISTS and is assigned to someone else gets a plain reason (code wo_not_yours) the
   // portal turns into "this job is no longer assigned to you". Which vendor has it is never said. Anything else stays a bare 404. Still logged.
   const movedAway = role === 'vendor' && !!wo && String(wo.Vendor_ID || '') !== String(sessionId || '');
-  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` + (movedAway ? ' (job is assigned to another vendor; old link or a page open from before it moved)' : '') });
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` + (movedAway ? ` (job is assigned to vendor ${String(wo.Vendor_ID || '(none)')} on a fresh read; old link or a page open from before it moved)` : '') });
   if (movedAway) return json({ error: 'This job is no longer assigned to you.', error_es: 'Este trabajo ya no está asignado a usted.', code: 'wo_not_yours' }, 404);
   return json({ error: 'Not found' }, 404);
 }
