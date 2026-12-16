@@ -3391,13 +3391,27 @@ async function woKeyedReadDenied(env, path, url, role, sessionId) {
   const woId = url.searchParams.get('wo_id') || '';
   if (!woId) return null;                                   // handlers that need a wo_id 400 on their own
   const [workorders, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
-  const wo = findWO(workorders, woId);
+  let wo = findWO(workorders, woId);
   if (attachmentScopeAllows(role, sessionId, wo, tenants, properties)) return null;
+  // Dec 16 2026 (WO-1303): Alex (vendor 2) was refused on his OWN accepted job at 17:19Z; the job row says Vendor_ID 2 and no reassignment is logged.
+  // A refusal must never rest on an old copy of the job, so before refusing a vendor, read Work_Orders fresh once and check again. The vendor the
+  // guard saw goes into the (internal) telemetry note so a repeat shows exactly what it compared. Costs one Sheets read, only on a refusal.
+  if (role === 'vendor' && wo) {
+    try {
+      invalidateTabCache('Work_Orders');
+      const freshWo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+      if (freshWo && attachmentScopeAllows(role, sessionId, freshWo, tenants, properties)) {
+        await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_recheck_allowed', Skill_Or_Endpoint: path, Success: 'TRUE', Notes: `role=vendor session=${sessionId} wo=${woId} first read had vendor ${String(wo.Vendor_ID || '(none)')}, fresh read had ${String(freshWo.Vendor_ID || '(none)')}` });
+        return null;
+      }
+      if (freshWo) wo = freshWo;
+    } catch (e) { if (sheetsQuotaBusyError(e)) throw e; console.error('[woKeyedReadDenied] fresh re-check failed; the first read decides', String((e && e.message) || e)); }
+  }
   // Dec 16 2026 (ledger F-1796261441932-jev7): WO-1303 moved from Oscar to Alex; Oscar later opened it from his old text link and the portal
   // just failed to load. A vendor asking about a job that EXISTS and is assigned to someone else gets a plain reason (code wo_not_yours) the
   // portal turns into "this job is no longer assigned to you". Which vendor has it is never said. Anything else stays a bare 404. Still logged.
   const movedAway = role === 'vendor' && !!wo && String(wo.Vendor_ID || '') !== String(sessionId || '');
-  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` + (movedAway ? ' (job is assigned to another vendor; old link or a page open from before it moved)' : '') });
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` + (movedAway ? ` (job is assigned to vendor ${String(wo.Vendor_ID || '(none)')} on a fresh read; old link or a page open from before it moved)` : '') });
   if (movedAway) return json({ error: 'This job is no longer assigned to you.', error_es: 'Este trabajo ya no está asignado a usted.', code: 'wo_not_yours' }, 404);
   return json({ error: 'Not found' }, 404);
 }

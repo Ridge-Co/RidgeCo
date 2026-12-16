@@ -102,7 +102,8 @@ const tab = (name, headers, rows) => store.tabs.set(name, [headers, ...rows.map(
 // ── world ──
 const WOH = ['ID', 'Property_ID', 'Unit_ID', 'Vendor_ID', 'Tenant_ID', 'Status', 'Voided', 'Type', 'Created_Date', 'Trade', 'Description', 'Notes', 'Checklist', 'Completed_Date', 'Max_Price', 'After_Photo_Skip', 'Tenant_Notify_Updates', 'Tenant_Visible', 'Managed_By'];
 tab('Work_Orders', WOH, [{ ID: 'WO-1', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Complete', Created_Date: '2026-11-01', Trade: 'Plumbing', Description: 'mine', Tenant_Notify_Updates: 'FALSE', Checklist: '[]' },
-  { ID: 'WO-2', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Complete', Created_Date: '2026-11-02', Trade: 'Plumbing', Description: 'flat job', Tenant_Notify_Updates: 'FALSE', Checklist: '[]', Max_Price: '400' }]);
+  { ID: 'WO-2', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Complete', Created_Date: '2026-11-02', Trade: 'Plumbing', Description: 'flat job', Tenant_Notify_Updates: 'FALSE', Checklist: '[]', Max_Price: '400' },
+  { ID: 'WO-3', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Accepted', Created_Date: '2026-12-12', Trade: 'Electrical', Description: 'about to move', Tenant_Notify_Updates: 'FALSE', Checklist: '[]' }]);
 tab('Properties', ['ID', 'Owner_ID', 'Address', 'Active'], [{ ID: 'P1', Owner_ID: 'O1', Address: '1 Main', Active: 'TRUE' }]);
 tab('Units', ['ID', 'Property_ID', 'Unit_Label', 'Tenant_ID'], [{ ID: 'U1', Property_ID: 'P1', Unit_Label: '1A', Tenant_ID: '' }]);
 tab('Tenants', ['ID', 'Property_ID', 'Unit_ID', 'Active', 'First_Name', 'Last_Name', 'Phone', 'Move_In_Date'], []);
@@ -132,7 +133,7 @@ const V2 = mint('vendor', 'V2');
   t('A1 ... plain English + Spanish, and never names the other vendor', /no longer assigned to you/.test(r.json.error) && /ya no está asignado/.test(r.json.error_es) && !/V1|Vee One/.test(r.text), r.json);
   const rows = telem().slice(before).filter(x => x.Job_Type === 'wo_scope_denied');
   t('A1 ... still logged as wo_scope_denied (Success FALSE, the row the failure ledger picks up), saying it is a moved job / old link',
-    rows.length === 1 && rows[0].Success === 'FALSE' && /role=vendor session=V2 wo=WO-1 \(job is assigned to another vendor/.test(rows[0].Notes), rows);
+    rows.length === 1 && rows[0].Success === 'FALSE' && /role=vendor session=V2 wo=WO-1 \(job is assigned to vendor V1 on a fresh read/.test(rows[0].Notes), rows);
 }
 { // A2: same path for the other WO-keyed reads the card opens
   for (const p of ['/time-entries?wo_id=WO-2&vendor_id=V2', '/estimates?wo_id=WO-2', '/receipts?wo_id=WO-2&vendor_id=V2']) {
@@ -145,6 +146,22 @@ const V2 = mint('vendor', 'V2');
   t('A3 a job that does not exist is still the bare 404 (no code)', r.status === 404 && r.json && r.json.error === 'Not found' && !r.json.code, r);
   r = await call('GET', '/vendor-bills?wo_id=WO-1&vendor_id=V1', V1);
   t('A3 the assigned vendor still reads normally', r.status === 200 && Array.isArray(r.json), r);
+}
+
+{ // C (the real WO-1303 case): the job was just moved V1 -> V2 and this Worker still holds the old copy of Work_Orders. The new vendor must NOT be refused.
+  let r = await call('GET', '/vendor-bills?wo_id=WO-3&vendor_id=V1', V1);          // warms the tab cache with WO-3 on V1
+  t('C0 setup: V1 reads WO-3 while it is his', r.status === 200, r);
+  const rows = store.tabs.get('Work_Orders'); const vi = rows[0].indexOf('Vendor_ID'); rows.find(x => x[0] === 'WO-3')[vi] = 'V2';   // another isolate moved it
+  const before = telem().length;
+  skew -= 10000;                                                                   // same moment: the cached copy is still "fresh"
+  r = await call('GET', '/vendor-bills?wo_id=WO-3&vendor_id=V2', V2);
+  t('C1 the newly assigned vendor reads his job even though this Worker had the old copy', r.status === 200 && Array.isArray(r.json), r);
+  const tl = telem().slice(before);
+  t('C2 no wo_scope_denied row is filed (nothing for the failure ledger)', !tl.some(x => x.Job_Type === 'wo_scope_denied'), tl);
+  t('C3 the re-check is logged as a success with both vendor ids', tl.some(x => x.Job_Type === 'wo_scope_recheck_allowed' && x.Success === 'TRUE' && /first read had vendor V1, fresh read had V2/.test(x.Notes)), tl);
+  skew -= 10000;
+  r = await call('GET', '/vendor-bills?wo_id=WO-3&vendor_id=V1', V1);
+  t('C4 the old vendor is now told it moved (fresh copy), not served', r.status === 404 && r.json && r.json.code === 'wo_not_yours', r);
 }
 
 // ── B. vendor.html ──
