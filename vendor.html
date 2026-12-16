@@ -405,6 +405,22 @@ var failCount = 0;
 var _deepLinkWoId = (function(){ try { return new URLSearchParams(location.search).get('wo') || ''; } catch(e){ return ''; } })();
 var _deepLinkApplied = false;
 
+// Dec 16 2026 (ledger F-1796261441932-jev7): a job can move to another vendor while this page is open, or the vendor taps an old text link.
+// The Hub then answers code wo_not_yours. Say so in plain words (once per job), and reload the list so the job disappears.
+var _movedShown = {};
+function vendorNotice(text) {
+  var list = document.getElementById('woList'); if (!list || !list.parentNode) { toast(text); return; }
+  var box = document.getElementById('woMovedNotice');
+  if (!box) { box = document.createElement('div'); box.id = 'woMovedNotice'; box.className = 'msg warn'; box.setAttribute('role', 'status'); list.parentNode.insertBefore(box, list); }
+  box.textContent = text; box.style.display = 'block';
+}
+function vendorJobMoved(path) {
+  var m = /[?&]wo_id=([^&]+)/.exec(String(path || '')), wo = m ? decodeURIComponent(m[1]) : '';
+  if (_movedShown[wo || '?']) return; _movedShown[wo || '?'] = 1;
+  vendorNotice((wo ? wo + ': ' : '') + t('This job is no longer assigned to you, so it was taken off your list. If you think that is a mistake, contact Ridge Co.'));
+  try { loadWorkOrders(); } catch (e) { console.error('[vendorJobMoved] list reload failed', e); }
+}
+
 function api(path, opts) {
   // Accept hub-style calls too: api('GET'|'POST', path, body)
   if (path === 'GET' || path === 'POST') {
