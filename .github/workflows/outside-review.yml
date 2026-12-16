@@ -6,6 +6,9 @@
 # the next `ocr` call ("Cannot find module '/usr/local/bin/ocr'") and also replaces the pinned, audited version.
 # OCR_NO_UPDATE=1 turns the self-update off (keeps the pin). Because the job is advisory (continue-on-error), a
 # failed review used to show as a green check; now a failed or skipped review posts a PR comment saying so.
+# Same day, second fix: with 8 parallel requests Gemini answered 429 (rate limited) and the reviewer gave up on 3 of 5
+# files after sub-second retries, yet the summary still showed a check mark ("partial"). review_concurrency is now 2,
+# and a partial review is reported like a failed one: a PR comment naming every file that was NOT reviewed.
 name: Outside Review
 on:
   pull_request:
@@ -39,11 +42,12 @@ jobs:
           llm_use_anthropic: 'false'
           llm_extra_body: '{}'
           ocr_version: '1.12.11'
+          review_concurrency: '2'   # 8 (the default) trips Gemini's per-minute limit; see header
           rule: .opencodereview/rule.json
           background: 'Cloudflare Worker (worker.js) + static HTML portals backed by Google Sheets. See context/FEATURE_LOG.md regression rules.'
-      # No silent failures: if the review did not run, say so on the PR (once per head commit) and in the run summary.
-      - name: Say so on the PR when the review did not run
-        if: ${{ !cancelled() && steps.ocr.outcome != 'success' }}   # not on a run cancelled by a newer push
+      # No silent failures: if the review did not run, or only some files were reviewed, say so on the PR (once per head commit and result).
+      - name: Say so on the PR when the review did not run or was partial
+        if: ${{ !cancelled() }}   # not on a run cancelled by a newer push
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -53,11 +57,23 @@ jobs:
         run: |
           set -euo pipefail
           short="${SHA:0:7}"
-          marker="<!-- outside-review-did-not-run:${SHA} -->"
-          echo "::warning::Outside Review did NOT review this PR (step outcome: ${OUTCOME}). See ${RUN_URL}"
-          echo "### Outside Review did not run (${OUTCOME}) for ${short}. Log: ${RUN_URL}" >> "$GITHUB_STEP_SUMMARY"
+          result=/tmp/ocr-result.json
+          status=""
+          if [ -s "$result" ]; then status="$(jq -r '.status // ""' "$result" 2>/dev/null || echo unreadable)"; fi
+          if [ "$OUTCOME" = "success" ] && [ "$status" = "complete" ]; then echo "Outside Review complete for ${short}"; exit 0; fi
+          if [ "$OUTCOME" = "success" ] && [ "$status" = "partial" ]; then
+            kind="partial"
+            missed="$(jq -r '[.manifest.coverage.failed[]? | "`\(.path)` (\(.reason // "failed"))"] | join(", ")' "$result" 2>/dev/null || echo "unknown files")"
+            headline="**Outside Review only partly reviewed ${short}.** NOT reviewed: ${missed:-unknown files}. Treat those files as unreviewed."
+          else
+            kind="did-not-run"
+            headline="**Outside Review did not run on ${short}** (step outcome: ${OUTCOME}, result: ${status:-none}). This PR has had no outside review; do not count it as reviewed."
+          fi
+          marker="<!-- outside-review-${kind}:${SHA} -->"
+          echo "::warning::Outside Review ${kind} for ${short}. See ${RUN_URL}"
+          echo "### Outside Review ${kind} for ${short}. Log: ${RUN_URL}" >> "$GITHUB_STEP_SUMMARY"
           if gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate --jq '.[].body' | grep -qF "$marker"; then
             echo "already reported for ${short}"; exit 0
           fi
           gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "${marker}
-          **Outside Review did not run on ${short}** (outcome: ${OUTCOME}). This PR has had no outside review; do not count it as reviewed. Log: ${RUN_URL}"
+          ${headline} Re-run the Outside Review job to try again. Log: ${RUN_URL}"
