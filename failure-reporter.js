@@ -116,6 +116,9 @@
     try {
       var r = ev && ev.reason, msg = r && r.message ? r.message : (r == null ? '' : String(r));
       if (r && (r.name === 'AbortError')) return;
+      // Dec 16 2026 (F-1797374630553-w3sk): "Unauthorized" is the Hub refusing this device's saved token. That is the designed sign-in state (the page
+      // drops the token and shows the login box), not a broken Hub, so it is not a failure. A real refusal problem shows on screen as the login box.
+      if (msg === 'Unauthorized') { consoleErr('[failure-reporter] the Hub refused this device\'s token (sign-in needed); not reported as a failure'); return; }
       if (/Failed to fetch|NetworkError|Load failed/i.test(msg) && navigator.onLine === false) return;   // simply offline
       if (report('unhandled-rejection', msg || 'a promise was rejected with no message')) toast();
     } catch (e) { consoleErr('[failure-reporter] rejection handler failed', e); }
