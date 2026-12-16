@@ -1,6 +1,8 @@
 # Queue #92 Phase 1 of 3: Workflows trial on staging (receipt scan as a Cloudflare Workflow) - Nov 18 2026 (re-opened Dec 13 2026) - head `feat/queue-92-workflows-trial-v2`
 
 ## CURRENT
+**Dec 16 2026 fix (before merge):** production (`maintenance-hub`) and staging (`maintenance-hub-staging`) both deploy this `wrangler.toml`, and a Workflow name is unique per account, so the original block made each deploy reassign the Workflow to the other Worker (confirmed in wrangler 4.174 source: `checkWorkflowConflicts` / `isWorkflowDefinedInThisScript`). Fix: `script_name = "maintenance-hub-staging"` on the `[[workflows]]` block. Staging owns, creates and updates it; production only holds an unused binding. Dry-run for both names: production shows "defined in maintenance-hub-staging". Merge order: staging first (creates the Workflow), verify a run, then main. Regression rule 6 below.
+
 **Dec 13 2026 re-open:** PR #602 was closed unmerged on Dec 3 (stale). Brett moved #92 to queued again on Dec 12, so the nightly run re-applied the same Phase 1 diff onto current main (applied cleanly; the entry file already re-exports ActivityBuffer and TasksStore). Defaults taken again: staging-only, no scheduler job. The staging twin #603 from Nov 18 already proved the Workflow runs on staging (forced failure resumed at step 2); this PR is the main-line version.
 
 **Status: built and unit-tested; Brett's merge pending. GATED (it changes `wrangler.toml`: new `main`, new `[[workflows]]` binding, and adds routes to the Hub), so no session merges it.**
