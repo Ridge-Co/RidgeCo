@@ -3944,6 +3944,9 @@ async function listTimeEntries(env, url) {
 
     return json(results.sort((a, b) => new Date(a.Created_Date) - new Date(b.Created_Date)));
   } catch(e) {   // Dec 1 2026 (D25): a failed read is an error the page shows, never an empty list that reads as "no hours".
+    // Dec 16 2026 (ledger F-1797373852406-mkuu / F-1797374627550-thgu): Google's shared read quota running out is "busy, try again", not a broken list.
+    // It used to leave here as a 500 plus a P1 row; rethrown, the router answers the typed 429 the pages already retry on and files one calm P2 sheets_quota_busy row.
+    if (sheetsQuotaBusyError(e)) throw e;
     await softFail(env, 'listTimeEntries', e, { severity: 'P1', ref: woId, source: 'read', context: 'the hours list for a job could not be read' });
     return json({ error: 'The hours list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de horas. Recargue e intente de nuevo.', code: 'time_entries_unreadable' }, 500);
   }
