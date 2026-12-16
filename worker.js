@@ -16386,6 +16386,7 @@ async function listVendorBills(env, url, callerRole) {
     if (vendorId) results = results.filter(b => b.Vendor_ID === vendorId);
     return json(vendorBillsOut(results, callerRole));
   } catch(e) {   // Dec 15 2026 (validator): a failed read is an error the page shows, never an empty list that reads as "no invoice yet" (which invites a second one)
+    if (sheetsQuotaBusyError(e)) throw e;   // Dec 16 2026 (ledger F-1797374755041-xttn): read quota = typed 429 "busy" from the router, not a 500 + P1 row
     await softFail(env, 'listVendorBills', e, { severity: 'P1', ref: woId || vendorId || statusFilter, source: 'read', context: 'the vendor bills list could not be read' });
     return json({ error: 'The invoices list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de facturas. Recargue e intente de nuevo.', code: 'vendor_bills_unreadable' }, 500);
   }
