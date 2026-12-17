@@ -28317,7 +28317,11 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   // Queue v2 (Nov 16 2026), all additive via ensureColumns: Stage = the one lifecycle value (see QUEUE_STAGES, blank on old rows = worked out
   // from Status / Build_State on read), Stage_Updated / Stage_By = when and who, Stage_Log = one line per change, Blocked_Reason /
   // Blocked_On (brett, build or external) = why a row is blocked and on whom, Pinned = TRUE puts it at the top of the board.
-  'Stage','Stage_Updated','Stage_By','Stage_Log','Blocked_Reason','Blocked_On','Pinned'];
+  'Stage','Stage_Updated','Stage_By','Stage_Log','Blocked_Reason','Blocked_On','Pinned',
+  // Queue v3 (Dec 17 2026), additive, no backfill: Kind = what sort of item (see QUEUE_KINDS, blank = proposal), Plain_Impact = the one plain sentence on what
+  // changes, Merge_Requested_At = Brett tapped Merge on a pr_open row, Merge_Result = why a requested merge did not happen, PR_Verdict = JSON (head commit,
+  // files, verdict, reason, time), Overlap_Verdict = plain 'Combined into #N: why' / 'Dropped: already built as X' or blank.
+  'Kind','Plain_Impact','Merge_Requested_At','Merge_Result','PR_Verdict','Overlap_Verdict'];
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
