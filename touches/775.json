@@ -3,7 +3,7 @@
  "head_ref": "feat/queue-v3-data",
  "base_ref": "main",
  "base_sha": "d611efc028be1e7bb149b63ae634799d77e186ee",
- "head_sha": "95cfbe5716357a1197c98e9f18b68f19411d41fe",
+ "head_sha": "3687c0ff102c46c283676f99f3d419b66c36a6c0",
  "merge_base": "d611efc028be1e7bb149b63ae634799d77e186ee",
  "files": [
   {
@@ -57,6 +57,12 @@
   },
   {
    "path": "test/fixtures/queue-v3/8e1594e5.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/9b479516.diff",
    "status": "A",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
@@ -122,8 +128,8 @@
       29355
      ],
      "new_lines": [
-      29336,
-      29359
+      29338,
+      29361
      ]
     },
     {
@@ -134,8 +140,20 @@
       28387
      ],
      "new_lines": [
-      28345,
-      28391
+      28347,
+      28393
+     ]
+    },
+    {
+     "qualified": "opsQueueRiskCheck",
+     "kind": "function",
+     "old_lines": [
+      29799,
+      29824
+     ],
+     "new_lines": [
+      29933,
+      29969
      ]
     },
     {
@@ -146,8 +164,8 @@
       29455
      ],
      "new_lines": [
-      29372,
-      29459
+      29374,
+      29461
      ]
     },
     {
@@ -158,8 +176,8 @@
       28476
      ],
      "new_lines": [
-      28427,
-      28480
+      28429,
+      28482
      ]
     },
     {
@@ -170,8 +188,8 @@
       29882
      ],
      "new_lines": [
-      29944,
-      29963
+      30011,
+      30030
      ]
     },
     {
@@ -182,8 +200,8 @@
       29589
      ],
      "new_lines": [
-      29633,
-      29638
+      29674,
+      29679
      ]
     },
     {
@@ -194,8 +212,8 @@
       29568
      ],
      "new_lines": [
-      29563,
-      29617
+      29572,
+      29658
      ]
     },
     {
@@ -206,8 +224,66 @@
       29709
      ],
      "new_lines": [
-      29643,
-      29788
+      29684,
+      29843
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 29619,
+       "end": 29619
+      },
+      {
+       "side": "old",
+       "start": 29621,
+       "end": 29621
+      },
+      {
+       "side": "new",
+       "start": 29710,
+       "end": 29710
+      },
+      {
+       "side": "old",
+       "start": 29636,
+       "end": 29636
+      },
+      {
+       "side": "new",
+       "start": 29726,
+       "end": 29765
+      },
+      {
+       "side": "old",
+       "start": 29664,
+       "end": 29664
+      },
+      {
+       "side": "new",
+       "start": 29793,
+       "end": 29794
+      },
+      {
+       "side": "old",
+       "start": 29677,
+       "end": 29677
+      },
+      {
+       "side": "new",
+       "start": 29807,
+       "end": 29810
+      },
+      {
+       "side": "old",
+       "start": 29696,
+       "end": 29696
+      },
+      {
+       "side": "new",
+       "start": 29830,
+       "end": 29830
+      }
      ]
     },
     {
@@ -218,8 +294,8 @@
       29846
      ],
      "new_lines": [
-      29906,
-      29926
+      29972,
+      29993
      ]
     }
    ],
@@ -232,52 +308,67 @@
     {
      "side": "new",
      "start": 28320,
-     "end": 28324
+     "end": 28326
     },
     {
      "side": "new",
-     "start": 29479,
-     "end": 29483
+     "start": 29481,
+     "end": 29485
     },
     {
      "side": "new",
-     "start": 29530,
-     "end": 29532
-    },
-    {
-     "side": "new",
-     "start": 29534,
-     "end": 29536
-    },
-    {
-     "side": "new",
-     "start": 29539,
+     "start": 29532,
      "end": 29540
     },
     {
      "side": "new",
-     "start": 29544,
+     "start": 29542,
+     "end": 29543
+    },
+    {
+     "side": "new",
+     "start": 29545,
      "end": 29545
     },
     {
      "side": "new",
-     "start": 29548,
-     "end": 29550
+     "start": 29547,
+     "end": 29548
     },
     {
      "side": "new",
-     "start": 29554,
+     "start": 29550,
+     "end": 29553
+    },
+    {
+     "side": "new",
+     "start": 29555,
      "end": 29555
     },
     {
      "side": "new",
-     "start": 29562,
-     "end": 29562
+     "start": 29557,
+     "end": 29558
     },
     {
      "side": "new",
-     "start": 29630,
-     "end": 29632
+     "start": 29560,
+     "end": 29565
+    },
+    {
+     "side": "new",
+     "start": 29569,
+     "end": 29569
+    },
+    {
+     "side": "new",
+     "start": 29571,
+     "end": 29571
+    },
+    {
+     "side": "new",
+     "start": 29671,
+     "end": 29673
     }
    ]
   }
@@ -286,7 +377,7 @@
  "trial_merges": [
   {
    "number": 774,
-   "head_sha": "93ad0c7ad9268a57ca7e5256973c7edd86d1a2e9",
+   "head_sha": "dd023a78406fc4211a1dab90cbb849381f6fe9d4",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -294,5 +385,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-17T20:53:48.622Z"
+ "built_at": "2026-12-17T21:05:11.596Z"
 }
