@@ -3,8 +3,8 @@
  "head_ref": "feat/queue-v3-page",
  "base_ref": "main",
  "base_sha": "d611efc028be1e7bb149b63ae634799d77e186ee",
- "head_sha": "93ad0c7ad9268a57ca7e5256973c7edd86d1a2e9",
- "merge_base": "a6316e6f6174e097312a395d3c484e5c47973a0b",
+ "head_sha": "dd023a78406fc4211a1dab90cbb849381f6fe9d4",
+ "merge_base": "d611efc028be1e7bb149b63ae634799d77e186ee",
  "files": [
   {
    "path": "action-center.html",
@@ -233,8 +233,8 @@
       596
      ],
      "new_lines": [
-      702,
-      706
+      701,
+      705
      ]
     },
     {
@@ -245,8 +245,8 @@
       649
      ],
      "new_lines": [
-      749,
-      757
+      748,
+      756
      ]
     },
     {
@@ -257,8 +257,8 @@
       637
      ],
      "new_lines": [
-      741,
-      745
+      740,
+      744
      ]
     },
     {
@@ -266,8 +266,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      710,
-      710
+      709,
+      709
      ]
     },
     {
@@ -278,8 +278,8 @@
       615
      ],
      "new_lines": [
-      727,
-      731
+      726,
+      730
      ]
     },
     {
@@ -305,8 +305,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      714,
-      714
+      713,
+      713
      ]
     },
     {
@@ -314,8 +314,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      709,
-      709
+      708,
+      708
      ]
     },
     {
@@ -326,8 +326,8 @@
       591
      ],
      "new_lines": [
-      701,
-      701
+      700,
+      700
      ]
     },
     {
@@ -353,8 +353,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      715,
-      715
+      714,
+      714
      ]
     },
     {
@@ -362,8 +362,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      712,
-      712
+      711,
+      711
      ]
     },
     {
@@ -374,8 +374,8 @@
       609
      ],
      "new_lines": [
-      721,
-      725
+      720,
+      724
      ]
     },
     {
@@ -383,8 +383,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      713,
-      713
+      712,
+      712
      ]
     },
     {
@@ -395,8 +395,8 @@
       603
      ],
      "new_lines": [
-      719,
-      719
+      718,
+      718
      ]
     },
     {
@@ -404,8 +404,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      711,
-      711
+      710,
+      710
      ]
     },
     {
@@ -413,8 +413,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      457,
-      457
+      456,
+      456
      ]
     },
     {
@@ -434,8 +434,8 @@
       422
      ],
      "new_lines": [
-      465,
-      478
+      466,
+      479
      ]
     },
     {
@@ -446,8 +446,8 @@
       484
      ],
      "new_lines": [
-      527,
-      580
+      526,
+      579
      ]
     },
     {
@@ -458,8 +458,8 @@
       686
      ],
      "new_lines": [
-      788,
-      794
+      787,
+      793
      ]
     },
     {
@@ -470,8 +470,8 @@
       443
      ],
      "new_lines": [
-      500,
-      512
+      501,
+      513
      ]
     },
     {
@@ -479,8 +479,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      496,
-      499
+      497,
+      500
      ]
     },
     {
@@ -488,8 +488,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      594,
-      598
+      593,
+      597
      ]
     },
     {
@@ -500,8 +500,8 @@
       325
      ],
      "new_lines": [
-      333,
-      348
+      332,
+      347
      ]
     },
     {
@@ -509,8 +509,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      455,
-      455
+      454,
+      454
      ]
     },
     {
@@ -518,8 +518,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      362,
-      369
+      361,
+      368
      ]
     },
     {
@@ -527,8 +527,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      581,
-      593
+      580,
+      592
      ]
     },
     {
@@ -536,8 +536,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      326,
-      330
+      325,
+      329
      ]
     },
     {
@@ -545,8 +545,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      513,
-      526
+      514,
+      525
      ]
     },
     {
@@ -563,8 +563,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      350,
-      360
+      349,
+      359
      ]
     },
     {
@@ -575,8 +575,8 @@
       397
      ],
      "new_lines": [
-      432,
-      441
+      431,
+      440
      ]
     },
     {
@@ -584,8 +584,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      456,
-      456
+      455,
+      455
      ]
     },
     {
@@ -596,8 +596,8 @@
       303
      ],
      "new_lines": [
-      317,
-      324
+      316,
+      323
      ]
     },
     {
@@ -608,8 +608,8 @@
       434
      ],
      "new_lines": [
-      479,
-      495
+      480,
+      496
      ]
     },
     {
@@ -620,12 +620,21 @@
       566
      ],
      "new_lines": [
-      620,
-      676
+      619,
+      675
      ]
     },
     {
      "qualified": "riskReason",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      457,
+      457
+     ]
+    },
+    {
+     "qualified": "staleMerge",
      "kind": "function",
      "old_lines": null,
      "new_lines": [
@@ -638,8 +647,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      460,
-      464
+      461,
+      465
      ]
     },
     {
@@ -647,8 +656,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      599,
-      619
+      598,
+      618
      ]
     }
    ],
@@ -801,12 +810,12 @@
     {
      "side": "new",
      "start": 254,
-     "end": 258
+     "end": 257
     },
     {
      "side": "new",
-     "start": 262,
-     "end": 263
+     "start": 261,
+     "end": 262
     },
     {
      "side": "old",
@@ -958,7 +967,16 @@
   }
  ],
  "conflicts_with_main": [],
- "trial_merges": [],
+ "trial_merges": [
+  {
+   "number": 775,
+   "head_sha": "033d48e513c884f14d49ab7f5887056af3777364",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
  "skipped_prs": [],
- "built_at": "2026-12-17T20:40:44.390Z"
+ "built_at": "2026-12-17T21:04:10.109Z"
 }
