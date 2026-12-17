@@ -39612,11 +39612,18 @@ async function qbPayables(env, url) {
 
     // Which rows are even in scope for this window — same Active/QB_Invoice_ID/Approved_Date
     // gate as before, just pulled out so the id lists below are built off exactly this set.
+    // Dec 14 2026 (WO-1093, Eddie Smith, $1,775): the window used to drop EVERY row approved more than `days` ago,
+    // so a vendor bill the owner had paid but Brett had not quietly fell off the page on day 91 while still owed.
+    // The window now only hides rows the last saved check already called settled ('vendor paid' / 'nothing to pay');
+    // anything still open, unknown or never checked stays in, however old. An old row the last saved check called settled
+    // is not re-read from QuickBooks; every row that IS shown still gets its state live from QuickBooks.
+    const PAYABLE_SETTLED = new Set(['vendor paid', 'nothing to pay']);
     const candidates = irs.filter(ir => {
       if (ir.Active === 'FALSE') return false;
       if (!(ir.QB_Invoice_ID || '').trim()) return false;
       const when = new Date(ir.Approved_Date || 0);
-      return isNaN(when) || when >= cutoff;
+      if (isNaN(when) || when >= cutoff) return true;
+      return !PAYABLE_SETTLED.has(String(ir.Payable_State || '').trim().toLowerCase());
     });
 
     // Batch-fetch every invoice and every bill balance in (at most) two QuickBooks calls total,

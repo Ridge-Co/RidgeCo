@@ -3136,6 +3136,7 @@ function openWODetail(woId) {
           (parseFloat(bill.Receipts_Total||0)>0 ? '<div>🧾 Receipts subtotal: <span style="color:var(--text)">$' + parseFloat(bill.Receipts_Total).toFixed(2) + '</span></div>' : '') +
           items.map(function(r){ return '<div style="padding-left:16px">• ' + esc(r.desc||'Receipt') + ': <span style="color:var(--text)">$' + parseFloat(r.amount||0).toFixed(2) + '</span>' + (r.pay==='account' ? ' <span style="color:var(--muted)">(Ridge Co card)</span>' : ' <span style="color:var(--muted)">(reimburse vendor)</span>') + (r.url?'<a href="'+esc(internalReceiptUrl(woId,r.url))+'" target="_blank" style="color:var(--info);margin-left:8px;font-size:11px">View</a>':'') + '</div>'; }).join('') +
           '</div>' +
+          irVendorInvoiceDescHtml(bill) +
           (bill.Notes ? '<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border);color:var(--text)">' + renderVendorText(bill.Notes) + '</div>' : '') +
         '</div>' +
         '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
@@ -11214,7 +11215,12 @@ function invRefreshMemoDefault(k) {
   var composed = invComposeMemo(bill && bill.ID, _invAllTime[k], bill, wo);
   if (!composed) return;   // nothing new to offer — leave whatever's already in the box
   var current = box.value || '';
-  var isOurs = current === '' || current === _invAutoMemo[k];
+  // Dec 14 2026: the box is first drawn with the work order's own text (Invoice_Memo or Description). When the bill has
+  // a vendor Invoice_Description, that is what the invoice line actually says (worker buildLaborDescription), so leaving
+  // the work order text in the box showed Brett words the customer would never see. Treat that first-drawn text as ours.
+  var woDefault = String((wo && (wo.Invoice_Memo || wo.Description)) || '');
+  var billHasDesc = !!enOnly((bill && bill.Invoice_Description) || '').trim();
+  var isOurs = current === '' || current === _invAutoMemo[k] || (billHasDesc && current === woDefault);
   if (!isOurs) return;
   box.value = composed;
   _invAutoMemo[k] = composed;
@@ -13864,6 +13870,9 @@ function renderIRCard(b, i) {
   var truckLine = truckStock > 0
     ? '<div style="color:var(--warn)">Truck stock (vendor\'s own inventory — always owed to them): <b>$' + truckStock.toFixed(2) + '</b>' + (b.Truck_Desc ? ' — ' + esc(b.Truck_Desc) : '') + '</div>' : '';
   var noteLine = notes ? '<div style="color:var(--muted);font-style:italic;margin-top:4px">"' + esc(notes) + '"</div>' : '';
+  // Dec 14 2026: the vendor's Invoice_Description is what the customer reads on the invoice line (buildLaborDescription leads with it).
+  // It was saved but never shown here, so a fully described bill looked like it had no explanation at all (Eddie Smith, WO-1147/1195/1265).
+  noteLine += irVendorInvoiceDescHtml(b);
   // Vendor's own invoice — the file (Invoice_File_URL) had no upload control anywhere until
   // now (vendor.html uploadBillInvoiceFile), and even the number (Vendor_Invoice_No) was
   // captured on submit but never shown back to Brett on this card. Surface both together.
@@ -18804,6 +18813,7 @@ function voidVendorBill(billId, woId) {
               (parseFloat(bill.Truck_Stock||0)>0 ? '<div>🚚 Truck stock' + (bill.Truck_Desc?' ('+esc(bill.Truck_Desc)+')':'') + ': <span style="color:var(--text)">$' + parseFloat(bill.Truck_Stock).toFixed(2) + '</span></div>' : '') +
               (parseFloat(bill.Receipts_Total||0)>0 ? '<div>🧾 Receipts subtotal: <span style="color:var(--text)">$' + parseFloat(bill.Receipts_Total).toFixed(2) + '</span></div>' : '') +
               items.map(function(r){ return '<div style="padding-left:16px">• ' + esc(r.desc||'Receipt') + ': <span style="color:var(--text)">$' + parseFloat(r.amount||0).toFixed(2) + '</span>' + (r.url?'<a href="'+esc(r.url)+'" target="_blank" style="color:var(--info);margin-left:8px;font-size:11px">View</a>':'') + '</div>'; }).join('') +
+              irVendorInvoiceDescHtml(bill) +
               (bill.Notes ? '<div style="margin-top:6px;padding-top:6px;border-top:1px solid var(--border);color:var(--text)">' + renderVendorText(bill.Notes) + '</div>' : '') +
             '</div>' +
             '<div style="display:flex;gap:8px;margin-top:10px">' +
@@ -19132,6 +19142,16 @@ function enOnly(s) {
   var t = String(s == null ? '' : s), m = t.match(/\[EN\]\s*([\s\S]*)$/);
   return (m && m[1].trim()) ? m[1].trim() : t.replace(/^\[ES\]\s*/, '');
 }
+// Dec 14 2026: one place that shows a vendor bill's Invoice_Description (the customer-facing "what I did" text the vendor
+// types in the portal). Labelled as invoice text so it is never confused with private Notes. Empty -> nothing, so bills
+// without it look exactly as before.
+function irVendorInvoiceDescHtml(b) {
+  var d = String((b && b.Invoice_Description) || '').trim();
+  if (!d) return '';
+  return '<div class="vb-invdesc" style="margin-top:6px;padding:6px 8px;border-left:3px solid var(--accent2);background:var(--surface2);color:var(--text);font-size:12px;border-radius:4px">' +
+    '<div style="color:var(--muted);font-size:10.5px;letter-spacing:.04em;margin-bottom:2px">VENDOR\'S DESCRIPTION, GOES ON THE INVOICE LINE</div>' + renderVendorText(d) + '</div>';
+}
+
 function renderVendorText(s) {
   var t = String(s == null ? '' : s), m = t.match(/^([\s\S]*?)\[ES\]\s*([\s\S]*?)\s*\[EN\]\s*([\s\S]*)$/);
   if (!m) return esc(t);
