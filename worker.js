@@ -276,6 +276,9 @@ const _hubWorkerCore = {
       // self-verifies a dedicated SELFTEST_TOKEN before doing anything — deliberately NOT
       // WORKER_SECRET, which already gates too much (see the security note in CLAUDE.md).
       '/selftest/invoice-extract',
+      // Live AI regression check (queue #229, Dec 16 2026): same pattern - public at the gate, but selfTestAiEval
+      // checks SELFTEST_TOKEN (constant-time) before any model call. No Sheets read or write.
+      '/selftest/ai-eval',
       // Live canary for the vendor-file-view proxy (Sept 2 2026, rule 142 follow-up): same
       // pattern — public at the router gate, but selfTestVendorFileView self-verifies
       // SELFTEST_TOKEN before doing anything. Exists because /vendor-file/view's real auth
