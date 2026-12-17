@@ -836,6 +836,7 @@ const _hubWorkerCore = {
         if (path === '/str/c/page')             return await strCleanerPage(env, url);
         if (path === '/str/c/ics')              return await strCleanerIcs(env, url);
         if (path === '/str/admin/state')        return await strAdminState(env);
+        if (path.startsWith('/crew/admin/'))   return await crewAdmin(env, 'GET', path, null, callerRole);
         if (path === '/str/admin/preview-messages') return await strAdminPreview(env);
         if (path === '/insp-book/approval')     return await inspApprovalInfo(env, url);
         if (path === '/insp-change/info')       return await shiftChangeInfo(env, url);        // PUBLIC, change-token checked
