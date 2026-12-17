@@ -29665,9 +29665,8 @@ function queueStagePlan(row, req, ctx) {
     if (!['SAFE', 'GATED', 'AUTO'].includes(l)) return bad(400, 'risk_class must be SAFE, GATED or AUTO');
     if (l !== 'GATED' && !c.admin) return bad(403, 'only Brett can mark a row SAFE; a build session may only raise it to GATED');
     const res = queueResolveRisk(l, row);
-    if (l === 'SAFE') { const g = queueRiskGuardText(queueRowText(row)); if (g.hit) warnings.push('Saved as safe, but ' + g.reason + '. The file check at build time still forces it to gated if the change touches that code.'); }
     risk = res.risk; riskReason = res.reason;
-    if (String(row.Risk_Class || '') !== risk) { fields.Risk_Class = risk; notes.push('risk ' + risk + (l === 'AUTO' ? ' (decided for Brett: ' + res.reason + ')' : '')); }
+    if (String(row.Risk_Class || '') !== risk) { fields.Risk_Class = risk; notes.push('risk ' + risk + (l === 'AUTO' ? ' (' + res.reason + ')' : '')); }
   }
   if (r.pinned !== undefined) {
     if (typeof r.pinned !== 'boolean') return bad(400, 'pinned must be true or false');
