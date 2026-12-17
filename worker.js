@@ -58708,18 +58708,31 @@ class CrewStore {
       this.tx(() => { ids.forEach(id => this.run('UPDATE events SET summarized = 1 WHERE id = ?', id)); keys.forEach(k => this.run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'sent|' + k, String(now))); });
       return { ok: true, acked: ids.length, keys: keys.length };
     }
+    if (op === 'stock') return this.stockTap(String(b.person_id || ''), String(b.site_id || ''), String(b.item_id || ''), String(b.action || ''), b.value);
+    if (op === 'shop-pending') {   // red items not yet on the shopping list in the Tasks app (one task per red spell, never duplicates)
+      const rows = this.q("SELECT i.id, i.name, i.count, i.reorder_at, i.kind, i.unit_label, i.stores, i.notes, i.critical, s.name site_name, s.short site_short, s.shop_list FROM items i JOIN sites s ON s.id = i.site_id WHERE i.active = 1 AND s.active = 1 AND i.red = 1 AND (i.shop_task_id IS NULL OR i.shop_task_id = '') ORDER BY s.sort, i.sort, i.name LIMIT 100");
+      return { ok: true, items: rows.map(r => ({ id: r.id, name: r.name, list: r.shop_list || ((r.site_short || r.site_name) + ' Shopping'), site: r.site_name, critical: !!r.critical, have: this.amountText(r), stores: parseStores(r.stores).map(x => x.store + (x.url ? ' ' + x.url : '')) })) };
+    }
+    if (op === 'shop-ack') {
+      const it = this.one('SELECT id, red FROM items WHERE id = ?', String(b.item_id || '')); if (!it) this.fail('not_found', 'Item not found.', 404);
+      if (it.red) this.run('UPDATE items SET shop_task_id = ? WHERE id = ?', clip(b.task_id, 60) || 'added', it.id);
+      return { ok: true };
+    }
+    if (op === 'alert-undo') { this.run('UPDATE items SET alerted = 0 WHERE id = ?', String(b.item_id || '')); return { ok: true }; }   // the text to Brett failed: a later count tries again
     if (op === 'str-sites') return { ok: true, sites: this.q("SELECT id, name, short, str_property FROM sites WHERE active = 1 AND str_property IS NOT NULL AND str_property != ''") };
     return this.fail('unknown_route', 'Unknown crew route.', 404);
   }
 
   page(personId) {
     const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
+    const now = Date.now();
     const asg = this.q('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1 ORDER BY s.sort, s.name', personId);
     const sites = asg.map(a => ({
       id: a.site_id, name: a.name, short: a.short || a.name, role: a.role, str_property: a.str_property || '', work_day_note: a.work_day_note || '',
       codes: p.codes_off ? 'off' : (a.code_access || 'never'),
       // NOTE: no code values here, ever. has_code only says a code exists behind "Show codes".
       locations: this.q('SELECT id, name, kind, contents, photo_url, has_code FROM locations WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(l => ({ id: l.id, name: l.name, kind: l.kind, contents: l.contents || '', photo_url: l.photo_url || '', has_code: !!l.has_code })),
+      items: this.q('SELECT * FROM items WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(it => this.itemPublic(it, now)),
     }));
     return { ok: true, person: { id: p.id, name: p.name, first: firstName(p.name), str_cleaner_id: p.str_cleaner_id || '' }, pin_set: !!p.pin_hash, sites };
   }
