@@ -498,7 +498,9 @@ function pushButton(x){
   return '';
 }
 function gatedLine(x){
-  if(x._stage!=='pr_open'||isSafe(x)) return '';
+  if(x._stage!=='pr_open') return '';
+  if(unchecked(x)) return '<div class="flag amber">The safety check has not run on this PR yet. The merge helper runs it before merging.</div>';
+  if(isSafe(x)) return '';
   return '<div class="flag amber">'+(riskReason(x)?'Gated: '+h(riskReason(x)):'Marked gated (no reason recorded)')+'</div>';
 }
 function flagsOf(x){
