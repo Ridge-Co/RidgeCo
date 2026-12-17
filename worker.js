@@ -29942,7 +29942,7 @@ async function opsQueueRiskCheck(env, body) {
       for (let page = 1; page <= 3; page++) {
         const arr = await ghPublicJson('/pulls/' + prn + '/files?per_page=100&page=' + page, env);
         if (!Array.isArray(arr)) throw new Error('GitHub did not return a file list');
-        for (const f of arr) files.push({ filename: String(f.filename || ''), patch: f.patch || '', patch_missing: !f.patch && Number(f.changes || 0) > 0 && /\.(m?js|cjs|html|gs|toml|ya?ml|json|css)$/i.test(String(f.filename || '')) });
+        for (const f of arr) files.push({ filename: String(f.filename || ''), patch: f.patch || '', patch_missing: !f.patch && Number(f.changes || 0) > 0 && /\.(m?js|cjs|ts|html|gs|toml|ya?ml|json|css|py|sh)$/i.test(String(f.filename || '')) });
         if (arr.length < 100) break;
         if (page === 3) truncated = true;
       }
