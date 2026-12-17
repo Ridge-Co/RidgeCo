@@ -105,7 +105,7 @@ const counts = (page) => page.locator('.layout .main .grp .count').allTextConten
     ok(await page.locator('#rc-nav-jump option[value="proposals.html"]').textContent() === 'Build Queue', 'the nav jump lists the page as Build Queue');
     ok((await tabs(page)) === 'Needs you(15)|Proposals(6)|In progress(12)|Done', 'four tabs with counts: ' + await tabs(page));
     ok(await page.locator('#tab-needs').getAttribute('aria-selected') === 'true', 'it opens on Needs you');
-    ok((await heads(page)).join('|') === 'Merge|Turn on|Decide|Approve' && (await counts(page)).join() === '3,1,4,6', 'Needs you groups in order Merge, Turn on, Decide, Approve with counts: ' + (await counts(page)).join());
+    ok((await heads(page)).join('|') === 'Merge|Turn on|Decide|Approve' && (await counts(page)).join() === '4,1,4,6', 'Needs you groups in order Merge, Turn on, Decide, Approve with counts: ' + (await counts(page)).join());
     const top = (await page.locator('#counts').textContent()).replace(/\s+/g, ' ');
     ok(/waiting on you/.test(top) && /blocked/.test(top) && /stuck/.test(top), 'header line still counts waiting on you, blocked and stuck (' + top.trim() + ')');
     ok(await noSideScroll(page), 'no sideways scroll at 412px');
