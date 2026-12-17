@@ -177,7 +177,7 @@ const counts = (page) => page.locator('.layout .main .grp .count').allTextConten
     ok(/Checked: ready to merge\. Checks passed and nothing else/.test(await m106.locator('.detail').textContent()) && (await m106.locator('.detail a.btn', { hasText: 'Open PR' }).getAttribute('href')) === 'https://github.com/Ridge-Co/RidgeCo/pull/571', 'the detail shows the check result and Open PR is a small secondary link');
     await m106.locator('.ctitle').tap();
     await m106.locator('.iact [data-act=merge]').tap();
-    await page.waitForFunction(() => /Merge requested — merges within about 15 minutes if the check is still green/.test(document.querySelector('.layout .main .item[data-id="106"]').textContent));
+    await page.waitForFunction(() => /Merge requested\. It goes through once the merge helper runs \(it checks the PR is still good first\)\./.test(document.querySelector('.layout .main .item[data-id="106"]').textContent));
     ok(JSON.stringify(lastPost(st)) === JSON.stringify({ id: '106', merge_requested: true }), 'Merge posts merge_requested:true to /ops-queue-stage');
     ok((await m106.locator('[data-act=cancelmerge]').count()) >= 1 && (await m106.locator('[data-act=merge]').count()) === 0, 'after Merge the card shows the requested note and a Cancel, not another Merge button');
     await m106.locator('.flag [data-act=cancelmerge]').tap();
