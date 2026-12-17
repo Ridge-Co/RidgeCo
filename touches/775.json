@@ -1,0 +1,298 @@
+{
+ "pr": "775",
+ "head_ref": "feat/queue-v3-data",
+ "base_ref": "main",
+ "base_sha": "d611efc028be1e7bb149b63ae634799d77e186ee",
+ "head_sha": "a46a885c7406be75babf30f9b6b2841af6651ae9",
+ "merge_base": "a6316e6f6174e097312a395d3c484e5c47973a0b",
+ "files": [
+  {
+   "path": "apps-script/hub-scheduler/HubScheduler.gs",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 122,
+     "end": 122
+    }
+   ]
+  },
+  {
+   "path": "context/AUTONOMY_GUARDRAILS_v1.0.md",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "context/PRE_BUILD_GATE_v1.0.md",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "context/notes/20261217-build-queue-v3-a.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/05c3b759.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/3c389ba8.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/87f8c5b8.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/8e1594e5.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/a723b87c.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/cc976d5f.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/e12d8741.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/f21f2453.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/fixtures/queue-v3/fc63f171.diff",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/queue-sync-github-403.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/queue-v2.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/queue-v3.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "ghPublicJson",
+     "kind": "function",
+     "old_lines": [
+      29332,
+      29355
+     ],
+     "new_lines": [
+      29336,
+      29359
+     ]
+    },
+    {
+     "qualified": "opsApprove",
+     "kind": "function",
+     "old_lines": [
+      28341,
+      28387
+     ],
+     "new_lines": [
+      28345,
+      28391
+     ]
+    },
+    {
+     "qualified": "opsQueueSync",
+     "kind": "function",
+     "old_lines": [
+      29368,
+      29455
+     ],
+     "new_lines": [
+      29372,
+      29459
+     ]
+    },
+    {
+     "qualified": "opsQueueUpdate",
+     "kind": "function",
+     "old_lines": [
+      28423,
+      28476
+     ],
+     "new_lines": [
+      28427,
+      28480
+     ]
+    },
+    {
+     "qualified": "queueDeployStep",
+     "kind": "function",
+     "old_lines": [
+      29864,
+      29882
+     ],
+     "new_lines": [
+      29944,
+      29963
+     ]
+    },
+    {
+     "qualified": "queueResolveRisk",
+     "kind": "function",
+     "old_lines": [
+      29583,
+      29589
+     ],
+     "new_lines": [
+      29633,
+      29638
+     ]
+    },
+    {
+     "qualified": "queueRiskGuard",
+     "kind": "function",
+     "old_lines": [
+      29545,
+      29568
+     ],
+     "new_lines": [
+      29563,
+      29617
+     ]
+    },
+    {
+     "qualified": "queueStagePlan",
+     "kind": "function",
+     "old_lines": [
+      29594,
+      29709
+     ],
+     "new_lines": [
+      29643,
+      29788
+     ]
+    },
+    {
+     "qualified": "queueSyncStageFields",
+     "kind": "function",
+     "old_lines": [
+      29827,
+      29846
+     ],
+     "new_lines": [
+      29906,
+      29926
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 25733,
+     "end": 25733
+    },
+    {
+     "side": "new",
+     "start": 28320,
+     "end": 28324
+    },
+    {
+     "side": "new",
+     "start": 29479,
+     "end": 29483
+    },
+    {
+     "side": "new",
+     "start": 29530,
+     "end": 29532
+    },
+    {
+     "side": "new",
+     "start": 29534,
+     "end": 29536
+    },
+    {
+     "side": "new",
+     "start": 29539,
+     "end": 29540
+    },
+    {
+     "side": "new",
+     "start": 29544,
+     "end": 29545
+    },
+    {
+     "side": "new",
+     "start": 29548,
+     "end": 29550
+    },
+    {
+     "side": "new",
+     "start": 29554,
+     "end": 29555
+    },
+    {
+     "side": "new",
+     "start": 29562,
+     "end": 29562
+    },
+    {
+     "side": "new",
+     "start": 29630,
+     "end": 29632
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 774,
+   "head_sha": "93ad0c7ad9268a57ca7e5256973c7edd86d1a2e9",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-17T20:46:39.721Z"
+}
