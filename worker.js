@@ -28321,7 +28321,9 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   // Queue v3 (Dec 17 2026), additive, no backfill: Kind = what sort of item (see QUEUE_KINDS, blank = proposal), Plain_Impact = the one plain sentence on what
   // changes, Merge_Requested_At = Brett tapped Merge on a pr_open row, Merge_Result = why a requested merge did not happen, PR_Verdict = JSON (head commit,
   // files, verdict, reason, time), Overlap_Verdict = plain 'Combined into #N: why' / 'Dropped: already built as X' or blank.
-  'Kind','Plain_Impact','Merge_Requested_At','Merge_Result','PR_Verdict','Overlap_Verdict'];
+  'Kind','Plain_Impact','Merge_Requested_At','Merge_Result','PR_Verdict','Overlap_Verdict',
+  // Risk_Reason = plain words for why a row is GATED (written by the built-change check, shown on the card).
+  'Risk_Reason'];
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
