@@ -279,6 +279,9 @@ document.addEventListener('click', function(ev){
   if (a === 'loc-edit') return locForm(find('locations', id));
   if (a === 'loc-bulk') return bulkForm();
   if (a === 'code') return codeForm(find('locations', id));
+  if (a === 'item-new') return itemForm(null);
+  if (a === 'item-edit') return itemForm(find('items', id));
+  if (a === 'item-count') return countForm(find('items', id));
   var p = find('people', id); if (!p) return;
   if (a === 'switch') {
     var on = !p.crew_page_on;
