@@ -503,7 +503,7 @@ function flagsOf(x){
   let f='';
   const mr=String(x.Merge_Result||'').trim();
   if(mr) f+='<div class="flag '+(/needs check|checking|waiting/i.test(mr)?'amber':'red')+'">The merge did not go through: '+h(mr)+'</div>';
-  if(mergeRequested(x)) f+='<div class="flag blue">Merge requested — merges within about 15 minutes if the check is still green. <button type="button" class="btn ghost" data-act="cancelmerge">Cancel</button></div>';
+  if(mergeRequested(x)) f+=staleMerge(x)?'<div class="flag amber">Merge request waiting over an hour. <button type="button" class="btn ghost" data-act="cancelmerge">Cancel</button></div>':'<div class="flag blue">Merge requested. It goes through once the merge helper runs (it checks the PR is still good first). <button type="button" class="btn ghost" data-act="cancelmerge">Cancel</button></div>';
   if(x._stage==='blocked') f+='<div class="flag red">Blocked'+(onBrett(x)?' on you':' on '+h(String(x.Blocked_On||'the build')))+': '+h(x.Blocked_Reason||x.Held_Note||'no reason was given')+'</div>';
   if(x._stuck) f+='<div class="flag red">No change for '+h(x._hours)+' hours. '+(x._stage==='building'?'The build may have stopped. Retry it or pull it out.':(x._stage==='pr_open'?'This PR is waiting for your merge.':'This item has not moved.'))+'</div>';
   if(x._stage==='merged'&&x._kind!=='switch_on') f+='<div class="flag blue">Merged. Waiting for the Hub to deploy; it moves to Live by itself.</div>';
