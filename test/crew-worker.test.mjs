@@ -117,7 +117,10 @@ t('summary emailed Brett once', sendsAfter1.length === before + 1 && /To: brett@
 t('summary names the code view, never the code', /opened the codes|Codes viewed/i.test(mime) || /Q29kZXMgdmlld2Vk/.test(mime), mime.slice(0, 300));
 t('summary never carries a code', !mime.includes('TEST-731'));
 await go(env, 'POST', '/cron/run', { headers: { 'X-Auth-Token': SECRET }, body: { only: 'crew_daily_summary', force: true } });
+t('red items went to the Tasks store as the agent, once each', taskAdds.filter(a => /\/tasks\/agent\/add$/.test(a.url) && a.mode === 'agent' && !a.b.list).length === 2 && taskAdds.some(a => a.b.title === 'Test Cabin Shopping: Toilet paper (critical)' || /Shopping: Toilet paper/.test(a.b.title)), taskAdds);
+t('summary says the shopping list is missing and lists Reorder', /Reorder/.test(mime) || /UmVvcmRlcg/.test(mime), mime.slice(0, 200));
 t('second run with nothing new sends nothing', outbound.filter(o => /gmail\.googleapis\.com.*messages\/send/.test(o.url)).length === before + 1);
+t('second run adds no shopping tasks', taskAdds.filter(a => /\/tasks\/agent\/add$/.test(a.url)).length === 4);
 
 console.log(`crew-worker: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
