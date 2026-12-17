@@ -29627,14 +29627,14 @@ function queueRowText(item) {
   return [it.Title != null ? it.Title : it.title, it.Problem != null ? it.Problem : it.problem, it.First_Step != null ? it.First_Step : (it.action || it.first_step)].map(x => String(x == null ? '' : x)).join(' ');
 }
 
-// PURE — turn a label into the stored Risk_Class. SAFE stays SAFE, AUTO ("Decide for me") is SAFE unless the wording matches the
-// guard, anything else (blank, misspelt, GATED) is GATED: the fail-closed rule this queue has always had.
+// PURE — turn a label into the stored Risk_Class. Queue v3 (Dec 17 2026): blank and 'AUTO' (the old "Decide for me") are SAFE, so approval
+// no longer guesses from the wording; an explicit SAFE stays SAFE, an explicit GATED stays GATED, anything misspelt is GATED (fail-closed).
+// The real gate is queueRiskGuard on the built change. The item argument is kept for callers; the wording no longer decides.
 function queueResolveRisk(label, item) {
-  const l = String(label || '').toUpperCase();
+  const l = String(label || '').trim().toUpperCase();
   if (l === 'SAFE') return { risk: 'SAFE', reason: '' };
-  if (l !== 'AUTO') return { risk: 'GATED', reason: '' };
-  const g = queueRiskGuardText(queueRowText(item));
-  return g.hit ? { risk: 'GATED', reason: g.reason } : { risk: 'SAFE', reason: 'nothing in the title or problem looks like money, sign-in, texting or contact details' };
+  if (l === '' || l === 'AUTO') return { risk: 'SAFE', reason: 'default safe' };
+  return { risk: 'GATED', reason: '' };
 }
 
 // PURE — decide what one POST /ops-queue-stage request does to one row. Returns { ok:true, from, to, risk, fields, warnings, log }
