@@ -378,6 +378,24 @@ r = await L.opsQueueRiskCheck({}, { pr_number: 603, label: 'SAFE' });
 ok(r.status === 503 && r.body.ok === false && r.body.risk === 'GATED' && /treated as GATED/.test(r.body.error), 'risk-check: if GitHub cannot be read the answer is GATED, not a guess');
 r = await L.opsQueueRiskCheck({}, { files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }], label: 'SAFE', title: 'Fix invoice totals' });
 ok(r.body.risk === 'SAFE' && r.body.text_check.hit === true, 'risk-check: files can be passed directly; wording is reported separately');
+// Queue v3 round 3: risk-check with a row id stamps Risk_Checked_At only on the Hub's own read of the row's PR
+reset([{ ID: '5', Title: 'x', PR_Number: '700', Risk_Class: 'SAFE' }, { ID: '6', Title: 'y', PR_Number: '701', Risk_Class: 'SAFE' }]);
+S.gh['/pulls/700/files?per_page=100&page=1'] = [{ filename: 'proposals.html', changes: 2, patch: '@@\n+<div>hello</div>' }];
+S.gh['/pulls/701/files?per_page=100&page=1'] = [{ filename: 'worker.js', changes: 2, patch: '@@\n+  await notifyVendorTemplated(env, a, b, c);' }];
+r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
+ok(r.body.risk === 'SAFE' && r.body.risk_checked_stamped === true && /^20\d\d-/.test(S.rows[0].Risk_Checked_At) && S.rows[0].Risk_Class === 'SAFE' && !S.rows[0].Risk_Reason, 'risk-check with id: a SAFE answer stamps Risk_Checked_At and changes nothing else');
+r = await L.opsQueueRiskCheck({}, { pr_number: 701, id: '6' });
+ok(r.body.risk === 'GATED' && S.rows[1].Risk_Class === 'GATED' && /sends a text or email/.test(S.rows[1].Risk_Reason) && !!S.rows[1].Risk_Checked_At, 'risk-check with id: a GATED answer writes Risk_Class GATED and the plain Risk_Reason, and stamps the check');
+reset([{ ID: '5', Title: 'x', PR_Number: '700', Risk_Class: 'SAFE' }]);
+r = await L.opsQueueRiskCheck({}, { files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }], id: '5' });
+ok(r.body.risk === 'SAFE' && r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: a diff the caller wrote never stamps Risk_Checked_At');
+S.gh['/pulls/700/files?per_page=100&page=1'] = [{ filename: 'proposals.html', changes: 2, patch: '@@\n+<div>hello</div>' }];
+S.rows[0].PR_Number = '999'; S.rows[0].Risk_Checked_At = '';
+r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
+ok(r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: a PR that is not the row\'s own PR never stamps it');
+reset([{ ID: '5', Title: 'x', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '700', Risk_Checked_At: '2026-12-17T15:00:00Z' }, { ID: '6', Title: 'y', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '701' }]);
+r = await L.opsQueueRead({}, new URL('https://x/ops-queue'));
+ok(r.body.queue.find(q => q.ID === '5').risk_checked === true && r.body.queue.find(q => q.ID === '6').risk_checked === false, 'GET /ops-queue returns risk_checked true / false');
 ok((await L.opsQueueRiskCheck({}, { pr: 5 })).status === 400 && (await L.opsQueueRiskCheck({}, { pr_number: 'x' })).status === 400, 'risk-check: unknown fields and bad PR numbers are refused');
 
 // ── 6. sync + deploy check ──────────────────────────────────────────────────────────────────
