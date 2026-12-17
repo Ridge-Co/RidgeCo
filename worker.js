@@ -29772,6 +29772,7 @@ function queueStagePlan(row, req, ctx) {
       set('Status', 'dropped'); set('Drop_Reason', why); set('Pinned', ''); set('Snooze_Until', '');
       notes.push('dropped: ' + why);
     }
+    if (to !== 'pr_open' && String(row.Merge_Requested_At || '').trim() && r.merge_requested === undefined) set('Merge_Requested_At', '');   // the row left pr_open: the tap no longer applies
     if (to !== from || String(row.Stage || '').trim().toLowerCase() !== to) {
       set('Stage', to); set('Stage_By', actor);
       if (to !== from || !String(row.Stage_Updated || '').trim()) set('Stage_Updated', (to === 'merged' && c.prMergedAt) ? String(c.prMergedAt) : nowIso);
