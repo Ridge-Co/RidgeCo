@@ -455,6 +455,8 @@ function hasPr(x){return !!String(x.PR_Number||'').trim();}
 function plainImpact(x){return String(x.Plain_Impact||'').trim()||String(x.Impact||'').trim();}
 function ageDays(x){ const t=ms(x.Timestamp), w=Number.isFinite(t)?t:when(x); return Number.isFinite(w)?Math.max(0,Math.floor((Date.now()-w)/86400000)):null; }
 function riskReason(x){return String(x.Risk_Reason||'').trim();}
+// PR A records when the safety check last ran. On an open PR, no record (or risk_checked false) means it has not run yet.
+function unchecked(x){ if(x._stage!=='pr_open') return false; if(x.risk_checked===true||String(x.risk_checked).toLowerCase()==='true') return false; if(x.risk_checked===false||String(x.risk_checked).toLowerCase()==='false') return true; return !String(x.Risk_Checked_At||'').trim(); }
 function staleMerge(x){ if(x._stage!=='pr_open') return false; const t=ms(x.Merge_Requested_At); return Number.isFinite(t)&&(Date.now()-t)>3600000; }
 function mergeRequested(x){return x._stage==='pr_open'&&!!String(x.Merge_Requested_At||'').trim();}
 const VERDICT_WORDS={ready:'Checked: ready to merge',needs_update:'Needs updating to the latest code first',conflicts:'Conflicts with newer changes',replaced:'Replaced by newer work',needs_check:'Being re-checked'};
