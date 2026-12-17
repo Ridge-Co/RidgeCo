@@ -141,7 +141,7 @@ function field(id, label, value, opts){
   opts = opts || {};
   var inner = opts.options ? '<select id="' + id + '">' + opts.options.map(function(o){ return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(value == null ? '' : value) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>'
     : opts.multiline ? '<textarea id="' + id + '" rows="' + (opts.rows || 5) + '">' + esc(value || '') + '</textarea>'
-    : '<input id="' + id + '" type="' + (opts.type || 'text') + '" value="' + esc(value || '') + '" autocomplete="off">';
+    : '<input id="' + id + '" type="' + (opts.type || 'text') + '" value="' + esc(value == null ? '' : value) + '" autocomplete="off">';
   return '<div class="rc-field"><label for="' + id + '">' + esc(label) + '</label>' + inner + (opts.hint ? '<div class="hint">' + esc(opts.hint) + '</div>' : '') + '</div>';
 }
 function form(title, html, okLabel, save){
