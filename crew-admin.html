@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="test-login.js"></script>
+<script src="failure-reporter.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Crew admin</title>
+<link rel="stylesheet" href="rc-ui.css?v=1">
+<style>
+  /* Crew admin (Crew Pages Phase 1a, Dec 17 2026): Brett sets up places, people, storage spots and codes for the crew pages. Parts from rc-ui.css. */
+  body{margin:0;background:var(--rc-bg);color:var(--rc-text);font-family:var(--rc-font);font-size:var(--rc-fs-body);line-height:1.45}
+  #rc-navbar{background:var(--rc-accent);color:#fff;display:flex;align-items:center;gap:8px;padding:8px 12px;font-weight:600;font-size:var(--rc-fs-sm)}
+  #rc-navbar a{color:#fff;text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
+  .wrap{max-width:900px;margin:0 auto;padding:var(--rc-s4)}
+  h1{font-size:var(--rc-fs-xl);margin:var(--rc-s2) 0 var(--rc-s4)}
+  h2{font-size:var(--rc-fs-lg);margin:var(--rc-s5) 0 var(--rc-s3)}
+  .card{background:var(--rc-surface);border:1px solid var(--rc-border);border-radius:var(--rc-radius);padding:var(--rc-s4);margin-bottom:var(--rc-s3)}
+  .card h3{font-size:var(--rc-fs-md);margin:0 0 var(--rc-s1)}
+  .muted{color:var(--rc-muted)}
+  .row{display:flex;flex-wrap:wrap;gap:var(--rc-s2);align-items:center}
+  .row.sp{justify-content:space-between}
+  .chips{display:flex;flex-wrap:wrap;gap:var(--rc-s1);margin-top:var(--rc-s2)}
+  .rc-chip{white-space:normal}
+  .actions{display:flex;flex-wrap:wrap;gap:var(--rc-s2);margin-top:var(--rc-s3)}
+  .note{white-space:pre-wrap;background:var(--rc-surface2);border-radius:var(--rc-radius);padding:var(--rc-s3);margin-top:var(--rc-s2)}
+  .tabs{display:flex;gap:var(--rc-s2);flex-wrap:wrap;margin-bottom:var(--rc-s3)}
+  .tabs button[aria-pressed="true"]{background:var(--rc-accent);color:#fff;border-color:var(--rc-accent)}
+  .rc-field{margin-bottom:var(--rc-s3)}
+  .rc-field label{display:block;font-size:var(--rc-fs-sm);font-weight:600;margin-bottom:var(--rc-s1)}
+  .rc-field input,.rc-field select,.rc-field textarea{width:100%;box-sizing:border-box;font-size:var(--rc-fs-input);min-height:44px;border:1px solid var(--rc-border);border-radius:var(--rc-radius);padding:var(--rc-s2) var(--rc-s3);font-family:var(--rc-font);background:var(--rc-surface);color:var(--rc-text)}
+  .rc-field .hint{font-size:var(--rc-fs-sm);color:var(--rc-muted);margin-top:var(--rc-s1)}
+  .check{display:flex;gap:var(--rc-s2);align-items:center;min-height:44px}
+  .check input{width:22px;height:22px}
+  table{width:100%;border-collapse:collapse}
+  td,th{text-align:left;padding:var(--rc-s2);border-bottom:1px solid var(--rc-border);font-size:var(--rc-fs-sm)}
+  .tbl{overflow-x:auto}
+  .linkbox{font-family:var(--rc-font-mono);word-break:break-all;background:var(--rc-surface2);padding:var(--rc-s3);border-radius:var(--rc-radius)}
+  @media (min-width:700px){.wrap{max-width:1000px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--rc-s3)}.grid2 .card{margin:0}}
+  @media (min-width:1100px){.wrap{max-width:1280px}.grid2{grid-template-columns:1fr 1fr 1fr}}
+</style>
+</head>
+<body>
+<div id="rc-navbar"><a href="index.html">← Hub</a></div>
+<script src="rc-related.js" data-group="cleaning"></script>
+<div class="wrap">
+  <h1>Crew admin</h1>
+  <div id="login" hidden>
+    <div class="card">
+      <div class="rc-field"><label for="code">Hub access code</label><input id="code" type="password" autocomplete="current-password"></div>
+      <p id="login-msg" class="muted"></p>
+      <button class="rc-btn rc-btn--primary" data-act="login">Open crew admin</button>
+    </div>
+  </div>
+  <div id="app" hidden>
+    <div class="tabs" id="tabs"></div>
+    <div id="flash"></div>
+    <div id="view"><div class="card rc-loading">Loading…</div></div>
+  </div>
+</div>
+<script src="rc-ui.js?v=1"></script>
+<script>
+var Q = new URLSearchParams(location.search);
+// ?api= may only point at the staging Worker (pre-merge testing); anything else is ignored.
+var WORKER = /^https:\/\/maintenance-hub-staging\.[a-z0-9-]+\.workers\.dev$/.test(Q.get('api') || '') ? Q.get('api') : 'https://maintenance-hub.brett-2f8.workers.dev';
+var CREW_PAGE = 'https://ridge-co.github.io/RidgeCo/crew/';
+var SECRET_KEY = 'mh_auth', AUTH = '', D = null, TAB = 'people', SITE = '';
+var ROLE_LABEL = { cleaner: 'Cleaner', helper: 'Helper (projects, recurring, fill-in)', inspector: 'Inspector (inventory, check-on, codes)' };
+var CODE_LABEL = { always: 'Codes: always', scheduled: 'Codes: only on scheduled dates', never: 'Codes: never' };
+var KIND_LABEL = { footlocker: 'Footlocker', kitchen_bin: 'Kitchen bin', supply_box: 'Supply box', firewood: 'Firewood', kindling: 'Kindling', lock: 'Lock or lockbox', other: 'Other' };
+
+function $(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function lsGet(){ try { return localStorage.getItem(SECRET_KEY) || ''; } catch (e) { RC.report('crew_admin_ls', e); return ''; } }
+function lsSet(v){ try { if (v) localStorage.setItem(SECRET_KEY, v); else localStorage.removeItem(SECRET_KEY); } catch (e) { RC.report('crew_admin_ls', e); } }
+function api(method, path, body){
+  var o = { method: method, headers: { 'X-Auth-Token': AUTH } };
+  if (body !== undefined) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+  return fetch(WORKER + path, o).then(function(r){
+    return r.text().then(function(txt){
+      var j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = null; }
+      if (r.status === 401) { var e1 = new Error('Your access code was not accepted.'); e1.code = 'unauthorized'; throw e1; }
+      if (!j || typeof j !== 'object') throw new Error('The server sent an answer this page can’t read (HTTP ' + r.status + '). Nothing was changed by this page.');
+      if (!r.ok || j.ok === false) throw new Error(j.message || j.error || ('The server said no (HTTP ' + r.status + ').'));
+      return j;
+    });
+  }, function(e){ throw new Error('Can’t reach the server (' + ((e && e.message) || 'network error') + '). Check your connection and try again.'); });
+}
+function fail(e){ if (e && e.code === 'unauthorized') { showLogin(e.message); return; } rcToast('Not saved. ' + ((e && e.message) || e), { kind: 'error', duration: 8000 }); }
+function showLogin(msg){ lsSet(''); AUTH = ''; $('app').hidden = true; $('login').hidden = false; $('login-msg').textContent = msg || ''; }
+function load(){
+  return api('GET', '/crew/admin/state').then(function(j){
+    D = j; $('login').hidden = true; $('app').hidden = false;
+    if (!SITE || !D.sites.some(function(s){ return s.id === SITE; })) SITE = D.sites[0] ? D.sites[0].id : '';
+    render();
+  }).catch(function(e){
+    if (e.code === 'unauthorized') return showLogin(e.message);
+    $('app').hidden = false; $('view').innerHTML = '<div class="card rc-error"><p>Couldn’t load crew admin. ' + esc(e.message) + '</p><button class="rc-btn rc-btn--primary" data-act="reload">Try again</button></div>';
+  });
+}
+function after(j, msg){ if (j && j.state) { D = Object.assign(D || {}, j.state); } render(); if (msg) rcToast(msg, { kind: 'success' }); return j; }
+function siteName(id){ var s = (D.sites || []).find(function(x){ return x.id === id; }); return s ? s.name : '(removed place)'; }
+function strName(id){ var c = (D.str_cleaners || []).find(function(x){ return String(x.id) === String(id); }); return c ? c.name : 'cleaner #' + id; }
+
+function render(){
+  var tabs = [['people', 'People'], ['sites', 'Places'], ['info', 'Where things are + codes'], ['log', 'Code views']];
+  $('tabs').innerHTML = tabs.map(function(x){ return '<button class="rc-btn rc-btn--secondary" data-tab="' + x[0] + '" aria-pressed="' + (TAB === x[0]) + '">' + esc(x[1]) + '</button>'; }).join('');
+  var h = '';
+  if (D.str_error) h += '<div class="card rc-error">' + esc(D.str_error) + '</div>';
+  if (TAB === 'people') h += renderPeople();
+  else if (TAB === 'sites') h += renderSites();
+  else if (TAB === 'info') h += renderInfo();
+  else { h += '<div class="card rc-loading">Loading the code-view log…</div>'; loadLog(); }
+  $('view').innerHTML = h;
+}
+
+// ── People ──
+function renderPeople(){
+  var h = '<div class="row sp"><h2>People</h2><button class="rc-btn rc-btn--primary" data-act="person-new">Add a person</button></div>';
+  if (!D.people.length) return h + '<div class="card rc-empty">No one is set up yet. Add Gina first (link her to her cleaning-schedule entry).</div>';
+  return h + '<div class="grid2">' + D.people.map(function(p){
+    var asg = D.assignments.filter(function(a){ return a.person_id === p.id; });
+    return '<div class="card"><h3>' + esc(p.name) + (p.active ? '' : ' (turned off)') + '</h3>' +
+      '<div class="muted">' + (p.str_cleaner_id ? 'Uses their cleaning-schedule link (' + esc(strName(p.str_cleaner_id)) + ')' : (p.link_set ? 'Has a crew link' : 'No link yet')) + '</div>' +
+      '<div class="chips">' + asg.map(function(a){ return '<span class="rc-chip rc-chip--info">' + esc(siteName(a.site_id)) + ': ' + esc(a.role) + ', ' + esc(CODE_LABEL[a.code_access] || a.code_access) + '</span>'; }).join('') +
+      (p.crew_page_on ? '<span class="rc-chip rc-chip--done">On the crew page</span>' : (p.str_cleaner_id ? '<span class="rc-chip rc-chip--cancelled">Still on the old page</span>' : '')) +
+      (p.pin_locked ? '<span class="rc-chip rc-chip--declined">PIN locked (15 min)</span>' : (p.pin_set ? '<span class="rc-chip rc-chip--paid">PIN set</span>' : '<span class="rc-chip rc-chip--cancelled">No PIN yet</span>')) +
+      (p.codes_off ? '<span class="rc-chip rc-chip--declined">Codes switched off</span>' : '') + '</div>' +
+      '<div class="actions">' +
+        '<button class="rc-btn rc-btn--secondary" data-act="assign" data-id="' + esc(p.id) + '">Places and roles</button>' +
+        '<button class="rc-btn rc-btn--secondary" data-act="person-edit" data-id="' + esc(p.id) + '">Edit</button>' +
+        (p.str_cleaner_id ? '<button class="rc-btn rc-btn--' + (p.crew_page_on ? 'secondary' : 'primary') + '" data-act="switch" data-id="' + esc(p.id) + '">' + (p.crew_page_on ? 'Move back to the old page' : 'Move to the crew page') + '</button>' : '<button class="rc-btn rc-btn--secondary" data-act="new-link" data-id="' + esc(p.id) + '">' + (p.link_set ? 'Make a new link' : 'Make their link') + '</button>') +
+        '<button class="rc-btn rc-btn--' + (p.codes_off ? 'secondary' : 'danger') + '" data-act="codes-off" data-id="' + esc(p.id) + '">' + (p.codes_off ? 'Turn codes back on' : 'Switch codes off') + '</button>' +
+        (p.pin_set || p.pin_locked ? '<button class="rc-btn rc-btn--ghost" data-act="pin-reset" data-id="' + esc(p.id) + '">Clear PIN</button>' : '') +
+      '</div></div>';
+  }).join('') + '</div>';
+}
+function field(id, label, value, opts){
+  opts = opts || {};
+  var inner = opts.options ? '<select id="' + id + '">' + opts.options.map(function(o){ return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(value == null ? '' : value) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>'
+    : opts.multiline ? '<textarea id="' + id + '" rows="' + (opts.rows || 5) + '">' + esc(value || '') + '</textarea>'
+    : '<input id="' + id + '" type="' + (opts.type || 'text') + '" value="' + esc(value || '') + '" autocomplete="off">';
+  return '<div class="rc-field"><label for="' + id + '">' + esc(label) + '</label>' + inner + (opts.hint ? '<div class="hint">' + esc(opts.hint) + '</div>' : '') + '</div>';
+}
+function form(title, html, okLabel, save){
+  var body = document.createElement('div'); body.innerHTML = html;
+  rcSheet({ title: title, body: body, actions: [
+    { label: 'Cancel', kind: 'ghost', onClick: function(close){ close(); } },
+    { label: okLabel, kind: 'primary', onClick: function(close){ return save(body).then(function(){ close(); }, fail); } }
+  ] });
+}
+function val(body, id){ var el = body.querySelector('#' + id); return el ? (el.type === 'checkbox' ? el.checked : el.value) : ''; }
+function personForm(p){
+  p = p || { name: '', phone: '', str_cleaner_id: '', active: 1 };
+  var opts = [['', 'Not a cleaner (helper or inspector: gets their own crew link)']].concat((D.str_cleaners || []).map(function(c){ return [c.id, c.name + (c.active ? '' : ' (inactive)')]; }));
+  form(p.id ? 'Edit ' + p.name : 'Add a person',
+    field('f-name', 'Name', p.name) + field('f-phone', 'Phone (optional)', p.phone, { type: 'tel' }) +
+    field('f-str', 'Cleaning-schedule entry', p.str_cleaner_id || '', { options: opts, hint: 'Cleaners keep the link they already have. Changing this stops their current crew link until they open it again.' }) +
+    (p.id ? '<label class="check"><input type="checkbox" id="f-active"' + (p.active ? ' checked' : '') + '> Active (untick to turn this person off everywhere)</label>' : ''),
+    p.id ? 'Save' : 'Add person',
+    function(body){
+      return api('POST', '/crew/admin/person/save', { id: p.id || undefined, name: val(body, 'f-name'), phone: val(body, 'f-phone'), str_cleaner_id: val(body, 'f-str'), active: p.id ? val(body, 'f-active') : true }).then(function(j){
+        after(j, p.id ? 'Saved.' : 'Added.');
+        if (j.token) showLink(val(body, 'f-name'), j.token);
+      });
+    });
+}
+function showLink(name, token){
+  var url = CREW_PAGE + '?k=' + encodeURIComponent(token), body = document.createElement('div');
+  body.innerHTML = '<p>This is ' + esc(name) + '’s crew link. It is shown only now: copy it and text it to them. If it is lost, make a new one (the old one then stops working).</p><div class="linkbox">' + esc(url) + '</div>';
+  rcSheet({ title: 'Crew link for ' + name, body: body, actions: [{ label: 'Copy link', kind: 'primary', onClick: function(){ return navigator.clipboard.writeText(url).then(function(){ rcToast('Copied.', { kind: 'success' }); }, function(e){ rcToast('Could not copy (' + e.message + '). Select the link and copy it by hand.', { kind: 'error' }); }); } }, { label: 'Done', kind: 'secondary', onClick: function(close){ close(); } }] });
+}
+function assignForm(p){
+  var asg = D.assignments.filter(function(a){ return a.person_id === p.id; });
+  if (!D.sites.length) { rcToast('Add a place first (Places tab).', { kind: 'error' }); return; }
+  var html = '<p class="muted">Each place this person works, their role there, and when they may open the codes.</p>' +
+    (asg.length ? '<ul>' + asg.map(function(a){ return '<li>' + esc(siteName(a.site_id)) + ': ' + esc(a.role) + ', ' + esc(CODE_LABEL[a.code_access]) + '</li>'; }).join('') + '</ul>' : '') +
+    field('a-site', 'Place', asg[0] ? asg[0].site_id : D.sites[0].id, { options: D.sites.map(function(s){ return [s.id, s.name]; }) }) +
+    field('a-role', 'Role at this place', (asg[0] && asg[0].role) || (p.str_cleaner_id ? 'cleaner' : 'helper'), { options: [['cleaner', ROLE_LABEL.cleaner], ['helper', ROLE_LABEL.helper], ['inspector', ROLE_LABEL.inspector]] }) +
+    field('a-codes', 'Codes', (asg[0] && asg[0].code_access) || 'never', { options: [['always', 'Always'], ['scheduled', 'Only on days they are scheduled to clean'], ['never', 'Never']] }) +
+    '<label class="check"><input type="checkbox" id="a-remove"> Remove this person from this place instead</label>';
+  form('Places and roles: ' + p.name, html, 'Save', function(body){
+    var site = val(body, 'a-site');
+    if (val(body, 'a-remove')) return api('POST', '/crew/admin/assign/remove', { person_id: p.id, site_id: site }).then(function(j){ after(j, 'Removed from ' + siteName(site) + '.'); });
+    return api('POST', '/crew/admin/assign/save', { person_id: p.id, site_id: site, role: val(body, 'a-role'), code_access: val(body, 'a-codes') }).then(function(j){ after(j, 'Saved.'); });
+  });
+}
+
+// ── Places ──
+function renderSites(){
+  var h = '<div class="row sp"><h2>Places</h2><button class="rc-btn rc-btn--primary" data-act="site-new">Add a place</button></div>';
+  if (!D.sites.length) return h + '<div class="card rc-empty">No places yet. Add the cabin first and tick “Linked to the cleaning schedule”.</div>';
+  return h + D.sites.map(function(s){
+    return '<div class="card"><h3>' + esc(s.name) + (s.active ? '' : ' (hidden)') + '</h3><div class="muted">' + (s.str_property ? 'Linked to the cleaning schedule (work days and cleaning dates show on the crew page)' : 'Not linked to the cleaning schedule') + '</div>' +
+      '<div class="note">' + (s.work_day_note ? esc(s.work_day_note) : '<span class="muted">No work-day list yet. This is what the crew sees on a “no guests since last clean” day.</span>') + '</div>' +
+      '<div class="actions"><button class="rc-btn rc-btn--secondary" data-act="site-edit" data-id="' + esc(s.id) + '">Edit place and work-day list</button></div></div>';
+  }).join('');
+}
+function siteForm(s){
+  s = s || { name: '', short: '', str_property: '', work_day_note: '', active: 1 };
+  form(s.id ? 'Edit ' + s.name : 'Add a place',
+    field('s-name', 'Name', s.name) + field('s-short', 'Short name (optional)', s.short) +
+    '<label class="check"><input type="checkbox" id="s-str"' + (s.str_property ? ' checked' : '') + '> Linked to the cleaning schedule (the cabin)</label>' +
+    field('s-note', 'Work-day list (shown on “no guests since last clean” days)', s.work_day_note, { multiline: true, rows: 7, hint: 'One job per line, most important first. Until the deep-clean and task lists arrive, this is the list the crew works from.' }) +
+    (s.id ? '<label class="check"><input type="checkbox" id="s-active"' + (s.active ? ' checked' : '') + '> Show this place on crew pages</label>' : ''),
+    s.id ? 'Save' : 'Add place',
+    function(body){ return api('POST', '/crew/admin/site/save', { id: s.id || undefined, name: val(body, 's-name'), short: val(body, 's-short'), str_property: val(body, 's-str') ? (D.str_property || 'milam-ridge') : '', work_day_note: val(body, 's-note'), active: s.id ? val(body, 's-active') : true }).then(function(j){ after(j, 'Saved.'); }); });
+}
+
+// ── Where things are + codes ──
+function renderInfo(){
+  if (!D.sites.length) return '<div class="card rc-empty">Add a place first (Places tab).</div>';
+  var locs = D.locations.filter(function(l){ return l.site_id === SITE; });
+  var h = '<div class="card">' + field('pick-site', 'Place', SITE, { options: D.sites.map(function(s){ return [s.id, s.name]; }) }) +
+    '<div class="actions"><button class="rc-btn rc-btn--primary" data-act="loc-new">Add a storage spot</button><button class="rc-btn rc-btn--secondary" data-act="loc-bulk">Paste a list</button></div></div>';
+  if (!locs.length) return h + '<div class="card rc-empty">No storage spots for this place yet. “Paste a list” takes the supply-box sheet one line per box.</div>';
+  return h + '<div class="grid2">' + locs.map(function(l){
+    return '<div class="card"><h3>' + esc(l.name) + (l.active ? '' : ' (hidden)') + '</h3><div class="muted">' + esc(KIND_LABEL[l.kind] || l.kind) + '</div>' +
+      (l.contents ? '<div class="note">' + esc(l.contents) + '</div>' : '') +
+      '<div class="chips">' + (l.code_set ? '<span class="rc-chip rc-chip--paid">Code saved</span>' : '<span class="rc-chip rc-chip--cancelled">No code</span>') + (l.photo_url ? '<span class="rc-chip rc-chip--info">Photo</span>' : '') + '</div>' +
+      '<div class="actions"><button class="rc-btn rc-btn--secondary" data-act="loc-edit" data-id="' + esc(l.id) + '">Edit</button><button class="rc-btn rc-btn--secondary" data-act="code" data-id="' + esc(l.id) + '">' + (l.code_set ? 'Change or remove code' : 'Add a code') + '</button></div></div>';
+  }).join('') + '</div>';
+}
+function locForm(l){
+  l = l || { name: '', kind: 'supply_box', contents: '', photo_url: '', sort: 0, active: 1 };
+  form(l.id ? 'Edit ' + l.name : 'Add a storage spot',
+    field('l-name', 'Name', l.name) + field('l-kind', 'Kind', l.kind, { options: Object.keys(KIND_LABEL).map(function(k){ return [k, KIND_LABEL[k]]; }) }) +
+    field('l-contents', 'What’s in it', l.contents, { multiline: true, rows: 4 }) + field('l-photo', 'Photo link (optional, https://…)', l.photo_url) + field('l-sort', 'Order (optional)', l.sort, { type: 'number' }) +
+    (l.id ? '<label class="check"><input type="checkbox" id="l-active"' + (l.active ? ' checked' : '') + '> Show on crew pages</label>' : ''),
+    l.id ? 'Save' : 'Add spot',
+    function(body){ return api('POST', '/crew/admin/location/save', { id: l.id || undefined, site_id: l.site_id || SITE, name: val(body, 'l-name'), kind: val(body, 'l-kind'), contents: val(body, 'l-contents'), photo_url: val(body, 'l-photo'), sort: Number(val(body, 'l-sort')) || 0, has_code: !!l.code_set, active: l.id ? val(body, 'l-active') : true }).then(function(j){ after(j, 'Saved.'); }); });
+}
+function codeForm(l){
+  form('Code for ' + l.name,
+    '<p class="muted">Codes are never shown here again after saving. The crew sees them only behind their PIN, and every view is logged.' + (l.code_set ? ' Leave the box empty and save to remove the code.' : '') + '</p>' +
+    field('c-code', l.code_set ? 'New code' : 'Code', '', { type: 'password', hint: 'Box or lock combination exactly as the crew should read it.' }),
+    'Save code',
+    function(body){
+      var code = val(body, 'c-code');
+      var go = function(){ return api('POST', '/crew/admin/code/save', { location_id: l.id, code: code }).then(function(j){ after(j, code ? 'Code saved.' : 'Code removed.'); }); };
+      if (!l.code_set) return go();
+      return rcConfirm({ title: code ? 'Replace the code?' : 'Remove the code?', message: code ? 'The old code for ' + l.name + ' is replaced. The crew sees the new one next time they open codes.' : 'The crew will no longer see a code for ' + l.name + '.', okLabel: code ? 'Replace code' : 'Remove code', danger: true }).then(function(ok){ if (ok) return go(); throw new Error('Nothing changed.'); });
+    });
+}
+function bulkForm(){
+  form('Paste a list for ' + siteName(SITE),
+    field('b-text', 'One spot per line:  Name | kind | what’s in it', '', { multiline: true, rows: 10, hint: 'Kinds: footlocker, kitchen_bin, supply_box, firewood, kindling, lock, other. A line with a name that already exists updates that spot. Codes are never pasted here; add them one by one.' }),
+    'Add spots',
+    function(body){ return api('POST', '/crew/admin/location/bulk', { site_id: SITE, text: val(body, 'b-text') }).then(function(j){ after(j, j.added + ' added, ' + j.updated + ' updated.'); }); });
+}
+
+// ── Code-view log ──
+function loadLog(){
+  api('GET', '/crew/admin/views').then(function(j){
+    if (TAB !== 'log') return;
+    var rows = j.views || [];
+    $('view').innerHTML = '<h2>Code views (newest first)</h2>' + (rows.length ? '<div class="card tbl"><table><thead><tr><th>When</th><th>Who</th><th>Place</th><th>Result</th></tr></thead><tbody>' + rows.map(function(v){
+      return '<tr><td>' + esc(new Date(v.at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</td><td>' + esc(v.person || '?') + '</td><td>' + esc(v.site || '?') + '</td><td>' + (v.ok ? 'Shown' : 'Refused: ' + esc(String(v.reason || '').replace(/_/g, ' '))) + '</td></tr>';
+    }).join('') + '</tbody></table></div>' : '<div class="card rc-empty">Nobody has opened codes yet.</div>');
+  }).catch(function(e){ if (TAB === 'log') $('view').innerHTML = '<div class="card rc-error"><p>Couldn’t load the log. ' + esc(e.message) + '</p><button class="rc-btn rc-btn--primary" data-act="reload">Try again</button></div>'; });
+}
+
+function find(list, id){ return (D[list] || []).find(function(x){ return x.id === id; }); }
+document.addEventListener('click', function(ev){
+  var el = ev.target.closest('[data-act],[data-tab]'); if (!el) return;
+  if (el.hasAttribute('data-tab')) { TAB = el.getAttribute('data-tab'); render(); return; }
+  var a = el.getAttribute('data-act'), id = el.getAttribute('data-id');
+  if (a === 'login') { AUTH = $('code').value.trim(); if (!AUTH) { $('login-msg').textContent = 'Enter the Hub access code.'; return; } lsSet(AUTH); el.disabled = true; load().then(function(){ el.disabled = false; }); return; }
+  if (a === 'reload') { el.disabled = true; load(); return; }
+  if (a === 'person-new') return personForm(null);
+  if (a === 'person-edit') return personForm(find('people', id));
+  if (a === 'assign') return assignForm(find('people', id));
+  if (a === 'site-new') return siteForm(null);
+  if (a === 'site-edit') return siteForm(find('sites', id));
+  if (a === 'loc-new') return locForm(null);
+  if (a === 'loc-edit') return locForm(find('locations', id));
+  if (a === 'loc-bulk') return bulkForm();
+  if (a === 'code') return codeForm(find('locations', id));
+  var p = find('people', id); if (!p) return;
+  if (a === 'switch') {
+    var on = !p.crew_page_on;
+    rcConfirm({ title: on ? 'Move ' + p.name + ' to the crew page?' : 'Move ' + p.name + ' back?', message: on ? 'Their usual link (and home-screen icon) will open the new crew page. Offer and backup links in texts still open the old page. You can move them back any time.' : 'Their link opens the old cleaning page again.', okLabel: on ? 'Move to crew page' : 'Move back' }).then(function(ok){
+      if (!ok) return; el.disabled = true;
+      api('POST', '/crew/admin/person/flags', { id: p.id, crew_page_on: on }).then(function(j){ after(j, on ? p.name + ' now opens the crew page.' : p.name + ' is back on the old page.'); }, function(e){ el.disabled = false; fail(e); });
+    });
+  } else if (a === 'codes-off') {
+    var off = !p.codes_off; el.disabled = true;
+    api('POST', '/crew/admin/person/flags', { id: p.id, codes_off: off }).then(function(j){ after(j, off ? 'Codes switched off for ' + p.name + '.' : 'Codes back on for ' + p.name + '.'); }, function(e){ el.disabled = false; fail(e); });
+  } else if (a === 'pin-reset') {
+    rcConfirm({ title: 'Clear ' + p.name + '’s PIN?', message: 'They make a new 4-number PIN the next time they open codes.', okLabel: 'Clear PIN' }).then(function(ok){
+      if (!ok) return; el.disabled = true;
+      api('POST', '/crew/admin/pin/reset', { id: p.id }).then(function(j){ after(j, 'PIN cleared.'); }, function(e){ el.disabled = false; fail(e); });
+    });
+  } else if (a === 'new-link') {
+    var go = function(){ el.disabled = true; api('POST', '/crew/admin/person/new-link', { id: p.id }).then(function(j){ after(j); showLink(p.name, j.token); }, function(e){ el.disabled = false; fail(e); }); };
+    if (!p.link_set) go(); else rcConfirm({ title: 'Make a new link for ' + p.name + '?', message: 'Their current link stops working at once. Text them the new one.', okLabel: 'Make new link', danger: true }).then(function(ok){ if (ok) go(); });
+  }
+});
+document.addEventListener('change', function(ev){ if (ev.target && ev.target.id === 'pick-site') { SITE = ev.target.value; render(); } });
+document.addEventListener('keydown', function(ev){ if (ev.key === 'Enter' && ev.target && ev.target.id === 'code') document.querySelector('[data-act="login"]').click(); });
+AUTH = lsGet(); if (AUTH) load(); else showLogin('');
+</script>
+</body>
+</html>
