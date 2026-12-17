@@ -36149,6 +36149,40 @@ function isPathAllowedForRole(path, role){ const s = ROLE_SCOPES[role]; return !
 // expire. Keyed by SA email so a staging/prod env swap can never reuse the wrong
 // credential. This is an app credential, not user data — safe to share across
 // requests in the same isolate.
+// Dec 17 2026: ONE retrying POST to Google's sign-in (token) server, used by every Google token fetch below that can safely be repeated.
+// Why: on Dec 17 Google's token server (through Cloudflare) answered a plain-text "error code: 520" once; the old code did resp.json() on it,
+// threw "Unexpected token 'e' ... is not valid JSON", and that single blip paused inspection booking and texted Brett. A network error,
+// timeout, 5xx, 408, 429 or an answer that is not JSON is transient, so it is tried up to GOOGLE_TOKEN_TRIES times (short pause between,
+// never past GOOGLE_TOKEN_RETRY_BUDGET_MS). A real JSON answer (a token, or Google's own error such as invalid_grant) is returned at once,
+// never retried. If every try fails it THROWS a plain-words error (still fails closed; callers keep their own codes and alerts).
+// NOT used for the Gmail authorization-code exchange (gmailOAuthCallback): a code works once, so repeating it is wrong.
+const GOOGLE_TOKEN_TRIES = 3;
+const GOOGLE_TOKEN_TRY_TIMEOUT_MS = 10000;
+const GOOGLE_TOKEN_RETRY_BUDGET_MS = 20000;
+const GOOGLE_TOKEN_RETRY_PAUSE_MS = 600;
+async function googleTokenPost(body, label) {
+  const started = Date.now(); let failMsg = '', tries = 0;
+  for (let attempt = 1; attempt <= GOOGLE_TOKEN_TRIES; attempt++) {
+    tries = attempt; failMsg = '';
+    let resp = null, text = '';
+    try {
+      resp = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: String(body), signal: AbortSignal.timeout(GOOGLE_TOKEN_TRY_TIMEOUT_MS) });
+      text = await resp.text();
+    } catch (e) { failMsg = 'could not reach Google sign-in: ' + ((e && e.message) || e); }
+    if (resp && !failMsg) {
+      let data = null; try { data = JSON.parse(text); } catch (_) { data = null; }   // silent-ok: an unreadable reply is retried below, then thrown
+      const transient = resp.status >= 500 || resp.status === 408 || resp.status === 429;
+      if (data && typeof data === 'object' && !transient) {
+        if (tries > 1) console.warn('google token (' + (label || 'auth') + ') needed ' + tries + ' tries but was read');
+        return { resp, data };
+      }
+      failMsg = 'Google sign-in answered HTTP ' + resp.status + (data ? '' : ' with a non-JSON reply: ' + JSON.stringify(String(text).slice(0, 80)));
+    }
+    if (attempt >= GOOGLE_TOKEN_TRIES || Date.now() - started >= GOOGLE_TOKEN_RETRY_BUDGET_MS) break;
+    await new Promise(res => setTimeout(res, GOOGLE_TOKEN_RETRY_PAUSE_MS * attempt));
+  }
+  throw new Error((label ? label + ': ' : '') + failMsg + (tries > 1 ? ' (tried ' + tries + ' times)' : ''));
+}
 let __sheetsToken = { key: '', token: '', exp: 0 };
 async function getAccessToken(env, pick) {
   if (pick && pick.read) { const t2 = await sa2ReadToken(env, pick); if (t2) return t2; }   // Nov 2 2026: Sheets READS may use the second account (see "Second Sheets identity" below)
