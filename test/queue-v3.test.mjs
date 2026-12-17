@@ -110,4 +110,49 @@ p = plan(row({ Status: 'proposed' }), { id: '1', stage: 'approved', risk_class: 
 ok(p.fields.Risk_Class === 'GATED', 'approving with an explicit GATED stores GATED');
 ok(/queueResolveRisk\(body\.risk_class\)/.test(grab('opsQueueUpdate')), 'opsQueueUpdate resolves AUTO the same way');
 
-//@@4@@
+// ── 4b. the narrowed diff guard, unit lines ─────────────────────────────────────────────────────────────
+const g = (inp) => L.queueRiskGuard(inp);
+const patch = (lines) => '@@ -1,3 +1,4 @@\n context line\n' + lines.join('\n') + '\n another context line';
+const w = (lines, filename = 'worker.js') => g({ files: [{ filename, patch: patch(lines) }], label: 'SAFE' });
+// still GATED
+for (const [line, key] of [['+  const total = money2(a * b);', 'money'], ['+  subtotal += line.qty * line.rate;', 'money'], ['+  const r = await qbCreateInvoice(env, x);', 'quickbooks'], ['+  Line: [{ DetailType: "SalesItemLineDetail", Amount: x }],', 'money'],
+  ['+  await qbPayBills(env, ids);', 'quickbooks'], ['+  const instant_fee = 10;', 'money'], ['+  await createRefund(env, id);', 'money'], ['+  await sendSms(env, to, msg);', 'sms'], ['+  await gmailSendEmail(env, o);', 'sms'],
+  ['+  await addRow(env, \'Message_Queue\', row);', 'sms'], ['+  const s = await verifySessionToken(t, k);', 'auth'], ['+  if (pin === row.PIN) go();', 'auth'], ['+  row.Phone = normalizePhone(v);', 'contacts'], ['+  vendor.email = body.email;', 'contacts']]) {
+  const v = w([line]);
+  ok(v.risk === 'GATED' && v.reasons.some(x => x.rule === key), 'GATED (' + key + '): ' + line.slice(0, 50));
+}
+// no longer GATED: plain mentions
+for (const line of ['+  // the invoice total is shown here', '+  /* QuickBooks sync note */', '+ * sends an SMS to the owner', '+  const label = "Invoice amount due";', '+  showToast("Enter your PIN to continue");', '+  const note = "text the vendor via QuickBooks";', '+  const id = invoice.ID;']) {
+  const v = w([line]);
+  ok(v.risk === 'SAFE', 'SAFE (plain mention): ' + line.slice(0, 50));
+}
+let v = w(['+    <div class="inv-row">Invoice total and amount due</div>', '+    <button>Send text to the tenant</button>', '+    <td>Paid by QuickBooks</td>'], 'index.html');
+ok(v.risk === 'SAFE', 'SAFE: HTML text and labels that only mention money words');
+v = w(['+      var total = a + b;'], 'index.html');
+ok(v.risk === 'GATED', 'GATED: money math inside an HTML page script');
+ok(g({ files: ['context/notes/x.md', 'test/a.test.mjs'], label: 'SAFE' }).risk === 'SAFE', 'notes and tests never gate');
+ok(g({ files: [{ filename: 'context/notes/x.md', patch: patch(['+  await qbCreateInvoice(env, x);']) }], label: 'SAFE' }).risk === 'SAFE', 'markdown / context patches are not read as code');
+ok(g({ files: ['test-login.js'], label: 'SAFE' }).risk === 'GATED' && g({ files: ['.github/workflows/x.yml'], label: 'SAFE' }).risk === 'GATED', 'sign-in files and workflows still gate by path');
+ok(g({ files: [{ filename: 'worker.js', patch_missing: true }], label: 'SAFE' }).risk === 'GATED' && g({ files: [] }).risk === 'GATED' && g({ files: ['a.js'], truncated: true }).risk === 'GATED', 'still fails closed: unreadable, empty, truncated');
+eq(g({ files: ['proposals.html'], label: 'GATED' }).risk, 'GATED', 'an explicit GATED label can never be loosened by the guard');
+
+// ── 4c. REAL past diffs ──────────────────────────────────────────────────────────────────────────────────
+const FX = new URL('./fixtures/queue-v3/', import.meta.url);
+const real = (sha) => g({ diff: fs.readFileSync(new URL(sha + '.diff', FX), 'utf8'), label: 'SAFE' });
+for (const [sha, what] of [['a723b87c', 'W-9 BillPayment query (QuickBooks)'], ['05c3b759', 'Repairable Invoices (raise a sent invoice)'], ['e12d8741', 'daily digest and Ops Review emails (send path)']]) {
+  const r = real(sha);
+  ok(r.risk === 'GATED' && r.forced, 'real PR ' + sha + ' (' + what + ') is GATED: ' + r.reason.slice(0, 80));
+}
+for (const [sha, what] of [['8e1594e5', 'staging banner CSS on fix-check.html'], ['cc976d5f', 'Tasks sync no longer redraws while typing'], ['f21f2453', 'queue sync failure wording'], ['fc63f171', 'Who To Pay bank label'], ['3c389ba8', 'auto-update waits while work is in progress']]) {
+  const r = real(sha);
+  ok(r.risk === 'SAFE' && !r.forced, 'real PR ' + sha + ' (' + what + ') is SAFE' + (r.reason ? ': ' + r.reason : ''));
+}
+const docsSha = fs.readdirSync(FX).map(x => x.replace('.diff', '')).find(x => !['a723b87c', '05c3b759', 'e12d8741', '8e1594e5', 'cc976d5f', 'f21f2453', 'fc63f171', '3c389ba8'].includes(x));
+ok(docsSha && real(docsSha).risk === 'SAFE', 'a real docs-only PR full of invoice / QuickBooks wording is SAFE');
+
+// ── 6. renamed wording ────────────────────────────────────────────────────────────────────────────────────
+ok(!/open the Proposals page|on the Proposals page may|until then the Proposals page|rows on the Proposals page \(/.test(src), 'worker.js messages say Build Queue page, not Proposals page');
+ok(!/Proposals page/.test(fs.readFileSync(new URL('../apps-script/hub-scheduler/HubScheduler.gs', import.meta.url), 'utf8')), 'HubScheduler.gs descriptions say Build Queue page');
+
+console.log('queue-v3: ' + n + ' checks passed');
+
