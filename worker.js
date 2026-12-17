@@ -58454,3 +58454,339 @@ return { TasksStore };
 })();
 export class TasksStore extends __TasksStoreImpl {}
 // ===== END tasks-store.js =====
+
+// ===== BEGIN crew-store.js (inlined by scripts/inline-crew-store.mjs; edit crew-store.js, never this block) =====
+const { CrewStore: __CrewStoreImpl, crewVisitPlan, crewSummary, crewSha256 } = (() => {
+// Crew store (Crew Pages, Context Pack v1.1, Dec 17 2026). ONE SQLite Durable Object (class CrewStore) holds every site (property / location), the people who
+// work them and their role per site, storage locations ("where things are"), lock and box codes, each person's PIN, the code-view log and the event feed
+// that the 6 PM summary email reads. Scheduling stays in the STR Sheet tabs; nothing here touches Google Sheets.
+//
+// ROLLBACK WARNING: the class must stay exported from worker.js forever (migration tag v4 created it). Rolling back to code from before v4 is not allowed.
+//
+// Every request reaches this class ONLY through the Worker (worker.js crewRoute / crewAdmin), which has already deleted any X-Crew-* header the caller sent
+// and set X-Crew-Mode to 'internal' (the crew page, after the Worker resolved the person's link) or 'admin' (the Hub auth gate passed). Codes are only
+// ever returned by /internal/codes after the PIN check; never by /internal/page, never by an admin route, never in a log or an event.
+//
+// The SQL interface used is the Durable Object one: sql.exec(query, ...params) -> cursor. test/_tasks-sql-shim.mjs adapts node:sqlite.
+
+const CREW_ROLES = ['cleaner', 'helper', 'inspector'];
+const CODE_ACCESS = ['always', 'scheduled', 'never'];
+const LOCATION_KINDS = ['footlocker', 'kitchen_bin', 'supply_box', 'firewood', 'kindling', 'lock', 'other'];
+const PIN_MAX_FAILS = 5;
+const PIN_LOCK_MINUTES = 15;
+const PIN_ITERS = 20000;
+const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+async function crewSha256(s) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(String(s)))); }
+function randHex(n) { const r = new Uint8Array(n); crypto.getRandomValues(r); return hex(r); }
+function newId(prefix) { return prefix + '_' + Date.now().toString(36) + randHex(4); }
+function ctEq(a, b) { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0; }
+async function pinHash(pin, saltHex) {
+  const salt = new Uint8Array(saltHex.match(/../g).map(h => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(String(pin)), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PIN_ITERS }, key, 256));
+}
+const clip = (s, n) => String(s == null ? '' : s).trim().slice(0, n);
+function crewNewToken() { return 'c' + randHex(16); }   // 33 characters, the same "long random link" idea as the cleaner links
+function firstName(name) { return String(name || '').trim().split(/\s+/)[0] || ''; }
+
+// ── Pure rules (exported for tests) ──
+// May this person see this site's codes right now? policy is the per-site, per-person setting (Q2): always / only on my scheduled dates / never.
+function codeAllowed(policy, scheduledToday) {
+  if (policy === 'always') return { ok: true };
+  if (policy === 'scheduled') return scheduledToday ? { ok: true } : { ok: false, reason: 'not_scheduled' };
+  return { ok: false, reason: 'never' };
+}
+function validPin(pin) { return /^\d{4}$/.test(String(pin == null ? '' : pin)); }
+
+// What the Today card says about the next visit at a site, from the cleaning scheduler's turnovers (simplified views: {date, kind, status, mine, next}).
+// "No guests since last clean" = the scheduler's pre-arrival clean (Context Pack v1.1 §12). A visit covered only by a hand-typed calendar entry is checked
+// against the bookings feed by the Worker; feedOk false = say it could not be checked, never guess (Pack §6).
+function crewVisitPlan({ views, today, role, feedOk, feedChecked }) {
+  const vs = (Array.isArray(views) ? views : []).filter(v => v && v.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+  const pick = role === 'cleaner' ? (vs.find(v => v.mine) || null) : (vs[0] || null);
+  if (!pick) return { visit: null, layout: 'none', warning: '' };
+  const visit = { date: pick.date, kind: pick.kind, mine: !!pick.mine, next_arrival: pick.next || '', today: pick.date === today };
+  if (pick.status === 'ext_covered' && feedChecked && !feedOk) return { visit, layout: 'unknown', warning: 'bookings_unreadable' };
+  return { visit, layout: pick.kind === 'prearrival' ? 'work_day' : 'turnover', warning: '' };
+}
+
+// The 6 PM email (Phase 0, Brett Q27): changes only, no texts, nothing sent when there is nothing to say.
+function crewSummary({ events, headsUps, today }) {
+  const ev = Array.isArray(events) ? events : [], hu = Array.isArray(headsUps) ? headsUps : [];
+  if (!ev.length && !hu.length) return null;
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const sections = [];
+  if (hu.length) sections.push({ title: 'Coming up', lines: hu.map(h => h.text) });
+  const views = ev.filter(e => e.kind === 'code_view');
+  if (views.length) {
+    const by = {}; views.forEach(e => { const k = (e.person_name || 'Someone') + ' at ' + (e.site_name || 'a site'); by[k] = (by[k] || 0) + 1; });
+    sections.push({ title: 'Codes viewed', lines: Object.entries(by).map(([k, n]) => k + (n > 1 ? ' (' + n + ' times)' : '')) });
+  }
+  const problems = ev.filter(e => ['pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  if (problems.length) sections.push({ title: 'Needs a look', lines: problems.map(e => e.text) });
+  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  if (other.length) sections.push({ title: 'Changes', lines: other.map(e => e.text) });
+  const subject = 'Crew summary ' + today + ': ' + sections.map(s => s.title.toLowerCase()).join(', ');
+  const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.45">' + sections.map(s => '<h3 style="margin:16px 0 6px">' + esc(s.title) + '</h3><ul style="margin:0;padding-left:20px">' + s.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>').join('') +
+    '<p style="color:#666;font-size:13px;margin-top:18px">Crew admin: https://ridge-co.github.io/RidgeCo/crew-admin.html</p></div>';
+  const text = sections.map(s => s.title + '\n' + s.lines.map(l => '- ' + l).join('\n')).join('\n\n');
+  return { subject, html, text, count: ev.length + hu.length };
+}
+
+class CrewStore {
+  constructor(state, env) { this.state = state; this.env = env; this.sql = state.storage.sql; this.ready = false; }
+  q(query, ...p) { return [...this.sql.exec(query, ...p)]; }
+  one(query, ...p) { return this.q(query, ...p)[0] || null; }
+  run(query, ...p) { this.sql.exec(query, ...p); }
+  tx(fn) { return this.state.storage.transactionSync ? this.state.storage.transactionSync(fn) : fn(); }
+
+  init() {
+    if (this.ready) return;
+    this.run('CREATE TABLE IF NOT EXISTS sites (id TEXT PRIMARY KEY, name TEXT, short TEXT, str_property TEXT, work_day_note TEXT, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, phone TEXT, str_cleaner_id TEXT, token_hash TEXT, active INTEGER DEFAULT 1, crew_page_on INTEGER DEFAULT 0, codes_off INTEGER DEFAULT 0, pin_hash TEXT, pin_salt TEXT, pin_fails INTEGER DEFAULT 0, pin_lock_until INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS assignments (person_id TEXT, site_id TEXT, role TEXT, code_access TEXT, created INTEGER, PRIMARY KEY (person_id, site_id))');
+    this.run('CREATE TABLE IF NOT EXISTS locations (id TEXT PRIMARY KEY, site_id TEXT, name TEXT, kind TEXT, contents TEXT, photo_url TEXT, sort INTEGER DEFAULT 0, has_code INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created INTEGER, updated INTEGER)');
+    // Codes live in their own table so no query that builds a page can pick them up by accident. hub_ref: a later hook so a code can point at a Hub
+    // property or key-registry entry (Brett Q26: cross-listing is NOT built now).
+    this.run('CREATE TABLE IF NOT EXISTS codes (location_id TEXT PRIMARY KEY, code TEXT, hub_ref TEXT, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS code_views (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, person_id TEXT, site_id TEXT, ok INTEGER, reason TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, site_id TEXT, person_id TEXT, text TEXT, summarized INTEGER DEFAULT 0)');
+    this.run('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)');
+    this.run('CREATE INDEX IF NOT EXISTS i_people_token ON people(token_hash)');
+    this.run('CREATE INDEX IF NOT EXISTS i_people_str ON people(str_cleaner_id)');
+    this.run('CREATE INDEX IF NOT EXISTS i_events_sum ON events(summarized, at)');
+    this.ready = true;
+  }
+  event(kind, { site_id = '', person_id = '', text = '' } = {}) { this.run('INSERT INTO events (at, kind, site_id, person_id, text, summarized) VALUES (?, ?, ?, ?, ?, 0)', Date.now(), kind, site_id, person_id, clip(text, 400)); }
+  person(id) { return this.one('SELECT * FROM people WHERE id = ?', id); }
+  site(id) { return this.one('SELECT * FROM sites WHERE id = ?', id); }
+
+  async fetch(request) {
+    try {
+      this.init();
+      const url = new URL(request.url), path = url.pathname, mode = request.headers.get('X-Crew-Mode') || '';
+      let body = {};
+      if (request.method === 'POST') { const t = await request.text(); if (t) { try { body = JSON.parse(t); } catch (e) { return J({ ok: false, error: 'bad_json', message: 'The request was not valid JSON.' }, 400); } } }
+      const out = (r) => { const st = r.status || (r.ok === false ? 400 : 200); delete r.status; return J(r, st); };
+      if (mode === 'internal' && path.startsWith('/internal/')) return out(await this.internal(path.slice(10), body, url));
+      if (mode === 'admin' && path.startsWith('/admin/')) return out(await this.admin(path.slice(7), body));
+      return J({ ok: false, error: 'unauthorized' }, 401);
+    } catch (e) {
+      const status = (e && e.status) || 500;
+      return J({ ok: false, error: (e && e.code) || 'store_error', message: String((e && e.message) || e).slice(0, 300) }, status);
+    }
+  }
+  fail(code, message, status) { const e = new Error(message); e.code = code; e.status = status || 400; throw e; }
+
+  // ── internal: called by the Worker for the crew page and the scheduler ──
+  async internal(op, b) {
+    if (op === 'whois') {
+      const p = b.hash ? this.one('SELECT id, name, str_cleaner_id, active FROM people WHERE token_hash = ?', String(b.hash)) : null;
+      return { ok: true, person: p && p.active ? { id: p.id, name: p.name, str_cleaner_id: p.str_cleaner_id || '' } : null };
+    }
+    if (op === 'bind-str') {   // the Worker proved this STR cleaner link is valid right now: remember its hash for later taps
+      const p = this.one('SELECT id FROM people WHERE str_cleaner_id = ? AND active = 1', String(b.str_cleaner_id || ''));
+      if (!p || !b.hash) return { ok: true, person: null };
+      this.run('UPDATE people SET token_hash = ?, updated = ? WHERE id = ?', String(b.hash), Date.now(), p.id);
+      return { ok: true, person: { id: p.id } };
+    }
+    if (op === 'forget-str') {   // the cleaner's link was replaced or turned off on the cleaning board: the old link stops opening the crew page at once
+      this.run('UPDATE people SET token_hash = NULL, updated = ? WHERE str_cleaner_id = ?', Date.now(), String(b.str_cleaner_id || ''));
+      return { ok: true };
+    }
+    if (op === 'switch-status') {   // cleaner.html forwards to the crew page only when this says on (Pack decision 4)
+      const p = this.one('SELECT crew_page_on, active FROM people WHERE str_cleaner_id = ?', String(b.str_cleaner_id || ''));
+      return { ok: true, crew_page_on: !!(p && p.active && p.crew_page_on) };
+    }
+    if (op === 'page') return this.page(String(b.person_id || ''));
+    if (op === 'set-pin') return this.setPin(String(b.person_id || ''), b.pin);
+    if (op === 'codes') return this.codes(String(b.person_id || ''), String(b.site_id || ''), b.pin, !!b.scheduled_today);
+    if (op === 'log-event') { this.event(clip(b.kind, 40) || 'note', { site_id: clip(b.site_id, 60), person_id: clip(b.person_id, 60), text: b.text }); return { ok: true }; }
+    if (op === 'summary-pending') {
+      const evs = this.q('SELECT e.id, e.at, e.kind, e.text, s.name site_name, p.name person_name FROM events e LEFT JOIN sites s ON s.id = e.site_id LEFT JOIN people p ON p.id = e.person_id WHERE e.summarized = 0 ORDER BY e.at LIMIT 300');
+      const seen = (Array.isArray(b.keys) ? b.keys : []).filter(k => this.one('SELECT v FROM kv WHERE k = ?', 'sent|' + k)).map(String);
+      return { ok: true, events: evs, already_sent: seen, sites: this.q('SELECT id, name, str_property FROM sites WHERE active = 1') };
+    }
+    if (op === 'summary-ack') {
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Number.isFinite), keys = (Array.isArray(b.keys) ? b.keys : []).map(String), now = Date.now();
+      this.tx(() => { ids.forEach(id => this.run('UPDATE events SET summarized = 1 WHERE id = ?', id)); keys.forEach(k => this.run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'sent|' + k, String(now))); });
+      return { ok: true, acked: ids.length, keys: keys.length };
+    }
+    if (op === 'str-sites') return { ok: true, sites: this.q("SELECT id, name, short, str_property FROM sites WHERE active = 1 AND str_property IS NOT NULL AND str_property != ''") };
+    return this.fail('unknown_route', 'Unknown crew route.', 404);
+  }
+
+  page(personId) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
+    const asg = this.q('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1 ORDER BY s.sort, s.name', personId);
+    const sites = asg.map(a => ({
+      id: a.site_id, name: a.name, short: a.short || a.name, role: a.role, str_property: a.str_property || '', work_day_note: a.work_day_note || '',
+      codes: p.codes_off ? 'off' : (a.code_access || 'never'),
+      // NOTE: no code values here, ever. has_code only says a code exists behind "Show codes".
+      locations: this.q('SELECT id, name, kind, contents, photo_url, has_code FROM locations WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(l => ({ id: l.id, name: l.name, kind: l.kind, contents: l.contents || '', photo_url: l.photo_url || '', has_code: !!l.has_code })),
+    }));
+    return { ok: true, person: { id: p.id, name: p.name, first: firstName(p.name), str_cleaner_id: p.str_cleaner_id || '' }, pin_set: !!p.pin_hash, sites };
+  }
+
+  async setPin(personId, pin) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more.', 404);
+    if (p.pin_hash) this.fail('pin_exists', 'You already have a PIN. If you forgot it, text Brett to reset it.', 409);
+    if (!validPin(pin)) this.fail('bad_pin', 'The PIN must be exactly 4 numbers.', 400);
+    const salt = randHex(16), h = await pinHash(pin, salt);
+    this.run('UPDATE people SET pin_hash = ?, pin_salt = ?, pin_fails = 0, pin_lock_until = 0, updated = ? WHERE id = ?', h, salt, Date.now(), personId);
+    this.event('pin_set', { person_id: personId, text: (p.name || 'Someone') + ' set their PIN on the crew page.' });
+    return { ok: true };
+  }
+
+  async codes(personId, siteId, pin, scheduledToday) {
+    const now = Date.now(), p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more.', 404);
+    const a = this.one('SELECT a.code_access, s.name FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND a.site_id = ? AND s.active = 1', personId, siteId);
+    const deny = (reason, msg, status) => {
+      this.run('INSERT INTO code_views (at, person_id, site_id, ok, reason) VALUES (?, ?, ?, 0, ?)', now, personId, siteId, reason);
+      return { ok: false, error: reason, message: msg, status: status || 403 };
+    };
+    if (!a) return deny('not_assigned', 'You are not set up for this place.', 404);
+    if (p.codes_off) return deny('switched_off', 'Codes are switched off for you. Text Brett if you need them.');
+    const allowed = codeAllowed(a.code_access, scheduledToday);
+    if (!allowed.ok) {
+      const r = deny(allowed.reason, allowed.reason === 'not_scheduled' ? 'Codes show on the days you are scheduled to clean here.' : 'Codes are not available to you for this place. Text Brett if you need one.');
+      if (allowed.reason === 'not_scheduled') this.event('code_denied', { site_id: siteId, person_id: personId, text: (p.name || 'Someone') + ' tried to open codes for ' + a.name + ' on a day they are not scheduled.' });
+      return r;
+    }
+    if (!p.pin_hash) return deny('pin_not_set', 'Make your 4-number PIN first.', 409);
+    if (Number(p.pin_lock_until) > now) return deny('pin_locked', 'Too many wrong PINs. Try again in ' + Math.ceil((Number(p.pin_lock_until) - now) / 60000) + ' minutes, or text Brett.', 429);
+    if (!validPin(pin) || !ctEq(await pinHash(pin, p.pin_salt), p.pin_hash)) {
+      const fails = Number(p.pin_fails || 0) + 1, lock = fails >= PIN_MAX_FAILS;
+      this.run('UPDATE people SET pin_fails = ?, pin_lock_until = ? WHERE id = ?', lock ? 0 : fails, lock ? now + PIN_LOCK_MINUTES * 60000 : 0, personId);
+      if (lock) { this.event('pin_locked', { site_id: siteId, person_id: personId, text: (p.name || 'Someone') + ' typed a wrong PIN ' + PIN_MAX_FAILS + ' times; codes are locked for ' + PIN_LOCK_MINUTES + ' minutes.' }); return deny('pin_locked', 'Too many wrong PINs. Codes are locked for ' + PIN_LOCK_MINUTES + ' minutes. Text Brett if you need in now.', 429); }
+      return deny('bad_pin', 'That PIN is not right. ' + (PIN_MAX_FAILS - fails) + ' tries left.', 401);
+    }
+    this.run('UPDATE people SET pin_fails = 0, pin_lock_until = 0 WHERE id = ?', personId);
+    const codes = this.q("SELECT l.id, l.name, c.code FROM locations l JOIN codes c ON c.location_id = l.id WHERE l.site_id = ? AND l.active = 1 AND l.has_code = 1 AND c.code IS NOT NULL AND c.code != '' ORDER BY l.sort, l.name", siteId);
+    this.run('INSERT INTO code_views (at, person_id, site_id, ok, reason) VALUES (?, ?, ?, 1, ?)', now, personId, siteId, 'shown');
+    this.event('code_view', { site_id: siteId, person_id: personId, text: (p.name || 'Someone') + ' opened the codes for ' + a.name + '.' });
+    return { ok: true, codes: codes.map(c => ({ location_id: c.id, name: c.name, code: c.code })) };
+  }
+
+  // ── admin: called by the Worker after the Hub auth gate ──
+  async admin(op, b) {
+    const now = Date.now();
+    if (op === 'state') return this.adminState();
+    if (op === 'site/save') {
+      const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'A site needs a name.');
+      const id = b.id ? String(b.id) : newId('site'), ex = this.site(id), strp = clip(b.str_property, 60);
+      if (b.id && !ex) this.fail('not_found', 'Site not found.', 404);
+      if (strp && this.one('SELECT id FROM sites WHERE str_property = ? AND id != ?', strp, id)) this.fail('bad_value', 'Another site is already linked to that cleaning schedule.');
+      const wdn = clip(b.work_day_note, 2000);
+      if (ex) this.run('UPDATE sites SET name = ?, short = ?, str_property = ?, work_day_note = ?, active = ?, sort = ?, updated = ? WHERE id = ?', name, clip(b.short, 30) || name, strp || null, wdn, b.active === false ? 0 : 1, Number(b.sort) || 0, now, id);
+      else this.run('INSERT INTO sites (id, name, short, str_property, work_day_note, active, sort, created, updated) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)', id, name, clip(b.short, 30) || name, strp || null, wdn, Number(b.sort) || 0, now, now);
+      this.event('admin_change', { site_id: id, text: (ex ? 'Site updated: ' : 'New site: ') + name });
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'person/save') {
+      const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'A person needs a name.');
+      const strId = clip(b.str_cleaner_id, 40), id = b.id ? String(b.id) : newId('per'), ex = this.person(id);
+      if (b.id && !ex) this.fail('not_found', 'Person not found.', 404);
+      if (strId && this.one('SELECT id FROM people WHERE str_cleaner_id = ? AND id != ?', strId, id)) this.fail('bad_value', 'That cleaner is already linked to another person.');
+      let token = null;
+      if (ex) {
+        const changedLink = (ex.str_cleaner_id || '') !== strId;
+        this.run('UPDATE people SET name = ?, phone = ?, str_cleaner_id = ?, active = ?, token_hash = CASE WHEN ? THEN NULL ELSE token_hash END, updated = ? WHERE id = ?', name, clip(b.phone, 30), strId || null, b.active === false ? 0 : 1, changedLink ? 1 : 0, now, id);
+      } else {
+        // Cleaners use their existing cleaning-schedule link; helpers and inspectors get a new link of their own (shown to Brett once).
+        let hash = null; if (!strId) { token = crewNewToken(); hash = await crewSha256(token); }
+        this.run('INSERT INTO people (id, name, phone, str_cleaner_id, token_hash, active, created, updated) VALUES (?, ?, ?, ?, ?, 1, ?, ?)', id, name, clip(b.phone, 30), strId || null, hash, now, now);
+      }
+      this.event('admin_change', { person_id: id, text: (ex ? 'Person updated: ' : 'New person: ') + name });
+      return { ok: true, id, token, state: this.adminState() };
+    }
+    if (op === 'person/new-link') {
+      const p = this.person(String(b.id || '')); if (!p) this.fail('not_found', 'Person not found.', 404);
+      if (p.str_cleaner_id) this.fail('bad_value', 'Cleaners use their cleaning-schedule link. Make a new one on the cleaning board.');
+      const token = crewNewToken(); this.run('UPDATE people SET token_hash = ?, updated = ? WHERE id = ?', await crewSha256(token), now, p.id);
+      this.event('admin_change', { person_id: p.id, text: 'New crew link made for ' + p.name + ' (the old link stopped working).' });
+      return { ok: true, token, state: this.adminState() };
+    }
+    if (op === 'person/flags') {
+      const p = this.person(String(b.id || '')); if (!p) this.fail('not_found', 'Person not found.', 404);
+      const sets = [], vals = [], said = [];
+      if (typeof b.crew_page_on === 'boolean') { sets.push('crew_page_on = ?'); vals.push(b.crew_page_on ? 1 : 0); said.push(b.crew_page_on ? 'moved to the crew page' : 'moved back to the old cleaning page'); }
+      if (typeof b.codes_off === 'boolean') { sets.push('codes_off = ?'); vals.push(b.codes_off ? 1 : 0); said.push(b.codes_off ? 'codes switched OFF' : 'codes switched back on'); }
+      if (!sets.length) this.fail('bad_value', 'Nothing to change.');
+      this.run('UPDATE people SET ' + sets.join(', ') + ', updated = ? WHERE id = ?', ...vals, now, p.id);
+      this.event('admin_change', { person_id: p.id, text: p.name + ': ' + said.join(', ') + '.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'pin/reset') {
+      const p = this.person(String(b.id || '')); if (!p) this.fail('not_found', 'Person not found.', 404);
+      this.run('UPDATE people SET pin_hash = NULL, pin_salt = NULL, pin_fails = 0, pin_lock_until = 0, updated = ? WHERE id = ?', now, p.id);
+      this.event('admin_change', { person_id: p.id, text: p.name + "'s PIN was cleared; they make a new one next time they open codes." });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'assign/save') {
+      const p = this.person(String(b.person_id || '')), s = this.site(String(b.site_id || ''));
+      if (!p || !s) this.fail('not_found', 'Person or site not found.', 404);
+      if (!CREW_ROLES.includes(b.role)) this.fail('bad_value', 'Role must be cleaner, helper or inspector.');
+      if (!CODE_ACCESS.includes(b.code_access)) this.fail('bad_value', 'Code access must be always, scheduled or never.');
+      if (b.code_access === 'scheduled' && !p.str_cleaner_id) this.fail('bad_value', '"Only on scheduled dates" needs a person linked to the cleaning schedule.');
+      if (b.role === 'cleaner' && !p.str_cleaner_id) this.fail('bad_value', 'A cleaner must be linked to their cleaning-schedule entry first.');
+      this.run('INSERT INTO assignments (person_id, site_id, role, code_access, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT(person_id, site_id) DO UPDATE SET role = excluded.role, code_access = excluded.code_access', p.id, s.id, b.role, b.code_access, now);
+      this.event('admin_change', { person_id: p.id, site_id: s.id, text: p.name + ' at ' + s.name + ': ' + b.role + ', codes ' + b.code_access + '.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'assign/remove') {
+      this.run('DELETE FROM assignments WHERE person_id = ? AND site_id = ?', String(b.person_id || ''), String(b.site_id || ''));
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'location/save') {
+      const s = this.site(String(b.site_id || '')); if (!s) this.fail('not_found', 'Site not found.', 404);
+      const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'A location needs a name.');
+      const kind = LOCATION_KINDS.includes(b.kind) ? b.kind : 'other', id = b.id ? String(b.id) : newId('loc'), ex = this.one('SELECT id FROM locations WHERE id = ?', id);
+      if (b.id && !ex) this.fail('not_found', 'Location not found.', 404);
+      const photo = clip(b.photo_url, 500); if (photo && !/^https:\/\//.test(photo)) this.fail('bad_value', 'The photo link must start with https://');
+      if (ex) this.run('UPDATE locations SET name = ?, kind = ?, contents = ?, photo_url = ?, sort = ?, has_code = ?, active = ?, updated = ? WHERE id = ?', name, kind, clip(b.contents, 1500), photo, Number(b.sort) || 0, b.has_code ? 1 : 0, b.active === false ? 0 : 1, now, id);
+      else this.run('INSERT INTO locations (id, site_id, name, kind, contents, photo_url, sort, has_code, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', id, s.id, name, kind, clip(b.contents, 1500), photo, Number(b.sort) || 0, b.has_code ? 1 : 0, now, now);
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'location/bulk') {   // one per line: Name | kind | contents   (the Drive box sheet pasted in once)
+      const s = this.site(String(b.site_id || '')); if (!s) this.fail('not_found', 'Site not found.', 404);
+      const lines = String(b.text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean); if (!lines.length || lines.length > 200) this.fail('bad_value', 'Paste between 1 and 200 lines.');
+      const rows = lines.map((l, i) => { const [name, kind, ...rest] = l.split('|').map(x => x.trim()); return { name: clip(name, 80), kind: LOCATION_KINDS.includes(kind) ? kind : 'other', contents: clip(rest.join(' | '), 1500), sort: i + 1 }; });
+      const bad = rows.find(r => !r.name); if (bad) this.fail('bad_value', 'Every line needs a name before the first |.');
+      let added = 0, updated = 0;
+      this.tx(() => rows.forEach(r => {
+        const ex = this.one('SELECT id FROM locations WHERE site_id = ? AND lower(name) = lower(?)', s.id, r.name);
+        if (ex) { this.run('UPDATE locations SET kind = ?, contents = ?, sort = ?, active = 1, updated = ? WHERE id = ?', r.kind, r.contents, r.sort, now, ex.id); updated++; }
+        else { this.run("INSERT INTO locations (id, site_id, name, kind, contents, photo_url, sort, has_code, active, created, updated) VALUES (?, ?, ?, ?, ?, '', ?, 0, 1, ?, ?)", newId('loc'), s.id, r.name, r.kind, r.contents, r.sort, now, now); added++; }
+      }));
+      return { ok: true, added, updated, state: this.adminState() };
+    }
+    if (op === 'code/save') {   // write-only: the admin screen never reads a code back
+      const l = this.one('SELECT id, site_id, name FROM locations WHERE id = ?', String(b.location_id || '')); if (!l) this.fail('not_found', 'Location not found.', 404);
+      const code = clip(b.code, 60);
+      if (code) { this.run('INSERT INTO codes (location_id, code, hub_ref, updated) VALUES (?, ?, ?, ?) ON CONFLICT(location_id) DO UPDATE SET code = excluded.code, updated = excluded.updated', l.id, code, clip(b.hub_ref, 120) || null, now); this.run('UPDATE locations SET has_code = 1, updated = ? WHERE id = ?', now, l.id); }
+      else { this.run('DELETE FROM codes WHERE location_id = ?', l.id); this.run('UPDATE locations SET has_code = 0, updated = ? WHERE id = ?', now, l.id); }
+      this.event('admin_change', { site_id: l.site_id, text: 'Code ' + (code ? 'set' : 'removed') + ' for ' + l.name + '.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'views') return { ok: true, views: this.q('SELECT v.at, v.ok, v.reason, p.name person, s.name site FROM code_views v LEFT JOIN people p ON p.id = v.person_id LEFT JOIN sites s ON s.id = v.site_id ORDER BY v.at DESC LIMIT 200') };
+    return this.fail('unknown_route', 'Unknown crew admin route.', 404);
+  }
+  adminState() {
+    const now = Date.now();
+    return {
+      ok: true,
+      sites: this.q('SELECT id, name, short, str_property, work_day_note, active, sort FROM sites ORDER BY sort, name'),
+      people: this.q('SELECT id, name, phone, str_cleaner_id, active, crew_page_on, codes_off, pin_hash IS NOT NULL AS pin_set, pin_lock_until, token_hash IS NOT NULL AS link_set FROM people ORDER BY name').map(p => ({ ...p, pin_set: !!p.pin_set, link_set: !!p.link_set, pin_locked: Number(p.pin_lock_until) > now })),
+      assignments: this.q('SELECT person_id, site_id, role, code_access FROM assignments'),
+      locations: this.q('SELECT l.id, l.site_id, l.name, l.kind, l.contents, l.photo_url, l.sort, l.has_code, l.active, c.updated code_updated FROM locations l LEFT JOIN codes c ON c.location_id = l.id ORDER BY l.site_id, l.sort, l.name').map(l => ({ ...l, has_code: !!l.has_code, code_set: !!l.code_updated })),
+    };
+  }
+}
+
+return { CrewStore, crewVisitPlan, crewSummary, crewSha256 };
+})();
+export class CrewStore extends __CrewStoreImpl {}
+// ===== END crew-store.js =====
