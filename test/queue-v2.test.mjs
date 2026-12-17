@@ -378,10 +378,11 @@ r = await L.opsQueueRiskCheck({}, { pr_number: 603, label: 'SAFE' });
 ok(r.status === 503 && r.body.ok === false && r.body.risk === 'GATED' && /treated as GATED/.test(r.body.error), 'risk-check: if GitHub cannot be read the answer is GATED, not a guess');
 r = await L.opsQueueRiskCheck({}, { files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }], label: 'SAFE', title: 'Fix invoice totals' });
 ok(r.body.risk === 'SAFE' && r.body.text_check.hit === true, 'risk-check: files can be passed directly; wording is reported separately');
-// Queue v3 round 3: risk-check with a row id stamps Risk_Checked_At only on the Hub's own read of the row's PR
+// Queue v3 round 3: risk-check with a row id stamps Risk_Checked_At + Risk_Checked_Head only on the Hub's own read of the row's own PR
+const PR_FILES = (n, f, patch) => { S.gh['/pulls/' + n + '/files?per_page=100&page=1'] = [{ filename: f, changes: 2, patch }]; S.gh['/pulls/' + n] = { number: n, head: { sha: 'sha' + n } }; };
 reset([{ ID: '5', Title: 'x', PR_Number: '700', Risk_Class: 'SAFE' }, { ID: '6', Title: 'y', PR_Number: '701', Risk_Class: 'SAFE' }]);
-S.gh['/pulls/700/files?per_page=100&page=1'] = [{ filename: 'proposals.html', changes: 2, patch: '@@\n+<div>hello</div>' }];
-S.gh['/pulls/701/files?per_page=100&page=1'] = [{ filename: 'worker.js', changes: 2, patch: '@@\n+  await notifyVendorTemplated(env, a, b, c);' }];
+PR_FILES(700, 'proposals.html', '@@\n+<div>hello</div>');
+PR_FILES(701, 'worker.js', '@@\n+  await notifyVendorTemplated(env, a, b, c);');
 r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
 ok(r.body.risk === 'SAFE' && r.body.risk_checked_stamped === true && /^20\d\d-/.test(S.rows[0].Risk_Checked_At) && S.rows[0].Risk_Class === 'SAFE' && !S.rows[0].Risk_Reason, 'risk-check with id: a SAFE answer stamps Risk_Checked_At and changes nothing else');
 r = await L.opsQueueRiskCheck({}, { pr_number: 701, id: '6' });
