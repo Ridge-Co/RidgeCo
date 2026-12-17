@@ -29910,6 +29910,7 @@ function queueSyncStageFields(row, next, pr, prNumber, nowMs) {
     if (String(row.Stage || '').trim().toLowerCase() === 'merged' || cur === 'merged') return out;
     const at = (pr && pr.merged_at) ? String(pr.merged_at) : nowIso;      // Stage_Updated = the real merge time: the deploy check measures from it
     out.Stage = 'merged'; out.Stage_Updated = at; out.Stage_By = 'sync';
+    if (String(row.Merge_Requested_At || '').trim()) out.Merge_Requested_At = '';   // Queue v3: the merge happened, the tap is spent (Merge_Result is left as written)
     log(cur + ' -> merged | PR #' + prNumber + ' merged ' + at);
   } else if (next === 'pr_open') {
     if (cur === 'pr_open' || cur === 'blocked') return out;
