@@ -29983,7 +29983,8 @@ function queueSyncStageFields(row, next, pr, prNumber, nowMs) {
     out.Stage = 'pr_open'; out.Stage_Updated = nowIso; out.Stage_By = 'sync';
     log(cur + ' -> pr_open | PR #' + prNumber + ' is open');
   } else if (next === 'pr_closed') {
-    if (cur === 'blocked' && String(row.Blocked_Reason || '').trim()) return out;
+    if (String(row.Merge_Requested_At || '').trim()) out.Merge_Requested_At = '';   // Queue v3: a PR closed without merging cannot be merged by the tap
+    if (cur === 'blocked' && String(row.Blocked_Reason || '').trim()) { if (out.Merge_Requested_At !== undefined) log('closed without merging: merge request cleared'); return out; }
     out.Stage = 'blocked'; out.Stage_Updated = nowIso; out.Stage_By = 'sync';
     out.Blocked_Reason = 'PR #' + prNumber + ' was closed without merging'; out.Blocked_On = 'brett';
     log(cur + ' -> blocked | PR #' + prNumber + ' was closed without merging');
