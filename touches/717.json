@@ -2,9 +2,9 @@
  "pr": "717",
  "head_ref": "feat/qb-mapping-multiselect-dec4",
  "base_ref": "main",
- "base_sha": "92ad440c66605aec725f0ca3190c111057660538",
- "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
- "merge_base": "92ad440c66605aec725f0ca3190c111057660538",
+ "base_sha": "be26f915dfd2f80610c3091072c505540051073c",
+ "head_sha": "658d837026413608aba54c03d2ec0b6da0b7ac68",
+ "merge_base": "be26f915dfd2f80610c3091072c505540051073c",
  "files": [
   {
    "path": "context/notes/20261204-qb-mapping-multiselect.md",
@@ -21,36 +21,36 @@
      "qualified": "filterQBMapping",
      "kind": "function",
      "old_lines": [
-      15383,
-      15395
+      15487,
+      15499
      ],
      "new_lines": [
-      15645,
-      15662
+      15749,
+      15766
      ]
     },
     {
      "qualified": "loadQBMapping",
      "kind": "function",
      "old_lines": [
-      14982,
-      14996
+      15086,
+      15100
      ],
      "new_lines": [
-      15226,
-      15240
+      15330,
+      15344
      ]
     },
     {
      "qualified": "qbApplyAllSuggestions",
      "kind": "function",
      "old_lines": [
-      15521,
-      15547
+      15625,
+      15651
      ],
      "new_lines": [
-      15822,
-      15848
+      15926,
+      15952
      ]
     },
     {
@@ -58,8 +58,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15174,
-      15217
+      15278,
+      15321
      ]
     },
     {
@@ -67,8 +67,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15136,
-      15155
+      15240,
+      15259
      ]
     },
     {
@@ -76,8 +76,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15010,
-      15012
+      15114,
+      15116
      ]
     },
     {
@@ -85,8 +85,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15069,
-      15077
+      15173,
+      15181
      ]
     },
     {
@@ -94,20 +94,20 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15415,
-      15422
+      15519,
+      15526
      ]
     },
     {
      "qualified": "qbCreateSub",
      "kind": "function",
      "old_lines": [
-      15154,
-      15160
+      15258,
+      15264
      ],
      "new_lines": [
-      15401,
-      15412
+      15505,
+      15516
      ]
     },
     {
@@ -115,8 +115,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15701,
-      15705
+      15805,
+      15809
      ]
     },
     {
@@ -124,8 +124,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15004,
-      15008
+      15108,
+      15112
      ]
     },
     {
@@ -133,20 +133,20 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15122,
-      15130
+      15226,
+      15234
      ]
     },
     {
      "qualified": "qbMapRow",
      "kind": "function",
      "old_lines": [
-      15304,
-      15376
+      15408,
+      15480
      ],
      "new_lines": [
-      15566,
-      15638
+      15670,
+      15742
      ]
     },
     {
@@ -154,8 +154,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15099,
-      15120
+      15203,
+      15224
      ]
     },
     {
@@ -163,8 +163,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15045,
-      15052
+      15149,
+      15156
      ]
     },
     {
@@ -172,8 +172,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15079,
-      15095
+      15183,
+      15199
      ]
     },
     {
@@ -181,8 +181,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15159,
-      15172
+      15263,
+      15276
      ]
     },
     {
@@ -190,8 +190,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      14988,
-      14990
+      15092,
+      15094
      ]
     },
     {
@@ -199,8 +199,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      14994,
-      15001
+      15098,
+      15105
      ]
     },
     {
@@ -208,8 +208,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15680,
-      15697
+      15784,
+      15801
      ]
     },
     {
@@ -217,8 +217,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15028,
-      15036
+      15132,
+      15140
      ]
     },
     {
@@ -226,8 +226,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15014,
-      15020
+      15118,
+      15124
      ]
     },
     {
@@ -235,8 +235,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15038,
-      15042
+      15142,
+      15146
      ]
     },
     {
@@ -244,8 +244,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15056,
-      15065
+      15160,
+      15169
      ]
     },
     {
@@ -253,69 +253,69 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      15022,
-      15025
+      15126,
+      15129
      ]
     },
     {
      "qualified": "qbSetMap",
      "kind": "function",
      "old_lines": [
-      15476,
-      15517
+      15580,
+      15621
      ],
      "new_lines": [
-      15777,
-      15818
+      15881,
+      15922
      ]
     },
     {
      "qualified": "qbSubRow",
      "kind": "function",
      "old_lines": [
-      15001,
-      15073
+      15105,
+      15177
      ],
      "new_lines": [
-      15245,
-      15317
+      15349,
+      15421
      ]
     },
     {
      "qualified": "renderQBMapping",
      "kind": "function",
      "old_lines": [
-      15411,
-      15453
+      15515,
+      15557
      ],
      "new_lines": [
-      15707,
-      15754
+      15811,
+      15858
      ]
     },
     {
      "qualified": "reparentUnit",
      "kind": "function",
      "old_lines": [
-      15131,
-      15152
+      15235,
+      15256
      ],
      "new_lines": [
-      15375,
-      15396
+      15479,
+      15500
      ]
     }
    ],
    "outside_functions": [
     {
      "side": "new",
-     "start": 865,
-     "end": 866
+     "start": 869,
+     "end": 870
     },
     {
      "side": "new",
-     "start": 15398,
-     "end": 15400
+     "start": 15502,
+     "end": 15504
     }
    ]
   },
@@ -327,7 +327,32 @@
   }
  ],
  "conflicts_with_main": [],
- "trial_merges": [],
+ "trial_merges": [
+  {
+   "number": 769,
+   "head_sha": "3b989dca220d3b4025d01e659b58137771f4dd8b",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 752,
+   "head_sha": "7addc0fe7c259d144669b3b384f4c4d30b91bd01",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 738,
+   "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
  "skipped_prs": [],
- "built_at": "2026-12-04T20:49:19.211Z"
+ "built_at": "2026-12-17T18:27:34.459Z"
 }
