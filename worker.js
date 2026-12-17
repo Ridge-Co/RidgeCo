@@ -29566,7 +29566,7 @@ const QUEUE_RISK_RULES = [
 ];
 
 // PURE — classify a PR by its changed file paths and changed lines. Anything a rule hits is FORCED to GATED with the reason stated;
-// a SAFE label never overrides that. Fail-closed: nothing to read, or a code file whose diff GitHub left out, is GATED too.
+// a SAFE label never overrides that. Fail-closed: nothing to read, a code file with no diff given, or a diff GitHub left out, is GATED too.
 // input: { files: ['a.js', …] or [{ filename, patch, patch_missing }], diff: 'unified diff text', label: 'SAFE' | 'GATED' }
 // Queue v3: the label alone no longer matters when it is blank (queue rows default SAFE); the hit rules still force GATED.
 function queueRiskGuard(input) {
