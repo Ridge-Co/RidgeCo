@@ -513,7 +513,6 @@ function flagsOf(x){
 }
 function mergeBlock(x,inline){
   let d='<span class="lbl">Merge</span>';
-  if(inline) d+='<p class="what"><b>What changes when you merge:</b> '+h(plainImpact(x)||'Not written yet. Open Details.')+'</p>';
   if(!hasPr(x)) return d+'<div class="flag amber">This item has no PR number yet, so there is nothing to merge.</div>';
   const v=verdictOf(x);
   if(v&&VERDICT_WORDS[String(v.verdict||'')]){
