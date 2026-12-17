@@ -469,7 +469,8 @@ function chipsOf(x){
   const out=[], ef=effortParts(x.Effort), pinned=String(x.Pinned||'').toUpperCase()==='TRUE', age=ageDays(x);
   out.push(chip('kind',KIND_LABEL[x._kind]));
   out.push(chip('s-'+x._stage,STAGE_LABEL[x._stage]));
-  if(x._stage!=='review'||String(x.Risk_Class||'').trim()) out.push(isSafe(x)?chip('safe','Safe','Safe: may be built without you'):chip('gated','Gated','Gated: needs a build you supervise'));
+  if(unchecked(x)) out.push(chip('amberchip','Not checked yet','The safety check has not run on this PR yet'));
+  else if(x._stage!=='review'||String(x.Risk_Class||'').trim()) out.push(isSafe(x)?chip('safe','Safe','Safe: may be built without you'):chip('gated','Gated','Gated: needs a build you supervise'));
   if(age!==null) out.push(chip('opt',age===0?'Added today':age+' day'+(age>1?'s':'')+' old'));
   if(ef.l) out.push(chip('opt','Effort '+ef.l,'Effort: '+EFFORT_WORD[ef.l]));
   if(x.Tag) out.push(chip('opt',x.Tag));
