@@ -708,7 +708,7 @@ const ACT={
   }); },
   buildnow:function(el,id,box){ guarded('stage'+id,el,async function(){ await saveNoteIfChanged(box,id); await setStage(id,{stage:'queued'},'Queued for the next build run.'); }); },
   'retry-build':function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'queued',note:'retry'},'Queued for the next build run.'); }); },
-  merge:function(el,id){ guarded('merge'+id,el,function(){ return setStage(id,{merge_requested:true},'Merge requested. It merges within about 15 minutes if the check is still green.'); }); },
+  merge:function(el,id){ guarded('merge'+id,el,function(){ return setStage(id,{merge_requested:true},'Merge requested. It goes through once the merge helper runs.'); }); },
   cancelmerge:function(el,id){ guarded('merge'+id,el,function(){ return setStage(id,{merge_requested:false},'Merge request cancelled.'); }); },
   turnondone:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'done',note:'turned on by Brett'},'Marked as turned on.'); }); },
   showbrief:function(el,id){ const x=BYID[id]; if(x) openModal('Build brief: '+(x.Title||''),String(x.Build_Brief||''),'The saved build brief for this item.'); },
