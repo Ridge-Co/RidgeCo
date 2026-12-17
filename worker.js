@@ -29592,12 +29592,35 @@ function queueRiskGuard(input) {
     if (html && !looksLikeCode(t)) return false;
     return true;
   });
-  const blankStrings = (s) => s.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '""');
-  const hits = (rule, lines, html) => {
-    const raw = codeLines(lines, html).join('\n');
-    if (rule.diff && rule.diff.test(raw)) return true;
-    return !!(rule.diffBare && rule.diffBare.test(blankStrings(raw)));
+  // quoted text is blanked, but code inside a template string (${...}) is kept
+  const blankStrings = (s) => s.replace(/`(?:[^`\\]|\\.)*`/g, (m) => ' ' + (m.match(/\$\x7b[^\x7d]*\x7d/g) || []).map(x => x.slice(2, -1)).join(' ; ') + ' ')
+    .replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, '""')
+    .replace(/(?<=[\x28,=:]\s*)\/(?![\/*])(?:[^\/\\\n]|\\.)+\/[gimsuy]*/g, '""');   // regex literals read as text
+  // money words as whole words inside camelCase / snake_case / UPPER_CASE names (rate, unitPrice, CARD_FEE_PCT, lineTotal), not inside generate / feed
+  const mwSrc = ['rate', 'fee', 'markup', 'price', 'amount', 'total', 'subtotal', 'grandtotal', 'cost', 'balance', 'deposit', 'payment', 'charge', 'profit'].map(w => {
+    const C = w[0].toUpperCase() + w.slice(1), U = w.toUpperCase();
+    const X = w === 'rate' ? '(?!_?[Ll]imit|_?LIMIT)' : '';   // rate limit is not a price rate
+    return '(?<![A-Za-z])' + w + 's?(?![a-z])' + X + '|(?<![A-Za-z])' + C + 's?(?![a-z])' + X + '|(?<=[a-z0-9])' + C + 's?(?![a-z])' + X + '|(?<![A-Za-z])' + U + 'S?(?![A-Za-z])' + X;
+  }).join('|') + '|(?<=[a-z_])Margin|_margin|margin_[a-z]|MARGIN';
+  const mwAssign = new RegExp('(?:' + mwSrc + ')[A-Za-z0-9_$]*\\s*\\]?\\s*(?:[-+*\\/]?=(?![=>])\\s*[^\\s;,"]|:\\s*[^\\s,"\\x7d:])');
+  const mwAny = new RegExp(mwSrc);
+  const arith = /[*%]|\/(?![\/>])|[\w\x29\x5d]\s*\+\s*[\w\x28]|[\w\x29\x5d]\s+-\s+[\w\x28]|\.toFixed\s*\x28|Math\.(?:round|floor|ceil)\s*\x28/;
+  const moneyLine = (b) => {
+    const c = b.replace(/<\/\w+/g, ' ').replace(/\/>/g, ' ');
+    if (!mwAny.test(c)) return '';
+    const m = mwAssign.exec(c) || (arith.test(c) ? mwAny.exec(c) : null);
+    return m ? m[0].slice(0, 40) : '';
   };
+  const test1 = (re, text) => { const m = re.exec(text); return m ? m[0] : ''; };
+  const hits = (rule, lines, html) => {
+    const raw = codeLines(lines, html).join('\n'), bare = blankStrings(raw);
+    let m = rule.diff ? test1(rule.diff, raw) : '';
+    if (m) return m;
+    for (const re of [].concat(rule.diffBare || [])) { m = test1(re, bare); if (m) return m; }
+    if (rule.key === 'money') for (const line of bare.split('\n')) { m = moneyLine(line); if (m) return m; }
+    return '';
+  };
+  const routeLine = (lines) => codeLines(lines, false).find(t => /^['"`]\/[^'"`]*['"`],?$/.test(t) || /\bpath\s*(?:===?|!==?)\s*['"`]\//.test(t)) || '';
   const files = (Array.isArray(inp.files) ? inp.files : []).map(f => (typeof f === 'string' ? { filename: f } : (f || {})));
   for (const f of files) {
     const name = String(f.filename || f.path || '');
