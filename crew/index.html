@@ -225,29 +225,123 @@ function renderToday(s){
   return h + codesBlock(s);
 }
 
-// Search (Dec 17 2026, Brett): type "toilet paper" and see every spot that holds it. Matches every word, in any order, against the
-// spot's name and what's in it. Phase 1b adds stock items (how many to keep, where they're used, when to reorder) to the same search.
-function crewMatch(l, q){
-  var words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean); if (!words.length) return true;
-  var hay = (l.name + ' ' + (l.contents || '')).toLowerCase();
-  return words.every(function(w){ return hay.indexOf(w) >= 0 || (w.length > 3 && /s$/.test(w) && hay.indexOf(w.slice(0, -1)) >= 0); });
+// ── Search + stock, "full circle" (Dec 17 2026, Brett). One item record ties together where it's used, how many to keep out for guests, the backup and
+// overstock spots, when to reorder and the live count. Searching a thing, a spot or a restock instruction finds the same item card, and every spot lists
+// the items kept there. Every word must match (any order); a trailing plural "s" is forgiven.
+function words(q){ return String(q || '').toLowerCase().split(/\s+/).filter(Boolean); }
+function hit(hay, q){ var ws = words(q); hay = String(hay || '').toLowerCase(); return ws.every(function(w){ return hay.indexOf(w) >= 0 || (w.length > 3 && /s$/.test(w) && hay.indexOf(w.slice(0, -1)) >= 0); }); }
+function locById(s, id){ for (var i = 0; i < s.locations.length; i++) if (s.locations[i].id === id) return s.locations[i]; return null; }
+function locName(s, id){ var l = locById(s, id); return l ? l.name : ''; }
+function itemHay(s, it){ return [it.name, it.aliases, it.category, it.use_spot, it.restock, it.notes, locName(s, it.backup_location_id), locName(s, it.overstock_location_id)].join(' '); }
+function findAll(s, q){
+  var items = (s.items || []).filter(function(it){ return hit(itemHay(s, it), q); });
+  var ids = {}; items.forEach(function(it){ if (it.backup_location_id) ids[it.backup_location_id] = 1; if (it.overstock_location_id) ids[it.overstock_location_id] = 1; });
+  var locs = s.locations.filter(function(l){ return ids[l.id] || hit(l.name + ' ' + (l.contents || ''), q); });
+  return { items: items, locs: locs };
 }
-function locCards(s){
-  var list = s.locations.filter(function(l){ return crewMatch(l, S.q); });
-  if (!list.length) return '<div class="card rc-empty">' + esc(t('search_none', { q: S.q })) + '</div>';
-  return (S.q ? '<p class="muted" style="margin:0 0 8px">' + esc(t(list.length === 1 ? 'search_one' : 'search_many', { n: list.length })) + '</p>' : '') +
-    '<div class="info-grid">' + list.map(function(l){
-    return '<div class="card loc"><div class="row"><h3>' + esc(l.name) + '</h3>' + (l.has_code && s.codes !== 'never' ? '<span class="lockchip">' + esc(t('code_behind')) + '</span>' : '') + '</div>' +
-      (l.contents ? '<div class="contents">' + esc(l.contents) + '</div>' : '') +
-      (l.photo_url && /^https:\/\//.test(l.photo_url) ? '<img src="' + esc(l.photo_url) + '" alt="' + esc(l.name) + '" loading="lazy">' : '') + '</div>';
-  }).join('') + '</div>';
+function lvKey(v){ return 'lv_' + String(v).replace('.', '_'); }
+function amount(it){
+  if (it.count == null) return t('amt_none');
+  return it.kind === 'level' ? t('amt_level', { lv: t(lvKey(it.count)) }) : t('amt_count', { n: it.count, unit: it.unit_label || '' }).replace('  ', ' ');
+}
+function stLabel(it){ return it.stale && it.state !== 'unknown' ? t('st_stale') : t('st_' + it.state); }
+function stClass(it){ return 'st-' + it.state + (it.stale ? ' stale' : ''); }
+function itemRow(it){
+  return '<button class="card item" data-item="' + esc(it.id) + '"><div class="row"><h3>' + esc(it.name) + '</h3><span class="chip ' + stClass(it) + '">' + esc(stLabel(it)) + '</span></div>' +
+    '<div class="meter ' + stClass(it) + '" aria-hidden="true"><i style="width:' + Math.round((it.pct || 0) * 100) + '%"></i></div>' +
+    '<div class="amt muted">' + esc(amount(it)) + '</div>' + (it.restock ? '<div class="std">' + esc(t('keep_out')) + ': ' + esc(it.restock) + '</div>' : '') + '</button>';
+}
+function keptHere(s, l){
+  var list = (s.items || []).filter(function(it){ return it.backup_location_id === l.id || it.overstock_location_id === l.id; })
+    .map(function(it){ return it.name + ' (' + t(it.backup_location_id === l.id ? 'as_backup' : 'as_over') + ')'; });
+  return list.length ? '<div class="kept muted">' + esc(t('kept_here', { list: list.join(', ') })) + '</div>' : '';
+}
+function locCard(s, l){
+  return '<div class="card loc"><div class="row"><h3>' + esc(l.name) + '</h3>' + (l.has_code && s.codes !== 'never' ? '<span class="lockchip">' + esc(t('code_behind')) + '</span>' : '') + '</div>' +
+    (l.contents ? '<div class="contents">' + esc(l.contents) + '</div>' : '') + keptHere(s, l) +
+    (l.photo_url && /^https:\/\//.test(l.photo_url) ? '<img src="' + esc(l.photo_url) + '" alt="' + esc(l.name) + '" loading="lazy">' : '') + '</div>';
+}
+function searchBox(){
+  return '<div class="rc-field" style="margin-bottom:12px"><label for="crew-q" class="rc-sr">' + esc(t('search_label')) + '</label>' +
+    '<input id="crew-q" class="search" type="search" autocomplete="off" placeholder="' + esc(t('search_ph')) + '" value="' + esc(S.q) + '"></div>';
+}
+function searchResults(s){
+  var f = findAll(s, S.q);
+  if (!f.items.length && !f.locs.length) return '<div class="card rc-empty">' + esc(t('search_none', { q: S.q })) + '</div>';
+  var h = '';
+  if (f.items.length) h += '<p class="muted" style="margin:0 0 8px">' + esc(t(f.items.length === 1 ? 'search_items_one' : 'search_items_many', { n: f.items.length })) + '</p>' + f.items.map(itemRow).join('');
+  if (f.locs.length) h += '<p class="muted" style="margin:12px 0 8px">' + esc(f.items.length ? t('search_places') : t(f.locs.length === 1 ? 'search_one' : 'search_many', { n: f.locs.length })) + '</p><div class="info-grid">' + f.locs.map(function(l){ return locCard(s, l); }).join('') + '</div>';
+  return h;
+}
+function listBody(s){
+  if (S.q) return searchResults(s);
+  if (S.tab === 'stock') {
+    var items = s.items || [], red = items.filter(function(it){ return it.red; }), rest = items.filter(function(it){ return !it.red; }), h = '';
+    if (red.length) h += '<h2 class="sect">' + esc(t('stock_needs')) + '</h2>' + red.map(itemRow).join('');
+    var cats = {}, order = []; rest.forEach(function(it){ var c = it.category || t('stock_other'); if (!cats[c]) { cats[c] = []; order.push(c); } cats[c].push(it); });
+    order.forEach(function(c){ h += '<h2 class="sect">' + esc(c) + '</h2>' + cats[c].map(itemRow).join(''); });
+    return h;
+  }
+  return '<div class="info-grid">' + s.locations.map(function(l){ return locCard(s, l); }).join('') + '</div>';
 }
 function renderInfo(s){
   var h = codesBlock(s);
   if (!s.locations.length) return h + '<div class="card rc-empty">' + esc(t('info_empty')) + '</div>';
-  return h + '<div class="rc-field" style="margin-bottom:12px"><label for="crew-q" class="rc-sr">' + esc(t('search_label')) + '</label>' +
-    '<input id="crew-q" class="search" type="search" autocomplete="off" placeholder="' + esc(t('search_ph')) + '" value="' + esc(S.q) + '"></div>' +
-    '<div id="loc-list">' + locCards(s) + '</div>';
+  return h + searchBox() + '<div id="loc-list">' + listBody(s) + '</div>';
+}
+function renderStock(s){
+  if (!(s.items || []).length) return '<div class="card rc-empty">' + esc(t('stock_empty')) + '</div>';
+  return searchBox() + '<div id="loc-list">' + listBody(s) + '</div>';
+}
+function whenText(ms){ var d = new Date(ms); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
+
+// Item card: everything about one item, plus the count buttons. Every save says Saved or shows the plain reason it didn't save.
+function openItem(id){
+  var s = site(); if (!s) return; var it = (s.items || []).filter(function(x){ return x.id === id; })[0]; if (!it) return;
+  var body = document.createElement('div');
+  function draw(){
+    var bk = locName(s, it.backup_location_id), ov = locName(s, it.overstock_location_id), h = '';
+    h += '<div class="row"><span class="chip ' + stClass(it) + '">' + esc(stLabel(it)) + '</span><span class="muted">' + esc(amount(it)) + '</span></div>';
+    h += '<div class="meter ' + stClass(it) + '" aria-hidden="true"><i style="width:' + Math.round((it.pct || 0) * 100) + '%"></i></div>';
+    if (it.counted_at) h += '<p class="muted" style="margin:4px 0 0">' + esc(it.counted_by ? t('counted', { when: whenText(it.counted_at), who: it.counted_by }) : t('counted_nowho', { when: whenText(it.counted_at) })) + '</p>';
+    if (it.restock) h += '<div class="std"><b>' + esc(t('keep_out')) + ':</b> ' + esc(it.restock) + '</div>';
+    h += '<div class="kv">' + (it.use_spot ? '<div><b>' + esc(t('used_at')) + ':</b> ' + esc(it.use_spot) + '</div>' : '') +
+      (bk ? '<div><b>' + esc(t('backup')) + ':</b> ' + esc(bk) + '</div>' : '<div class="muted">' + esc(t('no_backup')) + '</div>') +
+      (ov ? '<div><b>' + esc(t('overstock')) + ':</b> ' + esc(ov) + '</div>' : '') +
+      '<div class="muted">' + esc(it.kind === 'level' ? t('limits_level') : t('limits', { ro: it.reorder_at, full: it.full })) + '</div>' +
+      (it.critical ? '<div class="muted">' + esc(t('critical')) + '</div>' : '') + (it.notes ? '<div class="note">' + esc(it.notes) + '</div>' : '') + '</div>';
+    if (it.kind === 'level') {
+      h += '<p style="margin:16px 0 8px"><b>' + esc(t('level_now')) + '</b></p><div class="levels">' + [1, 0.5, 0.25, 0].map(function(v){ return '<button class="rc-btn rc-btn--secondary" data-lv="' + v + '" aria-pressed="' + (it.count === v) + '">' + esc(t(lvKey(v))) + '</button>'; }).join('') + '</div>';
+    } else {
+      h += '<label for="cnt" style="display:block;margin:16px 0 8px"><b>' + esc(t('count_now')) + '</b></label><div class="stepper"><button class="rc-btn rc-btn--secondary" data-step="-1" aria-label="' + esc(t('minus')) + '">−</button>' +
+        '<input id="cnt" type="number" inputmode="numeric" min="0" step="1" value="' + (it.count == null ? '' : esc(it.count)) + '"><button class="rc-btn rc-btn--secondary" data-step="1" aria-label="' + esc(t('plus')) + '">+</button></div>' +
+        '<button class="rc-btn rc-btn--primary" data-save style="width:100%;margin-top:8px">' + esc(t('save_count')) + '</button>' +
+        (it.count != null && it.count > 0 ? '<p class="muted" style="margin:16px 0 8px">' + esc(t('refill_hint')) + '</p><button class="rc-btn rc-btn--secondary" data-refill style="width:100%">' + esc(t('refill')) + '</button>' : '');
+    }
+    h += '<p id="item-msg" role="status" style="min-height:22px;margin:8px 0 0"></p>';
+    body.innerHTML = h;
+  }
+  function send(action, value, btn){
+    var msg = body.querySelector('#item-msg'); msg.textContent = t('busy_saving'); msg.style.color = '';
+    body.querySelectorAll('button').forEach(function(b){ b.disabled = true; });
+    return api('POST', '/crew/c/stock', { k: K, site_id: s.id, item_id: it.id, action: action, value: value }).then(function(j){
+      for (var i = 0; i < s.items.length; i++) if (s.items[i].id === it.id) s.items[i] = j.item;
+      it = j.item; saveCopy(S.data); draw(); body.querySelector('#item-msg').textContent = t('saved'); render();
+    }).catch(function(e){
+      draw(); var m = body.querySelector('#item-msg'); m.style.color = 'var(--rc-danger)';
+      m.textContent = t('not_saved', { why: e.net ? t('try_signal') : (e.message || '') });
+      if (!e.net && e.status !== 400 && e.status !== 409) report('stock', e);
+    });
+  }
+  body.addEventListener('click', function(ev){
+    var b = ev.target.closest('button'); if (!b || b.disabled) return;
+    if (b.hasAttribute('data-step')) { var inp = body.querySelector('#cnt'), v = Math.max(0, (parseInt(inp.value, 10) || 0) + Number(b.getAttribute('data-step'))); inp.value = v; return; }
+    if (b.hasAttribute('data-save')) { var raw = body.querySelector('#cnt').value; if (!/^\d+$/.test(raw)) { var m = body.querySelector('#item-msg'); m.style.color = 'var(--rc-danger)'; m.textContent = t('count_whole'); return; } send('count', Number(raw)); return; }
+    if (b.hasAttribute('data-refill')) { send('refill'); return; }
+    if (b.hasAttribute('data-lv')) { send('count', Number(b.getAttribute('data-lv'))); }
+  });
+  draw();
+  return rcSheet({ title: it.name, body: body, actions: [{ label: t('close'), kind: 'ghost', onClick: function(close){ close(); } }] });
 }
 
 function renderSchedule(s){
