@@ -1,0 +1,8 @@
+diff --git a/worker.js b/worker.js
+index 27554ae1..285652ff 100644
+--- a/worker.js
++++ b/worker.js
+@@ -28671 +28671,2 @@ async function opsQueueSync(env, body, opts) {
+-          : 'No GITHUB_READ_TOKEN is set. Fix: add a read-only GitHub token as the Worker secret GITHUB_READ_TOKEN in Cloudflare (never paste it into chat); until then the Proposals page syncs from your browser.') });
++          : 'No GITHUB_READ_TOKEN is set. Fix: add a read-only GitHub token as the Worker secret GITHUB_READ_TOKEN in Cloudflare (never paste it into chat); until then the Proposals page syncs from your browser.')
++        + ' GitHub said: ' + String((rateLimited[0] && rateLimited[0].error) || '').replace(/^GitHub \S+ → /, '').replace(/ \(GitHub rate-limits[^)]*\)/, '').slice(0, 110) });

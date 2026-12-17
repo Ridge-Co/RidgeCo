@@ -1,0 +1,7 @@
+diff --git a/fix-check.html b/fix-check.html
+index 077bca0a..12e9a9a1 100644
+--- a/fix-check.html
++++ b/fix-check.html
+@@ -82,0 +83,2 @@ if (WORKER.indexOf('staging') !== -1) {
++    var tp = document.querySelector('.top'), wp = document.querySelector('.wrap');   // keep the language buttons clear of the fixed banner
++    if (tp) tp.style.top = '40px'; if (wp) wp.style.paddingTop = '92px';
