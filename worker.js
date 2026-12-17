@@ -23556,6 +23556,7 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^door_watchdog/, 'P2'],                 // the watchdog texts Brett itself; this row is the on-screen record
   [/^deposit_sweep_not_found/, 'P1'],
   [/^selftest/, 'P1'],
+  [/^deploy_gate/, 'P1'],                   // Dec 16 2026 (#57): the production self-test failed (or could not finish) right after a deploy; Needs Attention, never a text
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
   [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
