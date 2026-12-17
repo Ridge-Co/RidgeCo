@@ -58583,15 +58583,45 @@ function crewSummary({ events, headsUps, today }) {
     const by = {}; views.forEach(e => { const k = (e.person_name || 'Someone') + ' at ' + (e.site_name || 'a site'); by[k] = (by[k] || 0) + 1; });
     sections.push({ title: 'Codes viewed', lines: Object.entries(by).map(([k, n]) => k + (n > 1 ? ' (' + n + ' times)' : '')) });
   }
+  const reorder = ev.filter(e => e.kind === 'stock_red');
+  if (reorder.length) sections.push({ title: 'Reorder', lines: reorder.map(e => e.text) });
   const problems = ev.filter(e => ['pin_locked', 'code_denied', 'page_error'].includes(e.kind));
   if (problems.length) sections.push({ title: 'Needs a look', lines: problems.map(e => e.text) });
-  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error', 'stock_red'].includes(e.kind));
   if (other.length) sections.push({ title: 'Changes', lines: other.map(e => e.text) });
   const subject = 'Crew summary ' + today + ': ' + sections.map(s => s.title.toLowerCase()).join(', ');
   const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.45">' + sections.map(s => '<h3 style="margin:16px 0 6px">' + esc(s.title) + '</h3><ul style="margin:0;padding-left:20px">' + s.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>').join('') +
     '<p style="color:#666;font-size:13px;margin-top:18px">Crew admin: https://ridge-co.github.io/RidgeCo/crew-admin.html</p></div>';
   const text = sections.map(s => s.title + '\n' + s.lines.map(l => '- ' + l).join('\n')).join('\n\n');
   return { subject, html, text, count: ev.length + hu.length };
+}
+
+// ── Stock (Phase 1b, Pack decisions 23-29 + Brett Dec 17 "full circle") ──
+// One item record ties everything together: where it is used and the restock standard for that spot ("3 fresh rolls in each bathroom TP basket under
+// the sinks"), the backup and overstock spots (location records), reorder-at / full, the stores, and the live count. The COUNT is what is on hand in
+// backup + overstock, because "out" means the backup is out (an empty sugar bowl is not out of sugar). Level items (firewood, kindling) count in quarters.
+const ITEM_KINDS = ['count', 'level'];
+const LEVELS = [1, 0.5, 0.25, 0];
+const STALE_DAYS = 14;
+function stockState(it, now) {
+  const kind = it && it.kind === 'level' ? 'level' : 'count', c = it && it.count != null && it.count !== '' ? Number(it.count) : null;
+  const ro = Number(it && it.reorder_at != null && it.reorder_at !== '' ? it.reorder_at : (kind === 'level' ? 0.25 : 0)), full = Number(it && it.full ? it.full : (kind === 'level' ? 1 : 0));
+  const stale = c != null && !!(it.counted_at) && (Number(now || Date.now()) - Number(it.counted_at)) > STALE_DAYS * 86400000;
+  if (c == null || !Number.isFinite(c)) return { key: 'unknown', red: false, stale: false, pct: 0 };
+  const pct = full > 0 ? Math.max(0, Math.min(1, c / full)) : (c > 0 ? 1 : 0);
+  let key;
+  if (c <= 0) key = 'empty';
+  else if (c <= ro) key = 'reorder';
+  else if (full > 0 && c >= full) key = 'full';
+  else if (full > ro && c >= ro + 0.75 * (full - ro)) key = 'almost';
+  else key = 'low';
+  return { key, red: key === 'empty' || key === 'reorder', stale, pct };
+}
+// "Will be red after one more use": shown on the reorder list so Brett can add it to the same order (Pack 28).
+function stockOneMoreUse(it, now) { const st = stockState(it, now); return it && it.kind !== 'level' && !st.red && st.key !== 'unknown' && Number(it.count) - 1 <= Number(it.reorder_at || 0); }
+function parseStores(v) {
+  let arr = v; if (typeof v === 'string') { try { arr = JSON.parse(v || '[]'); } catch (e) { arr = String(v).split(/\r?\n/).map(l => { const [store, url] = l.split('|').map(x => x.trim()); return { store, url }; }); } }   // silent-ok: plain "Store | link" lines are the other accepted form
+  return (Array.isArray(arr) ? arr : []).map(x => ({ store: clip(x && x.store, 40), url: /^https:\/\//.test(String((x && x.url) || '').trim()) ? clip(x.url, 500) : '' })).filter(x => x.store).slice(0, 8);
 }
 
 class CrewStore {
