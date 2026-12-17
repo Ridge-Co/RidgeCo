@@ -305,7 +305,7 @@ document.addEventListener('click', function(ev){
 });
 document.addEventListener('change', function(ev){ if (ev.target && ev.target.id === 'sitepick') { S.site = Number(ev.target.value) || 0; S.codes = null; S.q = ''; render(); } });
 // Only the list redraws while typing, so the search box keeps focus and the keyboard stays up.
-document.addEventListener('input', function(ev){ if (ev.target && ev.target.id === 'crew-q') { S.q = ev.target.value; var s = site(), box = $('loc-list'); if (s && box) box.innerHTML = locCards(s); } });
+document.addEventListener('input', function(ev){ if (ev.target && ev.target.id === 'crew-q') { S.q = ev.target.value; var s = site(), box = $('loc-list'); if (s && box) box.innerHTML = listBody(s); } });
 document.addEventListener('visibilitychange', function(){ if (document.hidden && S.codes) hideCodes(); });   // codes never sit on a screen in a pocket
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function(e){ report('sw_register', e); });
 load();
