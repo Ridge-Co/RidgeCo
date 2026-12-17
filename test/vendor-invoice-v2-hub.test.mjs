@@ -112,8 +112,8 @@ test('Enter a vendor bill: only a v2 vendor gets the four steps; the save is a h
   const plan = grab(wsrc, 'async function invoiceV2Plan(');
   assert.ok(/!check\.ok && !\(hub && body\.save_anyway === true\)/.test(plan) && /check\.needsReview && !hub \? 'waiting_review' : 'submitted'/.test(plan));
 });
-test('PR #738 overlap: openWODetail, renderIRCard, voidVendorBill, invRefreshMemoDefault are untouched (same as main 3f8ac6e4)', () => {
-  const pins = { 'function openWODetail(': '01ff5ce2a3c1f235', 'function renderIRCard(': '7a8fe4764657414e', 'function voidVendorBill(': '07fbed1617d9878d', 'function invRefreshMemoDefault(': '71c5d542cab52c42' };
+test('PR #738 overlap: openWODetail, renderIRCard, voidVendorBill, invRefreshMemoDefault match #738 as merged (Dec 17); v2 work must not change them', () => {
+  const pins = { 'function openWODetail(': '06a5620fb7ae177d', 'function renderIRCard(': '35b5df7d69ebeb65', 'function voidVendorBill(': '4ef96cc5e0fe6ad2', 'function invRefreshMemoDefault(': 'f5ed80e2e3f4f1fb' };
   for (const [sig, h] of Object.entries(pins)) assert.equal(crypto.createHash('sha256').update(grab(idx, sig)).digest('hex').slice(0, 16), h, sig);
 });
 test('the Hub review card never puts customer price, markup or margin on screen', () => {
