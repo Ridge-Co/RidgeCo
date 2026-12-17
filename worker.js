@@ -29476,8 +29476,11 @@ const QUEUE_DEPLOY_GRACE_MS = 30 * 60000;
 const QUEUE_DEPLOY_MARK = 'deploy-missing reported';
 const QUEUE_STAGE_LOG_MAX = 6000;
 const QUEUE_BULK_MAX = 40;
-const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note'];
-const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason'];          // Brett only: snooze needs days, drop needs a reason
+// Queue v3: kind / plain_impact / merge_result / pr_verdict / overlap_verdict can be written by the queue and broker tokens too (they report back what
+// they found); merge_requested is Brett's tap and nobody else's.
+const QUEUE_KINDS = ['proposal', 'brief', 'plan', 'pr', 'switch_on', 'branch'];
+const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict'];
+const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
 const QUEUE_BLOCKED_ON = ['brett', 'build', 'external'];
 // A token (build session) may only move rows that Brett already approved, and never into review / snoozed / dropped: those are his calls.
 const QUEUE_TOKEN_FROM = ['approved', 'queued', 'building', 'pr_open', 'merged', 'live', 'blocked'];
