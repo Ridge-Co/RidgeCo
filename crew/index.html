@@ -191,6 +191,7 @@ function render(){
   if (!s) { main.innerHTML = h + '<div class="card rc-empty">' + esc(t('none_other', { site: '' })) + '</div>'; return; }
   if (S.tab === 'today') h += renderToday(s);
   else if (S.tab === 'info') h += renderInfo(s);
+  else if (S.tab === 'stock') h += renderStock(s);
   else h += renderSchedule(s);
   main.innerHTML = h;
 }
