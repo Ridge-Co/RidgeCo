@@ -30550,6 +30550,98 @@ async function selftestRunSlice(env, today, opts) {
   return res;
 }
 
+// ── Deploy-time golden-set gate (queue #57, Dec 16 2026) ─────────────────────────────────────────────────
+// After worker.js reaches main and Cloudflare deploys it, .github/workflows/deploy-gate.yml calls POST /selftest/deploy-gate until the
+// whole self-test (the same endpoint + golden checks the daily run uses) has run against the NEW code. It records ONE Deploy_Gate_Log row
+// and ONE Ops_Telemetry row (Job_Type deploy_gate; Success FALSE reaches Needs Attention through the failure ledger). It NEVER writes
+// Selftest_Results (that would make the daily 7am run think it already ran) and NEVER emails the daily digest. Its progress lives in
+// its own Config row so it cannot corrupt the daily run's slices. Read-only against production data; it only appends to its own new tab.
+const DEPLOY_GATE_PROGRESS_KEY = 'deploy_gate_progress';
+const DEPLOY_GATE_TAB = 'Deploy_Gate_Log';
+const DEPLOY_GATE_COLS = ['ID', 'Timestamp', 'Version', 'Version_ID', 'Deployed_At', 'Commit', 'Verdict', 'Total_Checks', 'Passed', 'Failed', 'Failures_JSON', 'Run_URL', 'Notes'];
+const DEPLOY_GATE_RETRY_WAIT_MS = 3000;
+const DEPLOY_GATE_REASON_MAX = 200;
+// PURE. Google Sheets quota / 429 / timeout trouble is "could not tell", not a regression (gate C5: UNKNOWN on purpose).
+function deployGateIsTransient(reason) {
+  return /quota|\b429\b|rate.?limit|too many requests|resource.?exhausted|time[ds]?[ -]?out|timeout/i.test(String(reason == null ? '' : reason));
+}
+// PURE. GREEN = nothing failed; UNKNOWN = it failed ONLY for transient reasons (after the retry); RED = a real failure.
+function deployGateVerdict(agg) {
+  const failures = (agg && agg.failures) || [];
+  if (!failures.length) return 'GREEN';
+  return failures.every(f => deployGateIsTransient(f && f.reason)) ? 'UNKNOWN' : 'RED';
+}
+// PURE. Names + short reasons only (no rows of tenant / owner / vendor data).
+function deployGateShortFailures(failures) {
+  return (failures || []).map(f => ({ name: String((f && f.name) || '?'), reason: String((f && f.reason) || '').slice(0, DEPLOY_GATE_REASON_MAX) }));
+}
+// Appends ONE row to the new, isolated Deploy_Gate_Log tab. THROWS on failure (the caller surfaces it; nothing is swallowed).
+async function deployGateRecord(env, rec) {
+  await ensureTab(env, DEPLOY_GATE_TAB, DEPLOY_GATE_COLS);
+  await ensureColumns(env, DEPLOY_GATE_TAB, DEPLOY_GATE_COLS);
+  await addRow(env, DEPLOY_GATE_TAB, {
+    Timestamp: new Date().toISOString(), Version: rec.version || '', Version_ID: rec.version_id || '', Deployed_At: rec.deployed_at || '',
+    Commit: rec.commit || '', Verdict: rec.verdict, Total_Checks: String(rec.total), Passed: String(rec.passed), Failed: String(rec.failed),
+    Failures_JSON: JSON.stringify(deployGateShortFailures(rec.failures)), Run_URL: rec.run_url || '', Notes: rec.notes || '',
+  });
+  return true;
+}
+// POST /selftest/deploy-gate?token=...  body { run_key, commit?, run_url? }. One call = one slice (about 30 s); the caller repeats until
+// the answer is not `partial`. hooks (tests only): read, write, slice (extra selftestRunSlice opts), record, sleep.
+async function selfTestDeployGate(env, url, body, hooks) {
+  hooks = hooks || {};
+  const want = env.SELFTEST_TOKEN;
+  if (!want) return json({ error: 'SELFTEST_TOKEN not configured on this Worker', configured: false }, 503);
+  const got = url.searchParams.get('token') || '';
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  body = body || {};
+  const runKey = String(body.run_key == null ? '' : body.run_key).trim();
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(runKey)) return json({ error: 'run_key required (the GitHub run id)' }, 400);
+  const ver = buildVersion(env);
+  const sleep = hooks.sleep || ((ms) => new Promise(r => setTimeout(r, ms)));
+  const rawRead = hooks.read || (() => selftestReadProgress(env, DEPLOY_GATE_PROGRESS_KEY));
+  const rawWrite = hooks.write || ((p) => selftestWriteProgress(env, p, DEPLOY_GATE_PROGRESS_KEY));
+  const stored = await rawRead();   // a read failure throws -> 500, never a silent pass
+  // A NEWER run (higher GitHub run id) already owns the progress row for this deploy: this older run steps aside and the caller exits neutral.
+  if (stored && String(stored.date) !== runKey && Number(runKey) < Number(stored.date) && (!stored.version_id || !ver.version_id || stored.version_id === ver.version_id)) {
+    return json({ ok: true, superseded: true, run_key: runKey, newer_run_key: String(stored.date) });
+  }
+  // A different deployed version than the one the stored progress was started on = the code under test changed: start fresh.
+  const read = async () => { const p = await rawRead(); return (p && p.version_id && ver.version_id && p.version_id !== ver.version_id) ? null : p; };
+  const write = (p) => { p.version_id = ver.version_id; p.version = ver.version; p.commit = String(body.commit || '').slice(0, 64); return rawWrite(p); };
+  const runOne = async (c) => {
+    let r = await selftestRunOneEndpointCheck(env, c);
+    if (!r.ok && deployGateIsTransient(r.reason)) { await sleep(DEPLOY_GATE_RETRY_WAIT_MS); r = Object.assign(await selftestRunOneEndpointCheck(env, c), { retried: true }); }   // retry just that one check
+    return r;
+  };
+  const golden = async () => {
+    const first = await selftestRunGoldenChecks(env);
+    if (!first.some(r => !r.ok && deployGateIsTransient(r.reason))) return first;
+    await sleep(DEPLOY_GATE_RETRY_WAIT_MS);
+    const second = await selftestRunGoldenChecks(env);
+    return first.map(r => (!r.ok && deployGateIsTransient(r.reason)) ? (second.find(x => x.name === r.name) || r) : r);   // retry only the transient ones
+  };
+  const res = await selftestRunSlice(env, runKey, Object.assign({
+    progress: { read, write }, runOne, golden,
+    finish: { deliver: false, trigger: 'deploy', record: false, verdictOf: deployGateVerdict, deployVersion: ver.version },
+  }, hooks.slice || {}));
+  if (res.partial) return json({ ok: true, partial: true, run_key: runKey, progress: res.progress });
+  if (res.skipped) { const p = await read(); return json({ ok: true, skipped: true, run_key: runKey, reason: res.reason, verdict: (p && p.summary && p.summary.verdict) || null }); }
+  const errors = (res.errors || []).slice();
+  const failures = deployGateShortFailures(res.failures);
+  const verdict = res.verdict || deployGateVerdict({ failures });
+  try {
+    await (hooks.record || deployGateRecord)(env, {
+      version: ver.version, version_id: ver.version_id, deployed_at: ver.deployed_at, commit: String(body.commit || '').slice(0, 64), verdict,
+      total: res.total, passed: res.passed, failed: res.failed, failures, run_url: String(body.run_url || '').slice(0, 300),
+      notes: verdict === 'UNKNOWN' ? 'only Google Sheets quota / timeout trouble; re-run from the Actions tab' : '',
+    });
+  } catch (e) { errors.push({ step: 'deploy_gate_record', error: 'the gate ran but its Deploy_Gate_Log row did not save: ' + schedErrText(e) }); }
+  return json({ ok: errors.length === 0, total: res.total, passed: res.passed, failed: res.failed, failures, version: ver.version, version_id: ver.version_id, verdict, errors }, errors.length ? 500 : 200);
+}
+
 // POST /selftest {deliver?} — auto-verification pass, on demand. Gated EXACTLY like /ops-review:
 // no PUBLIC_PATHS entry, no narrow token — the full admin secret only (see the top auth gate).
 // Same deliver convention as /ops-review too: manual/on-demand calls default deliver:false so
