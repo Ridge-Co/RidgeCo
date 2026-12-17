@@ -56,6 +56,7 @@ function makeWorld(opts) {
     normalizePhone: p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : (d.length === 11 && d[0] === '1' ? '+' + d : ''); },
     inspRandToken: n => 'tok' + Math.random().toString(36).slice(2).padEnd(30, 'x'),
     _utf8B64url: s => Buffer.from(s, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+    crewSwitchOn: async () => false, crewForgetStr: async () => null,   // Crew Pages (Dec 17 2026): the crew store lives outside the STR block
     BUILD_VERSION: 'test', PORTAL_BASE: 'https://portal.test', CORS: {},
     fetch: async (url, init) => {
       if (W.failCal) return new Response('boom', { status: 500 });
