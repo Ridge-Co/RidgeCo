@@ -29994,7 +29994,7 @@ async function opsQueueRiskCheck(env, body) {
       out.row_updated = Object.keys(upd).length > 0; out.risk_checked_stamped = stamp;
     } catch (e) {
       out.row_updated = false; out.row_error = String((e && e.message) || e).slice(0, 200);
-      await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_risk_reason_write', ref: 'queue#' + String(b.id), severity: 'P2', message: 'The built-change check said GATED for queue row #' + String(b.id) + ' but saving the reason failed: ' + out.row_error });
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_risk_reason_write', ref: 'queue#' + String(b.id), severity: 'P2', message: 'The built-change check ran for queue row #' + String(b.id) + ' but saving the result failed: ' + out.row_error });
     }
   }
   return json(out);
