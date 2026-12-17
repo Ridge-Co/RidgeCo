@@ -29486,7 +29486,7 @@ async function opsQueueSync(env, body, opts) {
       if (!pr) { ghTried++; pr = await ghPublicJson('/pulls/' + n, env); }
       const next = prStateToBuildState(pr);
       const fields = {};
-      if (String(r.PR_Number || '') !== n) fields.PR_Number = n;
+      if (String(r.PR_Number || '') !== n) { fields.PR_Number = n; if (String(r.Risk_Checked_At || r.Risk_Checked_Head || '').trim()) { fields.Risk_Checked_At = ''; fields.Risk_Checked_Head = ''; } }
       if (next && next !== String(r.Build_State || '')) { fields.Build_State = next; fields.Build_Updated = nowIso; }
       if (next === 'live' && String(r.Status || '').toLowerCase() !== 'done') fields.Status = 'done';
       Object.assign(fields, queueSyncStageFields(r, next, pr, n, _nowMs));   // Queue v2: Stage moves in step with Status / Build_State
