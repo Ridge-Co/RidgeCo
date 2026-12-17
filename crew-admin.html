@@ -111,6 +111,7 @@ function render(){
   if (TAB === 'people') h += renderPeople();
   else if (TAB === 'sites') h += renderSites();
   else if (TAB === 'info') h += renderInfo();
+  else if (TAB === 'stock') h += renderStock();
   else { h += '<div class="card rc-loading">Loading the code-view log…</div>'; loadLog(); }
   $('view').innerHTML = h;
 }
