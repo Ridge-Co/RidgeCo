@@ -29563,7 +29563,9 @@ const QUEUE_RISK_RULES = [
   { key: 'sheetops', why: 'runs against the live Sheet', plain: 'runs against the live Sheet',
     path: /(^|\/)context\/sheet-ops\//, text: /(?!)/ },
   { key: 'script', why: 'changes a script or workflow that runs on its own', plain: 'changes a script or workflow that runs on its own',
-    path: /(^|\/)(\.github|context)\/.*\.(py|sh|ya?ml)$/i, text: /(?!)/ },
+    path: /\.(py|sh)$|(^|\/)(\.github|context)\/.*\.ya?ml$/i, text: /(?!)/ },
+  { key: 'config', why: 'changes a live Hub setting', plain: 'changes a live Hub setting',
+    path: /(?!)/, diff: /\bsetConfig\w*\s*\x28|\b\w*(?:updaterow|addrow|appendrow|insertrow|deleterow|sheetsupdate|sheetsappend|batchupdate|sheetsrequest|writerow|saverow)\w*\s*\x28[^\n]*['"`]Config['"`]/i, text: /(?!)/ },
 ];
 
 // PURE — classify a PR by its changed file paths and changed lines. Anything a rule hits is FORCED to GATED with the reason stated;
