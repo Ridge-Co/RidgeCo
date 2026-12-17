@@ -29568,12 +29568,13 @@ const QUEUE_RISK_RULES = [
 // PURE — classify a PR by its changed file paths and changed lines. Anything a rule hits is FORCED to GATED with the reason stated;
 // a SAFE label never overrides that. Fail-closed: nothing to read, a code file with no diff given, or a diff GitHub left out, is GATED too.
 // input: { files: ['a.js', …] or [{ filename, patch, patch_missing }], diff: 'unified diff text', label: 'SAFE' | 'GATED' }
-// Queue v3: the label alone no longer matters when it is blank (queue rows default SAFE); the hit rules still force GATED.
+// Queue v3: a blank label counts as SAFE (queue rows default SAFE); the hit rules still force GATED. Returns also `plain` (plain-words reason).
 function queueRiskGuard(input) {
   const inp = input || {}, reasons = [], seen = new Set();
-  const add = (rule, where) => { if (!seen.has(rule.key)) { seen.add(rule.key); reasons.push({ rule: rule.key, why: rule.why, where }); } };
-  const isDoc = (name) => /\.(md|txt)$/i.test(name) || /(^|\/)(test|tests|context|docs)\//i.test(name);
+  const add = (rule, where, match) => { if (!seen.has(rule.key)) { seen.add(rule.key); reasons.push({ rule: rule.key, why: rule.why, plain: rule.plain || rule.why, where, match: match || '' }); } };
+  const isDoc = (name) => /\.(md|txt)$/i.test(name) || /^test\/[^\/]*\.test\.mjs$/.test(name) || /^test\/fixtures\/.*\.diff$/.test(name);
   const isHtml = (name) => /\.html?$/i.test(name);
+  const isCode = (name) => /\.(m?js|cjs|ts|html?|gs|toml|ya?ml|json|css|py|sh)$/i.test(name);
   // changed (+ / -) lines of one file's patch; text that is not a diff at all is read whole (never skipped)
   const changedOf = (t) => {
     const all = String(t || '').split('\n'), ch = all.filter(l => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l));
