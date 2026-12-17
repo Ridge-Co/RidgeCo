@@ -27,6 +27,7 @@ const TOOLS = {
   'command-center': "window.open('command-center.html','_blank')",
   'tasks-manager': "window.open('https://script.google.com/a/macros/bmoremanagement.com/s/AKfycbw9-FjmVfm86mQpzjvTDzrnHOy1HGCGvR4MIVBbEK6yHiYOoIaK1PQ0MWDCzhCEWLpT/exec','_blank')",
   'brettos-tasks-sheet': "window.open('https://docs.google.com/spreadsheets/d/1X2oYjDfnGzJWDI84e1t4p7cbt9iWxq5qbPmNFI9auuA/edit','_blank')",
+  'hub-sheet': "window.open('https://docs.google.com/spreadsheets/d/1KggRJBeJg6WDElisEQmAEsmB0hXtoNBIYWbOMFCd4S4/edit','_blank')",
   'proposals': "window.open('proposals.html','_blank')",
   'deliveries': "window.open('deliveries.html','_blank')",
   'tenant-wo-access': "window.open('tenant-wo-access.html','_blank')",
