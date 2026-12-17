@@ -28545,6 +28545,7 @@ async function opsQueueUpdate(env, body) {
   if (body && body.risk_class !== undefined && body.risk_class !== null && body.risk_class !== '') {
     fields.Risk_Class = queueResolveRisk(body.risk_class).risk;   // Queue v3: SAFE or AUTO = SAFE; anything else (GATED, misspelt) = GATED
   }
+  if (fields.PR_Number !== undefined) { fields.Risk_Checked_At = ''; fields.Risk_Checked_Head = ''; }   // Queue v3: a different PR means the built change was never checked
   return await updateRow(env, OPS_QUEUE_TAB, id, fields);
 }
 
