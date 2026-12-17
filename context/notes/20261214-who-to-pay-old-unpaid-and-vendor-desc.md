@@ -26,6 +26,15 @@ Left open (not in this PR):
   Invoice_Description first). Wording fixes therefore go on the bill's Invoice_Description. A proper "edit invoice wording" button is a follow-up.
 - No way to split one flat vendor bill into two priced customer invoice lines (Brett wants WO-1007 split 60/40 sink vs dryer).
 
+## Pre-build gate
+Shapes: `list` `endpoint` `ui`. GATED (reads QuickBooks for Who To Pay), so Brett merges. Defaults taken: nothing fails silently (unchanged
+error paths in qbPayables; empty description renders nothing), no new columns, no backfill, escaped output (renderVendorText). Gap: no edit control
+for the invoice wording (listed under Left open). Dec 17: rebased onto main by update-branch; the #738 pins in test/vendor-invoice-v2-hub.test.mjs
+re-pinned to this PR's versions of the four functions.
+
+## Late requests
+None.
+
 ## FEATURE_LOG
 **[FL-20261214-who-to-pay-old-unpaid]** qbPayables candidate filter: inside the `days` window as before; outside it, a row is kept unless
 its saved Payable_State is `vendor paid` or `nothing to pay` (case-insensitive). Active FALSE and rows without QB_Invoice_ID stay excluded.
