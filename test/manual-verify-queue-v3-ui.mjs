@@ -183,7 +183,12 @@ const counts = (page) => page.locator('.layout .main .grp .count').allTextConten
     await m106.locator('.flag [data-act=cancelmerge]').tap();
     await page.waitForFunction(() => document.querySelector('.layout .main .item[data-id="106"] [data-act=merge]'));
     ok(JSON.stringify(lastPost(st)) === JSON.stringify({ id: '106', merge_requested: false }), 'Cancel posts merge_requested:false and the Merge button comes back');
-    ok(/Merge requested — merges within about 15 minutes/.test(await item(page, '117').textContent()), 'a row that already has Merge_Requested_At shows the requested note');
+    ok(/Merge requested\. It goes through once the merge helper runs/.test(await item(page, '117').textContent()) && !/15 minutes/.test(await page.locator('body').textContent()), 'a row that already has Merge_Requested_At shows the requested note, with no 15-minute promise');
+    ok(/Merge request waiting over an hour/.test(await item(page, '122').textContent()) && (await item(page, '122').locator('[data-act=cancelmerge]').count()) >= 1, 'a merge request older than an hour shows the amber waiting line with Cancel');
+    ok(/Marked gated \(no reason recorded\)/.test(await item(page, '122').textContent()), 'a gated row with no Risk_Reason says so instead of a generic money sentence');
+    await item(page, '122').locator('.ctitle').tap();
+    ok(/Needs updating to the latest code first\. main moved\./.test(await item(page, '122').locator('.detail').textContent()) && (await item(page, '122').locator('[data-act=merge]').count()) === 0, 'detail shows the plain verdict, and the Merge button appears once (not again inside the open card)');
+    await item(page, '122').locator('.ctitle').tap();
     ok(/The merge did not go through: The branch is behind main\. It needs a check first\./.test(await item(page, '118').textContent()) && (await item(page, '118').locator('.flag.red,.flag.amber').count()) >= 1, 'a Merge_Result is shown in plain words in a red or amber box');
     ok((await page.locator('.layout .main .grp[data-g=decide] .item').evaluateAll(els => els.map(e => e.dataset.id).sort().join())) === '105,107,118,122', 'Decide holds the blocked-on-you row, the stuck row, the refused merge and the merge request waiting over an hour');
     await item(page, '121').locator('.ctitle').tap();
