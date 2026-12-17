@@ -375,7 +375,7 @@ r = await L.opsQueueRiskCheck({}, { pr_number: 602, label: 'SAFE' });
 ok(r.body.risk === 'GATED' && r.body.reasons.some(x => x.rule === 'unreadable'), 'risk-check: worker.js with no readable diff is GATED');
 r = await L.opsQueueRiskCheck({}, { pr_number: 603, label: 'SAFE' });
 ok(r.status === 503 && r.body.ok === false && r.body.risk === 'GATED' && /treated as GATED/.test(r.body.error), 'risk-check: if GitHub cannot be read the answer is GATED, not a guess');
-r = await L.opsQueueRiskCheck({}, { files: ['proposals.html'], label: 'SAFE', title: 'Fix invoice totals' });
+r = await L.opsQueueRiskCheck({}, { files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }], label: 'SAFE', title: 'Fix invoice totals' });
 ok(r.body.risk === 'SAFE' && r.body.text_check.hit === true, 'risk-check: files can be passed directly; wording is reported separately');
 ok((await L.opsQueueRiskCheck({}, { pr: 5 })).status === 400 && (await L.opsQueueRiskCheck({}, { pr_number: 'x' })).status === 400, 'risk-check: unknown fields and bad PR numbers are refused');
 
