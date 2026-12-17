@@ -519,7 +519,7 @@ function mergeBlock(x,inline){
     const vw=VERDICT_WORDS[String(v.verdict)];
     d+='<div class="flag '+(v.verdict==='ready'?'green':'amber')+'">'+h(vw)+(v.reason?'. '+h(v.reason):'')+'</div>';
   }
-  d+='<div class="row">'+(mergeRequested(x)?'':'<button type="button" class="btn go" data-act="merge">Merge</button>')
+  d+='<div class="row">'+((mergeRequested(x)||inline)?'':'<button type="button" class="btn go" data-act="merge">Merge</button>')
     +'<a class="btn ghost" href="'+h(prUrl(x))+'" target="_blank" rel="noopener">Open PR</a></div>';
   return d;
 }
