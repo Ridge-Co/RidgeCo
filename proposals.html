@@ -516,10 +516,9 @@ function mergeBlock(x,inline){
   if(inline) d+='<p class="what"><b>What changes when you merge:</b> '+h(plainImpact(x)||'Not written yet. Open Details.')+'</p>';
   if(!hasPr(x)) return d+'<div class="flag amber">This item has no PR number yet, so there is nothing to merge.</div>';
   const v=verdictOf(x);
-  if(v&&v.bad) d+='<div class="flag amber">The saved check result for this PR could not be read.</div>';
-  else if(v&&(v.verdict||v.reason||v.plain_reason)){
-    const green=/^(green|ok|pass|passed|good)/i.test(String(v.verdict||''));
-    d+='<div class="flag '+(green?'green':'amber')+'">'+(green?'Check passed':'Check needs a look')+(v.reason||v.plain_reason?': '+h(v.reason||v.plain_reason):'')+'</div>';
+  if(v&&VERDICT_WORDS[String(v.verdict||'')]){
+    const vw=VERDICT_WORDS[String(v.verdict)];
+    d+='<div class="flag '+(v.verdict==='ready'?'green':'amber')+'">'+h(vw)+(v.reason?'. '+h(v.reason):'')+'</div>';
   }
   d+='<div class="row">'+(mergeRequested(x)?'':'<button type="button" class="btn go" data-act="merge">Merge</button>')
     +'<a class="btn ghost" href="'+h(prUrl(x))+'" target="_blank" rel="noopener">Open PR</a></div>';
