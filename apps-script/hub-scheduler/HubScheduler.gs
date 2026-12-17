@@ -1613,3 +1613,10 @@ function removeScheduler() {
   Logger.log('Deleted ' + n + ' timer(s). The scheduler is now OFF: no quiet-hours releases, reminders, daily jobs, reports, GitHub checks or Worker calls will run until you run approveAndStart again.');
   Logger.log('To remove it completely: also delete this Apps Script project, and delete the "' + TOKEN_KEY + '" row in the Hub Config sheet.');
 }
+
+
+/** Re-asks Google for every permission in appsscript.json that has not been granted yet (granular consent lets people untick boxes). Run it from the editor when schedSetupInfo says a permission is missing. */
+function grantPlaylistPermissions() {
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
+  Logger.log('All permissions in appsscript.json are granted. Now run schedSetupInfo.');
+}
