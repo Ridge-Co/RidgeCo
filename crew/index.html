@@ -42,6 +42,7 @@
   .tabs button:focus-visible,.rc-btn:focus-visible{outline:2px solid var(--rc-accent);outline-offset:2px}
   .dates li{padding:var(--rc-s2) 0;border-bottom:1px solid var(--rc-border);list-style:none}
   .dates{margin:0;padding:0}
+  .search{width:100%;box-sizing:border-box;min-height:48px;font-size:var(--rc-fs-input);border:1px solid var(--rc-border);border-radius:var(--rc-radius);padding:0 var(--rc-s3);background:var(--rc-surface);color:var(--rc-text)}
   .pin{font-size:var(--rc-fs-xl);letter-spacing:8px;text-align:center;width:100%;min-height:56px;border:1px solid var(--rc-border);border-radius:var(--rc-radius);font-family:var(--rc-font-mono)}
   .full{max-width:640px;margin:48px auto;padding:var(--rc-s4);font-size:var(--rc-fs-md);text-align:center}
   @media (min-width:700px){.top .in,.main,.tabs .in{max-width:900px}.info-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--rc-s3)}.info-grid .card{margin:0}}
@@ -81,7 +82,8 @@ var STRINGS = {
     info_empty: 'Brett hasn’t added the storage spots for this place yet.',
     my_dates: 'Your cleaning dates', no_dates: 'You have no cleaning dates in the coming weeks.', kind_checkout: 'Checkout clean', kind_prearrival: 'Work day (no guests since last clean)',
     full_schedule: 'Open the full schedule', full_schedule_hint: 'Offers, backup days, marking yourself out and cancelling are on the full schedule page.',
-    sched_none: 'Scheduling for this place isn’t on the crew page yet.', not_saved: 'Not saved. {why}', try_signal: 'Check your signal and try again.'
+    sched_none: 'Scheduling for this place isn’t on the crew page yet.',
+    search_label: 'Search where things are', search_ph: 'Search, e.g. toilet paper', search_none: 'Nothing matches “{q}”. Try a shorter word, or text Brett.', search_one: '1 place has it:', search_many: '{n} places have it:', not_saved: 'Not saved. {why}', try_signal: 'Check your signal and try again.'
   }
 };
 var LANG = 'en';
@@ -92,7 +94,7 @@ var Q = new URLSearchParams(location.search);
 var WORKER = /^https:\/\/maintenance-hub-staging\.[a-z0-9-]+\.workers\.dev$/.test(Q.get('api') || '') ? Q.get('api') : 'https://maintenance-hub.brett-2f8.workers.dev';
 var K = Q.get('k') || '';
 var CACHE_KEY = 'crew_page_v1_' + K.slice(-8);
-var S = { data: null, tab: 'today', site: 0, err: '', fatal: false, offlineAt: '', codes: null, codesTimer: null };
+var S = { q: '', data: null, tab: 'today', site: 0, err: '', fatal: false, offlineAt: '', codes: null, codesTimer: null };
 
 function esc(s){ return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 function $(id){ return document.getElementById(id); }
@@ -192,14 +194,29 @@ function renderToday(s){
   return h + codesBlock(s);
 }
 
-function renderInfo(s){
-  var h = codesBlock(s);
-  if (!s.locations.length) return h + '<div class="card rc-empty">' + esc(t('info_empty')) + '</div>';
-  return h + '<div class="info-grid">' + s.locations.map(function(l){
+// Search (Dec 17 2026, Brett): type "toilet paper" and see every spot that holds it. Matches every word, in any order, against the
+// spot's name and what's in it. Phase 1b adds stock items (how many to keep, where they're used, when to reorder) to the same search.
+function crewMatch(l, q){
+  var words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean); if (!words.length) return true;
+  var hay = (l.name + ' ' + (l.contents || '')).toLowerCase();
+  return words.every(function(w){ return hay.indexOf(w) >= 0 || (w.length > 3 && /s$/.test(w) && hay.indexOf(w.slice(0, -1)) >= 0); });
+}
+function locCards(s){
+  var list = s.locations.filter(function(l){ return crewMatch(l, S.q); });
+  if (!list.length) return '<div class="card rc-empty">' + esc(t('search_none', { q: S.q })) + '</div>';
+  return (S.q ? '<p class="muted" style="margin:0 0 8px">' + esc(t(list.length === 1 ? 'search_one' : 'search_many', { n: list.length })) + '</p>' : '') +
+    '<div class="info-grid">' + list.map(function(l){
     return '<div class="card loc"><div class="row"><h3>' + esc(l.name) + '</h3>' + (l.has_code && s.codes !== 'never' ? '<span class="lockchip">' + esc(t('code_behind')) + '</span>' : '') + '</div>' +
       (l.contents ? '<div class="contents">' + esc(l.contents) + '</div>' : '') +
       (l.photo_url && /^https:\/\//.test(l.photo_url) ? '<img src="' + esc(l.photo_url) + '" alt="' + esc(l.name) + '" loading="lazy">' : '') + '</div>';
   }).join('') + '</div>';
+}
+function renderInfo(s){
+  var h = codesBlock(s);
+  if (!s.locations.length) return h + '<div class="card rc-empty">' + esc(t('info_empty')) + '</div>';
+  return h + '<div class="rc-field" style="margin-bottom:12px"><label for="crew-q" class="rc-sr">' + esc(t('search_label')) + '</label>' +
+    '<input id="crew-q" class="search" type="search" autocomplete="off" placeholder="' + esc(t('search_ph')) + '" value="' + esc(S.q) + '"></div>' +
+    '<div id="loc-list">' + locCards(s) + '</div>';
 }
 
 function renderSchedule(s){
@@ -255,6 +272,8 @@ document.addEventListener('click', function(ev){
   else if (a === 'hide-codes') hideCodes();
 });
 document.addEventListener('change', function(ev){ if (ev.target && ev.target.id === 'sitepick') { S.site = Number(ev.target.value) || 0; S.codes = null; render(); } });
+// Only the list redraws while typing, so the search box keeps focus and the keyboard stays up.
+document.addEventListener('input', function(ev){ if (ev.target && ev.target.id === 'crew-q') { S.q = ev.target.value; var s = site(), box = $('loc-list'); if (s && box) box.innerHTML = locCards(s); } });
 document.addEventListener('visibilitychange', function(){ if (document.hidden && S.codes) hideCodes(); });   // codes never sit on a screen in a pocket
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function(e){ report('sw_register', e); });
 load();
