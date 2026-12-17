@@ -937,6 +937,7 @@ const _hubWorkerCore = {
         if (path === '/wo/shared/bill')           return await woSharedBill(env, body);
         if (path === '/wo/shared/bill-extract')   return await woSharedBillExtract(env, body);
         if (path === '/selftest/invoice-extract') return await selfTestInvoiceExtract(env, body);
+        if (path === '/selftest/ai-eval')         return await selfTestAiEval(env, body);
         if (path === '/wo/shared/receipt')        return await woSharedReceipt(env, body);
         if (path === '/wo/shared/note')           return await woSharedNote(env, body);
         if (path === '/wo/shared/checklist')      return await woSharedChecklist(env, body);
