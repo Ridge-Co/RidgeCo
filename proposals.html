@@ -351,7 +351,7 @@ function needsGroup(x){
   const s=x._stage;
   if(s==='dropped'||s==='live'||s==='done'||s==='snoozed'||x._group==='snoozedlist') return '';
   if(x._kind==='switch_on') return 'turnon';
-  if(s==='pr_open') return String(x.Merge_Result||'').trim()?'decide':'merge';
+  if(s==='pr_open') return (String(x.Merge_Result||'').trim()||staleMerge(x))?'decide':'merge';
   if(String(x.Merge_Result||'').trim()) return 'decide';
   if(s==='blocked'&&onBrett(x)) return 'decide';
   if(x._stuck) return 'decide';
