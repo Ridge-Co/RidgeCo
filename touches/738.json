@@ -2,9 +2,9 @@
  "pr": "738",
  "head_ref": "fix/who-to-pay-old-unpaid-and-vendor-desc",
  "base_ref": "main",
- "base_sha": "112ecd94f66f257e7417ff392d12f4607a6d0b09",
- "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
- "merge_base": "112ecd94f66f257e7417ff392d12f4607a6d0b09",
+ "base_sha": "88962e483f6614fa83a7339b58f8fd5621478426",
+ "head_sha": "fd11fa09a354ed2782b1f285cb75606c2814e3d3",
+ "merge_base": "88962e483f6614fa83a7339b58f8fd5621478426",
  "files": [
   {
    "path": "context/notes/20261214-who-to-pay-old-unpaid-and-vendor-desc.md",
@@ -21,12 +21,12 @@
      "qualified": "invRefreshMemoDefault",
      "kind": "function",
      "old_lines": [
-      11174,
-      11187
+      11207,
+      11220
      ],
      "new_lines": [
-      11175,
-      11193
+      11208,
+      11226
      ]
     },
     {
@@ -34,32 +34,32 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      18776,
-      18781
+      19147,
+      19152
      ]
     },
     {
      "qualified": "openWODetail",
      "kind": "function",
      "old_lines": [
-      2954,
-      3439
+      2962,
+      3447
      ],
      "new_lines": [
-      2954,
-      3440
+      2962,
+      3448
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 3129,
-       "end": 3129
+       "start": 3137,
+       "end": 3137
       },
       {
        "side": "new",
-       "start": 3130,
-       "end": 3130
+       "start": 3138,
+       "end": 3138
       }
      ]
     },
@@ -67,24 +67,24 @@
      "qualified": "renderIRCard",
      "kind": "function",
      "old_lines": [
-      13770,
-      14023
+      13834,
+      14087
      ],
      "new_lines": [
-      13776,
-      14032
+      13840,
+      14096
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 13801,
-       "end": 13801
+       "start": 13865,
+       "end": 13865
       },
       {
        "side": "new",
-       "start": 13808,
-       "end": 13810
+       "start": 13872,
+       "end": 13874
       }
      ]
     },
@@ -92,12 +92,12 @@
      "qualified": "voidVendorBill",
      "kind": "function",
      "old_lines": [
-      18398,
-      18449
+      18769,
+      18820
      ],
      "new_lines": [
-      18407,
-      18459
+      18778,
+      18830
      ]
     }
    ]
@@ -117,34 +117,34 @@
      "qualified": "qbPayables",
      "kind": "function",
      "old_lines": [
-      38768,
-      39078
+      39551,
+      39861
      ],
      "new_lines": [
-      38768,
-      39085
+      39551,
+      39868
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 38831,
-       "end": 38831
+       "start": 39614,
+       "end": 39614
       },
       {
        "side": "new",
-       "start": 38832,
-       "end": 38837
+       "start": 39615,
+       "end": 39620
       },
       {
        "side": "old",
-       "start": 38836,
-       "end": 38836
+       "start": 39619,
+       "end": 39619
       },
       {
        "side": "new",
-       "start": 38842,
-       "end": 38843
+       "start": 39625,
+       "end": 39626
       }
      ]
     }
@@ -154,68 +154,8 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
-   "number": 735,
-   "head_sha": "b51b95558b4a928ba942dae99a5ad72da48af833",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 734,
-   "head_sha": "204a145c63e11ea72f474eeb66b3d224fde8155d",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 733,
-   "head_sha": "ce4f80d8e76f630f774ac6d2a95b7dfc02a93063",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 732,
-   "head_sha": "c7760681196300add98293c67590c7a21fd2be87",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 730,
-   "head_sha": "f6c2971ee0d792530573783c12f363fc098c8fb2",
-   "conflicted_files": [
-    "apps-script/hub-scheduler/HubScheduler.gs",
-    "test/no-cron-anywhere.test.mjs",
-    "test/scheduler.test.mjs",
-    "worker.js"
-   ],
-   "conflicted_with_main": [
-    "apps-script/hub-scheduler/HubScheduler.gs",
-    "test/no-cron-anywhere.test.mjs",
-    "test/scheduler.test.mjs",
-    "worker.js"
-   ],
-   "result": "pre_existing",
-   "caused_by_this_pr": [
-    "worker.js"
-   ]
-  },
-  {
-   "number": 728,
-   "head_sha": "c01ac76e4efff0e9d038797ecf80186fd052d8c8",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 717,
-   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "number": 752,
+   "head_sha": "f93eb0b93500d7ec4289a17971d64bfcde440deb",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -223,5 +163,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-14T23:32:03.956Z"
+ "built_at": "2026-12-17T20:06:50.055Z"
 }
