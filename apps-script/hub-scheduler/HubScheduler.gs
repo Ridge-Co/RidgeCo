@@ -124,6 +124,7 @@ var JOBS = [
   { name: 'ci_doc_audit',         run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'doc-audit.yml',        ref: 'main', at: '09:00',               enabled: true, what: 'Flags commits that landed with no FEATURE_LOG entry.' },
   { name: 'ci_drift_check',       run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'drift-check.yml',      ref: 'main', at: '07:45',               enabled: true, what: 'Opens an issue if the staging branch differs from main with no explanation.' },
   { name: 'ci_selftest_invoice',  run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'selftest-invoice.yml', ref: 'main', at: '08:00',               enabled: true, what: 'Daily invoice-OCR canary: one real Claude vision call against the live Hub.' },
+  { name: 'ci_portal_smoke',      run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'portal-smoke.yml',     ref: 'main', at: '05:30',               enabled: false, what: 'Nightly phone-size browser check of the portals (tenant page first): staging sign-in + list with TEST data, production look-only. Needs the GitHub secret HUB_TEST_TOKEN; switch to true after adding it.' },
   { name: 'data_video_watcher',   run: 'github', repo: 'brett332/data',    workflow: 'video-watcher.yml',    ref: 'main', at: '07:30',               enabled: true, what: 'Watches the YouTube channels, summarises new videos with Gemini, saves the digests (uses paid API keys).' }
 ];
 
