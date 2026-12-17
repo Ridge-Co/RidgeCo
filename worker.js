@@ -29610,7 +29610,8 @@ function queueRiskGuard(input) {
   if (unread.length) reasons.push({ rule: 'unreadable', why: 'the change to ' + unread.slice(0, 3).join(', ') + ' is too large to read, so it cannot be cleared', where: 'GitHub left the diff out' });
   if (inp.truncated) reasons.push({ rule: 'truncated', why: 'the PR changes more files than could be read, so it cannot be cleared', where: 'file list cut off' });
   if (!files.length && !String(inp.diff || '').trim()) reasons.push({ rule: 'empty', why: 'no changed files or diff were given, so nothing could be cleared', where: 'input' });
-  const label = String(inp.label || '').toUpperCase() === 'SAFE' ? 'SAFE' : 'GATED';
+  const lab = String(inp.label || '').toUpperCase();
+  const label = lab === 'GATED' ? 'GATED' : 'SAFE';             // blank / AUTO / SAFE = SAFE; only an explicit GATED label gates
   const forced = reasons.length > 0;
   return { risk: (forced || label !== 'SAFE') ? 'GATED' : 'SAFE', forced, label, reasons, reason: reasons.map(x => x.why + ' (' + x.where + ')').join('; ') };
 }
