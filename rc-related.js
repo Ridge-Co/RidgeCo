@@ -11,6 +11,10 @@
     inspections: [
       { href: 'inspect.html', label: '📅 Scheduler' },
       { href: 'field-inspect.html', label: '📋 Field Inspection' }
+    ],
+    cleaning: [
+      { href: 'str-cleaning.html', label: '🧹 Cleaning board' },
+      { href: 'crew-admin.html', label: '👷 Crew admin' }
     ]
   };
   try {
