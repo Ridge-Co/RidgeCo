@@ -197,7 +197,7 @@ ok(p.ok && p.to === 'approved' && p.fields.Risk_Class === 'GATED' && p.fields.St
 p = plan(R.propen, { id: '1', risk_class: 'SAFE' });
 ok(p.ok && p.fields.Risk_Class === 'SAFE', 'risk can be changed at pr_open');
 p = plan(row({ Status: 'greenlit', Risk_Class: 'GATED', Title: 'TEST-Resend the tenant PIN text' }), { id: '1', risk_class: 'SAFE' });
-ok(p.ok && p.fields.Risk_Class === 'SAFE' && p.warnings.length === 1 && /still forces it to gated/.test(p.warnings[0]), 'Brett may choose SAFE on a risky-sounding row, with a warning that the file check still applies');
+ok(p.ok && p.fields.Risk_Class === 'SAFE' && p.warnings.length === 0, 'Brett may choose SAFE on a risky-sounding row, no wording warning any more (Queue v3: wording does not decide; the diff guard on the built change does)');
 p = plan(R.approved, { id: '1', pinned: true });
 ok(p.ok && p.fields.Pinned === 'TRUE' && /pinned/.test(p.log), 'pin to top');
 ok(plan(row({ Status: 'greenlit', Risk_Class: 'SAFE', Pinned: 'TRUE' }), { id: '1', pinned: false }).fields.Pinned === '', 'unpin');
