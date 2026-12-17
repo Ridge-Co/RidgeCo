@@ -497,7 +497,7 @@ function pushButton(x){
 }
 function gatedLine(x){
   if(x._stage!=='pr_open'||isSafe(x)) return '';
-  return '<div class="flag amber">'+h(GATED_LINE)+(riskReason(x)?'. '+h(riskReason(x)):'')+'</div>';
+  return '<div class="flag amber">'+(riskReason(x)?'Gated: '+h(riskReason(x)):'Marked gated (no reason recorded)')+'</div>';
 }
 function flagsOf(x){
   let f='';
