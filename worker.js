@@ -30061,7 +30061,12 @@ async function opsQueueRiskCheck(env, body) {
       await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
       const upd = {};
       let stamp = own;
-      if (own) { const qr = (await fetchTab(env, OPS_QUEUE_TAB)).find(r => String(r.ID) === String(b.id)); if (!qr || (String(qr.PR_Number || '').trim() && String(qr.PR_Number).trim() !== String(prn))) stamp = false; }
+      let head = '';
+      if (own) {
+        const qr = (await fetchTab(env, OPS_QUEUE_TAB)).find(r => String(r.ID) === String(b.id));
+        if (!qr || String(qr.PR_Number || '').trim() !== String(prn)) stamp = false;      // never stamp a row with no PR or a different PR
+        else { try { const pj = await ghPublicJson('/pulls/' + prn, env); head = String((pj && pj.head && pj.head.sha) || ''); } catch (e) { head = ''; } if (!head) stamp = false; }   // no readable head = no stamp
+      }
       if (verdict.risk === 'GATED') { upd.Risk_Class = 'GATED'; upd.Risk_Reason = String(verdict.plain || verdict.reason || '').slice(0, 300); }
       if (stamp) upd.Risk_Checked_At = new Date().toISOString();
       if (Object.keys(upd).length) await updateRow(env, OPS_QUEUE_TAB, String(b.id), upd);
