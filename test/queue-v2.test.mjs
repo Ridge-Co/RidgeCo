@@ -473,7 +473,7 @@ const css = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
 ok(!/max-width:\s*560px/.test(page), 'page: the fixed 560px phone column is gone');
 ok(/@media \(min-width:700px\)/.test(css) && /@media \(min-width:1101px\)/.test(css), 'page: two-column and board breakpoints exist');
 ok(!/\.chip\{[^}]*white-space:\s*nowrap/.test(css) && /\.chips\{[^}]*flex-wrap:wrap/.test(css), 'page: chips wrap');
-ok(/<option value="AUTO" selected>Decide for me<\/option>/.test(page) && !/<option value="GATED" selected>/.test(page), 'page: Approve defaults to "Decide for me", never GATED');
+ok(/<option value="SAFE" selected>Safe \(default\)<\/option>/.test(page) && !/<option value="GATED" selected>/.test(page) && !/Decide for me/.test(page) && !/risk_class:'AUTO'/.test(page), 'page: Approve defaults to Safe (queue v3, on purpose: was "Decide for me"/AUTO), never GATED');
 ok(!/start-build|startBuild|ROUTINE_|buildGo/.test(page), 'page: the Start Build / routine flow is removed');
 ok(/'\/ops-queue-stage'/.test(page) && /Queued for the next build run/.test(page), 'page: writes go to the report-back route; Build now says it is queued');
 ok(/q&&q\.truncated\) toast\(/.test(page), 'page: still warns when the queue list is cut off');
