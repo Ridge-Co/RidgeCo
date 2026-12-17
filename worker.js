@@ -30068,7 +30068,7 @@ async function opsQueueRiskCheck(env, body) {
         else { try { const pj = await ghPublicJson('/pulls/' + prn, env); head = String((pj && pj.head && pj.head.sha) || ''); } catch (e) { head = ''; } if (!head) stamp = false; }   // no readable head = no stamp
       }
       if (verdict.risk === 'GATED') { upd.Risk_Class = 'GATED'; upd.Risk_Reason = String(verdict.plain || verdict.reason || '').slice(0, 300); }
-      if (stamp) upd.Risk_Checked_At = new Date().toISOString();
+      if (stamp) { upd.Risk_Checked_At = new Date().toISOString(); upd.Risk_Checked_Head = head; }
       if (Object.keys(upd).length) await updateRow(env, OPS_QUEUE_TAB, String(b.id), upd);
       out.row_updated = Object.keys(upd).length > 0; out.risk_checked_stamped = stamp;
     } catch (e) {
