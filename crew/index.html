@@ -194,14 +194,29 @@ function renderToday(s){
   return h + codesBlock(s);
 }
 
-function renderInfo(s){
-  var h = codesBlock(s);
-  if (!s.locations.length) return h + '<div class="card rc-empty">' + esc(t('info_empty')) + '</div>';
-  return h + '<div class="info-grid">' + s.locations.map(function(l){
+// Search (Dec 17 2026, Brett): type "toilet paper" and see every spot that holds it. Matches every word, in any order, against the
+// spot's name and what's in it. Phase 1b adds stock items (how many to keep, where they're used, when to reorder) to the same search.
+function crewMatch(l, q){
+  var words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean); if (!words.length) return true;
+  var hay = (l.name + ' ' + (l.contents || '')).toLowerCase();
+  return words.every(function(w){ return hay.indexOf(w) >= 0 || (w.length > 3 && /s$/.test(w) && hay.indexOf(w.slice(0, -1)) >= 0); });
+}
+function locCards(s){
+  var list = s.locations.filter(function(l){ return crewMatch(l, S.q); });
+  if (!list.length) return '<div class="card rc-empty">' + esc(t('search_none', { q: S.q })) + '</div>';
+  return (S.q ? '<p class="muted" style="margin:0 0 8px">' + esc(t(list.length === 1 ? 'search_one' : 'search_many', { n: list.length })) + '</p>' : '') +
+    '<div class="info-grid">' + list.map(function(l){
     return '<div class="card loc"><div class="row"><h3>' + esc(l.name) + '</h3>' + (l.has_code && s.codes !== 'never' ? '<span class="lockchip">' + esc(t('code_behind')) + '</span>' : '') + '</div>' +
       (l.contents ? '<div class="contents">' + esc(l.contents) + '</div>' : '') +
       (l.photo_url && /^https:\/\//.test(l.photo_url) ? '<img src="' + esc(l.photo_url) + '" alt="' + esc(l.name) + '" loading="lazy">' : '') + '</div>';
   }).join('') + '</div>';
+}
+function renderInfo(s){
+  var h = codesBlock(s);
+  if (!s.locations.length) return h + '<div class="card rc-empty">' + esc(t('info_empty')) + '</div>';
+  return h + '<div class="rc-field" style="margin-bottom:12px"><label for="crew-q" class="rc-sr">' + esc(t('search_label')) + '</label>' +
+    '<input id="crew-q" class="search" type="search" autocomplete="off" placeholder="' + esc(t('search_ph')) + '" value="' + esc(S.q) + '"></div>' +
+    '<div id="loc-list">' + locCards(s) + '</div>';
 }
 
 function renderSchedule(s){
