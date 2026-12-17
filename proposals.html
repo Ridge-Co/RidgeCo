@@ -458,6 +458,7 @@ function ageDays(x){ const t=ms(x.Timestamp), w=Number.isFinite(t)?t:when(x); re
 function riskReason(x){return String(x.Risk_Reason||'').trim();}
 function staleMerge(x){ if(x._stage!=='pr_open') return false; const t=ms(x.Merge_Requested_At); return Number.isFinite(t)&&(Date.now()-t)>3600000; }
 function mergeRequested(x){return x._stage==='pr_open'&&!!String(x.Merge_Requested_At||'').trim();}
+const VERDICT_WORDS={ready:'Checked: ready to merge',needs_update:'Needs updating to the latest code first',conflicts:'Conflicts with newer changes',replaced:'Replaced by newer work',needs_check:'Being re-checked'};
 function verdictOf(x){
   const raw=String(x.PR_Verdict||'').trim(); if(!raw) return null;
   try{ const v=JSON.parse(raw); return (v&&typeof v==='object')?v:{bad:true}; }
