@@ -29614,6 +29614,28 @@ function queueRiskGuard(input) {
     const m = mwAssign.exec(c) || (arith.test(c) ? mwAny.exec(c) : null);
     return m ? m[0].slice(0, 40) : '';
   };
+  // neutral-name money math (discounted = base - base * 0.1, sum += it.qty * it.unit, (hours * 85).toFixed(2)) in the files that carry money; layout and time math stays SAFE
+  const neutralFiles = /^worker\.js$|^index\.html$|(^|\/)(vendor|owner)[^\/]*\.html$|invoice|scope/i;
+  const layoutWord = /\b(px|rem|em|vh|vw|width|height|margin|padding|offset\w*|scroll\w*|scale|opacity|translate\w*|rotate|transform|zoom|gap|flex|font\w*|radius|border|inset|top|left|right|bottom|ms|secs?|seconds|minutes?|days?|timeout|interval|delay|ttl|expire\w*|Date|getTime|now)\b/;
+  const tameNums = ['0', '1', '2', '7', '24', '30', '60', '100', '365', '1000', '1024', '3600', '3600000', '86400000'];
+  const neutralLine = (b, name) => {
+    if (!name || !neutralFiles.test(name)) return '';
+    const c = b.replace(/<\/\w+/g, ' ').replace(/\/>/g, ' ');
+    if (layoutWord.test(c)) return '';
+    let m = /\.toFixed\s*\x28\s*2\s*\x29/.exec(c);
+    if (m) return m[0];
+    const re = /[\w\x29\x5d]\s*[*\/]\s*(\d+(?:\.\d+)?|\.\d+)(?![\w.])|(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s*[*\/]\s*[\w\x28]/g;
+    while ((m = re.exec(c))) { if (!tameNums.includes(m[1] || m[2])) return m[0].trim(); }
+    m = /\b(qty|quantity|units?|hours?|hrs|count)\b/i.exec(c);
+    return (m && /\s[*\/]\s/.test(c)) ? m[0] + ' math' : '';
+  };
+  // a sign-in bypass in the router: an early return or an admin / role assignment that depends on a request header or query value
+  const bypassLine = (lines) => {
+    const cl = codeLines(lines, false), get = /\b(?:request|req)\.headers\.get\s*\x28|\bsearchParams\.get\s*\x28/, setAdmin = /\b(?:admin\w*|isAdmin|callerRole|role|authed|authorized)\s*=(?![=>])\s*(?:true|['"`]\w)/i;
+    const one = cl.find(t => get.test(t) && (/\bif\b[^\n]*\breturn\b/.test(t) || setAdmin.test(t)));
+    if (one) return one;
+    return cl.some(t => get.test(t)) ? (cl.find(t => setAdmin.test(t)) || '') : '';
+  };
   const test1 = (re, text) => { const m = re.exec(text); return m ? m[0] : ''; };
   const hits = (rule, lines, html) => {
     const raw = codeLines(lines, html).join('\n'), bare = blankStrings(raw);
