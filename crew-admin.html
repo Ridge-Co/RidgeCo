@@ -104,7 +104,7 @@ function siteName(id){ var s = (D.sites || []).find(function(x){ return x.id ===
 function strName(id){ var c = (D.str_cleaners || []).find(function(x){ return String(x.id) === String(id); }); return c ? c.name : 'cleaner #' + id; }
 
 function render(){
-  var tabs = [['people', 'People'], ['sites', 'Places'], ['info', 'Where things are + codes'], ['log', 'Code views']];
+  var tabs = [['people', 'People'], ['sites', 'Places'], ['info', 'Where things are + codes'], ['stock', 'Stock + reorder'], ['log', 'Code views']];
   $('tabs').innerHTML = tabs.map(function(x){ return '<button class="rc-btn rc-btn--secondary" data-tab="' + x[0] + '" aria-pressed="' + (TAB === x[0]) + '">' + esc(x[1]) + '</button>'; }).join('');
   var h = '';
   if (D.str_error) h += '<div class="card rc-error">' + esc(D.str_error) + '</div>';
