@@ -163,8 +163,28 @@ t('flat double tap returns the first bill (no second payable bill)', r.status ==
 const flatBill = rowsOf('Vendor_Bills').find(b => b.WO_ID === 'WO-2' && b.Active !== 'FALSE');
 r = await call('POST', '/vendor-bill/replace', V1, Object.assign(flatB({ Flat_Rate: '250' }), { bill_id: flatBill.ID }));
 t('lowering a flat amount edits in place', r.status === 200 && rowsOf('Vendor_Bills').find(b => b.ID === flatBill.ID).Total === '250.00', r.json);
+// Dec 15 2026 (validator): one live v2 invoice per vendor per job; a second NEW one is refused (edit the one you have)
+r = await call('POST', '/vendor-bill/add', V1, flatB({ Flat_Rate: '280' }));
+t('a second new flat invoice on the same job is refused 409 with Spanish', r.status === 409 && r.json.code === 'v2_bill_exists' && r.json.bill_id === flatBill.ID && /edit/i.test(r.json.error) && /edítela/.test(r.json.error_es || ''), r.json);
+t('still one live invoice on WO-2', rowsOf('Vendor_Bills').filter(b => b.WO_ID === 'WO-2' && b.Active !== 'FALSE').length === 1);
+r = await call('POST', '/vendor-bill/add', SECRET, flatB({ WO_ID: 'WO-404' }));   // the hub path (a vendor is stopped earlier by the WO scope check)
+t('WO not found answers in Spanish too', r.status === 404 && r.json.code === 'wo_not_found' && r.json.error_es, r.json);
+{ const was = store.cfg().vendor_invoice_v2; store.setCfg('vendor_invoice_v2', was + ',V404');
+r = await call('POST', '/vendor-bill/add', SECRET, flatB({ Vendor_ID: 'V404' }));
+store.setCfg('vendor_invoice_v2', was); }
+t('Vendor not found answers in Spanish too', r.status === 404 && r.json.code === 'vendor_not_found' && r.json.error_es, r.json);
+// a failed bills read is an error, never an empty list that reads as "no invoice yet"
+store.failWhen = (m, p) => m === 'GET' && /Vendor_Bills/.test(p);
+r = await call('GET', '/vendor-bills?wo_id=WO-2', SECRET);
+store.failWhen = null;
+t('a failed /vendor-bills read is a 500 with error + error_es, not []', r.status === 500 && !Array.isArray(r.json) && r.json.code === 'vendor_bills_unreadable' && r.json.error_es, r);
+r = await call('GET', '/vendor-bills?wo_id=WO-2', SECRET);
+t('the next read works again', r.status === 200 && Array.isArray(r.json) && r.json.length >= 1, r.json);
 r = await call('POST', '/time-entry/add', V1, { wo_id: 'WO-1', entered_by: 'Vee One', entered_by_id: 'V1', role: 'vendor', start_datetime: '2026-11-22T14:00:00Z', duration_minutes_raw: 60, invoice_description: 'Checked the valve', billable: 'TRUE', hourly_rate: 900 });
 t('a v2 vendor cannot set their own pay rate', r.status === 200 && Number(r.json.hourly_rate) === 50, r.json);
+r = await call('POST', '/time-entry/add', V1, { wo_id: 'WO-1', entered_by: 'Vee One', entered_by_id: 'V1', role: 'vendor', duration_minutes_raw: 30, date: '2026-12-10', invoice_description: 'TEST quick visit on an earlier day', billable: 'TRUE' });
+{ const te = rowsOf('Time_Entries').find(e => e.Invoice_Description === 'TEST quick visit on an earlier day');
+  t('a quick-duration visit keeps the day the vendor picked (Work_Date)', r.status === 200 && te && te.Work_Date === '2026-12-10' && te.Start_DateTime === '', te); }
 // receipt cap
 r = await call('POST', '/receipt/add', V1, { wo_id: 'WO-1', amount: 30, receipt_total: 20, description: 'x', store: 'HD', date: '2026-11-16', added_by: 'Vee One', added_by_id: 'V1', role: 'vendor', payment_source: 'company_card' });
 t('charge over the receipt total is refused with Spanish', r.status === 422 && r.json.error_es, r.json);
@@ -172,5 +192,18 @@ t('charge over the receipt total is refused with Spanish', r.status === 422 && r
 store.setCfg('vendor_invoice_v2', 'V9');
 r = await call('POST', '/vendor-bill/add', V1, { WO_ID: 'WO-1', Vendor_ID: 'V1', Vendor_Name: 'Vee One', Bill_Type: 'flat', Flat_Rate: '10', Total: '10.00', Receipts_JSON: '[]', Receipts_Total: '0.00', Status: 'submitted' });
 t('a vendor not in the switch still goes the old way', r.status === 200 && r.json.success && !r.json.status, r.json);
+// staging token: may switch v2 on only for TEST- vendors (Dec 15 2026 staging run)
+{ const envS = Object.assign({}, env, { STAGING: '1', HUB_TEST_TOKEN: 'staging-test-token-0123456789' });
+  const vrows = store.tabs.get('Vendors'); const vh = vrows[0]; const tv = vh.map(h => h === 'ID' ? 'TV7' : h === 'Name' ? 'TEST-VENDOR-007' : ''); vrows.push(tv);
+  const post = async (body) => { skew += 10000; const res = await worker.fetch(new Request(BASE + '/config/set', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': 'staging-test-token-0123456789' }, body: JSON.stringify(body) }), envS, { waitUntil() {} }); return res.status; };
+  t('staging token: v2 switch refused for a real vendor', (await post({ key: 'vendor_invoice_v2', value: 'V1' })) === 403);
+  t('staging token: v2 switch refused when a real vendor rides along', (await post({ key: 'vendor_invoice_v2', value: 'TV7,V1' })) === 403);
+  t('staging token: v2 switch allowed for TEST- vendors only', (await post({ key: 'vendor_invoice_v2', value: 'TV7' })) === 200 && store.cfg().vendor_invoice_v2 === 'TV7');
+  // production: the same token, a TEST- vendor list, but no staging env and a production host -> never reaches the Config write
+  const envP = Object.assign({}, env, { HUB_TEST_TOKEN: 'staging-test-token-0123456789' }); delete envP.STAGING;
+  skew += 10000;
+  const resP = await worker.fetch(new Request(BASE + '/config/set', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': 'staging-test-token-0123456789' }, body: JSON.stringify({ key: 'vendor_invoice_v2', value: 'TV7,V1' }) }), envP, { waitUntil() {} });
+  t('production: HUB_TEST_TOKEN cannot set vendor_invoice_v2 (401, Config unchanged)', resP.status === 401 && store.cfg().vendor_invoice_v2 === 'TV7', resP.status);
+  store.setCfg('vendor_invoice_v2', 'V9'); }
 console.log(`vendor-invoice-v2-e2e: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

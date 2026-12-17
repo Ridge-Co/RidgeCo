@@ -109,6 +109,8 @@ var JOBS = [
   { name: 'str_digest_wed',      run: 'hub', day: 'Wed', at: '08:00',         enabled: true, what: 'Same cleaning email, Wednesday.' },
   { name: 'str_digest_fri',      run: 'hub', day: 'Fri', at: '08:00',         enabled: true, what: 'Same cleaning email, Friday.' },
   { name: 'overnight_heartbeat',  run: 'hub', at: '06:45',                      enabled: true, what: 'Morning report: which jobs ran / failed / never ran, did the home PC runner finish, what is open on Needs Attention. Emails Brett (never a text).' },
+  { name: 'idea_mint_mon',       run: 'hub', day: 'Mon', at: '06:45',         enabled: true, what: 'Files five new proposed rows on the Proposals page (2 fixes, 2 repo adoptions, 1 build-on). Files nothing in a week with fewer than five good ones.' },
+  { name: 'asset_recall_check',  run: 'hub', day: 'Tue', at: '07:45',            enabled: true, what: 'Weekly: compares the brand and model of every appliance in the registry with the U.S. CPSC recall list and puts any match on Needs Attention (Brett only; nothing is sent to owners or tenants).' },
 
   // ── Other Workers (this script calls them; secrets live in Script properties, never in this file) ──
   { name: 'pinterest_sync',      run: 'pinterest',      day: 'Sun', at: '09:00', enabled: true,  what: 'BarrelCo: copies new Pinterest pins into the Google Drive folders (was a weekly GitHub Action).' },
@@ -122,6 +124,8 @@ var JOBS = [
   { name: 'ci_doc_audit',         run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'doc-audit.yml',        ref: 'main', at: '09:00',               enabled: true, what: 'Flags commits that landed with no FEATURE_LOG entry.' },
   { name: 'ci_drift_check',       run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'drift-check.yml',      ref: 'main', at: '07:45',               enabled: true, what: 'Opens an issue if the staging branch differs from main with no explanation.' },
   { name: 'ci_selftest_invoice',  run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'selftest-invoice.yml', ref: 'main', at: '08:00',               enabled: true, what: 'Daily invoice-OCR canary: one real Claude vision call against the live Hub.' },
+  { name: 'ci_portal_smoke',      run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'portal-smoke.yml',     ref: 'main', at: '05:30',               enabled: false, what: 'Nightly phone-size browser check of the portals (tenant page first): staging sign-in + list with TEST data, production look-only. Needs the GitHub secret HUB_TEST_TOKEN; switch to true after adding it.' },
+  { name: 'ci_selftest_ai',       run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'selftest-ai.yml',      ref: 'main', at: '08:10',               enabled: true, what: 'Daily AI regression check: fixed sample inputs through the real prompts and models; red if translation, inspection routing or rewording gets worse (up to 12 short paid AI calls).' },
   { name: 'data_video_watcher',   run: 'github', repo: 'brett332/data',    workflow: 'video-watcher.yml',    ref: 'main', at: '07:30',               enabled: true, what: 'Watches the YouTube channels, summarises new videos with Gemini, saves the digests (uses paid API keys).' }
 ];
 
@@ -676,13 +680,25 @@ function http_(method, url, headers, payload) {
   var opts = { method: method, headers: headers || {}, muteHttpExceptions: true, followRedirects: false };
   if (method === 'post') { opts.contentType = 'application/json'; opts.payload = payload !== undefined ? JSON.stringify(payload) : '{}'; }
   var resp;
-  try { resp = UrlFetchApp.fetch(url, opts); }
-  catch (e) { return { ok: false, code: 0, problem: 'could not reach ' + url.replace(/\?.*$/, '') + ': ' + e }; }
+  // Dec 16 2026 (ledger F-1796649496320-mu92): Google's own network now and then cannot open a connection at all ("Address unavailable", a DNS
+  // miss). ci_context_sync hit that 5 times since Dec 7, always alone, and every next run worked; each one reopened the P1. The request never left
+  // Google in that case (nothing reached GitHub, so a dispatch cannot happen twice), so it is tried ONCE more after 3 s. A second failure, or any
+  // other error (a timeout could mean the request did arrive), is returned exactly as before and still reaches the failure ledger.
+  for (var attempt = 1; ; attempt++) {
+    try { resp = UrlFetchApp.fetch(url, opts); break; }
+    catch (e) {
+      if (attempt === 1 && httpNoConnection_(e)) { Utilities.sleep(3000); continue; }
+      return { ok: false, code: 0, problem: 'could not reach ' + url.replace(/\?.*$/, '') + ': ' + e + (attempt > 1 ? ' (tried twice)' : '') };
+    }
+  }
   var code = resp.getResponseCode(), text = String(resp.getContentText() || ''), j = null;
   try { j = JSON.parse(text); } catch (e) { /* not JSON: handled by callers that need it */ }
   if (code < 200 || code >= 300) return { ok: false, code: code, body: j, text: text, problem: 'answered HTTP ' + code + ' for ' + url.replace(/\?.*$/, '') + ': ' + text.slice(0, 300) };
   return { ok: true, code: code, body: j, text: text };
 }
+
+// True only for errors where no connection was made (so the request cannot have reached the other side).
+function httpNoConnection_(e) { return /Address unavailable|DNS error|unknown host|Name or service not known/i.test(String((e && e.message) || e)); }
 
 var RUNNERS = { pinterest: runPinterest_, barrelco_entry: runBarrelEntry_, str_tick: runStrTick_, brettos_sync: runBrettos_, github: runGithub_, gmail_watch: runPaymentWatch_ };
 

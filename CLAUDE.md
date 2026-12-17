@@ -31,7 +31,8 @@ Skills live in `.claude/skills/`. These rules apply to every session, scheduled 
    `archive/current-md-history`: never read it whole, grep it.** Other context files: the ALWAYS-LOAD set CURRENT.md lists, the rest on demand (grep
    first; SESSION_EFFICIENCY_PROTOCOL_v1.0 governs) (CURRENT.md names the active
    versions of the Context Document, Best Practices, CREDENTIALS_MAP, VENTURES, FEATURE_LOG,
-   BACKLOG, CAPTURE_INBOX, HANDWRITING_KEY). Read every file it lists. **Exception:**
+   BACKLOG, CAPTURE_INBOX, HANDWRITING_KEY). Read only its ALWAYS-LOAD set; grep the rest when the task
+   needs it (FEATURE_LOG is about 900 KB: never read it whole). **Exception:**
    `CREDENTIALS_MAP.md` itself now lives in `brett332/data/CREDENTIALS_MAP.md` (private repo,
    moved Sep 16, 2026) — `context/CREDENTIALS_MAP.md` here is just a redirect stub.
 2. **Business / private context** lives in the private repo `brett332/data` (business briefs,
@@ -64,6 +65,13 @@ on Sep 24, 2026 (a Claude Project doc had gone stale relative to this repo's rea
 only has a home in one of the two stores, create the missing counterpart rather than leaving it
 one-sided — see `context/SESSION_STATE.md`'s Sep 24 checkpoint for a concrete backlog of docs still
 needing this treatment.
+
+## Source of truth and scope (Dec 17 2026)
+Old docs, notes and TODOs steer agents into unasked side quests (Google measured ~70% more steps when it happens). So:
+- **Live code and live data win over docs.** If a doc, brief, note or memory line disagrees with the code, the deployed Worker or the Sheet, trust the live source and say so in your report (file, line, what differs). Exception: a queue row or brief marked in progress describes work not finished yet; follow it for that item.
+- **Leave alone what you weren't asked about.** A bug, TODO or old plan you notice outside the task goes to `context/CAPTURE_INBOX.md` (or the PR note), not into this change.
+- **Check a new ask against existing plans first.** Before building something not in a brief, grep `context/*BRIEF*`, BACKLOG and the build queue. If it overlaps or contradicts one, say which and ask before building.
+Stale docs are found weekly by `context/STALE_CONTEXT_SWEEP_v1.0.md` (report only).
 
 ## Workflow: PLAN first, then implement
 - Scope and design BEFORE editing. Get to the root of what Brett actually wants — surface the

@@ -23,12 +23,14 @@ const F = new Function(`
   ${grab(wsrc, 'function invoiceV2OldBillFor(')}
   ${grab(wsrc, 'function invoiceV2PayMode(')}
   ${grab(wsrc, 'function invoiceV2Compute(')}
+  ${grab(wsrc, 'function photoSkipsRead(')}
+  ${grab(wsrc, 'function photoRuleV2(')}
   ${grab(wsrc, 'function invoiceV2Check(')}
   ${grab(wsrc, 'function invoiceV2SharedReceiptWarnings(')}
   ${grab(wsrc, 'function invoiceV2LockedReason(')}
   ${grab(wsrc, 'function invoiceV2RecentTwin(')}
   const INVOICE_V2_EDITABLE_STATUSES = ['submitted', 'waiting_review', 'declined'];
-  return { invoiceV2Listed, invoiceV2Day, vendorBillBillable, invoiceV2OldBillFor, invoiceV2Compute, invoiceV2Check, invoiceV2SharedReceiptWarnings, invoiceV2LockedReason, invoiceV2RecentTwin };
+  return { photoSkipsRead, photoRuleV2, invoiceV2Listed, invoiceV2Day, vendorBillBillable, invoiceV2OldBillFor, invoiceV2Compute, invoiceV2Check, invoiceV2SharedReceiptWarnings, invoiceV2LockedReason, invoiceV2RecentTwin };
 `)();
 
 // switch
@@ -53,17 +55,18 @@ t('compute: flat ignores hours', c2.total === 400 && c2.labor === 0 && c2.hours 
 
 // check
 const good = { type: 'hourly', total: 100, jobDone: true, openChecklist: [], photos: { before: 1, after: 1 }, description: 'Replaced the kitchen faucet', receipts: [], entryCount: 1, rateMissing: false, ceiling: 0 };
-const ck = (o) => F.invoiceV2Check(Object.assign({}, good, o));
+// Dec 15 2026: skips go through the one reader (photoSkipsRead); a test may give { skip } (bill body) and { wo } (work order fields).
+const ck = (o) => { const x = Object.assign({}, good, o); x.skips = F.photoSkipsRead(x.wo || {}, x.skip || null); return F.invoiceV2Check(x); };
 const keys = (r) => r.missing.map(m => m.key);
 t('check: a clean hourly invoice passes', ck({}).ok && !ck({}).needsReview);
 t('check: job must be complete', keys(ck({ jobDone: false })).includes('complete'));
 t('check: open checklist blocks', keys(ck({ openChecklist: [{}] })).includes('checklist'));
 t('check: short description blocks', keys(ck({ description: 'ok' })).includes('desc'));
-t('check: no photos blocks even with a skip', keys(ck({ photos: { before: 0, after: 0 }, skip: { side: 'before', reason: 'phone', note: 'cam broke' } })).includes('photos_none'));
+t('check: no photos with only ONE skip is still blocked', keys(ck({ photos: { before: 0, after: 0 }, skip: { side: 'before', reason: 'phone', note: 'cam broke' } })).includes('photos_none'));
 t('check: one side may be skipped with reason + note', ck({ photos: { before: 0, after: 2 }, skip: { side: 'before', reason: 'hidden', note: 'under sink' } }).ok);
 t('check: skip without a note is refused', !ck({ photos: { before: 0, after: 2 }, skip: { side: 'before', reason: 'hidden', note: '' } }).ok);
 t('check: missing after photo blocks', keys(ck({ photos: { before: 1, after: 0 } })).includes('after'));
-t('check: after skipped on the WO counts', ck({ photos: { before: 1, after: 0 }, afterSkippedOnWO: true }).ok);
+t('check: after skipped on the WO counts', ck({ photos: { before: 1, after: 0 }, wo: { After_Photo_Skip: 'vendor' } }).ok);
 t('check: unreadable photo list blocks', keys(ck({ photos: null })).includes('photos_unreadable'));
 t('check: unreadable photo list with the flag passes and is recorded', (() => { const r = ck({ photos: null, photoCheckFailedFlag: true }); return r.ok && r.photoCheckFailed; })());
 t('check: own-money receipt needs its picture', keys(ck({ receipts: [{ id: 'R1', amount: 10, pay: 'reimburse', hasImage: false }] })).includes('receipt'));

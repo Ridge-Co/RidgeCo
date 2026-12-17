@@ -1,0 +1,53 @@
+name: Portal smoke test
+
+# Queue #226. A real phone-size browser (Chromium, 412x915) opens the live portals and fails loudly if one is broken.
+#   Part A: staging, signed in as a TEST- person (writes only TEST- records; the staging test window is opened and then CLOSED, pass or fail).
+#   Part B: production, LOOK ONLY (sign-in screen renders, no page errors, page build stamp = live /version; any non-GET is blocked).
+# First version covers tenant.html (sign-in + list). Details and the one-page rules: scripts/smoke-portals.mjs.
+#
+# NO TIMER HERE (permanent rule: no cron anywhere). The Hub Scheduler Apps Script presses "Run workflow" on this workflow
+# (JOBS row ci_portal_smoke in apps-script/hub-scheduler/HubScheduler.gs), then emails Brett if the run ends red. You can also run it by hand.
+# Secret: HUB_TEST_TOKEN (staging-only token; only works on staging, only on TEST- records, only while a test window is open).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: portal-smoke
+  cancel-in-progress: false   # one run at a time; staging's Sheets read quota is shared
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Portal smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Playwright and Chromium (pinned)
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.63.0
+          npx --no-install playwright install --with-deps chromium
+      - name: Run the portal smoke test
+        env:
+          HUB_TEST_TOKEN: ${{ secrets.HUB_TEST_TOKEN }}
+          SMOKE_OUT_DIR: smoke-screenshots
+        run: node scripts/smoke-portals.mjs
+      # Belt and braces: the script closes the window itself, this closes it again even if the script was killed or timed out.
+      - name: Close the staging test window (always)
+        if: always()
+        env:
+          HUB_TEST_TOKEN: ${{ secrets.HUB_TEST_TOKEN }}
+        run: node scripts/smoke-portals.mjs --close-window
+      - name: Keep the screenshots (14 days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portal-smoke-screenshots
+          path: smoke-screenshots
+          retention-days: 14
+          if-no-files-found: ignore

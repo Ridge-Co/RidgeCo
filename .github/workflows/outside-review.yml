@@ -1,5 +1,14 @@
 # Outside code reviewer (Open Code Review + Gemini). Advisory only: posts PR comments, never blocks merge.
 # Runs on every code PR into main AND staging, so problems surface before staging testing.
+#
+# Dec 16 2026 fix: the review had silently not run on any PR. The ocr launcher starts a background
+# self-update (`npm i -g <latest>`) on its first run; on the runner that reinstall pulls the tool out from under
+# the next `ocr` call ("Cannot find module '/usr/local/bin/ocr'") and also replaces the pinned, audited version.
+# OCR_NO_UPDATE=1 turns the self-update off (keeps the pin). Because the job is advisory (continue-on-error), a
+# failed review used to show as a green check; now a failed or skipped review posts a PR comment saying so.
+# Same day, second fix: with 8 parallel requests Gemini answered 429 (rate limited) and the reviewer gave up on 3 of 5
+# files after sub-second retries, yet the summary still showed a check mark ("partial"). review_concurrency is now 2,
+# and a partial review is reported like a failed one: a PR comment naming every file that was NOT reviewed.
 name: Outside Review
 on:
   pull_request:
@@ -17,12 +26,15 @@ jobs:
     if: ${{ vars.OUTSIDE_REVIEW_ENABLED == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    continue-on-error: true
+    env:
+      OCR_NO_UPDATE: '1'   # never self-update in CI (see header); keeps the audited ocr_version below
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       # Pinned to the audited commit (Sep 2026 vet: no Alibaba endpoints, telemetry off by default).
-      - uses: alibaba/open-code-review@a758d9cbfb689937c7857ad64b2dd66adb58c0c2
+      - id: ocr
+        continue-on-error: true
+        uses: alibaba/open-code-review@a758d9cbfb689937c7857ad64b2dd66adb58c0c2
         with:
           llm_url: https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
           llm_auth_token: ${{ secrets.GEMINI_REVIEW_KEY }}
@@ -30,5 +42,38 @@ jobs:
           llm_use_anthropic: 'false'
           llm_extra_body: '{}'
           ocr_version: '1.12.11'
+          review_concurrency: '2'   # 8 (the default) trips Gemini's per-minute limit; see header
           rule: .opencodereview/rule.json
           background: 'Cloudflare Worker (worker.js) + static HTML portals backed by Google Sheets. See context/FEATURE_LOG.md regression rules.'
+      # No silent failures: if the review did not run, or only some files were reviewed, say so on the PR (once per head commit and result).
+      - name: Say so on the PR when the review did not run or was partial
+        if: ${{ !cancelled() }}   # not on a run cancelled by a newer push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          OUTCOME: ${{ steps.ocr.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          short="${SHA:0:7}"
+          result=/tmp/ocr-result.json
+          status=""
+          if [ -s "$result" ]; then status="$(jq -r '.status // ""' "$result" 2>/dev/null || echo unreadable)"; fi
+          if [ "$OUTCOME" = "success" ] && [ "$status" = "complete" ]; then echo "Outside Review complete for ${short}"; exit 0; fi
+          if [ "$OUTCOME" = "success" ] && [ "$status" = "partial" ]; then
+            kind="partial"
+            missed="$(jq -r '[.manifest.coverage.failed[]? | "`\(.path)` (\(.reason // "failed"))"] | join(", ")' "$result" 2>/dev/null || echo "unknown files")"
+            headline="**Outside Review only partly reviewed ${short}.** NOT reviewed: ${missed:-unknown files}. Treat those files as unreviewed."
+          else
+            kind="did-not-run"
+            headline="**Outside Review did not run on ${short}** (step outcome: ${OUTCOME}, result: ${status:-none}). This PR has had no outside review; do not count it as reviewed."
+          fi
+          marker="<!-- outside-review-${kind}:${SHA} -->"
+          echo "::warning::Outside Review ${kind} for ${short}. See ${RUN_URL}"
+          echo "### Outside Review ${kind} for ${short}. Log: ${RUN_URL}" >> "$GITHUB_STEP_SUMMARY"
+          if gh api "repos/${GITHUB_REPOSITORY}/issues/${PR}/comments" --paginate --jq '.[].body' | grep -qF "$marker"; then
+            echo "already reported for ${short}"; exit 0
+          fi
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "${marker}
+          ${headline} Re-run the Outside Review job to try again. Log: ${RUN_URL}"

@@ -1,5 +1,5 @@
 # BrettOS Ventures Overview
-**Version:** v1.1 | **Last Updated:** November 9, 2026 (v1.0 was July 2026)
+**Version:** v1.2 | **Last Updated:** December 14, 2026 (v1.2 adds the handyman MHIC/taxes/books blocker chain; v1.1 Nov 9; v1.0 July 2026)
 **Rule:** Load at session start. This file defines every venture, its REAL current status, tools, Claude's access level, and what remains manual. Update after each session that changes a venture's status.
 
 ## READ THIS FIRST — how to use this file (added Nov 9, 2026)
@@ -153,7 +153,19 @@ Same as Ridge Co — they share the same repo and worker.
 ## VENTURE 6: HANDYMAN BUSINESS
 
 **Type:** Baltimore-area handyman services, run alongside Ridge Co
-**Status:** ACTIVE
+**Status:** ACTIVE for existing customers and referrals. **Marketing is BLOCKED** (Brett, Dec 14, 2026).
+
+### Blocker chain (Brett's own words, Dec 14, 2026)
+1. **No marketing** of any kind for Ridge Co handyman work until Brett holds an **MHIC license**.
+2. The MHIC license is blocked by **unfiled state tax returns** (the MHIC application has the applicant certify that all undisputed Maryland taxes are paid).
+3. The tax returns are blocked by **unclean books**: QuickBooks reconciliation of his bank and credit card accounts going back several years (thousands to tens of thousands of transactions). Target: 85–90% clean, accurate enough to file once and not amend.
+4. **Missing mileage:** the QuickBooks mileage tracker only logged while the app was running and kept turning itself off, so most business miles for those years are missing (Brett estimates $10K–$15K a year in deductions; 80–90% of his driving is business: job sites, properties, the WV cabin). Mileage must be rebuilt from real evidence before filing.
+
+### Implications for any assistant (Claude, Gemini, the Scout)
+- Do NOT suggest handyman marketing, ads, lead gen, SEO, signage, directory listings or offer packaging until this file says the MHIC license is held. Partnerships that are really marketing count as marketing.
+- The useful work on this venture right now is the chain itself: books cleanup, mileage reconstruction, tax filing, MHIC exam and application. Ideas that speed up any link are welcome.
+- Keep MHIC off all marketing copy (not mentioned either way) until he has it; once he does, display it prominently.
+- Live plan: Continuous Improvement project doc `claude/books-cleanup-mileage-mhic-plan-dec14.md`.
 
 ---
 

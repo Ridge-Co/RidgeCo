@@ -459,7 +459,7 @@ const noLeak = (w, msg, extraSecrets) => ok(![...SECRETS, ...(extraSecrets || []
   // GitHub rows point at real workflow files that can be run by hand, never have a timer, and accept the inputs given
   const wfDir = path.join(repoRoot, '.github', 'workflows');
   const ghRows = rows.filter(r => r.run === 'github');
-  ok(ghRows.length === 5, 'five GitHub rows (four RidgeCo CI workflows + the data repo video watcher)', ghRows.map(r => r.name));
+  ok(ghRows.length === 7, 'seven GitHub rows (six RidgeCo CI workflows incl. ci_portal_smoke and the AI regression check + the data repo video watcher)', ghRows.map(r => r.name));
   ok(!rows.some(r => r.name === 'ci_sync_staging_check') && !rows.some(r => r.workflow === 'sync-staging.yml'), 'the hourly staging check row is gone (Brett Oct 13: the daily drift-check covers it; sync-staging.yml itself stays for push-to-main resets)');
   ok(fs.existsSync(path.join(wfDir, 'sync-staging.yml')) && fs.existsSync(path.join(wfDir, 'context-sync.yml')) && rows.some(r => r.name === 'ci_context_sync') && rows.some(r => r.name === 'data_video_watcher'), 'the sync-staging and context-sync workflow files stay, and the ci_context_sync and data_video_watcher rows are kept');
   ghRows.filter(r => r.repo === 'Ridge-Co/RidgeCo').forEach(r => {
