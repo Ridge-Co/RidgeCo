@@ -1,2 +1,19 @@
-@@N1@@
-@@N2@@
+# Build Queue v3, PR A (Worker and rules) — 2026-12-17 — PR into main, head `feat/queue-v3-data` (cut from main tip a6316e6f), merged: no
+## CURRENT
+GATED (the diff guard now decides money / QuickBooks / sign-in / send / contact-field risk; queue writes are new). Worker and rules only; the page is PR B.
+- Ops_Build_Queue gets six additive columns (no backfill): Kind, Plain_Impact, Merge_Requested_At, Merge_Result, PR_Verdict, Overlap_Verdict. GET /ops-queue returns them (it returns whole rows).
+- POST /ops-queue-stage: new fields kind, plain_impact, merge_result, pr_verdict (JSON text, 4000 chars max), overlap_verdict (any caller) and merge_requested (Brett only; true only on a pr_open row with a PR number). No new stage. queue_sync leaves Merge_Requested_At / Merge_Result alone, except it clears Merge_Requested_At when the PR merges. A row leaving pr_open also clears the tap.
+- A Kind=pr row keeps PR_Number through snooze, send back and re-approve.
+- Risk default is SAFE: approval with no risk, and 'AUTO', store SAFE (reason "default safe"). Explicit GATED stays GATED; a misspelt label stays GATED. The wording rules no longer decide stored risk.
+- queueRiskGuard (the real gate, still tighten-only, still fails closed on unreadable / empty / truncated input) is narrowed: comment lines, markdown, tests, context/ and plain HTML text/labels are skipped; quoted strings are blanked for word-based rules; money = code that computes or posts money (money2(, total/subtotal math, qb*Invoice/Bill/Payment calls, QuickBooks JSON bodies, instant_fee, refund/credit calls, writes to money columns); sms = send calls and queue inserts; auth, QuickBooks and contacts keep their code patterns.
+- User-visible "Proposals page" worker messages and the HubScheduler.gs idea_mint description now say "Build Queue page". Comments left alone. "Signed Proposals page" messages are a different page and untouched.
+- Docs: AUTONOMY_GUARDRAILS_v1.0.md and PRE_BUILD_GATE_v1.0.md C9 amended (default SAFE; Brett's Merge tap on a green card is his explicit hand for a GATED merge, Rung 3).
+- Tests: new test/queue-v3.test.mjs (92 checks, including real past diffs in test/fixtures/queue-v3/). Changed on purpose: test/queue-v2.test.mjs (AUTO and blank no longer GATED; no wording warning; a money-math line replaces an "invoice word" line) and test/queue-sync-github-403.test.mjs (message text).
+- Full suite (`node --test test/*.test.mjs`): before 632 pass / 0 fail, after 633 pass / 0 fail (main tip a6316e6f). Risk measurement over the last 60 merged PR diffs on main: GATED before 54, after 25.
+- NOT verified: no staging run, no production run, the page (PR B) is untouched so test/queue-v2.test.mjs still pins the old page defaults.
+## Pre-build gate
+C9: GATED. It changes the risk rules for what the nightly runner may build, and adds Brett-only queue writes. No money, text or customer-visible behaviour changes by itself. Failure is loud: a bad write returns 400/404/409 with a plain reason and every write is re-read. Late requests answered: page, merge helper, verdict pass, backfill are PR B and later phases.
+## Late requests
+Expected next: page tabs and Merge button (PR B), merge helper job, overnight verdict pass, backfill. A verdict reader needs PR_Verdict (JSON) and Merge_Result, both present now.
+## FEATURE_LOG
+**[FL-20261217-queue-v3-a]** Queue v3 data layer: six Ops_Build_Queue columns, /ops-queue-stage fields (kind, plain_impact, merge_result, pr_verdict, overlap_verdict for any caller; merge_requested Brett-only, pr_open with a PR number only), Kind=pr rows keep PR_Number, default risk SAFE, narrowed queueRiskGuard (code-only, comment/label-blind), "Build Queue page" wording. Regression rules: never add a merge_requested stage (queue_sync would undo it); Merge_Requested_At is cleared by sync on merge; GATED can only be set by the guard or by Brett; tests test/queue-v3.test.mjs, test/queue-v2.test.mjs.
