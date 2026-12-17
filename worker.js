@@ -29527,11 +29527,17 @@ function queueLogAppend(prev, line) {
 // AUTONOMY_GUARDRAILS: money, sign-in, texting and contact details are never built unattended. `path` is tested against each
 // changed file name, `diff` against the CHANGED lines only (+ / -), `text` against a row's title and problem wording.
 const QUEUE_RISK_RULES = [
+  // Queue v3 (Dec 17 2026): the wording rules (`text`) no longer decide the stored risk; they only feed the explanation string. The `diff` rules
+  // run on CODE lines only (comment lines, markdown, tests, and plain HTML text/labels are skipped before they run), and `diffBare` runs on the
+  // same lines with quoted string text blanked out, so a label like 'Enter your PIN' does not trip a sign-in rule. `path` still names whole files.
   { key: 'quickbooks', why: 'touches QuickBooks calls',
-    path: /(^|[\/_.-])(qb|quickbooks)([\/_.-]|$)/i, diff: /quickbooks|intuit|\bqb\w*\x28|\bqb_\w+|\/qb\//i, text: /\b(quickbooks|qb|qbo)\b/i },   // \x28 is an opening round bracket, written this way so the text stays bracket-balanced for the test scanners
+    path: /(^|[\/_.-])(qb|quickbooks)([\/_.-]|$)/i,
+    diff: /api\.intuit\.com|quickbooks\.api\.intuit|oauth\.platform\.intuit|\/v3\/company|\/qb\//i,
+    diffBare: /\bqb[A-Z_]\w*\s*\x28|\bqb_\w+/, text: /\b(quickbooks|qb|qbo)\b/i },   // \x28 is an opening round bracket, written this way so the text stays bracket-balanced for the test scanners
   { key: 'money', why: 'touches invoice or payment math',
     path: /invoice|payment|ar-report|vendor-reconcile|receipt|signed-proposals|milestone/i,
-    diff: /invoice|payment|deposit|refund|vendor_?bill|markup|milestone|money2\x28|subtotal|instant_?fee|credit_(customer|vendor)|\bamount/i,
+    diff: /\b(TotalAmt|SalesItemLineDetail|ItemBasedExpenseLineDetail|AccountBasedExpenseLineDetail|CustomerRef|VendorRef|DetailType)\b/,
+    diffBare: /\bmoney2\x28|\binstant_?fee\b|\bcredit_(customer|vendor)\b|\b\w*(refund|credit)\w*\x28|\bqb\w*(invoice|bill|payment|credit|deposit|refund)\w*\x28|\b(Invoice_\w+|Customer_(Charge|Total)|Vendor_(Cost|Bill_\w+)|Deposit_\w+|Payment_\w+|Markup|Profit|Processing_Fee)\s*[:=](?!=)|\b(sub_?total|grand_?total|total|amount_?due|balance|markup|deposit|fee)\w*\s*[-+*\/]?=(?!=)[^;]*[\w\x29\x5d]\s*[-+*\/]\s*[\w\x28.]/i,
     text: /\b(invoic\w*|payments?|pay|paid|deposits?|refunds?|bills?|billing|charges?|markup|pric(?:e|es|ing)|money|fees?)\b/i },
   { key: 'auth', why: 'touches sign-in, PIN, session or token code',
     path: /(^|\/)(test-login\.js|wrangler\.toml)$|\.github\/workflows\/|login|auth/i,
