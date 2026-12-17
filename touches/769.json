@@ -3,7 +3,7 @@
  "head_ref": "feat/crew-pages-phase1a",
  "base_ref": "main",
  "base_sha": "be26f915dfd2f80610c3091072c505540051073c",
- "head_sha": "7cb69c3abd9ab19951357def1493f3f98d3ab194",
+ "head_sha": "95640505ac46c583647248a8a38c5398ba066989",
  "merge_base": "b567acfef45a5b1b9a9b6168de2271706a457435",
  "files": [
   {
@@ -37,6 +37,12 @@
      ]
     }
    ]
+  },
+  {
+   "path": "context/notes/20261217-crew-pages-phase1a.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
   },
   {
    "path": "crew-admin.html",
@@ -678,5 +684,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-17T18:19:01.111Z"
+ "built_at": "2026-12-17T18:19:37.652Z"
 }
