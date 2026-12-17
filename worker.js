@@ -29738,7 +29738,8 @@ function queueStagePlan(row, req, ctx) {
       if (r.blocked_on === undefined) set('Blocked_On', '');
       set('Held_Note', '');
     };
-    const freshPr = () => { if (r.pr_number === undefined) set('PR_Number', ''); };   // a rebuild starts with no PR (otherwise sync re-reads the old one)
+    // a rebuild starts with no PR (otherwise sync re-reads the old one). Queue v3: a Kind=pr row IS its PR, so snooze / send back / re-approve keep PR_Number.
+    const freshPr = () => { if (r.pr_number === undefined && String(row.Kind || '').trim().toLowerCase() !== 'pr') set('PR_Number', ''); };
     if (to === 'review') {
       set('Status', 'proposed'); set('Build_State', ''); set('Snooze_Until', ''); set('Pinned', ''); freshPr(); clearBlock();
     } else if (to === 'snoozed') {
