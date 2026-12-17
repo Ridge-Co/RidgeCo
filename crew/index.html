@@ -179,7 +179,7 @@ function render(){
   $('h-title').textContent = s ? s.name : t('title');
   $('h-sub').textContent = t('hi', { name: d.person.first });
   $('h-site').innerHTML = d.sites.length > 1 ? '<label class="rc-sr" for="sitepick">' + esc(t('choose_site')) + '</label><select id="sitepick">' + d.sites.map(function(x, i){ return '<option value="' + i + '"' + (i === S.site ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select>' : '';
-  var tabs = [['today', t('tab_today')], ['info', t('tab_info')]];
+  var tabs = [['today', t('tab_today')], ['stock', t('tab_stock')], ['info', t('tab_info')]];
   if (s && s.role === 'cleaner') tabs.push(['schedule', t('tab_schedule')]);
   if (!tabs.some(function(x){ return x[0] === S.tab; })) S.tab = 'today';
   $('tabs').hidden = false;
