@@ -20,5 +20,5 @@ index 626e4761..0665ffc9 100644
 +  function noteEdit(e){ var t = e && e.target; if (t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT') && t.type!=='search') lastEdit = Date.now(); }
 +  document.addEventListener('input', noteEdit, true);
 +  document.addEventListener('change', noteEdit, true);
-@@ -287,0 +293 @@ load();
+@@ -287,0 +293 @@ function showMsg(id, msg, type) {
 +    if (Date.now() - lastEdit < 20*60*1000) return true;
