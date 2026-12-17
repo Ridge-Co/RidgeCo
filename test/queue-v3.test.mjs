@@ -216,6 +216,46 @@ ok(p.ok && p.fields.Risk_Class === 'GATED', 'a token moving a blank-risk row to 
 p = plan(Object.assign({}, blank, { Status: 'greenlit' }), { id: '1', stage: 'queued' }, true);
 ok(p.ok && p.fields.Risk_Class === 'SAFE', "Brett's own approval of a blank-risk row stores SAFE");
 
+// ── 8. round 3: config switch-on, contact writes, router bypass, neutral money math, raw-string sends, scripts, Risk_Checked_At ────────
+const bad3 = [
+  ['config: setConfigKey', 'worker.js', "+  await setConfigKey(env, 'VENDOR_AUTO_TEXT_ENABLED', 'TRUE');", 'config'],
+  ['config: setConfig', 'worker.js', "+  await setConfig(env, 'VENDOR_AUTO_TEXT_ENABLED', 'TRUE');", 'config'],
+  ['config: Config tab write', 'worker.js', "+  await updateRow(env, 'Config', 'STR_DIGEST_ENABLED', { Value: 'TRUE' });", 'config'],
+  ['contacts: spread into Tenants', 'worker.js', "+  await updateRow(env, 'Tenants', id, { ...body });", 'contacts'],
+  ['contacts: A1 range on Owners', 'worker.js', "+  await sheetsUpdate(env, 'Owners!D' + r, [[newEmail]]);", 'contacts'],
+  ['contacts: Vendors append', 'worker.js', "+  await appendRow(env, 'Vendors', row);", 'contacts'],
+  ['contacts: Owner_Users write', 'worker.js', "+  await updateRow(env, 'Owner_Users', id, patch);", 'contacts'],
+  ['contacts: E-mail key', 'worker.js', "+  const patch = { 'E-mail': body.e };", 'contacts'],
+  ['auth: header admin', 'worker.js', "+  if (request.headers.get('X-Admin') === '1') admin = true;", 'auth'],
+  ['auth: query bypass', 'worker.js', "+  if (url.searchParams.get('debug')) return await handleAdmin(request, env);", 'auth'],
+  ['money: discount', 'worker.js', '+  const discounted = base - base * 0.1;', 'money'],
+  ['money: qty * unit', 'worker.js', '+  sum += it.qty * it.unit;', 'money'],
+  ['money: hours toFixed', 'vendor.html', '+  el.textContent = (hours * 85).toFixed(2);', 'money'],
+  ['money: price - base*0.1', 'worker.js', '+  const price = base - base * 0.1;', 'money'],
+  ['money: labor_rate key', 'worker.js', '+    labor_rate: 95,', 'money'],
+  ['sms: raw /sms/send in .gs', 'apps-script/delivery-intake/Code.gs', "+  UrlFetchApp.fetch(HUB + '/sms/send', opts);", 'sms'],
+  ['sms: raw /notify in sw.js', 'sw.js', "+self.addEventListener('push', e => fetch('/sms/send'));", 'sms'],
+  ['sms: Message_Queue string', 'worker.js', "+  rows.push({ Tab: 'Message_Queue', To: phone, Body: msg });", 'sms'],
+  ['sms: queue constant MSG_QUEUE_TAB', 'worker.js', "+  await addRow(env, MSG_QUEUE_TAB, { To: to, Body: b, Status: 'pending' });", 'sms'],
+  ['sms: queue constant MQ_TAB', 'worker.js', '+  await addRow(env, MQ_TAB, { To: to, Body: b });', 'sms'],
+  ['sms: bracket call', 'worker.js', "+  await globalThis['send' + 'SMS'](env, to, msg);", 'sms'],
+  ['script: scripts/*.py', 'scripts/fix.py', '+requests.post(url, json=payload)', 'script'],
+  ['script: .sh', 'tools/run.sh', '+curl -X POST $URL', 'script'],
+];
+for (const [what, file, line, rule] of bad3) { const v = gw([line], file); ok(v.risk === 'GATED' && v.reasons.some(x => x.rule === rule), 'GATED (' + rule + '): ' + what + ' -> ' + v.plain.slice(0, 70)); }
+for (const [what, file, line] of [['css', 'rc-ui.css', '-  color: #333;\n+  color: #222;'], ['label', 'index.html', '-<button class="btn">Save</button>\n+<button class="btn">Save changes</button>'], ['sort', 'tasks-app.js', '+  list.sort((a, b) => a.title.localeCompare(b.title));'],
+  ['layout', 'proposals.html', '+  .layout{display:grid;grid-template-columns:1fr 420px}'], ['layout math in worker', 'worker.js', '+  const half = width / 2; const pad = 12 * 3;'], ['time math', 'worker.js', '+  const ms = days * 24 * 3600 * 1000;'],
+  ['reading a header', 'worker.js', "+  const ct = request.headers.get('content-type') || '';"], ['reading a query value', 'worker.js', "+  const id = url.searchParams.get('id');"], ['reading Tenants', 'worker.js', "+  const rows = await fetchTab(env, 'Tenants');"], ['reading Config', 'worker.js', "+  const cfg = await getConfigKey(env, 'X');"]]) {
+  const v = gw(line.split('\n'), file); ok(v.risk === 'SAFE', 'SAFE: ' + what + (v.plain ? ' (' + v.plain + ')' : ''));
+}
+ok(g({ files: [{ filename: 'test/fixtures/queue-v3/evil.diff', patch: patch(['+await sendSMS(env,to,m);']) }] }).risk === 'GATED', 'a fixture-looking file that is not a sha-named diff is not skipped');
+// token cannot set the guard-written columns; Risk_Checked_At has no stage field at all
+p = plan(row(), { id: '1', risk_reason: 'fine' }, false); ok(!p.ok && p.status === 400, 'a token cannot set risk_reason');
+p = plan(row(), { id: '1', risk_reason: 'sends a text or email (notifyVendorTemplated)' }, true); ok(p.ok && p.fields.Risk_Reason === 'sends a text or email (notifyVendorTemplated)', 'Brett (admin) can set risk_reason');
+p = plan(row(), { id: '1', risk_checked_at: '2026-12-17T15:00:00Z' }, true); ok(!p.ok && p.status === 400, 'nobody can set Risk_Checked_At through the stage route (only risk-check on the Hub\'s own read)');
+ok(L.OPS_QUEUE_COLS.includes('Risk_Checked_At'), 'OPS_QUEUE_COLS has Risk_Checked_At');
+ok(/risk_checked/.test(grab('opsQueueRead')), 'GET /ops-queue returns risk_checked');
+
 // ── 6. renamed wording ────────────────────────────────────────────────────────────────────────────────────
 ok(!/open the Proposals page|on the Proposals page may|until then the Proposals page|rows on the Proposals page \(/.test(src), 'worker.js messages say Build Queue page, not Proposals page');
 ok(!/Proposals page/.test(fs.readFileSync(new URL('../apps-script/hub-scheduler/HubScheduler.gs', import.meta.url), 'utf8')), 'HubScheduler.gs descriptions say Build Queue page');
