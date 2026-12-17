@@ -3,8 +3,8 @@
  "head_ref": "feat/queue-v3-data",
  "base_ref": "main",
  "base_sha": "d611efc028be1e7bb149b63ae634799d77e186ee",
- "head_sha": "a46a885c7406be75babf30f9b6b2841af6651ae9",
- "merge_base": "a6316e6f6174e097312a395d3c484e5c47973a0b",
+ "head_sha": "95cfbe5716357a1197c98e9f18b68f19411d41fe",
+ "merge_base": "d611efc028be1e7bb149b63ae634799d77e186ee",
  "files": [
   {
    "path": "apps-script/hub-scheduler/HubScheduler.gs",
@@ -294,5 +294,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-17T20:46:39.721Z"
+ "built_at": "2026-12-17T20:53:48.622Z"
 }
