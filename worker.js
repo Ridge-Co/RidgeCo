@@ -50724,8 +50724,9 @@ async function strAdminNewLink(env, body) {
   try {
     const ctx = await strHandlerCtx(env), c = ctx.st.cmap[String((body || {}).id)]; if (!c) return json({ ok: false, error: 'not_found', message: 'Cleaner not found.' }, 404);
     await strSetRow(env, 'STR_Cleaners', c.ID, { Link_Token: inspRandToken(24) }); await strLog(ctx, '', c.ID, 'link_rotated', 'old link no longer works');
+    const crewWarn = await crewForgetStr(env, c.ID);   // Crew Pages: the old link must stop opening the crew page too
     await strLoad(ctx, true);
-    return json({ ok: true, cleaner: strCleanerOut(ctx.st.cmap[c.ID], ctx.st.pool) });
+    return json({ ok: true, cleaner: strCleanerOut(ctx.st.cmap[c.ID], ctx.st.pool), warnings: crewWarn ? [crewWarn] : [] });
   } catch (e) { return await strHandleErr(env, e, 'new link'); }
 }
 // POST /str/admin/config {values:{STR_ENGINE_ENABLED:'TRUE', ...}}  — allow-listed keys only
