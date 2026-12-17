@@ -29932,8 +29932,8 @@ async function opsQueueStage(env, body, opts) {
 // files from public GitHub itself. Fail-closed: if GitHub cannot be read the answer is GATED (HTTP 503), never a guess.
 async function opsQueueRiskCheck(env, body) {
   const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
-  const unknown = Object.keys(b).filter(k => !['pr_number', 'files', 'diff', 'label', 'title', 'text'].includes(k));
-  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') + '. Allowed: pr_number, files, diff, label, title, text' }, 400);
+  const unknown = Object.keys(b).filter(k => !['pr_number', 'files', 'diff', 'label', 'title', 'text', 'id'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') + '. Allowed: pr_number, files, diff, label, title, text, id' }, 400);
   let files = Array.isArray(b.files) ? b.files.slice(0, 400) : [], truncated = false, prn = null;
   if (b.pr_number !== undefined) {
     prn = cleanPrNumber(b.pr_number);
