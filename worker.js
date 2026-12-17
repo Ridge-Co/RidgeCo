@@ -29551,7 +29551,8 @@ const QUEUE_RISK_RULES = [
     text: /\b(sms|texts?|texting|twilio|emails?|notif\w*)\b/i },
   { key: 'contacts', why: 'touches tenant, owner or vendor contact details',
     path: /tenant-roster|contact|importer/i,
-    diff: /normalizephone|\b(tenants?|owners?|vendors?)_?(phone|email|contact)|['"`](phone|email|mobile|cell)['"`]|\.(phone|email)\b|vendor_contact_history|augment_allowed_fields/i,
+    diff: /vendor_contact_history|augment_allowed_fields/i,
+    diffBare: /\bnormalizephone\s*\x28|\b(tenant|owner|vendor)s?_?(phone|email|contact)\w*\s*[:=](?!=)|\.(phone|email|mobile|cell)\s*=(?!=)|\b(Phone|Email|Mobile|Cell)\w*\s*:/i,
     text: /\b(phones?|phone numbers?|contact\w*)\b/i },
 ];
 
