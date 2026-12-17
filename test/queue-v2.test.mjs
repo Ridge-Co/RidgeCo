@@ -43,6 +43,7 @@ const helpers = {
   isMissingTabError: () => false,
   ensureTab: async () => { S.ensureTab++; },
   ensureColumns: async () => { S.ensureCols++; },
+  fetchTab: async () => S.rows.map(r => Object.assign({}, r)),
   invalidateTabCache: () => {},
   buildVersion: () => S.version,
   reportFailure: async (_e, f) => { S.fails.push(f); return { ok: true, id: 'F-' + S.fails.length }; },
