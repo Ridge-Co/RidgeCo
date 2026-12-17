@@ -29666,9 +29666,9 @@ function queueRiskGuard(input) {
       if (name && isDoc(name)) continue;
       for (const rule of QUEUE_RISK_RULES) {
         if (name && rule.path.test(name)) add(rule, 'file ' + name);
-        else { const m = hits(rule, changedOf(part), name ? isHtml(name) : false); if (m) add(rule, name ? 'changed lines in ' + name : 'changed lines', m); }
+        else { const m = hits(rule, changedOf(part), name ? isHtml(name) : false, name); if (m) add(rule, name ? 'changed lines in ' + name : 'changed lines', m); }
       }
-      if (name === 'worker.js') { const r = routeLine(changedOf(part)); if (r) add(QUEUE_RISK_RULES.find(x => x.key === 'auth'), 'changed lines in worker.js', r.slice(0, 40)); }
+      if (name === 'worker.js') { const r = routeLine(changedOf(part)) || bypassLine(changedOf(part)); if (r) add(QUEUE_RISK_RULES.find(x => x.key === 'auth'), 'changed lines in worker.js', r.slice(0, 40)); }
     }
   }
   const unread = files.filter(f => f.patch_missing).map(f => String(f.filename || ''));
