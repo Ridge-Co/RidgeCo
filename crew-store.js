@@ -65,9 +65,11 @@ export function crewSummary({ events, headsUps, today }) {
     const by = {}; views.forEach(e => { const k = (e.person_name || 'Someone') + ' at ' + (e.site_name || 'a site'); by[k] = (by[k] || 0) + 1; });
     sections.push({ title: 'Codes viewed', lines: Object.entries(by).map(([k, n]) => k + (n > 1 ? ' (' + n + ' times)' : '')) });
   }
+  const reorder = ev.filter(e => e.kind === 'stock_red');
+  if (reorder.length) sections.push({ title: 'Reorder', lines: reorder.map(e => e.text) });
   const problems = ev.filter(e => ['pin_locked', 'code_denied', 'page_error'].includes(e.kind));
   if (problems.length) sections.push({ title: 'Needs a look', lines: problems.map(e => e.text) });
-  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error', 'stock_red'].includes(e.kind));
   if (other.length) sections.push({ title: 'Changes', lines: other.map(e => e.text) });
   const subject = 'Crew summary ' + today + ': ' + sections.map(s => s.title.toLowerCase()).join(', ');
   const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.45">' + sections.map(s => '<h3 style="margin:16px 0 6px">' + esc(s.title) + '</h3><ul style="margin:0;padding-left:20px">' + s.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>').join('') +
