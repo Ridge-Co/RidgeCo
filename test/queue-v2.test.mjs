@@ -337,7 +337,7 @@ for (const [files, key] of [[['qb-email-backfill.html'], 'quickbooks'], [['signe
   ok(v.risk === 'GATED' && v.forced === true && v.reasons[0].rule === key && v.reason.length > 10, 'path ' + files[0] + ' is forced GATED (' + key + ') over a SAFE label, with a reason');
 }
 const patch = (lines) => '@@ -1,3 +1,4 @@\n context line\n' + lines.join('\n') + '\n another context line';
-for (const [line, key] of [['+  const r = await qbFetch(env, url);', 'quickbooks'], ['+  const total = money2(subtotal * 1.1);', 'money'], ['-  if (invoice.Balance > 0) return;', 'money'], ['+  if (_tok === env.WORKER_SECRET) ok = true;', 'auth'],
+for (const [line, key] of [['+  const r = await qbFetch(env, url);', 'quickbooks'], ['+  const total = money2(subtotal * 1.1);', 'money'], ['-  total += line.qty * line.rate;', 'money'], ['+  if (_tok === env.WORKER_SECRET) ok = true;', 'auth'],
   ['+const HUB_PROD_WRITE_PATHS = [\'/x\'];', 'auth'], ['+  const s = await verifySessionToken(tok, secret);', 'auth'], ['+  if (pin === row.PIN) return row;', 'auth'], ['+  await sendSMS(env, to, body);', 'sms'], ['+  await smsGatedSend(env, x);', 'sms'],
   ['+  updates.Phone = normalizePhone(v);', 'contacts'], ['+  row.Email = body.email;', 'contacts'], ['+  await updateRow(env, \'Tenants\', id, { tenant_phone: p });', 'contacts']]) {
   v = g({ files: [{ filename: 'worker.js', patch: patch([line]) }], label: 'SAFE' });
