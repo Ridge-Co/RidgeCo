@@ -29612,7 +29612,7 @@ const QUEUE_RISK_RULES = [
     text: /\b(invoic\w*|payments?|pay|paid|deposits?|refunds?|bills?|billing|charges?|markup|pric(?:e|es|ing)|money|fees?)\b/i },
   { key: 'auth', why: 'touches sign-in, PIN, session or token code', plain: 'touches sign-in, PIN, access codes or who can reach what',
     path: /(^|\/)(test-login\.js|wrangler\.toml)$|\.github\/workflows\/|login|auth/i,
-    diff: /x-auth-token|set-cookie|lockbox|access_?code|door_?code|gate_?code|(?<!\b(?:e|ev|evt|event)\.)key_?code/i,
+    diff: /x-auth-token|set-cookie|lockbox|access_?code|door_?code|gate_?code|(?<!\b(?:e|ev|evt|event)\.)key_?code|\b(?:env\.\w+\.put|\w*kv\w*\.put|setconfig\w*)\s*\x28\s*['"`][^'"`\n]*(?:token|secret|session|password|(?<![a-z])pin(?![a-z]))[^'"`\n]*['"`]/i,
     diffBare: /worker_secret|verifysessiontoken|ispathallowedforrole|role_scopes|public_paths|_token\b|\.pin\b|\bpin\s*[!=]==|\bpin_\w+|pinlookup|pin_lockout|\bsession|_write_paths|hubtestwriteallowed|schedauthcheck|\bsecret\b|\bpassword|\brole\b|\bcallerrole\b|\bcookie\b/i,
     text: /\b(pins?|log-?ins?|sign-?ins?|passwords?|tokens?|secrets?|auth\w*|sessions?|permissions?|roles?|access codes?)\b/i },
   { key: 'sms', why: 'touches a path that sends texts or email', plain: 'sends a text or email',
