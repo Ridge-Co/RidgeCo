@@ -29729,7 +29729,7 @@ function queueStagePlan(row, req, ctx) {
     if (k && !QUEUE_KINDS.includes(k)) return bad(400, 'kind must be one of ' + QUEUE_KINDS.join('|') + ' (or blank for a proposal)');
     if (String(row.Kind || '') !== k) { fields.Kind = k; notes.push('kind ' + (k || 'proposal')); }
   }
-  for (const [rk, col, max] of [['plain_impact', 'Plain_Impact', 400], ['merge_result', 'Merge_Result', 500], ['overlap_verdict', 'Overlap_Verdict', 500]]) {
+  for (const [rk, col, max] of [['plain_impact', 'Plain_Impact', 400], ['merge_result', 'Merge_Result', 500], ['overlap_verdict', 'Overlap_Verdict', 500], ['risk_reason', 'Risk_Reason', 300]]) {
     if (r[rk] === undefined) continue;
     if (typeof r[rk] !== 'string') return bad(400, rk + ' must be text');
     const tv = r[rk].trim().slice(0, max);
