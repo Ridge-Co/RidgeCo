@@ -480,7 +480,7 @@ ok(/q&&q\.truncated\) toast\(/.test(page), 'page: still warns when the queue lis
 const sizes = [...page.matchAll(/font(?:-size)?:[^;"}]*?(\d+(?:\.\d+)?)px/g)].map(m => parseFloat(m[1]));
 ok(sizes.length > 10 && Math.min(...sizes) >= 13, 'page: no text under 13px (smallest is ' + Math.min(...sizes) + 'px)');
 ok(!/anthropic|api\.claude/i.test(page), 'page: calls no Claude API');
-for (const label of ['Build now', 'Retry', 'Open PR', 'Mark live', 'Unblock', 'Back to review', 'Snooze', 'Drop', 'Pin to top']) ok(page.includes(label), 'page: has the "' + label + '" control');
+for (const label of ['Build now', 'Retry', 'Open PR', 'Mark live', 'Unblock', 'Back to review', 'Snooze', 'Close', 'Send back', 'Merge', 'Pin to top']) ok(page.includes(label), 'page: has the "' + label + '" control');
 for (const f of ['fStage', 'fRisk', 'fTag', 'fMine', 'fStuck', 'qsearch']) ok(page.includes('id="' + f + '"'), 'page: filter ' + f + ' exists');
 ok(!/catch\s*\(\s*\w*\s*\)\s*\{\s*\}/.test(page.slice(page.indexOf('<script>'))) , 'page: no empty catch blocks in the page script');
 
