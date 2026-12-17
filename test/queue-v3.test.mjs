@@ -157,6 +157,65 @@ for (const [sha, what] of [['8e1594e5', 'staging banner CSS on fix-check.html'],
 const docsSha = fs.readdirSync(FX).map(x => x.replace('.diff', '')).find(x => !['a723b87c', '05c3b759', 'e12d8741', '8e1594e5', 'cc976d5f', 'f21f2453', 'fc63f171', '3c389ba8'].includes(x));
 ok(docsSha && real(docsSha).risk === 'SAFE', 'a real docs-only PR full of invoice / QuickBooks wording is SAFE');
 
+// ── 7. round 2 (independent review): send paths, money, files, access, fail-closed, reasons ────────────
+const gw = (lines, filename = 'worker.js') => g({ files: [{ filename, patch: patch(lines) }], label: 'SAFE' });
+// B1: a call to ANY function whose name has send / notify / sms / email in it is GATED
+const senderNames = Array.from(new Set((src.match(/(?:async\s+)?function\s+\w*(?:send|notify|sms|email)\w*\s*\(/gi) || []).map(x => /function\s+(\w+)/.exec(x)[1])));
+ok(senderNames.length > 60, 'found the real sender functions in worker.js (' + senderNames.length + ')');
+for (const name of senderNames.concat(['notifyVendorTemplated', 'sendTemplatedSms', 'sendPinMessage', 'welcomeSend', 'scopeProposalSend', 'arReportSend', 'ownerSummarySend', 'woShareSend', 'sendCustomMessage', 'mqSendQueuedRow'])) {
+  const v = gw(['+  await ' + name + '(env, x);']);
+  if (!(v.risk === 'GATED' && v.reasons.some(x => x.rule === 'sms'))) assert.fail('a call to ' + name + ' read SAFE');
+}
+n++;
+for (const [line, key, what] of [['+  await sendText(env, tenant.Phone, msg);', 'sms', 'unknown sender'], ['+  await gmailSend(env, to, subj, html);', 'sms', 'gmailSend'], ["+  await fetch('https://api.resend.com/emails', { method: 'POST', body });", 'sms', 'resend fetch'],
+  ['+  await addRow(env, MSG_TAB, { To: phone, Body: msg });', 'sms', 'queue insert by constant'], ['+  /* note */ await sendSms(env, to, msg);', 'sms', 'code after a block comment'], ['+  const s = `${await sendSms(env, to, msg)}`;', 'sms', 'call inside a template string']]) {
+  const v = gw([line]); ok(v.risk === 'GATED' && v.reasons.some(x => x.rule === key), 'GATED (' + what + ')');
+}
+ok(gw(['+  const x = 1; // sendSms(env, to, msg)']).risk === 'SAFE', 'a trailing comment that names a sender is still SAFE');
+v = real('9b479516'); ok(v.risk === 'GATED' && /notifyVendorTemplated/.test(v.plain) && /ensureColumns/.test(v.plain), 'real PR #695 (scope return to work order) is GATED, and says why in plain words: ' + v.plain.slice(0, 90));
+// B2: money
+for (const line of ['-const MARKUP_RATE = 0.30;\n+const MARKUP_RATE = 0.35;', '-  const CARD_FEE_PCT = 0.03;\n+  const CARD_FEE_PCT = 0.05;', '+  const lineTotal = qty * unitPrice;', '+    Amount: Math.round(hours * rate * 100) / 100,', '+  line.Amount = hours * rate;',
+  '+  const customerPrice = vendorCost * 1.35;', '+  const LABOR_RATE = 95;', "+  await updateRow(env, 'Invoices', id, { Status: 'paid' });", "+  await updateRow(env, 'Vendor_Bills', id, { Amount: amt });", '-  return Math.round(x * 100) / 100;\n+  return Math.floor(x * 100) / 100;']) {
+  v = gw(line.split('\n')); ok(v.risk === 'GATED' && v.reasons.some(x => x.rule === 'money'), 'GATED (money): ' + line.replace(/\n/g, ' | ').slice(0, 60));
+}
+v = gw(['+  <td>${(qty*price).toFixed(2)}</td>'], 'vendor.html'); ok(v.risk === 'GATED', 'GATED (money): inline price math inside an HTML template');
+v = gw(['+  const total = hours * rate + materials;'], 'vendor.html'); ok(v.risk === 'GATED', 'GATED (money): money math in an HTML script');
+for (const line of ['+  <div class="total-row">Total due</div>', '+  // total = qty * price', '+  const label = "Rate: " + "per hour";', '+  .price-tag { margin: 0 auto; color: red; }', '+  const generated = feedback.separate;']) {
+  v = gw([line], 'vendor.html'); ok(v.risk === 'SAFE', 'SAFE (money word in a label, comment or style): ' + line.slice(0, 50));
+}
+// B3: files
+for (const [file, body] of [['context/sheet-ops/pending.json', '+{"ops":[]}'], ['context/sheet-ops/run_ops.py', '+print(1)'], ['.github/scripts/x.sh', '+echo 1'], ['context/job.yml', '+a: 1'], ['.github/workflows/y.yml', '+a: 1']]) {
+  v = g({ files: [{ filename: file, patch: '@@\n' + body }], label: 'SAFE' }); ok(v.risk === 'GATED' && v.forced, 'GATED (runs on its own or against the live Sheet): ' + file);
+}
+ok(g({ files: [{ filename: 'src/test/handler.js', patch: patch(['+  await sendSms(env, to, msg);']) }] }).risk === 'GATED', 'a nested test/ folder is not skipped');
+ok(g({ files: [{ filename: 'docs/a.md', patch: patch(['+  await sendSms(env, to, msg);']) }, { filename: 'test/x.test.mjs', patch: patch(['+  await sendSms(env, to, msg);']) }] }).risk === 'SAFE', '.md anywhere and root test/*.test.mjs are skipped');
+// B4: access widening and schema
+for (const [line, what] of [["+  '/wo/new-route',", 'a bare route string'], ["+  if (path === '/wo/push-to-scope') return handle(req);", 'a new route dispatch'], ['+  const c = row.Lockbox_Code;', 'lockbox'], ['+  x.access_code = y;', 'access code'], ['+  const d = row.Door_Code;', 'door code'],
+  ['+  const k = gate_code;', 'gate code'], ['+  const k = KEY_CODE;', 'key code'], ["+  await ensureColumns(env, 'Tenants', ['X']);", 'ensureColumns'], ["+const NEW_COLS = ['a'];", 'a *_COLS list']]) {
+  v = gw([line]); ok(v.risk === 'GATED', 'GATED (' + what + ')');
+}
+ok(gw(['+  if (e.keyCode === 13) go();']).risk === 'SAFE', 'a keyboard keyCode check is not an access code');
+// B5: fail closed
+for (const f of ['run.py', 'x.sh', 'a.yml', 'b.gs', 'c.html', 'd.json', 'e.js']) ok(g({ files: [f], label: 'SAFE' }).risk === 'GATED', 'a code file listed with no diff is GATED: ' + f);
+ok(g({ files: ['notes.md'], label: 'SAFE' }).risk === 'SAFE', 'a .md listed with no diff is fine');
+ok(g({ files: [{ filename: 'x.py', patch_missing: true }] }).reasons.some(x => x.rule === 'unreadable'), 'py / sh / yml diffs left out by GitHub are unreadable');
+ok(/css\|py\|sh/.test(grab('opsQueueRiskCheck')), 'risk-check marks py / sh / yml diffs that GitHub left out');
+// S2: Risk_Reason
+ok(L.OPS_QUEUE_COLS.includes('Risk_Reason'), 'OPS_QUEUE_COLS has Risk_Reason');
+ok(/Risk_Reason/.test(grab('opsQueueRiskCheck')) && /\.plain/.test(grab('opsQueueRiskCheck')), 'risk-check writes Risk_Class GATED and Risk_Reason (plain words) to a queue row when given its id');
+v = gw(['+  await notifyVendorTemplated(env, a, b, c);']); ok(v.plain === 'sends a text or email (notifyVendorTemplated)', 'plain reason names the sender: ' + v.plain);
+// S3: a PR closed without merging cannot keep a merge request
+f = L.queueSyncStageFields(prRow, 'pr_closed', { state: 'closed' }, '752', NOW);
+ok(f.Merge_Requested_At === '' && f.Stage === 'blocked', 'queue_sync: PR closed without merging clears Merge_Requested_At');
+f = L.queueSyncStageFields(row({ Status: 'held', Build_State: 'held', Stage: 'blocked', Blocked_Reason: 'closed', PR_Number: '752', Merge_Requested_At: 'x' }), 'pr_closed', { state: 'closed' }, '752', NOW);
+ok(f.Merge_Requested_At === '', 'queue_sync: an already-blocked row still clears a stale merge request');
+// NIT: only Brett's own approval defaults SAFE
+const blank = row({ Status: 'proposed', Stage: 'approved' });
+p = plan(Object.assign({}, blank, { Status: 'greenlit' }), { id: '1', stage: 'queued' }, false);
+ok(p.ok && p.fields.Risk_Class === 'GATED', 'a token moving a blank-risk row to queued stores GATED');
+p = plan(Object.assign({}, blank, { Status: 'greenlit' }), { id: '1', stage: 'queued' }, true);
+ok(p.ok && p.fields.Risk_Class === 'SAFE', "Brett's own approval of a blank-risk row stores SAFE");
+
 // ── 6. renamed wording ────────────────────────────────────────────────────────────────────────────────────
 ok(!/open the Proposals page|on the Proposals page may|until then the Proposals page|rows on the Proposals page \(/.test(src), 'worker.js messages say Build Queue page, not Proposals page');
 ok(!/Proposals page/.test(fs.readFileSync(new URL('../apps-script/hub-scheduler/HubScheduler.gs', import.meta.url), 'utf8')), 'HubScheduler.gs descriptions say Build Queue page');
