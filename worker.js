@@ -28323,7 +28323,8 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   // files, verdict, reason, time), Overlap_Verdict = plain 'Combined into #N: why' / 'Dropped: already built as X' or blank.
   'Kind','Plain_Impact','Merge_Requested_At','Merge_Result','PR_Verdict','Overlap_Verdict',
   // Risk_Reason = plain words for why a row is GATED (written by the built-change check, shown on the card).
-  'Risk_Reason'];
+  // Risk_Checked_At = when the built-change check last ran for this row (stamped only by risk-check on the Hub's own read of the PR). Blank = never checked = GATED for any automated merge.
+  'Risk_Reason','Risk_Checked_At'];
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
