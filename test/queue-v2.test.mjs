@@ -331,7 +331,7 @@ let v = g({ files: ['proposals.html', 'context/notes/20261116-x.md'], label: 'SA
 ok(v.risk === 'SAFE' && v.forced === false && v.reasons.length === 0, 'harmless files + SAFE label -> SAFE');
 v = g({ files: ['proposals.html'], label: 'GATED' });
 ok(v.risk === 'GATED' && v.forced === false, 'a GATED label stays GATED (the guard never loosens)');
-ok(g({ files: ['proposals.html'] }).risk === 'GATED', 'no label at all is GATED');
+ok(g({ files: ['proposals.html'] }).risk === 'SAFE', 'no label at all is SAFE when nothing the change touches is risky (Queue v3)');
 for (const [files, key] of [[['qb-email-backfill.html'], 'quickbooks'], [['signed-proposals.html'], 'money'], [['ar-report.html'], 'money'], [['test-login.js'], 'auth'], [['wrangler.toml'], 'auth'], [['.github/workflows/sync-staging.yml'], 'auth'], [['message-queue.html'], 'sms'], [['tenant-roster.js'], 'contacts'], [['importer.html'], 'contacts']]) {
   v = g({ files, label: 'SAFE' });
   ok(v.risk === 'GATED' && v.forced === true && v.reasons[0].rule === key && v.reason.length > 10, 'path ' + files[0] + ' is forced GATED (' + key + ') over a SAFE label, with a reason');
