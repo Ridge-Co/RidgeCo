@@ -1927,6 +1927,45 @@ async function crewAdmin(env, method, path, body, callerRole) {
     return json({ ok: false, error: 'not_found', message: 'Unknown crew admin route.' }, 404);
   } catch (e) { const msg = await crewFault(env, 'admin_' + op.replace(/\W/g, '_'), e, (e && e.code) === 'crew_store_missing' ? 'P1' : 'P2'); return json({ ok: false, error: (e && e.code) || 'internal', message: msg }, (e && e.status) || 500); }
 }
+// A CRITICAL stock item (e.g. toilet paper) just turned red: text Brett right away (physical-world rule; Pack decision 27). Everything else waits for the
+// 6 PM summary. If the text does not go out, the item is unmarked so the next count tries again, and the failure ledger gets a row.
+async function crewStockAlert(env, alert) {
+  try {
+    const cfg = await fetchConfig(env);
+    const sent = await strSendBrett(env, cfg, 'Crew stock: reorder now', String(alert.text).slice(0, 300), [alert.text, 'Crew admin: ' + PORTAL_BASE + '/crew-admin.html'], true);
+    const bad = sent && Array.isArray(sent.log) ? sent.log.filter(x => /FAILED|no admin_phone/.test(String(x))) : [];   // 'skipped' = Brett switched texting off in Config: the email still went
+    if (bad.length) throw new Error(bad.join('; '));
+  } catch (e) {
+    await crewFault(env, 'stock_alert', e, 'P1');
+    try { await crewCall(env, 'internal', '/internal/alert-undo', { item_id: alert.item_id }); } catch (e2) { await crewFault(env, 'stock_alert_undo', e2, 'P2'); }
+  }
+}
+// Red items -> the site's shopping list in the Tasks app (Pack decision 27): one task per red spell. Runs inside the 6 PM job. The Tasks store is called
+// directly as the agent (the Worker itself; no outside token). If the list does not exist yet the task goes in with no list and the summary says so.
+async function crewPushShopping(env) {
+  const out = { added: 0, notes: [], errors: [] };
+  const pend = (await crewCall(env, 'internal', '/internal/shop-pending', {})).items || [];
+  if (!pend.length) return out;
+  const stub = tasksStub(env); if (!stub) { out.errors.push('The Tasks app store is not connected, so ' + pend.length + ' reorder item(s) did not reach the shopping list.'); return out; }
+  const add = async (b) => {
+    const r = await stub.fetch('https://tasks.internal/tasks/agent/add', { method: 'POST', headers: { 'X-Tasks-Mode': 'agent', 'X-Tasks-Agent': 'crew', 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+    let j = {}; try { j = await r.json(); } catch (e) { j = { ok: false, error: 'not JSON (HTTP ' + r.status + ')' }; }
+    return j;
+  };
+  const missing = new Set();
+  for (const it of pend) {
+    const b = { title: it.name + (it.critical ? ' (critical)' : ''), notes: 'Crew page: ' + it.site + ', ' + it.have + '.' + (it.stores.length ? '\nStores: ' + it.stores.join('; ') : ''), list: it.list };
+    try {
+      let j = await add(b);
+      if (j.ok === false && /no list named/i.test(String(j.error || ''))) { missing.add(it.list); j = await add({ title: it.list + ': ' + b.title, notes: b.notes }); }
+      if (j.ok === false || !j.id) throw new Error(String(j.error || 'no task id came back'));
+      await crewCall(env, 'internal', '/internal/shop-ack', { item_id: it.id, task_id: j.id });
+      out.added++;
+    } catch (e) { out.errors.push(it.name + ' did not reach the shopping list: ' + String((e && e.message) || e).slice(0, 160)); }
+  }
+  missing.forEach(l => out.notes.push('There is no "' + l + '" list in the Tasks app, so reorder items went in with no list (titled "' + l + ': ..."). Make the list and new ones will land there.'));
+  return out;
+}
 // cleaner.html asks this (via /str/c/page) whether to forward the cleaner to the crew page. Any failure = do NOT forward (nobody loses access).
 async function crewSwitchOn(env, strCleanerId) {
   try { const j = await crewCall(env, 'internal', '/internal/switch-status', { str_cleaner_id: String(strCleanerId) }); return !!j.crew_page_on; }
