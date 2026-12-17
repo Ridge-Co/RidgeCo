@@ -29946,6 +29946,7 @@ async function queueDeployStep(env, r, nowMs, changed, deployMissing, errors) {
   const prn = cleanPrNumber(r.PR_Number) || '';
   if (verdict.state === 'live') {
     const f = { Stage: 'live', Stage_Updated: nowIso, Stage_By: 'sync', Status: 'done', Build_State: 'live', Build_Updated: nowIso,
+      ...(String(r.Merge_Requested_At || '').trim() ? { Merge_Requested_At: '' } : {}),
       Stage_Log: queueLogAppend(r.Stage_Log, nowIso + ' | sync | merged -> live | Hub deployed ' + v.deployed_at + ' (' + String(v.version_id || '').slice(0, 8) + ')') };
     await updateQueueRowOrThrow(env, r.ID, f);
     Object.assign(r, f);
