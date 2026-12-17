@@ -29555,7 +29555,7 @@ const QUEUE_RISK_RULES = [
     text: /\b(sms|texts?|texting|twilio|emails?|notif\w*)\b/i },
   { key: 'contacts', why: 'touches tenant, owner or vendor contact details', plain: 'changes tenant, owner or vendor contact details',
     path: /tenant-roster|contact|importer/i,
-    diff: /vendor_contact_history|augment_allowed_fields|['"](?:Phone|Email|Mobile|Cell)\w*['"]\s*\x5d?\s*[:=](?![=>])/i,
+    diff: /vendor_contact_history|augment_allowed_fields|['"](?:Phone|Email|Mobile|Cell)\w*['"]\s*\x5d?\s*[:=](?![=>])|['"`][^'"`\n]*e-?mail[^'"`\n]*['"`]\s*\x5d?\s*[:=](?![=>])|\b\w*(?:updaterow|addrow|appendrow|insertrow|deleterow|sheetsupdate|sheetsappend|batchupdate|sheetsrequest|writerow|saverow)\w*\s*\x28[^\n]*['"`](Tenants|Owners|Owner_Users|Vendors)(?:![^'"`\n]*)?['"`]/i,
     diffBare: /\bnormalizephone\s*\x28|\b\w*(?:phone|email|mobile|cell)\w*\s*\x5d?\s*[:=](?![=>])/i,
     text: /\b(phones?|phone numbers?|contact\w*)\b/i },
   { key: 'schema', why: 'changes the sheet columns', plain: 'changes the sheet\'s columns',
