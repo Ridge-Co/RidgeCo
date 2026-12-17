@@ -390,8 +390,8 @@ ok(r.body.risk === 'GATED' && S.rows[1].Risk_Class === 'GATED' && /sends a text 
 reset([{ ID: '5', Title: 'x', PR_Number: '700', Risk_Class: 'SAFE' }]);
 r = await L.opsQueueRiskCheck({}, { files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }], id: '5' });
 ok(r.body.risk === 'SAFE' && r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: a diff the caller wrote never stamps Risk_Checked_At');
-S.gh['/pulls/700/files?per_page=100&page=1'] = [{ filename: 'proposals.html', changes: 2, patch: '@@\n+<div>hello</div>' }];
-S.rows[0].PR_Number = '999'; S.rows[0].Risk_Checked_At = '';
+PR_FILES(700, 'proposals.html', '@@\n+<div>hello</div>');
+S.rows[0].PR_Number = '999';
 r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
 ok(r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: a PR that is not the row\'s own PR never stamps it');
 reset([{ ID: '5', Title: 'x', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '700', Risk_Checked_At: '2026-12-17T15:00:00Z' }, { ID: '6', Title: 'y', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '701' }]);
