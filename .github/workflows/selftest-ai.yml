@@ -1,0 +1,53 @@
+name: AI Regression Check
+
+# Queue #229 (Dec 16 2026). Runs a fixed set of SYNTHETIC sample inputs (test/fixtures/ai-evals/*.json) through the REAL prompts and REAL
+# models of the live Worker (POST /selftest/ai-eval) and fails the run, naming the case, the input, the output and the failed check, when
+# translation, inspection routing, inspector-note rewording or item summaries get worse. Every unit test of those flows uses a fake model,
+# so none of them can notice a prompt or a model getting worse.
+#
+# Secrets: SELFTEST_TOKEN only (the same dedicated token as the invoice canary, never WORKER_SECRET). The AI keys stay in Cloudflare.
+# Cost: at most 12 short AI calls per run (a missed case is retried once), about 1-5 cents. When AI credit is paused the run says
+# "skipped, AI paused", makes no model calls and passes.
+
+# NO TIMER HERE (permanent rule: no cron anywhere). The Hub Scheduler Apps Script presses "Run workflow" on this workflow daily
+# (see the JOBS table at the top of apps-script/hub-scheduler/HubScheduler.gs, row ci_selftest_ai). You can still run it by hand from the Actions tab.
+on:
+  workflow_dispatch:           # run by the Hub Scheduler (daily, 8:10am Eastern), by hand, or by a session on demand
+    inputs:
+      base_url:
+        description: 'Worker base URL to test (blank = production)'
+        required: false
+        default: ''
+  push:
+    branches: [main]           # main ONLY: a paid check must not run on every branch push
+    paths:                     # re-verify whenever the prompts' code or the cases change
+      - 'worker.js'
+      - 'test/fixtures/ai-evals/**'
+      - 'scripts/selftest-ai.mjs'
+      - 'scripts/ai-eval-checks.mjs'
+      - '.github/workflows/selftest-ai.yml'
+
+concurrency:
+  group: ai-regression-check
+  cancel-in-progress: false   # one run at a time; never two sets of paid calls racing each other
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # Give Workers Builds a moment to finish deploying on a push to main, so the check tests the code that was just pushed.
+      - name: Wait for deploy to settle
+        if: github.event_name == 'push'
+        run: sleep 90
+
+      - name: Run the live AI regression check
+        env:
+          SELFTEST_TOKEN: ${{ secrets.SELFTEST_TOKEN }}
+        run: node scripts/selftest-ai.mjs "${{ github.event.inputs.base_url }}"

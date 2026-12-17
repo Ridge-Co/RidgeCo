@@ -1,0 +1,14 @@
+{
+  "id": "translate-en-es-keeps-facts",
+  "flow": "translate_en_es",
+  "input": { "text": "Work order WO-1192 at 4417 Example Lane: replace the kitchen faucet. Approved amount $1,250.00. Please arrive between 9 and 11 on 12/18. Call 410-555-0142 when you get there." },
+  "checks": [
+    { "type": "keeps_numbers" },
+    { "type": "contains", "value": "WO-1192" },
+    { "type": "contains", "value": "4417 Example Lane" },
+    { "type": "contains", "value": "$1,250.00" },
+    { "type": "contains_any", "values": ["grifo", "llave", "fregadero"], "ignore_case": true },
+    { "type": "not_contains", "value": "Nota:", "ignore_case": true },
+    { "type": "max_len", "value": 450 }
+  ]
+}
