@@ -3,7 +3,7 @@
  "head_ref": "fix/stale-context-sweep-and-hard-rules",
  "base_ref": "main",
  "base_sha": "b567acfef45a5b1b9a9b6168de2271706a457435",
- "head_sha": "6fc3ff0e1a9aa9711e9fa4399f543e86d42fdcca",
+ "head_sha": "c1d144f3c557fc3cd0aaaf185944506a72e59c0d",
  "merge_base": "b567acfef45a5b1b9a9b6168de2271706a457435",
  "files": [
   {
@@ -59,5 +59,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-17T18:07:29.493Z"
+ "built_at": "2026-12-17T18:10:34.041Z"
 }
