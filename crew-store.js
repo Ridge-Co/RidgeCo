@@ -214,6 +214,7 @@ export class CrewStore {
       codes: p.codes_off ? 'off' : (a.code_access || 'never'),
       // NOTE: no code values here, ever. has_code only says a code exists behind "Show codes".
       locations: this.q('SELECT id, name, kind, contents, photo_url, has_code FROM locations WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(l => ({ id: l.id, name: l.name, kind: l.kind, contents: l.contents || '', photo_url: l.photo_url || '', has_code: !!l.has_code })),
+      items: this.q('SELECT * FROM items WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(it => this.itemPublic(it, now)),
     }));
     return { ok: true, person: { id: p.id, name: p.name, first: firstName(p.name), str_cleaner_id: p.str_cleaner_id || '' }, pin_set: !!p.pin_hash, sites };
   }
