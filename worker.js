@@ -29952,7 +29952,7 @@ async function opsQueueStage(env, body, opts) {
   return json({ ok: failed === 0, bulk: true, saved: results.length - failed, failed, results });
 }
 
-// POST /ops-queue/risk-check { pr_number } or { files:[…], diff:'…' }, optional label:'SAFE'. Writes NOTHING: it only answers
+// POST /ops-queue/risk-check { pr_number } or { files:[…], diff:'…' }, optional label:'SAFE'. Writes nothing unless `id` is given (then see below): it answers
 // "may this change be treated as SAFE?" so a build session can ask before it merges. With pr_number the Hub reads the PR's changed
 // files from public GitHub itself. Fail-closed: if GitHub cannot be read the answer is GATED (HTTP 503), never a guess.
 async function opsQueueRiskCheck(env, body) {
