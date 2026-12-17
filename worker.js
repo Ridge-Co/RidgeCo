@@ -29631,6 +29631,8 @@ const QUEUE_RISK_RULES = [
     path: /(^|\/)context\/sheet-ops\//, text: /(?!)/ },
   { key: 'script', why: 'changes a script or workflow that runs on its own', plain: 'changes a script or workflow that runs on its own',
     path: /\.(py|sh)$|(^|\/)(\.github|context)\/.*\.ya?ml$/i, text: /(?!)/ },
+  { key: 'portal', why: 'may show money on a customer or vendor page', plain: 'may show money on a customer or vendor page',
+    path: /(?!)/, text: /(?!)/ },
   { key: 'config', why: 'changes a live Hub setting', plain: 'changes a live Hub setting',
     path: /(?!)/, diff: /\bsetConfig\w*\s*\x28|\b\w*(?:updaterow|addrow|appendrow|insertrow|deleterow|sheetsupdate|sheetsappend|batchupdate|sheetsrequest|writerow|saverow)\w*\s*\x28[^\n]*['"`]Config['"`]/i, text: /(?!)/ },
 ];
