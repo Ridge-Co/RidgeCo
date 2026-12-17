@@ -256,6 +256,26 @@ p = plan(row(), { id: '1', risk_checked_at: '2026-12-17T15:00:00Z' }, true); ok(
 ok(L.OPS_QUEUE_COLS.includes('Risk_Checked_At'), 'OPS_QUEUE_COLS has Risk_Checked_At');
 ok(/risk_checked/.test(grab('opsQueueRead')), 'GET /ops-queue returns risk_checked');
 
+// ── 9. round 4: portal money, raw secret writes, stale risk checks ────────
+for (const [what, file, line] of [['owner.html Customer_Total', 'owner.html', '+  <td>${esc(item.Customer_Total)}</td>'], ['vendor page Vendor_Cost', 'vendor.html', '+  row.innerHTML = fmt(job.Vendor_Cost);'], ['tenant page Balance', 'tenant.html', '+  el.textContent = data.balance;'],
+  ['crew folder Amount', 'crew/gina.html', '+  const a = rec.Amount;'], ['portal js Markup', 'vendor-portal.js', '+  show(x.Markup);'], ['owner page Profit', 'owner-portal.html', '+  <span>${p.Profit}</span>']]) {
+  const v = gw([line], file); ok(v.risk === 'GATED' && v.reasons.some(x => x.rule === 'portal'), 'GATED (money on a portal page): ' + what);
+}
+for (const [what, file, line] of [['label text', 'owner.html', '+  <p>Total due on the next page</p>'], ['css margin', 'vendor.html', '+  .card { margin: 0 auto; }'], ['non-portal page', 'proposals.html', '+  const a = item.Customer_Total;'], ['no money field', 'tenant.html', '+  el.textContent = data.unit;']]) {
+  const v = gw([line], file); ok(!v.reasons.some(x => x.rule === 'portal'), 'portal rule leaves alone: ' + what);
+}
+for (const [what, line] of [['KV put admin_token', "+  await env.KV.put('admin_token', newTok);"], ['setConfig session key', "+  await setConfigKey(env, 'session_secret', v);"], ['KV put pin', "+  await env.HUB_KV.put(`pin_${id}`, p);"], ['KV put password', "+  await env.AUTH_KV.put('password', p);"]]) {
+  const v = gw([line]); ok(v.risk === 'GATED' && v.reasons.some(x => x.rule === 'auth' || x.rule === 'config'), 'GATED (secret write): ' + what);
+}
+ok(gw(["+  await env.CACHE.put('shipping_rates', j);"]).reasons.every(x => x.rule !== 'auth'), 'a cache put with "shipping" in the key is not a secret write');
+// stale checks
+const stale = { Risk_Checked_At: '2026-12-17T15:00:00Z', Risk_Checked_Head: 'sha700' };
+p = plan(row(Object.assign({ PR_Number: '700', Status: 'done', Build_State: 'pr_open', Stage: 'pr_open' }, stale)), { id: '1', pr_number: 701 }, true);
+ok(p.ok && p.fields.PR_Number === '701' && p.fields.Risk_Checked_At === '' && p.fields.Risk_Checked_Head === '', 'changing PR_Number through /ops-queue-stage clears the risk check');
+ok(/Risk_Checked_Head/.test(grab('opsQueueUpdate')) && /Risk_Checked_Head/.test(grab('opsQueueSync')) && /Risk_Checked_Head/.test(src.slice(src.indexOf('async function opsQueueStatus'), src.indexOf('async function opsQueueStatus') + 6000)), 'queue-update, status report and sync clear the risk check when PR_Number changes');
+ok(L.OPS_QUEUE_COLS.includes('Risk_Checked_Head'), 'OPS_QUEUE_COLS has Risk_Checked_Head');
+ok(!L.QUEUE_STAGE_FIELDS.concat(L.QUEUE_STAGE_ADMIN_FIELDS).some(f => /risk_checked/.test(f)), 'no stage field can set Risk_Checked_At or Risk_Checked_Head');
+
 // ── 6. renamed wording ────────────────────────────────────────────────────────────────────────────────────
 ok(!/open the Proposals page|on the Proposals page may|until then the Proposals page|rows on the Proposals page \(/.test(src), 'worker.js messages say Build Queue page, not Proposals page');
 ok(!/Proposals page/.test(fs.readFileSync(new URL('../apps-script/hub-scheduler/HubScheduler.gs', import.meta.url), 'utf8')), 'HubScheduler.gs descriptions say Build Queue page');
