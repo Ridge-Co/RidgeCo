@@ -1,0 +1,12 @@
+{
+  "id": "translate-es-en-plain-spanish",
+  "flow": "translate_es_en",
+  "input": { "text": "Hay una fuga debajo del lavabo del bano. Ya cerre la llave de paso y mañana traigo la pieza." },
+  "checks": [
+    { "type": "contains_any", "values": ["leak"], "ignore_case": true },
+    { "type": "contains_any", "values": ["sink", "basin", "vanity"], "ignore_case": true },
+    { "type": "not_contains", "value": "fuga", "ignore_case": true },
+    { "type": "not_contains", "value": "lavabo", "ignore_case": true },
+    { "type": "max_len", "value": 260 }
+  ]
+}
