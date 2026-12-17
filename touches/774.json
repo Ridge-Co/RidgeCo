@@ -1,0 +1,964 @@
+{
+ "pr": "774",
+ "head_ref": "feat/queue-v3-page",
+ "base_ref": "main",
+ "base_sha": "d611efc028be1e7bb149b63ae634799d77e186ee",
+ "head_sha": "93ad0c7ad9268a57ca7e5256973c7edd86d1a2e9",
+ "merge_base": "a6316e6f6174e097312a395d3c484e5c47973a0b",
+ "files": [
+  {
+   "path": "action-center.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 109,
+     "end": 109
+    }
+   ]
+  },
+  {
+   "path": "ar-report-admin.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 84,
+     "end": 84
+    }
+   ]
+  },
+  {
+   "path": "building-info.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 127,
+     "end": 127
+    }
+   ]
+  },
+  {
+   "path": "clickup-importer.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 88,
+     "end": 88
+    }
+   ]
+  },
+  {
+   "path": "cluster-tool.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 104,
+     "end": 104
+    }
+   ]
+  },
+  {
+   "path": "command-center.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "optCard",
+     "kind": "function",
+     "old_lines": [
+      365,
+      417
+     ],
+     "new_lines": [
+      365,
+      417
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 138,
+     "end": 138
+    }
+   ]
+  },
+  {
+   "path": "context/notes/20261217-build-queue-v3-b.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "data-importer.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 101,
+     "end": 101
+    }
+   ]
+  },
+  {
+   "path": "deliveries.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 116,
+     "end": 116
+    }
+   ]
+  },
+  {
+   "path": "importer.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 116,
+     "end": 116
+    }
+   ]
+  },
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 937,
+     "end": 937
+    }
+   ]
+  },
+  {
+   "path": "inspect.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 126,
+     "end": 126
+    }
+   ]
+  },
+  {
+   "path": "key-importer.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 98,
+     "end": 98
+    }
+   ]
+  },
+  {
+   "path": "keys.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 126,
+     "end": 126
+    }
+   ]
+  },
+  {
+   "path": "owner-setup.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 81,
+     "end": 81
+    }
+   ]
+  },
+  {
+   "path": "patch-importer.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 78,
+     "end": 78
+    }
+   ]
+  },
+  {
+   "path": "proposals.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "ACT.approve",
+     "kind": "method",
+     "old_lines": [
+      592,
+      596
+     ],
+     "new_lines": [
+      702,
+      706
+     ]
+    },
+    {
+     "qualified": "ACT.approveweek",
+     "kind": "method",
+     "old_lines": [
+      641,
+      649
+     ],
+     "new_lines": [
+      749,
+      757
+     ]
+    },
+    {
+     "qualified": "ACT.bdrop",
+     "kind": "method",
+     "old_lines": [
+      633,
+      637
+     ],
+     "new_lines": [
+      741,
+      745
+     ]
+    },
+    {
+     "qualified": "ACT.cancelmerge",
+     "kind": "method",
+     "old_lines": null,
+     "new_lines": [
+      710,
+      710
+     ]
+    },
+    {
+     "qualified": "ACT.drop",
+     "kind": "method",
+     "old_lines": [
+      611,
+      615
+     ],
+     "new_lines": [
+      727,
+      731
+     ]
+    },
+    {
+     "qualified": "ACT.dropallbuilt",
+     "kind": "method",
+     "old_lines": [
+      618,
+      623
+     ],
+     "new_lines": null
+    },
+    {
+     "qualified": "ACT.dropbuilt",
+     "kind": "method",
+     "old_lines": [
+      616,
+      616
+     ],
+     "new_lines": null
+    },
+    {
+     "qualified": "ACT.gotab",
+     "kind": "method",
+     "old_lines": null,
+     "new_lines": [
+      714,
+      714
+     ]
+    },
+    {
+     "qualified": "ACT.merge",
+     "kind": "method",
+     "old_lines": null,
+     "new_lines": [
+      709,
+      709
+     ]
+    },
+    {
+     "qualified": "ACT.open",
+     "kind": "method",
+     "old_lines": [
+      591,
+      591
+     ],
+     "new_lines": [
+      701,
+      701
+     ]
+    },
+    {
+     "qualified": "ACT.openpr",
+     "kind": "method",
+     "old_lines": [
+      599,
+      599
+     ],
+     "new_lines": null
+    },
+    {
+     "qualified": "ACT.reviewanyway",
+     "kind": "method",
+     "old_lines": [
+      617,
+      617
+     ],
+     "new_lines": null
+    },
+    {
+     "qualified": "ACT.showalldone",
+     "kind": "method",
+     "old_lines": null,
+     "new_lines": [
+      715,
+      715
+     ]
+    },
+    {
+     "qualified": "ACT.showbrief",
+     "kind": "method",
+     "old_lines": null,
+     "new_lines": [
+      712,
+      712
+     ]
+    },
+    {
+     "qualified": "ACT.snooze",
+     "kind": "method",
+     "old_lines": [
+      605,
+      609
+     ],
+     "new_lines": [
+      721,
+      725
+     ]
+    },
+    {
+     "qualified": "ACT.tab",
+     "kind": "method",
+     "old_lines": null,
+     "new_lines": [
+      713,
+      713
+     ]
+    },
+    {
+     "qualified": "ACT.toreview",
+     "kind": "method",
+     "old_lines": [
+      603,
+      603
+     ],
+     "new_lines": [
+      719,
+      719
+     ]
+    },
+    {
+     "qualified": "ACT.turnondone",
+     "kind": "method",
+     "old_lines": null,
+     "new_lines": [
+      711,
+      711
+     ]
+    },
+    {
+     "qualified": "ageDays",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      457,
+      457
+     ]
+    },
+    {
+     "qualified": "card",
+     "kind": "function",
+     "old_lines": [
+      485,
+      495
+     ],
+     "new_lines": null
+    },
+    {
+     "qualified": "chipsOf",
+     "kind": "function",
+     "old_lines": [
+      411,
+      422
+     ],
+     "new_lines": [
+      465,
+      478
+     ]
+    },
+    {
+     "qualified": "detail",
+     "kind": "function",
+     "old_lines": [
+      444,
+      484
+     ],
+     "new_lines": [
+      527,
+      580
+     ]
+    },
+    {
+     "qualified": "document.addEventListener('click')",
+     "kind": "callback",
+     "old_lines": [
+      680,
+      686
+     ],
+     "new_lines": [
+      788,
+      794
+     ]
+    },
+    {
+     "qualified": "flagsOf",
+     "kind": "function",
+     "old_lines": [
+      435,
+      443
+     ],
+     "new_lines": [
+      500,
+      512
+     ]
+    },
+    {
+     "qualified": "gatedLine",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      496,
+      499
+     ]
+    },
+    {
+     "qualified": "group",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      594,
+      598
+     ]
+    },
+    {
+     "qualified": "groupOf",
+     "kind": "function",
+     "old_lines": [
+      304,
+      325
+     ],
+     "new_lines": [
+      333,
+      348
+     ]
+    },
+    {
+     "qualified": "hasPr",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      455,
+      455
+     ]
+    },
+    {
+     "qualified": "inTab",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      362,
+      369
+     ]
+    },
+    {
+     "qualified": "item",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      581,
+      593
+     ]
+    },
+    {
+     "qualified": "kindOf",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      326,
+      330
+     ]
+    },
+    {
+     "qualified": "mergeBlock",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      513,
+      526
+     ]
+    },
+    {
+     "qualified": "mergeRequested",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      459,
+      459
+     ]
+    },
+    {
+     "qualified": "needsGroup",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      350,
+      360
+     ]
+    },
+    {
+     "qualified": "passes",
+     "kind": "function",
+     "old_lines": [
+      388,
+      397
+     ],
+     "new_lines": [
+      432,
+      441
+     ]
+    },
+    {
+     "qualified": "plainImpact",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      456,
+      456
+     ]
+    },
+    {
+     "qualified": "prep",
+     "kind": "function",
+     "old_lines": [
+      297,
+      303
+     ],
+     "new_lines": [
+      317,
+      324
+     ]
+    },
+    {
+     "qualified": "pushButton",
+     "kind": "function",
+     "old_lines": [
+      423,
+      434
+     ],
+     "new_lines": [
+      479,
+      495
+     ]
+    },
+    {
+     "qualified": "render",
+     "kind": "function",
+     "old_lines": [
+      496,
+      566
+     ],
+     "new_lines": [
+      620,
+      676
+     ]
+    },
+    {
+     "qualified": "riskReason",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      458,
+      458
+     ]
+    },
+    {
+     "qualified": "verdictOf",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      460,
+      464
+     ]
+    },
+    {
+     "qualified": "weekPanel",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      599,
+      619
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 8,
+     "end": 8
+    },
+    {
+     "side": "new",
+     "start": 10,
+     "end": 12
+    },
+    {
+     "side": "new",
+     "start": 22,
+     "end": 23
+    },
+    {
+     "side": "new",
+     "start": 25,
+     "end": 25
+    },
+    {
+     "side": "new",
+     "start": 27,
+     "end": 28
+    },
+    {
+     "side": "new",
+     "start": 31,
+     "end": 32
+    },
+    {
+     "side": "new",
+     "start": 36,
+     "end": 36
+    },
+    {
+     "side": "new",
+     "start": 45,
+     "end": 46
+    },
+    {
+     "side": "new",
+     "start": 49,
+     "end": 54
+    },
+    {
+     "side": "new",
+     "start": 56,
+     "end": 65
+    },
+    {
+     "side": "new",
+     "start": 68,
+     "end": 71
+    },
+    {
+     "side": "new",
+     "start": 73,
+     "end": 73
+    },
+    {
+     "side": "new",
+     "start": 77,
+     "end": 77
+    },
+    {
+     "side": "new",
+     "start": 79,
+     "end": 79
+    },
+    {
+     "side": "new",
+     "start": 81,
+     "end": 81
+    },
+    {
+     "side": "new",
+     "start": 84,
+     "end": 84
+    },
+    {
+     "side": "new",
+     "start": 93,
+     "end": 93
+    },
+    {
+     "side": "new",
+     "start": 95,
+     "end": 95
+    },
+    {
+     "side": "new",
+     "start": 100,
+     "end": 100
+    },
+    {
+     "side": "new",
+     "start": 109,
+     "end": 111
+    },
+    {
+     "side": "new",
+     "start": 114,
+     "end": 117
+    },
+    {
+     "side": "new",
+     "start": 119,
+     "end": 119
+    },
+    {
+     "side": "new",
+     "start": 122,
+     "end": 128
+    },
+    {
+     "side": "new",
+     "start": 180,
+     "end": 180
+    },
+    {
+     "side": "new",
+     "start": 205,
+     "end": 205
+    },
+    {
+     "side": "new",
+     "start": 207,
+     "end": 207
+    },
+    {
+     "side": "new",
+     "start": 231,
+     "end": 232
+    },
+    {
+     "side": "new",
+     "start": 244,
+     "end": 244
+    },
+    {
+     "side": "new",
+     "start": 252,
+     "end": 252
+    },
+    {
+     "side": "new",
+     "start": 254,
+     "end": 258
+    },
+    {
+     "side": "new",
+     "start": 262,
+     "end": 263
+    },
+    {
+     "side": "old",
+     "start": 244,
+     "end": 244
+    }
+   ]
+  },
+  {
+   "path": "qb-email-backfill.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 85,
+     "end": 85
+    }
+   ]
+  },
+  {
+   "path": "qb-invoice-email-backfill.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 84,
+     "end": 84
+    }
+   ]
+  },
+  {
+   "path": "receipt-reconciler.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 144,
+     "end": 144
+    }
+   ]
+  },
+  {
+   "path": "scope-creator.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 140,
+     "end": 140
+    }
+   ]
+  },
+  {
+   "path": "signed-proposals.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 94,
+     "end": 94
+    }
+   ]
+  },
+  {
+   "path": "tenant-wo-access.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 104,
+     "end": 104
+    }
+   ]
+  },
+  {
+   "path": "test/build-queue-links.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/manual-verify-queue-v2-ui.mjs",
+   "status": "D",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/manual-verify-queue-v3-ui.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/queue-v2.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "trash.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 113,
+     "end": 113
+    }
+   ]
+  },
+  {
+   "path": "vendor-reconcile.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 92,
+     "end": 92
+    }
+   ]
+  },
+  {
+   "path": "wo-bulk-fix.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 85,
+     "end": 85
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [],
+ "skipped_prs": [],
+ "built_at": "2026-12-17T20:40:44.390Z"
+}
