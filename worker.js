@@ -28716,7 +28716,7 @@ async function opsQueueStatus(env, body) {
   // Oct 13 2026 two-way sync: the build session may report the PR it opened. A 'done' report means
   // "built, PR open, awaiting Brett's merge" — opsQueueSync flips it to live/pr_closed from GitHub.
   const _prn = cleanPrNumber(body && body.pr_number);
-  if (_prn) fields.PR_Number = _prn;
+  if (_prn) { fields.PR_Number = _prn; fields.Risk_Checked_At = ''; fields.Risk_Checked_Head = ''; }
   fields.Build_Updated = new Date().toISOString();
   if (status === 'building') fields.Build_State = _prn ? 'pr_open' : 'building';
   if (status === 'done') fields.Build_State = 'pr_open';
