@@ -148,7 +148,7 @@ const makeFT = (batchResp, capture) => new Function(
   let mints = 0;
   const { getAccessToken } = new Function(
     'b64url', 'importPrivateKey', 'signRS256', 'fetch',
-    'let __sheetsToken = { key: "", token: "", exp: 0 };\n' + gatSrc + '\nreturn { getAccessToken };'
+    'let __sheetsToken = { key: "", token: "", exp: 0 };\n' + wsrc.slice(wsrc.indexOf('const GOOGLE_TOKEN_TRIES'), wsrc.indexOf('let __sheetsToken = ')) + '\n' + gatSrc + '\nreturn { getAccessToken };'
   )(
     () => 'x',
     async () => 'key',
