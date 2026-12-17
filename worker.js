@@ -283,6 +283,10 @@ const _hubWorkerCore = {
       // live vendor credentials; this lets scripts/selftest-vendor-file-view.mjs prove the
       // actual Drive byte-stream works end to end against a real logged Attachment row.
       '/selftest/vendor-file-view',
+      // Deploy-time golden-set gate (queue #57, Dec 16 2026): same pattern again - public at the router gate, but
+      // selfTestDeployGate self-verifies SELFTEST_TOKEN (503 if unset, 401 if wrong) before doing anything. Called only by
+      // .github/workflows/deploy-gate.yml after a worker.js push; returns check names and pass/fail, never data rows.
+      '/selftest/deploy-gate',
       // Weekly Open Item Report link (Aug 18 session): same pattern — public at the gate, but
       // every handler self-verifies a signed ar-report share token before doing anything.
       '/ar-report/view','/ar-report/pay-link',
