@@ -34797,6 +34797,63 @@ async function selfTestInvoiceExtract(env, body){
   });
 }
 
+// POST /selftest/ai-eval {token, flow, input} - the LIVE AI regression check (queue #229, Dec 16 2026). Runs ONE named flow
+// through the real prompt and the real model and returns the raw output; scripts/selftest-ai.mjs owns the sample inputs and
+// the pass/fail checks (test/fixtures/ai-evals/*.json), so a new case needs no Worker change.
+// Same discipline as selfTestInvoiceExtract: its own SELFTEST_TOKEN (never WORKER_SECRET), constant-time compare, checked
+// BEFORE any model call. Reads and writes NO Sheet tab (routeAI telemetry is switched off with noTelemetry); the only thing it
+// can touch is the shared AI-pause flag inside anthropicMessages, which is the existing guard. When AI credit is paused it
+// answers {skipped:true, reason:'ai_paused'} (no spend, not a failure). A model error is a 502, never a silent pass.
+const AI_EVAL_INPUT_MAX = 6000;
+const AI_EVAL_FLOWS = {
+  translate_en_es: async (env, input) => aiEvalClaudeText(env, translatePromptText(String(input.text || ''), 'English', 'Spanish', { preserve: true }), 'translateText'),
+  translate_es_en: async (env, input) => aiEvalClaudeText(env, translatePromptText(String(input.text || ''), 'Spanish', 'English', { preserve: true }), 'translateText'),
+  fi_reword: async (env, input) => aiEvalRoute(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: fiRewordPrompt(fiStr(input.text, 1000).trim()), maxTokens: 400, source: 'ai-eval', noTelemetry: true }),
+  fi_route: async (env, input) => {
+    const areas = Array.isArray(input.areas) ? input.areas.filter(a => a && typeof a.id === 'string' && a.name).slice(0, 40) : [];
+    const notes = Array.isArray(input.notes) ? input.notes.filter(n => n && n.id && String(n.text || '').trim()).slice(0, 10) : [];
+    if (!areas.length || !notes.length) { const e = new Error('fi_route needs input.areas and input.notes'); e.status = 400; throw e; }
+    return aiEvalRoute(env, { type: 'fi_route', customerFacing: true, schema: true, system: FI_ROUTE_SYSTEM, prompt: fiBuildRoutePrompt(Object.assign({}, input, { areas, notes }), []), maxTokens: 3000, source: 'ai-eval', noTelemetry: true });
+  },
+  items_summarize: async (env, input) => {
+    const items = Array.isArray(input.items) ? input.items.map(x => String(x)).slice(0, 40) : [];
+    if (!items.length) { const e = new Error('items_summarize needs input.items'); e.status = 400; throw e; }
+    return aiEvalRoute(env, { type: 'items_summarize', prompt: itemsSummarizePrompt(items), maxTokens: 300, schema: true, source: 'ai-eval', noTelemetry: true });
+  },
+};
+async function aiEvalRoute(env, job) {
+  const r = await routeAI(env, job);
+  return { output: r.result, model: r.model_used, tier: r.tier_used, tokens_in: r.tokens_in || 0, tokens_out: r.tokens_out || 0 };
+}
+async function aiEvalClaudeText(env, prompt, source) {
+  const { resp, data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 600, messages: [{ role: 'user', content: prompt }] }, { source });
+  if (!resp.ok) throw new Error((data && data.error && data.error.message) || ('Claude ' + resp.status));
+  const usage = (data && data.usage) || {};
+  return { output: String((data && data.content && data.content[0] && data.content[0].text) || '').trim(), model: 'claude-sonnet-4-6', tier: 'REASON', tokens_in: usage.input_tokens || 0, tokens_out: usage.output_tokens || 0 };
+}
+async function selfTestAiEval(env, body) {
+  const want = env.SELFTEST_TOKEN;
+  if (!want) return json({ error: 'SELFTEST_TOKEN not configured on this Worker', configured: false }, 503);
+  const got = String((body && body.token) || '');
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  const flow = String((body && body.flow) || '');
+  if (!Object.prototype.hasOwnProperty.call(AI_EVAL_FLOWS, flow)) return json({ error: 'unknown flow', flow: flow.slice(0, 40), allowed: Object.keys(AI_EVAL_FLOWS) }, 400);
+  const input = body && body.input;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return json({ error: 'input must be an object', flow }, 400);
+  if (JSON.stringify(input).length > AI_EVAL_INPUT_MAX) return json({ error: 'input too large (max ' + AI_EVAL_INPUT_MAX + ' characters)', flow }, 413);
+  const t0 = Date.now();
+  try {
+    const r = await AI_EVAL_FLOWS[flow](env, input);
+    return json({ success: true, flow, output: r.output, model: r.model, tier: r.tier, tokens_in: r.tokens_in, tokens_out: r.tokens_out, ms: Date.now() - t0 });
+  } catch (e) {
+    if (aiCreditIsPausedError(e)) return json({ success: true, skipped: true, reason: 'ai_paused', code: AI_CREDIT_CODE, flow, message: 'skipped, AI paused' });
+    if (e && e.status === 400) return json({ error: String(e.message).slice(0, 200), flow }, 400);
+    return json({ error: 'model call failed: ' + String((e && e.message) || e).slice(0, 200), flow, model_error: true }, 502);
+  }
+}
+
 // PUBLIC (view-token gated): submit a bill for THIS WO as the token's vendor. WO + vendor
 // are forced from the token; everything downstream (Review Bills, QB preview) is unchanged.
 async function woSharedBill(env, body){
