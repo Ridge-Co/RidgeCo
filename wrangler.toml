@@ -79,6 +79,18 @@ new_sqlite_classes = ["TasksStore"]
 tag = "v3"
 new_sqlite_classes = ["ActivityBuffer"]
 
+# ── Crew store (Crew Pages, Dec 17 2026) ──
+# One SQLite Durable Object (class CrewStore, exported from worker.js, source crew-store.js) holds crew sites, people + roles, storage locations, lock/box
+# codes, PINs and the code-view log. Staging and production each get their own copy (idFromName "crew-v1"). Migrations v1-v3 are NEVER edited; v4 only adds
+# the new class. !! ROLLBACK WARNING: the class must stay exported from worker.js and src/workflows-entry.js forever once v4 has deployed.
+[[durable_objects.bindings]]
+name = "CREW_STORE"
+class_name = "CrewStore"
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["CrewStore"]
+
 # ── Workflows trial (queue #92 Phase 1 of 3, Nov 18 2026; staging-owned Dec 16 2026) ──
 # ONE non-money flow (the receipt scan) run as a Cloudflare Workflow to measure the Free-plan limits (10 ms CPU per step, 3,000 steps a day).
 # The routes that start and read a run (/workflow-trial/*) answer 403 on production, so production never starts a run.

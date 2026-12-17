@@ -56,6 +56,7 @@ function makeWorld(opts) {
     normalizePhone: p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : (d.length === 11 && d[0] === '1' ? '+' + d : ''); },
     inspRandToken: n => 'tok' + Math.random().toString(36).slice(2).padEnd(30, 'x'),
     _utf8B64url: s => Buffer.from(s, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+    crewSwitchOn: async () => false, crewForgetStr: async () => null,   // Crew Pages (Dec 17 2026): the crew store lives outside the STR block
     BUILD_VERSION: 'test', PORTAL_BASE: 'https://portal.test', CORS: {},
     fetch: async (url, init) => {
       if (W.failCal) return new Response('boom', { status: 500 });
@@ -67,7 +68,7 @@ function makeWorld(opts) {
   W.stubs = stubs;
   return W;
 }
-const names = ['parseJsonCell', 'fetchConfig', 'fetchTab', 'fetchTabs', 'invalidateTabCache', 'json', 'sheetsRequest', 'ensureColumns', 'addRow', 'updateRow', 'setConfigKey', 'logTelemetry', 'getMessageTemplate', 'smsGatedSend', 'sendSMS', 'gmailSendEmail', 'gmailSendEmailWithAttachment', 'inspCalStaged', 'getCalendarAccessToken', 'inspStrReadIcs', 'inspStrReadGoogle', 'schedStep', 'schedErrText', 'isStaging', 'normalizePhone', 'inspRandToken', '_utf8B64url', 'BUILD_VERSION', 'PORTAL_BASE', 'CORS', 'fetch'];
+const names = ['crewSwitchOn', 'crewForgetStr', 'parseJsonCell', 'fetchConfig', 'fetchTab', 'fetchTabs', 'invalidateTabCache', 'json', 'sheetsRequest', 'ensureColumns', 'addRow', 'updateRow', 'setConfigKey', 'logTelemetry', 'getMessageTemplate', 'smsGatedSend', 'sendSMS', 'gmailSendEmail', 'gmailSendEmailWithAttachment', 'inspCalStaged', 'getCalendarAccessToken', 'inspStrReadIcs', 'inspStrReadGoogle', 'schedStep', 'schedErrText', 'isStaging', 'normalizePhone', 'inspRandToken', '_utf8B64url', 'BUILD_VERSION', 'PORTAL_BASE', 'CORS', 'fetch'];
 const exportsList = ['strBuildTasks', 'strReplyWindow', 'strReplyDeadlineMs', 'strInSendWindow', 'strBrettSmsOk', 'strNextCleaner', 'strDesiredCalendar', 'strPlanCalendar', 'strCalBody', 'strIcs', 'strExternalCover', 'strSettings', 'strDaysBetween', 'strFmtDate', 'strNextDate', 'strTick', 'strCleanerPage', 'strOfferRespond', 'strCleanerMark', 'strCleanerCancel', 'strCleanerIcs', 'strAdminState', 'strAdminCleanerSave', 'strAdminAssign', 'strAdminOfferNow', 'strAdminConfig', 'strAdminAlertAck', 'strAdminPreview', 'strRunDigest', 'strBackupLine', 'strBackupPicture', 'schedRunStrCleaning', 'schedRunStrDigest', 'STR_DEFAULT_TEXTS', 'STR_BLOCK_TITLE', 'inspStrCleaningKind', 'inspEtWallToMs', 'inspEtDate', 'inspAddDays', 'strSystemAlert', 'strAdminCancelDecision', 'strPreLookback', 'strIsHeld', 'strWhyGone', 'strAdminMoveDate', 'strChangePreview'];
 function build(W) {
   const F = new Function(...names, realFns + '\n' + realConsts + '\n' + block + '\nreturn {' + exportsList.join(',') + '};');
