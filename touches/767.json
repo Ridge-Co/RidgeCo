@@ -1,0 +1,127 @@
+{
+ "pr": "767",
+ "head_ref": "fix/google-token-retry",
+ "base_ref": "main",
+ "base_sha": "ca56a14fc5471a865ff5fd6ccaf7920fc5fadfce",
+ "head_sha": "62334b91c79a6b2afe3f08d035939aad171d0778",
+ "merge_base": "ca56a14fc5471a865ff5fd6ccaf7920fc5fadfce",
+ "files": [
+  {
+   "path": "test/google-token-retry.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/read-layer.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/second-sheets-identity.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/str-cal-impersonate.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "getAccessToken",
+     "kind": "function",
+     "old_lines": [
+      36153,
+      36166
+     ],
+     "new_lines": [
+      36185,
+      36198
+     ]
+    },
+    {
+     "qualified": "getAccessToken2",
+     "kind": "function",
+     "old_lines": [
+      36218,
+      36232
+     ],
+     "new_lines": [
+      36250,
+      36263
+     ]
+    },
+    {
+     "qualified": "getCalendarAccessToken",
+     "kind": "function",
+     "old_lines": [
+      48740,
+      48757
+     ],
+     "new_lines": [
+      48771,
+      48789
+     ]
+    },
+    {
+     "qualified": "gmailAccessToken",
+     "kind": "function",
+     "old_lines": [
+      32353,
+      32381
+     ],
+     "new_lines": [
+      32353,
+      32379
+     ]
+    },
+    {
+     "qualified": "googleTokenPost",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36161,
+      36183
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 752,
+   "head_sha": "7addc0fe7c259d144669b3b384f4c4d30b91bd01",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 738,
+   "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 717,
+   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-17T17:57:05.292Z"
+}
