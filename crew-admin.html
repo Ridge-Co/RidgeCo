@@ -203,6 +203,7 @@ function siteForm(s){
   form(s.id ? 'Edit ' + s.name : 'Add a place',
     field('s-name', 'Name', s.name) + field('s-short', 'Short name (optional)', s.short) +
     '<label class="check"><input type="checkbox" id="s-str"' + (s.str_property ? ' checked' : '') + '> Linked to the cleaning schedule (the cabin)</label>' +
+    field('s-shop', 'Tasks-app list for reorders (optional)', s.shop_list, { hint: 'Red stock items are added here each evening. Blank = “' + ((s.short || s.name || 'Place') + ' Shopping') + '”.' }) +
     field('s-note', 'Work-day list (shown on “no guests since last clean” days)', s.work_day_note, { multiline: true, rows: 7, hint: 'One job per line, most important first. Until the deep-clean and task lists arrive, this is the list the crew works from.' }) +
     (s.id ? '<label class="check"><input type="checkbox" id="s-active"' + (s.active ? ' checked' : '') + '> Show this place on crew pages</label>' : ''),
     s.id ? 'Save' : 'Add place',
