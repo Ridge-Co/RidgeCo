@@ -39,8 +39,8 @@ function world(extraEnv, behave) {
       const jwt = decodeURIComponent(String(opts.body).split('assertion=')[1]);
       const claim = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString());
       W.tokenMints.push({ iss: claim.iss, scope: claim.scope });
-      if (behave && behave.mintFails && claim.iss === SECOND) return { ok: true, json: async () => ({ error: 'invalid_grant', error_description: 'Invalid JWT signature.' }) };
-      return { ok: true, json: async () => ({ access_token: 'TOK-' + claim.iss }) };
+      if (behave && behave.mintFails && claim.iss === SECOND) { const d = { error: 'invalid_grant', error_description: 'Invalid JWT signature.' }; return { ok: true, status: 400, text: async () => JSON.stringify(d), json: async () => d }; }
+      { const d = { access_token: 'TOK-' + claim.iss }; return { ok: true, status: 200, text: async () => JSON.stringify(d), json: async () => d }; }
     }
     const who = String(opts.headers.Authorization).replace('Bearer TOK-', '');
     W.calls.push({ who, method: opts.method, url: String(url) });
