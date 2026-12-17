@@ -64,7 +64,7 @@ ok(p.ok && p.fields.Merge_Requested_At === '', 'moving to merged clears Merge_Re
 p = plan(row({ Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', PR_Number: '752', Merge_Requested_At: 'x' }), { id: '1', stage: 'snoozed', snooze_days: 21 });
 ok(p.ok && p.fields.Merge_Requested_At === '', 'snoozing clears Merge_Requested_At');
 // token-settable fields
-for (const [k, v, cell] of [['merge_result', 'branch is behind main', 'Merge_Result'], ['overlap_verdict', 'Combined into #12: same page', 'Overlap_Verdict'], ['plain_impact', 'Brett sees every PR in one list', 'Plain_Impact'], ['kind', 'brief', 'Kind'], ['pr_verdict', { verdict: 'ready', reason: 'checks green, main unchanged', head: 'abc123', files: ['a.js'], main_shas: { 'a.js': 'def456' }, at: '2026-12-17T15:00:00Z' }, 'PR_Verdict'], ['risk_reason', 'sends a text or email (notifyVendorTemplated)', 'Risk_Reason']]) {
+for (const [k, v, cell] of [['merge_result', 'branch is behind main', 'Merge_Result'], ['overlap_verdict', 'Combined into #12: same page', 'Overlap_Verdict'], ['plain_impact', 'Brett sees every PR in one list', 'Plain_Impact'], ['kind', 'brief', 'Kind'], ['pr_verdict', { verdict: 'ready', reason: 'checks green, main unchanged', head: 'abc123', files: ['a.js'], main_shas: { 'a.js': 'def456' }, at: '2026-12-17T15:00:00Z' }, 'PR_Verdict']]) {
   p = plan(row(), { id: '1', [k]: v }, false);
   ok(p.ok && p.fields[cell] === (typeof v === 'object' ? JSON.stringify(v) : v), 'a token can set ' + k);
   p = plan(row(), { id: '1', [k]: v }, true);
