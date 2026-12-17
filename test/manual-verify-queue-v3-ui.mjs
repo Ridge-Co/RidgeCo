@@ -172,7 +172,7 @@ const counts = (page) => page.locator('.layout .main .grp .count').allTextConten
     // Merge flow (gated, green verdict)
     const m106 = item(page, '106');
     ok(/What changes when you merge:/.test(await m106.locator('.impact').textContent()) && /Invoices will subtract a deposit/.test(await m106.locator('.impact').textContent()), 'a merge card leads with "What changes when you merge:" and the plain impact');
-    ok(/Touches money, QuickBooks, sign-in or customer texts/.test(await m106.textContent()) && /changes how invoice totals are worked out/.test(await m106.textContent()), 'a GATED merge card says why it is gated');
+    ok(/Gated: It changes how invoice totals are worked out/.test(await m106.textContent()) && !/Touches money/.test(await m106.textContent()), 'a GATED merge card says the recorded reason');
     await m106.locator('.ctitle').tap();
     ok(/Check passed: Checks passed and nothing else/.test(await m106.locator('.detail').textContent()) && (await m106.locator('.detail a.btn', { hasText: 'Open PR' }).getAttribute('href')) === 'https://github.com/Ridge-Co/RidgeCo/pull/571', 'the detail shows the check result and Open PR is a small secondary link');
     await m106.locator('.ctitle').tap();
