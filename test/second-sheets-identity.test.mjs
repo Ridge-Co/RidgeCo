@@ -24,7 +24,7 @@ const t = (n, c, got) => { if (c) pass++; else { fail++; console.log('FAIL:', n,
 
 const cacheSrc = grabRange(wsrc, 'const __tabCache = new Map();', '// Google throttles Sheets reads');
 const sa2Src = grabRange(wsrc, '// ── Second Sheets identity', 'async function importPrivateKey(pem) {');
-const gatSrc = grab(wsrc, 'async function getAccessToken(');
+const gatSrc = wsrc.slice(wsrc.indexOf('const GOOGLE_TOKEN_TRIES'), wsrc.indexOf('let __sheetsToken = ')) + '\n' + grab(wsrc, 'async function getAccessToken(');   // + the shared retrying token POST (Dec 17 2026)
 const srSrc = grab(wsrc, 'async function sheetsRequest(');
 
 const MAIN = 'main@proj.iam.gserviceaccount.com', SECOND = 'second@proj.iam.gserviceaccount.com';
