@@ -2,9 +2,9 @@
  "pr": "775",
  "head_ref": "feat/queue-v3-data",
  "base_ref": "main",
- "base_sha": "d611efc028be1e7bb149b63ae634799d77e186ee",
- "head_sha": "4c29c9c7c40bc585bf4ebaf7e9cf141da4d528c4",
- "merge_base": "d611efc028be1e7bb149b63ae634799d77e186ee",
+ "base_sha": "81b05153f68bbab361b4abd96fb21b6b85432d35",
+ "head_sha": "c9e431e34d8f29b0fb43cad6190b2df28db07664",
+ "merge_base": "81b05153f68bbab361b4abd96fb21b6b85432d35",
  "files": [
   {
    "path": "apps-script/hub-scheduler/HubScheduler.gs",
@@ -124,177 +124,199 @@
      "qualified": "ghPublicJson",
      "kind": "function",
      "old_lines": [
-      29332,
-      29355
+      29384,
+      29407
      ],
      "new_lines": [
-      29339,
-      29362
+      29406,
+      29429
      ]
     },
     {
      "qualified": "opsApprove",
      "kind": "function",
      "old_lines": [
-      28341,
-      28387
+      28393,
+      28439
      ],
      "new_lines": [
-      28348,
-      28394
+      28400,
+      28446
      ]
     },
     {
      "qualified": "opsQueueRead",
      "kind": "function",
      "old_lines": [
-      28389,
-      28416
+      28441,
+      28468
      ],
      "new_lines": [
-      28396,
-      28423
+      28448,
+      28489
      ]
     },
     {
      "qualified": "opsQueueRiskCheck",
      "kind": "function",
      "old_lines": [
-      29799,
-      29824
+      29851,
+      29876
      ],
      "new_lines": [
-      29958,
-      30001
+      30032,
+      30080
+     ]
+    },
+    {
+     "qualified": "opsQueueStatus",
+     "kind": "function",
+     "old_lines": [
+      28671,
+      28704
+     ],
+     "new_lines": [
+      28693,
+      28726
      ]
     },
     {
      "qualified": "opsQueueSync",
      "kind": "function",
      "old_lines": [
-      29368,
-      29455
+      29420,
+      29507
      ],
      "new_lines": [
-      29375,
-      29462
+      29442,
+      29529
      ]
     },
     {
      "qualified": "opsQueueUpdate",
      "kind": "function",
      "old_lines": [
-      28423,
-      28476
+      28475,
+      28528
      ],
      "new_lines": [
-      28430,
-      28483
+      28496,
+      28550
      ]
     },
     {
      "qualified": "queueDeployStep",
      "kind": "function",
      "old_lines": [
-      29864,
-      29882
+      29916,
+      29934
      ],
      "new_lines": [
-      30043,
-      30062
+      30122,
+      30141
      ]
     },
     {
      "qualified": "queueResolveRisk",
      "kind": "function",
      "old_lines": [
-      29583,
-      29589
+      29635,
+      29641
      ],
      "new_lines": [
-      29699,
-      29704
+      29773,
+      29778
      ]
     },
     {
      "qualified": "queueRiskGuard",
      "kind": "function",
      "old_lines": [
-      29545,
-      29568
+      29597,
+      29620
      ],
      "new_lines": [
-      29575,
-      29683
+      29644,
+      29757
      ]
     },
     {
      "qualified": "queueStagePlan",
      "kind": "function",
      "old_lines": [
-      29594,
-      29709
+      29646,
+      29761
      ],
      "new_lines": [
-      29709,
-      29868
+      29783,
+      29942
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 29619,
-       "end": 29619
-      },
-      {
-       "side": "old",
-       "start": 29621,
-       "end": 29621
+       "start": 29663,
+       "end": 29663
       },
       {
        "side": "new",
-       "start": 29735,
-       "end": 29735
+       "start": 29800,
+       "end": 29800
       },
       {
        "side": "old",
-       "start": 29636,
-       "end": 29636
-      },
-      {
-       "side": "new",
-       "start": 29751,
-       "end": 29790
+       "start": 29671,
+       "end": 29671
       },
       {
        "side": "old",
-       "start": 29664,
-       "end": 29664
+       "start": 29673,
+       "end": 29673
       },
       {
        "side": "new",
-       "start": 29818,
-       "end": 29819
+       "start": 29809,
+       "end": 29809
       },
       {
        "side": "old",
-       "start": 29677,
-       "end": 29677
+       "start": 29688,
+       "end": 29688
       },
       {
        "side": "new",
-       "start": 29832,
-       "end": 29835
+       "start": 29825,
+       "end": 29864
       },
       {
        "side": "old",
-       "start": 29696,
-       "end": 29696
+       "start": 29716,
+       "end": 29716
       },
       {
        "side": "new",
-       "start": 29855,
-       "end": 29855
+       "start": 29892,
+       "end": 29893
+      },
+      {
+       "side": "old",
+       "start": 29729,
+       "end": 29729
+      },
+      {
+       "side": "new",
+       "start": 29906,
+       "end": 29909
+      },
+      {
+       "side": "old",
+       "start": 29748,
+       "end": 29748
+      },
+      {
+       "side": "new",
+       "start": 29929,
+       "end": 29929
       }
      ]
     },
@@ -302,104 +324,96 @@
      "qualified": "queueSyncStageFields",
      "kind": "function",
      "old_lines": [
-      29827,
-      29846
+      29879,
+      29898
      ],
      "new_lines": [
-      30004,
-      30025
+      30083,
+      30104
      ]
     }
    ],
    "outside_functions": [
     {
      "side": "new",
-     "start": 25733,
-     "end": 25733
+     "start": 25785,
+     "end": 25785
     },
     {
      "side": "new",
-     "start": 28320,
-     "end": 28327
+     "start": 28372,
+     "end": 28379
     },
     {
      "side": "new",
-     "start": 29482,
-     "end": 29486
+     "start": 29549,
+     "end": 29553
     },
     {
      "side": "new",
-     "start": 29533,
-     "end": 29541
+     "start": 29600,
+     "end": 29608
     },
     {
      "side": "new",
-     "start": 29543,
-     "end": 29544
+     "start": 29610,
+     "end": 29611
     },
     {
      "side": "new",
-     "start": 29546,
-     "end": 29546
+     "start": 29613,
+     "end": 29613
     },
     {
      "side": "new",
-     "start": 29548,
-     "end": 29549
+     "start": 29615,
+     "end": 29616
     },
     {
      "side": "new",
-     "start": 29551,
-     "end": 29554
+     "start": 29618,
+     "end": 29621
     },
     {
      "side": "new",
-     "start": 29556,
-     "end": 29556
+     "start": 29623,
+     "end": 29623
     },
     {
      "side": "new",
-     "start": 29558,
-     "end": 29559
+     "start": 29625,
+     "end": 29626
     },
     {
      "side": "new",
-     "start": 29561,
-     "end": 29568
+     "start": 29628,
+     "end": 29637
     },
     {
      "side": "new",
-     "start": 29572,
-     "end": 29572
+     "start": 29641,
+     "end": 29641
     },
     {
      "side": "new",
-     "start": 29574,
-     "end": 29574
+     "start": 29643,
+     "end": 29643
     },
     {
      "side": "new",
-     "start": 29696,
-     "end": 29698
+     "start": 29770,
+     "end": 29772
     },
     {
      "side": "new",
-     "start": 29955,
-     "end": 29955
+     "start": 30029,
+     "end": 30029
     }
    ]
   }
  ],
  "conflicts_with_main": [],
  "trial_merges": [
-  {
-   "number": 776,
-   "head_sha": "9b6acf4910dd772bc561dfa2fc27804c93a309a2",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
   {
    "number": 774,
    "head_sha": "3894401eb3e96d81b43675f54e37efb94568bfb4",
@@ -410,5 +424,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-17T21:19:46.061Z"
+ "built_at": "2026-12-17T21:25:41.312Z"
 }
