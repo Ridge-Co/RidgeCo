@@ -48777,8 +48777,9 @@ async function getCalendarAccessToken(env, opts) {
   const claim = b64url(JSON.stringify(cs));
   const sigInput = `${header}.${claim}`, key = await importPrivateKey(env.GOOGLE_SA_KEY);
   const jwt = `${sigInput}.${await signRS256(sigInput, key)}`;
-  const resp = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}` });
-  const data = await resp.json();
+  let data;   // Dec 17 2026: retries a transient blip (the "error code: 520 ... is not valid JSON" that paused inspection booking); all tries failing stays a calendar_auth error
+  try { ({ data } = await googleTokenPost(`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`, 'Google Calendar sign-in')); }
+  catch (e) { throw inspErr('calendar_auth', String((e && e.message) || e), 503); }
   if (!data.access_token) {
     const ge = String((data && data.error) || '');
     if (cs.sub && (ge === 'unauthorized_client' || ge === 'access_denied')) throw inspErr('calendar_delegation_not_authorized', calDelegationHelp(env, cs.sub, cs.scope), 503);
