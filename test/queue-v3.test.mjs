@@ -155,4 +155,3 @@ ok(!/open the Proposals page|on the Proposals page may|until then the Proposals 
 ok(!/Proposals page/.test(fs.readFileSync(new URL('../apps-script/hub-scheduler/HubScheduler.gs', import.meta.url), 'utf8')), 'HubScheduler.gs descriptions say Build Queue page');
 
 console.log('queue-v3: ' + n + ' checks passed');
-
