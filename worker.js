@@ -1807,6 +1807,156 @@ async function schedRunActivityFlush(env) {
   }
 }
 
+// ── Crew Pages (Context Pack v1.1, Dec 17 2026; Phase 0 + 1a) ──────────────────────────────────────────────────────────────────────────────────
+// One SQLite Durable Object (class CrewStore, CREW_STORE binding, crew-store.js inlined below) holds sites, people + roles, locations, codes, PINs and
+// the code-view log. Scheduling stays in the STR tabs. Routes:
+//   /crew/c/page, /crew/c/pin, /crew/c/codes  PUBLIC, answered here BEFORE the Hub auth gate. The person is found from their own link: a helper or
+//       inspector link (hash stored in the store) or a cleaner's existing cleaning-schedule link (checked against STR_Cleaners, then remembered as a hash).
+//   /crew/admin/*  ADMIN only (after the Hub auth gate; a portal session never reaches it).
+// Codes come back ONLY from /crew/c/codes after the PIN check, never in a page payload, a log, an event or the summary email.
+function crewStub(env) { try { const ns = env && env.CREW_STORE; return ns && typeof ns.idFromName === 'function' ? ns.get(ns.idFromName('crew-v1')) : null; } catch (e) { return null; } }   // silent-ok: every caller reports a missing binding
+async function crewCall(env, mode, path, body) {
+  const stub = crewStub(env); if (!stub) { const e = new Error('The crew store (Durable Object binding CREW_STORE) is not connected to this Worker. Check that wrangler.toml migration v4 deployed.'); e.code = 'crew_store_missing'; e.status = 503; throw e; }
+  const r = await stub.fetch('https://crew.internal' + path, { method: 'POST', headers: { 'X-Crew-Mode': mode, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  let j = null; try { j = await r.json(); } catch (e) { const er = new Error('The crew store answered ' + path + ' with something that is not JSON (HTTP ' + r.status + ').'); er.status = 502; throw er; }
+  j.__status = r.status; return j;
+}
+function crewOut(j) { const st = j.__status || 200; delete j.__status; return json(j, st); }
+async function crewFault(env, where, e, severity) {
+  const msg = String((e && e.message) || e).slice(0, 300);
+  try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'crew_' + where, ref: where, severity: severity || 'P2', message: 'Crew page: ' + where + ' failed: ' + msg }); }
+  catch (e2) { console.error('[crew] ledger write failed:', String((e2 && e2.message) || e2).slice(0, 200)); }
+  return msg;
+}
+const CREW_BAD_LINK = () => json({ ok: false, error: 'bad_link', message: 'This link is not valid any more. Text Brett for a new one.' }, 404);
+// Who does this link belong to? Returns { person, ctx } or null. ctx (the STR state) is loaded when the person is a cleaner or when needSchedule is set.
+async function crewResolve(env, k, needSchedule) {
+  k = String(k || ''); if (k.length < 24 || k.length > 200) return null;
+  const hash = await crewSha256(k), who = await crewCall(env, 'internal', '/internal/whois', { hash });
+  let person = who.person || null, ctx = null;
+  if (person && !person.str_cleaner_id) {
+    if (needSchedule) ctx = await strHandlerCtx(env, false);
+    return { person, ctx };
+  }
+  ctx = await strHandlerCtx(env, false);                               // cleaners: the cleaning-schedule link must still be valid right now
+  const c = strFindCleaner(ctx, k);
+  if (person) {
+    if (!c || String(c.ID) !== String(person.str_cleaner_id)) { await crewCall(env, 'internal', '/internal/forget-str', { str_cleaner_id: person.str_cleaner_id }); return null; }
+    return { person, ctx };
+  }
+  if (!c) return null;
+  const b = await crewCall(env, 'internal', '/internal/bind-str', { str_cleaner_id: c.ID, hash });
+  if (!b.person) return null;                                          // a cleaner who is not set up on the crew page yet
+  return { person: { id: b.person.id, str_cleaner_id: c.ID }, ctx };
+}
+// The cleaning-schedule views for one person, simplified for crewVisitPlan. Only the site linked to the STR schedule has any.
+function crewViewsFor(ctx, strCleanerId) {
+  return strComputeViews(ctx, null).map(v => ({ date: v.date, kind: v.kind, status: v.status, next: v.next || '', mine: !!strCleanerId && String(v.assigned) === String(strCleanerId) && v.status === 'covered' }));
+}
+function crewScheduledToday(ctx, strCleanerId) {
+  if (!ctx || !strCleanerId) return false;
+  const today = inspEtDate(ctx.now);
+  return ctx.st.turnovers.some(t => t.Date === today && t.Status === 'covered' && String(t.Assigned_Cleaner_ID) === String(strCleanerId));
+}
+async function crewPublic(request, env, url) {
+  const path = url.pathname;
+  try {
+    if (request.method === 'GET' && path === '/crew/c/page') {
+      const r = await crewResolve(env, url.searchParams.get('k'), true); if (!r) return CREW_BAD_LINK();
+      const pg = await crewCall(env, 'internal', '/internal/page', { person_id: r.person.id }); if (pg.ok === false) return crewOut(pg); delete pg.__status;
+      const today = inspEtDate(Date.now()), warnings = [];
+      let feed = null;   // read the bookings feed at most once, and only when a calendar-typed visit needs checking
+      for (const s of pg.sites) {
+        s.plan = { visit: null, layout: 'none', warning: '' };
+        if (s.str_property !== STR_PROP || !r.ctx) continue;
+        const views = crewViewsFor(r.ctx, pg.person.str_cleaner_id);
+        let plan = crewVisitPlan({ views, today, role: s.role });
+        if (plan.visit && views.find(v => v.date === plan.visit.date && v.status === 'ext_covered')) {
+          if (!feed) { try { feed = { ok: !!(await strReadFeed(r.ctx)) }; } catch (e) { feed = { ok: false }; warnings.push('Could not check the bookings calendar: ' + strErrText(e)); } }
+          plan = crewVisitPlan({ views, today, role: s.role, feedChecked: true, feedOk: feed.ok });
+        }
+        s.plan = plan;
+        if (s.role === 'cleaner') s.my_dates = views.filter(v => v.mine).slice(0, 6).map(v => ({ date: v.date, kind: v.kind, next_arrival: v.next }));
+        s.scheduled_today = crewScheduledToday(r.ctx, pg.person.str_cleaner_id);
+      }
+      delete pg.person.str_cleaner_id;
+      pg.is_cleaner = !!r.person.str_cleaner_id;
+      return json(Object.assign(pg, { today, server_time: new Date().toISOString(), warnings }));
+    }
+    if (request.method === 'POST' && (path === '/crew/c/pin' || path === '/crew/c/codes')) {
+      const pj = await safeJson(request); if (!pj.ok) return json({ ok: false, error: 'bad_json', message: 'The request could not be read.' }, 400);
+      const body = pj.body || {};
+      if (path === '/crew/c/pin') {
+        const r = await crewResolve(env, body.k, false); if (!r) return CREW_BAD_LINK();
+        return crewOut(await crewCall(env, 'internal', '/internal/set-pin', { person_id: r.person.id, pin: String(body.pin || '') }));
+      }
+      const r = await crewResolve(env, body.k, true); if (!r) return CREW_BAD_LINK();
+      return crewOut(await crewCall(env, 'internal', '/internal/codes', { person_id: r.person.id, site_id: String(body.site_id || ''), pin: String(body.pin || ''), scheduled_today: crewScheduledToday(r.ctx, r.person.str_cleaner_id) }));
+    }
+    return json({ ok: false, error: 'not_found', message: 'Unknown crew page route.' }, 404);
+  } catch (e) {
+    const msg = await crewFault(env, 'page', e, (e && e.code) === 'crew_store_missing' ? 'P1' : 'P2');
+    return json({ ok: false, error: (e && e.code) || 'internal', message: 'Something went wrong on our side and Brett has been told. Please try again in a few minutes.', detail: msg.slice(0, 120) }, (e && e.status) || 500);
+  }
+}
+// ADMIN: /crew/admin/<op>. GET state also lists the cleaning-schedule cleaners so Brett can link a person to one.
+async function crewAdmin(env, method, path, body, callerRole) {
+  if (callerRole) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const op = path.slice('/crew/admin/'.length);
+  try {
+    if (method === 'GET' && (op === 'state' || op === 'views')) {
+      const j = await crewCall(env, 'admin', '/admin/' + op, {});
+      if (op === 'state' && j.ok !== false) {
+        try { const ctx = await strHandlerCtx(env, false); j.str_cleaners = ctx.st.cleaners.map(c => ({ id: c.ID, name: c.Name, active: String(c.Active).toUpperCase() !== 'FALSE' })); j.str_property = STR_PROP; }
+        catch (e) { j.str_cleaners = []; j.str_error = 'Could not read the cleaning-schedule cleaners: ' + strErrText(e); }
+      }
+      return crewOut(j);
+    }
+    if (method === 'POST' && /^[a-z]+(\/[a-z-]+)?$/.test(op) && op !== 'state' && op !== 'views') return crewOut(await crewCall(env, 'admin', '/admin/' + op, body || {}));
+    return json({ ok: false, error: 'not_found', message: 'Unknown crew admin route.' }, 404);
+  } catch (e) { const msg = await crewFault(env, 'admin_' + op.replace(/\W/g, '_'), e, (e && e.code) === 'crew_store_missing' ? 'P1' : 'P2'); return json({ ok: false, error: (e && e.code) || 'internal', message: msg }, (e && e.status) || 500); }
+}
+// cleaner.html asks this (via /str/c/page) whether to forward the cleaner to the crew page. Any failure = do NOT forward (nobody loses access).
+async function crewSwitchOn(env, strCleanerId) {
+  try { const j = await crewCall(env, 'internal', '/internal/switch-status', { str_cleaner_id: String(strCleanerId) }); return !!j.crew_page_on; }
+  catch (e) { await crewFault(env, 'switch_status', e, 'P2'); return false; }
+}
+async function crewForgetStr(env, strCleanerId) {
+  try { await crewCall(env, 'internal', '/internal/forget-str', { str_cleaner_id: String(strCleanerId) }); return null; }
+  catch (e) { return 'The crew page could not be told about the new link (' + (await crewFault(env, 'forget_str', e, 'P1')) + '). The old link may still open the crew page until this is fixed.'; }
+}
+// Scheduler job crew_daily_summary (Phase 0, Brett Q27): ONE email to Brett at 6 PM ET with the day's crew changes and the work-day heads-ups
+// (a pre-arrival clean = no guests since last clean, 2 days out, so he can cancel it or let it run). Changes only; nothing sent when there is nothing.
+async function schedRunCrewDailySummary(env) {
+  const errors = [], today = inspEtDate(Date.now()), headsUps = [];
+  try {
+    const sites = (await crewCall(env, 'internal', '/internal/str-sites', {})).sites || [];
+    const site = sites.find(s => s.str_property === STR_PROP);
+    if (site) {
+      const ctx = await strHandlerCtx(env, false), soon = inspAddDays(today, 2);
+      for (const v of strComputeViews(ctx, null).filter(v => v.kind === 'prearrival' && v.date === soon)) {
+        const who = v.status === 'covered' && ctx.st.cmap[v.assigned] ? strFirst(ctx.st.cmap[v.assigned]) + ' is on it' : (v.coveredAny ? 'covered on the calendar' : 'NOBODY is on it yet');
+        headsUps.push({ key: 'workday|' + site.id + '|' + v.date, text: strFmtDate(v.date) + ': work day at ' + site.name + ' (no guests since last clean). ' + who + '. Cancel it on the cleaning board, or let it run: ' + PORTAL_BASE + '/str-cleaning.html' });
+      }
+    }
+  } catch (e) { errors.push({ step: 'workday_check', error: String((e && e.message) || e).slice(0, 240) }); }
+  let pend;
+  try { pend = await crewCall(env, 'internal', '/internal/summary-pending', { keys: headsUps.map(h => h.key) }); }
+  catch (e) { errors.push({ step: 'read_events', error: String((e && e.message) || e).slice(0, 240) }); await crewFault(env, 'summary', e, 'P2'); return { ok: false, errors }; }
+  const fresh = headsUps.filter(h => !(pend.already_sent || []).includes(h.key));
+  const events = (pend.events || []).slice();
+  if (errors.length) events.push({ kind: 'page_error', text: 'The summary could not check the cleaning schedule for work days: ' + errors.map(e => e.error).join('; ') });
+  const m = crewSummary({ events, headsUps: fresh, today });
+  if (!m) return { ok: !errors.length, errors, detail: { skipped: 'nothing to report' } };
+  let sent;
+  try { sent = await gmailSendEmail(env, { to: SMS_DC_DEFAULT_TO, subject: m.subject, html: m.html }); }
+  catch (e) { sent = { sent: false, error: String((e && e.message) || e).slice(0, 240) }; }
+  if (!sent || !(sent.sent || sent.staged)) { errors.push({ step: 'send', error: 'The crew summary email was not sent: ' + ((sent && (sent.error || sent.reason)) || 'no reason given') }); return { ok: false, errors, detail: { items: m.count } }; }
+  try { await crewCall(env, 'internal', '/internal/summary-ack', { ids: (pend.events || []).map(e => e.id), keys: fresh.map(h => h.key) }); }
+  catch (e) { errors.push({ step: 'ack', error: 'Sent, but the store could not mark the items as sent, so they may repeat tomorrow: ' + String((e && e.message) || e).slice(0, 200) }); }
+  return { ok: !errors.length, errors, detail: { sent: true, items: m.count, staged: !!sent.staged } };
+}
+
 // ── Tasks app (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0) ─────────────────────────────────────────────────────────────────────────────
 // /tasks/* is answered here, BEFORE the Hub auth gate. The store (class TasksStore, a SQLite Durable Object, TASKS_STORE binding) checks the human
 // session (X-Tasks-Session) or the Google bridge key (X-Tasks-Bridge) itself. This function only: (1) strips every X-Tasks-* header the caller sent
