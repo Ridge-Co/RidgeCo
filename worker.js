@@ -27730,6 +27730,7 @@ async function routeAI(env, job) {
   // 3. Telemetry — best-effort, never breaks the caller's job (same discipline
   //    as every other logTelemetry call site in this file).
   try {
+    if (job.noTelemetry) throw null;   // queue #229: the live AI regression check (POST /selftest/ai-eval) writes no Ops_Telemetry row, so it never touches Sheets or the digest success rate
     await logTelemetry(env, {
       Source: job.source || 'routeAI', Job_Type: job.type || '', Skill_Or_Endpoint: 'routeAI',
       Tier_Requested: tier, Model_Used: reg.model, Escalated: escalated ? 'TRUE' : 'FALSE',
