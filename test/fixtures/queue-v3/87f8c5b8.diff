@@ -1,0 +1,9 @@
+diff --git a/context/VENDOR_INVOICE_V2_BUILD_BRIEF_v1.0.md b/context/VENDOR_INVOICE_V2_BUILD_BRIEF_v1.0.md
+new file mode 100644
+index 00000000..fbff5625
+--- /dev/null
++++ b/context/VENDOR_INVOICE_V2_BUILD_BRIEF_v1.0.md
+@@ -0,0 +1,143 @@
++# Build brief: one invoice workflow for vendors (Job Log + 4-step invoice) — Dec 1 2026
++
++Risk: **GATED** (vendor pay, customer invoice wording, one new vendor text). Gate shapes: `ui` `write` `endpoint` `money` `message` `role`. Size: **L**, 3 PRs plus a staging run.

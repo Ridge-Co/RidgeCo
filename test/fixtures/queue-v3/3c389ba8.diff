@@ -1,0 +1,24 @@
+diff --git a/command-center.html b/command-center.html
+index cb68bd81..81f9c096 100644
+--- a/command-center.html
++++ b/command-center.html
+@@ -683,0 +684,5 @@ load();
++  // Dec 2 2026: busy also means any field edited in the last 20 minutes, so a deploy never reloads work in progress (banner instead).
++  var lastEdit = 0;
++  function noteEdit(e){ var t = e && e.target; if (t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT') && t.type!=='search') lastEdit = Date.now(); }
++  document.addEventListener('input', noteEdit, true);
++  document.addEventListener('change', noteEdit, true);
+@@ -686,0 +692 @@ load();
++    if (Date.now() - lastEdit < 20*60*1000) return true;
+diff --git a/customer.html b/customer.html
+index 626e4761..0665ffc9 100644
+--- a/customer.html
++++ b/customer.html
+@@ -284,0 +285,5 @@ function showMsg(id, msg, type) {
++  // Dec 2 2026: busy also means any field edited in the last 20 minutes, so a deploy never reloads work in progress (banner instead).
++  var lastEdit = 0;
++  function noteEdit(e){ var t = e && e.target; if (t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT') && t.type!=='search') lastEdit = Date.now(); }
++  document.addEventListener('input', noteEdit, true);
++  document.addEventListener('change', noteEdit, true);
+@@ -287,0 +293 @@ load();
++    if (Date.now() - lastEdit < 20*60*1000) return true;
