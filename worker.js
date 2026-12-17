@@ -29531,8 +29531,9 @@ function queueLogAppend(prev, line) {
 const QUEUE_RISK_RULES = [
   // Queue v3 (Dec 17 2026): the wording rules (`text`) no longer decide the stored risk; they only feed the explanation string. The `diff` rules
   // run on CODE lines only (comment lines, markdown, tests, and plain HTML text/labels are skipped before they run), and `diffBare` runs on the
-  // same lines with quoted string text blanked out, so a label like 'Enter your PIN' does not trip a sign-in rule. `path` still names whole files.
-  { key: 'quickbooks', why: 'touches QuickBooks calls',
+  // same lines with quoted string text blanked out (template ${...} code kept), so a label like 'Enter your PIN' does not trip a sign-in rule.
+  // `path` names whole files. `plain` is the one-line plain-words reason shown to Brett. When unsure, GATED.
+  { key: 'quickbooks', why: 'touches QuickBooks calls', plain: 'calls QuickBooks',
     path: /(^|[\/_.-])(qb|quickbooks)([\/_.-]|$)/i,
     diff: /api\.intuit\.com|quickbooks\.api\.intuit|oauth\.platform\.intuit|\/v3\/company|\/qb\//i,
     diffBare: /\bqb[A-Z_]\w*\s*\x28|\bqb_\w+/, text: /\b(quickbooks|qb|qbo)\b/i },   // \x28 is an opening round bracket, written this way so the text stays bracket-balanced for the test scanners
