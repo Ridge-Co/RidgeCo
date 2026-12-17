@@ -16,9 +16,21 @@
   window.__hubFailureReporter = true;
 
   var params = new URLSearchParams(location.search);
-  var STAGING = params.has('staging') || params.get('env') === 'staging';
-  var WORKER = STAGING ? 'https://maintenance-hub-staging.brett-2f8.workers.dev' : 'https://maintenance-hub.brett-2f8.workers.dev';
+  var PROD_HUB = 'https://maintenance-hub.brett-2f8.workers.dev', STAGING_HUB = 'https://maintenance-hub-staging.brett-2f8.workers.dev';
+  var HUB_RE = /^https:\/\/maintenance-hub(?:-staging)?\.brett-2f8\.workers\.dev/;
+  var STAGING = params.has('staging') || params.get('env') === 'staging' || params.get('api') === 'staging';
+  var WORKER = STAGING ? STAGING_HUB : PROD_HUB;   // fallback only: see hubFor()
   var AUTH_KEY = STAGING ? 'mh_auth_staging' : 'mh_auth';
+  // Dec 16 2026 (ledger rows F-1797373852406-mkuu, -thgu, -xttn, -mgu2, -w3sk, -0138): a staging check run on Dec 15 put six "problems" into PRODUCTION's
+  // Needs Attention. The pages pick staging with ?api=staging and then REMEMBER it (index.html in localStorage, the portals in sessionStorage), but this
+  // file only knew ?staging / ?env=staging, so every staging error was reported to the production Worker. Rule now: a report goes to the Worker the page
+  // is actually talking to. An API failure goes to the Worker that answered it; anything else goes to the page's own WORKER (the Hub pages and portals set one).
+  function hubFor(url) {
+    try { var m = HUB_RE.exec(String(url || '')); if (m) return m[0]; } catch (e) { /* not a string: fall through */ } // silent-ok: an odd value just means "use the page's Worker"
+    try { var pm = HUB_RE.exec(String(window.WORKER || '')); if (pm) return pm[0]; } catch (e) { /* no page Worker yet */ } // silent-ok: page script not run yet, the query-string choice decides
+    try { if (window.__testmode) return STAGING_HUB; } catch (e) { /* no test mode flag */ } // silent-ok: no flag means not a test tab
+    return WORKER;
+  }
   var MAX_REPORTS = 8, sent = 0, seen = {}, unloading = false, lastToast = 0;
   var realFetch = window.fetch ? window.fetch.bind(window) : null;
   var page = (location.pathname.split('/').pop() || 'index.html').slice(0, 60);
@@ -75,7 +87,7 @@
       if (sent >= MAX_REPORTS) { consoleErr('[failure-reporter] report cap reached on this page; dropped:', where, message); return false; }
       sent++;
       var body = { system: 'hub', source: 'browser', where: 'page:' + page + (where ? ' ' + where : ''), ref: clip(extra && extra.ref || '', 70), message: message };
-      realFetch(WORKER + '/failure/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true })
+      realFetch(hubFor(extra && extra.hub) + '/failure/report', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true })
         .then(function (r) { if (!r.ok) consoleErr('[failure-reporter] the Hub did not accept the report (HTTP ' + r.status + '):', where, message); })
         .catch(function (e) { consoleErr('[failure-reporter] could not send report:', where, message, e); });
       return true;
@@ -104,6 +116,9 @@
     try {
       var r = ev && ev.reason, msg = r && r.message ? r.message : (r == null ? '' : String(r));
       if (r && (r.name === 'AbortError')) return;
+      // Dec 16 2026 (F-1797374630553-w3sk): "Unauthorized" is the Hub refusing this device's saved token. That is the designed sign-in state (the page
+      // drops the token and shows the login box), not a broken Hub, so it is not a failure. A real refusal problem shows on screen as the login box.
+      if (msg === 'Unauthorized') { consoleErr('[failure-reporter] the Hub refused this device\'s token (sign-in needed); not reported as a failure'); return; }
       if (/Failed to fetch|NetworkError|Load failed/i.test(msg) && navigator.onLine === false) return;   // simply offline
       if (report('unhandled-rejection', msg || 'a promise was rejected with no message')) toast();
     } catch (e) { consoleErr('[failure-reporter] rejection handler failed', e); }
@@ -119,7 +134,7 @@
       if (!isHub || url.indexOf('/failure/report') >= 0) return p;
       var path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0].slice(0, 60);
       p.then(function (r) {
-        try { if (r && r.status >= 500) { if (report('api ' + path, 'HTTP ' + r.status + ' from ' + path)) toast(); } } catch (e) { consoleErr('[failure-reporter] status check failed', e); }
+        try { if (r && r.status >= 500) { if (report('api ' + path, 'HTTP ' + r.status + ' from ' + path, { hub: url })) toast(); } } catch (e) { consoleErr('[failure-reporter] status check failed', e); }
       }, function (e) {
         try {
           if (e && e.name === 'AbortError') return;
@@ -131,14 +146,14 @@
           setTimeout(function () {
             try {
               if (unloading || recentlyHidden()) return;
-              realFetch(WORKER + '/version', { cache: 'no-store' }).then(function (r) {
+              realFetch(hubFor(url) + '/version', { cache: 'no-store' }).then(function (r) {
                 if (r && r.status < 500) { try { console.warn('[failure-reporter] one request failed but the Hub answers; not reported:', path); } catch (w) { /* silent-ok: console may be unavailable in locked-down webviews */ } return; } // silent-ok: console may be unavailable in locked-down webviews, debug note only
-                if (report('api ' + path, msg + ' (Hub check: HTTP ' + (r && r.status) + ')')) toast();
+                if (report('api ' + path, msg + ' (Hub check: HTTP ' + (r && r.status) + ')', { hub: url })) toast();
               }, function (probeErr) {
                 if (unloading || recentlyHidden()) return;
-                if (report('api ' + path, msg + ' (and the Hub did not answer a check: ' + (probeErr && probeErr.message || probeErr) + ')')) toast();
+                if (report('api ' + path, msg + ' (and the Hub did not answer a check: ' + (probeErr && probeErr.message || probeErr) + ')', { hub: url })) toast();
               });
-            } catch (x2) { consoleErr('[failure-reporter] hub check failed', x2); report('api ' + path, msg); }
+            } catch (x2) { consoleErr('[failure-reporter] hub check failed', x2); report('api ' + path, msg, { hub: url }); }
           }, 3000);
         } catch (x) { consoleErr('[failure-reporter] network check failed', x); }
       });
@@ -159,7 +174,7 @@
       setTimeout(function () {
         try {
           if (unloading || recentlyHidden() || navigator.onLine === false) return;
-          realFetch(WORKER + '/version', { cache: 'no-store' }).then(function (r) {
+          realFetch(hubFor(extra && extra.hub) + '/version', { cache: 'no-store' }).then(function (r) {
             if (r && r.status < 500) { try { console.warn('[failure-reporter] a request failed but the Hub answers; not reported:', where); } catch (w) { /* silent-ok: console may be unavailable in locked-down webviews */ } return; } // silent-ok: console may be unavailable in locked-down webviews, debug note only
             if (report(where, msg + ' (Hub check: HTTP ' + (r && r.status) + ')', extra)) toast();
           }, function (probeErr) {
@@ -190,7 +205,7 @@
       var old = document.getElementById('hub-fail-badge'); if (old) old.remove();
       if (!n) return;
       var a = document.createElement('a');
-      a.id = 'hub-fail-badge'; a.href = 'failures.html' + (STAGING ? '?staging=1' : '');
+      a.id = 'hub-fail-badge'; a.href = 'failures.html' + (hubFor() === STAGING_HUB ? '?staging=1' : '');
       a.textContent = n < 0 ? '⚠ problem list unavailable' : '⚠ ' + n + (n === 1 ? ' problem' : ' problems');
       a.title = 'Open failures in the Hub (Needs Attention)';
       var bg = (n < 0 || worst === 'P0') ? '#c0242b' : (worst === 'P1' ? '#b26a00' : '#5b6672');
@@ -211,7 +226,7 @@
       var cached = null;
       try { cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || 'null'); } catch (e) { cached = null; /* private mode: just fetch */ }
       if (cached && Date.now() - cached.t < 60000) { paint(cached.n, cached.w); return; }
-      realFetch(WORKER + '/failures/open', { headers: { 'X-Auth-Token': token } })
+      realFetch(hubFor() + '/failures/open', { headers: { 'X-Auth-Token': token } })
         .then(function (r) {
           if (r.status === 401 || r.status === 403) return null;                       // not an admin token on this device: no badge
           if (!r.ok) { consoleErr('[failure-reporter] could not read the open-failures list (HTTP ' + r.status + ')'); paint(-1, 'P0'); return null; }

@@ -405,6 +405,22 @@ var failCount = 0;
 var _deepLinkWoId = (function(){ try { return new URLSearchParams(location.search).get('wo') || ''; } catch(e){ return ''; } })();
 var _deepLinkApplied = false;
 
+// Dec 16 2026 (ledger F-1796261441932-jev7): a job can move to another vendor while this page is open, or the vendor taps an old text link.
+// The Hub then answers code wo_not_yours. Say so in plain words (once per job), and reload the list so the job disappears.
+var _movedShown = {};
+function vendorNotice(text) {
+  var list = document.getElementById('woList'); if (!list || !list.parentNode) { toast(text); return; }
+  var box = document.getElementById('woMovedNotice');
+  if (!box) { box = document.createElement('div'); box.id = 'woMovedNotice'; box.className = 'msg warn'; box.setAttribute('role', 'status'); list.parentNode.insertBefore(box, list); }
+  box.textContent = text; box.style.display = 'block';
+}
+function vendorJobMoved(path) {
+  var m = /[?&]wo_id=([^&]+)/.exec(String(path || '')), wo = m ? decodeURIComponent(m[1]) : '';
+  if (_movedShown[wo || '?']) return; _movedShown[wo || '?'] = 1;
+  vendorNotice((wo ? wo + ': ' : '') + t('This job is no longer assigned to you, so it was taken off your list. If you think that is a mistake, contact Ridge Co.'));
+  try { loadWorkOrders(); } catch (e) { console.error('[vendorJobMoved] list reload failed', e); }
+}
+
 function api(path, opts) {
   // Accept hub-style calls too: api('GET'|'POST', path, body)
   if (path === 'GET' || path === 'POST') {
@@ -429,7 +445,7 @@ function api(path, opts) {
     opts.body = JSON.stringify(opts.body);
     if (!opts.headers['Content-Type']) opts.headers['Content-Type'] = 'application/json';
   }
-  function once() { return fetch(WORKER + path, opts).then(function(r){ return r.json(); }); }
+  function once() { return fetch(WORKER + path, opts).then(function(r){ return r.json(); }).then(function(d){ if (d && d.code === 'wo_not_yours') vendorJobMoved(path); return d; }); }
   var m = String(opts.method || 'GET').toUpperCase();
   if (m !== 'GET') return once();   // writes are never queued behind reads and never re-sent from the browser
   // Reads (Oct 19 2026, Sheets quota): a portal with many work-order cards used to fire ~6 requests per card at the same
@@ -1650,6 +1666,11 @@ function renderWOs(wos, opts) {
     _deepLinkApplied = true;
     var searchBox = document.getElementById('woSearch');
     if (searchBox) { searchBox.value = _deepLinkWoId; filterVendorWOs(); if (window.VendorHome && VendorHome.on() && window._wos && window._wos.length === 1) VendorHome.openCard(0); }
+    // Dec 16 2026: the text link names a job that is not in this list (finished, or moved to another vendor). Say so instead of showing an empty list.
+    if (searchBox && window._wos && window._wos.length === 0) {
+      searchBox.value = ''; filterVendorWOs();
+      vendorNotice(_deepLinkWoId + ': ' + t('This job is not in your current list. It may be finished (look under ALL JOBS) or it may have been moved to another vendor.'));
+    }
   }
 }
 

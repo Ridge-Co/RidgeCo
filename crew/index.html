@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#1d4ed8">
+<title>Crew page</title>
+<link rel="stylesheet" href="../rc-ui.css?v=1">
+<script src="../failure-reporter.js"></script>
+<style>
+  /* Crew page (Crew Pages Phase 1a, Dec 17 2026). Tokens and parts come from rc-ui.css (DESIGN.md); only layout for this page is here. */
+  body{margin:0;background:var(--rc-bg);color:var(--rc-text);font-family:var(--rc-font);font-size:var(--rc-fs-body);line-height:1.45}
+  .top{background:var(--rc-surface);border-bottom:1px solid var(--rc-border);padding:var(--rc-s4)}
+  .top .in,.main{max-width:640px;margin:0 auto}
+  .top h1{font-size:var(--rc-fs-lg);margin:0;line-height:1.2}
+  .top .sub{color:var(--rc-muted);font-size:var(--rc-fs-body);margin-top:var(--rc-s1)}
+  .top select{margin-top:var(--rc-s2);width:100%;min-height:48px;font-size:var(--rc-fs-input);border:1px solid var(--rc-border);border-radius:var(--rc-radius);padding:0 var(--rc-s3);background:var(--rc-surface);color:var(--rc-text)}
+  .main{padding:var(--rc-s4) var(--rc-s4) 96px}
+  .card{background:var(--rc-surface);border:1px solid var(--rc-border);border-radius:var(--rc-radius);padding:var(--rc-s4);margin-bottom:var(--rc-s3)}
+  .card h2{font-size:var(--rc-fs-md);margin:0 0 var(--rc-s1);line-height:1.2}
+  .card.big h2{font-size:var(--rc-fs-lg)}
+  .card.work{border-left:6px solid var(--rc-accent)}
+  .card.turn{border-left:6px solid var(--rc-success)}
+  .card.warn{background:var(--rc-warn-bg);border-color:var(--rc-warn);color:var(--rc-warn-text)}
+  .card.err{background:var(--rc-danger-bg);border-color:var(--rc-danger);color:var(--rc-danger)}
+  .muted{color:var(--rc-muted)}
+  .note{white-space:pre-wrap;margin-top:var(--rc-s3);padding:var(--rc-s3);background:var(--rc-surface2);border-radius:var(--rc-radius)}
+  .row{display:flex;justify-content:space-between;gap:var(--rc-s3);align-items:flex-start}
+  .loc h3{font-size:var(--rc-fs-md);margin:0;line-height:1.2}
+  .loc .contents{margin-top:var(--rc-s1);white-space:pre-wrap}
+  .loc img{display:block;max-width:100%;border-radius:var(--rc-radius);margin-top:var(--rc-s2)}
+  .lockchip{font-size:var(--rc-fs-sm);font-weight:600;color:var(--rc-accent);background:var(--rc-info-bg);border-radius:var(--rc-radius);padding:var(--rc-s1) var(--rc-s2);white-space:normal}
+  .code{font-family:var(--rc-font-mono);font-size:var(--rc-fs-xl);font-weight:700;letter-spacing:2px}
+  .codes .row{padding:var(--rc-s3) 0;border-bottom:1px solid var(--rc-border);align-items:center}
+  .codes .row:last-child{border-bottom:0}
+  .rc-btn{min-height:48px}
+  .tabs{position:fixed;left:0;right:0;bottom:0;background:var(--rc-surface);border-top:1px solid var(--rc-border);display:flex;justify-content:center;z-index:var(--rc-z-header)}
+  .tabs .in{display:flex;width:100%;max-width:640px}
+  .tabs button{flex:1;min-height:60px;border:0;background:none;font:600 var(--rc-fs-body) var(--rc-font);color:var(--rc-muted);border-top:3px solid transparent}
+  .tabs button[aria-current="page"]{color:var(--rc-accent);border-top-color:var(--rc-accent)}
+  .tabs button:focus-visible,.rc-btn:focus-visible{outline:2px solid var(--rc-accent);outline-offset:2px}
+  .dates li{padding:var(--rc-s2) 0;border-bottom:1px solid var(--rc-border);list-style:none}
+  .dates{margin:0;padding:0}
+  .pin{font-size:var(--rc-fs-xl);letter-spacing:8px;text-align:center;width:100%;min-height:56px;border:1px solid var(--rc-border);border-radius:var(--rc-radius);font-family:var(--rc-font-mono)}
+  .full{max-width:640px;margin:48px auto;padding:var(--rc-s4);font-size:var(--rc-fs-md);text-align:center}
+  @media (min-width:700px){.top .in,.main,.tabs .in{max-width:900px}.info-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--rc-s3)}.info-grid .card{margin:0}}
+  @media (min-width:1100px){.top .in,.main,.tabs .in{max-width:1100px}.info-grid{grid-template-columns:1fr 1fr 1fr}}
+</style>
+</head>
+<body>
+<header class="top"><div class="in"><h1 id="h-title">Crew page</h1><div class="sub" id="h-sub"></div><div id="h-site"></div></div></header>
+<main class="main" id="main" aria-live="polite"><div class="card rc-loading">Loading your page…</div></main>
+<nav class="tabs" id="tabs" aria-label="Sections" hidden><div class="in" id="tabs-in"></div></nav>
+<noscript><div class="full">This page needs JavaScript turned on to work.</div></noscript>
+<script src="../rc-ui.js?v=1"></script>
+<script>
+// ── Every word on this page comes from this table, so Spanish (Baltimore crews) is one more block, not a rewrite. Whole sentences with {placeholders}.
+var STRINGS = {
+  en: {
+    title: 'Crew page', hi: 'Hi {name}', loading: 'Loading your page…', choose_site: 'Which place',
+    tab_today: 'Today', tab_info: 'Where things are', tab_schedule: 'Schedule',
+    bad_link: 'This link isn’t working any more. Text Brett for a new one.',
+    load_failed: 'Couldn’t load your page.', load_failed_net: 'No signal. Try again when you have signal.', retry: 'Try again',
+    offline_saved: 'No signal: showing the info saved on {when}. Codes need signal.',
+    work_day_title: 'No guests since last clean: work day', work_day_when: '{day}',
+    work_day_body: 'Nobody has stayed since the last clean, so there is no guest mess. It is still a work day: see the list below.',
+    work_day_empty: 'Brett hasn’t written the work-day list for this place yet. Text him before you start.',
+    turnover_title: 'Guest turnover', turnover_when: '{day}: checkout is 11 AM.',
+    next_guest: 'Next guest arrives {day}. No arrival time yet: plan on the 4 PM check-in.',
+    unknown_title: 'Couldn’t check the bookings', unknown_body: 'We couldn’t read the bookings calendar, so this page can’t tell whether guests stayed since the last clean. Text Brett before you start.',
+    none_cleaner: 'You aren’t scheduled at {site} in the coming weeks.', none_other: 'No visit is planned at {site} right now.',
+    today_word: 'Today', visit_word: 'Next visit',
+    show_codes: 'Show codes', codes_title: 'Codes for {site}', codes_hide: 'Hide codes', codes_none: 'No codes are saved for this place yet.',
+    codes_never: 'Codes for this place aren’t available to you. Text Brett if you need one.', codes_sched: 'Codes show on the days you are scheduled to clean here.',
+    codes_off: 'Codes are switched off for you right now. Text Brett if you need them.', code_behind: 'Code behind Show codes',
+    pin_enter: 'Enter your 4-number PIN', pin_make: 'Make a 4-number PIN', pin_make_hint: 'You’ll use it each time you open codes. Don’t share it.',
+    pin_again: 'Type the same PIN again', pin_label: 'PIN', pin_mismatch: 'The two PINs don’t match. Try again.', pin_four: 'The PIN must be exactly 4 numbers.',
+    pin_show: 'Show codes', pin_save: 'Save PIN', cancel: 'Cancel', busy_checking: 'Checking…', busy_saving: 'Saving…', pin_saved: 'PIN saved.',
+    codes_hidden_after: 'Codes hide again after 2 minutes.',
+    info_empty: 'Brett hasn’t added the storage spots for this place yet.',
+    my_dates: 'Your cleaning dates', no_dates: 'You have no cleaning dates in the coming weeks.', kind_checkout: 'Checkout clean', kind_prearrival: 'Work day (no guests since last clean)',
+    full_schedule: 'Open the full schedule', full_schedule_hint: 'Offers, backup days, marking yourself out and cancelling are on the full schedule page.',
+    sched_none: 'Scheduling for this place isn’t on the crew page yet.', not_saved: 'Not saved. {why}', try_signal: 'Check your signal and try again.'
+  }
+};
+var LANG = 'en';
+function t(k, v){ var s = (STRINGS[LANG] && STRINGS[LANG][k]) || STRINGS.en[k] || k; return v ? s.replace(/\{(\w+)\}/g, function(m, n){ return v[n] == null ? '' : String(v[n]); }) : s; }
+
+var Q = new URLSearchParams(location.search);
+// ?api= may only point at the staging Worker (pre-merge testing); anything else is ignored.
+var WORKER = /^https:\/\/maintenance-hub-staging\.[a-z0-9-]+\.workers\.dev$/.test(Q.get('api') || '') ? Q.get('api') : 'https://maintenance-hub.brett-2f8.workers.dev';
+var K = Q.get('k') || '';
+var CACHE_KEY = 'crew_page_v1_' + K.slice(-8);
+var S = { data: null, tab: 'today', site: 0, err: '', fatal: false, offlineAt: '', codes: null, codesTimer: null };
+
+function esc(s){ return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function $(id){ return document.getElementById(id); }
+function day(iso){ var d = new Date(String(iso).slice(0, 10) + 'T12:00:00Z'); return isNaN(d) ? String(iso || '') : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }); }
+function report(where, e){ try { if (window.RC && RC.report) RC.report('crew_' + where, e); else console.error('[crew]', where, e); } catch (e2) { console.error('[crew] report failed', e2); } }
+
+function api(method, path, body){
+  var o = { method: method, headers: {} };
+  if (body) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+  return fetch(WORKER + path, o).then(function(r){
+    return r.json().then(function(j){ return j; }, function(){ return null; }).then(function(j){
+      if (!j || typeof j !== 'object') { var e = new Error('The server sent an answer this page can’t read (code ' + r.status + ').'); e.status = r.status; throw e; }
+      if (!r.ok || j.ok === false) { var e2 = new Error(j.message || ('The server said no (code ' + r.status + ').')); e2.status = r.status; e2.code = j.error || ''; throw e2; }
+      return j;
+    });
+  }, function(){ var e3 = new Error(t('load_failed_net')); e3.net = true; throw e3; });
+}
+
+// Saved copy for no-signal reading of the Info tab. It never holds a code (the page payload has none).
+function saveCopy(d){ try { localStorage.setItem(CACHE_KEY, JSON.stringify({ at: new Date().toISOString(), d: d })); } catch (e) { report('save_copy', e); } }
+function readCopy(){ try { var x = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return x && x.d ? x : null; } catch (e) { report('read_copy', e); return null; } }
+
+function load(){
+  if (!K) { S.fatal = true; render(); return; }
+  api('GET', '/crew/c/page?k=' + encodeURIComponent(K)).then(function(j){
+    if (!Array.isArray(j.sites)) throw new Error('The page came back in a shape we did not expect.');
+    S.data = j; S.err = ''; S.offlineAt = ''; saveCopy(j);
+    if (S.site >= j.sites.length) S.site = 0;
+    render();
+  }).catch(function(e){
+    if (e.status === 404 && e.code === 'bad_link') { S.fatal = true; render(); return; }
+    var copy = readCopy();
+    if (e.net && copy && !S.data) { S.data = copy.d; S.offlineAt = copy.at; }
+    S.err = e.net ? t('load_failed_net') : (t('load_failed') + ' ' + (e.message || ''));
+    if (!e.net) report('load', e);
+    render();
+  });
+}
+
+function site(){ return S.data && S.data.sites[S.site]; }
+function codeState(s){ return s.codes; }   // always / scheduled / never / off
+
+function render(){
+  var main = $('main');
+  if (S.fatal) { $('tabs').hidden = true; document.querySelector('.top').hidden = true; main.innerHTML = '<div class="full">' + esc(t('bad_link')) + '</div>'; return; }
+  if (!S.data) {
+    main.innerHTML = S.err ? '<div class="card rc-error"><p>' + esc(S.err) + '</p><button class="rc-btn rc-btn--primary" data-act="retry">' + esc(t('retry')) + '</button></div>' : '<div class="card rc-loading">' + esc(t('loading')) + '</div>';
+    return;
+  }
+  var d = S.data, s = site();
+  document.title = t('title');
+  $('h-title').textContent = s ? s.name : t('title');
+  $('h-sub').textContent = t('hi', { name: d.person.first });
+  $('h-site').innerHTML = d.sites.length > 1 ? '<label class="rc-sr" for="sitepick">' + esc(t('choose_site')) + '</label><select id="sitepick">' + d.sites.map(function(x, i){ return '<option value="' + i + '"' + (i === S.site ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select>' : '';
+  var tabs = [['today', t('tab_today')], ['info', t('tab_info')]];
+  if (s && s.role === 'cleaner') tabs.push(['schedule', t('tab_schedule')]);
+  if (!tabs.some(function(x){ return x[0] === S.tab; })) S.tab = 'today';
+  $('tabs').hidden = false;
+  $('tabs-in').innerHTML = tabs.map(function(x){ return '<button data-tab="' + x[0] + '"' + (x[0] === S.tab ? ' aria-current="page"' : '') + '>' + esc(x[1]) + '</button>'; }).join('');
+  var h = '';
+  if (S.offlineAt) h += '<div class="card warn">' + esc(t('offline_saved', { when: new Date(S.offlineAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) })) + '</div>';
+  else if (S.err) h += '<div class="card err"><p style="margin:0">' + esc(S.err) + '</p><button class="rc-btn rc-btn--secondary" data-act="retry">' + esc(t('retry')) + '</button></div>';
+  (d.warnings || []).forEach(function(w){ h += '<div class="card warn">' + esc(w) + '</div>'; });
+  if (!s) { main.innerHTML = h + '<div class="card rc-empty">' + esc(t('none_other', { site: '' })) + '</div>'; return; }
+  if (S.tab === 'today') h += renderToday(s);
+  else if (S.tab === 'info') h += renderInfo(s);
+  else h += renderSchedule(s);
+  main.innerHTML = h;
+}
+
+function codesBlock(s){
+  var c = codeState(s);
+  if (c === 'never') return '';
+  if (c === 'off') return '<div class="card"><p class="muted" style="margin:0">' + esc(t('codes_off')) + '</p></div>';
+  if (S.codes && S.codes.site === s.id) {
+    return '<div class="card codes"><div class="row"><h2>' + esc(t('codes_title', { site: s.short })) + '</h2></div>' +
+      (S.codes.list.length ? S.codes.list.map(function(x){ return '<div class="row"><span>' + esc(x.name) + '</span><span class="code">' + esc(x.code) + '</span></div>'; }).join('') : '<p class="muted">' + esc(t('codes_none')) + '</p>') +
+      '<p class="muted">' + esc(t('codes_hidden_after')) + '</p><button class="rc-btn rc-btn--secondary" data-act="hide-codes">' + esc(t('codes_hide')) + '</button></div>';
+  }
+  if (c === 'scheduled' && !s.scheduled_today && !S.offlineAt) return '<div class="card"><p class="muted" style="margin:0">' + esc(t('codes_sched')) + '</p></div>';
+  return '<button class="rc-btn rc-btn--primary rc-btn--big" data-act="codes" style="width:100%;margin-bottom:12px">' + esc(t('show_codes')) + '</button>';
+}
+
+function renderToday(s){
+  var p = s.plan || { layout: 'none' }, v = p.visit, h = '';
+  if (p.layout === 'work_day') {
+    h += '<div class="card big work"><h2>' + esc(t('work_day_title')) + '</h2><p style="margin:0">' + esc((v.today ? t('today_word') + ', ' : '') + day(v.date)) + '</p><p>' + esc(t('work_day_body')) + '</p>' +
+      (s.work_day_note ? '<div class="note">' + esc(s.work_day_note) + '</div>' : '<p class="muted">' + esc(t('work_day_empty')) + '</p>') + '</div>';
+  } else if (p.layout === 'turnover') {
+    h += '<div class="card big turn"><h2>' + esc(t('turnover_title')) + '</h2><p style="margin:0">' + esc((v.today ? t('today_word') + ', ' : '') + t('turnover_when', { day: day(v.date) })) + '</p>' +
+      (v.next_arrival ? '<p>' + esc(t('next_guest', { day: day(v.next_arrival) })) + '</p>' : '') + '</div>';
+  } else if (p.layout === 'unknown') {
+    h += '<div class="card big warn"><h2>' + esc(t('unknown_title')) + '</h2><p style="margin:0">' + esc(day(v.date)) + '</p><p>' + esc(t('unknown_body')) + '</p></div>';
+  } else {
+    h += '<div class="card"><p style="margin:0">' + esc(t(s.role === 'cleaner' ? 'none_cleaner' : 'none_other', { site: s.short })) + '</p></div>';
+  }
+  return h + codesBlock(s);
+}
+
+function renderInfo(s){
+  var h = codesBlock(s);
+  if (!s.locations.length) return h + '<div class="card rc-empty">' + esc(t('info_empty')) + '</div>';
+  return h + '<div class="info-grid">' + s.locations.map(function(l){
+    return '<div class="card loc"><div class="row"><h3>' + esc(l.name) + '</h3>' + (l.has_code && s.codes !== 'never' ? '<span class="lockchip">' + esc(t('code_behind')) + '</span>' : '') + '</div>' +
+      (l.contents ? '<div class="contents">' + esc(l.contents) + '</div>' : '') +
+      (l.photo_url && /^https:\/\//.test(l.photo_url) ? '<img src="' + esc(l.photo_url) + '" alt="' + esc(l.name) + '" loading="lazy">' : '') + '</div>';
+  }).join('') + '</div>';
+}
+
+function renderSchedule(s){
+  var dates = s.my_dates || [], h = '<div class="card"><h2>' + esc(t('my_dates')) + '</h2>';
+  h += dates.length ? '<ul class="dates">' + dates.map(function(x){ return '<li><b>' + esc(day(x.date)) + '</b><br><span class="muted">' + esc(t(x.kind === 'prearrival' ? 'kind_prearrival' : 'kind_checkout')) + '</span></li>'; }).join('') + '</ul>' : '<p class="muted">' + esc(t('no_dates')) + '</p>';
+  h += '</div>';
+  if (!s.str_property) return h + '<div class="card"><p class="muted" style="margin:0">' + esc(t('sched_none')) + '</p></div>';
+  var full = '../cleaner.html?k=' + encodeURIComponent(K) + '&stay=1' + (Q.get('api') ? '&api=' + encodeURIComponent(Q.get('api')) : '');
+  return h + '<div class="card"><p class="muted" style="margin-top:0">' + esc(t('full_schedule_hint')) + '</p><a class="rc-btn rc-btn--secondary" style="width:100%" href="' + esc(full) + '">' + esc(t('full_schedule')) + '</a></div>';
+}
+
+// ── codes: PIN sheet, then the codes for 2 minutes. Codes are kept in memory only, never saved on the phone.
+function hideCodes(){ S.codes = null; if (S.codesTimer) { clearTimeout(S.codesTimer); S.codesTimer = null; } render(); }
+function openCodes(){
+  var s = site(); if (!s) return;
+  var making = !S.data.pin_set, body = document.createElement('div');
+  body.innerHTML = (making ? '<p class="muted" style="margin-top:0">' + esc(t('pin_make_hint')) + '</p>' : '') +
+    '<div class="rc-field"><label for="pin1">' + esc(making ? t('pin_make') : t('pin_enter')) + '</label><input id="pin1" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></div>' +
+    (making ? '<div class="rc-field"><label for="pin2">' + esc(t('pin_again')) + '</label><input id="pin2" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off"></div>' : '') +
+    '<p id="pin-err" class="rc-field--error" role="alert" style="color:var(--rc-danger);min-height:20px;margin:8px 0 0"></p>';
+  var sheet = rcSheet({
+    title: making ? t('pin_make') : t('codes_title', { site: s.short }), body: body, initialFocus: function(){ return body.querySelector('#pin1'); },
+    actions: [
+      { label: t('cancel'), kind: 'ghost', onClick: function(close){ close(); } },
+      { label: making ? t('pin_save') : t('pin_show'), kind: 'primary', onClick: function(close){
+        // rc-ui's button disables itself while the returned promise runs (no double taps) and comes back on success or failure.
+        var err = body.querySelector('#pin-err'), p1 = body.querySelector('#pin1').value;
+        err.textContent = '';
+        if (!/^\d{4}$/.test(p1)) { err.textContent = t('pin_four'); return; }
+        if (making && p1 !== body.querySelector('#pin2').value) { err.textContent = t('pin_mismatch'); return; }
+        var step = making ? api('POST', '/crew/c/pin', { k: K, pin: p1 }).then(function(){ S.data.pin_set = true; }) : Promise.resolve();
+        return step.then(function(){ return api('POST', '/crew/c/codes', { k: K, site_id: s.id, pin: p1 }); }).then(function(j){
+          S.codes = { site: s.id, list: j.codes || [] };
+          if (S.codesTimer) clearTimeout(S.codesTimer);
+          S.codesTimer = setTimeout(hideCodes, 120000);
+          close(); render();
+        }).catch(function(e){
+          err.textContent = e.net ? t('try_signal') : (e.message || '');
+          if (!e.net && !/^(bad_pin|pin_locked|not_scheduled|never|switched_off|pin_exists|pin_not_set)$/.test(e.code || '')) report('codes', e);
+        });
+      } }
+    ]
+  });
+  return sheet;
+}
+
+document.addEventListener('click', function(ev){
+  var el = ev.target.closest('[data-act],[data-tab]'); if (!el) return;
+  if (el.hasAttribute('data-tab')) { S.tab = el.getAttribute('data-tab'); render(); window.scrollTo(0, 0); return; }
+  var a = el.getAttribute('data-act');
+  if (a === 'retry') { el.disabled = true; S.err = ''; load(); }
+  else if (a === 'codes') openCodes();
+  else if (a === 'hide-codes') hideCodes();
+});
+document.addEventListener('change', function(ev){ if (ev.target && ev.target.id === 'sitepick') { S.site = Number(ev.target.value) || 0; S.codes = null; render(); } });
+document.addEventListener('visibilitychange', function(){ if (document.hidden && S.codes) hideCodes(); });   // codes never sit on a screen in a pocket
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function(e){ report('sw_register', e); });
+load();
+</script>
+</body>
+</html>

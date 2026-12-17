@@ -157,5 +157,12 @@ function rig(over) {
   const manual = S.selftestTelemetryNotes({ passed: 39, total: 39, failed: 0, failures: [] }, res, { trigger: 'manual' });
   t('manual run (no slices) writes the old short form', manual === '39/39 passed, trigger=manual');
 }
+{
+  // queue #57: with opts.finish absent the daily path is unchanged (digest + Selftest_Results + Job_Type selftest); with opts.finish the gate path skips both
+  const r = rig(); let d; for (let k = 0; k < 4; k++) d = await r.tick();
+  t('daily path unchanged: digest + history row + Job_Type selftest, no verdict', r.log.delivered === 1 && r.log.recorded === 1 && r.log.telemetry[0].Job_Type === 'selftest' && r.log.telemetry[0].Skill_Or_Endpoint === 'selftestRun' && d.verdict === undefined);
+  const g = rig(); let e; for (let k = 0; k < 4; k++) e = await g.tick({ finish: { deliver: false, trigger: 'deploy', record: false } });
+  t('opts.finish deploy: no digest, no history row, Job_Type deploy_gate', g.log.delivered === 0 && g.log.recorded === 0 && g.log.telemetry.length === 1 && g.log.telemetry[0].Job_Type === 'deploy_gate' && e.ok === true);
+}
 console.log(`selftest-slice: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

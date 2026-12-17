@@ -34,11 +34,16 @@
       "Bash(git push origin main)",
       "Bash(git push:* main)",
       "Bash(rm -rf:*)",
-      "Bash(git reset --hard:*)"
+      "Bash(git reset --hard:*)",
+      "Edit(**/portal-money-firewall.test.mjs)",
+      "Edit(**/external-money-strip.test.mjs)",
+      "Edit(**/wrangler.toml)"
     ],
     "deny": [
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
+      "Bash(wrangler:*)",
+      "Bash(npx wrangler:*)",
       "Read(.env*)"
     ]
   }

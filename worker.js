@@ -226,6 +226,7 @@ const _hubWorkerCore = {
     env = __meterReqEnv(env, request, path);   // Oct 19 2026: child env carrying this request's label for the read meter
     env.__STAGING__ = isStaging(env, url);
     env.__SELF_ORIGIN__ = url.origin;   // the host this request came in on (used to build tenant short links on the right Worker: prod or staging)
+    if (path.startsWith('/crew/c/')) return await crewPublic(request, env, url);   // Crew Pages (Dec 17 2026): public, but every route finds the person from their own link first (crewResolve); codes need the PIN as well
     if (path.startsWith('/tasks/')) return await tasksRoute(request, env, ctx, url);   // Tasks app (Nov 30 2026): own login + own checks, handled BEFORE the Hub auth gate; a Hub admin token or portal token never opens it (TASK_MANAGER_BUILD_BRIEF R2/R3)
     if (request.method === 'GET' && path.startsWith('/r/') && path.length > 3 && path.indexOf('/', 3) < 0) return await deliveryShortRedirect(env, path.slice(3), request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown');   // PUBLIC tenant short link (stateless, signed); see deliveryShortRedirect
     // Staging talks to the Intuit SANDBOX, where production's hardcoded QB_TRADE_MAP ids do not exist.
@@ -276,6 +277,9 @@ const _hubWorkerCore = {
       // self-verifies a dedicated SELFTEST_TOKEN before doing anything — deliberately NOT
       // WORKER_SECRET, which already gates too much (see the security note in CLAUDE.md).
       '/selftest/invoice-extract',
+      // Live AI regression check (queue #229, Dec 16 2026): same pattern - public at the gate, but selfTestAiEval
+      // checks SELFTEST_TOKEN (constant-time) before any model call. No Sheets read or write.
+      '/selftest/ai-eval',
       // Live canary for the vendor-file-view proxy (Sept 2 2026, rule 142 follow-up): same
       // pattern — public at the router gate, but selfTestVendorFileView self-verifies
       // SELFTEST_TOKEN before doing anything. Exists because /vendor-file/view's real auth
@@ -283,6 +287,10 @@ const _hubWorkerCore = {
       // live vendor credentials; this lets scripts/selftest-vendor-file-view.mjs prove the
       // actual Drive byte-stream works end to end against a real logged Attachment row.
       '/selftest/vendor-file-view',
+      // Deploy-time golden-set gate (queue #57, Dec 16 2026): same pattern again - public at the router gate, but
+      // selfTestDeployGate self-verifies SELFTEST_TOKEN (503 if unset, 401 if wrong) before doing anything. Called only by
+      // .github/workflows/deploy-gate.yml after a worker.js push; returns check names and pass/fail, never data rows.
+      '/selftest/deploy-gate',
       // Weekly Open Item Report link (Aug 18 session): same pattern — public at the gate, but
       // every handler self-verifies a signed ar-report share token before doing anything.
       '/ar-report/view','/ar-report/pay-link',
@@ -354,9 +362,9 @@ const _hubWorkerCore = {
         // smoke-test harness, DONE Aug 22): accepted for
         // GET /ops-queue — the greenlit build backlog (Title/Problem/Rank/Impact/action, no
         // money, no PII) — and, as of Sep 18 2026, POST /ops-queue-prepare, its ONE narrow
-        // write: attach a finished brief and move a single item from 'greenlit' to 'prepared'
-        // (opsQueuePrepare refuses anything not currently 'greenlit', so this token can never
-        // reach building/done/dropped). Lets the headless Prepare agent draft AND hand off
+        // write: attach a finished brief and move a single item from 'greenlit' to 'prepared', or
+        // (D-35, Dec 11 2026) save the brief alone on a row at stage approved/queued (queuePreparePlan
+        // refuses every other row, so this token can never reach building/done/dropped). Lets the headless Prepare agent draft AND hand off
         // build-ready briefs WITHOUT ever carrying the admin secret (which can deploy). The
         // full status lifecycle (POST /ops-queue-update) still requires the full admin secret.
         // Fully inert unless env.OPS_QUEUE_TOKEN is set, so deploying this has zero effect
@@ -791,6 +799,7 @@ const _hubWorkerCore = {
         if (path === '/delivery/rsvp')          return await deliveryRsvpGet(env, url, request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown');   // PUBLIC, token-verified (tenant delivery RSVP)
         if (path === '/followup/preview')       return await followupPreview(env, url);        // ADMIN-ONLY: no ROLE_SCOPES entry; read-only, never sends
         if (path === '/followup/list')          return await followupList(env, url);           // ADMIN-ONLY
+        if (path === '/workflow-trial/status')  return await workflowTrialStatus(env, url);    // queue #92 Phase 1: ADMIN-ONLY (no ROLE_SCOPES entry), staging only, read-only
         if (path === '/proposal/signatures')    return await proposalList(env, url);
         if (path === '/scopes')                 return await scopeList(env, url);
         if (path === '/scope')                  return await scopeGet(env, url);
@@ -827,6 +836,7 @@ const _hubWorkerCore = {
         if (path === '/str/c/page')             return await strCleanerPage(env, url);
         if (path === '/str/c/ics')              return await strCleanerIcs(env, url);
         if (path === '/str/admin/state')        return await strAdminState(env);
+        if (path.startsWith('/crew/admin/'))   return await crewAdmin(env, 'GET', path, null, callerRole);
         if (path === '/str/admin/preview-messages') return await strAdminPreview(env);
         if (path === '/insp-book/approval')     return await inspApprovalInfo(env, url);
         if (path === '/insp-change/info')       return await shiftChangeInfo(env, url);        // PUBLIC, change-token checked
@@ -933,6 +943,8 @@ const _hubWorkerCore = {
         if (path === '/wo/shared/bill')           return await woSharedBill(env, body);
         if (path === '/wo/shared/bill-extract')   return await woSharedBillExtract(env, body);
         if (path === '/selftest/invoice-extract') return await selfTestInvoiceExtract(env, body);
+        if (path === '/selftest/deploy-gate')     return await selfTestDeployGate(env, url, body);
+        if (path === '/selftest/ai-eval')         return await selfTestAiEval(env, body);
         if (path === '/wo/shared/receipt')        return await woSharedReceipt(env, body);
         if (path === '/wo/shared/note')           return await woSharedNote(env, body);
         if (path === '/wo/shared/checklist')      return await woSharedChecklist(env, body);
@@ -1284,6 +1296,8 @@ const _hubWorkerCore = {
         if (path === '/receipt-scan')             return await receiptScan(env);
         if (path === '/receipt-queue/approve')    return await approveReceiptQueue(env, body);
         if (path === '/receipt-recon/scan')       return await receiptReconScan(env, body);
+        if (path === '/workflow-trial/start')     return await workflowTrialStart(env, body, url);   // queue #92 Phase 1: ADMIN-ONLY (no ROLE_SCOPES entry), staging only; starts one trial run of the receipt-scan Workflow
+        if (path === '/workflow-trial/report')    return await workflowTrialReport(env, body);       // queue #92 Phase 1: ADMIN-ONLY, staging only; the Workflow reports each step here (Ops_Telemetry row; a failure also reaches the failure ledger)
         if (path === '/receipt-recon/import-statement') return await receiptReconImportStatement(env, body);
         if (path === '/receipt-recon/confirm')    return await receiptReconConfirm(env, body);
         if (path === '/receipt-recon/split')      return await receiptReconSplit(env, body);
@@ -1412,6 +1426,7 @@ const _hubWorkerCore = {
         if (path === '/str/c/mark')                return await strCleanerMark(env, body);
         if (path === '/str/c/offer')               return await strOfferRespond(env, body);
         if (path === '/str/c/cancel')              return await strCleanerCancel(env, body);
+        if (path.startsWith('/crew/admin/'))      return await crewAdmin(env, 'POST', path, body, callerRole);
         if (path === '/str/admin/cleaner/save')    return await strAdminCleanerSave(env, body);
         if (path === '/str/admin/cleaner/new-link') return await strAdminNewLink(env, body);
         if (path === '/str/admin/config')          return await strAdminConfig(env, body);
@@ -1563,6 +1578,60 @@ export class ReadMeterStore {
     for (const [k, v] of await this.state.storage.list({ prefix: 'i:' })) if (!v || typeof v.t !== 'number' || now - v.t > METER_STORE_TTL_S * 1000) dead.push(k);
     for (let i = 0; i < dead.length; i += 128) await this.state.storage.delete(dead.slice(i, i + 128));
   }
+}
+
+// -- WORKFLOWS TRIAL (queue #92, Phase 1 of 3, Nov 18 2026) ---------------------------------------------------------------------
+// ONE non-money flow (the receipt scan) run as a Cloudflare Workflow on STAGING ONLY, to measure whether the Free plan's limits fit real Hub
+// steps. The Workflow class lives in src/workflows-entry.js (the file wrangler.toml names as "main"); the flow in src/workflow-trial.js.
+// All three routes are ADMIN-ONLY (in no ROLE_SCOPES list) and refuse on production with 403: production keeps the scheduler path untouched.
+// Nothing here sends a text or an email, calls QuickBooks, or reads or writes a customer, owner, vendor or tenant record.
+function workflowTrialStagingOnly(env) {
+  if (env && env.__STAGING__) return null;
+  return json({ ok: false, error: 'The Workflows trial runs on staging only. Production keeps using the scheduler.' }, 403);
+}
+async function workflowTrialStart(env, body, url) {
+  const refuse = workflowTrialStagingOnly(env); if (refuse) return refuse;
+  if (!env.RECEIPT_SCAN_TRIAL || typeof env.RECEIPT_SCAN_TRIAL.create !== 'function') {
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'workflow_trial_start_failed', Skill_Or_Endpoint: '/workflow-trial/start', Success: 'FALSE', Notes: 'RECEIPT_SCAN_TRIAL binding is missing: wrangler.toml [[workflows]] did not deploy to this Worker' });
+    return json({ ok: false, error: 'The Workflow binding RECEIPT_SCAN_TRIAL is not on this Worker, so no run was started. The deploy did not pick up the [[workflows]] entry in wrangler.toml.' }, 503);
+  }
+  try {
+    const inst = await env.RECEIPT_SCAN_TRIAL.create({ params: { origin: url.origin, force_fail_once: !!(body && body.force_fail_once === true) } });
+    return json({ ok: true, id: inst.id, force_fail_once: !!(body && body.force_fail_once === true), status_path: '/workflow-trial/status?id=' + encodeURIComponent(inst.id) });
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'workflow_trial_start_failed', Skill_Or_Endpoint: '/workflow-trial/start', Success: 'FALSE', Notes: msg });
+    return json({ ok: false, error: 'The trial run could not be started: ' + msg }, 500);
+  }
+}
+async function workflowTrialStatus(env, url) {
+  const refuse = workflowTrialStagingOnly(env); if (refuse) return refuse;
+  const id = String(url.searchParams.get('id') || '').trim();
+  if (!id) return json({ ok: false, error: 'id is required' }, 400);
+  if (!env.RECEIPT_SCAN_TRIAL || typeof env.RECEIPT_SCAN_TRIAL.get !== 'function') return json({ ok: false, error: 'The Workflow binding RECEIPT_SCAN_TRIAL is not on this Worker.' }, 503);
+  try {
+    const inst = await env.RECEIPT_SCAN_TRIAL.get(id);
+    return json({ ok: true, id, status: await inst.status() });
+  } catch (e) {
+    return json({ ok: false, error: 'Could not read the run: ' + String((e && e.message) || e).slice(0, 300) }, 500);
+  }
+}
+async function workflowTrialReport(env, body) {
+  const refuse = workflowTrialStagingOnly(env); if (refuse) return refuse;
+  const phase = String((body && body.phase) || '');
+  if (!['preflight', 'finish', 'failed'].includes(phase)) return json({ ok: false, error: 'phase must be preflight, finish or failed' }, 400);
+  const runId = String((body && body.run_id) || '').slice(0, 80);
+  if (!runId) return json({ ok: false, error: 'run_id is required' }, 400);
+  const notes = { run_id: runId, phase };
+  for (const k of ['scan_ms', 'scan_attempt', 'summary', 'error']) if (body[k] !== undefined) notes[k] = typeof body[k] === 'number' ? body[k] : String(body[k]).slice(0, 220);
+  try {
+    // A Success=FALSE row is also a failure-ledger event (logTelemetry does that), so a failed run reaches Needs Attention.
+    await logTelemetry(env, { Source: 'workflow', Job_Type: 'workflow_trial_' + phase, Skill_Or_Endpoint: 'ReceiptScanTrialWorkflow:' + runId, Latency_ms: typeof body.scan_ms === 'number' ? body.scan_ms : '', Success: phase === 'failed' ? 'FALSE' : 'TRUE', Notes: JSON.stringify(notes).slice(0, 480) });
+  } catch (e) {
+    console.error('workflowTrialReport: telemetry write failed:', schedErrText(e));
+    return json({ ok: false, error: 'The step report could not be saved: ' + schedErrText(e).slice(0, 200) }, 500);   // 500 makes the Workflow step retry; the report is never dropped quietly
+  }
+  return json({ ok: true, recorded: phase, run_id: runId });
 }
 
 // ── ACTIVITY LOG, Phase 1 (queue #283, Nov 25 2026) ─────────────────────────────────────────────────────────────────────
@@ -1739,6 +1808,156 @@ async function schedRunActivityFlush(env) {
     await __activityFault(env, 'flush', e);             // rows stay in the buffer (no ack) and land on the next good run
     return { ok: false, errors };
   }
+}
+
+// ── Crew Pages (Context Pack v1.1, Dec 17 2026; Phase 0 + 1a) ──────────────────────────────────────────────────────────────────────────────────
+// One SQLite Durable Object (class CrewStore, CREW_STORE binding, crew-store.js inlined below) holds sites, people + roles, locations, codes, PINs and
+// the code-view log. Scheduling stays in the STR tabs. Routes:
+//   /crew/c/page, /crew/c/pin, /crew/c/codes  PUBLIC, answered here BEFORE the Hub auth gate. The person is found from their own link: a helper or
+//       inspector link (hash stored in the store) or a cleaner's existing cleaning-schedule link (checked against STR_Cleaners, then remembered as a hash).
+//   /crew/admin/*  ADMIN only (after the Hub auth gate; a portal session never reaches it).
+// Codes come back ONLY from /crew/c/codes after the PIN check, never in a page payload, a log, an event or the summary email.
+function crewStub(env) { try { const ns = env && env.CREW_STORE; return ns && typeof ns.idFromName === 'function' ? ns.get(ns.idFromName('crew-v1')) : null; } catch (e) { return null; } }   // silent-ok: every caller reports a missing binding
+async function crewCall(env, mode, path, body) {
+  const stub = crewStub(env); if (!stub) { const e = new Error('The crew store (Durable Object binding CREW_STORE) is not connected to this Worker. Check that wrangler.toml migration v4 deployed.'); e.code = 'crew_store_missing'; e.status = 503; throw e; }
+  const r = await stub.fetch('https://crew.internal' + path, { method: 'POST', headers: { 'X-Crew-Mode': mode, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  let j = null; try { j = await r.json(); } catch (e) { const er = new Error('The crew store answered ' + path + ' with something that is not JSON (HTTP ' + r.status + ').'); er.status = 502; throw er; }
+  j.__status = r.status; return j;
+}
+function crewOut(j) { const st = j.__status || 200; delete j.__status; return json(j, st); }
+async function crewFault(env, where, e, severity) {
+  const msg = String((e && e.message) || e).slice(0, 300);
+  try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'crew_' + where, ref: where, severity: severity || 'P2', message: 'Crew page: ' + where + ' failed: ' + msg }); }
+  catch (e2) { console.error('[crew] ledger write failed:', String((e2 && e2.message) || e2).slice(0, 200)); }
+  return msg;
+}
+const CREW_BAD_LINK = () => json({ ok: false, error: 'bad_link', message: 'This link is not valid any more. Text Brett for a new one.' }, 404);
+// Who does this link belong to? Returns { person, ctx } or null. ctx (the STR state) is loaded when the person is a cleaner or when needSchedule is set.
+async function crewResolve(env, k, needSchedule) {
+  k = String(k || ''); if (k.length < 24 || k.length > 200) return null;
+  const hash = await crewSha256(k), who = await crewCall(env, 'internal', '/internal/whois', { hash });
+  let person = who.person || null, ctx = null;
+  if (person && !person.str_cleaner_id) {
+    if (needSchedule) ctx = await strHandlerCtx(env, false);
+    return { person, ctx };
+  }
+  ctx = await strHandlerCtx(env, false);                               // cleaners: the cleaning-schedule link must still be valid right now
+  const c = strFindCleaner(ctx, k);
+  if (person) {
+    if (!c || String(c.ID) !== String(person.str_cleaner_id)) { await crewCall(env, 'internal', '/internal/forget-str', { str_cleaner_id: person.str_cleaner_id }); return null; }
+    return { person, ctx };
+  }
+  if (!c) return null;
+  const b = await crewCall(env, 'internal', '/internal/bind-str', { str_cleaner_id: c.ID, hash });
+  if (!b.person) return null;                                          // a cleaner who is not set up on the crew page yet
+  return { person: { id: b.person.id, str_cleaner_id: c.ID }, ctx };
+}
+// The cleaning-schedule views for one person, simplified for crewVisitPlan. Only the site linked to the STR schedule has any.
+function crewViewsFor(ctx, strCleanerId) {
+  return strComputeViews(ctx, null).map(v => ({ date: v.date, kind: v.kind, status: v.status, next: v.next || '', mine: !!strCleanerId && String(v.assigned) === String(strCleanerId) && v.status === 'covered' }));
+}
+function crewScheduledToday(ctx, strCleanerId) {
+  if (!ctx || !strCleanerId) return false;
+  const today = inspEtDate(ctx.now);
+  return ctx.st.turnovers.some(t => t.Date === today && t.Status === 'covered' && String(t.Assigned_Cleaner_ID) === String(strCleanerId));
+}
+async function crewPublic(request, env, url) {
+  const path = url.pathname;
+  try {
+    if (request.method === 'GET' && path === '/crew/c/page') {
+      const r = await crewResolve(env, url.searchParams.get('k'), true); if (!r) return CREW_BAD_LINK();
+      const pg = await crewCall(env, 'internal', '/internal/page', { person_id: r.person.id }); if (pg.ok === false) return crewOut(pg); delete pg.__status;
+      const today = inspEtDate(Date.now()), warnings = [];
+      let feed = null;   // read the bookings feed at most once, and only when a calendar-typed visit needs checking
+      for (const s of pg.sites) {
+        s.plan = { visit: null, layout: 'none', warning: '' };
+        if (s.str_property !== STR_PROP || !r.ctx) continue;
+        const views = crewViewsFor(r.ctx, pg.person.str_cleaner_id);
+        let plan = crewVisitPlan({ views, today, role: s.role });
+        if (plan.visit && views.find(v => v.date === plan.visit.date && v.status === 'ext_covered')) {
+          if (!feed) { try { feed = { ok: !!(await strReadFeed(r.ctx)) }; } catch (e) { feed = { ok: false }; warnings.push('Could not check the bookings calendar: ' + strErrText(e)); } }
+          plan = crewVisitPlan({ views, today, role: s.role, feedChecked: true, feedOk: feed.ok });
+        }
+        s.plan = plan;
+        if (s.role === 'cleaner') s.my_dates = views.filter(v => v.mine).slice(0, 6).map(v => ({ date: v.date, kind: v.kind, next_arrival: v.next }));
+        s.scheduled_today = crewScheduledToday(r.ctx, pg.person.str_cleaner_id);
+      }
+      delete pg.person.str_cleaner_id;
+      pg.is_cleaner = !!r.person.str_cleaner_id;
+      return json(Object.assign(pg, { today, server_time: new Date().toISOString(), warnings }));
+    }
+    if (request.method === 'POST' && (path === '/crew/c/pin' || path === '/crew/c/codes')) {
+      const pj = await safeJson(request); if (!pj.ok) return json({ ok: false, error: 'bad_json', message: 'The request could not be read.' }, 400);
+      const body = pj.body || {};
+      if (path === '/crew/c/pin') {
+        const r = await crewResolve(env, body.k, false); if (!r) return CREW_BAD_LINK();
+        return crewOut(await crewCall(env, 'internal', '/internal/set-pin', { person_id: r.person.id, pin: String(body.pin || '') }));
+      }
+      const r = await crewResolve(env, body.k, true); if (!r) return CREW_BAD_LINK();
+      return crewOut(await crewCall(env, 'internal', '/internal/codes', { person_id: r.person.id, site_id: String(body.site_id || ''), pin: String(body.pin || ''), scheduled_today: crewScheduledToday(r.ctx, r.person.str_cleaner_id) }));
+    }
+    return json({ ok: false, error: 'not_found', message: 'Unknown crew page route.' }, 404);
+  } catch (e) {
+    const msg = await crewFault(env, 'page', e, (e && e.code) === 'crew_store_missing' ? 'P1' : 'P2');
+    return json({ ok: false, error: (e && e.code) || 'internal', message: 'Something went wrong on our side and Brett has been told. Please try again in a few minutes.', detail: msg.slice(0, 120) }, (e && e.status) || 500);
+  }
+}
+// ADMIN: /crew/admin/<op>. GET state also lists the cleaning-schedule cleaners so Brett can link a person to one.
+async function crewAdmin(env, method, path, body, callerRole) {
+  if (callerRole) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const op = path.slice('/crew/admin/'.length);
+  try {
+    if (method === 'GET' && (op === 'state' || op === 'views')) {
+      const j = await crewCall(env, 'admin', '/admin/' + op, {});
+      if (op === 'state' && j.ok !== false) {
+        try { const ctx = await strHandlerCtx(env, false); j.str_cleaners = ctx.st.cleaners.map(c => ({ id: c.ID, name: c.Name, active: String(c.Active).toUpperCase() !== 'FALSE' })); j.str_property = STR_PROP; }
+        catch (e) { j.str_cleaners = []; j.str_error = 'Could not read the cleaning-schedule cleaners: ' + strErrText(e); }
+      }
+      return crewOut(j);
+    }
+    if (method === 'POST' && /^[a-z]+(\/[a-z-]+)?$/.test(op) && op !== 'state' && op !== 'views') return crewOut(await crewCall(env, 'admin', '/admin/' + op, body || {}));
+    return json({ ok: false, error: 'not_found', message: 'Unknown crew admin route.' }, 404);
+  } catch (e) { const msg = await crewFault(env, 'admin_' + op.replace(/\W/g, '_'), e, (e && e.code) === 'crew_store_missing' ? 'P1' : 'P2'); return json({ ok: false, error: (e && e.code) || 'internal', message: msg }, (e && e.status) || 500); }
+}
+// cleaner.html asks this (via /str/c/page) whether to forward the cleaner to the crew page. Any failure = do NOT forward (nobody loses access).
+async function crewSwitchOn(env, strCleanerId) {
+  try { const j = await crewCall(env, 'internal', '/internal/switch-status', { str_cleaner_id: String(strCleanerId) }); return !!j.crew_page_on; }
+  catch (e) { await crewFault(env, 'switch_status', e, 'P2'); return false; }
+}
+async function crewForgetStr(env, strCleanerId) {
+  try { await crewCall(env, 'internal', '/internal/forget-str', { str_cleaner_id: String(strCleanerId) }); return null; }
+  catch (e) { return 'The crew page could not be told about the new link (' + (await crewFault(env, 'forget_str', e, 'P1')) + '). The old link may still open the crew page until this is fixed.'; }
+}
+// Scheduler job crew_daily_summary (Phase 0, Brett Q27): ONE email to Brett at 6 PM ET with the day's crew changes and the work-day heads-ups
+// (a pre-arrival clean = no guests since last clean, 2 days out, so he can cancel it or let it run). Changes only; nothing sent when there is nothing.
+async function schedRunCrewDailySummary(env) {
+  const errors = [], today = inspEtDate(Date.now()), headsUps = [];
+  try {
+    const sites = (await crewCall(env, 'internal', '/internal/str-sites', {})).sites || [];
+    const site = sites.find(s => s.str_property === STR_PROP);
+    if (site) {
+      const ctx = await strHandlerCtx(env, false), soon = inspAddDays(today, 2);
+      for (const v of strComputeViews(ctx, null).filter(v => v.kind === 'prearrival' && v.date === soon)) {
+        const who = v.status === 'covered' && ctx.st.cmap[v.assigned] ? strFirst(ctx.st.cmap[v.assigned]) + ' is on it' : (v.coveredAny ? 'covered on the calendar' : 'NOBODY is on it yet');
+        headsUps.push({ key: 'workday|' + site.id + '|' + v.date, text: strFmtDate(v.date) + ': work day at ' + site.name + ' (no guests since last clean). ' + who + '. Cancel it on the cleaning board, or let it run: ' + PORTAL_BASE + '/str-cleaning.html' });
+      }
+    }
+  } catch (e) { errors.push({ step: 'workday_check', error: String((e && e.message) || e).slice(0, 240) }); }
+  let pend;
+  try { pend = await crewCall(env, 'internal', '/internal/summary-pending', { keys: headsUps.map(h => h.key) }); }
+  catch (e) { errors.push({ step: 'read_events', error: String((e && e.message) || e).slice(0, 240) }); await crewFault(env, 'summary', e, 'P2'); return { ok: false, errors }; }
+  const fresh = headsUps.filter(h => !(pend.already_sent || []).includes(h.key));
+  const events = (pend.events || []).slice();
+  if (errors.length) events.push({ kind: 'page_error', text: 'The summary could not check the cleaning schedule for work days: ' + errors.map(e => e.error).join('; ') });
+  const m = crewSummary({ events, headsUps: fresh, today });
+  if (!m) return { ok: !errors.length, errors, detail: { skipped: 'nothing to report' } };
+  let sent;
+  try { sent = await gmailSendEmail(env, { to: SMS_DC_DEFAULT_TO, subject: m.subject, html: m.html }); }
+  catch (e) { sent = { sent: false, error: String((e && e.message) || e).slice(0, 240) }; }
+  if (!sent || !(sent.sent || sent.staged)) { errors.push({ step: 'send', error: 'The crew summary email was not sent: ' + ((sent && (sent.error || sent.reason)) || 'no reason given') }); return { ok: false, errors, detail: { items: m.count } }; }
+  try { await crewCall(env, 'internal', '/internal/summary-ack', { ids: (pend.events || []).map(e => e.id), keys: fresh.map(h => h.key) }); }
+  catch (e) { errors.push({ step: 'ack', error: 'Sent, but the store could not mark the items as sent, so they may repeat tomorrow: ' + String((e && e.message) || e).slice(0, 200) }); }
+  return { ok: !errors.length, errors, detail: { sent: true, items: m.count, staged: !!sent.staged } };
 }
 
 // ── Tasks app (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0) ─────────────────────────────────────────────────────────────────────────────
@@ -3334,8 +3553,28 @@ async function woKeyedReadDenied(env, path, url, role, sessionId) {
   const woId = url.searchParams.get('wo_id') || '';
   if (!woId) return null;                                   // handlers that need a wo_id 400 on their own
   const [workorders, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
-  if (attachmentScopeAllows(role, sessionId, findWO(workorders, woId), tenants, properties)) return null;
-  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` });
+  let wo = findWO(workorders, woId);
+  if (attachmentScopeAllows(role, sessionId, wo, tenants, properties)) return null;
+  // Dec 16 2026 (WO-1303): Alex (vendor 2) was refused on his OWN accepted job at 17:19Z; the job row says Vendor_ID 2 and no reassignment is logged.
+  // A refusal must never rest on an old copy of the job, so before refusing a vendor, read Work_Orders fresh once and check again. The vendor the
+  // guard saw goes into the (internal) telemetry note so a repeat shows exactly what it compared. Costs one Sheets read, only on a refusal.
+  if (role === 'vendor' && wo) {
+    try {
+      invalidateTabCache('Work_Orders');
+      const freshWo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+      if (freshWo && attachmentScopeAllows(role, sessionId, freshWo, tenants, properties)) {
+        await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_recheck_allowed', Skill_Or_Endpoint: path, Success: 'TRUE', Notes: `role=vendor session=${sessionId} wo=${woId} first read had vendor ${String(wo.Vendor_ID || '(none)')}, fresh read had ${String(freshWo.Vendor_ID || '(none)')}` });
+        return null;
+      }
+      if (freshWo) wo = freshWo;
+    } catch (e) { if (sheetsQuotaBusyError(e)) throw e; console.error('[woKeyedReadDenied] fresh re-check failed; the first read decides', String((e && e.message) || e)); }
+  }
+  // Dec 16 2026 (ledger F-1796261441932-jev7): WO-1303 moved from Oscar to Alex; Oscar later opened it from his old text link and the portal
+  // just failed to load. A vendor asking about a job that EXISTS and is assigned to someone else gets a plain reason (code wo_not_yours) the
+  // portal turns into "this job is no longer assigned to you". Which vendor has it is never said. Anything else stays a bare 404. Still logged.
+  const movedAway = role === 'vendor' && !!wo && String(wo.Vendor_ID || '') !== String(sessionId || '');
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` + (movedAway ? ` (job is assigned to vendor ${String(wo.Vendor_ID || '(none)')} on a fresh read; old link or a page open from before it moved)` : '') });
+  if (movedAway) return json({ error: 'This job is no longer assigned to you.', error_es: 'Este trabajo ya no está asignado a usted.', code: 'wo_not_yours' }, 404);
   return json({ error: 'Not found' }, 404);
 }
 
@@ -3887,6 +4126,9 @@ async function listTimeEntries(env, url) {
 
     return json(results.sort((a, b) => new Date(a.Created_Date) - new Date(b.Created_Date)));
   } catch(e) {   // Dec 1 2026 (D25): a failed read is an error the page shows, never an empty list that reads as "no hours".
+    // Dec 16 2026 (ledger F-1797373852406-mkuu / F-1797374627550-thgu): Google's shared read quota running out is "busy, try again", not a broken list.
+    // It used to leave here as a 500 plus a P1 row; rethrown, the router answers the typed 429 the pages already retry on and files one calm P2 sheets_quota_busy row.
+    if (sheetsQuotaBusyError(e)) throw e;
     await softFail(env, 'listTimeEntries', e, { severity: 'P1', ref: woId, source: 'read', context: 'the hours list for a job could not be read' });
     return json({ error: 'The hours list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de horas. Recargue e intente de nuevo.', code: 'time_entries_unreadable' }, 500);
   }
@@ -16326,6 +16568,7 @@ async function listVendorBills(env, url, callerRole) {
     if (vendorId) results = results.filter(b => b.Vendor_ID === vendorId);
     return json(vendorBillsOut(results, callerRole));
   } catch(e) {   // Dec 15 2026 (validator): a failed read is an error the page shows, never an empty list that reads as "no invoice yet" (which invites a second one)
+    if (sheetsQuotaBusyError(e)) throw e;   // Dec 16 2026 (ledger F-1797374755041-xttn): read quota = typed 429 "busy" from the router, not a 500 + P1 row
     await softFail(env, 'listVendorBills', e, { severity: 'P1', ref: woId || vendorId || statusFilter, source: 'read', context: 'the vendor bills list could not be read' });
     return json({ error: 'The invoices list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de facturas. Recargue e intente de nuevo.', code: 'vendor_bills_unreadable' }, 500);
   }
@@ -18645,11 +18888,15 @@ async function translateToEnglish(env, text) {
 // text unchanged on any miss so a translation outage never blanks the work order.
 // opts (optional, Sep 28 2026): { preserve:true } appends the link/PIN/amount-preservation rules,
 // { html:true } tells the model the input is HTML, { max_tokens } raises the default 600.
+// The ONE translate prompt (queue #229, Dec 16 2026): translateText and the live AI regression check (POST /selftest/ai-eval) both build it here, so the check always tests the real wording.
+function translatePromptText(text, fromLabel, toLabel, opts) {
+  const extra = (opts && opts.preserve ? ' ' + VENDOR_TRANSLATE_PRESERVE : '') + (opts && opts.html ? ' The input is HTML: keep every tag, attribute and link exactly as-is and translate only the visible text.' : '');
+  return `Translate the following from ${fromLabel} to ${toLabel}. Keep addresses, proper names, phone numbers and door/lock codes exactly as written.${extra} Return only the translation, nothing else:\n\n${text}`;
+}
 async function translateText(env, text, fromLabel, toLabel, opts) {
   if (!env.ANTHROPIC_API_KEY || !text || !String(text).trim()) return text;
   try {
-    const extra = (opts && opts.preserve ? ' ' + VENDOR_TRANSLATE_PRESERVE : '') + (opts && opts.html ? ' The input is HTML: keep every tag, attribute and link exactly as-is and translate only the visible text.' : '');
-    const { data } = await anthropicMessages(env, { model:'claude-sonnet-4-6', max_tokens:(opts && opts.max_tokens) || 600, messages:[{role:'user',content:`Translate the following from ${fromLabel} to ${toLabel}. Keep addresses, proper names, phone numbers and door/lock codes exactly as written.${extra} Return only the translation, nothing else:\n\n${text}`}] }, { source:'translateText' });
+    const { data } = await anthropicMessages(env, { model:'claude-sonnet-4-6', max_tokens:(opts && opts.max_tokens) || 600, messages:[{role:'user',content:translatePromptText(text, fromLabel, toLabel, opts)}] }, { source:'translateText' });
     return data.content?.[0]?.text?.trim() || text;
   } catch(e) { await aiFailOpenNote(env, 'translateText', e); return text; }
 }
@@ -23470,10 +23717,12 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^door_watchdog/, 'P2'],                 // the watchdog texts Brett itself; this row is the on-screen record
   [/^deposit_sweep_not_found/, 'P1'],
   [/^selftest/, 'P1'],
+  [/^deploy_gate/, 'P1'],                   // Dec 16 2026 (#57): the production self-test failed (or could not finish) right after a deploy; Needs Attention, never a text
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
   [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
   [/^asset_recall_check/, 'P2'],           // Dec 11 2026 (#257): CPSC could not be reached for some brands; they are retried next run
+  [/^crew_daily_summary/, 'P2'],          // Dec 17 2026: the 6 PM crew email failed; nothing is lost (items stay unsent and go out next run)
   [/^watch_pipeline/, 'P1'],                // Nov 29 2026 (#239): idea pipeline went quiet; shows on Needs Attention, never texts
   [/^insp_billing_money/, 'P0'],            // Oct 22 2026: a failed QuickBooks invoice / email / stamp on inspection billing is money
   [/^insp_billing_write/, 'P1'],            // Oct 22 2026: a failed customer-config / work-order-number write
@@ -24532,6 +24781,7 @@ const SCHED_JOBS = [
   { name: 'str_digest_fri',     kind: 'weekly',   dow: 5, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
   { name: 'overnight_heartbeat', kind: 'daily',   at: '06:45', retry: false, run: (env) => schedRunOvernightHeartbeat(env) },   // Nov 3 2026: the one morning report (ran / failed / never ran / home PC). Email only, never a text. retry:false - it may already have emailed.
   { name: 'idea_mint_mon',      kind: 'weekly',   dow: 1, at: '06:45', retry: false, run: (env) => schedRunIdeaMint(env) },   // queue #242 (Dec 4 2026): five proposed rows every Monday; retry:false so a retry can never double-file
+  { name: 'crew_daily_summary', kind: 'daily',    at: '18:00', run: (env) => schedRunCrewDailySummary(env) },   // Crew Pages Phase 0 (Dec 17 2026): one 6 PM email to Brett with the day's crew changes + work-day heads-ups; nothing sent when there is nothing; never a text
   { name: 'asset_recall_check', kind: 'weekly', dow: 2, at: '07:45', retry: false, run: (env) => schedRunAssetRecallCheck(env) },   // queue #257 (Dec 11 2026): registry brand + model vs the CPSC recall list; matches go to Needs Attention, nothing is sent to anyone. retry:false: a CPSC outage is reported and retried next week, a partial run resumes on later ticks
 ];
 
@@ -25467,6 +25717,7 @@ const SCHED_PF_WHAT = {
   sms_delivery_check: 'reads the last day of outbound texts from Twilio, flags carrier-filtered / unregistered / link texts that fail, and emails Brett the result',
   twilio_balance_log: 'saves today\'s Twilio balance as one row in the Twilio_Balance_Log tab (uses the balance the daily integrity check already fetched; no extra Twilio call)',
   review_mon: 'runs the Monday weekly review and delivers it',
+  crew_daily_summary: 'emails Brett at 6 PM ET the day\'s crew-page changes (codes opened, PIN lockouts, admin changes) and work days 2 days out; sends nothing when there is nothing to report; never texts',
   asset_recall_check: 'compares the brand and model of every appliance in the registry with the U.S. CPSC recall list and puts any match on Needs Attention (Brett only; nothing is sent to owners or tenants)',
   review_wed: 'runs the Wednesday weekly review (logged only)',
   ar_report_mon: 'builds and delivers the Monday AR aging report',
@@ -27645,6 +27896,7 @@ async function routeAI(env, job) {
   // 3. Telemetry — best-effort, never breaks the caller's job (same discipline
   //    as every other logTelemetry call site in this file).
   try {
+    if (job.noTelemetry) throw null;   // queue #229: the live AI regression check (POST /selftest/ai-eval) writes no Ops_Telemetry row, so it never touches Sheets or the digest success rate
     await logTelemetry(env, {
       Source: job.source || 'routeAI', Job_Type: job.type || '', Skill_Or_Endpoint: 'routeAI',
       Tier_Requested: tier, Model_Used: reg.model, Escalated: escalated ? 'TRUE' : 'FALSE',
@@ -28298,12 +28550,37 @@ async function agentWrite(env, body) {
 
 // POST /ops-queue-prepare {id, brief} — the Rung-1 Prepare agent's ONLY write path (B-240,
 // Sep 18 2026). Accepted via the narrow OPS_QUEUE_TOKEN (same token already used for
-// GET /ops-queue) or the full admin secret. Moves exactly one item from 'greenlit' to
-// 'prepared' and attaches its finished build-ready brief to Build_Brief. Refuses any item
-// whose current Status isn't 'greenlit' — a Rung-1 agent can never re-prepare an already-
-// prepared item, jump straight to building/done, or drop anything; those stay behind the full
-// admin secret via /ops-queue-update, reached by Brett or the future Ship cron. SAFE class:
-// internal Ops_Build_Queue metadata only — no money, PII, auth, or deploy.
+// GET /ops-queue) or the full admin secret. Attaches a finished build-ready brief to Build_Brief.
+// Which rows it may touch is decided by queuePreparePlan (PURE, pinned by test/ops-queue-prepare.test.mjs):
+//   - Status 'greenlit': as before, the brief is saved and Status moves to 'prepared'.
+//   - Stage 'approved' or 'queued' (Brett approved it, or pinned / moved it to queued) — D-35, Dec 11 2026:
+//     ONLY the brief is saved; Status, Build_State, Stage and Pinned are not touched, so the nightly runner
+//     (which picks pinned / queued rows that have a brief) still picks it up. Such a row that already has a
+//     brief is refused (409) so a saved brief is never replaced behind Brett's back.
+//   - Everything else (review, building, pr_open, merged, live, done, blocked, snoozed, dropped) is refused (409).
+// It can never move a row to building or done, and never drop anything; those stay behind
+// /ops-queue-stage and the full admin secret. SAFE class: internal Ops_Build_Queue metadata only —
+// no money, PII, auth, or deploy. The write is read back; a write that did not stick is a 500 plus a failure row.
+const QUEUE_PREPARE_STAGES = ['approved', 'queued'];
+const QUEUE_BRIEF_MAX = 45000;
+
+// PURE — what POST /ops-queue-prepare does to one row: { ok:true, fields, stage } or { ok:false, status, error }.
+function queuePreparePlan(row, brief, nowMs) {
+  if (!row) return { ok: false, status: 404, error: 'not found' };
+  const text = String(brief || '');
+  if (!text) return { ok: false, status: 400, error: 'brief required' };
+  const st = String(row.Status || '');
+  const stage = queueStageOf(row, nowMs || Date.now());
+  if (!QUEUE_PREPARE_STAGES.includes(stage)) {
+    return { ok: false, status: 409, error: `item is '${st}' (stage '${stage}'), not greenlit, approved or queued — cannot prepare` };
+  }
+  if (st === 'greenlit') return { ok: true, stage, fields: { Status: 'prepared', Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+  if (String(row.Build_Brief || '').trim()) {
+    return { ok: false, status: 409, error: `item already has a saved brief (stage '${stage}') — not replaced; Brett can clear it first` };
+  }
+  return { ok: true, stage, fields: { Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+}
+
 async function opsQueuePrepare(env, body) {
   const id = body && body.id;
   const brief = String((body && body.brief) || '');
@@ -28318,9 +28595,16 @@ async function opsQueuePrepare(env, body) {
     if (v.length > 1) { const hs = v[0]; rows = v.slice(1).map(r => { const o = {}; hs.forEach((hh, i) => o[hh] = (r[i] !== undefined) ? r[i] : ''); return o; }); }
   } catch (e) { if (!isMissingTabError(e)) throw e; }
   const row = rows.find(r => String(r.ID) === String(id));
-  if (!row) return json({ error: 'not found' }, 404);
-  if (row.Status !== 'greenlit') return json({ error: `item is '${row.Status}', not 'greenlit' — cannot prepare` }, 409);
-  return await updateRow(env, OPS_QUEUE_TAB, id, { Status: 'prepared', Build_Brief: brief.slice(0, 45000) });
+  const plan = queuePreparePlan(row, brief, Date.now());
+  if (!plan.ok) return json({ error: plan.error }, plan.status);
+  try {
+    await updateRowVerified(env, OPS_QUEUE_TAB, id, plan.fields);
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_prepare_write_lost', ref: 'queue#' + id, severity: 'P1', message: 'Queue row #' + id + ' brief could not be confirmed as saved: ' + msg });
+    return json({ ok: false, error: 'the brief could not be confirmed as saved (' + msg + '). Re-read the queue before trying again: a retry on a row that now has a brief is refused, so nothing is written twice.' }, 500);
+  }
+  return json({ success: true, ok: true, id: String(id), stage: plan.stage, status: plan.fields.Status || String(row.Status || ''), brief_chars: plan.fields.Build_Brief.length });
 }
 
 // POST /ops-queue-status {id, status, note?} — the narrow per-item callback a Start-Build-fired
@@ -30341,14 +30625,20 @@ async function selftestFinish(env, endpointResults, goldenResults, opts, t0) {
     catch (e) { delivery = { delivered: false, reason: 'error: ' + schedErrText(e) }; errors.push({ step: 'selftest_deliver', error: schedErrText(e) }); }
   }
   let logged = false;
-  try { logged = await selftestRecordResult(env, agg, !!opts.deliver, !!(delivery && delivery.delivered)); }
-  catch (e) { errors.push({ step: 'selftest_record', error: 'the self-test ran but its Selftest_Results history row did not save: ' + schedErrText(e) }); }
+  // queue #57: a deploy-gate run passes record:false. A Selftest_Results row from it would make the daily 7am self-test think it already ran today.
+  if (opts.record !== false) {
+    try { logged = await selftestRecordResult(env, agg, !!opts.deliver, !!(delivery && delivery.delivered)); }
+    catch (e) { errors.push({ step: 'selftest_record', error: 'the self-test ran but its Selftest_Results history row did not save: ' + schedErrText(e) }); }
+  }
+  const isDeploy = opts.trigger === 'deploy';
+  const verdict = isDeploy && typeof opts.verdictOf === 'function' ? opts.verdictOf(agg) : undefined;
   // Self-instrument (PAT-031 pattern, same as runWeeklyReview) — the selftest is itself a
   // measured job, and its OWN success reflects whether every check passed, not just whether the
   // function ran without throwing.
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'selftest', Skill_Or_Endpoint: 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: selftestTelemetryNotes(agg, endpointResults, opts) }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
+  const tNotes = (isDeploy ? `deploy ${opts.deployVersion || '?'} ${verdict || ''}: ` : '') + selftestTelemetryNotes(agg, endpointResults, opts);
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: isDeploy ? 'deploy_gate' : 'selftest', Skill_Or_Endpoint: isDeploy ? 'deployGate' : 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: isDeploy ? tNotes.slice(0, 400) : tNotes }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
   catch (e) { errors.push({ step: 'selftest_telemetry', error: schedErrText(e) }); }
-  return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults };
+  return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults, verdict };
 }
 
 async function selftestRun(env, opts) {
@@ -30374,21 +30664,24 @@ const SELFTEST_PROGRESS_KEY = 'selftest_progress';
 // The Notes on that row now name the slice count, summed check time and slowest three checks (queue #271).
 const SELFTEST_SLICE_MS = 30 * 1000;
 const SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;   // do not START the golden checks with less than this left in the slice
-async function selftestReadProgress(env) {
-  const raw = schedCell(await schedReadConfigRows(env, true), SELFTEST_PROGRESS_KEY).trim();   // fresh read: sheetsRequest caches tab reads
+async function selftestReadProgress(env, key) {
+  key = key || SELFTEST_PROGRESS_KEY;   // queue #57: the deploy gate passes its own key; the daily run passes none and is unchanged
+  const raw = schedCell(await schedReadConfigRows(env, true), key).trim();   // fresh read: sheetsRequest caches tab reads
   if (!raw) return null;
   try { return JSON.parse(raw); }
-  catch (e) { throw new Error(`Config row ${SELFTEST_PROGRESS_KEY} is not valid JSON (${schedErrText(e)}); delete that row to restart today's self-test`); }
+  catch (e) { throw new Error(`Config row ${key} is not valid JSON (${schedErrText(e)}); delete that row to restart the self-test`); }
 }
-async function selftestWriteProgress(env, prog) {
+async function selftestWriteProgress(env, prog, key) {
+  key = key || SELFTEST_PROGRESS_KEY;
   const value = JSON.stringify(prog);
   const rows = await schedReadConfigRows(env, true);
-  const idx = schedFindRow(rows, SELFTEST_PROGRESS_KEY);
+  const idx = schedFindRow(rows, key);
   if (idx >= 0) await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: [{ range: `Config!B${idx + 1}`, values: [[value]] }] });
-  else await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [[SELFTEST_PROGRESS_KEY, value]] });
-  if (schedCell(await schedReadConfigRows(env, true), SELFTEST_PROGRESS_KEY) !== value) throw new Error('the self-test progress write did not land (the Config cell does not hold what was written)');
+  else await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [[key, value]] });
+  if (schedCell(await schedReadConfigRows(env, true), key) !== value) throw new Error('the self-test progress write did not land (the Config cell does not hold what was written)');
 }
 // opts (tests): sliceMs, checks, runOne(check), golden(), now(), progress { read, write }
+// opts.finish (queue #57, deploy gate): extra options for selftestFinish, merged over the daily defaults. Absent = the daily run, unchanged.
 async function selftestRunSlice(env, today, opts) {
   opts = opts || {};
   const now = opts.now || (() => Date.now());
@@ -30414,11 +30707,104 @@ async function selftestRunSlice(env, today, opts) {
     }
     prog.golden = await (opts.golden ? opts.golden() : selftestRunGoldenChecks(env));
   }
-  const res = await selftestFinish(env, prog.endpoint, prog.golden, { deliver: true, trigger: 'cron', slices: prog.slices, lastSliceMs: now() - t0 }, t0);
+  const res = await selftestFinish(env, prog.endpoint, prog.golden, Object.assign({ deliver: true, trigger: 'cron', slices: prog.slices, lastSliceMs: now() - t0 }, opts.finish || {}), t0);
   prog.complete = true; prog.finished = new Date(now()).toISOString(); prog.summary = { total: res.total, passed: res.passed, failed: res.failed };
+  if (res.verdict) prog.summary.verdict = res.verdict;   // deploy gate only
   try { await write(prog); }
   catch (e) { res.errors.push({ step: 'selftest_progress', error: 'finished, but could not mark today as done (it may run again): ' + schedErrText(e) }); }
   return res;
+}
+
+// ── Deploy-time golden-set gate (queue #57, Dec 16 2026) ─────────────────────────────────────────────────
+// After worker.js reaches main and Cloudflare deploys it, .github/workflows/deploy-gate.yml calls POST /selftest/deploy-gate until the
+// whole self-test (the same endpoint + golden checks the daily run uses) has run against the NEW code. It records ONE Deploy_Gate_Log row
+// and ONE Ops_Telemetry row (Job_Type deploy_gate; Success FALSE reaches Needs Attention through the failure ledger). It NEVER writes
+// Selftest_Results (that would make the daily 7am run think it already ran) and NEVER emails the daily digest. Its progress lives in
+// its own Config row so it cannot corrupt the daily run's slices. Read-only against production data; it only appends to its own new tab.
+const DEPLOY_GATE_PROGRESS_KEY = 'deploy_gate_progress';
+const DEPLOY_GATE_TAB = 'Deploy_Gate_Log';
+const DEPLOY_GATE_COLS = ['ID', 'Timestamp', 'Version', 'Version_ID', 'Deployed_At', 'Commit', 'Verdict', 'Total_Checks', 'Passed', 'Failed', 'Failures_JSON', 'Run_URL', 'Notes'];
+const DEPLOY_GATE_RETRY_WAIT_MS = 3000;
+const DEPLOY_GATE_REASON_MAX = 200;
+// PURE. Google Sheets quota / 429 / timeout trouble is "could not tell", not a regression (gate C5: UNKNOWN on purpose).
+function deployGateIsTransient(reason) {
+  return /quota|\b429\b|rate.?limit|too many requests|resource.?exhausted|time[ds]?[ -]?out|timeout/i.test(String(reason == null ? '' : reason));
+}
+// PURE. GREEN = nothing failed; UNKNOWN = it failed ONLY for transient reasons (after the retry); RED = a real failure.
+function deployGateVerdict(agg) {
+  const failures = (agg && agg.failures) || [];
+  if (!failures.length) return 'GREEN';
+  return failures.every(f => deployGateIsTransient(f && f.reason)) ? 'UNKNOWN' : 'RED';
+}
+// PURE. Names + short reasons only (no rows of tenant / owner / vendor data).
+function deployGateShortFailures(failures) {
+  return (failures || []).map(f => ({ name: String((f && f.name) || '?'), reason: String((f && f.reason) || '').slice(0, DEPLOY_GATE_REASON_MAX) }));
+}
+// Appends ONE row to the new, isolated Deploy_Gate_Log tab. THROWS on failure (the caller surfaces it; nothing is swallowed).
+async function deployGateRecord(env, rec) {
+  await ensureTab(env, DEPLOY_GATE_TAB, DEPLOY_GATE_COLS);
+  await ensureColumns(env, DEPLOY_GATE_TAB, DEPLOY_GATE_COLS);
+  await addRow(env, DEPLOY_GATE_TAB, {
+    Timestamp: new Date().toISOString(), Version: rec.version || '', Version_ID: rec.version_id || '', Deployed_At: rec.deployed_at || '',
+    Commit: rec.commit || '', Verdict: rec.verdict, Total_Checks: String(rec.total), Passed: String(rec.passed), Failed: String(rec.failed),
+    Failures_JSON: JSON.stringify(deployGateShortFailures(rec.failures)), Run_URL: rec.run_url || '', Notes: rec.notes || '',
+  });
+  return true;
+}
+// POST /selftest/deploy-gate?token=...  body { run_key, commit?, run_url? }. One call = one slice (about 30 s); the caller repeats until
+// the answer is not `partial`. hooks (tests only): read, write, slice (extra selftestRunSlice opts), record, sleep.
+async function selfTestDeployGate(env, url, body, hooks) {
+  hooks = hooks || {};
+  const want = env.SELFTEST_TOKEN;
+  if (!want) return json({ error: 'SELFTEST_TOKEN not configured on this Worker', configured: false }, 503);
+  const got = url.searchParams.get('token') || '';
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  body = body || {};
+  const runKey = String(body.run_key == null ? '' : body.run_key).trim();
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(runKey)) return json({ error: 'run_key required (the GitHub run id)' }, 400);
+  const ver = buildVersion(env);
+  const sleep = hooks.sleep || ((ms) => new Promise(r => setTimeout(r, ms)));
+  const rawRead = hooks.read || (() => selftestReadProgress(env, DEPLOY_GATE_PROGRESS_KEY));
+  const rawWrite = hooks.write || ((p) => selftestWriteProgress(env, p, DEPLOY_GATE_PROGRESS_KEY));
+  const stored = await rawRead();   // a read failure throws -> 500, never a silent pass
+  // A NEWER run (higher GitHub run id) already owns the progress row for this deploy: this older run steps aside and the caller exits neutral.
+  if (stored && String(stored.date) !== runKey && Number(runKey) < Number(stored.date) && (!stored.version_id || !ver.version_id || stored.version_id === ver.version_id)) {
+    return json({ ok: true, superseded: true, run_key: runKey, newer_run_key: String(stored.date) });
+  }
+  // A different deployed version than the one the stored progress was started on = the code under test changed: start fresh.
+  const read = async () => { const p = await rawRead(); return (p && p.version_id && ver.version_id && p.version_id !== ver.version_id) ? null : p; };
+  const write = (p) => { p.version_id = ver.version_id; p.version = ver.version; p.commit = String(body.commit || '').slice(0, 64); return rawWrite(p); };
+  const runOne = async (c) => {
+    let r = await selftestRunOneEndpointCheck(env, c);
+    if (!r.ok && deployGateIsTransient(r.reason)) { await sleep(DEPLOY_GATE_RETRY_WAIT_MS); r = Object.assign(await selftestRunOneEndpointCheck(env, c), { retried: true }); }   // retry just that one check
+    return r;
+  };
+  const golden = async () => {
+    const first = await selftestRunGoldenChecks(env);
+    if (!first.some(r => !r.ok && deployGateIsTransient(r.reason))) return first;
+    await sleep(DEPLOY_GATE_RETRY_WAIT_MS);
+    const second = await selftestRunGoldenChecks(env);
+    return first.map(r => (!r.ok && deployGateIsTransient(r.reason)) ? (second.find(x => x.name === r.name) || r) : r);   // retry only the transient ones
+  };
+  const res = await selftestRunSlice(env, runKey, Object.assign({
+    progress: { read, write }, runOne, golden,
+    finish: { deliver: false, trigger: 'deploy', record: false, verdictOf: deployGateVerdict, deployVersion: ver.version },
+  }, hooks.slice || {}));
+  if (res.partial) return json({ ok: true, partial: true, run_key: runKey, progress: res.progress });
+  if (res.skipped) { const p = await read(); return json({ ok: true, skipped: true, run_key: runKey, reason: res.reason, verdict: (p && p.summary && p.summary.verdict) || null }); }
+  const errors = (res.errors || []).slice();
+  const failures = deployGateShortFailures(res.failures);
+  const verdict = res.verdict || deployGateVerdict({ failures });
+  try {
+    await (hooks.record || deployGateRecord)(env, {
+      version: ver.version, version_id: ver.version_id, deployed_at: ver.deployed_at, commit: String(body.commit || '').slice(0, 64), verdict,
+      total: res.total, passed: res.passed, failed: res.failed, failures, run_url: String(body.run_url || '').slice(0, 300),
+      notes: verdict === 'UNKNOWN' ? 'only Google Sheets quota / timeout trouble; re-run from the Actions tab' : '',
+    });
+  } catch (e) { errors.push({ step: 'deploy_gate_record', error: 'the gate ran but its Deploy_Gate_Log row did not save: ' + schedErrText(e) }); }
+  return json({ ok: errors.length === 0, total: res.total, passed: res.passed, failed: res.failed, failures, version: ver.version, version_id: ver.version_id, verdict, errors }, errors.length ? 500 : 200);
 }
 
 // POST /selftest {deliver?} — auto-verification pass, on demand. Gated EXACTLY like /ops-review:
@@ -32129,11 +32515,9 @@ async function gmailAccessToken(env) {
   }
   let lastErr = null, sawDead = false;
   for (const c of candidates) {
-    const resp = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET, refresh_token: c.token, grant_type: 'refresh_token' }),
-    });
-    const data = await resp.json().catch(() => null);   // silent-ok: an unreadable reply is thrown as a refresh failure below
+    let resp, data;   // Dec 17 2026: a refresh can safely be repeated, so a transient blip is retried; all tries failing = an unreadable reply (thrown below as before)
+    try { ({ resp, data } = await googleTokenPost(new URLSearchParams({ client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET, refresh_token: c.token, grant_type: 'refresh_token' }), 'Gmail sign-in')); }
+    catch (e) { resp = { ok: false, status: 0 }; data = { error: 'google_unreachable', error_description: String((e && e.message) || e).slice(0, 200) }; }
     if (resp.ok && data && data.access_token) {
       _gmailTokenCache = { token: data.access_token, at: Date.now(), source: c.source };
       return data.access_token;
@@ -34567,6 +34951,63 @@ async function selfTestInvoiceExtract(env, body){
   });
 }
 
+// POST /selftest/ai-eval {token, flow, input} - the LIVE AI regression check (queue #229, Dec 16 2026). Runs ONE named flow
+// through the real prompt and the real model and returns the raw output; scripts/selftest-ai.mjs owns the sample inputs and
+// the pass/fail checks (test/fixtures/ai-evals/*.json), so a new case needs no Worker change.
+// Same discipline as selfTestInvoiceExtract: its own SELFTEST_TOKEN (never WORKER_SECRET), constant-time compare, checked
+// BEFORE any model call. Reads and writes NO Sheet tab (routeAI telemetry is switched off with noTelemetry); the only thing it
+// can touch is the shared AI-pause flag inside anthropicMessages, which is the existing guard. When AI credit is paused it
+// answers {skipped:true, reason:'ai_paused'} (no spend, not a failure). A model error is a 502, never a silent pass.
+const AI_EVAL_INPUT_MAX = 6000;
+const AI_EVAL_FLOWS = {
+  translate_en_es: async (env, input) => aiEvalClaudeText(env, translatePromptText(String(input.text || ''), 'English', 'Spanish', { preserve: true }), 'translateText'),
+  translate_es_en: async (env, input) => aiEvalClaudeText(env, translatePromptText(String(input.text || ''), 'Spanish', 'English', { preserve: true }), 'translateText'),
+  fi_reword: async (env, input) => aiEvalRoute(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: fiRewordPrompt(fiStr(input.text, 1000).trim()), maxTokens: 400, source: 'ai-eval', noTelemetry: true }),
+  fi_route: async (env, input) => {
+    const areas = Array.isArray(input.areas) ? input.areas.filter(a => a && typeof a.id === 'string' && a.name).slice(0, 40) : [];
+    const notes = Array.isArray(input.notes) ? input.notes.filter(n => n && n.id && String(n.text || '').trim()).slice(0, 10) : [];
+    if (!areas.length || !notes.length) { const e = new Error('fi_route needs input.areas and input.notes'); e.status = 400; throw e; }
+    return aiEvalRoute(env, { type: 'fi_route', customerFacing: true, schema: true, system: FI_ROUTE_SYSTEM, prompt: fiBuildRoutePrompt(Object.assign({}, input, { areas, notes }), []), maxTokens: 3000, source: 'ai-eval', noTelemetry: true });
+  },
+  items_summarize: async (env, input) => {
+    const items = Array.isArray(input.items) ? input.items.map(x => String(x)).slice(0, 40) : [];
+    if (!items.length) { const e = new Error('items_summarize needs input.items'); e.status = 400; throw e; }
+    return aiEvalRoute(env, { type: 'items_summarize', prompt: itemsSummarizePrompt(items), maxTokens: 300, schema: true, source: 'ai-eval', noTelemetry: true });
+  },
+};
+async function aiEvalRoute(env, job) {
+  const r = await routeAI(env, job);
+  return { output: r.result, model: r.model_used, tier: r.tier_used, tokens_in: r.tokens_in || 0, tokens_out: r.tokens_out || 0 };
+}
+async function aiEvalClaudeText(env, prompt, source) {
+  const { resp, data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 600, messages: [{ role: 'user', content: prompt }] }, { source });
+  if (!resp.ok) throw new Error((data && data.error && data.error.message) || ('Claude ' + resp.status));
+  const usage = (data && data.usage) || {};
+  return { output: String((data && data.content && data.content[0] && data.content[0].text) || '').trim(), model: 'claude-sonnet-4-6', tier: 'REASON', tokens_in: usage.input_tokens || 0, tokens_out: usage.output_tokens || 0 };
+}
+async function selfTestAiEval(env, body) {
+  const want = env.SELFTEST_TOKEN;
+  if (!want) return json({ error: 'SELFTEST_TOKEN not configured on this Worker', configured: false }, 503);
+  const got = String((body && body.token) || '');
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  const flow = String((body && body.flow) || '');
+  if (!Object.prototype.hasOwnProperty.call(AI_EVAL_FLOWS, flow)) return json({ error: 'unknown flow', flow: flow.slice(0, 40), allowed: Object.keys(AI_EVAL_FLOWS) }, 400);
+  const input = body && body.input;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return json({ error: 'input must be an object', flow }, 400);
+  if (JSON.stringify(input).length > AI_EVAL_INPUT_MAX) return json({ error: 'input too large (max ' + AI_EVAL_INPUT_MAX + ' characters)', flow }, 413);
+  const t0 = Date.now();
+  try {
+    const r = await AI_EVAL_FLOWS[flow](env, input);
+    return json({ success: true, flow, output: r.output, model: r.model, tier: r.tier, tokens_in: r.tokens_in, tokens_out: r.tokens_out, ms: Date.now() - t0 });
+  } catch (e) {
+    if (aiCreditIsPausedError(e)) return json({ success: true, skipped: true, reason: 'ai_paused', code: AI_CREDIT_CODE, flow, message: 'skipped, AI paused' });
+    if (e && e.status === 400) return json({ error: String(e.message).slice(0, 200), flow }, 400);
+    return json({ error: 'model call failed: ' + String((e && e.message) || e).slice(0, 200), flow, model_error: true }, 502);
+  }
+}
+
 // PUBLIC (view-token gated): submit a bill for THIS WO as the token's vendor. WO + vendor
 // are forced from the token; everything downstream (Review Bills, QB preview) is unchanged.
 async function woSharedBill(env, body){
@@ -35862,6 +36303,40 @@ function isPathAllowedForRole(path, role){ const s = ROLE_SCOPES[role]; return !
 // expire. Keyed by SA email so a staging/prod env swap can never reuse the wrong
 // credential. This is an app credential, not user data — safe to share across
 // requests in the same isolate.
+// Dec 17 2026: ONE retrying POST to Google's sign-in (token) server, used by every Google token fetch below that can safely be repeated.
+// Why: on Dec 17 Google's token server (through Cloudflare) answered a plain-text "error code: 520" once; the old code did resp.json() on it,
+// threw "Unexpected token 'e' ... is not valid JSON", and that single blip paused inspection booking and texted Brett. A network error,
+// timeout, 5xx, 408, 429 or an answer that is not JSON is transient, so it is tried up to GOOGLE_TOKEN_TRIES times (short pause between,
+// never past GOOGLE_TOKEN_RETRY_BUDGET_MS). A real JSON answer (a token, or Google's own error such as invalid_grant) is returned at once,
+// never retried. If every try fails it THROWS a plain-words error (still fails closed; callers keep their own codes and alerts).
+// NOT used for the Gmail authorization-code exchange (gmailOAuthCallback): a code works once, so repeating it is wrong.
+const GOOGLE_TOKEN_TRIES = 3;
+const GOOGLE_TOKEN_TRY_TIMEOUT_MS = 10000;
+const GOOGLE_TOKEN_RETRY_BUDGET_MS = 20000;
+const GOOGLE_TOKEN_RETRY_PAUSE_MS = 600;
+async function googleTokenPost(body, label) {
+  const started = Date.now(); let failMsg = '', tries = 0;
+  for (let attempt = 1; attempt <= GOOGLE_TOKEN_TRIES; attempt++) {
+    tries = attempt; failMsg = '';
+    let resp = null, text = '';
+    try {
+      resp = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: String(body), signal: AbortSignal.timeout(GOOGLE_TOKEN_TRY_TIMEOUT_MS) });
+      text = await resp.text();
+    } catch (e) { failMsg = 'could not reach Google sign-in: ' + ((e && e.message) || e); }
+    if (resp && !failMsg) {
+      let data = null; try { data = JSON.parse(text); } catch (_) { data = null; }   // silent-ok: an unreadable reply is retried below, then thrown
+      const transient = resp.status >= 500 || resp.status === 408 || resp.status === 429;
+      if (data && typeof data === 'object' && !transient) {
+        if (tries > 1) console.warn('google token (' + (label || 'auth') + ') needed ' + tries + ' tries but was read');
+        return { resp, data };
+      }
+      failMsg = 'Google sign-in answered HTTP ' + resp.status + (data ? '' : ' with a non-JSON reply: ' + JSON.stringify(String(text).slice(0, 80)));
+    }
+    if (attempt >= GOOGLE_TOKEN_TRIES || Date.now() - started >= GOOGLE_TOKEN_RETRY_BUDGET_MS) break;
+    await new Promise(res => setTimeout(res, GOOGLE_TOKEN_RETRY_PAUSE_MS * attempt));
+  }
+  throw new Error((label ? label + ': ' : '') + failMsg + (tries > 1 ? ' (tried ' + tries + ' times)' : ''));
+}
 let __sheetsToken = { key: '', token: '', exp: 0 };
 async function getAccessToken(env, pick) {
   if (pick && pick.read) { const t2 = await sa2ReadToken(env, pick); if (t2) return t2; }   // Nov 2 2026: Sheets READS may use the second account (see "Second Sheets identity" below)
@@ -35872,8 +36347,8 @@ async function getAccessToken(env, pick) {
   const claim=b64url(JSON.stringify({iss:env.GOOGLE_SA_EMAIL,scope:'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive',aud:'https://oauth2.googleapis.com/token',exp:now+3600,iat:now}));
   const sigInput=`${header}.${claim}`, key=await importPrivateKey(env.GOOGLE_SA_KEY);
   const jwt=`${sigInput}.${await signRS256(sigInput,key)}`;
-  const resp=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`});
-  const data=await resp.json(); if(!data.access_token) throw new Error('Google auth failed: '+JSON.stringify(data));
+  const { data } = await googleTokenPost(`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`, 'Google auth (Sheets)');   // Dec 17 2026: retries a transient blip
+  if(!data.access_token) throw new Error('Google auth failed: '+JSON.stringify(data));
   __sheetsToken={key:cacheKey, token:data.access_token, exp:now+3600};
   return data.access_token;
 }
@@ -35937,8 +36412,7 @@ async function getAccessToken2(env) {
   const claim = b64url(JSON.stringify({ iss: p.email, scope: 'https://www.googleapis.com/auth/spreadsheets.readonly', aud: 'https://oauth2.googleapis.com/token', exp: now + 3600, iat: now }));
   const sigInput = `${header}.${claim}`, key = await importPrivateKey(p.pem);
   const jwt = `${sigInput}.${await signRS256(sigInput, key)}`;
-  const resp = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}` });
-  const data = await resp.json();
+  const { data } = await googleTokenPost(`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`, 'Google auth (second Sheets account)');   // Dec 17 2026: retries a transient blip
   if (!data.access_token) throw new Error('Google would not sign in the second account: ' + (data.error_description || data.error || 'no token returned'));
   __sheetsToken2 = { key: p.email, token: data.access_token, exp: now + 3600 };
   return data.access_token;
@@ -35994,9 +36468,23 @@ async function sheetsIdentitiesReport(env) {
 }
 
 async function importPrivateKey(pem) {
+  pem = saKeyPem(pem);
   const pemBody=pem.replace(/-----BEGIN PRIVATE KEY-----/,'').replace(/-----END PRIVATE KEY-----/,'').replace(/\s/g,'');
   const der=Uint8Array.from(atob(pemBody),c=>c.charCodeAt(0));
   return crypto.subtle.importKey('pkcs8',der.buffer,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
+}
+
+// Dec 16 2026 (Decision Inbox D-49, staging gets its own Google service account): GOOGLE_SA_KEY may now hold the WHOLE key file Google downloads
+// (starts with {), or a private key copied out of it with its line breaks still written as \n. Both used to fail with a bare atob error.
+// A plain PEM (what production has today) comes back unchanged. PURE.
+function saKeyPem(v) {
+  let s = String(v == null ? '' : v).trim();
+  if (s.charAt(0) === '{') {
+    let j; try { j = JSON.parse(s); } catch (e) { throw new Error('GOOGLE_SA_KEY starts with { but is not valid JSON (cut off while pasting?). Paste the whole key file again.'); }
+    s = String((j && j.private_key) || '');
+    if (!s) throw new Error('GOOGLE_SA_KEY is a JSON file with no private_key in it. Paste the service account key file Google downloaded.');
+  }
+  return s.replace(/\\n/g, '\n');
 }
 
 async function signRS256(input, key) {
@@ -37305,6 +37793,7 @@ async function intakeNoticeTestGuard(env, subject, text) {
 // gate as HUB_TEST_WRITE_PATHS). Deny-by-default: any path not explicitly handled here returns
 // false, even if a future edit adds it to HUB_TEST_WRITE_PATHS without also adding it here.
 async function hubTestWriteAllowed(env, path, body) {
+  if (path === '/workflow-trial/start') return true; // Nov 18 2026 (queue #92): staging only (the handler refuses anywhere else); starts a receipt-scan trial run that touches only staging's own sheet
   if (path === '/admin/seed-test-fixtures') return true; // self-enforces TEST- names internally
   if (path === '/admin/ai-credit-simulate' || path === '/admin/ai-credit-resume') return true;   // Oct 16 2026: staging only; touches no customer record - only the AI pause flag (and resume makes one 1-token Claude call)
   // Ops queue upgrade (Oct 13 2026): staging token may only create/modify/sync queue rows whose Title starts with TEST-.
@@ -48442,8 +48931,9 @@ async function getCalendarAccessToken(env, opts) {
   const claim = b64url(JSON.stringify(cs));
   const sigInput = `${header}.${claim}`, key = await importPrivateKey(env.GOOGLE_SA_KEY);
   const jwt = `${sigInput}.${await signRS256(sigInput, key)}`;
-  const resp = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}` });
-  const data = await resp.json();
+  let data;   // Dec 17 2026: retries a transient blip (the "error code: 520 ... is not valid JSON" that paused inspection booking); all tries failing stays a calendar_auth error
+  try { ({ data } = await googleTokenPost(`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`, 'Google Calendar sign-in')); }
+  catch (e) { throw inspErr('calendar_auth', String((e && e.message) || e), 503); }
   if (!data.access_token) {
     const ge = String((data && data.error) || '');
     if (cs.sub && (ge === 'unauthorized_client' || ge === 'access_denied')) throw inspErr('calendar_delegation_not_authorized', calDelegationHelp(env, cs.sub, cs.scope), 503);
@@ -50050,7 +50540,9 @@ async function strCleanerPage(env, url) {
     }).filter(Boolean);
     const bd = String(url.searchParams.get('backup') || ''), bt = /^\d{4}-\d{2}-\d{2}$/.test(bd) ? views.find(v => v.date === bd && v.coveredAny && String(v.assigned) !== c.ID) : null;
     const pending = strPendingForCleaner(ctx, c, today);
-    return json({ ok: true, cleaner: { name: c.Name, first: strFirst(c), language: c.Language }, property: ctx.S.label, today, pending, server_time: new Date(ctx.now).toISOString(), tasks, offers, backup_prompt: bt ? { date: bt.date, label: strFmtDate(bt.date, true) } : null, ics_url: `${new URL(url).origin}/str/c/ics?k=${encodeURIComponent(c.Token)}`, coming_soon: STR_COMING_SOON });
+    // Crew Pages (Dec 17 2026): crew_page true = Brett switched this cleaner to the new crew page, and cleaner.html forwards there. Any failure = false (no forward).
+    const crewPage = await crewSwitchOn(env, c.ID);
+    return json({ ok: true, crew_page: crewPage, cleaner: { name: c.Name, first: strFirst(c), language: c.Language }, property: ctx.S.label, today, pending, server_time: new Date(ctx.now).toISOString(), tasks, offers, backup_prompt: bt ? { date: bt.date, label: strFmtDate(bt.date, true) } : null, ics_url: `${new URL(url).origin}/str/c/ics?k=${encodeURIComponent(c.Token)}`, coming_soon: STR_COMING_SOON });
   } catch (e) { return await strHandleErr(env, e, 'cleaner page'); }
 }
 
@@ -50232,8 +50724,9 @@ async function strAdminNewLink(env, body) {
   try {
     const ctx = await strHandlerCtx(env), c = ctx.st.cmap[String((body || {}).id)]; if (!c) return json({ ok: false, error: 'not_found', message: 'Cleaner not found.' }, 404);
     await strSetRow(env, 'STR_Cleaners', c.ID, { Link_Token: inspRandToken(24) }); await strLog(ctx, '', c.ID, 'link_rotated', 'old link no longer works');
+    const crewWarn = await crewForgetStr(env, c.ID);   // Crew Pages: the old link must stop opening the crew page too
     await strLoad(ctx, true);
-    return json({ ok: true, cleaner: strCleanerOut(ctx.st.cmap[c.ID], ctx.st.pool) });
+    return json({ ok: true, cleaner: strCleanerOut(ctx.st.cmap[c.ID], ctx.st.pool), warnings: crewWarn ? [crewWarn] : [] });
   } catch (e) { return await strHandleErr(env, e, 'new link'); }
 }
 // POST /str/admin/config {values:{STR_ENGINE_ENABLED:'TRUE', ...}}  — allow-listed keys only
@@ -55198,11 +55691,12 @@ async function fiPremierRepair(env, body) {
 // Neutral, factual rewording of the inspector's own note about access / cooperation. Returns a SUGGESTION only - the phone never saves it without Brett's tap.
 const FI_REWORD_SYSTEM = `You rewrite an inspector's short note about access and cooperation during a rental property inspection into neutral, factual, professional wording for the property owner's report.
 Rules: state only what happened (who was or was not present, which areas were declined or blocked, whether the inspection ended early). No words about attitude or emotion (never rude, hostile, tense, unwelcoming, uncooperative, angry). No guesses about reasons, motives, personal circumstances, health, money or lifestyle. No judgement or advice. Do not add any fact that is not in the note. 1 to 3 short sentences, past tense, say "the occupant". If the note is already neutral, change as little as possible. Output a single JSON object {"text":""} and nothing else.`;
+function fiRewordPrompt(text) { return `Inspector's note:\n"""\n${text}\n"""\n\nReturn JSON only: {"text":""}`; }   // shared with the live AI regression check (queue #229)
 async function fiReword(env, body) {
   const text = fiStr(body && body.text, 1000).trim();
   if (!text) return fiErr(400, 'empty', 'Type a note first.');
   let ai;
-  try { ai = await routeAI(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: `Inspector's note:\n"""\n${text}\n"""\n\nReturn JSON only: {"text":""}`, maxTokens: 400, source: 'field-inspect' }); }
+  try { ai = await routeAI(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: fiRewordPrompt(text), maxTokens: 400, source: 'field-inspect' }); }
   catch (e) { if (aiCreditIsPausedError(e)) return fiErr(503, AI_CREDIT_CODE, 'Rewording is paused (AI credit). Your note is kept exactly as you wrote it.', { code: AI_CREDIT_CODE, paused: true }); return fiErr(502, 'ai_failed', 'The AI could not reword this. Your note is kept exactly as you wrote it.', { detail: String((e && e.message) || e).slice(0, 200) }); }
   const parsed = fiExtractJson(ai.result), t = parsed ? fiClean(parsed.text, 600).trim() : '';
   if (!t) return fiErr(502, 'ai_bad_output', 'The AI answered in an unexpected format. Your note is kept exactly as you wrote it.');
@@ -57960,3 +58454,339 @@ return { TasksStore };
 })();
 export class TasksStore extends __TasksStoreImpl {}
 // ===== END tasks-store.js =====
+
+// ===== BEGIN crew-store.js (inlined by scripts/inline-crew-store.mjs; edit crew-store.js, never this block) =====
+const { CrewStore: __CrewStoreImpl, crewVisitPlan, crewSummary, crewSha256 } = (() => {
+// Crew store (Crew Pages, Context Pack v1.1, Dec 17 2026). ONE SQLite Durable Object (class CrewStore) holds every site (property / location), the people who
+// work them and their role per site, storage locations ("where things are"), lock and box codes, each person's PIN, the code-view log and the event feed
+// that the 6 PM summary email reads. Scheduling stays in the STR Sheet tabs; nothing here touches Google Sheets.
+//
+// ROLLBACK WARNING: the class must stay exported from worker.js forever (migration tag v4 created it). Rolling back to code from before v4 is not allowed.
+//
+// Every request reaches this class ONLY through the Worker (worker.js crewRoute / crewAdmin), which has already deleted any X-Crew-* header the caller sent
+// and set X-Crew-Mode to 'internal' (the crew page, after the Worker resolved the person's link) or 'admin' (the Hub auth gate passed). Codes are only
+// ever returned by /internal/codes after the PIN check; never by /internal/page, never by an admin route, never in a log or an event.
+//
+// The SQL interface used is the Durable Object one: sql.exec(query, ...params) -> cursor. test/_tasks-sql-shim.mjs adapts node:sqlite.
+
+const CREW_ROLES = ['cleaner', 'helper', 'inspector'];
+const CODE_ACCESS = ['always', 'scheduled', 'never'];
+const LOCATION_KINDS = ['footlocker', 'kitchen_bin', 'supply_box', 'firewood', 'kindling', 'lock', 'other'];
+const PIN_MAX_FAILS = 5;
+const PIN_LOCK_MINUTES = 15;
+const PIN_ITERS = 20000;
+const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+async function crewSha256(s) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(String(s)))); }
+function randHex(n) { const r = new Uint8Array(n); crypto.getRandomValues(r); return hex(r); }
+function newId(prefix) { return prefix + '_' + Date.now().toString(36) + randHex(4); }
+function ctEq(a, b) { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0; }
+async function pinHash(pin, saltHex) {
+  const salt = new Uint8Array(saltHex.match(/../g).map(h => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(String(pin)), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PIN_ITERS }, key, 256));
+}
+const clip = (s, n) => String(s == null ? '' : s).trim().slice(0, n);
+function crewNewToken() { return 'c' + randHex(16); }   // 33 characters, the same "long random link" idea as the cleaner links
+function firstName(name) { return String(name || '').trim().split(/\s+/)[0] || ''; }
+
+// ── Pure rules (exported for tests) ──
+// May this person see this site's codes right now? policy is the per-site, per-person setting (Q2): always / only on my scheduled dates / never.
+function codeAllowed(policy, scheduledToday) {
+  if (policy === 'always') return { ok: true };
+  if (policy === 'scheduled') return scheduledToday ? { ok: true } : { ok: false, reason: 'not_scheduled' };
+  return { ok: false, reason: 'never' };
+}
+function validPin(pin) { return /^\d{4}$/.test(String(pin == null ? '' : pin)); }
+
+// What the Today card says about the next visit at a site, from the cleaning scheduler's turnovers (simplified views: {date, kind, status, mine, next}).
+// "No guests since last clean" = the scheduler's pre-arrival clean (Context Pack v1.1 §12). A visit covered only by a hand-typed calendar entry is checked
+// against the bookings feed by the Worker; feedOk false = say it could not be checked, never guess (Pack §6).
+function crewVisitPlan({ views, today, role, feedOk, feedChecked }) {
+  const vs = (Array.isArray(views) ? views : []).filter(v => v && v.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+  const pick = role === 'cleaner' ? (vs.find(v => v.mine) || null) : (vs[0] || null);
+  if (!pick) return { visit: null, layout: 'none', warning: '' };
+  const visit = { date: pick.date, kind: pick.kind, mine: !!pick.mine, next_arrival: pick.next || '', today: pick.date === today };
+  if (pick.status === 'ext_covered' && feedChecked && !feedOk) return { visit, layout: 'unknown', warning: 'bookings_unreadable' };
+  return { visit, layout: pick.kind === 'prearrival' ? 'work_day' : 'turnover', warning: '' };
+}
+
+// The 6 PM email (Phase 0, Brett Q27): changes only, no texts, nothing sent when there is nothing to say.
+function crewSummary({ events, headsUps, today }) {
+  const ev = Array.isArray(events) ? events : [], hu = Array.isArray(headsUps) ? headsUps : [];
+  if (!ev.length && !hu.length) return null;
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const sections = [];
+  if (hu.length) sections.push({ title: 'Coming up', lines: hu.map(h => h.text) });
+  const views = ev.filter(e => e.kind === 'code_view');
+  if (views.length) {
+    const by = {}; views.forEach(e => { const k = (e.person_name || 'Someone') + ' at ' + (e.site_name || 'a site'); by[k] = (by[k] || 0) + 1; });
+    sections.push({ title: 'Codes viewed', lines: Object.entries(by).map(([k, n]) => k + (n > 1 ? ' (' + n + ' times)' : '')) });
+  }
+  const problems = ev.filter(e => ['pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  if (problems.length) sections.push({ title: 'Needs a look', lines: problems.map(e => e.text) });
+  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  if (other.length) sections.push({ title: 'Changes', lines: other.map(e => e.text) });
+  const subject = 'Crew summary ' + today + ': ' + sections.map(s => s.title.toLowerCase()).join(', ');
+  const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.45">' + sections.map(s => '<h3 style="margin:16px 0 6px">' + esc(s.title) + '</h3><ul style="margin:0;padding-left:20px">' + s.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>').join('') +
+    '<p style="color:#666;font-size:13px;margin-top:18px">Crew admin: https://ridge-co.github.io/RidgeCo/crew-admin.html</p></div>';
+  const text = sections.map(s => s.title + '\n' + s.lines.map(l => '- ' + l).join('\n')).join('\n\n');
+  return { subject, html, text, count: ev.length + hu.length };
+}
+
+class CrewStore {
+  constructor(state, env) { this.state = state; this.env = env; this.sql = state.storage.sql; this.ready = false; }
+  q(query, ...p) { return [...this.sql.exec(query, ...p)]; }
+  one(query, ...p) { return this.q(query, ...p)[0] || null; }
+  run(query, ...p) { this.sql.exec(query, ...p); }
+  tx(fn) { return this.state.storage.transactionSync ? this.state.storage.transactionSync(fn) : fn(); }
+
+  init() {
+    if (this.ready) return;
+    this.run('CREATE TABLE IF NOT EXISTS sites (id TEXT PRIMARY KEY, name TEXT, short TEXT, str_property TEXT, work_day_note TEXT, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, phone TEXT, str_cleaner_id TEXT, token_hash TEXT, active INTEGER DEFAULT 1, crew_page_on INTEGER DEFAULT 0, codes_off INTEGER DEFAULT 0, pin_hash TEXT, pin_salt TEXT, pin_fails INTEGER DEFAULT 0, pin_lock_until INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS assignments (person_id TEXT, site_id TEXT, role TEXT, code_access TEXT, created INTEGER, PRIMARY KEY (person_id, site_id))');
+    this.run('CREATE TABLE IF NOT EXISTS locations (id TEXT PRIMARY KEY, site_id TEXT, name TEXT, kind TEXT, contents TEXT, photo_url TEXT, sort INTEGER DEFAULT 0, has_code INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created INTEGER, updated INTEGER)');
+    // Codes live in their own table so no query that builds a page can pick them up by accident. hub_ref: a later hook so a code can point at a Hub
+    // property or key-registry entry (Brett Q26: cross-listing is NOT built now).
+    this.run('CREATE TABLE IF NOT EXISTS codes (location_id TEXT PRIMARY KEY, code TEXT, hub_ref TEXT, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS code_views (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, person_id TEXT, site_id TEXT, ok INTEGER, reason TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, site_id TEXT, person_id TEXT, text TEXT, summarized INTEGER DEFAULT 0)');
+    this.run('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)');
+    this.run('CREATE INDEX IF NOT EXISTS i_people_token ON people(token_hash)');
+    this.run('CREATE INDEX IF NOT EXISTS i_people_str ON people(str_cleaner_id)');
+    this.run('CREATE INDEX IF NOT EXISTS i_events_sum ON events(summarized, at)');
+    this.ready = true;
+  }
+  event(kind, { site_id = '', person_id = '', text = '' } = {}) { this.run('INSERT INTO events (at, kind, site_id, person_id, text, summarized) VALUES (?, ?, ?, ?, ?, 0)', Date.now(), kind, site_id, person_id, clip(text, 400)); }
+  person(id) { return this.one('SELECT * FROM people WHERE id = ?', id); }
+  site(id) { return this.one('SELECT * FROM sites WHERE id = ?', id); }
+
+  async fetch(request) {
+    try {
+      this.init();
+      const url = new URL(request.url), path = url.pathname, mode = request.headers.get('X-Crew-Mode') || '';
+      let body = {};
+      if (request.method === 'POST') { const t = await request.text(); if (t) { try { body = JSON.parse(t); } catch (e) { return J({ ok: false, error: 'bad_json', message: 'The request was not valid JSON.' }, 400); } } }
+      const out = (r) => { const st = r.status || (r.ok === false ? 400 : 200); delete r.status; return J(r, st); };
+      if (mode === 'internal' && path.startsWith('/internal/')) return out(await this.internal(path.slice(10), body, url));
+      if (mode === 'admin' && path.startsWith('/admin/')) return out(await this.admin(path.slice(7), body));
+      return J({ ok: false, error: 'unauthorized' }, 401);
+    } catch (e) {
+      const status = (e && e.status) || 500;
+      return J({ ok: false, error: (e && e.code) || 'store_error', message: String((e && e.message) || e).slice(0, 300) }, status);
+    }
+  }
+  fail(code, message, status) { const e = new Error(message); e.code = code; e.status = status || 400; throw e; }
+
+  // ── internal: called by the Worker for the crew page and the scheduler ──
+  async internal(op, b) {
+    if (op === 'whois') {
+      const p = b.hash ? this.one('SELECT id, name, str_cleaner_id, active FROM people WHERE token_hash = ?', String(b.hash)) : null;
+      return { ok: true, person: p && p.active ? { id: p.id, name: p.name, str_cleaner_id: p.str_cleaner_id || '' } : null };
+    }
+    if (op === 'bind-str') {   // the Worker proved this STR cleaner link is valid right now: remember its hash for later taps
+      const p = this.one('SELECT id FROM people WHERE str_cleaner_id = ? AND active = 1', String(b.str_cleaner_id || ''));
+      if (!p || !b.hash) return { ok: true, person: null };
+      this.run('UPDATE people SET token_hash = ?, updated = ? WHERE id = ?', String(b.hash), Date.now(), p.id);
+      return { ok: true, person: { id: p.id } };
+    }
+    if (op === 'forget-str') {   // the cleaner's link was replaced or turned off on the cleaning board: the old link stops opening the crew page at once
+      this.run('UPDATE people SET token_hash = NULL, updated = ? WHERE str_cleaner_id = ?', Date.now(), String(b.str_cleaner_id || ''));
+      return { ok: true };
+    }
+    if (op === 'switch-status') {   // cleaner.html forwards to the crew page only when this says on (Pack decision 4)
+      const p = this.one('SELECT crew_page_on, active FROM people WHERE str_cleaner_id = ?', String(b.str_cleaner_id || ''));
+      return { ok: true, crew_page_on: !!(p && p.active && p.crew_page_on) };
+    }
+    if (op === 'page') return this.page(String(b.person_id || ''));
+    if (op === 'set-pin') return this.setPin(String(b.person_id || ''), b.pin);
+    if (op === 'codes') return this.codes(String(b.person_id || ''), String(b.site_id || ''), b.pin, !!b.scheduled_today);
+    if (op === 'log-event') { this.event(clip(b.kind, 40) || 'note', { site_id: clip(b.site_id, 60), person_id: clip(b.person_id, 60), text: b.text }); return { ok: true }; }
+    if (op === 'summary-pending') {
+      const evs = this.q('SELECT e.id, e.at, e.kind, e.text, s.name site_name, p.name person_name FROM events e LEFT JOIN sites s ON s.id = e.site_id LEFT JOIN people p ON p.id = e.person_id WHERE e.summarized = 0 ORDER BY e.at LIMIT 300');
+      const seen = (Array.isArray(b.keys) ? b.keys : []).filter(k => this.one('SELECT v FROM kv WHERE k = ?', 'sent|' + k)).map(String);
+      return { ok: true, events: evs, already_sent: seen, sites: this.q('SELECT id, name, str_property FROM sites WHERE active = 1') };
+    }
+    if (op === 'summary-ack') {
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Number.isFinite), keys = (Array.isArray(b.keys) ? b.keys : []).map(String), now = Date.now();
+      this.tx(() => { ids.forEach(id => this.run('UPDATE events SET summarized = 1 WHERE id = ?', id)); keys.forEach(k => this.run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'sent|' + k, String(now))); });
+      return { ok: true, acked: ids.length, keys: keys.length };
+    }
+    if (op === 'str-sites') return { ok: true, sites: this.q("SELECT id, name, short, str_property FROM sites WHERE active = 1 AND str_property IS NOT NULL AND str_property != ''") };
+    return this.fail('unknown_route', 'Unknown crew route.', 404);
+  }
+
+  page(personId) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
+    const asg = this.q('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1 ORDER BY s.sort, s.name', personId);
+    const sites = asg.map(a => ({
+      id: a.site_id, name: a.name, short: a.short || a.name, role: a.role, str_property: a.str_property || '', work_day_note: a.work_day_note || '',
+      codes: p.codes_off ? 'off' : (a.code_access || 'never'),
+      // NOTE: no code values here, ever. has_code only says a code exists behind "Show codes".
+      locations: this.q('SELECT id, name, kind, contents, photo_url, has_code FROM locations WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(l => ({ id: l.id, name: l.name, kind: l.kind, contents: l.contents || '', photo_url: l.photo_url || '', has_code: !!l.has_code })),
+    }));
+    return { ok: true, person: { id: p.id, name: p.name, first: firstName(p.name), str_cleaner_id: p.str_cleaner_id || '' }, pin_set: !!p.pin_hash, sites };
+  }
+
+  async setPin(personId, pin) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more.', 404);
+    if (p.pin_hash) this.fail('pin_exists', 'You already have a PIN. If you forgot it, text Brett to reset it.', 409);
+    if (!validPin(pin)) this.fail('bad_pin', 'The PIN must be exactly 4 numbers.', 400);
+    const salt = randHex(16), h = await pinHash(pin, salt);
+    this.run('UPDATE people SET pin_hash = ?, pin_salt = ?, pin_fails = 0, pin_lock_until = 0, updated = ? WHERE id = ?', h, salt, Date.now(), personId);
+    this.event('pin_set', { person_id: personId, text: (p.name || 'Someone') + ' set their PIN on the crew page.' });
+    return { ok: true };
+  }
+
+  async codes(personId, siteId, pin, scheduledToday) {
+    const now = Date.now(), p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more.', 404);
+    const a = this.one('SELECT a.code_access, s.name FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND a.site_id = ? AND s.active = 1', personId, siteId);
+    const deny = (reason, msg, status) => {
+      this.run('INSERT INTO code_views (at, person_id, site_id, ok, reason) VALUES (?, ?, ?, 0, ?)', now, personId, siteId, reason);
+      return { ok: false, error: reason, message: msg, status: status || 403 };
+    };
+    if (!a) return deny('not_assigned', 'You are not set up for this place.', 404);
+    if (p.codes_off) return deny('switched_off', 'Codes are switched off for you. Text Brett if you need them.');
+    const allowed = codeAllowed(a.code_access, scheduledToday);
+    if (!allowed.ok) {
+      const r = deny(allowed.reason, allowed.reason === 'not_scheduled' ? 'Codes show on the days you are scheduled to clean here.' : 'Codes are not available to you for this place. Text Brett if you need one.');
+      if (allowed.reason === 'not_scheduled') this.event('code_denied', { site_id: siteId, person_id: personId, text: (p.name || 'Someone') + ' tried to open codes for ' + a.name + ' on a day they are not scheduled.' });
+      return r;
+    }
+    if (!p.pin_hash) return deny('pin_not_set', 'Make your 4-number PIN first.', 409);
+    if (Number(p.pin_lock_until) > now) return deny('pin_locked', 'Too many wrong PINs. Try again in ' + Math.ceil((Number(p.pin_lock_until) - now) / 60000) + ' minutes, or text Brett.', 429);
+    if (!validPin(pin) || !ctEq(await pinHash(pin, p.pin_salt), p.pin_hash)) {
+      const fails = Number(p.pin_fails || 0) + 1, lock = fails >= PIN_MAX_FAILS;
+      this.run('UPDATE people SET pin_fails = ?, pin_lock_until = ? WHERE id = ?', lock ? 0 : fails, lock ? now + PIN_LOCK_MINUTES * 60000 : 0, personId);
+      if (lock) { this.event('pin_locked', { site_id: siteId, person_id: personId, text: (p.name || 'Someone') + ' typed a wrong PIN ' + PIN_MAX_FAILS + ' times; codes are locked for ' + PIN_LOCK_MINUTES + ' minutes.' }); return deny('pin_locked', 'Too many wrong PINs. Codes are locked for ' + PIN_LOCK_MINUTES + ' minutes. Text Brett if you need in now.', 429); }
+      return deny('bad_pin', 'That PIN is not right. ' + (PIN_MAX_FAILS - fails) + ' tries left.', 401);
+    }
+    this.run('UPDATE people SET pin_fails = 0, pin_lock_until = 0 WHERE id = ?', personId);
+    const codes = this.q("SELECT l.id, l.name, c.code FROM locations l JOIN codes c ON c.location_id = l.id WHERE l.site_id = ? AND l.active = 1 AND l.has_code = 1 AND c.code IS NOT NULL AND c.code != '' ORDER BY l.sort, l.name", siteId);
+    this.run('INSERT INTO code_views (at, person_id, site_id, ok, reason) VALUES (?, ?, ?, 1, ?)', now, personId, siteId, 'shown');
+    this.event('code_view', { site_id: siteId, person_id: personId, text: (p.name || 'Someone') + ' opened the codes for ' + a.name + '.' });
+    return { ok: true, codes: codes.map(c => ({ location_id: c.id, name: c.name, code: c.code })) };
+  }
+
+  // ── admin: called by the Worker after the Hub auth gate ──
+  async admin(op, b) {
+    const now = Date.now();
+    if (op === 'state') return this.adminState();
+    if (op === 'site/save') {
+      const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'A site needs a name.');
+      const id = b.id ? String(b.id) : newId('site'), ex = this.site(id), strp = clip(b.str_property, 60);
+      if (b.id && !ex) this.fail('not_found', 'Site not found.', 404);
+      if (strp && this.one('SELECT id FROM sites WHERE str_property = ? AND id != ?', strp, id)) this.fail('bad_value', 'Another site is already linked to that cleaning schedule.');
+      const wdn = clip(b.work_day_note, 2000);
+      if (ex) this.run('UPDATE sites SET name = ?, short = ?, str_property = ?, work_day_note = ?, active = ?, sort = ?, updated = ? WHERE id = ?', name, clip(b.short, 30) || name, strp || null, wdn, b.active === false ? 0 : 1, Number(b.sort) || 0, now, id);
+      else this.run('INSERT INTO sites (id, name, short, str_property, work_day_note, active, sort, created, updated) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)', id, name, clip(b.short, 30) || name, strp || null, wdn, Number(b.sort) || 0, now, now);
+      this.event('admin_change', { site_id: id, text: (ex ? 'Site updated: ' : 'New site: ') + name });
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'person/save') {
+      const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'A person needs a name.');
+      const strId = clip(b.str_cleaner_id, 40), id = b.id ? String(b.id) : newId('per'), ex = this.person(id);
+      if (b.id && !ex) this.fail('not_found', 'Person not found.', 404);
+      if (strId && this.one('SELECT id FROM people WHERE str_cleaner_id = ? AND id != ?', strId, id)) this.fail('bad_value', 'That cleaner is already linked to another person.');
+      let token = null;
+      if (ex) {
+        const changedLink = (ex.str_cleaner_id || '') !== strId;
+        this.run('UPDATE people SET name = ?, phone = ?, str_cleaner_id = ?, active = ?, token_hash = CASE WHEN ? THEN NULL ELSE token_hash END, updated = ? WHERE id = ?', name, clip(b.phone, 30), strId || null, b.active === false ? 0 : 1, changedLink ? 1 : 0, now, id);
+      } else {
+        // Cleaners use their existing cleaning-schedule link; helpers and inspectors get a new link of their own (shown to Brett once).
+        let hash = null; if (!strId) { token = crewNewToken(); hash = await crewSha256(token); }
+        this.run('INSERT INTO people (id, name, phone, str_cleaner_id, token_hash, active, created, updated) VALUES (?, ?, ?, ?, ?, 1, ?, ?)', id, name, clip(b.phone, 30), strId || null, hash, now, now);
+      }
+      this.event('admin_change', { person_id: id, text: (ex ? 'Person updated: ' : 'New person: ') + name });
+      return { ok: true, id, token, state: this.adminState() };
+    }
+    if (op === 'person/new-link') {
+      const p = this.person(String(b.id || '')); if (!p) this.fail('not_found', 'Person not found.', 404);
+      if (p.str_cleaner_id) this.fail('bad_value', 'Cleaners use their cleaning-schedule link. Make a new one on the cleaning board.');
+      const token = crewNewToken(); this.run('UPDATE people SET token_hash = ?, updated = ? WHERE id = ?', await crewSha256(token), now, p.id);
+      this.event('admin_change', { person_id: p.id, text: 'New crew link made for ' + p.name + ' (the old link stopped working).' });
+      return { ok: true, token, state: this.adminState() };
+    }
+    if (op === 'person/flags') {
+      const p = this.person(String(b.id || '')); if (!p) this.fail('not_found', 'Person not found.', 404);
+      const sets = [], vals = [], said = [];
+      if (typeof b.crew_page_on === 'boolean') { sets.push('crew_page_on = ?'); vals.push(b.crew_page_on ? 1 : 0); said.push(b.crew_page_on ? 'moved to the crew page' : 'moved back to the old cleaning page'); }
+      if (typeof b.codes_off === 'boolean') { sets.push('codes_off = ?'); vals.push(b.codes_off ? 1 : 0); said.push(b.codes_off ? 'codes switched OFF' : 'codes switched back on'); }
+      if (!sets.length) this.fail('bad_value', 'Nothing to change.');
+      this.run('UPDATE people SET ' + sets.join(', ') + ', updated = ? WHERE id = ?', ...vals, now, p.id);
+      this.event('admin_change', { person_id: p.id, text: p.name + ': ' + said.join(', ') + '.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'pin/reset') {
+      const p = this.person(String(b.id || '')); if (!p) this.fail('not_found', 'Person not found.', 404);
+      this.run('UPDATE people SET pin_hash = NULL, pin_salt = NULL, pin_fails = 0, pin_lock_until = 0, updated = ? WHERE id = ?', now, p.id);
+      this.event('admin_change', { person_id: p.id, text: p.name + "'s PIN was cleared; they make a new one next time they open codes." });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'assign/save') {
+      const p = this.person(String(b.person_id || '')), s = this.site(String(b.site_id || ''));
+      if (!p || !s) this.fail('not_found', 'Person or site not found.', 404);
+      if (!CREW_ROLES.includes(b.role)) this.fail('bad_value', 'Role must be cleaner, helper or inspector.');
+      if (!CODE_ACCESS.includes(b.code_access)) this.fail('bad_value', 'Code access must be always, scheduled or never.');
+      if (b.code_access === 'scheduled' && !p.str_cleaner_id) this.fail('bad_value', '"Only on scheduled dates" needs a person linked to the cleaning schedule.');
+      if (b.role === 'cleaner' && !p.str_cleaner_id) this.fail('bad_value', 'A cleaner must be linked to their cleaning-schedule entry first.');
+      this.run('INSERT INTO assignments (person_id, site_id, role, code_access, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT(person_id, site_id) DO UPDATE SET role = excluded.role, code_access = excluded.code_access', p.id, s.id, b.role, b.code_access, now);
+      this.event('admin_change', { person_id: p.id, site_id: s.id, text: p.name + ' at ' + s.name + ': ' + b.role + ', codes ' + b.code_access + '.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'assign/remove') {
+      this.run('DELETE FROM assignments WHERE person_id = ? AND site_id = ?', String(b.person_id || ''), String(b.site_id || ''));
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'location/save') {
+      const s = this.site(String(b.site_id || '')); if (!s) this.fail('not_found', 'Site not found.', 404);
+      const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'A location needs a name.');
+      const kind = LOCATION_KINDS.includes(b.kind) ? b.kind : 'other', id = b.id ? String(b.id) : newId('loc'), ex = this.one('SELECT id FROM locations WHERE id = ?', id);
+      if (b.id && !ex) this.fail('not_found', 'Location not found.', 404);
+      const photo = clip(b.photo_url, 500); if (photo && !/^https:\/\//.test(photo)) this.fail('bad_value', 'The photo link must start with https://');
+      if (ex) this.run('UPDATE locations SET name = ?, kind = ?, contents = ?, photo_url = ?, sort = ?, has_code = ?, active = ?, updated = ? WHERE id = ?', name, kind, clip(b.contents, 1500), photo, Number(b.sort) || 0, b.has_code ? 1 : 0, b.active === false ? 0 : 1, now, id);
+      else this.run('INSERT INTO locations (id, site_id, name, kind, contents, photo_url, sort, has_code, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', id, s.id, name, kind, clip(b.contents, 1500), photo, Number(b.sort) || 0, b.has_code ? 1 : 0, now, now);
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'location/bulk') {   // one per line: Name | kind | contents   (the Drive box sheet pasted in once)
+      const s = this.site(String(b.site_id || '')); if (!s) this.fail('not_found', 'Site not found.', 404);
+      const lines = String(b.text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean); if (!lines.length || lines.length > 200) this.fail('bad_value', 'Paste between 1 and 200 lines.');
+      const rows = lines.map((l, i) => { const [name, kind, ...rest] = l.split('|').map(x => x.trim()); return { name: clip(name, 80), kind: LOCATION_KINDS.includes(kind) ? kind : 'other', contents: clip(rest.join(' | '), 1500), sort: i + 1 }; });
+      const bad = rows.find(r => !r.name); if (bad) this.fail('bad_value', 'Every line needs a name before the first |.');
+      let added = 0, updated = 0;
+      this.tx(() => rows.forEach(r => {
+        const ex = this.one('SELECT id FROM locations WHERE site_id = ? AND lower(name) = lower(?)', s.id, r.name);
+        if (ex) { this.run('UPDATE locations SET kind = ?, contents = ?, sort = ?, active = 1, updated = ? WHERE id = ?', r.kind, r.contents, r.sort, now, ex.id); updated++; }
+        else { this.run("INSERT INTO locations (id, site_id, name, kind, contents, photo_url, sort, has_code, active, created, updated) VALUES (?, ?, ?, ?, ?, '', ?, 0, 1, ?, ?)", newId('loc'), s.id, r.name, r.kind, r.contents, r.sort, now, now); added++; }
+      }));
+      return { ok: true, added, updated, state: this.adminState() };
+    }
+    if (op === 'code/save') {   // write-only: the admin screen never reads a code back
+      const l = this.one('SELECT id, site_id, name FROM locations WHERE id = ?', String(b.location_id || '')); if (!l) this.fail('not_found', 'Location not found.', 404);
+      const code = clip(b.code, 60);
+      if (code) { this.run('INSERT INTO codes (location_id, code, hub_ref, updated) VALUES (?, ?, ?, ?) ON CONFLICT(location_id) DO UPDATE SET code = excluded.code, updated = excluded.updated', l.id, code, clip(b.hub_ref, 120) || null, now); this.run('UPDATE locations SET has_code = 1, updated = ? WHERE id = ?', now, l.id); }
+      else { this.run('DELETE FROM codes WHERE location_id = ?', l.id); this.run('UPDATE locations SET has_code = 0, updated = ? WHERE id = ?', now, l.id); }
+      this.event('admin_change', { site_id: l.site_id, text: 'Code ' + (code ? 'set' : 'removed') + ' for ' + l.name + '.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'views') return { ok: true, views: this.q('SELECT v.at, v.ok, v.reason, p.name person, s.name site FROM code_views v LEFT JOIN people p ON p.id = v.person_id LEFT JOIN sites s ON s.id = v.site_id ORDER BY v.at DESC LIMIT 200') };
+    return this.fail('unknown_route', 'Unknown crew admin route.', 404);
+  }
+  adminState() {
+    const now = Date.now();
+    return {
+      ok: true,
+      sites: this.q('SELECT id, name, short, str_property, work_day_note, active, sort FROM sites ORDER BY sort, name'),
+      people: this.q('SELECT id, name, phone, str_cleaner_id, active, crew_page_on, codes_off, pin_hash IS NOT NULL AS pin_set, pin_lock_until, token_hash IS NOT NULL AS link_set FROM people ORDER BY name').map(p => ({ ...p, pin_set: !!p.pin_set, link_set: !!p.link_set, pin_locked: Number(p.pin_lock_until) > now })),
+      assignments: this.q('SELECT person_id, site_id, role, code_access FROM assignments'),
+      locations: this.q('SELECT l.id, l.site_id, l.name, l.kind, l.contents, l.photo_url, l.sort, l.has_code, l.active, c.updated code_updated FROM locations l LEFT JOIN codes c ON c.location_id = l.id ORDER BY l.site_id, l.sort, l.name').map(l => ({ ...l, has_code: !!l.has_code, code_set: !!l.code_updated })),
+    };
+  }
+}
+
+return { CrewStore, crewVisitPlan, crewSummary, crewSha256 };
+})();
+export class CrewStore extends __CrewStoreImpl {}
+// ===== END crew-store.js =====

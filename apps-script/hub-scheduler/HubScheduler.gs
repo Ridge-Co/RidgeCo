@@ -1,5 +1,5 @@
 /**
- * HUB SCHEDULER  (v2.0, Oct 13 2026) — the ONE clock for everything Brett runs on a timer
+ * HUB SCHEDULER  (v2.1, Dec 17 2026: + playlist_watch and data_run_now; v2.0 was Oct 13 2026) — the ONE clock for everything Brett runs on a timer
  * ---------------------------------------------------------------------------------------------
  * PERMANENT RULE (Brett, Oct 12 2026): NO CRON ANYWHERE. Not Cloudflare Cron Triggers (the account
  * is at its trigger cap, so new ones silently never attach), not GitHub Actions `schedule:`. This Apps
@@ -52,8 +52,14 @@
  *   The watcher row is premier_payment_watch in the JOBS table (Mon-Fri 7:45 AM). To see what it finds in the last year without sending anything,
  *   run  paymentWatchPreview.
  *
+ * ── UPDATING TO v2.1 (YouTube playlist watcher, Dec 17 2026) ──────────────────────────────────────────────
+ *   1. Paste this file over Code.gs and Save. 2. Paste the companion appsscript.json over the manifest and Save (it adds the openid, userinfo.email and YouTube
+ *   permissions and switches on the YouTube advanced service). 3. Run  schedSetupInfo  and click Allow. It prints the two values the gh-broker needs
+ *   (SCHED_GOOGLE_AUD and SCHED_ALLOWED_EMAILS), the YouTube channel it found (with a Brand Account warning) and a dry run. 4. Run  setup  (safe) to read the preview.
+ *
  * Other functions you can run from the dropdown any time:
  *   showSchedule   – the JOBS table in plain English (what runs when, on or off)
+ *   schedSetupInfo – playlist watcher setup: prints the two values the gh-broker needs, which YouTube channel this is, and a dry run (changes nothing)
  *   paymentWatchPreview – what the payment watcher finds in your Gmail over the last year (sends nothing, changes nothing)
  *   statusReport   – plain-English status of every job (last success, overdue, errors)
  *   preflight      – re-run the read-only "what would the next tick do?"
@@ -69,6 +75,8 @@
 //   run       – 'hub' = the Hub does the work   |   'github' = press Run on a GitHub workflow
 //               'pinterest' | 'barrelco_entry' | 'str_tick' | 'brettos_sync' = call that Worker
 //               'gmail_watch' = read Brett's Gmail for payment emails and tell him (read-only; see section 5b)
+//               'playlist_watch' = read Brett's YouTube playlists (e.g. "AI implement"), queue new videos for review and move reviewed ones to the "done" playlist (section 5c)
+//               'data_run_now' = once a day, write the RUN_NOW marker in the brett332/data repo (through the gh-broker /sched route) so the daily video watcher starts (section 5c)
 //   what      – one plain-English line
 //   enabled   – true = on, false = off
 //   WHEN (use exactly one style):
@@ -77,6 +85,8 @@
 //     day: 'Mon', at: '08:30'    every Monday at 8:30 AM   (Sun Mon Tue Wed Thu Fri Sat)
 //     weekdays: true, at: '07:45'  Monday to Friday at 7:45 AM (non-Hub rows only; the Hub has its own day rules)
 //   github rows also have:  repo, workflow (the file name), ref (branch, usually 'main'), inputs (optional)
+//   window: '08:00-23:00' (non-Hub rows with every_min only) the job runs ONLY inside this Eastern-time window (start and end both count; may cross midnight), and the
+//                          overdue check does not count the closed hours, so there is no "overdue" alert each morning. Hub rows use quiet instead.
 //   quiet: '23:00-06:00'   (Hub rows with every_min only) pause this job overnight, Eastern time, start-end, may cross midnight.
 //                          The timer still ticks and still calls the Hub; the Hub just skips the job's work inside the window. Never put it on door_watchdog (the Hub refuses it).
 var JOBS = [
@@ -110,6 +120,7 @@ var JOBS = [
   { name: 'str_digest_fri',      run: 'hub', day: 'Fri', at: '08:00',         enabled: true, what: 'Same cleaning email, Friday.' },
   { name: 'overnight_heartbeat',  run: 'hub', at: '06:45',                      enabled: true, what: 'Morning report: which jobs ran / failed / never ran, did the home PC runner finish, what is open on Needs Attention. Emails Brett (never a text).' },
   { name: 'idea_mint_mon',       run: 'hub', day: 'Mon', at: '06:45',         enabled: true, what: 'Files five new proposed rows on the Proposals page (2 fixes, 2 repo adoptions, 1 build-on). Files nothing in a week with fewer than five good ones.' },
+  { name: 'crew_daily_summary',  run: 'hub', at: '18:00',                      enabled: true, what: 'Crew pages: one 6 PM email to Brett with the day\'s crew changes (codes opened, PIN lockouts, admin changes) and work days 2 days out. Nothing sent when there is nothing. Never texts.' },
   { name: 'asset_recall_check',  run: 'hub', day: 'Tue', at: '07:45',            enabled: true, what: 'Weekly: compares the brand and model of every appliance in the registry with the U.S. CPSC recall list and puts any match on Needs Attention (Brett only; nothing is sent to owners or tenants).' },
 
   // ── Other Workers (this script calls them; secrets live in Script properties, never in this file) ──
@@ -124,7 +135,12 @@ var JOBS = [
   { name: 'ci_doc_audit',         run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'doc-audit.yml',        ref: 'main', at: '09:00',               enabled: true, what: 'Flags commits that landed with no FEATURE_LOG entry.' },
   { name: 'ci_drift_check',       run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'drift-check.yml',      ref: 'main', at: '07:45',               enabled: true, what: 'Opens an issue if the staging branch differs from main with no explanation.' },
   { name: 'ci_selftest_invoice',  run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'selftest-invoice.yml', ref: 'main', at: '08:00',               enabled: true, what: 'Daily invoice-OCR canary: one real Claude vision call against the live Hub.' },
-  { name: 'data_video_watcher',   run: 'github', repo: 'brett332/data',    workflow: 'video-watcher.yml',    ref: 'main', at: '07:30',               enabled: true, what: 'Watches the YouTube channels, summarises new videos with Gemini, saves the digests (uses paid API keys).' }
+  { name: 'ci_portal_smoke',      run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'portal-smoke.yml',     ref: 'main', at: '05:30',               enabled: false, what: 'Nightly phone-size browser check of the portals (tenant page first): staging sign-in + list with TEST data, production look-only. Needs the GitHub secret HUB_TEST_TOKEN; switch to true after adding it.' },
+  { name: 'ci_selftest_ai',       run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'selftest-ai.yml',      ref: 'main', at: '08:10',               enabled: true, what: 'Daily AI regression check: fixed sample inputs through the real prompts and models; red if translation, inspection routing or rewording gets worse (up to 12 short paid AI calls).' },
+
+  // ── YouTube playlists (Dec 17 2026): save a video to "AI implement" on your phone or TV and it is reviewed; reviewed ones move to "AI reviewed" ──
+  { name: 'playlist_watch',       run: 'playlist_watch', every_min: 60, window: '08:00-23:00', enabled: true, what: 'Every hour from 8 AM to 11 PM: looks at your YouTube playlists listed in playlists.json (AI implement), lines up newly saved videos for review, and once a video has been reviewed moves it to the done playlist (AI reviewed) and takes it off the source list. Writes to GitHub only when something changed.' },
+  { name: 'data_run_now',         run: 'data_run_now',   at: '07:30',                      enabled: true, what: 'Every morning at 7:30: tells the daily video watcher in the data repo to run (replaces the old GitHub timer and the old "press Run" row).' }
 ];
 
 // ═══ 2. FIXED SETTINGS (rarely edited) ════════════════════════════════════════════════════════════
@@ -177,7 +193,7 @@ var GH_NO_RUN_MIN     = 20;                // a dispatched workflow that shows n
 var GH_STUCK_MIN      = 90;                // a run still not finished after this long is reported
 var DAYS = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 var DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-var JOB_FIELDS = ['name', 'run', 'what', 'enabled', 'every_min', 'at', 'day', 'weekdays', 'repo', 'workflow', 'ref', 'inputs', 'quiet'];
+var JOB_FIELDS = ['name', 'run', 'what', 'enabled', 'every_min', 'at', 'day', 'weekdays', 'repo', 'workflow', 'ref', 'inputs', 'quiet', 'window'];
 
 function props_() { return PropertiesService.getScriptProperties(); }
 
@@ -395,6 +411,7 @@ function describeScriptJobs_() {
     Logger.log('  ' + (chk.ok ? 'READY    ' : 'PROBLEM  ') + job.name + ' - ' + describe_(job) + '. ' + chk.line);
   });
   if (!any) Logger.log('  (none)');
+  if (JOBS.some(function (j) { return j.run === 'playlist_watch' && j.enabled; })) Logger.log('Playlist watcher: run  schedSetupInfo  once (it prints the two values the broker needs, checks which YouTube channel this is, and does a dry run that changes nothing).');
   var seeded = wouldSeedScriptJobs_(Date.now());
   if (seeded.length) Logger.log('Of these, marked as already done today when you start (so they do not run again at once): ' + seeded.join(', ') + '.');
 }
@@ -415,7 +432,7 @@ function hub_(method, path, token, payload) {
 }
 
 // ═══ 4. THE JOBS TABLE: checking it and turning it into schedules ═══════════════════════════════════
-var RUN_TYPES = ['hub', 'github', 'pinterest', 'barrelco_entry', 'str_tick', 'brettos_sync', 'gmail_watch'];
+var RUN_TYPES = ['hub', 'github', 'pinterest', 'barrelco_entry', 'str_tick', 'brettos_sync', 'gmail_watch', 'playlist_watch', 'data_run_now'];
 function atMinutes_(at) { var m = /^(\d{1,2}):(\d{2})$/.exec(String(at)); return m ? (+m[1]) * 60 + (+m[2]) : NaN; }
 function validAt_(at) { var m = /^(\d{1,2}):(\d{2})$/.exec(String(at)); return !!m && +m[1] <= 23 && +m[2] <= 59; }
 // Returns { ok, problems:[plain English], notes:[] }. A typo is an error you hear about, never a silently ignored line.
@@ -445,11 +462,18 @@ function checkJobs_() {
       if (hasDay && DAYS[j.day] === undefined) problems.push(label + ': day must be one of Sun Mon Tue Wed Thu Fri Sat.');
     }
     if (j.quiet !== undefined) {
-      if (j.run !== 'hub') problems.push(label + ': "quiet" only works on rows that run inside the Hub (run: \'hub\').');
+      if (j.run !== 'hub') problems.push(label + ': "quiet" only works on rows that run inside the Hub (run: \'hub\'). Other rows use "window".');
       else if (!hasEvery) problems.push(label + ': "quiet" only goes with every_min (a daily or weekly job runs once at its own time).');
       else if (j.name === 'door_watchdog') problems.push(label + ': the door-code watchdog must keep running all night. Remove "quiet".');
       else if (!parseQuiet_(j.quiet)) problems.push(label + ': quiet must look like \'23:00-06:00\' (24-hour Eastern time, start and end different).');
     }
+    if (j.window !== undefined) {
+      if (j.run === 'hub') problems.push(label + ': "window" is for the non-Hub rows (a Hub row uses "quiet").');
+      else if (!hasEvery) problems.push(label + ': "window" only goes with every_min (a daily or weekly job runs once at its own time).');
+      else if (!parseQuiet_(j.window)) problems.push(label + ': window must look like \'08:00-23:00\' (24-hour Eastern time, start and end different).');
+    }
+    if (j.run === 'playlist_watch' && !hasEvery) problems.push(label + ': a playlist_watch row needs every_min (for example 60).');
+    if (j.run === 'data_run_now' && !hasAt) problems.push(label + ': a data_run_now row needs at (for example \'07:30\').');
     if (j.weekdays !== undefined) {
       if (j.weekdays !== true) problems.push(label + ': weekdays must be true (Monday to Friday) or left out.');
       if (hasDay) problems.push(label + ': use EITHER day OR weekdays, not both.');
@@ -490,7 +514,8 @@ function fmtTime_(at) { var m = atMinutes_(at), h = Math.floor(m / 60), mm = m %
 function describe_(j) {
   if (j.every_min !== undefined) {
     var n = j.every_min, qz = j.quiet !== undefined && parseQuiet_(j.quiet) ? ', paused ' + fmtTime_(parseQuiet_(j.quiet).start) + '-' + fmtTime_(parseQuiet_(j.quiet).end) + ' Eastern' : '';
-    return (n === 60 ? 'every hour' : (n % 60 === 0 ? 'every ' + (n / 60) + ' hours' : 'every ' + n + ' minutes')) + qz;
+    var wn = j.window !== undefined && parseQuiet_(j.window) ? ', only ' + fmtTime_(parseQuiet_(j.window).start) + '-' + fmtTime_(parseQuiet_(j.window).end) + ' Eastern' : '';
+    return (n === 60 ? 'every hour' : (n % 60 === 0 ? 'every ' + (n / 60) + ' hours' : 'every ' + n + ' minutes')) + qz + wn;
   }
   return (j.weekdays ? 'every weekday (Mon-Fri)' : j.day ? 'every ' + DAY_NAMES[DAYS[j.day]] : 'every day') + ' at ' + fmtTime_(j.at) + ' Eastern';
 }
@@ -525,6 +550,7 @@ function saveJobState_(st) { props_().setProperty('JOB_STATE', JSON.stringify(st
 function scriptJobDue_(job, js, nowMs) {
   js = js || {};
   if (job.every_min !== undefined) {
+    if (job.window !== undefined && !inWindow_(job.window, etParts_(nowMs).minutes)) return null;   // outside its window an interval row does not run at all
     var last = Date.parse(js.last_start || ''), gap = (job.every_min <= 1 ? 1 : job.every_min - 1) * 60000;
     if (!isNaN(last) && last <= nowMs + 5 * 60000 && nowMs - last < gap) return null;
     return { key: 'interval' };
@@ -542,19 +568,38 @@ function scriptJobDue_(job, js, nowMs) {
   }
   return { key: et.date };
 }
+// Pure (given etParts_). Is this Eastern minute-of-day inside the row's window? Start and end both count; a window may cross midnight. An
+// unreadable window counts as open (the JOBS-table check already reports the typo loudly).
+function inWindow_(win, minutes) {
+  var q = parseQuiet_(win);
+  if (!q) return true;
+  var a = atMinutes_(q.start), b = atMinutes_(q.end);
+  return a < b ? (minutes >= a && minutes <= b) : (minutes >= a || minutes <= b);
+}
+// Minutes between two moments that fall OUTSIDE the window (5-minute steps). Used so the overdue check measures only the open hours.
+// Over 72 hours the plain age is already far past any limit, so no adjustment is made.
+function closedMinutes_(win, fromMs, toMs) {
+  if (!(toMs > fromMs) || toMs - fromMs > 72 * 3600000) return 0;
+  var n = 0;
+  for (var t = fromMs; t < toMs; t += 5 * 60000) if (!inWindow_(win, etParts_(t).minutes)) n += 5;
+  return n;
+}
 // Pure. Is this non-Hub row overdue? -> '' or the reason.
 function scriptJobOverdue_(job, js, nowMs) {
   js = js || {};
   var st = Date.parse(js.last_start || ''), en = Date.parse(js.last_end || '');
   if (!isNaN(st) && (isNaN(en) || en < st) && nowMs - st > 10 * 60000 && js.last_status === 'running') return 'started ' + Math.round((nowMs - st) / 60000) + ' min ago and never finished';
   if (job.every_min !== undefined) {
-    var ok = Date.parse(js.last_ok || ''), limit = Math.max(OVERDUE_INTERVAL_MIN, 3 * job.every_min);
+    var ok = Date.parse(js.last_ok || ''), limit = Math.max(OVERDUE_INTERVAL_MIN, 3 * job.every_min), win = job.window;
+    // A row with a window is never "overdue" while its window is closed (no alert each morning); the closed hours are also left out of the age.
+    if (win !== undefined && !inWindow_(win, etParts_(nowMs).minutes)) return '';
     if (isNaN(ok)) {
       // Never succeeded yet: only a problem once it has had a fair chance (a freshly started row, or a GitHub run still being checked, is not overdue).
       var first = Date.parse(js.first_start || '');
-      return (!isNaN(first) && (nowMs - first) / 60000 > limit) ? 'has never completed successfully' : '';
+      var firstAge = isNaN(first) ? 0 : (nowMs - first) / 60000 - (win !== undefined ? closedMinutes_(win, first, nowMs) : 0);
+      return (!isNaN(first) && firstAge > limit) ? 'has never completed successfully' : '';
     }
-    var age = Math.round((nowMs - ok) / 60000);
+    var age = Math.round((nowMs - ok) / 60000) - (win !== undefined ? closedMinutes_(win, ok, nowMs) : 0);
     return age > limit ? 'last success was ' + age + ' min ago (limit ' + limit + ')' : '';
   }
   var et = etParts_(nowMs);
@@ -678,15 +723,27 @@ function http_(method, url, headers, payload) {
   var opts = { method: method, headers: headers || {}, muteHttpExceptions: true, followRedirects: false };
   if (method === 'post') { opts.contentType = 'application/json'; opts.payload = payload !== undefined ? JSON.stringify(payload) : '{}'; }
   var resp;
-  try { resp = UrlFetchApp.fetch(url, opts); }
-  catch (e) { return { ok: false, code: 0, problem: 'could not reach ' + url.replace(/\?.*$/, '') + ': ' + e }; }
+  // Dec 16 2026 (ledger F-1796649496320-mu92): Google's own network now and then cannot open a connection at all ("Address unavailable", a DNS
+  // miss). ci_context_sync hit that 5 times since Dec 7, always alone, and every next run worked; each one reopened the P1. The request never left
+  // Google in that case (nothing reached GitHub, so a dispatch cannot happen twice), so it is tried ONCE more after 3 s. A second failure, or any
+  // other error (a timeout could mean the request did arrive), is returned exactly as before and still reaches the failure ledger.
+  for (var attempt = 1; ; attempt++) {
+    try { resp = UrlFetchApp.fetch(url, opts); break; }
+    catch (e) {
+      if (attempt === 1 && httpNoConnection_(e)) { Utilities.sleep(3000); continue; }
+      return { ok: false, code: 0, problem: 'could not reach ' + url.replace(/\?.*$/, '') + ': ' + e + (attempt > 1 ? ' (tried twice)' : '') };
+    }
+  }
   var code = resp.getResponseCode(), text = String(resp.getContentText() || ''), j = null;
   try { j = JSON.parse(text); } catch (e) { /* not JSON: handled by callers that need it */ }
   if (code < 200 || code >= 300) return { ok: false, code: code, body: j, text: text, problem: 'answered HTTP ' + code + ' for ' + url.replace(/\?.*$/, '') + ': ' + text.slice(0, 300) };
   return { ok: true, code: code, body: j, text: text };
 }
 
-var RUNNERS = { pinterest: runPinterest_, barrelco_entry: runBarrelEntry_, str_tick: runStrTick_, brettos_sync: runBrettos_, github: runGithub_, gmail_watch: runPaymentWatch_ };
+// True only for errors where no connection was made (so the request cannot have reached the other side).
+function httpNoConnection_(e) { return /Address unavailable|DNS error|unknown host|Name or service not known/i.test(String((e && e.message) || e)); }
+
+var RUNNERS = { pinterest: runPinterest_, barrelco_entry: runBarrelEntry_, str_tick: runStrTick_, brettos_sync: runBrettos_, github: runGithub_, gmail_watch: runPaymentWatch_, playlist_watch: runPlaylistWatch_, data_run_now: runDataRunNow_ };
 
 // Pinterest: the same loop the weekly GitHub Action ran - list the boards, then sync each in batches until nothing is left.
 function runPinterest_(job, ctx) {
@@ -981,8 +1038,381 @@ function checkScriptJob_(job) {
       return o.ok ? { ok: true, line: 'BrettOS accepted the secret.' } : { ok: false, line: 'BrettOS ' + o.problem };
     }
     if (job.run === 'gmail_watch') return payWatchCheck_();
+    if (job.run === 'playlist_watch') return plCheck_();
+    if (job.run === 'data_run_now') return schedHealthCheck_();
   } catch (err) { return { ok: false, line: 'check failed: ' + err }; }
   return { ok: false, line: 'unknown job type' };
+}
+
+// ═══ 5c. YOUTUBE PLAYLIST WATCHER + DAILY RUN-NOW (Brett, Dec 17 2026) ═══════════════════════════════════
+// WHAT: Brett saves a video to the YouTube playlist "AI implement" (phone or TV). Every hour from 8 AM to 11 PM this reads the registry
+// (video-digests/playlists.json) and the queue (video-digests/playlist-queue.json) in the brett332/data repo, looks at each enabled playlist, and
+//   1. adds every new video to the queue as "pending" (the watcher in the data repo reviews it, the filer writes the proposals);
+//   2. for a video the filer has finished (state filed or nothing-new): puts it in the done playlist ("AI reviewed"; created private if missing),
+//      and ONLY AFTER that worked takes it off the source playlist (every copy of it), then marks it "moved";
+//   3. writes the queue back ONLY when something changed (a quiet hour makes no commit and starts no GitHub run).
+// HOW IT TALKS TO GITHUB: through the gh-broker Worker's /sched route, signed in with this script's own Google sign-in token
+// (ScriptApp.getIdentityToken()). No password, no GitHub token is stored here. The broker URL is the Script property SCHED_BROKER_URL
+// (default below). The broker itself needs SCHED_GOOGLE_AUD and SCHED_ALLOWED_EMAILS set; run schedSetupInfo to print the two values.
+// NOTHING FAILS SILENTLY: every non-2xx answer, every YouTube error and an unknown playlist name is returned as a job error, so it reaches
+// the scheduler's normal alert email (at most once per job per 3 hours) and the failure ledger. Never delete from the source unless the
+// insert into the done playlist worked (or the done playlist already holds that video).
+var SCHED_BROKER_URL_DEFAULT = 'https://gh-broker.brett-2f8.workers.dev';   // worker "gh-broker" on the brett-2f8 account (same pattern as the other Workers above); override with the Script property SCHED_BROKER_URL
+var PL_REGISTRY_PATH = 'video-digests/playlists.json';
+var PL_QUEUE_PATH    = 'video-digests/playlist-queue.json';
+var PL_RUN_NOW_PATH  = 'video-digests/RUN_NOW';
+var PL_MAX_MOVES_PER_RUN = 10;      // each move costs about 100 YouTube quota units; the rest go on the next hourly run (reported, not dropped)
+var PL_PAGE_CAP = 40;               // pages of 50; hitting it is an error, never a silent cut-off
+
+function schedBrokerUrl_() { return String(props_().getProperty('SCHED_BROKER_URL') || SCHED_BROKER_URL_DEFAULT).replace(/\/+$/, ''); }
+
+// The ONE way this script talks to the broker. POST + Google sign-in token. Never throws. Returns { ok:true, code, body } or { ok:false, code, problem }.
+// The token is never put in a message.
+function schedCall_(path, body) {
+  var token;
+  try { token = ScriptApp.getIdentityToken(); }
+  catch (e) { return { ok: false, code: 0, problem: 'broker ' + path + ': could not get a Google sign-in token (' + e + ')' }; }
+  if (!token) return { ok: false, code: 0, problem: 'broker ' + path + ': Google gave no sign-in token (the openid / userinfo.email permissions are probably not granted yet: run setup and click Allow)' };
+  var r = http_('post', schedBrokerUrl_() + path, { Authorization: 'Bearer ' + token }, body || {});
+  if (!r.ok) {
+    var hint = r.code === 401 ? ' (401: the broker rejected the sign-in token; SCHED_GOOGLE_AUD on the broker probably does not match this script - run schedSetupInfo)'
+      : r.code === 403 ? ' (403: this Google account is not in SCHED_ALLOWED_EMAILS on the broker, or the file path is not allowed)'
+      : r.code === 503 ? ' (503: the broker route is not configured yet - SCHED_GOOGLE_AUD and SCHED_ALLOWED_EMAILS are not set on the broker)'
+      : r.code === 404 ? ' (404: the file or the /sched route does not exist yet - has the gh-broker pull request been deployed?)' : '';
+    return { ok: false, code: r.code, problem: 'broker ' + path + ': ' + r.problem + hint };
+  }
+  if (!r.body || typeof r.body !== 'object') return { ok: false, code: r.code, problem: 'broker ' + path + ' answered something that is not JSON: ' + String(r.text).slice(0, 200) };
+  if (r.body.error) return { ok: false, code: r.code, problem: 'broker ' + path + ' reported: ' + String(r.body.error).slice(0, 300) };
+  return { ok: true, code: r.code, body: r.body };
+}
+// Read one of the three data files and parse it as JSON. { ok, json, sha } or { ok:false, problem }.
+function schedReadJson_(path) {
+  var r = schedCall_('/sched/read', { path: path });
+  if (!r.ok) return r;
+  if (typeof r.body.content !== 'string') return { ok: false, problem: 'broker /sched/read for ' + path + ' answered without file content' };
+  try { return { ok: true, json: JSON.parse(r.body.content), sha: r.body.sha }; }
+  catch (e) { return { ok: false, problem: path + ' is not valid JSON (' + e + ')' }; }
+}
+// GET /sched/health: no sign-in, no secrets. Used by the preview for the data_run_now row.
+function schedHealthCheck_() {
+  var r = http_('get', schedBrokerUrl_() + '/sched/health', {});
+  if (!r.ok) return { ok: false, line: 'broker health check ' + r.problem };
+  if (!r.body || r.body.ok !== true) return { ok: false, line: 'broker health check answered something unexpected: ' + String(r.text).slice(0, 150) };
+  if (r.body.configured !== true) return { ok: false, line: 'the broker route exists but is NOT configured yet (SCHED_GOOGLE_AUD / SCHED_ALLOWED_EMAILS are not set on the broker). Run schedSetupInfo for the two values.' };
+  return { ok: true, line: 'the gh-broker /sched route answers and is configured (it will write the RUN_NOW marker each morning). Nothing was written.' };
+}
+
+// ── pure helpers (no Google services: the tests load these directly) ────────────────────────────────────────
+function plNorm_(s) { return String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase(); }
+function plClip_(s, n) { var t = String(s === undefined || s === null ? '' : s).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim(); return t.length > n ? t.slice(0, n) : t; }
+function plCopy_(o) { return JSON.parse(JSON.stringify(o)); }
+// playlists.json -> { ok, problems, playlists:[{name, focus, done_playlist, enabled}] }
+function plParseRegistry_(obj) {
+  var problems = [], list = [], seen = {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, problems: ['playlists.json is not a { ... } object'], playlists: [] };
+  if (obj.version !== 1) problems.push('playlists.json: version must be 1');
+  if (!Array.isArray(obj.playlists)) problems.push('playlists.json: "playlists" must be a list');
+  (Array.isArray(obj.playlists) ? obj.playlists : []).forEach(function (p, i) {
+    var label = 'playlists.json row ' + (i + 1);
+    if (!p || typeof p !== 'object' || Array.isArray(p)) { problems.push(label + ' is not a { ... } row'); return; }
+    if (typeof p.name !== 'string' || !plNorm_(p.name)) { problems.push(label + ': "name" must be the playlist title'); return; }
+    label += ' (' + p.name + ')';
+    if (typeof p.done_playlist !== 'string' || !plNorm_(p.done_playlist)) problems.push(label + ': "done_playlist" must be a playlist title');
+    else if (plNorm_(p.done_playlist) === plNorm_(p.name)) problems.push(label + ': "done_playlist" must be a different playlist from "name"');
+    if (p.enabled !== undefined && typeof p.enabled !== 'boolean') problems.push(label + ': "enabled" must be true or false');
+    if (seen[plNorm_(p.name)]) problems.push(label + ': the name appears twice'); seen[plNorm_(p.name)] = true;
+    list.push({ name: p.name.trim(), focus: typeof p.focus === 'string' ? p.focus : '', done_playlist: typeof p.done_playlist === 'string' ? p.done_playlist.trim() : '', enabled: p.enabled !== false });
+  });
+  return { ok: problems.length === 0, problems: problems, playlists: list };
+}
+// playlist-queue.json -> { ok, problems }. Light check; the broker validates every field again on write.
+function plParseQueue_(obj) {
+  var problems = [], STATES = ['pending', 'digested', 'failed', 'filed', 'nothing-new', 'moved'];
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return { ok: false, problems: ['playlist-queue.json is not a { ... } object'] };
+  if (obj.version !== 1) problems.push('playlist-queue.json: version must be 1');
+  if (!obj.items || typeof obj.items !== 'object' || Array.isArray(obj.items)) problems.push('playlist-queue.json: "items" must be an object');
+  else Object.keys(obj.items).forEach(function (id) {
+    var it = obj.items[id];
+    if (!it || typeof it !== 'object' || STATES.indexOf(it.state) < 0 || !Array.isArray(it.playlistItemIds) || typeof it.playlist !== 'string') problems.push('playlist-queue.json: entry ' + id + ' is malformed');
+  });
+  return { ok: problems.length === 0, problems: problems.slice(0, 5) };
+}
+function plGroupItems_(items) {   // [{videoId, playlistItemId, title}] -> { videoId: { ids:[], title } }
+  var out = {};
+  (items || []).forEach(function (x) {
+    var g = out[x.videoId] = out[x.videoId] || { ids: [], title: null };
+    if (g.ids.indexOf(x.playlistItemId) < 0) g.ids.push(x.playlistItemId);
+    if (!g.title && x.title) g.title = x.title;
+  });
+  return out;
+}
+// Add new videos / new copies to the queue. listings: [{ name, items:[{videoId, playlistItemId, title}] }] (name = the registry name).
+// Returns { changes:{videoId:entry} (only new or changed entries, complete entries), added:[videoIds], warnings }. Does not modify its input.
+// A video already moved is left alone here (planning handles a moved video that was saved again). Same video under a different registry playlist is reported, not re-assigned.
+function plMergeNew_(queue, listings, nowIso) {
+  var changes = {}, added = [], warnings = [], items = (queue && queue.items) || {};
+  listings.forEach(function (L) {
+    var groups = plGroupItems_(L.items);
+    Object.keys(groups).forEach(function (vid) {
+      var g = groups[vid], cur = items[vid], title = g.title ? plClip_(g.title, 300) : null;
+      if (!cur) {
+        changes[vid] = { playlist: plClip_(L.name, 300), playlistItemIds: g.ids.slice().sort(), title: title || null, added: nowIso, updated: nowIso, state: 'pending', resets: 0, tries: 0, digest: null, round: null, queued: null, skipped_duplicates: null, error: null };
+        added.push(vid); return;
+      }
+      if (plNorm_(cur.playlist) !== plNorm_(L.name)) { warnings.push('video ' + vid + ' is in "' + L.name + '" but the queue has it under "' + cur.playlist + '"; left as it is'); return; }
+      if (cur.state === 'moved') return;
+      var e = plCopy_(cur), ids = e.playlistItemIds.slice();
+      g.ids.forEach(function (id) { if (ids.indexOf(id) < 0) ids.push(id); });
+      ids.sort();
+      var idsChanged = JSON.stringify(ids) !== JSON.stringify(e.playlistItemIds.slice().sort()), titleChanged = !e.title && !!title;
+      if (!idsChanged && !titleChanged) return;
+      e.playlistItemIds = ids; if (titleChanged) e.title = title; e.updated = nowIso;
+      changes[vid] = e;
+    });
+  });
+  return { changes: changes, added: added, warnings: warnings };
+}
+// Which videos could be moved? sources: [{ name, done_playlist, videos:{ videoId: [playlistItemIds] } }] (live listings of each source playlist).
+// queue: the queue with this run's new entries already applied. Returns { candidates:[{videoId, playlist, done_playlist, sourceIds, state}],
+// gone:[{videoId, playlist}] (filed / nothing-new videos no longer on their source list: just mark moved) }.
+function plMoveCandidates_(queue, sources) {
+  var items = (queue && queue.items) || {}, candidates = [], gone = [];
+  sources.forEach(function (S) {
+    var n = plNorm_(S.name);
+    Object.keys(S.videos).forEach(function (vid) {
+      var e = items[vid];
+      if (!e || plNorm_(e.playlist) !== n) return;
+      if (e.state === 'filed' || e.state === 'nothing-new' || e.state === 'moved') candidates.push({ videoId: vid, playlist: S.name, done_playlist: S.done_playlist, sourceIds: S.videos[vid].slice(), state: e.state });
+    });
+    Object.keys(items).forEach(function (vid) {
+      var e = items[vid];
+      if (plNorm_(e.playlist) !== n || (e.state !== 'filed' && e.state !== 'nothing-new') || S.videos[vid]) return;
+      gone.push({ videoId: vid, playlist: S.name });
+    });
+  });
+  return { candidates: candidates, gone: gone };
+}
+// Decide the moves. doneHas: { normalizedDoneName: { videoId:true } } (the videos each done playlist already holds; a name missing from it means the playlist does not exist yet).
+// A video is only ever deleted from the source in a move with needInsert:false (the done playlist already holds it) or after its insert succeeded (the executor enforces that).
+function plPlanMoves_(candidates, doneHas, maxMoves) {
+  var moves = [], deferred = 0;
+  candidates.forEach(function (c) {
+    if (moves.length >= maxMoves) { deferred++; return; }
+    var held = doneHas[plNorm_(c.done_playlist)];
+    moves.push({ videoId: c.videoId, playlist: c.playlist, done_playlist: c.done_playlist, sourceIds: c.sourceIds.slice(), needInsert: !(held && held[c.videoId]), alreadyMoved: c.state === 'moved' });
+  });
+  return { moves: moves, deferred: deferred };
+}
+// base64url -> text, without Google services. Throws on a character that cannot be base64.
+function plB64urlToString_(s) {
+  var tbl = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/', t = String(s).replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, ''), acc = 0, bits = 0, hex = '';
+  for (var i = 0; i < t.length; i++) {
+    var v = tbl.indexOf(t.charAt(i));
+    if (v < 0) throw new Error('not base64url');
+    acc = (acc << 6) | v; bits += 6;
+    if (bits >= 8) { bits -= 8; var b = (acc >> bits) & 255; hex += '%' + (b < 16 ? '0' : '') + b.toString(16); acc = acc & ((1 << bits) - 1); }
+  }
+  return decodeURIComponent(hex);
+}
+// Decode (never verify) the sign-in token's payload and keep ONLY aud, email, email_verified. { aud, email, email_verified } or { error }.
+function plTokenInfo_(token) {
+  try {
+    var parts = String(token || '').split('.');
+    if (parts.length !== 3) return { error: 'the token does not have three parts' };
+    var p = JSON.parse(plB64urlToString_(parts[1]));
+    return { aud: p.aud === undefined ? null : p.aud, email: p.email === undefined ? null : p.email, email_verified: p.email_verified === undefined ? null : p.email_verified };
+  } catch (e) { return { error: 'could not read the token payload (' + e + ')' }; }
+}
+
+// ── YouTube (advanced service "YouTube", v3) ────────────────────────────────────────────────────────────────
+function plPaged_(call) {   // call(pageToken) -> { items, nextPageToken }; returns all items; hitting the page cap throws
+  var out = [], token = null;
+  for (var page = 0; page < PL_PAGE_CAP; page++) {
+    var r = call(token);
+    (r && r.items || []).forEach(function (x) { out.push(x); });
+    token = r && r.nextPageToken;
+    if (!token) return out;
+  }
+  throw new Error('more than ' + (PL_PAGE_CAP * 50) + ' entries; stopped rather than guess');
+}
+function plMine_() {   // [{ id, title }] for ALL the playlists of the signed-in channel
+  return plPaged_(function (t) { var o = { mine: true, maxResults: 50 }; if (t) o.pageToken = t; return YouTube.Playlists.list('snippet', o); })
+    .map(function (x) { return { id: x.id, title: x.snippet && x.snippet.title || '' }; });
+}
+function plItems_(playlistId) {   // [{ videoId, playlistItemId, title }]
+  var raw = plPaged_(function (t) { var o = { playlistId: playlistId, maxResults: 50 }; if (t) o.pageToken = t; return YouTube.PlaylistItems.list('snippet,contentDetails', o); }), out = [];
+  raw.forEach(function (x) {
+    var vid = (x.contentDetails && x.contentDetails.videoId) || (x.snippet && x.snippet.resourceId && x.snippet.resourceId.videoId);
+    if (!vid) throw new Error('playlist item ' + x.id + ' has no video id');
+    out.push({ videoId: vid, playlistItemId: x.id, title: x.snippet && x.snippet.title || null });
+  });
+  return out;
+}
+// Do the moves. NEVER deletes from the source unless the done playlist holds the video (needInsert false) or the insert just worked.
+// api = { create(title) -> id, insert(playlistId, videoId), remove(playlistItemId) } (the real one is plApi_()); doneIds = { normalizedDoneName: playlistId } (missing = create it).
+// Returns { moved:[videoIds fully moved], errors:[], warnings:[], stopped:bool }. Never throws.
+function plExecuteMoves_(moves, doneIds, api, deadlineMs) {
+  var res = { moved: [], errors: [], warnings: [], stopped: false };
+  for (var i = 0; i < moves.length; i++) {
+    var m = moves[i];
+    if (deadlineMs && Date.now() > deadlineMs) { res.stopped = true; res.warnings.push((moves.length - i) + ' move(s) wait for the next run (out of time this tick)'); break; }
+    var key = plNorm_(m.done_playlist);
+    if (m.needInsert) {
+      try {
+        if (!doneIds[key]) doneIds[key] = api.create(m.done_playlist);
+        api.insert(doneIds[key], m.videoId);
+      } catch (e) {
+        res.errors.push('could not put video ' + m.videoId + ' into "' + m.done_playlist + '" (' + String(e && e.message || e).slice(0, 200) + '); it was NOT removed from "' + m.playlist + '"');
+        continue;   // insert failed: never delete
+      }
+    }
+    var allGone = true;
+    m.sourceIds.forEach(function (id) {
+      try { api.remove(id); }
+      catch (e) {
+        var msg = String(e && e.message || e);
+        if (/not\s?found|404/i.test(msg)) res.warnings.push('playlist item ' + id + ' of video ' + m.videoId + ' was already gone');
+        else { allGone = false; res.errors.push('video ' + m.videoId + ' is in "' + m.done_playlist + '" but could not be removed from "' + m.playlist + '" (' + msg.slice(0, 200) + '); the next run retries the removal'); }
+      }
+    });
+    if (allGone) res.moved.push(m.videoId);
+  }
+  return res;
+}
+function plApi_() {
+  return {
+    create: function (title) { var r = YouTube.Playlists.insert({ snippet: { title: title }, status: { privacyStatus: 'private' } }, 'snippet,status'); if (!r || !r.id) throw new Error('YouTube created no playlist id'); return r.id; },
+    insert: function (playlistId, videoId) { YouTube.PlaylistItems.insert({ snippet: { playlistId: playlistId, resourceId: { kind: 'youtube#video', videoId: videoId } } }, 'snippet'); },
+    remove: function (playlistItemId) { YouTube.PlaylistItems.remove(playlistItemId); }
+  };
+}
+
+// ── one run: used by the hourly row, the dry run in setup, and schedSetupInfo ─────────────────────────────────
+// opts: { dryRun, deadline }. Returns { ok, errors, warnings, note, would_add:[], would_move:[], would_mark_moved:[], added, moved, wrote }.
+function plRun_(opts) {
+  opts = opts || {};
+  var res = { ok: true, errors: [], warnings: [], note: '', would_add: [], would_move: [], would_mark_moved: [], added: 0, moved: 0, wrote: false };
+  var fail = function (m) { res.errors.push(m); res.ok = false; return res; };
+  var nowIso = new Date().toISOString();
+  var rg = schedReadJson_(PL_REGISTRY_PATH); if (!rg.ok) return fail('Playlist watcher: could not read the playlist registry: ' + rg.problem);
+  var reg = plParseRegistry_(rg.json); if (!reg.ok) return fail('Playlist watcher: playlists.json has a mistake: ' + reg.problems.join(' | '));
+  var qr = schedReadJson_(PL_QUEUE_PATH); if (!qr.ok) return fail('Playlist watcher: could not read the queue: ' + qr.problem);
+  var qp = plParseQueue_(qr.json); if (!qp.ok) return fail('Playlist watcher: the queue file has a mistake: ' + qp.problems.join(' | '));
+  var queue = qr.json, enabled = reg.playlists.filter(function (p) { return p.enabled; });
+  var mine;
+  try { mine = plMine_(); } catch (e) { return fail('Playlist watcher: YouTube would not list your playlists (' + String(e && e.message || e).slice(0, 250) + '). If this says access not configured or forbidden, the YouTube service or permission is missing; run setup and click Allow.'); }
+  var byName = {};
+  mine.forEach(function (m) { var k = plNorm_(m.title); (byName[k] = byName[k] || []).push(m); });
+  var listings = [], sources = [];
+  enabled.forEach(function (p) {
+    var found = byName[plNorm_(p.name)];
+    if (!found) { res.errors.push('Playlist watcher: the playlist "' + p.name + '" (from playlists.json) is not among the YouTube playlists of the signed-in channel. Check the spelling, or that this script runs as the channel that owns it (see schedSetupInfo). Nothing from it is being watched.'); res.ok = false; return; }
+    if (found.length > 1) { res.errors.push('Playlist watcher: you have ' + found.length + ' YouTube playlists named "' + p.name + '"; rename one so the name is unique. Skipped.'); res.ok = false; return; }
+    try { var items = plItems_(found[0].id); listings.push({ name: p.name, items: items, done_playlist: p.done_playlist }); }
+    catch (e) { res.errors.push('Playlist watcher: could not read the items of "' + p.name + '": ' + String(e && e.message || e).slice(0, 250)); res.ok = false; }
+  });
+  var mg = plMergeNew_(queue, listings, nowIso);
+  mg.warnings.forEach(function (w) { res.warnings.push(w); });
+  var working = plCopy_(queue); Object.keys(mg.changes).forEach(function (v) { working.items[v] = mg.changes[v]; });
+  listings.forEach(function (L) { L.videos = {}; var g = plGroupItems_(L.items); Object.keys(g).forEach(function (v) { L.videos[v] = g[v].ids; }); });
+  var mc = plMoveCandidates_(working, listings.map(function (L) { return { name: L.name, done_playlist: L.done_playlist, videos: L.videos }; }));
+  // What does each done playlist already hold? (only the ones involved; a failure here skips those moves, it never guesses)
+  var doneHas = {}, doneIds = {}, usable = [];
+  var needed = {}; mc.candidates.forEach(function (c) { needed[plNorm_(c.done_playlist)] = c.done_playlist; });
+  Object.keys(needed).forEach(function (k) {
+    var found = byName[k];
+    if (!found) { doneHas[k] = {}; return; }   // does not exist yet: created on the first insert
+    if (found.length > 1) { doneHas[k] = null; res.errors.push('Playlist watcher: you have ' + found.length + ' YouTube playlists named "' + needed[k] + '"; rename one. Moves into it are skipped.'); res.ok = false; return; }
+    try { var held = {}; plItems_(found[0].id).forEach(function (x) { held[x.videoId] = true; }); doneHas[k] = held; doneIds[k] = found[0].id; }
+    catch (e) { doneHas[k] = null; res.errors.push('Playlist watcher: could not read the done playlist "' + needed[k] + '": ' + String(e && e.message || e).slice(0, 200) + ' Moves into it are skipped.'); res.ok = false; }
+  });
+  mc.candidates.forEach(function (c) { if (doneHas[plNorm_(c.done_playlist)] !== null) usable.push(c); });
+  var plan = plPlanMoves_(usable, doneHas, PL_MAX_MOVES_PER_RUN);
+  if (plan.deferred) res.warnings.push(plan.deferred + ' more video(s) will be moved on the next run (limit ' + PL_MAX_MOVES_PER_RUN + ' per run)');
+  var changes = Object.keys(mg.changes).reduce(function (o, v) { o[v] = mg.changes[v]; return o; }, {});
+  var title = function (v) { var e = working.items[v]; return (e && e.title) || v; };
+  mg.added.forEach(function (v) { res.would_add.push(v + ' "' + title(v) + '"'); });
+  if (opts.dryRun) {
+    plan.moves.forEach(function (m) { res.would_move.push(m.videoId + ' "' + title(m.videoId) + '": ' + (m.needInsert ? 'add to "' + m.done_playlist + '"' + (doneIds[plNorm_(m.done_playlist)] ? '' : ' (playlist would be created, private)') + ', then ' : 'already in "' + m.done_playlist + '"; ') + 'remove ' + m.sourceIds.length + ' cop' + (m.sourceIds.length === 1 ? 'y' : 'ies') + ' from "' + m.playlist + '"'); });
+    mc.gone.forEach(function (g) { res.would_mark_moved.push(g.videoId + ' "' + title(g.videoId) + '" (no longer in "' + g.playlist + '")'); });
+    res.note = 'DRY RUN: would add ' + res.would_add.length + ' new video(s), move ' + res.would_move.length + ', mark ' + res.would_mark_moved.length + ' as already moved. Nothing was changed.';
+    return res;
+  }
+  var ex = plExecuteMoves_(plan.moves, doneIds, plApi_(), opts.deadline);
+  ex.errors.forEach(function (m) { res.errors.push('Playlist watcher: ' + m); res.ok = false; });
+  ex.warnings.forEach(function (m) { res.warnings.push(m); });
+  var finished = ex.moved.filter(function (v) { return working.items[v].state !== 'moved'; }).concat(mc.gone.map(function (g) { return g.videoId; }));
+  finished.forEach(function (v) { var e = plCopy_(working.items[v]); e.state = 'moved'; e.updated = nowIso; changes[v] = e; });
+  res.added = mg.added.length; res.moved = ex.moved.length;
+  var n = Object.keys(changes).length;
+  if (n) {
+    // Only the new or changed entries are sent; the broker merges them into the file with the same rule (furthest state wins) and commits only if the result differs.
+    var w = schedCall_('/sched/write', { path: PL_QUEUE_PATH, content: JSON.stringify({ version: 1, items: changes }), message: 'playlist: ' + res.added + ' new, ' + finished.length + ' moved' });
+    if (!w.ok) { res.errors.push('Playlist watcher: could not save the queue (' + n + ' change(s)): ' + w.problem + (ex.moved.length ? ' The ' + ex.moved.length + ' video(s) already moved on YouTube are noticed and marked on the next run.' : '')); res.ok = false; }
+    else res.wrote = true;
+  }
+  res.note = (res.added ? 'queued ' + res.added + ' new video(s); ' : '') + (ex.moved.length ? 'moved ' + ex.moved.length + ' reviewed video(s) to the done playlist; ' : '') + (mc.gone.length ? 'marked ' + mc.gone.length + ' as moved (already off the list); ' : '') + (n ? (res.wrote ? 'saved the queue' : 'COULD NOT save the queue') : 'nothing new, nothing written');
+  return res;
+}
+function runPlaylistWatch_(job, ctx) {
+  var r = plRun_({ deadline: ctx && ctx.deadline });
+  return { ok: r.ok, errors: r.errors, warnings: r.warnings, note: r.note };
+}
+// Every morning: write the RUN_NOW marker so the daily video watcher in brett332/data starts (replaces its old GitHub timer and the old "press Run" row).
+function runDataRunNow_(job) {
+  var r = schedCall_('/sched/write', { path: PL_RUN_NOW_PATH, content: new Date().toISOString(), message: 'daily watcher run (Hub Scheduler)' });
+  if (!r.ok) return { ok: false, errors: ['RUN_NOW: ' + r.problem] };
+  if (r.body.ok !== true) return { ok: false, errors: ['RUN_NOW: the broker did not confirm the write: ' + JSON.stringify(r.body).slice(0, 200)] };
+  return { ok: true, errors: [], note: r.body.unchanged ? 'RUN_NOW already held this time' : 'wrote RUN_NOW (the daily watcher starts)' };
+}
+// Read-only check for the setup preview: a full dry run.
+function plCheck_() {
+  var r = plRun_({ dryRun: true });
+  if (!r.ok) return { ok: false, line: r.errors.join(' | ') };
+  return { ok: true, line: 'The registry, the queue and YouTube all answer. ' + r.note };
+}
+// From the dropdown. Run it once after pasting the script and clicking Allow. Prints (1) the two values the broker needs (decoded from your own sign-in
+// token on this machine; only audience, email and email_verified are shown, never the token), (2) which YouTube channel this is, with a Brand Account
+// warning, (3) a dry run of the playlist watcher that changes nothing. Returns { ok, errors }.
+function schedSetupInfo() {
+  var out = { ok: true, errors: [] };
+  var bad = function (m) { out.ok = false; out.errors.push(m); Logger.log('PROBLEM: ' + m); };
+  Logger.log('=== PLAYLIST WATCHER SETUP INFO (read-only: nothing is written, moved or deleted) ===');
+  var token = null;
+  try { token = ScriptApp.getIdentityToken(); } catch (e) { bad('could not get a Google sign-in token: ' + e); }
+  if (token === null && out.ok) bad('Google gave no sign-in token. Paste the new appsscript.json (it adds the openid and userinfo.email permissions), then run setup and click Allow.');
+  if (token) {
+    var info = plTokenInfo_(token);
+    if (info.error) bad(info.error);
+    else {
+      Logger.log('Sign-in token audience (aud): ' + info.aud);
+      Logger.log('Sign-in token email: ' + info.email + '   email_verified: ' + info.email_verified);
+      Logger.log('=> On the gh-broker Worker set  SCHED_GOOGLE_AUD = ' + info.aud + '  and  SCHED_ALLOWED_EMAILS = ' + info.email + '.');
+      if (info.email_verified !== true) bad('the token says email_verified is not true, so the broker will refuse it.');
+    }
+  }
+  var h = schedHealthCheck_();
+  Logger.log('Broker: ' + h.line);
+  if (!h.ok) bad('broker: ' + h.line);
+  try {
+    var ch = YouTube.Channels.list('snippet', { mine: true }), c = ch && ch.items && ch.items[0];
+    if (!c) bad('YouTube returned NO channel for this account. If your channel is a Brand Account, this script is signed in as the wrong identity: playlists would be read from the wrong place.');
+    else {
+      var t = c.snippet && c.snippet.title || '';
+      Logger.log('YouTube channel: "' + t + '"  id: ' + c.id);
+      if (!/brett|lambert/i.test(t)) Logger.log('WARNING: this channel title does not look like Brett\'s name. If your playlists live on a Brand Account channel (a channel with its own name), "mine" would read the wrong account. Check that "AI implement" belongs to this channel.');
+    }
+  } catch (e) { bad('YouTube would not answer (' + String(e && e.message || e).slice(0, 250) + '). Is the YouTube advanced service on (appsscript.json) and the permission allowed?'); }
+  var d = plRun_({ dryRun: true });
+  Logger.log('--- DRY RUN of the playlist watcher ---');
+  if (d.would_add.length) d.would_add.forEach(function (x) { Logger.log('  WOULD ADD to the queue: ' + x); }); else Logger.log('  Would add nothing new to the queue.');
+  if (d.would_move.length) d.would_move.forEach(function (x) { Logger.log('  WOULD MOVE: ' + x); }); else Logger.log('  Would move nothing.');
+  d.would_mark_moved.forEach(function (x) { Logger.log('  WOULD MARK AS MOVED: ' + x); });
+  d.warnings.forEach(function (x) { Logger.log('  NOTE: ' + x); });
+  d.errors.forEach(function (x) { bad(x); });
+  Logger.log(d.note || '(the dry run stopped early, see PROBLEM above)');
+  Logger.log(out.ok ? 'ALL GOOD.' : 'SOMETHING NEEDS ATTENTION (see PROBLEM lines above).');
+  return out;
 }
 
 // ── BarrelCo entry token: made here, written into the BarrelCo sheet's Config tab (where that Worker reads it), read back ──

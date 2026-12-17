@@ -144,6 +144,13 @@ function loadPage(){
   return api('GET',path).then(function(j){
     if(!Array.isArray(j.tasks)){var e=new Error('The schedule came back in a shape we did not expect.');e.unreadable=true;throw e;}
     if(seq!==S.seq||S.marksInflight>0) return;   // a newer load or an unsaved tap is in charge
+    // Crew Pages (Dec 17 2026): Brett moves each person to the new crew page with a switch. ON = go there (same link). ?stay=1 (the crew page's own
+    // "full schedule" link) never forwards, so there is no loop. Off, missing or any error = stay here; nobody loses access. A text's offer / backup link
+    // (?offer= / ?backup=) stays here too, so answering an offer works exactly as before.
+    if(j.crew_page===true&&Q.get('stay')!=='1'&&!OFFER&&!BACKUP){
+      var fw='crew/?k='+encodeURIComponent(K)+(Q.get('api')?'&api='+encodeURIComponent(Q.get('api')):'');
+      location.replace(fw); return;
+    }
     S.data=j; S.loading=false; S.loadErr=''; render();
     if(!S.scrolled){S.scrolled=true;jumpToTarget();}
   }).catch(function(e){
