@@ -329,7 +329,7 @@ ok(L.queueActorOf({ HUB_PROD_WRITE_TOKEN: '' }, '').admin === true && L.queueAct
 const g = (inp) => L.queueRiskGuard(inp);
 let v = g({ files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }, 'context/notes/20261116-x.md'], label: 'SAFE' });   // Queue v3: a code file with no diff given is unread = GATED, so the patch is passed
 ok(v.risk === 'SAFE' && v.forced === false && v.reasons.length === 0, 'harmless files + SAFE label -> SAFE');
-v = g({ files: ['proposals.html'], label: 'GATED' });
+v = g({ files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }], label: 'GATED' });
 ok(v.risk === 'GATED' && v.forced === false, 'a GATED label stays GATED (the guard never loosens)');
 ok(g({ files: ['proposals.html'] }).risk === 'SAFE', 'no label at all is SAFE when nothing the change touches is risky (Queue v3)');
 for (const [files, key] of [[['qb-email-backfill.html'], 'quickbooks'], [['signed-proposals.html'], 'money'], [['ar-report.html'], 'money'], [['test-login.js'], 'auth'], [['wrangler.toml'], 'auth'], [['.github/workflows/sync-staging.yml'], 'auth'], [['message-queue.html'], 'sms'], [['tenant-roster.js'], 'contacts'], [['importer.html'], 'contacts']]) {
