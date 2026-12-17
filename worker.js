@@ -30460,8 +30460,13 @@ async function selftestFinish(env, endpointResults, goldenResults, opts, t0) {
     catch (e) { delivery = { delivered: false, reason: 'error: ' + schedErrText(e) }; errors.push({ step: 'selftest_deliver', error: schedErrText(e) }); }
   }
   let logged = false;
-  try { logged = await selftestRecordResult(env, agg, !!opts.deliver, !!(delivery && delivery.delivered)); }
-  catch (e) { errors.push({ step: 'selftest_record', error: 'the self-test ran but its Selftest_Results history row did not save: ' + schedErrText(e) }); }
+  // queue #57: a deploy-gate run passes record:false. A Selftest_Results row from it would make the daily 7am self-test think it already ran today.
+  if (opts.record !== false) {
+    try { logged = await selftestRecordResult(env, agg, !!opts.deliver, !!(delivery && delivery.delivered)); }
+    catch (e) { errors.push({ step: 'selftest_record', error: 'the self-test ran but its Selftest_Results history row did not save: ' + schedErrText(e) }); }
+  }
+  const isDeploy = opts.trigger === 'deploy';
+  const verdict = isDeploy && typeof opts.verdictOf === 'function' ? opts.verdictOf(agg) : undefined;
   // Self-instrument (PAT-031 pattern, same as runWeeklyReview) — the selftest is itself a
   // measured job, and its OWN success reflects whether every check passed, not just whether the
   // function ran without throwing.
