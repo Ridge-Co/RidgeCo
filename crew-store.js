@@ -361,8 +361,106 @@ export class CrewStore {
       this.event('admin_change', { site_id: l.site_id, text: 'Code ' + (code ? 'set' : 'removed') + ' for ' + l.name + '.' });
       return { ok: true, state: this.adminState() };
     }
+    if (op === 'item/save') {
+      const st = this.site(String(b.site_id || '')); if (!st) this.fail('not_found', 'Site not found.', 404);
+      const r = this.saveItem(b, st.id, now);
+      return { ok: true, id: r.id, alert: r.alert ? { item_id: r.id, text: 'Crew stock: ' + clip(b.name, 80) + ' at ' + st.name + ' is now at its reorder level after a limits change.' } : null, state: this.adminState() };
+    }
+    if (op === 'item/bulk') {   // Claude's seeding and Brett's paste: [{ name, ..., backup: 'location name', overstock: 'location name' }]. Same name = update.
+      const st = this.site(String(b.site_id || '')); if (!st) this.fail('not_found', 'Site not found.', 404);
+      const list = Array.isArray(b.items) ? b.items : []; if (!list.length || list.length > 300) this.fail('bad_value', 'Send between 1 and 300 items.');
+      const locId = (name, label, item) => { if (!name) return ''; const l = this.one('SELECT id FROM locations WHERE site_id = ? AND lower(name) = lower(?)', st.id, String(name).trim()); if (!l) this.fail('bad_value', label + ' "' + name + '" for ' + item + ' is not a spot at ' + st.name + '. Add the spot first.'); return l.id; };
+      let added = 0, updated = 0;
+      this.tx(() => list.forEach((x, i) => {
+        const ex = this.one('SELECT id FROM items WHERE site_id = ? AND lower(name) = lower(?)', st.id, clip(x && x.name, 80));
+        const body = Object.assign({}, x, { id: ex ? ex.id : '', sort: x.sort != null ? x.sort : i + 1, backup_location_id: x.backup_location_id || locId(x.backup, 'The backup spot', x.name), overstock_location_id: x.overstock_location_id || locId(x.overstock, 'The overstock spot', x.name) });
+        this.saveItem(body, st.id, now); if (ex) updated++; else added++;
+      }));
+      this.event('admin_change', { site_id: st.id, text: 'Stock list for ' + st.name + ': ' + added + ' added, ' + updated + ' updated.' });
+      return { ok: true, added, updated, state: this.adminState() };
+    }
+    if (op === 'item/count') {   // Brett's own count, e.g. after an order arrives
+      const it = this.one('SELECT * FROM items WHERE id = ?', String(b.id || '')); if (!it) this.fail('not_found', 'Item not found.', 404);
+      const r = this.setCount(it, this.cleanCount(it, b.value), 'brett', 'admin_count', now);
+      return { ok: true, alert: r.alert ? { item_id: it.id, text: 'Crew stock: ' + it.name + ' is at its reorder level.' } : null, state: this.adminState() };
+    }
     if (op === 'views') return { ok: true, views: this.q('SELECT v.at, v.ok, v.reason, p.name person, s.name site FROM code_views v LEFT JOIN people p ON p.id = v.person_id LEFT JOIN sites s ON s.id = v.site_id ORDER BY v.at DESC LIMIT 200') };
     return this.fail('unknown_route', 'Unknown crew admin route.', 404);
+  }
+  amountText(it) {
+    if (it.count == null) return 'not counted yet';
+    if (it.kind === 'level') return ({ 1: 'full', 0.5: 'half', 0.25: 'low', 0: 'empty' })[Number(it.count)] || String(it.count);
+    return Number(it.count) + (it.unit_label ? ' ' + it.unit_label : '') + ' in backup';
+  }
+  locName(id) { const l = id ? this.one('SELECT name FROM locations WHERE id = ?', id) : null; return l ? l.name : ''; }
+  // What the crew page gets for one item. Store names only (no links, never a price).
+  itemPublic(it, now) {
+    const st = stockState(it, now), by = it.counted_by ? this.one('SELECT name FROM people WHERE id = ?', it.counted_by) : null;
+    return { id: it.id, name: it.name, aliases: it.aliases || '', category: it.category || '', kind: it.kind === 'level' ? 'level' : 'count', unit_label: it.unit_label || '',
+      reorder_at: it.reorder_at, full: it.full, critical: !!it.critical, use_spot: it.use_spot || '', restock: it.restock || '', notes: it.notes || '',
+      backup_location_id: it.backup_location_id || '', overstock_location_id: it.overstock_location_id || '',
+      count: it.count == null ? null : Number(it.count), counted_at: it.counted_at || null, counted_by: by ? firstName(by.name) : (it.counted_by === 'brett' ? 'Brett' : ''),
+      state: st.key, red: st.red, stale: st.stale, pct: st.pct, one_more: stockOneMoreUse(it, now) };
+  }
+  // One count or "refilled from backup" tap. Returns alert when a CRITICAL item just turned red (the Worker texts Brett: physical-world rule).
+  setCount(it, next, personId, action, now) {
+    const before = it.count == null ? null : Number(it.count), st = stockState(Object.assign({}, it, { count: next, counted_at: now }), now), wasRed = !!it.red;
+    const who = personId === 'brett' ? 'Brett' : ((this.person(personId) || {}).name || 'Someone');
+    this.tx(() => {
+      const keep = action === 'limits';   // new limits only: the count and who counted it stay as they were
+      this.run('UPDATE items SET count = ?, counted_at = ?, counted_by = ?, red = ?, red_since = ?, shop_task_id = ?, alerted = ?, updated = ? WHERE id = ?', next, keep ? it.counted_at : now, keep ? it.counted_by : personId, st.red ? 1 : 0, st.red ? (wasRed ? it.red_since : now) : null, st.red ? (it.shop_task_id || null) : null, st.red ? (wasRed ? it.alerted : (it.critical ? 1 : 0)) : 0, now, it.id);
+      this.run('INSERT INTO stock_log (at, item_id, person_id, action, before, after) VALUES (?, ?, ?, ?, ?, ?)', now, it.id, personId, action, before, next);
+      const fresh = Object.assign({}, it, { count: next }), backup = this.locName(it.backup_location_id);
+      if (st.red && !wasRed) this.event('stock_red', { site_id: it.site_id, person_id: personId === 'brett' ? '' : personId, text: (it.critical ? 'CRITICAL: ' : '') + it.name + ': ' + (st.key === 'empty' ? 'OUT (backup empty)' : this.amountText(fresh) + ', reorder at ' + it.reorder_at) + (backup ? '. Backup spot: ' + backup : '') + '. Counted by ' + who + '.' });
+      if (!st.red && wasRed) this.event('stock_ok', { site_id: it.site_id, person_id: personId === 'brett' ? '' : personId, text: it.name + ' is restocked (' + this.amountText(fresh) + ', counted by ' + who + ').' });
+    });
+    const alert = st.red && !wasRed && !!it.critical;
+    return { alert, state: st.key };
+  }
+  stockTap(personId, siteId, itemId, action, value) {
+    const now = Date.now(), p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more.', 404);
+    const a = this.one('SELECT a.role, s.name FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND a.site_id = ? AND s.active = 1', personId, siteId);
+    if (!a) this.fail('not_assigned', 'You are not set up for this place.', 404);
+    const it = this.one('SELECT * FROM items WHERE id = ? AND site_id = ? AND active = 1', itemId, siteId); if (!it) this.fail('not_found', 'That item is not on the list any more. Pull down to refresh.', 404);
+    let next;
+    if (action === 'count') next = this.cleanCount(it, value);
+    else if (action === 'refill') {
+      if (it.kind === 'level') this.fail('bad_value', 'Firewood and kindling are set as Full, Half, Low or Empty.');
+      if (it.count == null) this.fail('count_first', 'Count what is in the backup spot first, then use Refilled from backup.', 409);
+      if (Number(it.count) <= 0) this.fail('backup_empty', 'The backup is already at 0. If you found more, count it.', 409);
+      next = Number(it.count) - 1;
+    } else this.fail('bad_value', 'Unknown stock action.');
+    const r = this.setCount(it, next, personId, action, now);
+    const fresh = this.one('SELECT * FROM items WHERE id = ?', it.id);
+    return { ok: true, item: this.itemPublic(fresh, now), alert: r.alert ? { item_id: it.id, text: 'Crew page: ' + it.name + ' at ' + a.name + ' is ' + (r.state === 'empty' ? 'OUT' : 'at reorder level (' + this.amountText(fresh) + ')') + '. Counted by ' + firstName(p.name) + '.' } : null };
+  }
+  cleanCount(it, value) {
+    const v = Number(value);
+    if (it.kind === 'level') { if (!LEVELS.includes(v)) this.fail('bad_value', 'Pick Full, Half, Low or Empty.'); return v; }
+    if (!Number.isFinite(v) || v < 0 || v > 9999 || Math.floor(v) !== v) this.fail('bad_value', 'The count must be a whole number from 0 up.');
+    return v;
+  }
+  itemFields(b, siteId) {
+    const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'An item needs a name.');
+    const kind = ITEM_KINDS.includes(b.kind) ? b.kind : 'count', num = (v, d) => (v === '' || v == null || !Number.isFinite(Number(v))) ? d : Number(v);
+    const reorder_at = num(b.reorder_at, kind === 'level' ? 0.25 : 1), full = num(b.full, kind === 'level' ? 1 : Math.max(2, reorder_at + 1));
+    if (reorder_at < 0 || full <= reorder_at) this.fail('bad_value', '"Full" must be more than "reorder at" for ' + name + '.');
+    const loc = (id, label) => { id = clip(id, 60); if (!id) return null; const l = this.one('SELECT id FROM locations WHERE id = ? AND site_id = ?', id, siteId); if (!l) this.fail('bad_value', label + ' for ' + name + ' is not a spot at this place.'); return id; };
+    return { name, aliases: clip(b.aliases, 300), category: clip(b.category, 40), kind, unit_label: clip(b.unit_label, 20), reorder_at, full, critical: b.critical ? 1 : 0,
+      use_spot: clip(b.use_spot, 300), restock: clip(b.restock, 600), backup_location_id: loc(b.backup_location_id, 'The backup spot'), overstock_location_id: loc(b.overstock_location_id, 'The overstock spot'),
+      stores: JSON.stringify(parseStores(b.stores)), notes: clip(b.notes, 600), active: b.active === false ? 0 : 1, sort: Number(b.sort) || 0 };
+  }
+  saveItem(b, siteId, now) {
+    const f = this.itemFields(b, siteId), id = b.id ? String(b.id) : newId('itm'), ex = this.one('SELECT * FROM items WHERE id = ?', id);
+    if (b.id && !ex) this.fail('not_found', 'Item not found.', 404);
+    const cols = Object.keys(f);
+    if (ex) this.run('UPDATE items SET ' + cols.map(c => c + ' = ?').join(', ') + ', updated = ? WHERE id = ?', ...cols.map(c => f[c]), now, id);
+    else this.run('INSERT INTO items (id, site_id, ' + cols.join(', ') + ', created, updated) VALUES (?, ?, ' + cols.map(() => '?').join(', ') + ', ?, ?)', id, siteId, ...cols.map(c => f[c]), now, now);
+    // New limits can move an item in or out of red without a new count: re-check against the saved count.
+    const it = this.one('SELECT * FROM items WHERE id = ?', id);
+    let alert = false;
+    if (it.count != null && !!stockState(it, now).red !== !!it.red) alert = this.setCount(it, Number(it.count), 'brett', 'limits', now).alert;
+    return { id, alert };
   }
   adminState() {
     const now = Date.now();
