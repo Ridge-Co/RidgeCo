@@ -1,0 +1,682 @@
+{
+ "pr": "769",
+ "head_ref": "feat/crew-pages-phase1a",
+ "base_ref": "main",
+ "base_sha": "be26f915dfd2f80610c3091072c505540051073c",
+ "head_sha": "7cb69c3abd9ab19951357def1493f3f98d3ab194",
+ "merge_base": "b567acfef45a5b1b9a9b6168de2271706a457435",
+ "files": [
+  {
+   "path": "apps-script/hub-scheduler/HubScheduler.gs",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 113,
+     "end": 113
+    }
+   ]
+  },
+  {
+   "path": "cleaner.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "loadPage",
+     "kind": "function",
+     "old_lines": [
+      140,
+      156
+     ],
+     "new_lines": [
+      140,
+      163
+     ]
+    }
+   ]
+  },
+  {
+   "path": "crew-admin.html",
+   "status": "A",
+   "level": "file",
+   "note": "file added"
+  },
+  {
+   "path": "crew-store.js",
+   "status": "A",
+   "level": "file",
+   "note": "file added"
+  },
+  {
+   "path": "crew/index.html",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "crew/sw.js",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "rc-related.js",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 14,
+     "end": 17
+    }
+   ]
+  },
+  {
+   "path": "scripts/inline-crew-store.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "scripts/ui-check-mocks.json",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "scripts/ui-check.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "src/workflows-entry.js",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "str-cleaning.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 162,
+     "end": 163
+    }
+   ]
+  },
+  {
+   "path": "test/crew-inline.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/crew-store.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/crew-worker.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/no-cron-anywhere.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/scheduler.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/str-cleaning.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/str-pending.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1491
+     ],
+     "new_lines": [
+      222,
+      1494
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 228,
+       "end": 228
+      },
+      {
+       "side": "new",
+       "start": 229,
+       "end": 229
+      },
+      {
+       "side": "old",
+       "start": 837,
+       "end": 837
+      },
+      {
+       "side": "new",
+       "start": 839,
+       "end": 839
+      },
+      {
+       "side": "old",
+       "start": 1426,
+       "end": 1426
+      },
+      {
+       "side": "new",
+       "start": 1429,
+       "end": 1429
+      }
+     ]
+    },
+    {
+     "qualified": "clip",
+     "kind": "arrow",
+     "old_lines": null,
+     "new_lines": [
+      58490,
+      58490
+     ]
+    },
+    {
+     "qualified": "codeAllowed",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58496,
+      58500
+     ]
+    },
+    {
+     "qualified": "CREW_BAD_LINK",
+     "kind": "arrow",
+     "old_lines": null,
+     "new_lines": [
+      1834,
+      1834
+     ]
+    },
+    {
+     "qualified": "crewAdmin",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1906,
+      1921
+     ]
+    },
+    {
+     "qualified": "crewCall",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1821,
+      1826
+     ]
+    },
+    {
+     "qualified": "crewFault",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1828,
+      1833
+     ]
+    },
+    {
+     "qualified": "crewForgetStr",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1927,
+      1930
+     ]
+    },
+    {
+     "qualified": "crewNewToken",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58491,
+      58491
+     ]
+    },
+    {
+     "qualified": "crewOut",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1827,
+      1827
+     ]
+    },
+    {
+     "qualified": "crewPublic",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1864,
+      1904
+     ]
+    },
+    {
+     "qualified": "crewResolve",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1836,
+      1854
+     ]
+    },
+    {
+     "qualified": "crewScheduledToday",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1859,
+      1863
+     ]
+    },
+    {
+     "qualified": "crewSha256",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58481,
+      58481
+     ]
+    },
+    {
+     "qualified": "CrewStore.admin",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58674,
+      58776
+     ]
+    },
+    {
+     "qualified": "CrewStore.adminState",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58777,
+      58786
+     ]
+    },
+    {
+     "qualified": "CrewStore.codes",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58643,
+      58671
+     ]
+    },
+    {
+     "qualified": "CrewStore.constructor",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58539,
+      58539
+     ]
+    },
+    {
+     "qualified": "CrewStore.event",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58562,
+      58562
+     ]
+    },
+    {
+     "qualified": "CrewStore.fail",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58581,
+      58581
+     ]
+    },
+    {
+     "qualified": "CrewStore.fetch",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58566,
+      58580
+     ]
+    },
+    {
+     "qualified": "CrewStore.init",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58545,
+      58561
+     ]
+    },
+    {
+     "qualified": "CrewStore.internal",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58584,
+      58619
+     ]
+    },
+    {
+     "qualified": "CrewStore.one",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58541,
+      58541
+     ]
+    },
+    {
+     "qualified": "CrewStore.page",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58621,
+      58631
+     ]
+    },
+    {
+     "qualified": "CrewStore.person",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58563,
+      58563
+     ]
+    },
+    {
+     "qualified": "CrewStore.q",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58540,
+      58540
+     ]
+    },
+    {
+     "qualified": "CrewStore.run",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58542,
+      58542
+     ]
+    },
+    {
+     "qualified": "CrewStore.setPin",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58633,
+      58641
+     ]
+    },
+    {
+     "qualified": "CrewStore.site",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58564,
+      58564
+     ]
+    },
+    {
+     "qualified": "CrewStore.tx",
+     "kind": "class-method",
+     "old_lines": null,
+     "new_lines": [
+      58543,
+      58543
+     ]
+    },
+    {
+     "qualified": "crewStub",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1820,
+      1820
+     ]
+    },
+    {
+     "qualified": "crewSummary",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58516,
+      58536
+     ]
+    },
+    {
+     "qualified": "crewSwitchOn",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1923,
+      1926
+     ]
+    },
+    {
+     "qualified": "crewViewsFor",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1856,
+      1858
+     ]
+    },
+    {
+     "qualified": "crewVisitPlan",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58506,
+      58513
+     ]
+    },
+    {
+     "qualified": "ctEq",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58484,
+      58484
+     ]
+    },
+    {
+     "qualified": "firstName",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58492,
+      58492
+     ]
+    },
+    {
+     "qualified": "hex",
+     "kind": "arrow",
+     "old_lines": null,
+     "new_lines": [
+      58480,
+      58480
+     ]
+    },
+    {
+     "qualified": "J",
+     "kind": "arrow",
+     "old_lines": null,
+     "new_lines": [
+      58478,
+      58478
+     ]
+    },
+    {
+     "qualified": "newId",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58483,
+      58483
+     ]
+    },
+    {
+     "qualified": "pinHash",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58485,
+      58489
+     ]
+    },
+    {
+     "qualified": "randHex",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58482,
+      58482
+     ]
+    },
+    {
+     "qualified": "schedRunCrewDailySummary",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1933,
+      1961
+     ]
+    },
+    {
+     "qualified": "strAdminNewLink",
+     "kind": "function",
+     "old_lines": [
+      50565,
+      50572
+     ],
+     "new_lines": [
+      50723,
+      50731
+     ]
+    },
+    {
+     "qualified": "strCleanerPage",
+     "kind": "function",
+     "old_lines": [
+      50373,
+      50389
+     ],
+     "new_lines": [
+      50529,
+      50547
+     ]
+    },
+    {
+     "qualified": "validPin",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58501,
+      58501
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 23725,
+     "end": 23725
+    },
+    {
+     "side": "new",
+     "start": 24784,
+     "end": 24784
+    },
+    {
+     "side": "new",
+     "start": 25720,
+     "end": 25720
+    }
+   ]
+  },
+  {
+   "path": "wrangler.toml",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 752,
+   "head_sha": "7addc0fe7c259d144669b3b384f4c4d30b91bd01",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 738,
+   "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 717,
+   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-17T18:19:01.111Z"
+}
