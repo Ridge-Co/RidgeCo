@@ -87,5 +87,27 @@ f = L.queueSyncStageFields(row({ Status: 'done', Build_State: 'pr_open', Stage: 
 ok(f.Stage === 'merged' && f.Merge_Requested_At === undefined, 'a merge with no tap writes no extra cell');
 ok(/Merge_Requested_At: ''/.test(grab('queueDeployStep')), 'the merged -> live step clears Merge_Requested_At too');
 
-//@@3@@
+// ── 3. freshPr: a Kind=pr row keeps its PR number ────────────────────────────────────────────────────────
+const prKind = row({ Kind: 'pr', Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', PR_Number: '752', Risk_Class: 'GATED' });
+p = plan(prKind, { id: '1', stage: 'snoozed', snooze_days: 21 });
+ok(p.ok && p.fields.PR_Number === undefined, 'Kind=pr: snooze keeps PR_Number');
+p = plan(prKind, { id: '1', stage: 'review' });
+ok(p.ok && p.fields.PR_Number === undefined, 'Kind=pr: send back keeps PR_Number');
+p = plan(Object.assign({}, prKind, { Stage: 'snoozed' }), { id: '1', stage: 'approved' });
+ok(p.ok && p.fields.PR_Number === undefined, 'Kind=pr: re-approve keeps PR_Number');
+p = plan(Object.assign({}, prKind, { Kind: '' }), { id: '1', stage: 'review' });
+ok(p.ok && p.fields.PR_Number === '', 'a normal row still clears PR_Number when sent back (a rebuild starts clean)');
+
+// ── 4. risk default ──────────────────────────────────────────────────────────────────────────────────────
+eq(L.queueResolveRisk('', {}), { risk: 'SAFE', reason: 'default safe' }, 'blank -> SAFE, reason "default safe"');
+eq(L.queueResolveRisk('AUTO', { Title: 'Fix the invoice total' }), { risk: 'SAFE', reason: 'default safe' }, 'AUTO -> SAFE whatever the wording');
+eq(L.queueResolveRisk('GATED', {}).risk, 'GATED', 'explicit GATED stays GATED');
+eq(L.queueResolveRisk('SAFE', {}).risk, 'SAFE', 'explicit SAFE stays SAFE');
+eq(L.queueResolveRisk('safe-ish', {}).risk, 'GATED', 'a misspelt label stays GATED');
+p = plan(row({ Status: 'proposed', Title: 'TEST-Fix the invoice total' }), { id: '1', stage: 'approved' });
+ok(p.ok && p.fields.Risk_Class === 'SAFE' && p.risk === 'SAFE', 'approving with no risk stores SAFE');
+p = plan(row({ Status: 'proposed' }), { id: '1', stage: 'approved', risk_class: 'GATED' });
+ok(p.fields.Risk_Class === 'GATED', 'approving with an explicit GATED stores GATED');
+ok(/queueResolveRisk\(body\.risk_class\)/.test(grab('opsQueueUpdate')), 'opsQueueUpdate resolves AUTO the same way');
+
 //@@4@@
