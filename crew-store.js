@@ -368,9 +368,10 @@ export class CrewStore {
     const now = Date.now();
     return {
       ok: true,
-      sites: this.q('SELECT id, name, short, str_property, work_day_note, active, sort FROM sites ORDER BY sort, name'),
+      sites: this.q('SELECT id, name, short, str_property, work_day_note, shop_list, active, sort FROM sites ORDER BY sort, name'),
       people: this.q('SELECT id, name, phone, str_cleaner_id, active, crew_page_on, codes_off, pin_hash IS NOT NULL AS pin_set, pin_lock_until, token_hash IS NOT NULL AS link_set FROM people ORDER BY name').map(p => ({ ...p, pin_set: !!p.pin_set, link_set: !!p.link_set, pin_locked: Number(p.pin_lock_until) > now })),
       assignments: this.q('SELECT person_id, site_id, role, code_access FROM assignments'),
+      items: this.q('SELECT * FROM items ORDER BY site_id, sort, name').map(it => Object.assign(this.itemPublic(it, now), { site_id: it.site_id, active: !!it.active, sort: it.sort, stores: parseStores(it.stores), on_shop_list: !!it.shop_task_id, red_since: it.red_since || null })),
       locations: this.q('SELECT l.id, l.site_id, l.name, l.kind, l.contents, l.photo_url, l.sort, l.has_code, l.active, c.updated code_updated FROM locations l LEFT JOIN codes c ON c.location_id = l.id ORDER BY l.site_id, l.sort, l.name').map(l => ({ ...l, has_code: !!l.has_code, code_set: !!l.code_updated })),
     };
   }
