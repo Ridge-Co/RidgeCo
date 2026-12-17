@@ -29653,7 +29653,8 @@ function queueRiskGuard(input) {
   const lab = String(inp.label || '').toUpperCase();
   const label = lab === 'GATED' ? 'GATED' : 'SAFE';             // blank / AUTO / SAFE = SAFE; only an explicit GATED label gates
   const forced = reasons.length > 0;
-  return { risk: (forced || label !== 'SAFE') ? 'GATED' : 'SAFE', forced, label, reasons, reason: reasons.map(x => x.why + ' (' + x.where + ')').join('; ') };
+  return { risk: (forced || label !== 'SAFE') ? 'GATED' : 'SAFE', forced, label, reasons, reason: reasons.map(x => x.why + ' (' + x.where + ')').join('; '),
+    plain: reasons.map(x => x.plain + (x.match ? ' (' + String(x.match).replace(/\s+/g, ' ').replace(/\s*\x28$/, '').trim() + ')' : '')).join('; ') };
 }
 
 // PURE — the same rules against plain wording (a row's title / problem / first step). Used by "Decide for me".
