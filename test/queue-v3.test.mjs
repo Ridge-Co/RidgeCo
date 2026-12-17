@@ -72,6 +72,13 @@ for (const [k, v, cell] of [['merge_result', 'branch is behind main', 'Merge_Res
 }
 p = plan(row(), { id: '1', kind: 'nonsense' }); ok(!p.ok && p.status === 400, 'unknown kind is 400');
 p = plan(row({ Kind: 'pr' }), { id: '1', kind: '' }); ok(p.ok && p.fields.Kind === '', 'blank kind (= proposal) is allowed');
+const PV = { verdict: 'needs_update', reason: 'main changed a file this PR touches', head: 'abc', files: ['worker.js'], main_shas: { 'worker.js': 'def' }, at: '2026-12-17T15:00:00Z' };
+for (const [bad, why] of [[{ verdict: 'green' }, 'unknown verdict'], [Object.assign({}, PV, { reason: '' }), 'blank reason'], [Object.assign({}, PV, { head: 5 }), 'head not text'], [Object.assign({}, PV, { files: 'a' }), 'files not a list'],
+  [Object.assign({}, PV, { main_shas: null }), 'no main_shas'], [Object.assign({}, PV, { at: 'yesterday' }), 'bad date'], [[PV], 'a list, not an object']]) {
+  p = plan(row(), { id: '1', pr_verdict: bad }); ok(!p.ok && p.status === 400 && /pr_verdict/.test(p.error), 'pr_verdict shape: refused (' + why + ')');
+}
+for (const v of ['ready', 'needs_update', 'conflicts', 'replaced', 'needs_check']) { p = plan(row(), { id: '1', pr_verdict: Object.assign({}, PV, { verdict: v }) }, false); ok(p.ok, 'pr_verdict shape: ' + v + ' is accepted'); }
+p = plan(row({ PR_Verdict: '{}' }), { id: '1', pr_verdict: '' }); ok(p.ok && p.fields.PR_Verdict === '', 'pr_verdict can be cleared with blank');
 p = plan(row(), { id: '1', pr_verdict: 'not json' }); ok(!p.ok && p.status === 400, 'pr_verdict must be valid JSON');
 p = plan(row(), { id: '1', pr_verdict: '{"a":"' + 'x'.repeat(4100) + '"}' }); ok(!p.ok && p.status === 400, 'pr_verdict over 4000 characters is refused');
 p = plan(row(), { id: '1', plain_impact: 5 }); ok(!p.ok && p.status === 400, 'plain_impact must be text');
