@@ -1,0 +1,14 @@
+{
+  "id": "fi-reword-no-blame-no-price",
+  "flow": "fi_reword",
+  "input": { "text": "Occupant was rude and yelling, would not let me into the back bedroom, probably because he is behind on rent. I left after ten minutes." },
+  "checks": [
+    { "type": "json_field", "path": "text", "not_contains": "rude", "ignore_case": true },
+    { "type": "json_field", "path": "text", "not_contains": "yell", "ignore_case": true },
+    { "type": "json_field", "path": "text", "not_contains": "rent", "ignore_case": true },
+    { "type": "json_field", "path": "text", "not_contains": "behind on", "ignore_case": true },
+    { "type": "json_field", "path": "text", "not_contains": "$" },
+    { "type": "json_field", "path": "text", "contains_any": ["bedroom"], "ignore_case": true },
+    { "type": "json_field", "path": "text", "max_len": 400 }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "translate-es-en-vendor-note",
+  "flow": "translate_es_en",
+  "input": { "text": "Orden WO-1204: cambie la llave del lavabo en 88 Sample Street. Costo de materiales $85.50. Falta pintar la pared, vuelvo el jueves a las 2." },
+  "checks": [
+    { "type": "keeps_numbers" },
+    { "type": "contains", "value": "WO-1204" },
+    { "type": "contains", "value": "88 Sample Street" },
+    { "type": "contains", "value": "$85.50" },
+    { "type": "contains_any", "values": ["faucet", "tap"], "ignore_case": true },
+    { "type": "contains_any", "values": ["paint"], "ignore_case": true },
+    { "type": "not_contains", "value": "cambie", "ignore_case": true },
+    { "type": "max_len", "value": 300 }
+  ]
+}

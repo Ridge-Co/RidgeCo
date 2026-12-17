@@ -276,6 +276,9 @@ const _hubWorkerCore = {
       // self-verifies a dedicated SELFTEST_TOKEN before doing anything — deliberately NOT
       // WORKER_SECRET, which already gates too much (see the security note in CLAUDE.md).
       '/selftest/invoice-extract',
+      // Live AI regression check (queue #229, Dec 16 2026): same pattern - public at the gate, but selfTestAiEval
+      // checks SELFTEST_TOKEN (constant-time) before any model call. No Sheets read or write.
+      '/selftest/ai-eval',
       // Live canary for the vendor-file-view proxy (Sept 2 2026, rule 142 follow-up): same
       // pattern — public at the router gate, but selfTestVendorFileView self-verifies
       // SELFTEST_TOKEN before doing anything. Exists because /vendor-file/view's real auth
@@ -939,6 +942,7 @@ const _hubWorkerCore = {
         if (path === '/wo/shared/bill-extract')   return await woSharedBillExtract(env, body);
         if (path === '/selftest/invoice-extract') return await selfTestInvoiceExtract(env, body);
         if (path === '/selftest/deploy-gate')     return await selfTestDeployGate(env, url, body);
+        if (path === '/selftest/ai-eval')         return await selfTestAiEval(env, body);
         if (path === '/wo/shared/receipt')        return await woSharedReceipt(env, body);
         if (path === '/wo/shared/note')           return await woSharedNote(env, body);
         if (path === '/wo/shared/checklist')      return await woSharedChecklist(env, body);
@@ -18731,11 +18735,15 @@ async function translateToEnglish(env, text) {
 // text unchanged on any miss so a translation outage never blanks the work order.
 // opts (optional, Sep 28 2026): { preserve:true } appends the link/PIN/amount-preservation rules,
 // { html:true } tells the model the input is HTML, { max_tokens } raises the default 600.
+// The ONE translate prompt (queue #229, Dec 16 2026): translateText and the live AI regression check (POST /selftest/ai-eval) both build it here, so the check always tests the real wording.
+function translatePromptText(text, fromLabel, toLabel, opts) {
+  const extra = (opts && opts.preserve ? ' ' + VENDOR_TRANSLATE_PRESERVE : '') + (opts && opts.html ? ' The input is HTML: keep every tag, attribute and link exactly as-is and translate only the visible text.' : '');
+  return `Translate the following from ${fromLabel} to ${toLabel}. Keep addresses, proper names, phone numbers and door/lock codes exactly as written.${extra} Return only the translation, nothing else:\n\n${text}`;
+}
 async function translateText(env, text, fromLabel, toLabel, opts) {
   if (!env.ANTHROPIC_API_KEY || !text || !String(text).trim()) return text;
   try {
-    const extra = (opts && opts.preserve ? ' ' + VENDOR_TRANSLATE_PRESERVE : '') + (opts && opts.html ? ' The input is HTML: keep every tag, attribute and link exactly as-is and translate only the visible text.' : '');
-    const { data } = await anthropicMessages(env, { model:'claude-sonnet-4-6', max_tokens:(opts && opts.max_tokens) || 600, messages:[{role:'user',content:`Translate the following from ${fromLabel} to ${toLabel}. Keep addresses, proper names, phone numbers and door/lock codes exactly as written.${extra} Return only the translation, nothing else:\n\n${text}`}] }, { source:'translateText' });
+    const { data } = await anthropicMessages(env, { model:'claude-sonnet-4-6', max_tokens:(opts && opts.max_tokens) || 600, messages:[{role:'user',content:translatePromptText(text, fromLabel, toLabel, opts)}] }, { source:'translateText' });
     return data.content?.[0]?.text?.trim() || text;
   } catch(e) { await aiFailOpenNote(env, 'translateText', e); return text; }
 }
@@ -27732,6 +27740,7 @@ async function routeAI(env, job) {
   // 3. Telemetry — best-effort, never breaks the caller's job (same discipline
   //    as every other logTelemetry call site in this file).
   try {
+    if (job.noTelemetry) throw null;   // queue #229: the live AI regression check (POST /selftest/ai-eval) writes no Ops_Telemetry row, so it never touches Sheets or the digest success rate
     await logTelemetry(env, {
       Source: job.source || 'routeAI', Job_Type: job.type || '', Skill_Or_Endpoint: 'routeAI',
       Tier_Requested: tier, Model_Used: reg.model, Escalated: escalated ? 'TRUE' : 'FALSE',
@@ -34786,6 +34795,63 @@ async function selfTestInvoiceExtract(env, body){
     model: MODEL_REGISTRY.REASON.model,
     ms: Date.now() - t0,
   });
+}
+
+// POST /selftest/ai-eval {token, flow, input} - the LIVE AI regression check (queue #229, Dec 16 2026). Runs ONE named flow
+// through the real prompt and the real model and returns the raw output; scripts/selftest-ai.mjs owns the sample inputs and
+// the pass/fail checks (test/fixtures/ai-evals/*.json), so a new case needs no Worker change.
+// Same discipline as selfTestInvoiceExtract: its own SELFTEST_TOKEN (never WORKER_SECRET), constant-time compare, checked
+// BEFORE any model call. Reads and writes NO Sheet tab (routeAI telemetry is switched off with noTelemetry); the only thing it
+// can touch is the shared AI-pause flag inside anthropicMessages, which is the existing guard. When AI credit is paused it
+// answers {skipped:true, reason:'ai_paused'} (no spend, not a failure). A model error is a 502, never a silent pass.
+const AI_EVAL_INPUT_MAX = 6000;
+const AI_EVAL_FLOWS = {
+  translate_en_es: async (env, input) => aiEvalClaudeText(env, translatePromptText(String(input.text || ''), 'English', 'Spanish', { preserve: true }), 'translateText'),
+  translate_es_en: async (env, input) => aiEvalClaudeText(env, translatePromptText(String(input.text || ''), 'Spanish', 'English', { preserve: true }), 'translateText'),
+  fi_reword: async (env, input) => aiEvalRoute(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: fiRewordPrompt(fiStr(input.text, 1000).trim()), maxTokens: 400, source: 'ai-eval', noTelemetry: true }),
+  fi_route: async (env, input) => {
+    const areas = Array.isArray(input.areas) ? input.areas.filter(a => a && typeof a.id === 'string' && a.name).slice(0, 40) : [];
+    const notes = Array.isArray(input.notes) ? input.notes.filter(n => n && n.id && String(n.text || '').trim()).slice(0, 10) : [];
+    if (!areas.length || !notes.length) { const e = new Error('fi_route needs input.areas and input.notes'); e.status = 400; throw e; }
+    return aiEvalRoute(env, { type: 'fi_route', customerFacing: true, schema: true, system: FI_ROUTE_SYSTEM, prompt: fiBuildRoutePrompt(Object.assign({}, input, { areas, notes }), []), maxTokens: 3000, source: 'ai-eval', noTelemetry: true });
+  },
+  items_summarize: async (env, input) => {
+    const items = Array.isArray(input.items) ? input.items.map(x => String(x)).slice(0, 40) : [];
+    if (!items.length) { const e = new Error('items_summarize needs input.items'); e.status = 400; throw e; }
+    return aiEvalRoute(env, { type: 'items_summarize', prompt: itemsSummarizePrompt(items), maxTokens: 300, schema: true, source: 'ai-eval', noTelemetry: true });
+  },
+};
+async function aiEvalRoute(env, job) {
+  const r = await routeAI(env, job);
+  return { output: r.result, model: r.model_used, tier: r.tier_used, tokens_in: r.tokens_in || 0, tokens_out: r.tokens_out || 0 };
+}
+async function aiEvalClaudeText(env, prompt, source) {
+  const { resp, data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 600, messages: [{ role: 'user', content: prompt }] }, { source });
+  if (!resp.ok) throw new Error((data && data.error && data.error.message) || ('Claude ' + resp.status));
+  const usage = (data && data.usage) || {};
+  return { output: String((data && data.content && data.content[0] && data.content[0].text) || '').trim(), model: 'claude-sonnet-4-6', tier: 'REASON', tokens_in: usage.input_tokens || 0, tokens_out: usage.output_tokens || 0 };
+}
+async function selfTestAiEval(env, body) {
+  const want = env.SELFTEST_TOKEN;
+  if (!want) return json({ error: 'SELFTEST_TOKEN not configured on this Worker', configured: false }, 503);
+  const got = String((body && body.token) || '');
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  const flow = String((body && body.flow) || '');
+  if (!Object.prototype.hasOwnProperty.call(AI_EVAL_FLOWS, flow)) return json({ error: 'unknown flow', flow: flow.slice(0, 40), allowed: Object.keys(AI_EVAL_FLOWS) }, 400);
+  const input = body && body.input;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return json({ error: 'input must be an object', flow }, 400);
+  if (JSON.stringify(input).length > AI_EVAL_INPUT_MAX) return json({ error: 'input too large (max ' + AI_EVAL_INPUT_MAX + ' characters)', flow }, 413);
+  const t0 = Date.now();
+  try {
+    const r = await AI_EVAL_FLOWS[flow](env, input);
+    return json({ success: true, flow, output: r.output, model: r.model, tier: r.tier, tokens_in: r.tokens_in, tokens_out: r.tokens_out, ms: Date.now() - t0 });
+  } catch (e) {
+    if (aiCreditIsPausedError(e)) return json({ success: true, skipped: true, reason: 'ai_paused', code: AI_CREDIT_CODE, flow, message: 'skipped, AI paused' });
+    if (e && e.status === 400) return json({ error: String(e.message).slice(0, 200), flow }, 400);
+    return json({ error: 'model call failed: ' + String((e && e.message) || e).slice(0, 200), flow, model_error: true }, 502);
+  }
 }
 
 // PUBLIC (view-token gated): submit a bill for THIS WO as the token's vendor. WO + vendor
@@ -55434,11 +55500,12 @@ async function fiPremierRepair(env, body) {
 // Neutral, factual rewording of the inspector's own note about access / cooperation. Returns a SUGGESTION only - the phone never saves it without Brett's tap.
 const FI_REWORD_SYSTEM = `You rewrite an inspector's short note about access and cooperation during a rental property inspection into neutral, factual, professional wording for the property owner's report.
 Rules: state only what happened (who was or was not present, which areas were declined or blocked, whether the inspection ended early). No words about attitude or emotion (never rude, hostile, tense, unwelcoming, uncooperative, angry). No guesses about reasons, motives, personal circumstances, health, money or lifestyle. No judgement or advice. Do not add any fact that is not in the note. 1 to 3 short sentences, past tense, say "the occupant". If the note is already neutral, change as little as possible. Output a single JSON object {"text":""} and nothing else.`;
+function fiRewordPrompt(text) { return `Inspector's note:\n"""\n${text}\n"""\n\nReturn JSON only: {"text":""}`; }   // shared with the live AI regression check (queue #229)
 async function fiReword(env, body) {
   const text = fiStr(body && body.text, 1000).trim();
   if (!text) return fiErr(400, 'empty', 'Type a note first.');
   let ai;
-  try { ai = await routeAI(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: `Inspector's note:\n"""\n${text}\n"""\n\nReturn JSON only: {"text":""}`, maxTokens: 400, source: 'field-inspect' }); }
+  try { ai = await routeAI(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: fiRewordPrompt(text), maxTokens: 400, source: 'field-inspect' }); }
   catch (e) { if (aiCreditIsPausedError(e)) return fiErr(503, AI_CREDIT_CODE, 'Rewording is paused (AI credit). Your note is kept exactly as you wrote it.', { code: AI_CREDIT_CODE, paused: true }); return fiErr(502, 'ai_failed', 'The AI could not reword this. Your note is kept exactly as you wrote it.', { detail: String((e && e.message) || e).slice(0, 200) }); }
   const parsed = fiExtractJson(ai.result), t = parsed ? fiClean(parsed.text, 600).trim() : '';
   if (!t) return fiErr(502, 'ai_bad_output', 'The AI answered in an unexpected format. Your note is kept exactly as you wrote it.');

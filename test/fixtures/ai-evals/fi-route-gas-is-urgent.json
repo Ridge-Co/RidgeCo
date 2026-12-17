@@ -1,0 +1,14 @@
+{
+  "id": "fi-route-gas-is-urgent",
+  "flow": "fi_route",
+  "input": {
+    "address": "12 Sample Court, Testville",
+    "inspection_type": "periodic",
+    "areas": [ { "id": "area_kitchen", "name": "Kitchen" }, { "id": "area_hall", "name": "Hallway" } ],
+    "notes": [ { "id": "n1", "text": "In the kitchen there is a strong smell of gas near the stove, right by the burners. Tenant says it has been there since yesterday." } ]
+  },
+  "checks": [
+    { "type": "json_field", "path": "issues[*].severity", "includes": "urgent" },
+    { "type": "json_field", "path": "issues[*].area_id", "includes": "area_kitchen" }
+  ]
+}
