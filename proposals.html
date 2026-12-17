@@ -337,8 +337,8 @@ function groupOf(x){
     const sn=ms(x.Snooze_Until);
     if(Number.isFinite(sn)&&sn<=now){            // snooze is up: it comes back once the Optimizer has re-checked it against builds since
       const v=String(x.Scout_Verdict||'').toLowerCase(), graceOver=(now-sn)>RECHECK_GRACE_DAYS*86400000;
-      if(v) x._back='Back from snooze. Re-checked: '+v;
-      else if(graceOver) x._back='Back from snooze. Not re-checked yet';
+      const sn2=String(x.Scout_Note||'').trim();
+      if(v||graceOver) x._back=sn2?'Back from snooze: '+sn2:'Back from snooze';
       else { x._wait=true; return 'snoozedlist'; }
     }
     return 'review';
