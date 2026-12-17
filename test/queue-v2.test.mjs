@@ -158,7 +158,8 @@ ok(p.ok && p.from === 'review' && p.to === 'approved' && p.fields.Status === 'gr
 eq(p.fields.Risk_Class, 'SAFE', 'AUTO ("Decide for me") stores SAFE');
 ok(/^\d{4}-.* \| Brett \| review -> approved \| /.test(p.log) && p.fields.Stage_Log === p.log, 'the change is appended to Stage_Log with who and when');
 p = plan(row({ Status: 'proposed', Title: 'TEST-Fix the invoice total on deposits' }), { id: '1', stage: 'approved', risk_class: 'AUTO' });
-ok(p.ok && p.fields.Risk_Class === 'GATED' && /invoice/i.test(p.risk_reason), '"Decide for me" stores GATED when the title mentions invoices, and says why');
+// Queue v3 (Dec 17 2026, on purpose): wording no longer decides risk; the diff guard on the built change does.
+ok(p.ok && p.fields.Risk_Class === 'SAFE' && p.risk_reason === 'default safe', 'AUTO stores SAFE even when the title mentions invoices (wording no longer decides), reason "default safe"');
 p = plan(R.review, { id: '1', stage: 'approved' });
 eq(p.fields.Risk_Class, 'GATED', 'approving with no risk chosen at all is GATED (fail-closed)');
 p = plan(R.approved, { id: '1', stage: 'queued' });
