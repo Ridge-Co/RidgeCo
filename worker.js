@@ -36258,8 +36258,7 @@ async function getAccessToken2(env) {
   const claim = b64url(JSON.stringify({ iss: p.email, scope: 'https://www.googleapis.com/auth/spreadsheets.readonly', aud: 'https://oauth2.googleapis.com/token', exp: now + 3600, iat: now }));
   const sigInput = `${header}.${claim}`, key = await importPrivateKey(p.pem);
   const jwt = `${sigInput}.${await signRS256(sigInput, key)}`;
-  const resp = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}` });
-  const data = await resp.json();
+  const { data } = await googleTokenPost(`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`, 'Google auth (second Sheets account)');   // Dec 17 2026: retries a transient blip
   if (!data.access_token) throw new Error('Google would not sign in the second account: ' + (data.error_description || data.error || 'no token returned'));
   __sheetsToken2 = { key: p.email, token: data.access_token, exp: now + 3600 };
   return data.access_token;
