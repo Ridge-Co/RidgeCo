@@ -29637,18 +29637,19 @@ function queueRiskGuard(input) {
     // a whole-PR diff: split per file (so docs and HTML text can be skipped); no file headers = one unnamed chunk read as code
     const parts = String(inp.diff).split(/^diff --git /m).filter(x => x.trim());
     for (const part of parts) {
-      const m = /^a\/(\S+) b\/(\S+)/.exec(part), name = m ? m[2] : '';
+      const m0 = /^a\/(\S+) b\/(\S+)/.exec(part), name = m0 ? m0[2] : '';
       if (name && isDoc(name)) continue;
       for (const rule of QUEUE_RISK_RULES) {
         if (name && rule.path.test(name)) add(rule, 'file ' + name);
-        else if (hits(rule, changedOf(part), name ? isHtml(name) : false)) add(rule, 'changed lines');
+        else { const m = hits(rule, changedOf(part), name ? isHtml(name) : false); if (m) add(rule, name ? 'changed lines in ' + name : 'changed lines', m); }
       }
+      if (name === 'worker.js') { const r = routeLine(changedOf(part)); if (r) add(QUEUE_RISK_RULES.find(x => x.key === 'auth'), 'changed lines in worker.js', r.slice(0, 40)); }
     }
   }
   const unread = files.filter(f => f.patch_missing).map(f => String(f.filename || ''));
-  if (unread.length) reasons.push({ rule: 'unreadable', why: 'the change to ' + unread.slice(0, 3).join(', ') + ' is too large to read, so it cannot be cleared', where: 'GitHub left the diff out' });
-  if (inp.truncated) reasons.push({ rule: 'truncated', why: 'the PR changes more files than could be read, so it cannot be cleared', where: 'file list cut off' });
-  if (!files.length && !String(inp.diff || '').trim()) reasons.push({ rule: 'empty', why: 'no changed files or diff were given, so nothing could be cleared', where: 'input' });
+  if (unread.length) reasons.push({ rule: 'unreadable', why: 'the change to ' + unread.slice(0, 3).join(', ') + ' is too large to read, so it cannot be cleared', plain: 'the change to ' + unread.slice(0, 3).join(', ') + ' is too large to read', where: 'GitHub left the diff out', match: '' });
+  if (inp.truncated) reasons.push({ rule: 'truncated', why: 'the PR changes more files than could be read, so it cannot be cleared', plain: 'the PR changes more files than could be read', where: 'file list cut off', match: '' });
+  if (!files.length && !String(inp.diff || '').trim()) reasons.push({ rule: 'empty', why: 'no changed files or diff were given, so nothing could be cleared', plain: 'nothing was given to read', where: 'input', match: '' });
   const lab = String(inp.label || '').toUpperCase();
   const label = lab === 'GATED' ? 'GATED' : 'SAFE';             // blank / AUTO / SAFE = SAFE; only an explicit GATED label gates
   const forced = reasons.length > 0;
