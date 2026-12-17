@@ -29642,7 +29642,7 @@ function queueRiskGuard(input) {
     let m = rule.diff ? test1(rule.diff, raw) : '';
     if (m) return m;
     for (const re of [].concat(rule.diffBare || [])) { m = test1(re, bare); if (m) return m; }
-    if (rule.key === 'money') for (const line of bare.split('\n')) { m = moneyLine(line); if (m) return m; }
+    if (rule.key === 'money') for (const line of bare.split('\n')) { m = moneyLine(line) || neutralLine(line, name); if (m) return m; }
     return '';
   };
   const routeLine = (lines) => codeLines(lines, false).find(t => /^['"`]\/[^'"`]*['"`],?$/.test(t) || /\bpath\s*(?:===?|!==?)\s*['"`]\//.test(t)) || '';
