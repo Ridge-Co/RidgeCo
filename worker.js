@@ -30493,19 +30493,21 @@ const SELFTEST_PROGRESS_KEY = 'selftest_progress';
 // The Notes on that row now name the slice count, summed check time and slowest three checks (queue #271).
 const SELFTEST_SLICE_MS = 30 * 1000;
 const SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;   // do not START the golden checks with less than this left in the slice
-async function selftestReadProgress(env) {
-  const raw = schedCell(await schedReadConfigRows(env, true), SELFTEST_PROGRESS_KEY).trim();   // fresh read: sheetsRequest caches tab reads
+async function selftestReadProgress(env, key) {
+  key = key || SELFTEST_PROGRESS_KEY;   // queue #57: the deploy gate passes its own key; the daily run passes none and is unchanged
+  const raw = schedCell(await schedReadConfigRows(env, true), key).trim();   // fresh read: sheetsRequest caches tab reads
   if (!raw) return null;
   try { return JSON.parse(raw); }
-  catch (e) { throw new Error(`Config row ${SELFTEST_PROGRESS_KEY} is not valid JSON (${schedErrText(e)}); delete that row to restart today's self-test`); }
+  catch (e) { throw new Error(`Config row ${key} is not valid JSON (${schedErrText(e)}); delete that row to restart the self-test`); }
 }
-async function selftestWriteProgress(env, prog) {
+async function selftestWriteProgress(env, prog, key) {
+  key = key || SELFTEST_PROGRESS_KEY;
   const value = JSON.stringify(prog);
   const rows = await schedReadConfigRows(env, true);
-  const idx = schedFindRow(rows, SELFTEST_PROGRESS_KEY);
+  const idx = schedFindRow(rows, key);
   if (idx >= 0) await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: [{ range: `Config!B${idx + 1}`, values: [[value]] }] });
-  else await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [[SELFTEST_PROGRESS_KEY, value]] });
-  if (schedCell(await schedReadConfigRows(env, true), SELFTEST_PROGRESS_KEY) !== value) throw new Error('the self-test progress write did not land (the Config cell does not hold what was written)');
+  else await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [[key, value]] });
+  if (schedCell(await schedReadConfigRows(env, true), key) !== value) throw new Error('the self-test progress write did not land (the Config cell does not hold what was written)');
 }
 // opts (tests): sliceMs, checks, runOne(check), golden(), now(), progress { read, write }
 async function selftestRunSlice(env, today, opts) {
