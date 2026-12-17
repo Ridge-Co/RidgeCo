@@ -1426,6 +1426,7 @@ const _hubWorkerCore = {
         if (path === '/str/c/mark')                return await strCleanerMark(env, body);
         if (path === '/str/c/offer')               return await strOfferRespond(env, body);
         if (path === '/str/c/cancel')              return await strCleanerCancel(env, body);
+        if (path.startsWith('/crew/admin/'))      return await crewAdmin(env, 'POST', path, body, callerRole);
         if (path === '/str/admin/cleaner/save')    return await strAdminCleanerSave(env, body);
         if (path === '/str/admin/cleaner/new-link') return await strAdminNewLink(env, body);
         if (path === '/str/admin/config')          return await strAdminConfig(env, body);
