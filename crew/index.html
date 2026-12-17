@@ -94,7 +94,7 @@ var Q = new URLSearchParams(location.search);
 var WORKER = /^https:\/\/maintenance-hub-staging\.[a-z0-9-]+\.workers\.dev$/.test(Q.get('api') || '') ? Q.get('api') : 'https://maintenance-hub.brett-2f8.workers.dev';
 var K = Q.get('k') || '';
 var CACHE_KEY = 'crew_page_v1_' + K.slice(-8);
-var S = { data: null, tab: 'today', site: 0, err: '', fatal: false, offlineAt: '', codes: null, codesTimer: null };
+var S = { q: '', data: null, tab: 'today', site: 0, err: '', fatal: false, offlineAt: '', codes: null, codesTimer: null };
 
 function esc(s){ return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 function $(id){ return document.getElementById(id); }
