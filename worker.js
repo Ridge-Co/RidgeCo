@@ -1886,6 +1886,14 @@ async function crewPublic(request, env, url) {
       pg.is_cleaner = !!r.person.str_cleaner_id;
       return json(Object.assign(pg, { today, server_time: new Date().toISOString(), warnings }));
     }
+    if (request.method === 'POST' && path === '/crew/c/stock') {   // Phase 1b: a count or "refilled from backup" tap
+      const pj = await safeJson(request); if (!pj.ok) return json({ ok: false, error: 'bad_json', message: 'The request could not be read.' }, 400);
+      const body = pj.body || {};
+      const r = await crewResolve(env, body.k, false); if (!r) return CREW_BAD_LINK();
+      const j = await crewCall(env, 'internal', '/internal/stock', { person_id: r.person.id, site_id: String(body.site_id || ''), item_id: String(body.item_id || ''), action: String(body.action || ''), value: body.value });
+      if (j.alert) { await crewStockAlert(env, j.alert); delete j.alert; }
+      return crewOut(j);
+    }
     if (request.method === 'POST' && (path === '/crew/c/pin' || path === '/crew/c/codes')) {
       const pj = await safeJson(request); if (!pj.ok) return json({ ok: false, error: 'bad_json', message: 'The request could not be read.' }, 400);
       const body = pj.body || {};
