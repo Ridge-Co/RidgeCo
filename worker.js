@@ -29559,22 +29559,53 @@ const QUEUE_RISK_RULES = [
 // PURE — classify a PR by its changed file paths and changed lines. Anything a rule hits is FORCED to GATED with the reason stated;
 // a SAFE label never overrides that. Fail-closed: nothing to read, or a code file whose diff GitHub left out, is GATED too.
 // input: { files: ['a.js', …] or [{ filename, patch, patch_missing }], diff: 'unified diff text', label: 'SAFE' | 'GATED' }
+// Queue v3: the label alone no longer matters when it is blank (queue rows default SAFE); the hit rules still force GATED.
 function queueRiskGuard(input) {
   const inp = input || {}, reasons = [], seen = new Set();
   const add = (rule, where) => { if (!seen.has(rule.key)) { seen.add(rule.key); reasons.push({ rule: rule.key, why: rule.why, where }); } };
-  const changedLines = (t) => {
+  const isDoc = (name) => /\.(md|txt)$/i.test(name) || /(^|\/)(test|tests|context|docs)\//i.test(name);
+  const isHtml = (name) => /\.html?$/i.test(name);
+  // changed (+ / -) lines of one file's patch; text that is not a diff at all is read whole (never skipped)
+  const changedOf = (t) => {
     const all = String(t || '').split('\n'), ch = all.filter(l => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l));
-    return (ch.length ? ch : all).join('\n');             // text that is not a diff at all is read whole (never skipped)
+    return (ch.length ? ch.map(l => l.slice(1)) : all);
+  };
+  const looksLikeCode = (l) => /[;\x7b\x7d]|=>|\w\x28|\b(await|const|let|var|return|function)\b|\s[-+*\/]?=(?![=>])\s/.test(l);
+  // drop comment lines and, for HTML, plain text/label lines; strip trailing // comments
+  const codeLines = (lines, html) => lines.map(l => l.replace(/\s\/\/\s.*$/, '')).filter(l => {
+    const t = l.trim();
+    if (!t) return false;
+    if (/^(\/\/|\/\*|\*|<!--)/.test(t)) return false;
+    if (html && !looksLikeCode(t)) return false;
+    return true;
+  });
+  const blankStrings = (s) => s.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, '""');
+  const hits = (rule, lines, html) => {
+    const raw = codeLines(lines, html).join('\n');
+    if (rule.diff && rule.diff.test(raw)) return true;
+    return !!(rule.diffBare && rule.diffBare.test(blankStrings(raw)));
   };
   const files = (Array.isArray(inp.files) ? inp.files : []).map(f => (typeof f === 'string' ? { filename: f } : (f || {})));
   for (const f of files) {
     const name = String(f.filename || f.path || '');
+    if (isDoc(name)) continue;                                  // notes, docs and tests never change what the Hub does
     for (const rule of QUEUE_RISK_RULES) {
       if (rule.path.test(name)) add(rule, 'file ' + name);
-      else if (f.patch && rule.diff.test(changedLines(f.patch))) add(rule, 'changed lines in ' + name);
+      else if (f.patch && hits(rule, changedOf(f.patch), isHtml(name))) add(rule, 'changed lines in ' + name);
     }
   }
-  if (String(inp.diff || '').trim()) { const cl = changedLines(inp.diff); for (const rule of QUEUE_RISK_RULES) if (rule.diff.test(cl)) add(rule, 'changed lines'); }
+  if (String(inp.diff || '').trim()) {
+    // a whole-PR diff: split per file (so docs and HTML text can be skipped); no file headers = one unnamed chunk read as code
+    const parts = String(inp.diff).split(/^diff --git /m).filter(x => x.trim());
+    for (const part of parts) {
+      const m = /^a\/(\S+) b\/(\S+)/.exec(part), name = m ? m[2] : '';
+      if (name && isDoc(name)) continue;
+      for (const rule of QUEUE_RISK_RULES) {
+        if (name && rule.path.test(name)) add(rule, 'file ' + name);
+        else if (hits(rule, changedOf(part), name ? isHtml(name) : false)) add(rule, 'changed lines');
+      }
+    }
+  }
   const unread = files.filter(f => f.patch_missing).map(f => String(f.filename || ''));
   if (unread.length) reasons.push({ rule: 'unreadable', why: 'the change to ' + unread.slice(0, 3).join(', ') + ' is too large to read, so it cannot be cleared', where: 'GitHub left the diff out' });
   if (inp.truncated) reasons.push({ rule: 'truncated', why: 'the PR changes more files than could be read, so it cannot be cleared', where: 'file list cut off' });
