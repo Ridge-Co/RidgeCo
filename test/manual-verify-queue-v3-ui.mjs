@@ -174,7 +174,7 @@ const counts = (page) => page.locator('.layout .main .grp .count').allTextConten
     ok(/What changes when you merge:/.test(await m106.locator('.impact').textContent()) && /Invoices will subtract a deposit/.test(await m106.locator('.impact').textContent()), 'a merge card leads with "What changes when you merge:" and the plain impact');
     ok(/Gated: It changes how invoice totals are worked out/.test(await m106.textContent()) && !/Touches money/.test(await m106.textContent()), 'a GATED merge card says the recorded reason');
     await m106.locator('.ctitle').tap();
-    ok(/Check passed: Checks passed and nothing else/.test(await m106.locator('.detail').textContent()) && (await m106.locator('.detail a.btn', { hasText: 'Open PR' }).getAttribute('href')) === 'https://github.com/Ridge-Co/RidgeCo/pull/571', 'the detail shows the check result and Open PR is a small secondary link');
+    ok(/Checked: ready to merge\. Checks passed and nothing else/.test(await m106.locator('.detail').textContent()) && (await m106.locator('.detail a.btn', { hasText: 'Open PR' }).getAttribute('href')) === 'https://github.com/Ridge-Co/RidgeCo/pull/571', 'the detail shows the check result and Open PR is a small secondary link');
     await m106.locator('.ctitle').tap();
     await m106.locator('.iact [data-act=merge]').tap();
     await page.waitForFunction(() => /Merge requested — merges within about 15 minutes if the check is still green/.test(document.querySelector('.layout .main .item[data-id="106"]').textContent));
