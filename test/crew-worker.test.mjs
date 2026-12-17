@@ -10,7 +10,12 @@ import crypto from 'node:crypto';
 let pass = 0, fail = 0; const t = (n, c, x) => { if (c) pass++; else { fail++; console.log('FAIL:', n, x === undefined ? '' : JSON.stringify(x).slice(0, 400)); } };
 const store = new CrewStore(makeState(), {});
 const ns = { idFromName: (n) => n, get: () => ({ fetch: (url, init) => store.fetch(new Request(url, init)) }) };
-const env = Object.assign({}, worldEnv, { CREW_STORE: ns });
+// A stand-in Tasks store: the first add into a list says the list does not exist (the summary must still get the item in, with no list).
+const taskAdds = []; let listExists = false;
+const tasksNs = { idFromName: (n) => n, get: () => ({ fetch: async (url, init) => { const b = JSON.parse(init.body || '{}'); taskAdds.push({ url, mode: new Headers(init.headers).get('X-Tasks-Mode'), b });
+  if (b.list && !listExists) return new Response(JSON.stringify({ ok: false, error: 'no list named ' + b.list }), { status: 400 });
+  return new Response(JSON.stringify({ ok: true, id: 'TASK' + taskAdds.length }), { status: 200 }); } }) };
+const env = Object.assign({}, worldEnv, { CREW_STORE: ns, TASKS_STORE: tasksNs });
 const BASE = 'https://maintenance-hub.brett-2f8.workers.dev';
 const go = async (e, method, path, { headers = {}, body } = {}) => {
   const res = await worker.fetch(new Request(BASE + path, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined }), e, { waitUntil() {} });
