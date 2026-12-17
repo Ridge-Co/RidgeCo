@@ -26,7 +26,7 @@ export const VIEWPORTS = [
   { name: '1920', width: 1920, height: 1080, mobile: false },
 ];
 // Pages people outside the company use (vendors, tenants, owners, customers): nothing under 13px. Everything else: 12px.
-export const PORTAL_PAGES = new Set(['vendor.html', 'tenant.html', 'owner.html', 'wo.html', 'vendor-setup.html', 'cleaner.html',
+export const PORTAL_PAGES = new Set(['vendor.html', 'tenant.html', 'owner.html', 'wo.html', 'vendor-setup.html', 'cleaner.html', 'crew/index.html',
   'submit.html', 'fix-check.html', 'rsvp.html', 'owner-submit.html', 'owner-setup.html', 'owner-onboard.html', 'customer.html',
   'scope-proposal.html', 'ar-report.html', 'inspection-report.html', 'inspection-photos.html', 'inspect-book.html', 'inspect-change.html']);
 export const minFontFor = file => (PORTAL_PAGES.has(path.basename(file)) ? 13 : 12);
