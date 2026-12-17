@@ -394,9 +394,24 @@ PR_FILES(700, 'proposals.html', '@@\n+<div>hello</div>');
 S.rows[0].PR_Number = '999';
 r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
 ok(r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: a PR that is not the row\'s own PR never stamps it');
-reset([{ ID: '5', Title: 'x', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '700', Risk_Checked_At: '2026-12-17T15:00:00Z' }, { ID: '6', Title: 'y', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '701' }]);
+S.rows[0].PR_Number = '';
+r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
+ok(r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: a row with a blank PR_Number is never stamped');
+S.rows[0].PR_Number = '700'; delete S.gh['/pulls/700'];
+r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
+ok(r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: if the PR head cannot be read nothing is stamped');
+// GET /ops-queue: risk_checked only while the stamped head is still the PR head
+const mkq = () => reset([{ ID: '5', Title: 'x', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '700', Risk_Checked_At: '2026-12-17T15:00:00Z', Risk_Checked_Head: 'sha700' },
+  { ID: '6', Title: 'y', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '701' }, { ID: '7', Title: 'z', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '702', Risk_Checked_At: '2026-12-17T15:00:00Z', Risk_Checked_Head: 'old' }]);
+mkq(); S.gh['/pulls?state=open&per_page=100&page=1'] = [{ number: 700, head: { sha: 'sha700' } }, { number: 701, head: { sha: 'sha701' } }, { number: 702, head: { sha: 'new' } }];
 r = await L.opsQueueRead({}, new URL('https://x/ops-queue'));
-ok(r.body.queue.find(q => q.ID === '5').risk_checked === true && r.body.queue.find(q => q.ID === '6').risk_checked === false, 'GET /ops-queue returns risk_checked true / false');
+ok(r.body.queue.find(q => q.ID === '5').risk_checked === true && r.body.queue.find(q => q.ID === '6').risk_checked === false && r.body.queue.find(q => q.ID === '7').risk_checked === false, 'GET /ops-queue: risk_checked is true only for a stamped row whose head is still current (a moved head and an unchecked row are false)');
+mkq();
+r = await L.opsQueueRead({}, new URL('https://x/ops-queue'));
+ok(r.body.queue.every(q => q.risk_checked === false), 'GET /ops-queue: if the PR heads cannot be read every risk_checked is false');
+mkq(); S.gh['/pulls?state=open&per_page=100&page=1'] = [{ number: 702, head: { sha: 'old' } }];
+r = await L.opsQueueRead({}, new URL('https://x/ops-queue'));
+ok(r.body.queue.find(q => q.ID === '5').risk_checked === false, 'GET /ops-queue: a PR missing from the open list (head unknown) is false');
 ok((await L.opsQueueRiskCheck({}, { pr: 5 })).status === 400 && (await L.opsQueueRiskCheck({}, { pr_number: 'x' })).status === 400, 'risk-check: unknown fields and bad PR numbers are refused');
 
 // ── 6. sync + deploy check ──────────────────────────────────────────────────────────────────
