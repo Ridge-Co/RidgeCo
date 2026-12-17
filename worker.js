@@ -29797,7 +29797,7 @@ function queueStagePlan(row, req, ctx) {
   if (r.pr_number !== undefined) {
     const p = cleanPrNumber(r.pr_number);
     if (!p) return bad(400, 'pr_number must be a positive integer');
-    if (p !== pr) { fields.PR_Number = p; notes.push('PR #' + p); }
+    if (p !== pr) { fields.PR_Number = p; notes.push('PR #' + p); if (String(row.Risk_Checked_At || row.Risk_Checked_Head || '').trim()) { fields.Risk_Checked_At = ''; fields.Risk_Checked_Head = ''; } }
     pr = p;
   }
   if (r.risk_class !== undefined) {
