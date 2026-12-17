@@ -1990,12 +1990,17 @@ async function schedRunCrewDailySummary(env) {
       }
     }
   } catch (e) { errors.push({ step: 'workday_check', error: String((e && e.message) || e).slice(0, 240) }); }
+  let shop = null;
+  try { shop = await crewPushShopping(env); } catch (e) { errors.push({ step: 'shopping_list', error: String((e && e.message) || e).slice(0, 240) }); }
+  if (shop) shop.errors.forEach(x => errors.push({ step: 'shopping_list', error: x }));
   let pend;
   try { pend = await crewCall(env, 'internal', '/internal/summary-pending', { keys: headsUps.map(h => h.key) }); }
   catch (e) { errors.push({ step: 'read_events', error: String((e && e.message) || e).slice(0, 240) }); await crewFault(env, 'summary', e, 'P2'); return { ok: false, errors }; }
   const fresh = headsUps.filter(h => !(pend.already_sent || []).includes(h.key));
   const events = (pend.events || []).slice();
-  if (errors.length) events.push({ kind: 'page_error', text: 'The summary could not check the cleaning schedule for work days: ' + errors.map(e => e.error).join('; ') });
+  if (errors.length) events.push({ kind: 'page_error', text: 'Crew summary problems: ' + errors.map(e => e.error).join('; ') });
+  if (shop && shop.added) events.push({ kind: 'shop_added', text: shop.added + ' reorder item(s) added to the shopping list in the Tasks app.' });
+  if (shop) shop.notes.forEach(n => events.push({ kind: 'page_error', text: n }));
   const m = crewSummary({ events, headsUps: fresh, today });
   if (!m) return { ok: !errors.length, errors, detail: { skipped: 'nothing to report' } };
   let sent;
