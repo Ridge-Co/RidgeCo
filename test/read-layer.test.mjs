@@ -153,7 +153,7 @@ const makeFT = (batchResp, capture) => new Function(
     () => 'x',
     async () => 'key',
     async () => 'sig',
-    async () => { mints++; return { json: async () => ({ access_token: 'TKN' }) }; }
+    async () => { mints++; return { status: 200, text: async () => JSON.stringify({ access_token: 'TKN' }), json: async () => ({ access_token: 'TKN' }) }; }
   );
   const env = { GOOGLE_SA_EMAIL: 'sa@x', GOOGLE_SA_KEY: 'k' };
   const a = await getAccessToken(env);
