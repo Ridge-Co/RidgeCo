@@ -32359,11 +32359,9 @@ async function gmailAccessToken(env) {
   }
   let lastErr = null, sawDead = false;
   for (const c of candidates) {
-    const resp = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET, refresh_token: c.token, grant_type: 'refresh_token' }),
-    });
-    const data = await resp.json().catch(() => null);   // silent-ok: an unreadable reply is thrown as a refresh failure below
+    let resp, data;   // Dec 17 2026: a refresh can safely be repeated, so a transient blip is retried; all tries failing = an unreadable reply (thrown below as before)
+    try { ({ resp, data } = await googleTokenPost(new URLSearchParams({ client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET, refresh_token: c.token, grant_type: 'refresh_token' }), 'Gmail sign-in')); }
+    catch (e) { resp = { ok: false, status: 0 }; data = { error: 'google_unreachable', error_description: String((e && e.message) || e).slice(0, 200) }; }
     if (resp.ok && data && data.access_token) {
       _gmailTokenCache = { token: data.access_token, at: Date.now(), source: c.source };
       return data.access_token;
