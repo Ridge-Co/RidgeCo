@@ -1,12 +1,15 @@
 # Work awareness phase 2a (Dec 3 2026): when a pull request is closed or merged, delete its touches/<pr>.json from the branch `pr-touches`.
-# Why a second workflow: the pr-touches workflow does not run for conflicted PRs and its open-PR check would fail on a closed one.
-# It uses pull_request_target (so it also runs for PRs from branches that conflict) and therefore checks out `main` ONLY, never the PR's code,
-# and runs nothing from the PR. The only thing it does is: node scripts/wa-publish.mjs --mode append --branch pr-touches --remove touches/<n>.json
-# (plain push with fetch-and-retry, no force). Every normal pr-touches run also prunes files of PRs that are not open, so a missed close self-heals.
+# Why a second workflow: the pr-touches workflow's open-PR check would fail on a closed one.
+# Dec 16 2026: this used `pull_request_target` and never ran once (59 runs, every one "startup_failure"). GitHub's run page says why:
+# "GitHub restricts `pull_request_target` on public repositories by default." The trigger is now plain `pull_request` (closed). Every PR here comes
+# from a branch of this repo, so the run still gets contents: write. Known limit: GitHub does not start `pull_request` runs for a PR that has a
+# merge conflict; that PR's file is removed by the next normal pr-touches run, which prunes files of PRs that are not open (self-heals, as before).
+# It checks out `main` ONLY, never the PR's code, and runs nothing from the PR. The only thing it does is:
+# node scripts/wa-publish.mjs --mode append --branch pr-touches --remove touches/<n>.json (plain push with fetch-and-retry, no force).
 # No timer. Information only: never a required check.
 name: PR touches cleanup
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 concurrency:
   group: pr-touches-${{ github.event.pull_request.number }}

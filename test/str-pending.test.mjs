@@ -62,6 +62,7 @@ function makeWorld(opts) {
     normalizePhone: p => { const d = String(p || '').replace(/\D/g, ''); return d.length === 10 ? '+1' + d : (d.length === 11 && d[0] === '1' ? '+' + d : ''); },
     inspRandToken: n => 'tok' + Math.random().toString(36).slice(2).padEnd(30, 'x'),
     _utf8B64url: s => Buffer.from(s, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+    crewSwitchOn: async () => false, crewForgetStr: async () => null,   // Crew Pages (Dec 17 2026): the crew store lives outside the STR block
     BUILD_VERSION: 'test', PORTAL_BASE: 'https://portal.test', CORS: {},
     fetch: async (url, init) => {
       const method = (init && init.method) || 'GET', body = init && init.body ? JSON.parse(init.body) : null;
@@ -78,7 +79,7 @@ function makeWorld(opts) {
   W.stubs = stubs;
   return W;
 }
-const names = ['fetchConfig', 'fetchTab', 'fetchTabs', 'invalidateTabCache', 'json', 'sheetsRequest', 'ensureColumns', 'addRow', 'updateRow', 'setConfigKey', 'logTelemetry', 'getMessageTemplate', 'smsGatedSend', 'sendSMS', 'gmailSendEmail', 'gmailSendEmailWithAttachment', 'inspCalStaged', 'getCalendarAccessToken', 'inspStrReadIcs', 'inspStrReadGoogle', 'schedStep', 'schedErrText', 'isStaging', 'normalizePhone', 'inspRandToken', '_utf8B64url', 'BUILD_VERSION', 'PORTAL_BASE', 'CORS', 'fetch'];
+const names = ['crewSwitchOn', 'crewForgetStr', 'fetchConfig', 'fetchTab', 'fetchTabs', 'invalidateTabCache', 'json', 'sheetsRequest', 'ensureColumns', 'addRow', 'updateRow', 'setConfigKey', 'logTelemetry', 'getMessageTemplate', 'smsGatedSend', 'sendSMS', 'gmailSendEmail', 'gmailSendEmailWithAttachment', 'inspCalStaged', 'getCalendarAccessToken', 'inspStrReadIcs', 'inspStrReadGoogle', 'schedStep', 'schedErrText', 'isStaging', 'normalizePhone', 'inspRandToken', '_utf8B64url', 'BUILD_VERSION', 'PORTAL_BASE', 'CORS', 'fetch'];
 const exportsList = ['strTick', 'strAdminState', 'strAdminAssign', 'strChangePreview', 'strChangeApply', 'strCleanerMark', 'strBatchSet', 'strMatchCleaner', 'strCleanText', 'strHash', 'strExternalEvents', 'STR_DEFAULT_TEXTS', 'inspEtWallToMs', 'inspEtDate', 'inspAddDays', 'strInSendWindow', 'strOutboxDrain', 'STR_CHANGE_MAX', 'STR_TEXT_MAX', 'STR_TABS', 'strCleanerPage', 'strOfferRespond', 'strCleanerCancel', 'strCleanerIcs', 'strAdminPendingPreview', 'strAdminPendingCreate', 'strAdminPendingCancel', 'strAdminPendingConvert', 'strAdminPendingSendNow', 'strRunDigest', 'strDaysBetween', 'inspStrCleaningKind'];
 let CUR = null; Object.defineProperty(globalThis, '__sheetsFetchCount', { get: () => (CUR ? CUR.sheetCalls : 0), configurable: true });
 function build(W) { CUR = W; const F = new Function(...names, realFns + '\n' + realConsts + '\n' + block + '\nreturn {' + exportsList.join(',') + ', __cold: () => { __strTabsReady = false; }};'); const E = F(...names.map(n => W.stubs[n])); E.W = W; { const c0 = E.__cold; E.__cold = () => { c0(); if (W.warm) W.warm.clear(); }; } return E; }

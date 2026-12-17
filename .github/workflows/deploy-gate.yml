@@ -1,0 +1,78 @@
+name: Deploy gate
+
+# Queue #57 (Dec 16 2026). After worker.js (or wrangler.toml) reaches main and Cloudflare deploys it, run the Hub's own self-test against the
+# freshly deployed production Worker and record GREEN / RED / UNKNOWN. Phase 1 only: it measures and alerts. It never pushes, reverts or deploys.
+# The record is the Deploy_Gate_Log tab (the Rung-2 streak) plus an Ops_Telemetry row (Needs Attention on red) plus the GitHub issue below.
+# NO TIMER HERE (permanent rule: no cron anywhere). It runs when code lands, or by hand from the Actions tab (optional base_url, e.g. staging).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'worker.js'
+      - 'wrangler.toml'
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'Worker base URL to test (blank = production)'
+        required: false
+        default: ''
+
+concurrency:
+  group: deploy-gate
+  cancel-in-progress: true   # a newer push replaces an older gate
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SUMMARY_FILE: ${{ github.workspace }}/../deploy-gate-summary.md
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Run the production self-test against the new deploy
+        id: gate
+        env:
+          SELFTEST_TOKEN: ${{ secrets.SELFTEST_TOKEN }}
+          BASE_URL: ${{ github.event.inputs.base_url }}
+          COMMIT_TIME: ${{ github.event.head_commit.timestamp }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/deploy-gate.mjs
+
+      - name: Close the open "deploy gate" issue after a green run
+        if: success() && github.event.inputs.base_url == ''   # a hand run against staging must not close a production issue
+        run: |
+          set -euo pipefail
+          title='deploy gate: production self-test failed'
+          for n in $(gh issue list --state open --search "in:title \"${title}\"" --json number,title --jq ".[] | select(.title==\"${title}\") | .number"); do
+            gh issue close "$n" --comment "The production self-test passed on run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}."
+          done
+
+      - name: Open or update ONE issue when the gate is red or unknown (never fail silently)
+        if: failure() && github.event.inputs.base_url == ''
+        run: |
+          set -euo pipefail
+          title='deploy gate: production self-test failed'
+          body_file="$(mktemp)"
+          {
+            echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "Commit: ${GITHUB_SHA}"
+            echo
+            cat "$SUMMARY_FILE" 2>/dev/null || echo "(the runner stopped before it wrote a summary; open the run link)"
+          } > "$body_file"
+          existing="$(gh issue list --state open --search "in:title \"${title}\"" --json number,title --jq ".[] | select(.title==\"${title}\") | .number" | head -1)"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file "$body_file"
+          else
+            gh issue create --title "$title" --body-file "$body_file"
+          fi

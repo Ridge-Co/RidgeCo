@@ -5,6 +5,8 @@
 <script src="failure-reporter.js"></script>
 <script src="wo-status.js"></script>
 <script src="vendor-job-order.js"></script>
+<script src="vendor-invoice.js"></script>
+<script src="hub-invoice-v2.js"></script>
 <script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -321,6 +323,8 @@ window.addEventListener('pageshow', function(e){
   @media (max-width: 600px) { .form-grid { grid-template-columns: 1fr; } .stats-row { grid-template-columns: repeat(2, 1fr); } .wo-right { flex-direction: column; gap: 4px; } }
   .w9-open{flex:1 1 140px}
   @media (min-width:700px){.w9-open{flex:0 0 180px}}
+/* Dec 15 2026 (vendor invoice v2): a vendor switched to v2 is billed through the four-step panel; the old bill fields are hidden for them. */
+.hubv2-on > :not(.hubv2-keep) { display: none !important; }
 </style>
 <style id="mobile-input-font">
 /* Ops_Build_Queue #96 (Oct 9 2026): inputs must be >=16px on touch screens or Android/iOS zoom the page on focus. Mouse/desktop density unchanged. */
@@ -862,6 +866,8 @@ window.addEventListener('pageshow', function(e){
       <span id="qbmap-filter-count" style="color:var(--muted);font-size:11px"></span>
     </div>
     <div id="qb-map-body"><div style="color:var(--muted);font-size:12px">Loading…</div></div>
+    <div id="qb-bulk-result"></div>
+    <div id="qb-bulk-bar" style="display:none;position:sticky;bottom:0;z-index:20;background:var(--surface);border:1px solid var(--accent);border-radius:8px;padding:10px 12px;margin-top:10px;box-shadow:0 -2px 10px rgba(0,0,0,.25);gap:8px;flex-wrap:wrap;align-items:center"></div>
   </div>
 
   <div class="page" id="page-devlog">
@@ -957,8 +963,10 @@ window.addEventListener('pageshow', function(e){
         <div class="dl-tool" data-tool="fix-pins" data-kind="careful"><button type="button" class="btn small danger dl-tool-btn" onclick="runAdminTool('fix-pins')">🔑 Fix PINs + Phones</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Standardize phone numbers and replace badly formatted PINs for vendors, owners and tenants.</p><p class="dl-kind careful">Careful: changes live data right away. No preview.</p></div>
         <div class="dl-tool" data-tool="stale-tenants" data-kind="fix"><button type="button" class="btn small dl-tool-btn" onclick="checkStaleTenants(false)">🏠 Check Units for Moved-Out Tenants</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">List units still naming a tenant who left, then clear them if you agree.</p><p class="dl-kind fix">Fixes data. Shows you first, then asks.</p></div>
         <div class="dl-tool" data-tool="migrate-trades" data-kind="fix"><button type="button" class="btn small dl-tool-btn" onclick="migrateTrades(false)">🔧 Update Old Trade Names</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Rename old trade names (like Electric to Electrical) so filters find old jobs.</p><p class="dl-kind fix">Fixes data. Shows you first, then asks.</p></div>
-        <div class="dl-tool" data-tool="dup-properties" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateProperties()">🏢 Find Duplicate Properties</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Spot the same address entered twice. Merging asks first.</p></div>
+        <div class="dl-tool" data-tool="dup-properties" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateProperties()">🏢 Find Duplicate Properties</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Spot the same address entered twice. Preview opens the property's Cleanup tab.</p></div>
         <div class="dl-tool" data-tool="dup-owners" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateOwners()">👤 Find Duplicate Owners</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Spot the same owner entered twice. Merging asks first.</p></div>
+        <div class="dl-tool" data-tool="dup-tenants" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateContacts('tenant',this)">🏠 Find Duplicate Tenants</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Look only: shows tenants who may be entered twice. Nothing is changed.</p></div>
+        <div class="dl-tool" data-tool="dup-vendors" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="checkDuplicateContacts('vendor',this)">🔧 Find Duplicate Vendors</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Look only: shows vendors who may be entered twice. Nothing is changed.</p></div>
         <div class="dl-tool" data-tool="reformat-sheets" data-kind="careful"><button type="button" class="btn small danger dl-tool-btn" onclick="runAdminTool('reformat-sheets')">🗂 Reformat All Sheets</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Fill missing IDs and PINs and standardize phones across the main sheets.</p><p class="dl-kind careful">Careful: changes live data right away. No preview.</p></div>
         <div class="dl-tool" data-tool="share-photos" data-kind="fix"><button type="button" class="btn small dl-tool-btn" onclick="shareAttachments(false)">🖼 Fix Photo/Video Sharing</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Make older job photos and videos open for vendors without a Google login.</p><p class="dl-kind fix">Fixes data. Shows you first, then asks.</p></div>
       </div></div>
@@ -4136,8 +4144,14 @@ function renderSplitCards() {
 function loadSplitReassignRows(woId) {
   Promise.all([
     api('GET', '/time-entries?wo_id=' + encodeURIComponent(woId)).catch(function(){ return []; }),
-    api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(woId)).catch(function(){ return []; }),
+    api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(woId)).catch(function(e){ return { error: (e && e.message) || 'no connection' }; }),
   ]).then(function(results){
+    if (!Array.isArray(results[1])) {   // Dec 15 2026 (invoice v2 validator): a failed bills read is shown, never read as "no bills"
+      var w = document.getElementById('split-reassign-wrap'), rr = document.getElementById('split-reassign-rows');
+      _splitVendorBills = [];
+      if (w && rr) { w.style.display = ''; rr.innerHTML = '<div style="color:var(--danger);font-size:12px;padding:6px 0">Could not read the vendor bills on this job (' + esc((results[1] && results[1].error) || 'unexpected answer') + '). Hours and bills stay on the original work order; close Split and open it again to move them.</div>'; }
+      return;
+    }
     _splitTimeEntries = safeArray(results[0]).filter(function(t){ return t.Active !== 'FALSE'; });
     _splitVendorBills = safeArray(results[1]);
     renderSplitReassignOptions();
@@ -5053,7 +5067,7 @@ function openPropertyDetail(id, tab){
   document.getElementById('pd-body').innerHTML='<div class="loading"><span class="spinner"></span>Loading…</div>';
   pdRenderTabs();
   openModal('modal-prop-detail');
-  pdLoad();
+  return pdLoad();
 }
 function pdLoad(){
   var id=PD.id;
@@ -5321,6 +5335,7 @@ function pdPickerFill(kind){
   var cur=PD.pick[kind] || (kind==='merge' && PD.data.duplicate.of) || '';
   var list=PD.data.candidates.filter(function(c){ return !q || String(c.id)===String(cur) || (c.address+' '+c.city+' #'+c.id).toLowerCase().indexOf(q)>=0; });
   var shown=list.slice(0,40);
+  if(cur && !shown.some(function(c){ return String(c.id)===String(cur); })){ var cc=list.find(function(c){ return String(c.id)===String(cur); }); if(cc) shown.unshift(cc); }
   sel.innerHTML='<option value="">— choose a property —</option>'+shown.map(function(c){
     return '<option value="'+esc(c.id)+'"'+(String(c.id)===String(cur)?' selected':'')+'>#'+esc(c.id)+' · '+esc(c.address)+(c.city?', '+esc(c.city):'')+(c.active?'':' (hidden)')+'</option>';
   }).join('')+(list.length>40 ? '<option value="" disabled>… '+(list.length-40)+' more, keep typing to narrow</option>' : '');
@@ -9867,7 +9882,11 @@ function hubBillHtml(k, woId, wo) {
       esc(String(parseFloat(v.Hourly_Rate) || 0)) + '" data-vtype="' + esc(v.Vendor_Type || 'labor') + '">' + esc(nm) + (String(v.ID) === assigned ? ' (assigned)' : '') + '</option>';
   })).join('');
 
-  return '<div style="margin-top:14px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px" id="hubbill-' + k + '">' +
+  // Dec 15 2026 (vendor invoice v2, hub-invoice-v2.js): the "Waiting on Brett" review cards and v2 flags for this job sit just above this panel,
+  // and a vendor switched to v2 gets the four-step invoice inside it. Mounted once the HTML below is on the page.
+  setTimeout(function() { if (window.HubInvoiceV2) { HubInvoiceV2.mountWO(k, woId, wo); HubInvoiceV2.mountBillPanel(k, woId, wo); } }, 0);
+  return '<div id="hubv2-wo-' + k + '"></div>' +
+    '<div style="margin-top:14px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px" id="hubbill-' + k + '">' +
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
       '<div style="color:var(--muted);font-size:11px;letter-spacing:.1em;text-transform:uppercase">🧾 ENTER A VENDOR BILL</div>' +
       '<button class="btn small" onclick="hubBillToggle(\'' + k + '\')" id="hubbill-toggle-' + k + '" ' +
@@ -9878,10 +9897,11 @@ function hubBillHtml(k, woId, wo) {
     '</div>' +
     '<div id="hubbill-form-' + k + '" style="display:none">' +
 
-      '<div style="margin-bottom:8px">' +
+      '<div style="margin-bottom:8px" class="hubv2-keep">' +
         '<label style="font-size:10px;color:var(--muted);display:block;margin-bottom:3px">BILLING AS</label>' +
         '<select id="hb-vendor-' + k + '" onchange="hubBillVendorChanged(\'' + k + '\')" style="width:100%;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:6px;border-radius:4px;font-family:var(--font);font-size:12px">' + opts + '</select>' +
       '</div>' +
+      '<div id="hubv2-bill-' + k + '" class="hubv2-keep"></div>' +
 
       '<div style="margin-bottom:8px">' +
         '<label style="font-size:10px;color:var(--muted);display:block;margin-bottom:3px">HOW THIS GETS PAID</label>' +
@@ -9956,6 +9976,7 @@ function hubBillToggle(k) {
   if (b) b.textContent = showing ? 'Show' : 'Hide';
   if (showing) { hubBillReadReceipts(k); return; }          // keep what was typed before hiding
   hubBillVendorChanged(k); hubBillRenderReceipts(k); hubBillType(k, hubBillState(k).type);
+  if (window.HubInvoiceV2) HubInvoiceV2.panelShown(k);   // Dec 15 2026: a vendor switched to invoice v2 gets the four-step panel (hub-invoice-v2.js)
 }
 
 // Open the panel and scroll to it, without toggling it shut if it's already open. Called
@@ -10918,6 +10939,10 @@ function loadVendorBillForInvoice(k) {
   var el = document.getElementById('inv-vendor-breakdown-' + k);
   if (!el) return;
   api('GET', '/vendor-bills?wo_id=' + woId).then(function(bills) {
+    if (!Array.isArray(bills)) {   // Dec 15 2026 (invoice v2 validator): a failed read is not "No bill on this job yet"
+      el.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read the vendor bills for this job: ' + esc((bills && bills.error) || 'unexpected answer') + ' <button type="button" class="btn small" onclick="loadVendorBillForInvoice(\'' + esc(k) + '\')">Retry</button></div>';
+      return;
+    }
     // Whatever the answer, it's now known — the time section stays quiet until it is.
     _invBillLoaded[woId] = true;
     setTimeout(function() { hubTimeRenderNextStep(woId); }, 0);
@@ -10928,7 +10953,15 @@ function loadVendorBillForInvoice(k) {
       return;
     }
     // Ignore voided bills, and bill against the newest live one.
-    var live = bills.filter(function(b) { return b.Active !== 'FALSE'; });
+    // Dec 15 2026 (vendor invoice v2): a bill Waiting on Brett or Declined is not priced here (approve it on the work order first).
+    var live = bills.filter(function(b) { return b.Active !== 'FALSE' && (!window.HubInvoiceV2 || HubInvoiceV2.billPickable(b)); });
+    var held = bills.filter(function(b) { return b.Active !== 'FALSE' && window.HubInvoiceV2 && !HubInvoiceV2.billPickable(b); });
+    if (!live.length && held.length) {
+      el.innerHTML = invNoBillHtml(k, held.some(HubInvoiceV2.isWaiting) ? 'The vendor\'s invoice is waiting on your review. Approve or decline it on the work order first.' : 'The vendor\'s invoice was declined. It can be invoiced once they resend it and it is approved.');
+      _invBill[k] = null;
+      invLoadStatus(k);
+      return;
+    }
     if (!live.length) {
       el.innerHTML = invNoBillHtml(k, 'Every bill on this job is voided.');
       _invBill[k] = null;
@@ -11797,6 +11830,35 @@ function loadHubEstimateView(woId, detailBody, beforeEl) {
   refreshHubEstimateView(woId);
 }
 
+// Per-owner approval limit chip (queue #133 Phase 1). Admin screen only; shows the LIMIT, never the marked-up amount.
+// Compares the limit with the customer-facing total of the estimate (the same tiered price used for the invoice charge).
+// Fails open on purpose: if the owner or the pricing cannot be read the chip says so and nothing is blocked.
+function nteDecisionJS(nte, amount) {
+  var raw = (nte == null ? '' : String(nte)).replace(/[$,\s]/g, '');
+  if (raw === '' || !/^\d+(\.\d+)?$/.test(raw)) return { state: 'no_limit' };
+  var n = Math.round(parseFloat(raw) * 100) / 100, a = parseFloat(amount);
+  if (!isFinite(a) || a <= 0) return { state: 'no_amount', nte: n };
+  return { state: (Math.round(a * 100) / 100) <= n + 1e-9 ? 'under' : 'over', nte: n };
+}
+function nteChipHTML(woId, current) {
+  try {
+    var wo = safeArray(state.workorders).find(function(w){ return String(w.ID) === String(woId); });
+    var prop = wo && safeArray(state.properties).find(function(p){ return String(p.ID) === String(wo.Property_ID); });
+    var owner = prop && prop.Owner_ID && safeArray(state.owners).find(function(o){ return String(o.ID) === String(prop.Owner_ID); });
+    if (!owner) return '<div class="nte-chip" style="margin-top:8px;font-size:12px;color:var(--muted)">Owner limit unknown (could not read the owner for this job)</div>';
+    var priced = calcTieredEstimate(parseFloat(current.Subtotal));
+    var d = nteDecisionJS(owner.NTE_Amount, priced ? priced.finalPrice : NaN);
+    var money = d.nte != null ? '$' + d.nte.toFixed(2).replace(/\.00$/, '') : '';
+    var st = { no_limit: ['#eef0f2', 'var(--muted)', 'No owner limit set'],
+      under: ['#eaf6ee', 'var(--accent2)', 'Under owner limit (' + money + ')'],
+      over: ['#fdecea', 'var(--danger)', 'OVER owner limit (' + money + ') — owner approval needed'],
+      no_amount: ['#eef0f2', 'var(--muted)', priced ? 'Owner limit ' + money + ' — no amount yet' : 'Owner limit ' + money + ' — could not price this estimate'] }[d.state];
+    return '<div class="nte-chip" data-nte="' + d.state + '" style="margin-top:8px;display:inline-block;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:bold;background:' + st[0] + ';color:' + st[1] + '">' + esc(st[2]) + '</div>';
+  } catch (e) {
+    console.error('owner limit chip failed', e);
+    return '<div class="nte-chip" style="margin-top:8px;font-size:12px;color:var(--danger)">Owner limit could not be checked — approval is not blocked</div>';
+  }
+}
 function renderHubEstimateView(woId, estimates, holder) {
   if (!holder) return;
   if (!estimates.length) {
@@ -11893,6 +11955,7 @@ function renderHubEstimateView(woId, estimates, holder) {
       reasonBlock +
       '<div style="display:flex;justify-content:space-between;font-weight:bold;border-top:1px solid var(--border);margin-top:6px;padding-top:6px">' +
       '<span>Total</span><span style="color:var(--accent2)">$' + parseFloat(current.Subtotal).toFixed(2) + '</span></div>' +
+      nteChipHTML(woId, current) +
       approvalBlock +
       pushToScopeBlock +
       histRows +
@@ -13499,7 +13562,8 @@ function loadInvoiceReview() {
   Promise.all(prep).then(function() {
     return api('GET', '/vendor-bills?status=submitted');
   }).then(function(bills) {
-    _irBills = Array.isArray(bills) ? bills : [];
+    if (!Array.isArray(bills)) throw new Error((bills && bills.error) || 'unexpected answer');   // Dec 15 2026 (invoice v2 validator): never "No vendor bills pending review" on a failed read
+    _irBills = bills;
     // CAP-036 #14: bills flagged "Invoiced — Pending Info" sort to the TOP of the queue, so
     // whatever's blocking payment is the first thing Brett sees, not buried in the list.
     _irBills.sort(function(a, b) {
@@ -15025,14 +15089,256 @@ function previewPayBills() {
 }
 
 // ── QUICKBOOKS MAPPING SCREEN ────────────────────────────────
+
+// ── Multi-select (Dec 4 2026) ────────────────────────────────
+// Tick several unlinked rows, then Link their suggested matches and/or Create the properties and
+// units in QuickBooks in one go. Owners and vendors can only be linked (QuickBooks creates them
+// itself on first invoice); properties and units can be linked or created.
+var _qbSel = { owner: {}, vendor: {}, property: {}, unit: {} };
+var _qbOpenLinked = {};          // which sections have their "linked" group expanded
+var _qbBulkRunning = false;
+
+function qbRowById(kind, id) {
+  return safeArray(qbMapSlices(kind).rows).find(function(x) { return String(x.id) === String(id); });
+}
+
+// A row that renders the plain green tick and needs nothing more from Brett. Mirrors the branch
+// order in qbMapRow / qbSubRow: stale, wrong-parent and "property not linked" rows are NOT done.
+function qbRowDone(kind, row) {
+  if (!row.qb_id || row.stale) return false;
+  if (kind === 'property' || kind === 'unit') {
+    if (row.misparented) return false;
+    if (kind === 'unit' && !row.parent_qb_id) return false;
+  }
+  return true;
+}
+
+// The suggestion the Link button would apply, or null when Link is not offered or is refused.
+function qbLinkCandidate(kind, row) {
+  if (row.qb_id || !row.suggest || !row.suggest.id || row.suggest.confidence === 'ambiguous') return null;
+  if (qbClaimedElsewhere(kind, row.suggest.id, row.id)) return null;
+  return row.suggest;
+}
+
+function qbCanCreate(kind, row) {
+  return (kind === 'property' || kind === 'unit') && !row.qb_id && !!row.parent_qb_id;
+}
+
+function qbSelBox(kind, row) {
+  if (row.qb_id || (kind === 'vendor' && row.in_house)) return '';
+  var on = _qbSel[kind] && _qbSel[kind][String(row.id)];
+  return '<label style="display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;margin:-6px 2px -6px -6px;cursor:pointer">' +
+    '<input type="checkbox" class="qbsel" data-kind="' + kind + '" data-id="' + esc(String(row.id)) + '"' + (on ? ' checked' : '') +
+    ' onchange="qbSelToggle(\'' + kind + '\',\'' + esc(String(row.id)) + '\',this.checked)" style="width:18px;height:18px;padding:0"></label>';
+}
+
+function qbSelToggle(kind, id, on) {
+  if (on) _qbSel[kind][String(id)] = true; else delete _qbSel[kind][String(id)];
+  qbRenderBulkBar();
+}
+
+// Tick or untick every unlinked row in one section that the filter currently shows.
+function qbSelAll(kind, on) {
+  document.querySelectorAll('#qb-map-body input.qbsel[data-kind="' + kind + '"]').forEach(function(cb) {
+    var rowEl = cb.closest('[data-qbfilter]');
+    if (rowEl && rowEl.style.display === 'none') return;
+    cb.checked = on;
+    if (on) _qbSel[kind][cb.getAttribute('data-id')] = true; else delete _qbSel[kind][cb.getAttribute('data-id')];
+  });
+  qbRenderBulkBar();
+}
+
+function qbSelClear() {
+  _qbSel = { owner: {}, vendor: {}, property: {}, unit: {} };
+  document.querySelectorAll('#qb-map-body input.qbsel').forEach(function(cb) { cb.checked = false; });
+  qbRenderBulkBar();
+}
+
+// Drop ticks for rows that no longer exist or got linked meanwhile.
+function qbPruneSelection() {
+  ['owner', 'vendor', 'property', 'unit'].forEach(function(k) {
+    Object.keys(_qbSel[k]).forEach(function(id) {
+      var row = qbRowById(k, id);
+      if (!row || row.qb_id) delete _qbSel[k][id];
+    });
+  });
+}
+
+// Selected rows in the order they have to be acted on: an owner before its properties, a
+// property before its units.
+function qbSelectedRows() {
+  var out = [];
+  ['owner', 'property', 'unit', 'vendor'].forEach(function(k) {
+    Object.keys(_qbSel[k]).forEach(function(id) {
+      var row = qbRowById(k, id);
+      if (row && !row.qb_id) out.push({ kind: k, id: String(id), row: row });
+    });
+  });
+  return out;
+}
+
+// Would Create work for this selected row — counting a parent property that is ticked too and
+// will be created first?
+function qbCreateEligible(item) {
+  if (item.kind !== 'property' && item.kind !== 'unit') return false;
+  if (qbCanCreate(item.kind, item.row)) return true;
+  if (item.kind === 'unit' && _qbSel.property[String(item.row.property_id)]) {
+    var prop = qbRowById('property', item.row.property_id);
+    return !!(prop && !prop.qb_id && qbCanCreate('property', prop));
+  }
+  return false;
+}
+
+function qbRenderBulkBar() {
+  var bar = document.getElementById('qb-bulk-bar');
+  if (!bar) return;
+  var items = qbSelectedRows();
+  if (!items.length && !_qbBulkRunning && !_qbPending) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  var linkN = items.filter(function(i) { return qbLinkCandidate(i.kind, i.row); }).length;
+  var createN = items.filter(qbCreateEligible).length;
+  var btn = 'padding:6px 12px;font-size:12px;min-height:36px';
+  bar.style.display = 'flex';
+  if (_qbBulkRunning || _qbPending) { return; }       // a running loop or an open confirm owns the bar
+  bar.innerHTML =
+    '<b style="font-size:12.5px">' + items.length + ' selected</b>' +
+    (linkN ? '<button class="btn small" style="' + btn + '" onclick="qbBulkRun(\'link\')">Link ' + linkN + ' suggested match' + (linkN === 1 ? '' : 'es') + '</button>' : '') +
+    (createN ? '<button class="btn small" style="background:var(--info);color:#fff;' + btn + '" onclick="qbBulkRun(\'create\')">+ Create ' + createN + ' in QuickBooks</button>' : '') +
+    (!linkN && !createN ? '<span style="color:var(--warn);font-size:12px">Nothing to do for these yet — they need a pick from the dropdown, or their owner/property linked first.</span>' : '') +
+    '<button class="btn small secondary" style="' + btn + ';margin-left:auto" onclick="qbSelClear()">Clear</button>';
+}
+
+// Write a link/create into the loaded map and, for a new customer, into the dropdown list too,
+// then fix the rows that hang off it. Pure state change — the caller re-draws.
+function qbPatchLinked(kind, id, qbId, qbName, parentQbId) {
+  var row = qbRowById(kind, id);
+  if (!row) return false;
+  var slice = qbMapSlices(kind);
+  var qbList = safeArray(slice.qb);
+  var ent = qbList.find(function(c) { return String(c.id) === String(qbId); });
+  if (!ent && qbName && Array.isArray(slice.qb)) {
+    ent = { id: String(qbId), name: qbName, path: qbName, parent_id: parentQbId || '' };
+    slice.qb.push(ent);
+  }
+  row.qb_id = String(qbId);
+  row.qb_name = ent ? (ent.path || ent.name) : (qbName || '');
+  row.stale = false;
+  row.suggest = null;
+  row.misparented = false;
+  if (kind === 'property') {
+    safeArray(_qbMap && _qbMap.units).forEach(function(u) { if (String(u.property_id) === String(id)) u.parent_qb_id = String(qbId); });
+  } else if (kind === 'owner') {
+    safeArray(_qbMap && _qbMap.properties).forEach(function(p) { if (String(p.owner_id) === String(id)) p.parent_qb_id = String(qbId); });
+  }
+  return true;
+}
+
+function qbLinkOne(kind, row) {
+  var sg = qbLinkCandidate(kind, row);
+  if (!sg) return Promise.resolve({ ok: false, error: 'no usable suggestion' });
+  return api('POST', '/qb/map', { kind: kind, id: row.id, qb_id: sg.id }).then(function(r) {
+    if (r && (r.error || r.shared_conflict)) return { ok: false, error: r.error || 'QuickBooks record already linked to another row' };
+    qbPatchLinked(kind, row.id, sg.id, sg.path || sg.name || '', '');
+    return { ok: true };
+  }).catch(function(e) { return { ok: false, error: (e && e.message) || String(e) }; });
+}
+
+var QB_KIND_WORD = { owner: 'owner', vendor: 'vendor', property: 'property', unit: 'unit' };
+
+// Run Link or Create over everything ticked. Asks once, lists every row, goes one at a time,
+// keeps going past a failure, and ends with a persistent list of what did not work.
+function qbBulkRun(mode) {
+  if (_qbBulkRunning) return;
+  var items = qbSelectedRows();
+  var todo = [], skipped = [];
+  items.forEach(function(i) {
+    var label = i.row.display || ('#' + i.id);
+    if (mode === 'link') {
+      var sg = qbLinkCandidate(i.kind, i.row);
+      if (sg) todo.push({ kind: i.kind, id: i.id, label: label, detail: ' → ' + (sg.path || sg.name) + (sg.confidence === 'weak' ? '  (?) weak match' : '') });
+      else skipped.push(label + ' — no single clear suggestion to link');
+    } else if (qbCreateEligible(i)) {
+      todo.push({ kind: i.kind, id: i.id, label: label, detail: ' (' + QB_KIND_WORD[i.kind] + ')' });
+    } else {
+      skipped.push(label + ' — ' + ((i.kind === 'property' || i.kind === 'unit') ? 'its ' + (i.kind === 'unit' ? 'property' : 'owner') + ' is not linked yet' : 'owners and vendors are linked, not created'));
+    }
+  });
+  if (!todo.length) { toast('Nothing to ' + mode + ' in that selection.', 'info'); return; }
+  _qbPending = { mode: mode, todo: todo, skipped: skipped };
+  qbRenderConfirm();
+}
+
+var _qbPending = null;
+// Ask once, inside the page: every row is listed, nothing is sent until "Yes".
+function qbRenderConfirm() {
+  var bar = document.getElementById('qb-bulk-bar');
+  if (!bar || !_qbPending) return;
+  var pn = _qbPending, btn = 'padding:6px 12px;font-size:12px;min-height:36px';
+  bar.style.display = 'flex';
+  bar.innerHTML =
+    '<div style="flex:1 1 100%;font-size:12px"><b>' + (pn.mode === 'link' ? 'Link ' + pn.todo.length + ' to the QuickBooks entry shown?' : 'Create ' + pn.todo.length + ' in QuickBooks?') + '</b>' +
+    '<div style="max-height:160px;overflow-y:auto;margin-top:4px;line-height:1.6">' +
+      pn.todo.map(function(t) { return '• ' + esc(t.label) + esc(t.detail); }).join('<br>') + '</div>' +
+    (pn.skipped.length ? '<div style="color:var(--warn);margin-top:4px">Left out (' + pn.skipped.length + '): ' + esc(pn.skipped.slice(0, 5).join('; ')) + (pn.skipped.length > 5 ? '…' : '') + '</div>' : '') +
+    '</div>' +
+    '<button class="btn small" style="' + btn + '" onclick="qbBulkGo()">Yes, ' + (pn.mode === 'link' ? 'link' : 'create') + ' ' + pn.todo.length + '</button>' +
+    '<button class="btn small secondary" style="' + btn + '" onclick="_qbPending=null;qbRenderBulkBar()">Cancel</button>';
+}
+
+function qbBulkGo() {
+  if (_qbBulkRunning || !_qbPending) return;
+  var mode = _qbPending.mode, todo = _qbPending.todo, skipped = _qbPending.skipped;
+  _qbPending = null;
+  _qbBulkRunning = true;
+  var bar = document.getElementById('qb-bulk-bar');
+  var done = 0, failures = [];
+  function progress() {
+    if (bar) bar.innerHTML = '<span class="spinner"></span><b style="font-size:12.5px">' + (mode === 'link' ? 'Linking ' : 'Creating ') +
+      Math.min(done + failures.length + 1, todo.length) + ' of ' + todo.length + '…</b><span style="color:var(--muted);font-size:12px">keep this page open</span>';
+  }
+  (function next(i) {
+    if (i >= todo.length) {
+      _qbBulkRunning = false;
+      todo.forEach(function(t) { var r = qbRowById(t.kind, t.id); if (r && r.qb_id) delete _qbSel[t.kind][t.id]; });
+      qbPruneSelection();
+      var resBox = document.getElementById('qb-bulk-result');
+      var lines = failures.map(function(f) { return '✗ ' + esc(f.label) + ' — ' + esc(f.error); })
+        .concat(skipped.map(function(x) { return '– left out: ' + esc(x); }));
+      if (resBox) resBox.innerHTML = (failures.length || skipped.length)
+        ? '<div style="background:#fbe9e7;border:1px solid var(--danger);border-radius:6px;padding:10px;margin-top:10px;font-size:12px;line-height:1.6;color:var(--danger)">' +
+          '<b>' + (mode === 'link' ? 'Linked ' : 'Created ') + done + ' of ' + todo.length + '.' + (failures.length ? ' ' + failures.length + ' did not go through:' : ' Some were left out:') + '</b><br>' +
+          lines.join('<br>') +
+          '<div style="margin-top:6px"><button class="btn small secondary" onclick="document.getElementById(\'qb-bulk-result\').innerHTML=\'\'">Dismiss</button></div></div>'
+        : '';
+      toast((mode === 'link' ? 'Linked ' : 'Created ') + done + (failures.length ? ', ' + failures.length + ' failed — see the list under the page' : ''), failures.length ? 'error' : 'success');
+      renderQBMapping();
+      qbRenderBulkBar();
+      return;
+    }
+    progress();
+    var t = todo[i];
+    var row = qbRowById(t.kind, t.id);
+    var p;
+    if (!row || row.qb_id) { p = Promise.resolve({ ok: false, error: 'already linked meanwhile' }); }
+    else if (mode === 'link') p = qbLinkOne(t.kind, row);
+    else if (!qbCanCreate(t.kind, row)) p = Promise.resolve({ ok: false, error: 'its ' + (t.kind === 'unit' ? 'property' : 'owner') + ' did not get linked first' });
+    else p = qbCreateOne(t.kind, t.id);
+    p.then(function(res) {
+      if (res.ok) done++; else failures.push({ label: t.label, error: res.error });
+      next(i + 1);
+    });
+  })(0);
+}
+
 // The Hub's owner/vendor list and the QuickBooks customer/vendor list are two separate
 // things. This screen is where they get tied together. Anything left untied gets CREATED
 // in QuickBooks on first invoice, which is how duplicate customers appear.
 var _qbMap = null;
 
-function loadQBMapping(refresh) {
+// quiet=true re-reads the lists WITHOUT blanking the screen first, so the page keeps its scroll
+// position (Dec 4 2026: every Create used to wipe the whole screen and drop Brett back at the top).
+function loadQBMapping(refresh, quiet) {
   var box = document.getElementById('qb-map-body');
-  if (box) box.innerHTML = '<div style="color:var(--muted);font-size:12px">Reading your QuickBooks lists…</div>';
+  if (box && !(quiet && _qbMap)) box.innerHTML = '<div style="color:var(--muted);font-size:12px">Reading your QuickBooks lists…</div>';
   api('GET', '/qb/entities' + (refresh ? '?refresh=1' : '')).then(function(r) {
     if (!r || r.ok === false) {
       if (box) box.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read QuickBooks: ' +
@@ -15112,7 +15418,7 @@ function qbSubRow(kind, row, qbList) {
   var filterText = ((row.display || '') + ' ' + (row.owner_name || '') + ' ' + (row.property_name || '')).toLowerCase();
   return '<div data-qbfilter="' + esc(filterText) + '" style="display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--border)">' +
     '<div>' +
-      '<div style="font-size:12.5px;color:var(--text)">' + esc(row.display || '(unnamed)') + '</div>' +
+      '<div style="font-size:12.5px;color:var(--text)">' + qbSelBox(kind, row) + esc(row.display || '(unnamed)') + '</div>' +
       '<div style="color:var(--muted);font-size:10px;margin:1px 0">under ' + context + '</div>' +
       '<div>' + state + '</div>' +
     '</div>' +
@@ -15186,7 +15492,7 @@ function reparentUnit(unitId, apply) {
     if (res.nothing_to_do) { toast(res.message, 'info'); return; }
     if (apply) {
       toast('Moved — now "' + res.name + '" under ' + res.parent_name, 'success');
-      loadQBMapping(true);
+      loadQBMapping(true, true);
       return;
     }
     if (confirm(
@@ -15202,12 +15508,30 @@ function reparentUnit(unitId, apply) {
   }).catch(function(e) { toast(e.message, 'error'); });
 }
 
+// Create one property/unit in QuickBooks. Patches the row in place and re-draws with the scroll
+// position kept; nothing is re-read or blanked. A second tap while one is in flight is ignored.
+var _qbBusy = {};
 function qbCreateSub(kind, id) {
-  api('POST', '/qb/create-subcustomer', { kind: kind, id: id }).then(function(r) {
-    if (r && r.error) { toast(r.error, 'error'); return; }
-    toast(r && r.linked_existing ? 'Already existed — linked it' : 'Created in QuickBooks', 'success');
-    loadQBMapping(true);        // the tree changed, so re-read it
-  }).catch(function(e) { toast(e.message, 'error'); });
+  var key = kind + ':' + id;
+  if (_qbBusy[key] || _qbBulkRunning) return;
+  _qbBusy[key] = true;
+  qbCreateOne(kind, id).then(function(res) {
+    delete _qbBusy[key];
+    if (!res.ok) { toast(res.error, 'error'); return; }
+    delete _qbSel[kind][id];
+    toast(res.linked_existing ? 'Already existed — linked it' : 'Created in QuickBooks', 'success');
+    renderQBMapping();
+  });
+}
+
+// One create call + the in-place patch. Resolves {ok:true,...} or {ok:false,error}; never rejects.
+function qbCreateOne(kind, id) {
+  return api('POST', '/qb/create-subcustomer', { kind: kind, id: id }).then(function(r) {
+    if (!r || r.error || !r.id) return { ok: false, error: (r && r.error) || 'QuickBooks gave no answer' };
+    var row = qbRowById(kind, id);
+    qbPatchLinked(kind, id, r.id, r.name || '', r.parent_id || (row && row.parent_qb_id) || '');
+    return { ok: true, linked_existing: !!r.linked_existing };
+  }).catch(function(e) { return { ok: false, error: (e && e.message) || String(e) }; });
 }
 
 // Toggle in-house straight from the Vendors page (where Brett looks for it) — updates the loaded
@@ -15415,7 +15739,7 @@ function qbMapRow(kind, row, qbList) {
 
   return '<div data-qbfilter="' + esc((row.display || '').toLowerCase()) + '" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--border)">' +
     '<div>' +
-      '<div style="font-size:12.5px;color:var(--text)">' + esc(row.display || '(no name)') + '</div>' +
+      '<div style="font-size:12.5px;color:var(--text)">' + qbSelBox(kind, row) + esc(row.display || '(no name)') + '</div>' +
       '<div style="margin-top:2px">' + (row.in_house && kind === 'vendor' ? '<span style="color:var(--accent2);font-size:10.5px">in-house — no QuickBooks bill</span>' : state) + '</div>' +
       elsewhere +
       inHouse +
@@ -15441,6 +15765,11 @@ function filterQBMapping() {
     r.style.display = match ? '' : 'none';
     if (match) shown++;
   });
+  // While a filter is typed, open every "linked" group so a matching linked row is not hidden
+  // inside a collapsed one; when it is cleared, go back to how the person left them.
+  document.querySelectorAll('#qb-map-body details[data-qbgroup]').forEach(function(d) {
+    d.open = q ? true : !!_qbOpenLinked[d.getAttribute('data-qbgroup')];
+  });
   var countEl = document.getElementById('qbmap-filter-count');
   if (countEl) countEl.textContent = q ? (shown + ' of ' + rows.length + ' match') : '';
 }
@@ -15459,9 +15788,43 @@ function goToQBMapping(filterText) {
   setTimeout(filterQBMapping, 400);
 }
 
+// A section's rows: unlinked/needs-attention rows first, then every finished (green tick) row
+// folded into one collapsed "linked" group so a long list isn't mostly rows that need nothing.
+function qbRowsHtml(kind, rows, drawRow) {
+  if (!rows.length) return '<div style="color:var(--muted);font-size:12px;padding:6px 0">Nothing here yet.</div>';
+  var open = rows.filter(function(r) { return !qbRowDone(kind, r); });
+  var done = rows.filter(function(r) { return qbRowDone(kind, r); });
+  var selectable = open.filter(function(r) { return !r.qb_id && !(kind === 'vendor' && r.in_house); });
+  var html = '';
+  if (selectable.length > 1) {
+    html += '<div style="padding:4px 0 2px"><label style="display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;color:var(--muted);font-size:12px">' +
+      '<input type="checkbox" onchange="qbSelAll(\'' + kind + '\',this.checked)" style="width:18px;height:18px;padding:0"> select all ' + selectable.length + ' unlinked</label></div>';
+  }
+  html += open.map(drawRow).join('');
+  if (done.length) {
+    html += '<details data-qbgroup="' + kind + '"' + (_qbOpenLinked[kind] ? ' open' : '') + ' ontoggle="qbGroupToggle(\'' + kind + '\',this)" style="border-top:1px solid var(--border);margin-top:4px">' +
+      '<summary style="cursor:pointer;color:var(--accent2);font-size:12px;padding:8px 0;min-height:32px">✓ ' + done.length + ' linked — tap to show</summary>' +
+      done.map(drawRow).join('') + '</details>';
+  }
+  return html;
+}
+
+// Remember whether the person opened a group so a re-draw does not snap it shut again.
+// Ignored while a filter is typed: filterQBMapping opens every group then so matches are visible.
+function qbGroupToggle(kind, el) {
+  var input = document.getElementById('qbmap-filter');
+  if (input && input.value.trim()) return;
+  _qbOpenLinked[kind] = !!el.open;
+}
+
 function renderQBMapping() {
   var box = document.getElementById('qb-map-body');
   if (!box || !_qbMap) return;
+  // Keep the page where it was: re-drawing replaces the whole list, and without this the page
+  // jumped back to the top after every link or create.
+  var scroller = document.scrollingElement || document.documentElement;
+  var keepY = scroller.scrollTop;
+  qbPruneSelection();
   var owners = safeArray(_qbMap.owners), vendors = safeArray(_qbMap.vendors);
   var unlinkedO = owners.filter(function(o) { return !o.qb_id; }).length;
   var unlinkedV = vendors.filter(function(v) { return !v.qb_id; }).length;
@@ -15473,8 +15836,7 @@ function renderQBMapping() {
         '<span style="color:' + (count ? 'var(--warn)' : 'var(--accent2)') + ';font-size:11px">' +
           (count ? count + ' of ' + total + ' not linked' : 'all ' + total + ' linked') + '</span>' +
       '</div>' +
-      (rows.length ? rows.map(function(r) { return qbMapRow(kind, r, qbList); }).join('')
-                   : '<div style="color:var(--muted);font-size:11.5px;padding:6px 0">Nothing here yet.</div>') +
+      qbRowsHtml(kind, rows, function(r) { return qbMapRow(kind, r, qbList); }) +
     '</div>';
   }
 
@@ -15490,8 +15852,7 @@ function renderQBMapping() {
           (count ? count + ' of ' + total + ' not linked' : 'all ' + total + ' linked') + '</span>' +
       '</div>' +
       '<div style="color:var(--muted);font-size:10.5px;line-height:1.45;margin:4px 0 2px">' + blurb + '</div>' +
-      (rows.length ? rows.map(function(r) { return qbSubRow(kind, r, _qbMap.qb_customers); }).join('')
-                   : '<div style="color:var(--muted);font-size:11.5px;padding:6px 0">Nothing here yet.</div>') +
+      qbRowsHtml(kind, rows, function(r) { return qbSubRow(kind, r, _qbMap.qb_customers); }) +
     '</div>';
   }
 
@@ -15501,6 +15862,8 @@ function renderQBMapping() {
     subSection('UNITS → SUB-CUSTOMERS', 'Optional. Link a unit only where you want that apartment tracked separately; otherwise its work bills to the building.', unlinkedU, units.length, 'unit', units) +
     section('VENDORS → QUICKBOOKS VENDORS', unlinkedV, vendors.length, 'vendor', vendors, _qbMap.qb_vendors);
   filterQBMapping();
+  qbRenderBulkBar();
+  scroller.scrollTop = keepY;
 }
 
 // Which slice of the loaded map a kind lives in. This used to be a two-way ternary that
@@ -15530,10 +15893,10 @@ function qbSetMap(kind, id, qbId, allowShared) {
       toast('⛔ Refused — ' + r.error + ' Nothing was linked. If these are duplicate records, use "Find duplicate ' +
         (kind === 'owner' ? 'owners' : kind === 'vendor' ? 'vendors' : kind === 'property' ? 'properties' : 'owners') +
         '" in Dev tools instead.', 'error');
-      loadQBMapping(false);
+      loadQBMapping(false, true);
       return;
     }
-    if (r && r.error) { toast(r.error, 'error'); loadQBMapping(false); return; }
+    if (r && r.error) { toast(r.error, 'error'); loadQBMapping(false, true); return; }
     toast(qbId ? 'Linked' : 'Link cleared', 'success');
     // Patch in place so the screen doesn't flash, then refresh the underlying lists quietly.
     var slice = qbMapSlices(kind);
@@ -15548,7 +15911,7 @@ function qbSetMap(kind, id, qbId, allowShared) {
     } else {
       // Couldn't find the row to patch — reload rather than re-render stale state, so the
       // screen can never disagree with what was just written.
-      loadQBMapping(false);
+      loadQBMapping(false, true);
       return;
     }
 
@@ -15587,7 +15950,7 @@ function qbApplyAllSuggestions() {
   (function next(i) {
     if (i >= todo.length) {
       toast('Linked ' + done + (failed ? ', ' + failed + ' failed' : ''), failed ? 'error' : 'success');
-      loadQBMapping(false);
+      loadQBMapping(false, true);
       return;
     }
     api('POST', '/qb/map', { kind: todo[i].kind, id: todo[i].id, qb_id: todo[i].qb_id })
@@ -16875,6 +17238,9 @@ function qbSendRows(rows, btn, statusEl, heldBack) {
         <input type="text" id="eo-two-propids" placeholder="e.g. 14, 27"></div>
       <div class="form-group full"><label>Message shown on a job this owner has claimed as their own <span style="font-weight:normal;color:var(--muted)">— e.g. "Check your Buildium portal" or a phone number</span></label>
         <textarea id="eo-held-note" placeholder="Shown to the tenant instead of the usual Ridge Co contact." style="min-height:56px;resize:vertical"></textarea></div>
+      <div class="form-group full"><label>Approval limit (not-to-exceed) $ <span style="font-weight:normal;color:var(--muted);text-transform:none;letter-spacing:normal">— jobs at or under this amount can go ahead without asking this owner. Blank = no limit set.</span></label>
+        <input type="text" id="eo-nte" inputmode="decimal" placeholder="e.g. 500" style="font-size:16px">
+        <div id="eo-nte-hist" style="font-size:12px;color:var(--muted);margin-top:4px"></div></div>
     </div>
     <div id="eo-msg"></div>
     <div class="modal-actions">
@@ -17131,6 +17497,8 @@ function openEditOwnerModal(id) {
   document.getElementById('eo-two-toggle').value = o.Tenant_WO_Toggle==='ON'||o.Tenant_WO_Toggle==='OFF' ? o.Tenant_WO_Toggle : '';
   document.getElementById('eo-two-propids').value = o.Tenant_WO_Property_IDs||'';
   document.getElementById('eo-held-note').value = o.Held_Contact_Note||'';
+  document.getElementById('eo-nte').value = (o.NTE_Amount!=null && String(o.NTE_Amount).trim()!=='') ? String(o.NTE_Amount) : '';
+  document.getElementById('eo-nte-hist').textContent = o.NTE_Updated_At ? ('Last changed ' + String(o.NTE_Updated_At).slice(0,10) + (o.NTE_Updated_By ? ' by ' + o.NTE_Updated_By : '')) : '';
   document.getElementById('eo-two-effective').textContent = '';
   document.getElementById('eo-msg').innerHTML = '';
   openModal('modal-edit-owner');
@@ -17158,7 +17526,9 @@ function submitEditOwner() {
     Billing_Zip: document.getElementById('eo-b-zip').value.trim(), Billing_Phone: document.getElementById('eo-b-phone').value.trim(), Billing_Email: document.getElementById('eo-b-email').value.trim(),
     Active: document.getElementById('eo-active').value,
     Monthly_Summary: document.getElementById('eo-monthly').value,
+    NTE_Amount: document.getElementById('eo-nte').value.trim(),
   };
+  if (fields.NTE_Amount !== '' && !/^\$?\s*\d[\d,]*(\.\d+)?$/.test(fields.NTE_Amount)) { document.getElementById('eo-msg').innerHTML='<div style="color:var(--danger);font-size:12px">Approval limit must be a dollar amount like 500, or blank for no limit.</div>'; return; }
   var twoToggle = document.getElementById('eo-two-toggle').value;
   var twoPropIds = document.getElementById('eo-two-propids').value.trim();
   var heldNote = document.getElementById('eo-held-note').value;
@@ -18284,11 +18654,12 @@ function bvUpdateConfirmGate() {
 function bvRenderPreview() {
   var ids = _bulkVoidIds;
   Promise.all(ids.map(function(id) {
-    return api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(id)).catch(function() { return []; });
+    return api('GET', '/vendor-bills?wo_id=' + encodeURIComponent(id)).catch(function(e) { return { error: (e && e.message) || 'no connection' }; });
   })).then(function(billLists) {
     var voidable = [], skips = [];
     ids.forEach(function(id, i) {
       var wo = safeArray(state.workorders).find(function(w) { return w.ID === id; });
+      if (!Array.isArray(billLists[i])) { skips.push({ id: id, reason: 'could not check its vendor bills (' + ((billLists[i] && billLists[i].error) || 'unexpected answer') + ')' }); return; }   // Dec 15 2026: unread bills are never treated as none
       var bills = safeArray(billLists[i]).filter(function(b) { return b.Active !== 'FALSE'; });
       var reason = bvComputeMoneyReason(wo, bills[0]);
       if (reason) skips.push({ id: id, reason: reason }); else voidable.push(id);
@@ -19192,6 +19563,46 @@ function ownerToUser(fromId, toId, apply) {
   }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; });
 }
 
+function checkDuplicateContacts(type, btn) {
+  // queue #165 phase 1: look only. No merge button exists yet; nothing here writes.
+  var el = document.getElementById('admin-tool-result');
+  var word = type === 'vendor' ? 'vendors' : 'tenants';
+  if (btn) { if (btn.disabled) return; btn.disabled = true; }
+  function done() { if (btn) btn.disabled = false; }
+  function plural(n, w) { n = n || 0; return n + ' ' + w + (n === 1 ? '' : 's'); }
+  if (el) el.textContent = 'Checking contacts…';
+  function fail() {
+    done();
+    if (!el) return;
+    el.innerHTML = '<div style="color:var(--danger);line-height:1.5">Could not check contacts. Nothing was changed.</div>' +
+      '<button type="button" class="btn small" id="dup-contacts-retry" style="min-height:44px;margin-top:6px">Retry</button>';
+    var rb = document.getElementById('dup-contacts-retry');
+    if (rb) rb.onclick = function() { rb.disabled = true; checkDuplicateContacts(type, btn); };
+  }
+  api('GET', '/admin/duplicate-contacts?type=' + encodeURIComponent(type)).then(function(res) {
+    if (!res || res.error || res.success !== true || !Array.isArray(res.duplicates)) { fail(); return; }
+    done();
+    var dupes = res.duplicates;
+    if (!dupes.length) { if (el) el.innerHTML = '<span style="color:var(--accent2)">No duplicate ' + word + ' found.</span>'; return; }
+    var cards = dupes.map(function(d) {
+      var rows = safeArray(d.rows);
+      return '<div class="dup-contact-card" style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:10px;box-sizing:border-box">' +
+        '<div style="color:var(--warn);margin-bottom:4px">⚠ ' + esc(d.reason_text || '') + ': ' + esc(String(d.match || '')) + ' (' + rows.length + ' rows)</div>' +
+        (d.shared_id ? '<div style="color:var(--danger);line-height:1.5;margin-bottom:4px">Two rows carry the SAME ID in the sheet. That is a spreadsheet problem; give one a unique ID in the sheet first.</div>' : '') +
+        (d.may_be_two_people ? '<div style="color:var(--muted);line-height:1.5;margin-bottom:4px">Two people can share a phone or email. Check before treating these as one.</div>' : '') +
+        rows.map(function(r) {
+          return '<div style="padding:6px 0;border-top:1px solid var(--border);line-height:1.5">' +
+            '<b>' + esc(r.name || '(no name)') + '</b> <span style="color:var(--muted)">ID ' + esc(String(r.id)) + '</span>' +
+            '<div style="color:var(--muted)">' + esc(r.phone || 'no phone') + ' · ' + esc(r.email || 'no email') + (r.qb_id ? ' · QuickBooks #' + esc(r.qb_id) : '') + '</div>' +
+            '<div>' + plural(r.work_orders, 'work order') + ' · ' + plural(r.bills, 'bill') + ' · ' + plural(r.links, 'link') +
+            (r.has_login ? ' <span style="color:var(--warn)">· has login</span>' : '') + '</div></div>';
+        }).join('') + '</div>';
+    }).join('');
+    if (el) el.innerHTML = '<div style="color:var(--muted);margin-bottom:8px">Look only. Nothing was changed. ' + dupes.length + ' possible duplicate group' + (dupes.length === 1 ? '' : 's') + '. Phone matches first.</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px">' + cards + '</div>';
+  }).catch(function() { fail(); });
+}
+
 function checkDuplicateOwners() {
   var el = document.getElementById('admin-tool-result');
   if (el) el.textContent = '⏳ Checking…';
@@ -19274,67 +19685,86 @@ function mergeOwner(fromId, toId, apply) {
   }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; });
 }
 
+// Dec 15 2026 (P0 tracked service items): the sweep report. Read-only. Each "Preview" opens the duplicate's Cleanup tab with the
+// proposed keeper already picked and runs the same preview the merge uses, so the numbers match. The old one-tap "Do it" merge is gone
+// (POST /admin/merge-property now answers 410). Access codes are never shown here.
+function dupSweepRowHtml(r, keeperId, reason) {
+  var refs = Object.keys(r.refs || {}).filter(function(t) { return r.refs[t]; })
+    .map(function(t) { return r.refs[t] + ' ' + t.replace(/_/g, ' ').toLowerCase(); }).join(', ');
+  var unk = safeArray(r.unknown_columns).map(function(u) { return u.count + ' in ' + u.tab + '.' + u.col; }).join(', ');
+  var isK = String(r.id) === String(keeperId);
+  return '<div style="font-size:13px;padding:6px 0;border-top:1px solid var(--border)">' +
+    '<b style="color:' + (isK ? 'var(--accent2)' : 'var(--text)') + '">ID ' + esc(String(r.id)) + '</b>' +
+    (isK ? ' <span style="color:var(--accent2);font-size:12px">keep: ' + esc(reason || '') + '</span>' : '') +
+    (r.active === false ? ' <span style="color:var(--warn);font-size:12px">hidden</span>' : '') +
+    '<span style="color:var(--muted);font-size:12px"> · ' + esc(r.address || '') + (r.city ? ', ' + esc(r.city) : '') +
+      ' · owner ' + esc(String(r.owner_id || 'none')) + ' · Unit_Count ' + esc(String(r.unit_count_field || '—')) + '</span>' +
+    (r.qb_linked === 'yes' ? '<span style="color:var(--info);font-size:12px"> · linked to QuickBooks</span>' : '') +
+    '<div style="color:var(--muted);font-size:12px">' + (refs || 'nothing attached') + '</div>' +
+    (unk ? '<div style="color:var(--danger);font-size:12px">Not on the merge list: ' + esc(unk) + '</div>' : '') +
+  '</div>';
+}
+function dupSweepPlanHtml(pl) {
+  var tabs = safeArray(pl.tabs).map(function(t) { return t.count + ' ' + t.tab.replace(/_/g, ' ').toLowerCase(); }).join(', ');
+  var h = '<div style="font-size:13px;margin-top:8px;line-height:1.5">Move <b>ID ' + esc(String(pl.from_id)) + '</b> into <b>ID ' + esc(String(pl.to_id)) + '</b>: ' +
+    (pl.total_rows_to_move ? pl.total_rows_to_move + ' row' + (pl.total_rows_to_move === 1 ? '' : 's') + ' (' + esc(tabs) + ')' : 'nothing to move') +
+    (pl.unit_count_after !== undefined ? '; unit count afterwards ' + esc(String(pl.unit_count_after)) : '') + '.';
+  if (safeArray(pl.blocks).length) h += '<div style="color:var(--danger);font-size:12px">Blocked: ' + pl.blocks.map(esc).join(' ') + '</div>';
+  if (safeArray(pl.conflicts).length) h += '<div style="color:var(--warn);font-size:12px">You will pick a value for: ' + pl.conflicts.map(function(c) { return esc(c.col.replace(/_/g, ' ')); }).join(', ') + '.</div>';
+  h += '<div style="margin-top:6px"><button type="button" class="btn small secondary" onclick="dupSweepOpenMerge(\'' + esc(String(pl.from_id)) + '\',\'' + esc(String(pl.to_id)) + '\')">Preview: move ID ' + esc(String(pl.from_id)) + ' into ID ' + esc(String(pl.to_id)) + '</button></div></div>';
+  return h;
+}
 function checkDuplicateProperties() {
   var el = document.getElementById('admin-tool-result');
   if (el) el.textContent = '⏳ Checking…';
-  api('GET', '/admin/duplicate-properties').then(function(res) {
-    if (!res || res.error) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc((res && res.error) || 'failed') + '</span>'; return; }
-    var dupes = safeArray(res.duplicates);
-    if (!dupes.length) { if (el) el.innerHTML = '<span style="color:var(--accent2)">✓ No duplicate addresses.</span>'; return; }
-
-    if (el) el.innerHTML = dupes.map(function(d) {
-      var rows = safeArray(d.rows).slice().sort(function(a, b) { return b.total_refs - a.total_refs; });
-      var keeper = rows[0];
+  var fail = function(msg) {
+    if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(msg) + ' This does not mean there are no duplicates.</span>' +
+      ' <button type="button" class="btn small secondary" onclick="checkDuplicateProperties()">Try again</button>';
+  };
+  api('GET', '/admin/duplicate-properties', null, 90000).then(function(res) {
+    if (!res || res.error || res.success !== true) { fail((res && res.error) || 'No answer from the server.'); return; }
+    var dupes = safeArray(res.duplicates), hidden = safeArray(res.hidden_unmerged), ign = safeArray(res.ignored_groups);
+    var h = '';
+    if (!dupes.length && !hidden.length) h += '<span style="color:var(--accent2)">✓ No duplicate addresses (checked ' + esc(String(res.tabs_checked || 0)) + ' sheets).</span>';
+    h += dupes.map(function(d) {
+      var rows = safeArray(d.rows), ids = rows.map(function(r) { return String(r.id); });
       return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px">' +
-        '<div style="color:var(--warn);font-size:12px;margin-bottom:6px">⚠ ' + esc(d.address) + ' appears ' + rows.length + ' times</div>' +
-        rows.map(function(r) {
-          var refs = Object.keys(r.refs || {}).filter(function(t) { return r.refs[t]; })
-            .map(function(t) { return r.refs[t] + ' ' + t.replace(/_/g, ' ').toLowerCase(); }).join(', ');
-          return '<div style="font-size:11.5px;padding:4px 0;border-top:1px solid var(--border)">' +
-            '<b style="color:' + (r === keeper ? 'var(--accent2)' : 'var(--text)') + '">ID ' + esc(String(r.id)) + '</b>' +
-            (r === keeper ? ' <span style="color:var(--accent2);font-size:10px">most attached to</span>' : '') +
-            '<span style="color:var(--muted)"> · Unit_Count field says ' + esc(String(r.unit_count_field || '—')) + '</span>' +
-            (r.lockbox ? '<span style="color:var(--muted)"> · lockbox ' + esc(r.lockbox) + '</span>' : '') +
-            (r.qb_id ? '<span style="color:var(--info)"> · linked to QuickBooks</span>' : '') +
-            '<div style="color:var(--muted);font-size:10.5px">' + (refs || 'nothing attached') + '</div>' +
-          '</div>';
-        }).join('') +
-        '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' +
-          rows.filter(function(r) { return r !== keeper; }).map(function(r) {
-            return '<button class="btn small" onclick="mergeProperty(\'' + esc(String(r.id)) + '\',\'' + esc(String(keeper.id)) + '\',false)" ' +
-              'style="background:var(--surface2);color:var(--text);font-size:10.5px">Preview: move ID ' + esc(String(r.id)) + ' into ID ' + esc(String(keeper.id)) + '</button>';
-          }).join('') +
-        '</div>' +
+        '<div style="color:var(--warn);font-size:13px;margin-bottom:6px">⚠ ' + esc(d.address) + (d.city ? ', ' + esc(d.city) : '') + ' appears ' + rows.length + ' times</div>' +
+        rows.map(function(r) { return dupSweepRowHtml(r, d.proposed_keeper, d.keeper_reason); }).join('') +
+        safeArray(d.plans).map(dupSweepPlanHtml).join('') +
+        '<div style="margin-top:8px"><button type="button" class="btn small secondary" onclick="dupSweepNotDuplicate(' + esc(JSON.stringify(ids)) + ',false)">Not a duplicate</button></div>' +
       '</div>';
     }).join('');
-  }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; });
+    if (hidden.length) h += '<div style="font-size:13px;margin:10px 0 6px"><b>Hidden as a duplicate but never merged (' + hidden.length + ')</b><div style="color:var(--muted);font-size:12px">These were marked as duplicates, so they are hidden, but their records still point at them.</div></div>' +
+      hidden.map(function(r) {
+        return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px">' +
+          dupSweepRowHtml(r, '', '') + '<div style="font-size:12px;color:var(--muted)">Marked as a duplicate of ID ' + esc(String(r.duplicate_of)) + '</div>' +
+          (r.plan ? dupSweepPlanHtml(r.plan) : '') + '</div>';
+      }).join('');
+    if (ign.length) h += '<div style="font-size:12px;color:var(--muted);margin-top:8px">Marked "not a duplicate": ' + ign.map(function(g) {
+      return esc(g.address) + ' (IDs ' + esc(safeArray(g.ids).join(', ')) + ') <button type="button" class="btn small secondary" onclick="dupSweepNotDuplicate(' + esc(JSON.stringify(safeArray(g.ids))) + ',true)">List again</button>';
+    }).join('; ') + '</div>';
+    if (el) el.innerHTML = h;
+  }).catch(function(e) { fail(e.message); });
 }
-
-function mergeProperty(fromId, toId, apply) {
-  var el = document.getElementById('admin-tool-result');
-  api('POST', '/admin/merge-property', { from_id: fromId, to_id: toId, apply: !!apply }).then(function(res) {
-    if (!res || res.error) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc((res && res.error) || 'failed') + '</span>'; return; }
-    if (apply) {
-      toast('Merged — ' + res.moved + ' reference(s) moved', 'success');
-      if (el) el.innerHTML = '<span style="color:var(--accent2)">✓ Moved ' + res.moved + ' reference(s) onto ID ' + esc(String(toId)) +
-        '. ' + esc(res.note || '') + '</span>';
-      loadAll();
-      return;
-    }
-    var plan = safeArray(res.plan);
-    if (el) el.innerHTML =
-      '<div style="line-height:1.6">Moving <b>ID ' + esc(fromId) + '</b> into <b>ID ' + esc(toId) + '</b> (' + esc(res.address || '') + ') would repoint:<br>' +
-      (plan.length ? plan.map(function(pl) { return '· ' + pl.count + ' × ' + esc(pl.tab.replace(/_/g, ' ')); }).join('<br>')
-                   : '· nothing — that row has no references at all') +
-      (safeArray(res.label_clashes).length
-        ? '<div style="color:var(--warn);font-size:10.5px;margin-top:5px">⚠ Both rows have a unit called ' +
-          safeArray(res.label_clashes).map(function(l) { return '"' + esc(l) + '"'; }).join(', ') +
-          '. After merging you would have two of each — sort those out before linking any unit to QuickBooks, or both will bill to one ledger.</div>'
-        : '') +
-      '<br><span style="color:var(--muted);font-size:10.5px">ID ' + esc(fromId) + ' is then deactivated, not deleted. Its row stays in the sheet.</span>' +
-      '<br><button class="btn small" onclick="mergeProperty(\'' + esc(fromId) + '\',\'' + esc(toId) + '\',true)" ' +
-        'style="background:var(--danger);color:#fff;margin-top:6px">Do it</button></div>';
-  }).catch(function(e) { if (el) el.innerHTML = '<span style="color:var(--danger)">⚠ ' + esc(e.message) + '</span>'; });
+// Opens the duplicate's Cleanup tab with the keeper picked, then runs the merge preview. Picking happens AFTER openPropertyDetail (it resets PD.pick).
+function dupSweepOpenMerge(fromId, toId) {
+  var p = openPropertyDetail(fromId, 'cleanup');
+  PD.pick.merge = String(toId);
+  Promise.resolve(p).then(function() {
+    if (!PD || PD.id !== String(fromId) || !PD.data) return;
+    PD.pick.merge = String(toId);
+    pdPickerFill('merge');
+    if (PD.pick.merge === String(toId)) pdMergePreview();
+    else pdMsg('Property #' + esc(String(toId)) + ' could not be picked here (it may be hidden or marked as a duplicate itself). Pick the property to keep by hand.', 'warn');
+  });
+}
+function dupSweepNotDuplicate(ids, undo) {
+  api('POST', '/admin/duplicate-properties/not-duplicate', { ids: ids, undo: !!undo }).then(function(res) {
+    if (!res || res.ok !== true) { toast('Not saved: ' + ((res && res.error) || 'no answer from the server'), 'error'); return; }
+    toast(undo ? 'Will be listed again' : 'Saved: not a duplicate', 'success');
+    checkDuplicateProperties();
+  }).catch(function(e) { toast('Not saved: ' + e.message, 'error'); logError('Duplicate sweep', e.message); });
 }
 
 function runAdminTool(tool) {

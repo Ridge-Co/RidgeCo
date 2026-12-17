@@ -226,6 +226,7 @@ const _hubWorkerCore = {
     env = __meterReqEnv(env, request, path);   // Oct 19 2026: child env carrying this request's label for the read meter
     env.__STAGING__ = isStaging(env, url);
     env.__SELF_ORIGIN__ = url.origin;   // the host this request came in on (used to build tenant short links on the right Worker: prod or staging)
+    if (path.startsWith('/crew/c/')) return await crewPublic(request, env, url);   // Crew Pages (Dec 17 2026): public, but every route finds the person from their own link first (crewResolve); codes need the PIN as well
     if (path.startsWith('/tasks/')) return await tasksRoute(request, env, ctx, url);   // Tasks app (Nov 30 2026): own login + own checks, handled BEFORE the Hub auth gate; a Hub admin token or portal token never opens it (TASK_MANAGER_BUILD_BRIEF R2/R3)
     if (request.method === 'GET' && path.startsWith('/r/') && path.length > 3 && path.indexOf('/', 3) < 0) return await deliveryShortRedirect(env, path.slice(3), request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown');   // PUBLIC tenant short link (stateless, signed); see deliveryShortRedirect
     // Staging talks to the Intuit SANDBOX, where production's hardcoded QB_TRADE_MAP ids do not exist.
@@ -276,6 +277,9 @@ const _hubWorkerCore = {
       // self-verifies a dedicated SELFTEST_TOKEN before doing anything — deliberately NOT
       // WORKER_SECRET, which already gates too much (see the security note in CLAUDE.md).
       '/selftest/invoice-extract',
+      // Live AI regression check (queue #229, Dec 16 2026): same pattern - public at the gate, but selfTestAiEval
+      // checks SELFTEST_TOKEN (constant-time) before any model call. No Sheets read or write.
+      '/selftest/ai-eval',
       // Live canary for the vendor-file-view proxy (Sept 2 2026, rule 142 follow-up): same
       // pattern — public at the router gate, but selfTestVendorFileView self-verifies
       // SELFTEST_TOKEN before doing anything. Exists because /vendor-file/view's real auth
@@ -283,6 +287,10 @@ const _hubWorkerCore = {
       // live vendor credentials; this lets scripts/selftest-vendor-file-view.mjs prove the
       // actual Drive byte-stream works end to end against a real logged Attachment row.
       '/selftest/vendor-file-view',
+      // Deploy-time golden-set gate (queue #57, Dec 16 2026): same pattern again - public at the router gate, but
+      // selfTestDeployGate self-verifies SELFTEST_TOKEN (503 if unset, 401 if wrong) before doing anything. Called only by
+      // .github/workflows/deploy-gate.yml after a worker.js push; returns check names and pass/fail, never data rows.
+      '/selftest/deploy-gate',
       // Weekly Open Item Report link (Aug 18 session): same pattern — public at the gate, but
       // every handler self-verifies a signed ar-report share token before doing anything.
       '/ar-report/view','/ar-report/pay-link',
@@ -354,9 +362,9 @@ const _hubWorkerCore = {
         // smoke-test harness, DONE Aug 22): accepted for
         // GET /ops-queue — the greenlit build backlog (Title/Problem/Rank/Impact/action, no
         // money, no PII) — and, as of Sep 18 2026, POST /ops-queue-prepare, its ONE narrow
-        // write: attach a finished brief and move a single item from 'greenlit' to 'prepared'
-        // (opsQueuePrepare refuses anything not currently 'greenlit', so this token can never
-        // reach building/done/dropped). Lets the headless Prepare agent draft AND hand off
+        // write: attach a finished brief and move a single item from 'greenlit' to 'prepared', or
+        // (D-35, Dec 11 2026) save the brief alone on a row at stage approved/queued (queuePreparePlan
+        // refuses every other row, so this token can never reach building/done/dropped). Lets the headless Prepare agent draft AND hand off
         // build-ready briefs WITHOUT ever carrying the admin secret (which can deploy). The
         // full status lifecycle (POST /ops-queue-update) still requires the full admin secret.
         // Fully inert unless env.OPS_QUEUE_TOKEN is set, so deploying this has zero effect
@@ -738,6 +746,7 @@ const _hubWorkerCore = {
         if (path === '/repeat-units')           return await repeatUnitsResponse(env, url);   // #250 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
         if (path === '/assets/warranty-check')  return await assetRoute(env, 'warranty-check', () => assetWarrantyCheck(env, url));   // #249 admin only (not in ROLE_SCOPES), read-only
+        if (path === '/assets/recalls')         return await assetRoute(env, 'recalls', () => recallList(env, url));   // #257 admin only (not in ROLE_SCOPES)
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
         if (path === '/qb/test')                return await qbTest(env);
         if (path === '/gmail/test')             return await gmailTest(env, url);
@@ -749,6 +758,7 @@ const _hubWorkerCore = {
         if (path === '/qb/entities')            return await qbEntities(env, url);
         if (path === '/admin/duplicate-properties') return await adminDuplicateProperties(env);
         if (path === '/admin/duplicate-owners')     return await adminDuplicateOwners(env);
+        if (path === '/admin/duplicate-contacts')   return await adminDuplicateContacts(env, url);   // queue #165 phase 1: read-only, admin only (not in ROLE_SCOPES)
         if (path === '/qb/trade-map')           return await qbTradeMap(env);
         if (path === '/qb/unit-audit')          return await qbUnitAudit(env, url);
         if (path === '/qb/repairable')          return await qbRepairable(env, url);
@@ -789,6 +799,7 @@ const _hubWorkerCore = {
         if (path === '/delivery/rsvp')          return await deliveryRsvpGet(env, url, request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || 'unknown');   // PUBLIC, token-verified (tenant delivery RSVP)
         if (path === '/followup/preview')       return await followupPreview(env, url);        // ADMIN-ONLY: no ROLE_SCOPES entry; read-only, never sends
         if (path === '/followup/list')          return await followupList(env, url);           // ADMIN-ONLY
+        if (path === '/workflow-trial/status')  return await workflowTrialStatus(env, url);    // queue #92 Phase 1: ADMIN-ONLY (no ROLE_SCOPES entry), staging only, read-only
         if (path === '/proposal/signatures')    return await proposalList(env, url);
         if (path === '/scopes')                 return await scopeList(env, url);
         if (path === '/scope')                  return await scopeGet(env, url);
@@ -825,6 +836,7 @@ const _hubWorkerCore = {
         if (path === '/str/c/page')             return await strCleanerPage(env, url);
         if (path === '/str/c/ics')              return await strCleanerIcs(env, url);
         if (path === '/str/admin/state')        return await strAdminState(env);
+        if (path.startsWith('/crew/admin/'))   return await crewAdmin(env, 'GET', path, null, callerRole);
         if (path === '/str/admin/preview-messages') return await strAdminPreview(env);
         if (path === '/insp-book/approval')     return await inspApprovalInfo(env, url);
         if (path === '/insp-change/info')       return await shiftChangeInfo(env, url);        // PUBLIC, change-token checked
@@ -931,6 +943,8 @@ const _hubWorkerCore = {
         if (path === '/wo/shared/bill')           return await woSharedBill(env, body);
         if (path === '/wo/shared/bill-extract')   return await woSharedBillExtract(env, body);
         if (path === '/selftest/invoice-extract') return await selfTestInvoiceExtract(env, body);
+        if (path === '/selftest/deploy-gate')     return await selfTestDeployGate(env, url, body);
+        if (path === '/selftest/ai-eval')         return await selfTestAiEval(env, body);
         if (path === '/wo/shared/receipt')        return await woSharedReceipt(env, body);
         if (path === '/wo/shared/note')           return await woSharedNote(env, body);
         if (path === '/wo/shared/checklist')      return await woSharedChecklist(env, body);
@@ -1021,7 +1035,7 @@ const _hubWorkerCore = {
         if (path === '/tenant/insurance-cert')    return await tenantInsuranceCert(env, body);   // queue #136, ADMIN-ONLY (in no ROLE_SCOPES list)
         // Billing_* already exist on the live sheet; ensureColumns keeps a fresh/staging sheet from silently dropping them (addRow/updateRow map by existing header only).
         if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await addOwnerWithQBSync(env, body); }
-        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await updateRow(env, 'Owners', body.id, body.fields); }
+        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'], OWNER_NTE_COLS)); return await ownerUpdateWithNte(env, body); }
         if (path === '/owner/tenant-wo-toggle')   return await setOwnerTenantWOToggle(env, body);
         if (path === '/demo/add')                 return await demoAddProspect(env, body);      // demo portals: admin only (in no role scope)
         if (path === '/demo/reset')               return await demoResetEndpoint(env, body);
@@ -1112,7 +1126,8 @@ const _hubWorkerCore = {
         if (path === '/property/notice')          return await sendPropertyNotice(env, body);
         if (path === '/admin/fix-pins')           return await adminFixPins(env, body);
         if (path === '/admin/fix-stale-tenants')  return await adminFixStaleTenants(env, body);
-        if (path === '/admin/merge-property')     return await adminMergeProperty(env, body);
+        if (path === '/admin/merge-property')     return await adminMergePropertyRetired(env, body);   // retired Dec 15 2026: 410 + telemetry, never a partial merge
+        if (path === '/admin/duplicate-properties/not-duplicate') return await adminDuplicatePropertiesIgnore(env, body);   // admin only (not in ROLE_SCOPES); Config DUP_PROPERTY_IGNORE
         if (path === '/admin/merge-owner')        return await adminMergeOwner(env, body);
         if (path === '/admin/owner-to-user')      return await adminOwnerToUser(env, body);
         if (path === '/admin/migrate-trades')     return await adminMigrateTrades(env, body);
@@ -1281,6 +1296,8 @@ const _hubWorkerCore = {
         if (path === '/receipt-scan')             return await receiptScan(env);
         if (path === '/receipt-queue/approve')    return await approveReceiptQueue(env, body);
         if (path === '/receipt-recon/scan')       return await receiptReconScan(env, body);
+        if (path === '/workflow-trial/start')     return await workflowTrialStart(env, body, url);   // queue #92 Phase 1: ADMIN-ONLY (no ROLE_SCOPES entry), staging only; starts one trial run of the receipt-scan Workflow
+        if (path === '/workflow-trial/report')    return await workflowTrialReport(env, body);       // queue #92 Phase 1: ADMIN-ONLY, staging only; the Workflow reports each step here (Ops_Telemetry row; a failure also reaches the failure ledger)
         if (path === '/receipt-recon/import-statement') return await receiptReconImportStatement(env, body);
         if (path === '/receipt-recon/confirm')    return await receiptReconConfirm(env, body);
         if (path === '/receipt-recon/split')      return await receiptReconSplit(env, body);
@@ -1367,6 +1384,7 @@ const _hubWorkerCore = {
         if (path === '/assets/read-nameplate')    return await assetRoute(env, 'read-nameplate', () => assetReadNameplate(env, body));   // #145 admin only, proposes, writes nothing
         if (path === '/assets/save')              return await assetRoute(env, 'save', () => assetSave(env, body));   // #145 admin only, writes one row + read-back
         if (path === '/assets/seed-from-deliveries') return await assetRoute(env, 'seed-from-deliveries', () => assetSeedFromDeliveries(env, body));   // #264 admin only: back-fill + retry; preview_only writes nothing
+        if (path === '/assets/recall/status')     return await assetRoute(env, 'recall-status', () => recallSetStatus(env, body));   // #257 admin only, read back
         if (path === '/fi/transcribe/json')       return await fiRoute(env, 'transcribe-json', () => fiTranscribeJson(env, body));
         if (path === '/fi/issue-types/save')      return await fiRoute(env, 'issue-types-save', () => fiTypesSave(env, body));
         if (path === '/fi/issue-types/touch')     return await fiRoute(env, 'issue-types-touch', () => fiTypesTouch(env, body));
@@ -1408,6 +1426,7 @@ const _hubWorkerCore = {
         if (path === '/str/c/mark')                return await strCleanerMark(env, body);
         if (path === '/str/c/offer')               return await strOfferRespond(env, body);
         if (path === '/str/c/cancel')              return await strCleanerCancel(env, body);
+        if (path.startsWith('/crew/admin/'))      return await crewAdmin(env, 'POST', path, body, callerRole);
         if (path === '/str/admin/cleaner/save')    return await strAdminCleanerSave(env, body);
         if (path === '/str/admin/cleaner/new-link') return await strAdminNewLink(env, body);
         if (path === '/str/admin/config')          return await strAdminConfig(env, body);
@@ -1559,6 +1578,60 @@ export class ReadMeterStore {
     for (const [k, v] of await this.state.storage.list({ prefix: 'i:' })) if (!v || typeof v.t !== 'number' || now - v.t > METER_STORE_TTL_S * 1000) dead.push(k);
     for (let i = 0; i < dead.length; i += 128) await this.state.storage.delete(dead.slice(i, i + 128));
   }
+}
+
+// -- WORKFLOWS TRIAL (queue #92, Phase 1 of 3, Nov 18 2026) ---------------------------------------------------------------------
+// ONE non-money flow (the receipt scan) run as a Cloudflare Workflow on STAGING ONLY, to measure whether the Free plan's limits fit real Hub
+// steps. The Workflow class lives in src/workflows-entry.js (the file wrangler.toml names as "main"); the flow in src/workflow-trial.js.
+// All three routes are ADMIN-ONLY (in no ROLE_SCOPES list) and refuse on production with 403: production keeps the scheduler path untouched.
+// Nothing here sends a text or an email, calls QuickBooks, or reads or writes a customer, owner, vendor or tenant record.
+function workflowTrialStagingOnly(env) {
+  if (env && env.__STAGING__) return null;
+  return json({ ok: false, error: 'The Workflows trial runs on staging only. Production keeps using the scheduler.' }, 403);
+}
+async function workflowTrialStart(env, body, url) {
+  const refuse = workflowTrialStagingOnly(env); if (refuse) return refuse;
+  if (!env.RECEIPT_SCAN_TRIAL || typeof env.RECEIPT_SCAN_TRIAL.create !== 'function') {
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'workflow_trial_start_failed', Skill_Or_Endpoint: '/workflow-trial/start', Success: 'FALSE', Notes: 'RECEIPT_SCAN_TRIAL binding is missing: wrangler.toml [[workflows]] did not deploy to this Worker' });
+    return json({ ok: false, error: 'The Workflow binding RECEIPT_SCAN_TRIAL is not on this Worker, so no run was started. The deploy did not pick up the [[workflows]] entry in wrangler.toml.' }, 503);
+  }
+  try {
+    const inst = await env.RECEIPT_SCAN_TRIAL.create({ params: { origin: url.origin, force_fail_once: !!(body && body.force_fail_once === true) } });
+    return json({ ok: true, id: inst.id, force_fail_once: !!(body && body.force_fail_once === true), status_path: '/workflow-trial/status?id=' + encodeURIComponent(inst.id) });
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'workflow_trial_start_failed', Skill_Or_Endpoint: '/workflow-trial/start', Success: 'FALSE', Notes: msg });
+    return json({ ok: false, error: 'The trial run could not be started: ' + msg }, 500);
+  }
+}
+async function workflowTrialStatus(env, url) {
+  const refuse = workflowTrialStagingOnly(env); if (refuse) return refuse;
+  const id = String(url.searchParams.get('id') || '').trim();
+  if (!id) return json({ ok: false, error: 'id is required' }, 400);
+  if (!env.RECEIPT_SCAN_TRIAL || typeof env.RECEIPT_SCAN_TRIAL.get !== 'function') return json({ ok: false, error: 'The Workflow binding RECEIPT_SCAN_TRIAL is not on this Worker.' }, 503);
+  try {
+    const inst = await env.RECEIPT_SCAN_TRIAL.get(id);
+    return json({ ok: true, id, status: await inst.status() });
+  } catch (e) {
+    return json({ ok: false, error: 'Could not read the run: ' + String((e && e.message) || e).slice(0, 300) }, 500);
+  }
+}
+async function workflowTrialReport(env, body) {
+  const refuse = workflowTrialStagingOnly(env); if (refuse) return refuse;
+  const phase = String((body && body.phase) || '');
+  if (!['preflight', 'finish', 'failed'].includes(phase)) return json({ ok: false, error: 'phase must be preflight, finish or failed' }, 400);
+  const runId = String((body && body.run_id) || '').slice(0, 80);
+  if (!runId) return json({ ok: false, error: 'run_id is required' }, 400);
+  const notes = { run_id: runId, phase };
+  for (const k of ['scan_ms', 'scan_attempt', 'summary', 'error']) if (body[k] !== undefined) notes[k] = typeof body[k] === 'number' ? body[k] : String(body[k]).slice(0, 220);
+  try {
+    // A Success=FALSE row is also a failure-ledger event (logTelemetry does that), so a failed run reaches Needs Attention.
+    await logTelemetry(env, { Source: 'workflow', Job_Type: 'workflow_trial_' + phase, Skill_Or_Endpoint: 'ReceiptScanTrialWorkflow:' + runId, Latency_ms: typeof body.scan_ms === 'number' ? body.scan_ms : '', Success: phase === 'failed' ? 'FALSE' : 'TRUE', Notes: JSON.stringify(notes).slice(0, 480) });
+  } catch (e) {
+    console.error('workflowTrialReport: telemetry write failed:', schedErrText(e));
+    return json({ ok: false, error: 'The step report could not be saved: ' + schedErrText(e).slice(0, 200) }, 500);   // 500 makes the Workflow step retry; the report is never dropped quietly
+  }
+  return json({ ok: true, recorded: phase, run_id: runId });
 }
 
 // ── ACTIVITY LOG, Phase 1 (queue #283, Nov 25 2026) ─────────────────────────────────────────────────────────────────────
@@ -1735,6 +1808,156 @@ async function schedRunActivityFlush(env) {
     await __activityFault(env, 'flush', e);             // rows stay in the buffer (no ack) and land on the next good run
     return { ok: false, errors };
   }
+}
+
+// ── Crew Pages (Context Pack v1.1, Dec 17 2026; Phase 0 + 1a) ──────────────────────────────────────────────────────────────────────────────────
+// One SQLite Durable Object (class CrewStore, CREW_STORE binding, crew-store.js inlined below) holds sites, people + roles, locations, codes, PINs and
+// the code-view log. Scheduling stays in the STR tabs. Routes:
+//   /crew/c/page, /crew/c/pin, /crew/c/codes  PUBLIC, answered here BEFORE the Hub auth gate. The person is found from their own link: a helper or
+//       inspector link (hash stored in the store) or a cleaner's existing cleaning-schedule link (checked against STR_Cleaners, then remembered as a hash).
+//   /crew/admin/*  ADMIN only (after the Hub auth gate; a portal session never reaches it).
+// Codes come back ONLY from /crew/c/codes after the PIN check, never in a page payload, a log, an event or the summary email.
+function crewStub(env) { try { const ns = env && env.CREW_STORE; return ns && typeof ns.idFromName === 'function' ? ns.get(ns.idFromName('crew-v1')) : null; } catch (e) { return null; } }   // silent-ok: every caller reports a missing binding
+async function crewCall(env, mode, path, body) {
+  const stub = crewStub(env); if (!stub) { const e = new Error('The crew store (Durable Object binding CREW_STORE) is not connected to this Worker. Check that wrangler.toml migration v4 deployed.'); e.code = 'crew_store_missing'; e.status = 503; throw e; }
+  const r = await stub.fetch('https://crew.internal' + path, { method: 'POST', headers: { 'X-Crew-Mode': mode, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  let j = null; try { j = await r.json(); } catch (e) { const er = new Error('The crew store answered ' + path + ' with something that is not JSON (HTTP ' + r.status + ').'); er.status = 502; throw er; }
+  j.__status = r.status; return j;
+}
+function crewOut(j) { const st = j.__status || 200; delete j.__status; return json(j, st); }
+async function crewFault(env, where, e, severity) {
+  const msg = String((e && e.message) || e).slice(0, 300);
+  try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'crew_' + where, ref: where, severity: severity || 'P2', message: 'Crew page: ' + where + ' failed: ' + msg }); }
+  catch (e2) { console.error('[crew] ledger write failed:', String((e2 && e2.message) || e2).slice(0, 200)); }
+  return msg;
+}
+const CREW_BAD_LINK = () => json({ ok: false, error: 'bad_link', message: 'This link is not valid any more. Text Brett for a new one.' }, 404);
+// Who does this link belong to? Returns { person, ctx } or null. ctx (the STR state) is loaded when the person is a cleaner or when needSchedule is set.
+async function crewResolve(env, k, needSchedule) {
+  k = String(k || ''); if (k.length < 24 || k.length > 200) return null;
+  const hash = await crewSha256(k), who = await crewCall(env, 'internal', '/internal/whois', { hash });
+  let person = who.person || null, ctx = null;
+  if (person && !person.str_cleaner_id) {
+    if (needSchedule) ctx = await strHandlerCtx(env, false);
+    return { person, ctx };
+  }
+  ctx = await strHandlerCtx(env, false);                               // cleaners: the cleaning-schedule link must still be valid right now
+  const c = strFindCleaner(ctx, k);
+  if (person) {
+    if (!c || String(c.ID) !== String(person.str_cleaner_id)) { await crewCall(env, 'internal', '/internal/forget-str', { str_cleaner_id: person.str_cleaner_id }); return null; }
+    return { person, ctx };
+  }
+  if (!c) return null;
+  const b = await crewCall(env, 'internal', '/internal/bind-str', { str_cleaner_id: c.ID, hash });
+  if (!b.person) return null;                                          // a cleaner who is not set up on the crew page yet
+  return { person: { id: b.person.id, str_cleaner_id: c.ID }, ctx };
+}
+// The cleaning-schedule views for one person, simplified for crewVisitPlan. Only the site linked to the STR schedule has any.
+function crewViewsFor(ctx, strCleanerId) {
+  return strComputeViews(ctx, null).map(v => ({ date: v.date, kind: v.kind, status: v.status, next: v.next || '', mine: !!strCleanerId && String(v.assigned) === String(strCleanerId) && v.status === 'covered' }));
+}
+function crewScheduledToday(ctx, strCleanerId) {
+  if (!ctx || !strCleanerId) return false;
+  const today = inspEtDate(ctx.now);
+  return ctx.st.turnovers.some(t => t.Date === today && t.Status === 'covered' && String(t.Assigned_Cleaner_ID) === String(strCleanerId));
+}
+async function crewPublic(request, env, url) {
+  const path = url.pathname;
+  try {
+    if (request.method === 'GET' && path === '/crew/c/page') {
+      const r = await crewResolve(env, url.searchParams.get('k'), true); if (!r) return CREW_BAD_LINK();
+      const pg = await crewCall(env, 'internal', '/internal/page', { person_id: r.person.id }); if (pg.ok === false) return crewOut(pg); delete pg.__status;
+      const today = inspEtDate(Date.now()), warnings = [];
+      let feed = null;   // read the bookings feed at most once, and only when a calendar-typed visit needs checking
+      for (const s of pg.sites) {
+        s.plan = { visit: null, layout: 'none', warning: '' };
+        if (s.str_property !== STR_PROP || !r.ctx) continue;
+        const views = crewViewsFor(r.ctx, pg.person.str_cleaner_id);
+        let plan = crewVisitPlan({ views, today, role: s.role });
+        if (plan.visit && views.find(v => v.date === plan.visit.date && v.status === 'ext_covered')) {
+          if (!feed) { try { feed = { ok: !!(await strReadFeed(r.ctx)) }; } catch (e) { feed = { ok: false }; warnings.push('Could not check the bookings calendar: ' + strErrText(e)); } }
+          plan = crewVisitPlan({ views, today, role: s.role, feedChecked: true, feedOk: feed.ok });
+        }
+        s.plan = plan;
+        if (s.role === 'cleaner') s.my_dates = views.filter(v => v.mine).slice(0, 6).map(v => ({ date: v.date, kind: v.kind, next_arrival: v.next }));
+        s.scheduled_today = crewScheduledToday(r.ctx, pg.person.str_cleaner_id);
+      }
+      delete pg.person.str_cleaner_id;
+      pg.is_cleaner = !!r.person.str_cleaner_id;
+      return json(Object.assign(pg, { today, server_time: new Date().toISOString(), warnings }));
+    }
+    if (request.method === 'POST' && (path === '/crew/c/pin' || path === '/crew/c/codes')) {
+      const pj = await safeJson(request); if (!pj.ok) return json({ ok: false, error: 'bad_json', message: 'The request could not be read.' }, 400);
+      const body = pj.body || {};
+      if (path === '/crew/c/pin') {
+        const r = await crewResolve(env, body.k, false); if (!r) return CREW_BAD_LINK();
+        return crewOut(await crewCall(env, 'internal', '/internal/set-pin', { person_id: r.person.id, pin: String(body.pin || '') }));
+      }
+      const r = await crewResolve(env, body.k, true); if (!r) return CREW_BAD_LINK();
+      return crewOut(await crewCall(env, 'internal', '/internal/codes', { person_id: r.person.id, site_id: String(body.site_id || ''), pin: String(body.pin || ''), scheduled_today: crewScheduledToday(r.ctx, r.person.str_cleaner_id) }));
+    }
+    return json({ ok: false, error: 'not_found', message: 'Unknown crew page route.' }, 404);
+  } catch (e) {
+    const msg = await crewFault(env, 'page', e, (e && e.code) === 'crew_store_missing' ? 'P1' : 'P2');
+    return json({ ok: false, error: (e && e.code) || 'internal', message: 'Something went wrong on our side and Brett has been told. Please try again in a few minutes.', detail: msg.slice(0, 120) }, (e && e.status) || 500);
+  }
+}
+// ADMIN: /crew/admin/<op>. GET state also lists the cleaning-schedule cleaners so Brett can link a person to one.
+async function crewAdmin(env, method, path, body, callerRole) {
+  if (callerRole) return json({ ok: false, error: 'Unauthorized' }, 401);
+  const op = path.slice('/crew/admin/'.length);
+  try {
+    if (method === 'GET' && (op === 'state' || op === 'views')) {
+      const j = await crewCall(env, 'admin', '/admin/' + op, {});
+      if (op === 'state' && j.ok !== false) {
+        try { const ctx = await strHandlerCtx(env, false); j.str_cleaners = ctx.st.cleaners.map(c => ({ id: c.ID, name: c.Name, active: String(c.Active).toUpperCase() !== 'FALSE' })); j.str_property = STR_PROP; }
+        catch (e) { j.str_cleaners = []; j.str_error = 'Could not read the cleaning-schedule cleaners: ' + strErrText(e); }
+      }
+      return crewOut(j);
+    }
+    if (method === 'POST' && /^[a-z]+(\/[a-z-]+)?$/.test(op) && op !== 'state' && op !== 'views') return crewOut(await crewCall(env, 'admin', '/admin/' + op, body || {}));
+    return json({ ok: false, error: 'not_found', message: 'Unknown crew admin route.' }, 404);
+  } catch (e) { const msg = await crewFault(env, 'admin_' + op.replace(/\W/g, '_'), e, (e && e.code) === 'crew_store_missing' ? 'P1' : 'P2'); return json({ ok: false, error: (e && e.code) || 'internal', message: msg }, (e && e.status) || 500); }
+}
+// cleaner.html asks this (via /str/c/page) whether to forward the cleaner to the crew page. Any failure = do NOT forward (nobody loses access).
+async function crewSwitchOn(env, strCleanerId) {
+  try { const j = await crewCall(env, 'internal', '/internal/switch-status', { str_cleaner_id: String(strCleanerId) }); return !!j.crew_page_on; }
+  catch (e) { await crewFault(env, 'switch_status', e, 'P2'); return false; }
+}
+async function crewForgetStr(env, strCleanerId) {
+  try { await crewCall(env, 'internal', '/internal/forget-str', { str_cleaner_id: String(strCleanerId) }); return null; }
+  catch (e) { return 'The crew page could not be told about the new link (' + (await crewFault(env, 'forget_str', e, 'P1')) + '). The old link may still open the crew page until this is fixed.'; }
+}
+// Scheduler job crew_daily_summary (Phase 0, Brett Q27): ONE email to Brett at 6 PM ET with the day's crew changes and the work-day heads-ups
+// (a pre-arrival clean = no guests since last clean, 2 days out, so he can cancel it or let it run). Changes only; nothing sent when there is nothing.
+async function schedRunCrewDailySummary(env) {
+  const errors = [], today = inspEtDate(Date.now()), headsUps = [];
+  try {
+    const sites = (await crewCall(env, 'internal', '/internal/str-sites', {})).sites || [];
+    const site = sites.find(s => s.str_property === STR_PROP);
+    if (site) {
+      const ctx = await strHandlerCtx(env, false), soon = inspAddDays(today, 2);
+      for (const v of strComputeViews(ctx, null).filter(v => v.kind === 'prearrival' && v.date === soon)) {
+        const who = v.status === 'covered' && ctx.st.cmap[v.assigned] ? strFirst(ctx.st.cmap[v.assigned]) + ' is on it' : (v.coveredAny ? 'covered on the calendar' : 'NOBODY is on it yet');
+        headsUps.push({ key: 'workday|' + site.id + '|' + v.date, text: strFmtDate(v.date) + ': work day at ' + site.name + ' (no guests since last clean). ' + who + '. Cancel it on the cleaning board, or let it run: ' + PORTAL_BASE + '/str-cleaning.html' });
+      }
+    }
+  } catch (e) { errors.push({ step: 'workday_check', error: String((e && e.message) || e).slice(0, 240) }); }
+  let pend;
+  try { pend = await crewCall(env, 'internal', '/internal/summary-pending', { keys: headsUps.map(h => h.key) }); }
+  catch (e) { errors.push({ step: 'read_events', error: String((e && e.message) || e).slice(0, 240) }); await crewFault(env, 'summary', e, 'P2'); return { ok: false, errors }; }
+  const fresh = headsUps.filter(h => !(pend.already_sent || []).includes(h.key));
+  const events = (pend.events || []).slice();
+  if (errors.length) events.push({ kind: 'page_error', text: 'The summary could not check the cleaning schedule for work days: ' + errors.map(e => e.error).join('; ') });
+  const m = crewSummary({ events, headsUps: fresh, today });
+  if (!m) return { ok: !errors.length, errors, detail: { skipped: 'nothing to report' } };
+  let sent;
+  try { sent = await gmailSendEmail(env, { to: SMS_DC_DEFAULT_TO, subject: m.subject, html: m.html }); }
+  catch (e) { sent = { sent: false, error: String((e && e.message) || e).slice(0, 240) }; }
+  if (!sent || !(sent.sent || sent.staged)) { errors.push({ step: 'send', error: 'The crew summary email was not sent: ' + ((sent && (sent.error || sent.reason)) || 'no reason given') }); return { ok: false, errors, detail: { items: m.count } }; }
+  try { await crewCall(env, 'internal', '/internal/summary-ack', { ids: (pend.events || []).map(e => e.id), keys: fresh.map(h => h.key) }); }
+  catch (e) { errors.push({ step: 'ack', error: 'Sent, but the store could not mark the items as sent, so they may repeat tomorrow: ' + String((e && e.message) || e).slice(0, 200) }); }
+  return { ok: !errors.length, errors, detail: { sent: true, items: m.count, staged: !!sent.staged } };
 }
 
 // ── Tasks app (Nov 30 2026, TASK_MANAGER_BUILD_BRIEF_v1.0) ─────────────────────────────────────────────────────────────────────────────
@@ -3330,8 +3553,28 @@ async function woKeyedReadDenied(env, path, url, role, sessionId) {
   const woId = url.searchParams.get('wo_id') || '';
   if (!woId) return null;                                   // handlers that need a wo_id 400 on their own
   const [workorders, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
-  if (attachmentScopeAllows(role, sessionId, findWO(workorders, woId), tenants, properties)) return null;
-  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` });
+  let wo = findWO(workorders, woId);
+  if (attachmentScopeAllows(role, sessionId, wo, tenants, properties)) return null;
+  // Dec 16 2026 (WO-1303): Alex (vendor 2) was refused on his OWN accepted job at 17:19Z; the job row says Vendor_ID 2 and no reassignment is logged.
+  // A refusal must never rest on an old copy of the job, so before refusing a vendor, read Work_Orders fresh once and check again. The vendor the
+  // guard saw goes into the (internal) telemetry note so a repeat shows exactly what it compared. Costs one Sheets read, only on a refusal.
+  if (role === 'vendor' && wo) {
+    try {
+      invalidateTabCache('Work_Orders');
+      const freshWo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+      if (freshWo && attachmentScopeAllows(role, sessionId, freshWo, tenants, properties)) {
+        await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_recheck_allowed', Skill_Or_Endpoint: path, Success: 'TRUE', Notes: `role=vendor session=${sessionId} wo=${woId} first read had vendor ${String(wo.Vendor_ID || '(none)')}, fresh read had ${String(freshWo.Vendor_ID || '(none)')}` });
+        return null;
+      }
+      if (freshWo) wo = freshWo;
+    } catch (e) { if (sheetsQuotaBusyError(e)) throw e; console.error('[woKeyedReadDenied] fresh re-check failed; the first read decides', String((e && e.message) || e)); }
+  }
+  // Dec 16 2026 (ledger F-1796261441932-jev7): WO-1303 moved from Oscar to Alex; Oscar later opened it from his old text link and the portal
+  // just failed to load. A vendor asking about a job that EXISTS and is assigned to someone else gets a plain reason (code wo_not_yours) the
+  // portal turns into "this job is no longer assigned to you". Which vendor has it is never said. Anything else stays a bare 404. Still logged.
+  const movedAway = role === 'vendor' && !!wo && String(wo.Vendor_ID || '') !== String(sessionId || '');
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=${role} session=${sessionId} wo=${woId}` + (movedAway ? ` (job is assigned to vendor ${String(wo.Vendor_ID || '(none)')} on a fresh read; old link or a page open from before it moved)` : '') });
+  if (movedAway) return json({ error: 'This job is no longer assigned to you.', error_es: 'Este trabajo ya no está asignado a usted.', code: 'wo_not_yours' }, 404);
   return json({ error: 'Not found' }, 404);
 }
 
@@ -3883,6 +4126,9 @@ async function listTimeEntries(env, url) {
 
     return json(results.sort((a, b) => new Date(a.Created_Date) - new Date(b.Created_Date)));
   } catch(e) {   // Dec 1 2026 (D25): a failed read is an error the page shows, never an empty list that reads as "no hours".
+    // Dec 16 2026 (ledger F-1797373852406-mkuu / F-1797374627550-thgu): Google's shared read quota running out is "busy, try again", not a broken list.
+    // It used to leave here as a 500 plus a P1 row; rethrown, the router answers the typed 429 the pages already retry on and files one calm P2 sheets_quota_busy row.
+    if (sheetsQuotaBusyError(e)) throw e;
     await softFail(env, 'listTimeEntries', e, { severity: 'P1', ref: woId, source: 'read', context: 'the hours list for a job could not be read' });
     return json({ error: 'The hours list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de horas. Recargue e intente de nuevo.', code: 'time_entries_unreadable' }, 500);
   }
@@ -4034,7 +4280,14 @@ async function addReceipt(env, body) {
   if (wo_id && newId && (source_file_id || source_file_url)) {
     try {
       await ensureColumns(env, 'Attachments', ['Receipt_ID']);
-      await addRow(env, 'Attachments', {
+      // Dec 15 2026 (vendor invoice v2 Job Log): the receipt photo was already uploaded through the background upload queue, which wrote its own
+      // Attachments row. Link THAT row to this receipt instead of adding a second copy of the same picture to the job's gallery.
+      // Only for a vendor's own receipt whose photo came through the upload queue (the page says so with from_upload_queue); the Receipt
+      // Reconciler and every other caller keep adding their own gallery row exactly as before.
+      const _fromQueue = String(role || '') === 'vendor' && body.from_upload_queue === true;
+      const _already = (source_file_id && _fromQueue) ? (await fetchTab(env, 'Attachments')).find(a => String(a.WO_ID) === String(wo_id) && String(a.Drive_File_ID || '') === String(source_file_id) && String(a.Active || '').toUpperCase() !== 'FALSE') : null;
+      if (_already) { if (!String(_already.Receipt_ID || '').trim()) await updateRowVerified(env, 'Attachments', _already.ID, { Receipt_ID: String(newId) }); }
+      else await addRow(env, 'Attachments', {
         WO_ID: wo_id, File_Name: ((store || 'Receipt') + (date ? ' ' + date : '')).trim(),
         File_Type: 'receipt', Drive_File_ID: source_file_id || '', Drive_URL: source_file_url || '',
         Mime_Type: '', Receipt_ID: String(newId),
@@ -9308,8 +9561,11 @@ async function addTimeEntry(env, body) {
   // every other additive field in this file: a write to a column the sheet doesn't have yet
   // reports success and stores nothing (rule 37), so this has to run before the write.
   if (invoice_description) { try { await ensureColumns(env, 'Time_Entries', ['Invoice_Description']); } catch (e) {} }
+  // Dec 15 2026 (staging run): a quick-duration visit ("2h", no start/end time) keeps the day the vendor picked, not the day it was typed in.
+  const _workDate = (!start_datetime && /^\d{4}-\d{2}-\d{2}$/.test(String(body.date || ''))) ? String(body.date) : '';
+  if (_workDate) await ensureColumns(env, 'Time_Entries', ['Work_Date']);   // ensureColumns reports its own failure (rule 174); a missing column must not silently drop the day
 
-  await addRow(env, 'Time_Entries', { WO_ID: wo_id, Entered_By: entered_by||'', Entered_By_ID: String(entered_by_id||''), Role: role, Entry_Type: entry_type || (role === 'hub' ? 'Admin' : 'Labor'), Start_DateTime: start_datetime||'', End_DateTime: end_datetime||'', Duration_Minutes: String(durationMinutes), Notes: notes||'', Invoice_Description: invoice_description||'', Billable: role === 'hub' ? String(billable === 'TRUE' || billable === true) : 'TRUE', Hourly_Rate: String(rate), Billable_Amount: String(billableAmt.toFixed(2)), Created_Date: new Date().toISOString(), Active: 'TRUE' });
+  await addRow(env, 'Time_Entries', { WO_ID: wo_id, Entered_By: entered_by||'', Entered_By_ID: String(entered_by_id||''), Role: role, Entry_Type: entry_type || (role === 'hub' ? 'Admin' : 'Labor'), Start_DateTime: start_datetime||'', End_DateTime: end_datetime||'', Duration_Minutes: String(durationMinutes), Notes: notes||'', Invoice_Description: invoice_description||'', Billable: role === 'hub' ? String(billable === 'TRUE' || billable === true) : 'TRUE', Hourly_Rate: String(rate), Billable_Amount: String(billableAmt.toFixed(2)), Created_Date: new Date().toISOString(), Active: 'TRUE', ...(_workDate ? { Work_Date: _workDate } : {}) });
   return json({ success: true, duration_minutes: durationMinutes, hourly_rate: rate });
 }
 
@@ -14387,6 +14643,8 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
   if (vendorWantsSpanish(vendorRow)) await localizeVendorDescriptions(env, vendorRow, enriched);
   const _v2on = invoiceV2Listed(config && config.vendor_invoice_v2, vendorId);   // Dec 1 2026: the per-vendor switch rides on each job (D10); the login response is not touched
   enriched.forEach(w => { w.invoice_v2 = _v2on; });
+  // Dec 15 2026 (Brett): the number behind "Message Brett" / "Call Brett" on a v2 job, from Config vendor_contact_sms (blank = the office default).
+  if (_v2on) { const _sms = vendorContactSms(config); enriched.forEach(w => { w.contact_sms = _sms; }); }
   return json(enriched);
 }
 
@@ -15443,7 +15701,7 @@ const INVOICE_V2_TEXT = {
   complete: { en: 'Mark the job Complete first.', es: 'Marque el trabajo como Completo primero.' },
   checklist: { en: 'Every task on the checklist must be checked off.', es: 'Cada tarea de la lista debe estar marcada.' },
   photos_unreadable: { en: 'We could not read your photos. Try again.', es: 'No pudimos leer sus fotos. Intente de nuevo.' },
-  photos_none: { en: 'Add at least 1 BEFORE photo and 1 AFTER photo. You can skip only one of them.', es: 'Agregue al menos 1 foto de ANTES y 1 de DESPUES. Solo puede omitir una.' },
+  photos_none: { en: 'Add at least 1 BEFORE photo and 1 AFTER photo. If you cannot take them, skip each one with a reason and a note; Brett will review the invoice before it is paid.', es: 'Agregue al menos 1 foto de ANTES y 1 de DESPUÉS. Si no puede tomarlas, omita cada una con un motivo y una nota; Brett revisará la factura antes de pagarla.' },
   before: { en: 'Add at least 1 BEFORE photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de ANTES (o omítala con un motivo).' },
   after: { en: 'Add at least 1 AFTER photo (or skip it with a reason).', es: 'Agregue al menos 1 foto de DESPUES (o omítala con un motivo).' },
   skip_invalid: { en: 'To skip a photo, pick a reason and write a short note.', es: 'Para omitir una foto, elija un motivo y escriba una nota corta.' },
@@ -15457,6 +15715,12 @@ const INVOICE_V2_TEXT = {
   reason: { en: 'Type a reason. Brett will review this invoice before it is paid.', es: 'Escriba un motivo. Brett revisará esta factura antes de pagarla.' },
 };
 function invoiceV2Round(n) { return Math.round((parseFloat(n) || 0) * 100) / 100; }
+// PURE (Dec 15 2026, Brett). The number vendors text or call from "Message Brett": Config vendor_contact_sms, else the office default.
+const VENDOR_CONTACT_SMS_DEFAULT = '+14439617927';
+function vendorContactSms(config) {
+  const v = String((config && config.vendor_contact_sms) || '').replace(/[^\d+]/g, '');
+  return v.replace(/\D/g, '').length >= 10 ? v : VENDOR_CONTACT_SMS_DEFAULT;
+}
 // PURE. Config `vendor_invoice_v2` is a comma list of vendor ids. Missing / blank = nobody (today's behaviour).
 function invoiceV2Listed(value, vendorId) {
   const id = String(vendorId == null ? '' : vendorId).trim();
@@ -15541,25 +15805,76 @@ function vendorBillCeilingV2(wo, estimates, env) {
   const estTotal = est ? invoiceV2Round(estimateSubtotalOf(est, env)) : 0;
   return max ? Math.max(max, estTotal) : estTotal;
 }
-// PURE. Every rule a v2 invoice must pass (Done #2, #3, #5, #8, #9). Returns { ok, missing:[{key,en,es,...}], needsReview, reasons:[], photoCheckFailed, skip }.
+// PURE. What a bill stores in Photo_Skip_JSON: '' (no skip used), one object (one side, PR 1 shape) or a list (both sides skipped).
+function invoiceV2SkipJson(used) {
+  const out = (used || []).map(x => { const o = { side: x.side, reason: x.reason, note: String(x.note || '').trim() }; if (x.source === 'wo') { o.source = 'wo'; if (x.by) o.by = x.by; } return o; });
+  return !out.length ? '' : JSON.stringify(out.length === 1 ? out[0] : out);
+}
+// PURE (Dec 15 2026, validator). The vendor's live v2 invoice on this job (any status; only Active=FALSE, i.e. voided or withdrawn, frees the job), or null.
+function invoiceV2LiveBillFor(bills, vendorId, woId) {
+  return (bills || []).find(b => String(b.Active || '').toUpperCase() !== 'FALSE' && invoiceV2IsV2Bill(b) && String(b.Vendor_ID) === String(vendorId) && String(b.WO_ID) === String(woId)) || null;
+}
+// PURE (Dec 15 2026, Brett: ONE photo-skip reader). Every place a before / after photo skip can live, read the same way:
+//  - the bill body `photo_skip`: one { side, reason, note } (as PR 1 built it) or a list of them (both sides);
+//  - the work order: After_Photo_Skip (+ After_Photo_Skip_Reason) today, Before_Photo_Skip (+ Before_Photo_Skip_Reason) once the vendor job page adds it.
+// A skip sent with the bill must carry a reason code from the list and a note of 3+ characters, else `invalid`. A bill skip wins over a WO skip for the same side.
+// Returns { before: skip|null, after: skip|null, invalid: bool }; skip = { side, reason, note, source: 'bill'|'wo', by? }.
+// vendor-job-order.js JobOrder.readPhotoSkips is the same rule on the page; test/vendor-invoice-v2-portal.test.mjs runs both on the same cases.
+function photoSkipsRead(wo, billSkip) {
+  const out = { before: null, after: null, invalid: false };
+  const list = Array.isArray(billSkip) ? billSkip : (billSkip && typeof billSkip === 'object' ? [billSkip] : []);
+  for (const sk of list) {
+    const side = sk && sk.side, reason = String((sk && sk.reason) || ''), note = String((sk && sk.note) || '').replace(/\s+/g, ' ').trim();
+    if ((side !== 'before' && side !== 'after') || INVOICE_V2_SKIP_REASONS.indexOf(reason) < 0 || note.length < 3) { out.invalid = true; continue; }
+    out[side] = { side, reason, note, source: 'bill' };
+  }
+  const w = wo || {};
+  [['before', 'Before_Photo_Skip', 'Before_Photo_Skip_Reason'], ['after', 'After_Photo_Skip', 'After_Photo_Skip_Reason']].forEach(([side, k, kr]) => {
+    if (!out[side] && String(w[k] || '').trim()) out[side] = { side, reason: 'wo', note: String(w[kr] || '').replace(/\s+/g, ' ').trim(), source: 'wo', by: String(w[k]).trim() };
+  });
+  return out;
+}
+// PURE. The photo part of the v2 rule (Dec 15 2026 update). photos = { before, after } counts; skips = photoSkipsRead(...).
+//  both present -> ok; one side missing -> that side needs a skip; BOTH missing -> both skipped, each with a reason -> waiting_review ("Waiting on Brett"),
+//  otherwise blocked ('photos_none'). A WO skip with no reason text still covers ONE side (today's behaviour) but never counts toward "both skipped".
+// Returns { missing: [keys], bothSkipped, used: [skips that stood in for a missing photo] }.
+function photoRuleV2(photos, skips) {
+  const b = Number(photos && photos.before) || 0, a = Number(photos && photos.after) || 0, sk = skips || {};
+  const hasReason = (x) => !!x && String(x.note || '').trim().length >= 3;
+  if (b >= 1 && a >= 1) return { missing: [], bothSkipped: false, used: [] };
+  if (b < 1 && a < 1) {
+    if (hasReason(sk.before) && hasReason(sk.after)) return { missing: [], bothSkipped: true, used: [sk.before, sk.after] };
+    return { missing: ['photos_none'], bothSkipped: false, used: [] };
+  }
+  const side = b < 1 ? 'before' : 'after';
+  return sk[side] ? { missing: [], bothSkipped: false, used: [sk[side]] } : { missing: [side], bothSkipped: false, used: [] };
+}
+// PURE. Photo_Skip_JSON as stored on a bill: '' | one skip object (PR 1 shape) | a list of skips (both sides). Always returns a list.
+function photoSkipsFromJson(cell) {
+  const v = String(cell == null ? '' : cell).trim();
+  if (!v) return [];
+  try { const j = JSON.parse(v); return Array.isArray(j) ? j.filter(x => x && typeof x === 'object') : (j && typeof j === 'object' ? [j] : []); }
+  catch (e) { return [{ side: '?', reason: 'unreadable', note: v.slice(0, 200) }]; }   // silent-ok: an unreadable cell is shown to Brett as its raw text, never dropped
+}
+// PURE. Every rule a v2 invoice must pass (Done #2, #3, #5, #8, #9). Returns { ok, missing:[{key,en,es,...}], needsReview, reasons:[], photoCheckFailed, skips:[used skips] }.
 //  i: { type, total, flat, estTotal, hasApprovedEstimate, estLines:[{desc}], estItems (what the page ticked), ceiling, reason, entryCount, rateMissing, description,
-//       receipts:[{amount,pay,hasImage,id}], photos:{before,after}|null, afterSkippedOnWO, skip:{side,reason,note}|null, photoCheckFailedFlag, openChecklist:[], jobDone }
+//       receipts:[{amount,pay,hasImage,id}], photos:{before,after}|null, skips: photoSkipsRead(...) , photoCheckFailedFlag, openChecklist:[], jobDone }
+// Dec 15 2026 (Brett): both photos skipped, each with a reason, saves as waiting_review (reason 'photos_skipped'); the skip notes ARE the reason, so no extra typed reason is asked for it.
 function invoiceV2Check(i) {
   const missing = [], reasons = [];
   const add = (key, extra) => missing.push(Object.assign({ key }, INVOICE_V2_TEXT[key] || {}, extra || {}));
   if (!i.jobDone) add('complete');
   if (i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
-  let photoCheckFailed = false, skipOut = null;
+  let photoCheckFailed = false, used = [];
+  const skips = i.skips || { before: null, after: null, invalid: false };
+  if (skips.invalid) add('skip_invalid');
   if (i.photos === null || i.photos === undefined) {
     if (i.photoCheckFailedFlag === true) photoCheckFailed = true; else add('photos_unreadable');
   } else {
-    const b = Number(i.photos.before) || 0, a = Number(i.photos.after) || 0;
-    const sk = i.skip && typeof i.skip === 'object' ? i.skip : null;
-    const skOk = sk && INVOICE_V2_SKIP_REASONS.indexOf(sk.reason) >= 0 && (sk.side === 'before' || sk.side === 'after') && String(sk.note || '').trim().length >= 3 ? sk : null;
-    if (sk && !skOk) add('skip_invalid');
-    if (b < 1 && a < 1) add('photos_none');   // no photos at all is blocked; a skip can only stand in for ONE of the two
-    else if (b < 1) { if (skOk && skOk.side === 'before' && !i.afterSkippedOnWO) skipOut = skOk; else add('before'); }
-    else if (a < 1) { if (skOk && skOk.side === 'after') skipOut = skOk; else if (!i.afterSkippedOnWO) add('after'); }
+    const pr = photoRuleV2(i.photos, skips);
+    pr.missing.forEach(k => add(k));
+    used = pr.used;
+    if (pr.bothSkipped) reasons.push('photos_skipped');
   }
   if (String(i.description || '').replace(/\s+/g, ' ').trim().length < INVOICE_V2_MIN_DESC) add('desc');
   (i.receipts || []).forEach((r, idx) => { if (r.pay === 'reimburse' && r.amount > 0 && !r.hasImage) add('receipt', { n: idx + 1, id: r.id }); });
@@ -15577,8 +15892,8 @@ function invoiceV2Check(i) {
   }
   if (i.ceiling > 0 && i.total > i.ceiling + 0.004) reasons.push('ceiling');
   const needsReview = reasons.length > 0;
-  if (needsReview && String(i.reason || '').trim().length < 3) add('reason');
-  return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skip: skipOut };
+  if (reasons.some(r => r !== 'photos_skipped') && String(i.reason || '').trim().length < 3) add('reason');
+  return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skips: used };
 }
 // PURE (Done #8, last clause). Receipt rows that share one photo (Source_File_ID) and are charged on 2+ jobs for more than the photo's receipt total.
 function invoiceV2SharedReceiptWarnings(receiptRows) {
@@ -15631,9 +15946,9 @@ async function invoiceV2Plan(env, body, replaceBill) {
   if (type !== 'hourly' && type !== 'flat') return { response: invoiceV2Refuse(422, 'bill_type', 'Choose Hourly or Flat.', 'Elija Por hora o Precio fijo.') };
   const [wos, vendors, estimates, entries, receipts, bills] = await fetchTabs(env, ['Work_Orders', 'Vendors', 'Estimates', 'Time_Entries', 'Receipts', 'Vendor_Bills']);
   const wo = findWO(wos, woId);
-  if (!wo) return { response: json({ error: 'WO not found' }, 404) };
+  if (!wo) return { response: invoiceV2Refuse(404, 'wo_not_found', 'This work order was not found. Reload the page.', 'No se encontró esta orden de trabajo. Recargue la página.') };
   const vendor = vendors.find(v => String(v.ID) === vendorId);
-  if (!vendor) return { response: json({ error: 'Vendor not found' }, 404) };
+  if (!vendor) return { response: invoiceV2Refuse(404, 'vendor_not_found', 'Your vendor record was not found. Message Brett.', 'No se encontró su registro de contratista. Escríbale a Brett.') };
   const selfId = replaceBill ? String(replaceBill.ID) : '';
   const wantT = parseIdList(body.time_entry_ids), wantR = parseIdList(body.receipt_ids);
   const liveOther = bills.filter(b => String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.ID) !== selfId);
@@ -15675,13 +15990,13 @@ async function invoiceV2Plan(env, body, replaceBill) {
   let photos = null;
   try { const att = (await fetchTab(env, 'Attachments')).filter(a => String(a.WO_ID) === woId && String(a.Active || '').toUpperCase() !== 'FALSE'); photos = { before: att.filter(a => String(a.File_Type || '').toLowerCase() === 'before').length, after: att.filter(a => String(a.File_Type || '').toLowerCase() === 'after').length }; }
   catch (e) { await softFail(env, 'invoiceV2Plan:Attachments', e, { severity: 'P1', ref: woId, source: 'read', context: 'the photo list could not be read for a v2 invoice' }); photos = null; }
-  const skipIn = body.photo_skip && typeof body.photo_skip === 'object' ? body.photo_skip : null;
+  const skipIn = body.photo_skip && typeof body.photo_skip === 'object' ? body.photo_skip : null;   // one skip or a list (both sides); read by photoSkipsRead
   const check = invoiceV2Check({
     type, total: calc.total, flat: body.Flat_Rate, estTotal: approved ? invoiceV2Round(estimateSubtotalOf(approved, env)) : 0, hasApprovedEstimate: !!approved, estLines: lines,
     estItems: Array.isArray(body.estimate_items) ? body.estimate_items : [], ceiling: vendorBillCeilingV2(wo, estimates, env), reason: body.increase_reason,
     entryCount: pickT.length, rateMissing: calc.rateMissing, description: body.Invoice_Description,
     receipts: calc.receiptsJson.map((r, idx) => ({ id: r.id, amount: r.amount, pay: r.pay, hasImage: !!(String(pickR[idx].Source_File_ID || '').trim() || String(pickR[idx].Source_File_URL || '').trim()) })),
-    photos, afterSkippedOnWO: String(wo.After_Photo_Skip || '').trim() !== '', skip: skipIn, photoCheckFailedFlag: body.photo_check_failed === true,
+    photos, skips: photoSkipsRead(wo, skipIn), photoCheckFailedFlag: body.photo_check_failed === true,
     openChecklist: checklistUnresolvedItems(wo.Checklist, env, wo.ID), jobDone: WOStatus.inSet('DONE_THROUGH_PAID', wo.Status),
   });
   // Brett's own entries (Hub) are never hard-blocked when he says "Save anyway", and he never waits on himself.
@@ -15698,7 +16013,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     Receipt_IDs: pickR.filter(r => invoiceV2PayMode(r.Payment_Source) === 'reimburse').map(r => String(r.ID)).join(','),   // Brett Dec 2: only the vendor's OWN-money receipts count as billed; Ridge Co card receipts stay offered for the customer invoice
     Estimate_Items_JSON: JSON.stringify(type === 'flat' ? lines.map((l, idx) => ({ desc: l.desc, amount: l.amount, done: !!(Array.isArray(body.estimate_items) && body.estimate_items[idx] && body.estimate_items[idx].done === true) })) : []),
     Increase_Reason: check.needsReview ? String(body.increase_reason || '').trim() : '', Review_Decision: '', Review_Note: '', Reviewed_At: '',
-    Photo_Skip_JSON: check.skip ? JSON.stringify({ side: check.skip.side, reason: check.skip.reason, note: String(check.skip.note).trim() }) : '', Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
+    Photo_Skip_JSON: invoiceV2SkipJson(check.skips), Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
   };
   ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method'].forEach(k => { if (body[k]) fields[k] = String(body[k]); });
   return { fields, timeIds: pickT.map(e => String(e.ID)), receiptIds: pickR.map(r => String(r.ID)), status, check, wo, vendor, bills, hub };
@@ -15728,6 +16043,10 @@ async function invoiceV2Add(env, body) {
   if (gate) return json({ error: gate.message, code: 'bid_group_cancelled', refusal_logged: gate.logged }, 409);
   const plan = await invoiceV2Plan(env, body, null);
   if (plan.response) return plan.response;
+  // Dec 15 2026 (validator): one live v2 invoice per vendor per job. A second NEW one is refused; the vendor edits the one they have
+  // (/vendor-bill/replace) or withdraws it if declined. A double tap never reaches here (invoiceV2Plan answers it with the first bill).
+  { const _prior = invoiceV2LiveBillFor(plan.bills, plan.fields.Vendor_ID, plan.fields.WO_ID);
+    if (_prior) return invoiceV2Refuse(409, 'v2_bill_exists', 'You already have an invoice on this job. Open it and edit it instead of sending a second one.', 'Ya tiene una factura en este trabajo. Ábrala y edítela en lugar de enviar otra.', { bill_id: String(_prior.ID), status: String(_prior.Status || '') }); }
   try { await ensureColumns(env, 'Vendor_Bills', INVOICE_V2_BILL_COLUMNS.concat(['Submitted_At', 'Receipts_Reimburse_Total'], Object.keys(plan.fields).filter(k => ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method', 'Invoice_Description'].includes(k)))); }
   catch (e) { return invoiceV2Refuse(500, 'columns', 'The invoice was not saved (the sheet could not be prepared). Try again.', 'La factura no se guardó (no se pudo preparar la hoja). Intente de nuevo.'); }
   const res = await addRow(env, 'Vendor_Bills', plan.fields);
@@ -16248,7 +16567,11 @@ async function listVendorBills(env, url, callerRole) {
     if (woId)     results = results.filter(b => b.WO_ID     === woId);
     if (vendorId) results = results.filter(b => b.Vendor_ID === vendorId);
     return json(vendorBillsOut(results, callerRole));
-  } catch(e) { return json([]); }
+  } catch(e) {   // Dec 15 2026 (validator): a failed read is an error the page shows, never an empty list that reads as "no invoice yet" (which invites a second one)
+    if (sheetsQuotaBusyError(e)) throw e;   // Dec 16 2026 (ledger F-1797374755041-xttn): read quota = typed 429 "busy" from the router, not a 500 + P1 row
+    await softFail(env, 'listVendorBills', e, { severity: 'P1', ref: woId || vendorId || statusFilter, source: 'read', context: 'the vendor bills list could not be read' });
+    return json({ error: 'The invoices list could not be read. Reload and try again.', error_es: 'No se pudo leer la lista de facturas. Recargue e intente de nuevo.', code: 'vendor_bills_unreadable' }, 500);
+  }
 }
 
 // GET /vendor-bills/truck-stock — Brett, Sep 2026: "I need to be able to review all truck
@@ -18565,11 +18888,15 @@ async function translateToEnglish(env, text) {
 // text unchanged on any miss so a translation outage never blanks the work order.
 // opts (optional, Sep 28 2026): { preserve:true } appends the link/PIN/amount-preservation rules,
 // { html:true } tells the model the input is HTML, { max_tokens } raises the default 600.
+// The ONE translate prompt (queue #229, Dec 16 2026): translateText and the live AI regression check (POST /selftest/ai-eval) both build it here, so the check always tests the real wording.
+function translatePromptText(text, fromLabel, toLabel, opts) {
+  const extra = (opts && opts.preserve ? ' ' + VENDOR_TRANSLATE_PRESERVE : '') + (opts && opts.html ? ' The input is HTML: keep every tag, attribute and link exactly as-is and translate only the visible text.' : '');
+  return `Translate the following from ${fromLabel} to ${toLabel}. Keep addresses, proper names, phone numbers and door/lock codes exactly as written.${extra} Return only the translation, nothing else:\n\n${text}`;
+}
 async function translateText(env, text, fromLabel, toLabel, opts) {
   if (!env.ANTHROPIC_API_KEY || !text || !String(text).trim()) return text;
   try {
-    const extra = (opts && opts.preserve ? ' ' + VENDOR_TRANSLATE_PRESERVE : '') + (opts && opts.html ? ' The input is HTML: keep every tag, attribute and link exactly as-is and translate only the visible text.' : '');
-    const { data } = await anthropicMessages(env, { model:'claude-sonnet-4-6', max_tokens:(opts && opts.max_tokens) || 600, messages:[{role:'user',content:`Translate the following from ${fromLabel} to ${toLabel}. Keep addresses, proper names, phone numbers and door/lock codes exactly as written.${extra} Return only the translation, nothing else:\n\n${text}`}] }, { source:'translateText' });
+    const { data } = await anthropicMessages(env, { model:'claude-sonnet-4-6', max_tokens:(opts && opts.max_tokens) || 600, messages:[{role:'user',content:translatePromptText(text, fromLabel, toLabel, opts)}] }, { source:'translateText' });
     return data.content?.[0]?.text?.trim() || text;
   } catch(e) { await aiFailOpenNote(env, 'translateText', e); return text; }
 }
@@ -19208,24 +19535,6 @@ async function getOwnerBilling(env, url) {
 //
 // Nothing here deletes. The loser is deactivated, and every reference is repointed first.
 
-// Every tab that stores a Property_ID, and what else needs repointing alongside it.
-const PROPERTY_REFS = [
-  { tab: 'Work_Orders',  col: 'Property_ID' },
-  { tab: 'Units',        col: 'Property_ID' },
-  { tab: 'Keys',         col: 'Property_ID' },
-  { tab: 'Tenants',      col: 'Property_ID' },
-  { tab: 'Attachments',  col: 'Property_ID' },
-  { tab: 'Receipts',     col: 'Property_ID' },
-  { tab: 'Estimates',    col: 'Property_ID' },
-  { tab: 'Materials',    col: 'Property_ID' },
-  // Not called Property_ID. A queued receipt auto-linked to the losing row would otherwise
-  // stay pointed at a property that no longer exists as far as the Hub is concerned.
-  { tab: 'Receipts_Queue', col: 'Suggested_Property_ID' },
-];
-
-// GET /admin/duplicate-properties
-// Addresses appearing more than once, with a full reference count per ID so you can see
-// which row the work actually lives on before touching anything.
 // POST /admin/migrate-trades { apply?: true }
 // One-time sweep bringing stored trade names onto the canonical list. The worker already
 // aliases on read, so the MONEY was never wrong — but every client-side filter compares
@@ -19451,6 +19760,88 @@ async function adminDuplicateOwners(env) {
   return json({ success: true, duplicates, shared_ids: sharedIds });
 }
 
+// GET /admin/duplicate-contacts?type=tenant|vendor   (queue #165, phase 1 of 3: READ-ONLY finder; no merge, no undo, no last-name fill yet)
+// Active rows only, grouped by normalized phone first, then email, then normalized name (tenants: same property; vendors: name alone).
+// A row sits in at most one group (first rule that catches it wins). Each row shows how many work orders, bills and other links hang off it
+// and whether it has a login PIN. ONE batched read of the tabs needed. A failed read is an ERROR (500) and one Failures row, never "no duplicates".
+// Writes nothing to any contact, work order, bill or unit. Admin only: not in ROLE_SCOPES, so portal sessions never reach it.
+const CONTACT_DUP_REFS = {
+  tenant: { tab: 'Tenants', refs: [
+    { tab: 'Work_Orders', col: 'Tenant_ID', bucket: 'work_orders' },
+    { tab: 'WO_Tenants',  col: 'Tenant_ID', bucket: 'links' },
+    { tab: 'Units',       col: 'Tenant_ID', bucket: 'links' } ], extra: ['Units'] },
+  vendor: { tab: 'Vendors', refs: [
+    { tab: 'Work_Orders',  col: 'Vendor_ID', bucket: 'work_orders' },
+    { tab: 'Vendor_Bills', col: 'Vendor_ID', bucket: 'bills' },
+    { tab: 'Estimates',    col: 'Vendor_ID', bucket: 'links' },
+    { tab: 'Time_Entries', col: 'Vendor_ID', bucket: 'links' } ], extra: [] },
+};
+function contactDupName(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+function contactDupPhone(s) { const d = String(s == null ? '' : s).replace(/\D/g, ''); if (d.length < 10) return ''; return normalizePhone(s); }
+function contactDupGroups(rows, nameOf, propOf) {
+  const used = new Set(), groups = [];
+  const pass = (reason, keyOf) => {
+    const m = new Map();
+    for (const r of rows) { if (used.has(r)) continue; const k = keyOf(r); if (!k) continue; if (!m.has(k)) m.set(k, []); m.get(k).push(r); }
+    for (const [k, list] of m) { if (list.length < 2) continue; list.forEach(r => used.add(r)); groups.push({ reason, key: k, rows: list }); }
+  };
+  pass('phone', r => contactDupPhone(r.Phone));
+  pass('email', r => String(r.Email || '').trim().toLowerCase());
+  pass('name', r => { const n = contactDupName(nameOf(r)); if (!n) return ''; const pr = propOf ? String(propOf(r) || '').trim() : ''; if (propOf && !pr) return ''; return propOf ? n + '|' + pr : n; });
+  return groups;
+}
+async function adminDuplicateContacts(env, url) {
+  const type = String((url && url.searchParams && url.searchParams.get('type')) || '').trim().toLowerCase();
+  const cfg = CONTACT_DUP_REFS[type];
+  if (!cfg) return json({ error: 'type must be tenant or vendor' }, 400);
+  const tabs = [cfg.tab, ...cfg.refs.map(r => r.tab).filter((t, i, a) => a.indexOf(t) === i), ...cfg.extra.filter(t => t !== cfg.tab)]
+    .filter((t, i, a) => a.indexOf(t) === i);
+  let data;
+  try { data = await fetchTabs(env, tabs); }
+  catch (e) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'duplicate_contacts_read', ref: type, severity: 'P2', message: 'The duplicate ' + type + ' finder could not read the sheet (' + String((e && e.message) || e).slice(0, 200) + '). Nothing was changed.' }); } catch (e2) { console.error('duplicate-contacts failure report threw:', e2 && e2.message); }   // silent-ok: reportFailure never throws and logs to console itself; the caller still gets the 500
+    return json({ error: 'Could not check contacts. Nothing was changed.', detail: String((e && e.message) || e).slice(0, 200) }, 500);
+  }
+  const byTab = {}; tabs.forEach((t, i) => { byTab[t] = Array.isArray(data[i]) ? data[i] : []; });
+  const people = demoHide(byTab[cfg.tab]).filter(r => String(r.Active == null ? '' : r.Active).toUpperCase() !== 'FALSE');
+  const unitProp = new Map((byTab.Units || []).map(u => [String(u.ID), String(u.Property_ID || '')]));
+  const isTenant = type === 'tenant';
+  const nameOf = isTenant ? (r => ((r.First_Name || '') + ' ' + (r.Last_Name || '')).trim()) : (r => r.Name || '');
+  const propOf = isTenant ? (r => r.Property_ID || unitProp.get(String(r.Unit_ID || '')) || '') : null;
+  // Tenants: a first name alone ("John") at one property is too thin to call a duplicate, so a name match needs 2+ words.
+  const matchName = isTenant ? (r => (contactDupName(nameOf(r)).split(' ').filter(Boolean).length >= 2 ? nameOf(r) : '')) : nameOf;
+  const groups = contactDupGroups(people, matchName, propOf);
+  // Count references once per tab (Map by id), not once per row.
+  const counts = {};
+  for (const ref of cfg.refs) {
+    const m = new Map();
+    for (const r of byTab[ref.tab]) {
+      if (ref.tab === 'Work_Orders' ? String(r.Voided || '').toUpperCase() === 'TRUE' : String(r.Active == null ? '' : r.Active).toUpperCase() === 'FALSE') continue;
+      const k = String(r[ref.col] || '').trim(); if (k) m.set(k, (m.get(k) || 0) + 1);
+    }
+    counts[ref.tab + '.' + ref.col] = m;
+  }
+  const idCounts = {}; people.forEach(r => { const k = String(r.ID || ''); idCounts[k] = (idCounts[k] || 0) + 1; });
+  const order = { phone: 0, email: 1, name: 2 };
+  const duplicates = groups.sort((a, b) => order[a.reason] - order[b.reason]).map(g => ({
+    reason: g.reason,
+    reason_text: g.reason === 'phone' ? 'Same phone number' : g.reason === 'email' ? 'Same email' : (isTenant ? 'Same name at the same property' : 'Same name'),
+    match: g.reason === 'phone' ? contactDupPhone(g.rows[0].Phone) : g.reason === 'email' ? String(g.rows[0].Email || '').trim().toLowerCase() : nameOf(g.rows[0]),
+    shared_id: new Set(g.rows.map(r => String(r.ID))).size < g.rows.length,
+    may_be_two_people: isTenant && g.reason !== 'name',
+    rows: g.rows.map(r => {
+      const refs = {}, bucket = { work_orders: 0, bills: 0, links: 0 };
+      for (const ref of cfg.refs) { const n = counts[ref.tab + '.' + ref.col].get(String(r.ID)) || 0; refs[ref.tab] = (refs[ref.tab] || 0) + n; bucket[ref.bucket] += n; }
+      return { id: r.ID, name: nameOf(r), phone: r.Phone || '', email: r.Email || '', property_id: propOf ? (propOf(r) || '') : '',
+        has_login: !!String(r.PIN || '').trim(), qb_id: isTenant ? '' : (r.QBO_Vendor_ID || ''),
+        work_orders: bucket.work_orders, bills: bucket.bills, links: bucket.links, refs,
+        total_refs: bucket.work_orders + bucket.bills + bucket.links };
+    }),
+  }));
+  const sharedIds = Object.keys(idCounts).filter(k => k && idCounts[k] > 1);
+  return json({ success: true, type, duplicates, shared_ids: sharedIds, checked: people.length });
+}
+
 // POST /admin/merge-owner { from_id, to_id, apply? }
 async function adminMergeOwner(env, body) {
   const fromId = String(body.from_id || '').trim();
@@ -19518,136 +19909,174 @@ async function adminMergeOwner(env, body) {
                 note: `Owner ${fromId} is deactivated, not deleted — the row is still in the sheet.` });
 }
 
-async function adminDuplicateProperties(env) {
-  const properties = await fetchTab(env, 'Properties');
-  const live = properties.filter(p => p.Active !== 'FALSE');
-
-  // Group on address AND city. Same street number and name in two different towns is a
-  // realistic shape in a Baltimore-area portfolio, and presenting those as duplicates with
-  // a proposed keeper is how you'd merge two genuinely different buildings.
+// GET /admin/duplicate-properties   (Dec 15 2026, P0 of Tracked Service Items; read-only, writes nothing)
+// The sweep now uses EXACTLY the same view of the sheet as the merge (propertyMergeLoad + the pure propertyMergePlan), so the counts
+// Brett reads in the report are the counts the Cleanup tab's Preview will show. One fresh load (1 metadata read + 2 batch reads),
+// no per-tab loop. Rows already merged (Merge_Log filled) and demo rows are left out. Inactive rows that were never merged ARE
+// included: an inactive twin can still hold work orders (928 N Calvert St IDs 2 and 11 is that case), and its history is split.
+// Access codes are never in this output (C7): the report gets pasted around; the Cleanup tab shows them to an admin when picking.
+const DUP_PROPERTY_IGNORE_KEY = 'DUP_PROPERTY_IGNORE';   // Config: "2+11,5+7" = pairs Brett said are NOT duplicates
+const PROPERTY_SWEEP_HIDE_RE = /lock|door_?code|gate_?code|key_?code|combo|keypad|alarm|password|access|(^|_)pin$|(^|_)codes?$/i;
+// Free-text columns: the sweep says the two values differ but never repeats them (they can hold codes, phone numbers or tenant notes).
+const PROPERTY_SWEEP_TEXT_RE = /notes?$|comments?$|description|instructions|issues$|(^|_)memo$/i;
+// PURE. Config value -> Set of "a+b" (sorted) pair keys.
+function dupIgnorePairs(value) {
+  const out = new Set();
+  for (const tok of String(value == null ? '' : value).split(/[,;\s]+/)) {
+    const ids = tok.split('+').map(s => s.trim()).filter(Boolean);
+    if (ids.length === 2 && ids[0] !== ids[1]) out.add(dupPairKey(ids[0], ids[1]));
+  }
+  return out;
+}
+function dupPairKey(a, b) { const x = [String(a), String(b)].sort(); return x[0] + '+' + x[1]; }
+// PURE. Drop access-code values from a merge view (auto values and conflict values), keep the column names so Brett still sees a pick is needed.
+function propertySweepRedact(view) {
+  const hide = c => PROPERTY_SWEEP_HIDE_RE.test(String(c || ''));
+  const v = Object.assign({}, view);
+  const text = c => PROPERTY_SWEEP_TEXT_RE.test(String(c || ''));
+  v.auto = (view.auto || []).map(a => hide(a.col) ? { col: a.col, value: '(hidden: access info)' } : text(a.col) ? { col: a.col, value: '(text, not shown)' } : a);
+  v.conflicts = (view.conflicts || []).map(c => hide(c.col) ? { col: c.col, from: '(hidden: access info)', to: '(hidden: access info)' } : text(c.col) ? { col: c.col, from: 'differs', to: 'differs' } : c);
+  return v;
+}
+// PURE. Proposed keeper: an active row first (never merge a live building into a hidden one), then the row linked to QuickBooks,
+// then the row with the most references, then the lower ID. Returns { id, reason }.
+function propertySweepKeeper(rows) {
+  const idCmp = (a, b) => { const na = Number(a), nb = Number(b); return (isFinite(na) && isFinite(nb) && String(a).trim() !== '' && String(b).trim() !== '') ? na - nb : String(a).localeCompare(String(b)); };
+  const sorted = rows.slice().sort((a, b) => (b.active - a.active) || ((b.qb_linked === 'yes') - (a.qb_linked === 'yes')) || (b.total_refs - a.total_refs) || idCmp(a.id, b.id));
+  const k = sorted[0], r = sorted[1];
+  let reason;
+  if (r && k.active !== r.active) reason = 'the only active row';
+  else if (r && (k.qb_linked === 'yes') !== (r.qb_linked === 'yes')) reason = 'linked to QuickBooks';
+  else if (r && k.total_refs !== r.total_refs) reason = 'most linked records (' + k.total_refs + ' vs ' + r.total_refs + ')';
+  else reason = 'lower ID (everything else is a tie)';
+  return { id: k.id, reason };
+}
+// PURE. The whole report from already-loaded sheet data. headersByTab/rowsByTab come from propertyMergeLoad.
+function propertyDuplicateSweep({ headersByTab, rowsByTab, ignore }) {
+  const raw = rowsByTab.Properties || [];
+  if (!raw.length || !(raw[0] || []).length) throw new Error('the Properties tab came back empty');
+  const hdr = raw[0], idc = idColIndex(hdr);
+  const objs = raw.slice(1).map(r => { const o = {}; hdr.forEach((k, i) => { o[k] = r[i] == null ? '' : String(r[i]); }); return o; })
+    .filter(o => ppStr(o[hdr[idc]] || o.ID) && !demoIsDemoRow(o));
+  const refs = propertyRefTargets(headersByTab);
+  // One pass per reference column builds id -> count, instead of re-scanning every tab for every row.
+  const refCounts = {}, unkCounts = {};
+  for (const t of refs.targets) {
+    const tr = rowsByTab[t.tab] || [], ci = (tr[0] || []).indexOf(t.col);
+    for (let r = 1; r < tr.length; r++) {
+      const v = String(tr[r][ci] == null ? '' : tr[r][ci]).trim(); if (!v) continue;
+      const ids = t.mode === 'list' ? Array.from(new Set(v.split(',').map(s => s.trim()).filter(Boolean)))
+        : t.mode === 'targets' ? Array.from(new Set((propertyRefTargetsCell(v) || []).filter(x => x && x.p).map(x => String(x.p)))) : [v];
+      for (const id of ids) { const m = (refCounts[id] = refCounts[id] || {}); m[t.tab] = (m[t.tab] || 0) + 1; }
+    }
+  }
+  for (const u of refs.unknown) {
+    const tr = rowsByTab[u.tab] || [], ci = (tr[0] || []).indexOf(u.col);
+    for (let r = 1; r < tr.length; r++) for (const id of new Set(String(tr[r][ci] == null ? '' : tr[r][ci]).split(/[,\s;|]+/).filter(Boolean))) {
+      const k = u.tab + '.' + u.col, m = (unkCounts[id] = unkCounts[id] || {}); m[k] = (m[k] || 0) + 1;
+    }
+  }
+  const tabsChecked = Array.from(new Set(refs.targets.map(t => t.tab)));
+  const rowInfo = p => {
+    const id = ppStr(p.ID), c = refCounts[id] || {}, counts = {}; let total = 0;
+    for (const tab of tabsChecked) { counts[tab] = c[tab] || 0; total += counts[tab]; }
+    const u = unkCounts[id] || {};
+    return { id, address: p.Address || '', city: p.City || '', active: String(p.Active).toUpperCase() !== 'FALSE', owner_id: ppStr(p.Owner_ID),
+      qb_linked: ppStr(p.QBO_Customer_ID) ? 'yes' : 'no', unit_count_field: ppStr(p.Unit_Count), duplicate_of: ppStr(p.Duplicate_Of),
+      refs: counts, total_refs: total, unknown_columns: Object.keys(u).map(k => ({ tab: k.split('.')[0], col: k.slice(k.indexOf('.') + 1), count: u[k] })) };
+  };
+  const planView = (fromId, toId) => propertySweepRedact(ppMergeView(propertyMergePlan({ headersByTab, rowsByTab, fromId, toId })));
+  // Rows already merged, or marked as a duplicate (listed under hidden_unmerged with a plan into what they were marked against), are not grouped again.
+  const cands = objs.filter(o => !ppStr(o.Merge_Log) && !ppStr(o.Duplicate_Of));
   const groups = {};
-  for (const p of live) {
-    const addr = qbNormAddress(p.Address || '');
-    if (!addr) continue;
+  for (const p of cands) {
+    const addr = qbNormAddress(p.Address || ''); if (!addr) continue;
     const key = addr + '|' + qbNormAddress(p.City || '');
     (groups[key] = groups[key] || []).push(p);
   }
-  const dupeKeys = Object.keys(groups).filter(k => groups[k].length > 1);
-  if (!dupeKeys.length) return json({ success: true, duplicates: [] });
-
-  // Only read the reference tabs when there's actually something to report on.
-  const refData = {};
-  for (const ref of PROPERTY_REFS) {
-    if (refData[ref.tab] !== undefined) continue;
-    // A tab that doesn't exist holds no references — that's an answer, not a failure.
-    // Only a genuine read error is unknown, and that's what null means here.
-    try { refData[ref.tab] = await fetchTab(env, ref.tab); }
-    catch (e) { refData[ref.tab] = isMissingTabError(e) ? [] : null; }
+  const ign = ignore || new Set();
+  const duplicates = [], ignored_groups = [];
+  for (const key of Object.keys(groups)) {
+    const g = groups[key];
+    if (g.length < 2 || !g.some(p => String(p.Active).toUpperCase() !== 'FALSE')) continue;
+    const ids = g.map(p => ppStr(p.ID));
+    let allIgnored = true;
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) if (!ign.has(dupPairKey(ids[i], ids[j]))) allIgnored = false;
+    if (allIgnored) { ignored_groups.push({ address: g[0].Address || '', ids }); continue; }
+    const rows = g.map(rowInfo);
+    const keeper = propertySweepKeeper(rows);
+    const plans = rows.filter(r => r.id !== keeper.id).map(r => Object.assign({ from_id: r.id, to_id: keeper.id }, planView(r.id, keeper.id)));
+    duplicates.push({ address: g[0].Address || '', city: g[0].City || '', rows, proposed_keeper: keeper.id, keeper_reason: keeper.reason, plans });
   }
-
-  const duplicates = dupeKeys.map(key => ({
-    address: groups[key][0].Address,
-    rows: groups[key].map(p => {
-      const counts = {}; let total = 0;
-      for (const ref of PROPERTY_REFS) {
-        const rows = refData[ref.tab];
-        if (!rows) { counts[ref.tab] = null; continue; }   // unreadable, not zero
-        const n = rows.filter(r => String(r[ref.col] || '') === String(p.ID) && r.Active !== 'FALSE').length;
-        counts[ref.tab] = n; total += n;
-      }
-      return {
-        id: p.ID,
-        unit_count_field: p.Unit_Count || '',
-        owner_id: p.Owner_ID || '',
-        lockbox: p.Lockbox_Code || '',
-        qb_id: p.QBO_Customer_ID || '',
-        refs: counts,
-        total_refs: total,
-      };
-    }),
-  }));
-  return json({ success: true, duplicates });
+  // Hidden with "Mark as duplicate" but never merged: hidden from lists, yet everything still points at it (10b.1).
+  const hidden_unmerged = objs.filter(o => ppStr(o.Duplicate_Of) && !ppStr(o.Merge_Log)).map(o => {
+    const r = rowInfo(o);
+    return Object.assign(r, { plan: Object.assign({ from_id: r.id, to_id: r.duplicate_of }, planView(r.id, r.duplicate_of)) });
+  });
+  return { duplicates, hidden_unmerged, ignored_groups, tabs_checked: tabsChecked.length, scan_error: '' };
+}
+async function adminDuplicateProperties(env) {
+  let report;
+  try {
+    const loaded = await propertyMergeLoad(env, ['Config']);
+    const cfgRow = (loaded.rowsByTab.Config || []).find(r => String(r[0] || '').trim() === DUP_PROPERTY_IGNORE_KEY);
+    report = propertyDuplicateSweep({ headersByTab: loaded.headersByTab, rowsByTab: loaded.rowsByTab, ignore: dupIgnorePairs(cfgRow ? cfgRow[1] : '') });
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    try { await ppFail(env, 'property_duplicate_sweep', 'Properties', 'duplicate property sweep could not read the sheet: ' + msg, 'P2'); }
+    catch (_) { }   // silent-ok: the failure log itself is down; the plain 500 below still tells Brett the check did not run
+    // Never "duplicates: []" on a read error: that would read as "no duplicates" (B32).
+    return json({ success: false, error: 'Could not check for duplicate properties: ' + msg + '. This does NOT mean there are none. Try again in a minute.', scan_error: msg }, 500);
+  }
+  return json(Object.assign({ success: true }, report));
 }
 
-// POST /admin/merge-property { from_id, to_id, apply? }
-// Repoints every reference from the duplicate onto the keeper, then deactivates the
-// duplicate. Reports what it WOULD do unless apply is explicitly true.
-async function adminMergeProperty(env, body) {
-  const fromId = String(body.from_id || '').trim();
-  const toId   = String(body.to_id || '').trim();
-  const apply  = body.apply === true || String(body.apply).toUpperCase() === 'TRUE';
-  if (!fromId || !toId) return json({ error: 'from_id and to_id required' }, 400);
-  if (fromId === toId)  return json({ error: 'from_id and to_id are the same row' }, 400);
-
-  const properties = await fetchTab(env, 'Properties');
-  const from = properties.find(p => String(p.ID) === fromId);
-  const to   = properties.find(p => String(p.ID) === toId);
-  if (!from) return json({ error: `No property ${fromId}` }, 404);
-  if (!to)   return json({ error: `No property ${toId}` }, 404);
-
-  // Merging two genuinely different buildings would be far worse than the duplicate.
-  if (qbNormAddress(from.Address || '') !== qbNormAddress(to.Address || '')) {
-    return json({ error: `"${from.Address}" and "${to.Address}" are not the same address. Refusing to merge.` }, 409);
-  }
-  if (qbNormAddress(from.City || '') !== qbNormAddress(to.City || '')) {
-    return json({ error: `Same street address but different cities (${from.City || 'blank'} vs ${to.City || 'blank'}). Those are two different buildings.` }, 409);
-  }
-  if (String(from.Owner_ID || '') !== String(to.Owner_ID || '')) {
-    return json({ error: `Those two rows have different owners (${from.Owner_ID || 'none'} vs ${to.Owner_ID || 'none'}). Fix the owner first — merging would move work onto the wrong ledger.` }, 409);
-  }
-
-  const plan = [];
-  for (const ref of PROPERTY_REFS) {
-    let rows;
-    try { rows = await fetchTab(env, ref.tab); }
-    catch (e) {
-      // A tab this system has never created can't be holding references to anything.
-      // Only a real read failure justifies stopping — that one could hide rows that
-      // need moving, and a half-merge is worse than no merge.
-      if (isMissingTabError(e)) continue;
-      return json({ error: `Could not read ${ref.tab} — stopping rather than half-merging.` }, 500);
-    }
-    const hits = rows.filter(r => String(r[ref.col] || '') === fromId && r.Active !== 'FALSE');
-    if (hits.length) plan.push({ tab: ref.tab, col: ref.col, ids: hits.map(r => r.ID), count: hits.length });
-  }
-
-  // Two units called "Apt 1" on one property will collide when they're linked to
-  // QuickBooks: the second create hits a duplicate-name fault, resolves to the SAME
-  // sub-customer, and both units end up billing to one ledger. Worth knowing before the
-  // merge, not after.
-  let labelClashes = [];
+// POST /admin/duplicate-properties/not-duplicate { ids:[a,b], undo? }   Remembers (or forgets) Brett's "not a duplicate" answer in Config
+// DUP_PROPERTY_IGNORE so the sweep stops listing that pair. Nothing about either property changes. Read back after writing.
+async function adminDuplicatePropertiesIgnore(env, body) {
+  const raw = Array.isArray(body && body.ids) ? body.ids.map(ppStr).filter(Boolean) : [];
+  const ids = Array.from(new Set(raw));
+  if (ids.length < 2) return json({ error: 'ids (two or more property IDs) required' }, 400);
+  if (ids.some(id => /[,+;\s|]/.test(id))) return json({ error: 'A property ID cannot contain a comma, plus sign or space.' }, 400);
+  const undo = body.undo === true;
   try {
-    const units = await fetchTab(env, 'Units');
-    const labelOf = u => String(u.Unit_Label || '').trim().toLowerCase();
-    const toLabels = new Set(units.filter(u => String(u.Property_ID) === toId && u.Active !== 'FALSE').map(labelOf).filter(Boolean));
-    labelClashes = units.filter(u => String(u.Property_ID) === fromId && u.Active !== 'FALSE' && toLabels.has(labelOf(u)))
-                        .map(u => u.Unit_Label);
-  } catch (e) { /* advisory only */ }
-
-  if (!apply) {
-    return json({ success: true, applied: false, from: fromId, to: toId, address: from.Address,
-                  plan, total: plan.reduce((n, p) => n + p.count, 0), label_clashes: labelClashes });
+    // Only real property IDs: a typo would otherwise sit in Config forever and hide nothing.
+    const props = await fetchTab(env, 'Properties');
+    const known = new Set((props || []).map(p => ppStr(p.ID)));
+    const unknown = ids.filter(id => !known.has(id));
+    if (unknown.length) return json({ error: 'No property with ID ' + unknown.join(', ') + '. Nothing was saved.' }, 404);
+    // Read Config directly (throws on a read error): fetchConfig answers {} on a failed read, and writing back from {} would wipe every earlier answer.
+    const readKey = async () => { const d = await sheetsRequest(env, 'GET', '/values/Config'); const row = ((d && d.values) || []).find(r => String(r[0] || '').trim() === DUP_PROPERTY_IGNORE_KEY); return row ? String(row[1] == null ? '' : row[1]) : ''; };
+    const want = [];
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) want.push(dupPairKey(ids[i], ids[j]));
+    // Re-read immediately before writing and apply THIS change on top of whatever is there now, so two saves close together both survive.
+    const pairs = dupIgnorePairs(await readKey());
+    want.forEach(k => { if (undo) pairs.delete(k); else pairs.add(k); });
+    const value = Array.from(pairs).sort().join(',');
+    const res = await setConfigKey(env, { key: DUP_PROPERTY_IGNORE_KEY, value });
+    if (res && res.status && res.status >= 400) throw new Error('Config write refused (' + res.status + ')');
+    const back = dupIgnorePairs(await readKey());
+    if (want.some(k => back.has(k) === undo)) throw new Error('Config did not keep the change (someone else may have saved at the same moment). Try again.');
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    try { await ppFail(env, 'property_duplicate_ignore', 'Properties ' + ids.join('+'), 'could not save the "not a duplicate" answer for ' + ids.join(', ') + ': ' + msg, 'P2'); }
+    catch (_) { }   // silent-ok: the 500 below still tells the caller nothing was saved
+    return json({ ok: false, error: 'Not saved: ' + msg }, 500);
   }
+  await ppAudit(env, 'property_duplicate_ignore', (undo ? 'undo ' : '') + 'ids=' + ids.join(','));
+  return json({ ok: true, ids, undo, note: undo ? 'The sweep will list these again.' : 'The sweep will stop listing these as duplicates. Nothing about either property changed.' });
+}
 
-  // Repoint everything BEFORE deactivating, so a failure part-way leaves both rows live
-  // and the references still resolve. A half-merge that has already hidden the source
-  // would strand whatever hadn't moved yet.
-  const moved = [], failed = [];
-  for (const step of plan) {
-    for (const id of step.ids) {
-      try { await updateRow(env, step.tab, id, { [step.col]: toId }); moved.push(step.tab + ':' + id); }
-      catch (e) { failed.push(step.tab + ':' + id); }
-    }
-  }
-  if (failed.length) {
-    return json({ success: false, applied: true, moved: moved.length, failed,
-      error: `Moved ${moved.length} reference(s) but ${failed.length} failed. Both properties are still active — nothing was hidden. Re-run to finish.` }, 500);
-  }
-
-  await updateRow(env, 'Properties', fromId, { Active: 'FALSE' });
-  return json({ success: true, applied: true, from: fromId, to: toId, moved: moved.length,
-                label_clashes: labelClashes,
-                note: `Property ${fromId} is deactivated, not deleted — its row is still in the sheet if you need to look at it.` });
+// POST /admin/merge-property: RETIRED Dec 15 2026. The old merge moved only 9 tabs, skipped inactive rows, counted a row it could not
+// find as moved (updateRow returns a 404 Response instead of throwing) and then hid the property. Use /property/merge-preview|apply
+// (the property's Cleanup tab). A stale cached Hub page may still call this: refuse, change nothing, and leave a FAILED telemetry row.
+const PROPERTY_MERGE_RETIRED_MSG = "This merge tool was retired because it could hide a property before everything moved. Use the property's Cleanup tab (Merge into another property).";
+async function adminMergePropertyRetired(env, body) {
+  try {
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'property_merge_old_path', Skill_Or_Endpoint: '/admin/merge-property', Success: 'FALSE',
+      Notes: 'Retired merge path called (from_id=' + ppStr(body && body.from_id) + ' to_id=' + ppStr(body && body.to_id) + '). Refused with 410; nothing changed. A Hub page open since before Dec 15 2026 probably needs a reload.' });
+  } catch (_) { }   // silent-ok: the 410 below still tells the caller; logTelemetry already routes FALSE rows to reportFailure
+  return json({ error: PROPERTY_MERGE_RETIRED_MSG, retired: true }, 410);
 }
 
 async function adminFixStaleTenants(env, body) {
@@ -22412,6 +22841,13 @@ const PROPERTY_REF_REGISTRY = [
   { tab: 'Notes', col: 'Property_ID' }, { tab: 'Building_Info', col: 'Property_ID' },
   { tab: 'Estimates', col: 'Property_ID' }, { tab: 'Materials', col: 'Property_ID' }, { tab: 'Attachments', col: 'Property_ID' }, { tab: 'Vendor_Bills', col: 'Property_ID' }, { tab: 'WO_Followups', col: 'Property_ID' },
   { tab: 'Receipt_Recon_Queue', col: 'Suggested_Property_ID' }, { tab: 'Receipts_Queue', col: 'Suggested_Property_ID' }, { tab: 'Vendor_Access_Requests', col: 'Requested_Property_ID' },
+  // Dec 15 2026 (P0 tracked service items): the asset list, maintenance-plan enrollments, receipt "Always" rules and inspection bookings
+  // (Hub_Property_ID, written when a booking is linked to a Hub property) all hold Properties IDs. Before this, any of them blocked a merge as unknown.
+  { tab: 'Asset_Registry', col: 'Property_ID' }, { tab: 'PM_Enrollments', col: 'Property_ID' }, { tab: 'Receipt_Rules', col: 'Property_ID' }, { tab: 'Insp_Bookings', col: 'Hub_Property_ID' },
+  { tab: 'Asset_Recalls', col: 'Property_ID' },   // #257: copied from the asset's Asset_Registry row, so it is a Properties ID and moves with it
+  // Recurring work order templates (and maintenance-plan visits, which write them): Targets is a JSON list [{p:<property id>, u:<unit id>}].
+  // Found on staging Dec 15 2026: a merge left the template posting visits to the hidden property. mode 'targets' re-points p in place.
+  { tab: 'WO_Templates', col: 'Targets', mode: 'targets' },
   { tab: 'Master_Keys', col: 'Property_IDs', mode: 'list' }, { tab: 'Owners', col: 'Tenant_WO_Property_IDs', mode: 'list' }, { tab: 'Vendors', col: 'Billing_Property_Access', mode: 'list' },
 ];
 const PROPERTY_REF_IGNORE = [
@@ -22436,13 +22872,31 @@ function propertyRefTargets(headersByTab) {
   return { targets, unknown, ignored };
 }
 // PURE. Does this cell point at `id`? and what should it say after the move?
+// PURE. A Targets cell as a list of {p,u}, or null when it is not a readable JSON list (blank = []).
+function propertyRefTargetsCell(v) {
+  if (!v) return [];
+  try { const a = JSON.parse(v); return Array.isArray(a) ? a : null; } catch (_) { return null; }   // silent-ok: null means unreadable; the caller fails closed (counts it as a hit that cannot be moved)
+}
 function propertyRefCellHits(value, mode, id) {
   const v = String(value == null ? '' : value).trim();
   if (mode === 'list') return v.split(',').map(s => s.trim()).filter(Boolean).includes(String(id));
+  if (mode === 'targets') {
+    const a = propertyRefTargetsCell(v);
+    // Unreadable cell that mentions the id: count it as a hit. Repoint leaves it unchanged, so the post-move re-scan stops the merge (fail closed).
+    if (a === null) return v.includes('"' + String(id) + '"');
+    return a.some(x => x && String(x.p) === String(id));
+  }
   return v === String(id);
 }
 function propertyRefCellRepoint(value, mode, fromId, toId) {
   const v = String(value == null ? '' : value).trim();
+  if (mode === 'targets') {
+    const a = propertyRefTargetsCell(v);
+    if (a === null) return v;   // unreadable: left as is, so the re-scan after the move refuses to mark the old property
+    const seen = new Set(), out = [];
+    for (const x of a) { if (!x) continue; const t = Object.assign({}, x, { p: String(x.p) === String(fromId) ? String(toId) : String(x.p) }); const k = t.p + '|' + (t.u || ''); if (!seen.has(k)) { seen.add(k); out.push(t); } }
+    return JSON.stringify(out);
+  }
   if (mode !== 'list') return String(toId);
   const toks = v.split(',').map(s => s.trim()).filter(Boolean);
   const hasTo = toks.includes(String(toId));
@@ -23263,8 +23717,12 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^door_watchdog/, 'P2'],                 // the watchdog texts Brett itself; this row is the on-screen record
   [/^deposit_sweep_not_found/, 'P1'],
   [/^selftest/, 'P1'],
+  [/^deploy_gate/, 'P1'],                   // Dec 16 2026 (#57): the production self-test failed (or could not finish) right after a deploy; Needs Attention, never a text
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
+  [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
+  [/^asset_recall_check/, 'P2'],           // Dec 11 2026 (#257): CPSC could not be reached for some brands; they are retried next run
+  [/^crew_daily_summary/, 'P2'],          // Dec 17 2026: the 6 PM crew email failed; nothing is lost (items stay unsent and go out next run)
   [/^watch_pipeline/, 'P1'],                // Nov 29 2026 (#239): idea pipeline went quiet; shows on Needs Attention, never texts
   [/^insp_billing_money/, 'P0'],            // Oct 22 2026: a failed QuickBooks invoice / email / stamp on inspection billing is money
   [/^insp_billing_write/, 'P1'],            // Oct 22 2026: a failed customer-config / work-order-number write
@@ -24323,6 +24781,8 @@ const SCHED_JOBS = [
   { name: 'str_digest_fri',     kind: 'weekly',   dow: 5, at: '08:00', retry: false, run: (env) => schedRunStrDigest(env) },
   { name: 'overnight_heartbeat', kind: 'daily',   at: '06:45', retry: false, run: (env) => schedRunOvernightHeartbeat(env) },   // Nov 3 2026: the one morning report (ran / failed / never ran / home PC). Email only, never a text. retry:false - it may already have emailed.
   { name: 'idea_mint_mon',      kind: 'weekly',   dow: 1, at: '06:45', retry: false, run: (env) => schedRunIdeaMint(env) },   // queue #242 (Dec 4 2026): five proposed rows every Monday; retry:false so a retry can never double-file
+  { name: 'crew_daily_summary', kind: 'daily',    at: '18:00', run: (env) => schedRunCrewDailySummary(env) },   // Crew Pages Phase 0 (Dec 17 2026): one 6 PM email to Brett with the day's crew changes + work-day heads-ups; nothing sent when there is nothing; never a text
+  { name: 'asset_recall_check', kind: 'weekly', dow: 2, at: '07:45', retry: false, run: (env) => schedRunAssetRecallCheck(env) },   // queue #257 (Dec 11 2026): registry brand + model vs the CPSC recall list; matches go to Needs Attention, nothing is sent to anyone. retry:false: a CPSC outage is reported and retried next week, a partial run resumes on later ticks
 ];
 
 async function schedRunIdeaMint(env) {
@@ -25257,6 +25717,8 @@ const SCHED_PF_WHAT = {
   sms_delivery_check: 'reads the last day of outbound texts from Twilio, flags carrier-filtered / unregistered / link texts that fail, and emails Brett the result',
   twilio_balance_log: 'saves today\'s Twilio balance as one row in the Twilio_Balance_Log tab (uses the balance the daily integrity check already fetched; no extra Twilio call)',
   review_mon: 'runs the Monday weekly review and delivers it',
+  crew_daily_summary: 'emails Brett at 6 PM ET the day\'s crew-page changes (codes opened, PIN lockouts, admin changes) and work days 2 days out; sends nothing when there is nothing to report; never texts',
+  asset_recall_check: 'compares the brand and model of every appliance in the registry with the U.S. CPSC recall list and puts any match on Needs Attention (Brett only; nothing is sent to owners or tenants)',
   review_wed: 'runs the Wednesday weekly review (logged only)',
   ar_report_mon: 'builds and delivers the Monday AR aging report',
   hub_impr_mon: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
@@ -27434,6 +27896,7 @@ async function routeAI(env, job) {
   // 3. Telemetry — best-effort, never breaks the caller's job (same discipline
   //    as every other logTelemetry call site in this file).
   try {
+    if (job.noTelemetry) throw null;   // queue #229: the live AI regression check (POST /selftest/ai-eval) writes no Ops_Telemetry row, so it never touches Sheets or the digest success rate
     await logTelemetry(env, {
       Source: job.source || 'routeAI', Job_Type: job.type || '', Skill_Or_Endpoint: 'routeAI',
       Tier_Requested: tier, Model_Used: reg.model, Escalated: escalated ? 'TRUE' : 'FALSE',
@@ -28087,12 +28550,37 @@ async function agentWrite(env, body) {
 
 // POST /ops-queue-prepare {id, brief} — the Rung-1 Prepare agent's ONLY write path (B-240,
 // Sep 18 2026). Accepted via the narrow OPS_QUEUE_TOKEN (same token already used for
-// GET /ops-queue) or the full admin secret. Moves exactly one item from 'greenlit' to
-// 'prepared' and attaches its finished build-ready brief to Build_Brief. Refuses any item
-// whose current Status isn't 'greenlit' — a Rung-1 agent can never re-prepare an already-
-// prepared item, jump straight to building/done, or drop anything; those stay behind the full
-// admin secret via /ops-queue-update, reached by Brett or the future Ship cron. SAFE class:
-// internal Ops_Build_Queue metadata only — no money, PII, auth, or deploy.
+// GET /ops-queue) or the full admin secret. Attaches a finished build-ready brief to Build_Brief.
+// Which rows it may touch is decided by queuePreparePlan (PURE, pinned by test/ops-queue-prepare.test.mjs):
+//   - Status 'greenlit': as before, the brief is saved and Status moves to 'prepared'.
+//   - Stage 'approved' or 'queued' (Brett approved it, or pinned / moved it to queued) — D-35, Dec 11 2026:
+//     ONLY the brief is saved; Status, Build_State, Stage and Pinned are not touched, so the nightly runner
+//     (which picks pinned / queued rows that have a brief) still picks it up. Such a row that already has a
+//     brief is refused (409) so a saved brief is never replaced behind Brett's back.
+//   - Everything else (review, building, pr_open, merged, live, done, blocked, snoozed, dropped) is refused (409).
+// It can never move a row to building or done, and never drop anything; those stay behind
+// /ops-queue-stage and the full admin secret. SAFE class: internal Ops_Build_Queue metadata only —
+// no money, PII, auth, or deploy. The write is read back; a write that did not stick is a 500 plus a failure row.
+const QUEUE_PREPARE_STAGES = ['approved', 'queued'];
+const QUEUE_BRIEF_MAX = 45000;
+
+// PURE — what POST /ops-queue-prepare does to one row: { ok:true, fields, stage } or { ok:false, status, error }.
+function queuePreparePlan(row, brief, nowMs) {
+  if (!row) return { ok: false, status: 404, error: 'not found' };
+  const text = String(brief || '');
+  if (!text) return { ok: false, status: 400, error: 'brief required' };
+  const st = String(row.Status || '');
+  const stage = queueStageOf(row, nowMs || Date.now());
+  if (!QUEUE_PREPARE_STAGES.includes(stage)) {
+    return { ok: false, status: 409, error: `item is '${st}' (stage '${stage}'), not greenlit, approved or queued — cannot prepare` };
+  }
+  if (st === 'greenlit') return { ok: true, stage, fields: { Status: 'prepared', Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+  if (String(row.Build_Brief || '').trim()) {
+    return { ok: false, status: 409, error: `item already has a saved brief (stage '${stage}') — not replaced; Brett can clear it first` };
+  }
+  return { ok: true, stage, fields: { Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+}
+
 async function opsQueuePrepare(env, body) {
   const id = body && body.id;
   const brief = String((body && body.brief) || '');
@@ -28107,9 +28595,16 @@ async function opsQueuePrepare(env, body) {
     if (v.length > 1) { const hs = v[0]; rows = v.slice(1).map(r => { const o = {}; hs.forEach((hh, i) => o[hh] = (r[i] !== undefined) ? r[i] : ''); return o; }); }
   } catch (e) { if (!isMissingTabError(e)) throw e; }
   const row = rows.find(r => String(r.ID) === String(id));
-  if (!row) return json({ error: 'not found' }, 404);
-  if (row.Status !== 'greenlit') return json({ error: `item is '${row.Status}', not 'greenlit' — cannot prepare` }, 409);
-  return await updateRow(env, OPS_QUEUE_TAB, id, { Status: 'prepared', Build_Brief: brief.slice(0, 45000) });
+  const plan = queuePreparePlan(row, brief, Date.now());
+  if (!plan.ok) return json({ error: plan.error }, plan.status);
+  try {
+    await updateRowVerified(env, OPS_QUEUE_TAB, id, plan.fields);
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_prepare_write_lost', ref: 'queue#' + id, severity: 'P1', message: 'Queue row #' + id + ' brief could not be confirmed as saved: ' + msg });
+    return json({ ok: false, error: 'the brief could not be confirmed as saved (' + msg + '). Re-read the queue before trying again: a retry on a row that now has a brief is refused, so nothing is written twice.' }, 500);
+  }
+  return json({ success: true, ok: true, id: String(id), stage: plan.stage, status: plan.fields.Status || String(row.Status || ''), brief_chars: plan.fields.Build_Brief.length });
 }
 
 // POST /ops-queue-status {id, status, note?} — the narrow per-item callback a Start-Build-fired
@@ -30130,14 +30625,20 @@ async function selftestFinish(env, endpointResults, goldenResults, opts, t0) {
     catch (e) { delivery = { delivered: false, reason: 'error: ' + schedErrText(e) }; errors.push({ step: 'selftest_deliver', error: schedErrText(e) }); }
   }
   let logged = false;
-  try { logged = await selftestRecordResult(env, agg, !!opts.deliver, !!(delivery && delivery.delivered)); }
-  catch (e) { errors.push({ step: 'selftest_record', error: 'the self-test ran but its Selftest_Results history row did not save: ' + schedErrText(e) }); }
+  // queue #57: a deploy-gate run passes record:false. A Selftest_Results row from it would make the daily 7am self-test think it already ran today.
+  if (opts.record !== false) {
+    try { logged = await selftestRecordResult(env, agg, !!opts.deliver, !!(delivery && delivery.delivered)); }
+    catch (e) { errors.push({ step: 'selftest_record', error: 'the self-test ran but its Selftest_Results history row did not save: ' + schedErrText(e) }); }
+  }
+  const isDeploy = opts.trigger === 'deploy';
+  const verdict = isDeploy && typeof opts.verdictOf === 'function' ? opts.verdictOf(agg) : undefined;
   // Self-instrument (PAT-031 pattern, same as runWeeklyReview) — the selftest is itself a
   // measured job, and its OWN success reflects whether every check passed, not just whether the
   // function ran without throwing.
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'selftest', Skill_Or_Endpoint: 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: selftestTelemetryNotes(agg, endpointResults, opts) }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
+  const tNotes = (isDeploy ? `deploy ${opts.deployVersion || '?'} ${verdict || ''}: ` : '') + selftestTelemetryNotes(agg, endpointResults, opts);
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: isDeploy ? 'deploy_gate' : 'selftest', Skill_Or_Endpoint: isDeploy ? 'deployGate' : 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: isDeploy ? tNotes.slice(0, 400) : tNotes }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
   catch (e) { errors.push({ step: 'selftest_telemetry', error: schedErrText(e) }); }
-  return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults };
+  return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults, verdict };
 }
 
 async function selftestRun(env, opts) {
@@ -30163,21 +30664,24 @@ const SELFTEST_PROGRESS_KEY = 'selftest_progress';
 // The Notes on that row now name the slice count, summed check time and slowest three checks (queue #271).
 const SELFTEST_SLICE_MS = 30 * 1000;
 const SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;   // do not START the golden checks with less than this left in the slice
-async function selftestReadProgress(env) {
-  const raw = schedCell(await schedReadConfigRows(env, true), SELFTEST_PROGRESS_KEY).trim();   // fresh read: sheetsRequest caches tab reads
+async function selftestReadProgress(env, key) {
+  key = key || SELFTEST_PROGRESS_KEY;   // queue #57: the deploy gate passes its own key; the daily run passes none and is unchanged
+  const raw = schedCell(await schedReadConfigRows(env, true), key).trim();   // fresh read: sheetsRequest caches tab reads
   if (!raw) return null;
   try { return JSON.parse(raw); }
-  catch (e) { throw new Error(`Config row ${SELFTEST_PROGRESS_KEY} is not valid JSON (${schedErrText(e)}); delete that row to restart today's self-test`); }
+  catch (e) { throw new Error(`Config row ${key} is not valid JSON (${schedErrText(e)}); delete that row to restart the self-test`); }
 }
-async function selftestWriteProgress(env, prog) {
+async function selftestWriteProgress(env, prog, key) {
+  key = key || SELFTEST_PROGRESS_KEY;
   const value = JSON.stringify(prog);
   const rows = await schedReadConfigRows(env, true);
-  const idx = schedFindRow(rows, SELFTEST_PROGRESS_KEY);
+  const idx = schedFindRow(rows, key);
   if (idx >= 0) await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: [{ range: `Config!B${idx + 1}`, values: [[value]] }] });
-  else await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [[SELFTEST_PROGRESS_KEY, value]] });
-  if (schedCell(await schedReadConfigRows(env, true), SELFTEST_PROGRESS_KEY) !== value) throw new Error('the self-test progress write did not land (the Config cell does not hold what was written)');
+  else await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [[key, value]] });
+  if (schedCell(await schedReadConfigRows(env, true), key) !== value) throw new Error('the self-test progress write did not land (the Config cell does not hold what was written)');
 }
 // opts (tests): sliceMs, checks, runOne(check), golden(), now(), progress { read, write }
+// opts.finish (queue #57, deploy gate): extra options for selftestFinish, merged over the daily defaults. Absent = the daily run, unchanged.
 async function selftestRunSlice(env, today, opts) {
   opts = opts || {};
   const now = opts.now || (() => Date.now());
@@ -30203,11 +30707,104 @@ async function selftestRunSlice(env, today, opts) {
     }
     prog.golden = await (opts.golden ? opts.golden() : selftestRunGoldenChecks(env));
   }
-  const res = await selftestFinish(env, prog.endpoint, prog.golden, { deliver: true, trigger: 'cron', slices: prog.slices, lastSliceMs: now() - t0 }, t0);
+  const res = await selftestFinish(env, prog.endpoint, prog.golden, Object.assign({ deliver: true, trigger: 'cron', slices: prog.slices, lastSliceMs: now() - t0 }, opts.finish || {}), t0);
   prog.complete = true; prog.finished = new Date(now()).toISOString(); prog.summary = { total: res.total, passed: res.passed, failed: res.failed };
+  if (res.verdict) prog.summary.verdict = res.verdict;   // deploy gate only
   try { await write(prog); }
   catch (e) { res.errors.push({ step: 'selftest_progress', error: 'finished, but could not mark today as done (it may run again): ' + schedErrText(e) }); }
   return res;
+}
+
+// ── Deploy-time golden-set gate (queue #57, Dec 16 2026) ─────────────────────────────────────────────────
+// After worker.js reaches main and Cloudflare deploys it, .github/workflows/deploy-gate.yml calls POST /selftest/deploy-gate until the
+// whole self-test (the same endpoint + golden checks the daily run uses) has run against the NEW code. It records ONE Deploy_Gate_Log row
+// and ONE Ops_Telemetry row (Job_Type deploy_gate; Success FALSE reaches Needs Attention through the failure ledger). It NEVER writes
+// Selftest_Results (that would make the daily 7am run think it already ran) and NEVER emails the daily digest. Its progress lives in
+// its own Config row so it cannot corrupt the daily run's slices. Read-only against production data; it only appends to its own new tab.
+const DEPLOY_GATE_PROGRESS_KEY = 'deploy_gate_progress';
+const DEPLOY_GATE_TAB = 'Deploy_Gate_Log';
+const DEPLOY_GATE_COLS = ['ID', 'Timestamp', 'Version', 'Version_ID', 'Deployed_At', 'Commit', 'Verdict', 'Total_Checks', 'Passed', 'Failed', 'Failures_JSON', 'Run_URL', 'Notes'];
+const DEPLOY_GATE_RETRY_WAIT_MS = 3000;
+const DEPLOY_GATE_REASON_MAX = 200;
+// PURE. Google Sheets quota / 429 / timeout trouble is "could not tell", not a regression (gate C5: UNKNOWN on purpose).
+function deployGateIsTransient(reason) {
+  return /quota|\b429\b|rate.?limit|too many requests|resource.?exhausted|time[ds]?[ -]?out|timeout/i.test(String(reason == null ? '' : reason));
+}
+// PURE. GREEN = nothing failed; UNKNOWN = it failed ONLY for transient reasons (after the retry); RED = a real failure.
+function deployGateVerdict(agg) {
+  const failures = (agg && agg.failures) || [];
+  if (!failures.length) return 'GREEN';
+  return failures.every(f => deployGateIsTransient(f && f.reason)) ? 'UNKNOWN' : 'RED';
+}
+// PURE. Names + short reasons only (no rows of tenant / owner / vendor data).
+function deployGateShortFailures(failures) {
+  return (failures || []).map(f => ({ name: String((f && f.name) || '?'), reason: String((f && f.reason) || '').slice(0, DEPLOY_GATE_REASON_MAX) }));
+}
+// Appends ONE row to the new, isolated Deploy_Gate_Log tab. THROWS on failure (the caller surfaces it; nothing is swallowed).
+async function deployGateRecord(env, rec) {
+  await ensureTab(env, DEPLOY_GATE_TAB, DEPLOY_GATE_COLS);
+  await ensureColumns(env, DEPLOY_GATE_TAB, DEPLOY_GATE_COLS);
+  await addRow(env, DEPLOY_GATE_TAB, {
+    Timestamp: new Date().toISOString(), Version: rec.version || '', Version_ID: rec.version_id || '', Deployed_At: rec.deployed_at || '',
+    Commit: rec.commit || '', Verdict: rec.verdict, Total_Checks: String(rec.total), Passed: String(rec.passed), Failed: String(rec.failed),
+    Failures_JSON: JSON.stringify(deployGateShortFailures(rec.failures)), Run_URL: rec.run_url || '', Notes: rec.notes || '',
+  });
+  return true;
+}
+// POST /selftest/deploy-gate?token=...  body { run_key, commit?, run_url? }. One call = one slice (about 30 s); the caller repeats until
+// the answer is not `partial`. hooks (tests only): read, write, slice (extra selftestRunSlice opts), record, sleep.
+async function selfTestDeployGate(env, url, body, hooks) {
+  hooks = hooks || {};
+  const want = env.SELFTEST_TOKEN;
+  if (!want) return json({ error: 'SELFTEST_TOKEN not configured on this Worker', configured: false }, 503);
+  const got = url.searchParams.get('token') || '';
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  body = body || {};
+  const runKey = String(body.run_key == null ? '' : body.run_key).trim();
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(runKey)) return json({ error: 'run_key required (the GitHub run id)' }, 400);
+  const ver = buildVersion(env);
+  const sleep = hooks.sleep || ((ms) => new Promise(r => setTimeout(r, ms)));
+  const rawRead = hooks.read || (() => selftestReadProgress(env, DEPLOY_GATE_PROGRESS_KEY));
+  const rawWrite = hooks.write || ((p) => selftestWriteProgress(env, p, DEPLOY_GATE_PROGRESS_KEY));
+  const stored = await rawRead();   // a read failure throws -> 500, never a silent pass
+  // A NEWER run (higher GitHub run id) already owns the progress row for this deploy: this older run steps aside and the caller exits neutral.
+  if (stored && String(stored.date) !== runKey && Number(runKey) < Number(stored.date) && (!stored.version_id || !ver.version_id || stored.version_id === ver.version_id)) {
+    return json({ ok: true, superseded: true, run_key: runKey, newer_run_key: String(stored.date) });
+  }
+  // A different deployed version than the one the stored progress was started on = the code under test changed: start fresh.
+  const read = async () => { const p = await rawRead(); return (p && p.version_id && ver.version_id && p.version_id !== ver.version_id) ? null : p; };
+  const write = (p) => { p.version_id = ver.version_id; p.version = ver.version; p.commit = String(body.commit || '').slice(0, 64); return rawWrite(p); };
+  const runOne = async (c) => {
+    let r = await selftestRunOneEndpointCheck(env, c);
+    if (!r.ok && deployGateIsTransient(r.reason)) { await sleep(DEPLOY_GATE_RETRY_WAIT_MS); r = Object.assign(await selftestRunOneEndpointCheck(env, c), { retried: true }); }   // retry just that one check
+    return r;
+  };
+  const golden = async () => {
+    const first = await selftestRunGoldenChecks(env);
+    if (!first.some(r => !r.ok && deployGateIsTransient(r.reason))) return first;
+    await sleep(DEPLOY_GATE_RETRY_WAIT_MS);
+    const second = await selftestRunGoldenChecks(env);
+    return first.map(r => (!r.ok && deployGateIsTransient(r.reason)) ? (second.find(x => x.name === r.name) || r) : r);   // retry only the transient ones
+  };
+  const res = await selftestRunSlice(env, runKey, Object.assign({
+    progress: { read, write }, runOne, golden,
+    finish: { deliver: false, trigger: 'deploy', record: false, verdictOf: deployGateVerdict, deployVersion: ver.version },
+  }, hooks.slice || {}));
+  if (res.partial) return json({ ok: true, partial: true, run_key: runKey, progress: res.progress });
+  if (res.skipped) { const p = await read(); return json({ ok: true, skipped: true, run_key: runKey, reason: res.reason, verdict: (p && p.summary && p.summary.verdict) || null }); }
+  const errors = (res.errors || []).slice();
+  const failures = deployGateShortFailures(res.failures);
+  const verdict = res.verdict || deployGateVerdict({ failures });
+  try {
+    await (hooks.record || deployGateRecord)(env, {
+      version: ver.version, version_id: ver.version_id, deployed_at: ver.deployed_at, commit: String(body.commit || '').slice(0, 64), verdict,
+      total: res.total, passed: res.passed, failed: res.failed, failures, run_url: String(body.run_url || '').slice(0, 300),
+      notes: verdict === 'UNKNOWN' ? 'only Google Sheets quota / timeout trouble; re-run from the Actions tab' : '',
+    });
+  } catch (e) { errors.push({ step: 'deploy_gate_record', error: 'the gate ran but its Deploy_Gate_Log row did not save: ' + schedErrText(e) }); }
+  return json({ ok: errors.length === 0, total: res.total, passed: res.passed, failed: res.failed, failures, version: ver.version, version_id: ver.version_id, verdict, errors }, errors.length ? 500 : 200);
 }
 
 // POST /selftest {deliver?} — auto-verification pass, on demand. Gated EXACTLY like /ops-review:
@@ -31918,11 +32515,9 @@ async function gmailAccessToken(env) {
   }
   let lastErr = null, sawDead = false;
   for (const c of candidates) {
-    const resp = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET, refresh_token: c.token, grant_type: 'refresh_token' }),
-    });
-    const data = await resp.json().catch(() => null);   // silent-ok: an unreadable reply is thrown as a refresh failure below
+    let resp, data;   // Dec 17 2026: a refresh can safely be repeated, so a transient blip is retried; all tries failing = an unreadable reply (thrown below as before)
+    try { ({ resp, data } = await googleTokenPost(new URLSearchParams({ client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET, refresh_token: c.token, grant_type: 'refresh_token' }), 'Gmail sign-in')); }
+    catch (e) { resp = { ok: false, status: 0 }; data = { error: 'google_unreachable', error_description: String((e && e.message) || e).slice(0, 200) }; }
     if (resp.ok && data && data.access_token) {
       _gmailTokenCache = { token: data.access_token, at: Date.now(), source: c.source };
       return data.access_token;
@@ -33309,6 +33904,58 @@ async function vendorSetupSubmit(env, body) {
 // the daily selftest all enforce it — plus a uniqueness check across Owners/Owner_Users/Vendors/Tenants.
 
 const OWNER_BILLING_COLS = ['Billing_Name','Billing_Address','Billing_City','Billing_State','Billing_Zip','Billing_Phone','Billing_Email'];
+
+// ── Per-owner approval limit / NTE (queue #133, Phase 1 of 3, Dec 12 2026) ────────────────────────────────
+// A dollar limit saved on each owner. Phase 1 only RECORDS it and shows a chip on the estimate panel; nothing is
+// blocked and nothing is texted. ADMIN-ONLY: /owner/update is in no portal's ROLE_SCOPES and the limit is never added to a
+// vendor, tenant or owner response. Blank = no limit set = today's behaviour exactly. This is the CUSTOMER-side number and
+// must never be mixed with Work_Orders.Max_Price (the vendor-side cap).
+const OWNER_NTE_COLS = ['NTE_Amount', 'NTE_Updated_At', 'NTE_Updated_By'];
+// PURE. '' / null / undefined -> blank (no limit). A real number >= 0 -> money2. Anything else -> NaN (caller refuses).
+function nteParse(v) {
+  if (v === null || v === undefined) return '';
+  const raw = String(v).replace(/[$,\s]/g, '');
+  if (raw === '') return '';
+  if (!/^\d+(\.\d+)?$/.test(raw)) return NaN;
+  return money2(parseFloat(raw));
+}
+// PURE. state: 'no_limit' | 'under' | 'over' | 'no_amount'. Equal to the limit counts as under (at or under = fine).
+// A limit of 0 is a real limit ("ask me about everything"); only blank means no limit.
+function nteDecision(o) {
+  const n = nteParse(o && o.nte);
+  const a = (o && o.amount !== null && o.amount !== undefined && String(o.amount).trim() !== '') ? Number(o.amount) : NaN;
+  if (n === '' || Number.isNaN(n)) return { state: 'no_limit', nte: '', amount: Number.isFinite(a) ? money2(a) : null };
+  if (!Number.isFinite(a) || a <= 0) return { state: 'no_amount', nte: n, amount: null };
+  const amt = money2(a);
+  return { state: amt <= n + 1e-9 ? 'under' : 'over', nte: n, amount: amt };
+}
+// POST /owner/update with history for the limit: who / when / old / new go to Ops_Telemetry and the Owners row.
+// Every other field passes straight through to updateRow exactly as before.
+async function ownerUpdateWithNte(env, body) {
+  const fields = body && body.fields;
+  if (!fields || typeof fields !== 'object' || !Object.prototype.hasOwnProperty.call(fields, 'NTE_Amount')) return await updateRow(env, 'Owners', body && body.id, fields);
+  const parsed = nteParse(fields.NTE_Amount);
+  if (Number.isNaN(parsed)) return json({ error: 'Approval limit must be a dollar amount like 500 or 1250.50 (or blank for no limit).' }, 400);
+  const owners = await fetchTab(env, 'Owners');
+  const cur = owners.find(o => String(o.ID) === String(body.id));
+  if (!cur) return json({ error: 'Owner not found' }, 404);
+  const oldVal = String(cur.NTE_Amount == null ? '' : cur.NTE_Amount).trim();
+  const newVal = parsed === '' ? '' : String(parsed);
+  const rest = Object.assign({}, fields); delete rest.NTE_Amount;
+  if (oldVal === newVal) { return Object.keys(rest).length ? await updateRow(env, 'Owners', body.id, rest) : json({ success: true, message: 'Limit unchanged' }); }
+  const now = new Date().toISOString();
+  const write = Object.assign({}, rest, { NTE_Amount: newVal, NTE_Updated_At: now, NTE_Updated_By: 'Brett (Hub)' });
+  const nonNte = Object.assign({}, rest);
+  try {
+    if (Object.keys(nonNte).length) { const r = await updateRow(env, 'Owners', body.id, nonNte); const j = await r.clone().json(); if (!j || j.success !== true) return r; }
+    await updateRowVerified(env, 'Owners', body.id, { NTE_Amount: newVal, NTE_Updated_At: now, NTE_Updated_By: write.NTE_Updated_By });
+  } catch (e) {
+    await softFail(env, 'ownerUpdateWithNte', e, { severity: 'P1', ref: String(body.id), source: 'write', context: 'the owner approval limit did not save, so the limit shown may be out of date' });
+    return json({ error: 'The approval limit did not save: ' + String((e && e.message) || e).slice(0, 200) }, 500);
+  }
+  await logTelemetry(env, { Source: 'worker', Job_Type: 'owner_nte_changed', Skill_Or_Endpoint: '/owner/update', Success: 'TRUE', Notes: ('owner=' + body.id + ' old=' + (oldVal || 'blank') + ' new=' + (newVal || 'blank') + ' by=Brett (Hub) at=' + now).slice(0, 300) });
+  return json({ success: true, nte_amount: newVal, nte_updated_at: now });
+}
 const OWNER_INVITE_HEADERS = ['ID','Token','Status','Created_Date','Expires_Date','Prefill_Name','Prefill_Phone','Prefill_Email','Note','Check_Attempts','Claim_Nonce','Used_Date','Owner_ID','Needs_Review','Result_Summary','Active'];
 const OWNER_ONBOARD_TYPES = ['house','rowhome','multi','condo','commercial'];
 const OWNER_ONBOARD_SUBTYPES = ['retail','mixed_use','industrial','office'];
@@ -34302,6 +34949,63 @@ async function selfTestInvoiceExtract(env, body){
     model: MODEL_REGISTRY.REASON.model,
     ms: Date.now() - t0,
   });
+}
+
+// POST /selftest/ai-eval {token, flow, input} - the LIVE AI regression check (queue #229, Dec 16 2026). Runs ONE named flow
+// through the real prompt and the real model and returns the raw output; scripts/selftest-ai.mjs owns the sample inputs and
+// the pass/fail checks (test/fixtures/ai-evals/*.json), so a new case needs no Worker change.
+// Same discipline as selfTestInvoiceExtract: its own SELFTEST_TOKEN (never WORKER_SECRET), constant-time compare, checked
+// BEFORE any model call. Reads and writes NO Sheet tab (routeAI telemetry is switched off with noTelemetry); the only thing it
+// can touch is the shared AI-pause flag inside anthropicMessages, which is the existing guard. When AI credit is paused it
+// answers {skipped:true, reason:'ai_paused'} (no spend, not a failure). A model error is a 502, never a silent pass.
+const AI_EVAL_INPUT_MAX = 6000;
+const AI_EVAL_FLOWS = {
+  translate_en_es: async (env, input) => aiEvalClaudeText(env, translatePromptText(String(input.text || ''), 'English', 'Spanish', { preserve: true }), 'translateText'),
+  translate_es_en: async (env, input) => aiEvalClaudeText(env, translatePromptText(String(input.text || ''), 'Spanish', 'English', { preserve: true }), 'translateText'),
+  fi_reword: async (env, input) => aiEvalRoute(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: fiRewordPrompt(fiStr(input.text, 1000).trim()), maxTokens: 400, source: 'ai-eval', noTelemetry: true }),
+  fi_route: async (env, input) => {
+    const areas = Array.isArray(input.areas) ? input.areas.filter(a => a && typeof a.id === 'string' && a.name).slice(0, 40) : [];
+    const notes = Array.isArray(input.notes) ? input.notes.filter(n => n && n.id && String(n.text || '').trim()).slice(0, 10) : [];
+    if (!areas.length || !notes.length) { const e = new Error('fi_route needs input.areas and input.notes'); e.status = 400; throw e; }
+    return aiEvalRoute(env, { type: 'fi_route', customerFacing: true, schema: true, system: FI_ROUTE_SYSTEM, prompt: fiBuildRoutePrompt(Object.assign({}, input, { areas, notes }), []), maxTokens: 3000, source: 'ai-eval', noTelemetry: true });
+  },
+  items_summarize: async (env, input) => {
+    const items = Array.isArray(input.items) ? input.items.map(x => String(x)).slice(0, 40) : [];
+    if (!items.length) { const e = new Error('items_summarize needs input.items'); e.status = 400; throw e; }
+    return aiEvalRoute(env, { type: 'items_summarize', prompt: itemsSummarizePrompt(items), maxTokens: 300, schema: true, source: 'ai-eval', noTelemetry: true });
+  },
+};
+async function aiEvalRoute(env, job) {
+  const r = await routeAI(env, job);
+  return { output: r.result, model: r.model_used, tier: r.tier_used, tokens_in: r.tokens_in || 0, tokens_out: r.tokens_out || 0 };
+}
+async function aiEvalClaudeText(env, prompt, source) {
+  const { resp, data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 600, messages: [{ role: 'user', content: prompt }] }, { source });
+  if (!resp.ok) throw new Error((data && data.error && data.error.message) || ('Claude ' + resp.status));
+  const usage = (data && data.usage) || {};
+  return { output: String((data && data.content && data.content[0] && data.content[0].text) || '').trim(), model: 'claude-sonnet-4-6', tier: 'REASON', tokens_in: usage.input_tokens || 0, tokens_out: usage.output_tokens || 0 };
+}
+async function selfTestAiEval(env, body) {
+  const want = env.SELFTEST_TOKEN;
+  if (!want) return json({ error: 'SELFTEST_TOKEN not configured on this Worker', configured: false }, 503);
+  const got = String((body && body.token) || '');
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  const flow = String((body && body.flow) || '');
+  if (!Object.prototype.hasOwnProperty.call(AI_EVAL_FLOWS, flow)) return json({ error: 'unknown flow', flow: flow.slice(0, 40), allowed: Object.keys(AI_EVAL_FLOWS) }, 400);
+  const input = body && body.input;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return json({ error: 'input must be an object', flow }, 400);
+  if (JSON.stringify(input).length > AI_EVAL_INPUT_MAX) return json({ error: 'input too large (max ' + AI_EVAL_INPUT_MAX + ' characters)', flow }, 413);
+  const t0 = Date.now();
+  try {
+    const r = await AI_EVAL_FLOWS[flow](env, input);
+    return json({ success: true, flow, output: r.output, model: r.model, tier: r.tier, tokens_in: r.tokens_in, tokens_out: r.tokens_out, ms: Date.now() - t0 });
+  } catch (e) {
+    if (aiCreditIsPausedError(e)) return json({ success: true, skipped: true, reason: 'ai_paused', code: AI_CREDIT_CODE, flow, message: 'skipped, AI paused' });
+    if (e && e.status === 400) return json({ error: String(e.message).slice(0, 200), flow }, 400);
+    return json({ error: 'model call failed: ' + String((e && e.message) || e).slice(0, 200), flow, model_error: true }, 502);
+  }
 }
 
 // PUBLIC (view-token gated): submit a bill for THIS WO as the token's vendor. WO + vendor
@@ -35406,7 +36110,8 @@ async function propertyMarkDuplicate(env, body, restore) {
 // ── MERGE ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const ppSheetRange = t => encodeURIComponent("'" + String(t).replace(/'/g, "''") + "'");
 // Reads (uncached, fresh) every tab's header row, then every tab that can hold a property id. Returns { headersByTab, rowsByTab }.
-async function propertyMergeLoad(env) {
+// extraTabs (optional): more whole tabs to fetch in the SAME data batch (the duplicate sweep adds Config); a name that is not a tab is skipped.
+async function propertyMergeLoad(env, extraTabs) {
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = ((meta && meta.sheets) || []).map(s => s.properties.title);
   if (!titles.length) throw new Error('could not list the sheet tabs');
@@ -35414,7 +36119,7 @@ async function propertyMergeLoad(env) {
   const headersByTab = {};
   titles.forEach((t, i) => { headersByTab[t] = ((hd.valueRanges || [])[i] && hd.valueRanges[i].values && hd.valueRanges[i].values[0]) || []; });
   const refs = propertyRefTargets(headersByTab);
-  const need = Array.from(new Set(refs.targets.map(x => x.tab).concat(refs.unknown.map(x => x.tab), ['Properties', 'Units'])));
+  const need = Array.from(new Set(refs.targets.map(x => x.tab).concat(refs.unknown.map(x => x.tab), ['Properties', 'Units'], (extraTabs || []).filter(t => titles.includes(t)))));
   const data = await sheetsRequest(env, 'GET', '/values:batchGet?' + need.map(t => 'ranges=' + ppSheetRange(t)).join('&'));
   const rowsByTab = {}; need.forEach((t, i) => { rowsByTab[t] = ((data.valueRanges || [])[i] && data.valueRanges[i].values) || []; });
   return { headersByTab, rowsByTab };
@@ -35432,6 +36137,8 @@ function propertyMergePlan({ headersByTab, rowsByTab, fromId, toId }) {
   if (!from || !to) return { ok: false, blocks, warnings, tabs: [], total: 0 };
   if (ppStr(from.Duplicate_Of) && ppStr(from.Merge_Log)) blocks.push('Property ' + fromId + ' was already merged into ' + ppStr(from.Duplicate_Of) + '.');
   if (ppStr(to.Duplicate_Of)) blocks.push('Property ' + toId + ' (the one to keep) is itself marked as a duplicate of ' + ppStr(to.Duplicate_Of) + '. Pick the real one.');
+  // Dec 15 2026 (q381 validator): never move everything onto a hidden property.
+  if (ppStr(to.Active).toUpperCase() === 'FALSE') blocks.push('The building you are merging into is turned off. Turn it back on first, or merge the other way.');
   const fieldPlan = propertyMergeFieldPlan(from, to, propsRaw[0] || []);
   fieldPlan.blocks.forEach(b => blocks.push(b));
   const refs = propertyRefTargets(headersByTab);
@@ -35467,8 +36174,32 @@ function propertyMergePlan({ headersByTab, rowsByTab, fromId, toId }) {
   const unitsMoving = (tabs.find(t => t.tab === 'Units') || { count: 0 }).count;
   const unitCountNow = Math.max(Number(to.Unit_Count) || 0, Number(from.Unit_Count) || 0, unitsMoving + (function () { let n = 0; for (let r = 1; r < uRaw.length; r++) if (String(uRaw[r][upc]) === String(toId)) n++; return n; })());
   warnings.push('Text that merely mentions the old address (notes, message text, descriptions) is not rewritten.');
+  propertyMergeTwinWarnings(rowsByTab, fromId, toId).forEach(w => warnings.push(w));
   const canon = JSON.stringify({ f: String(fromId), t: String(toId), tabs: tabs.filter(t => t.count).map(t => [t.tab, t.col, t.hits.map(h => [h.row, h.id, h.to])]), auto: fieldPlan.auto, conf: fieldPlan.conflicts.map(c => [c.col, c.from, c.to]), uc: unitCountNow });
   return { ok: blocks.length === 0, blocks, warnings, from: { id: String(fromId), address: from.Address || '', city: from.City || '' }, to: { id: String(toId), address: to.Address || '', city: to.City || '' }, fieldPlan, tabs, unknown, twins, total, unit_count_after: unitCountNow, canon };
+}
+// PURE (q381 validator). Warnings, not blocks: after a merge both properties' maintenance-plan enrollments and assets land on one building, so the
+// same plan twice or the same kind of equipment in the same unit is probably a twin Brett should look at before applying.
+function propertyMergeTwinWarnings(rowsByTab, fromId, toId) {
+  const out = [];
+  const rows = (tab, id) => { const raw = (rowsByTab || {})[tab] || [], h = raw[0] || [], pc = ppIdx(h, 'Property_ID'), ac = ppIdx(h, 'Active');
+    if (pc < 0) return { h, list: [] };
+    return { h, list: raw.slice(1).filter(r => String(r[pc] == null ? '' : r[pc]).trim() === String(id) && !(ac >= 0 && String(r[ac]).toUpperCase() === 'FALSE')) }; };
+  const pmF = rows('PM_Enrollments', fromId), pmT = rows('PM_Enrollments', toId), pl = pmF.h.indexOf('Plan_ID'), pst = pmF.h.indexOf('Status');
+  if (pl >= 0) {
+    const live = r => pst < 0 || String(r[pst] || '').toLowerCase() !== 'ended';
+    const plansT = new Set(pmT.list.filter(live).map(r => String(r[pl] || '').trim()).filter(Boolean));
+    const both = Array.from(new Set(pmF.list.filter(live).map(r => String(r[pl] || '').trim()).filter(p => p && plansT.has(p))));
+    if (both.length) out.push('Both properties are enrolled in maintenance plan ' + both.join(', ') + '. After the merge that is two enrollments on one building: check for a twin before applying.');
+  }
+  const asF = rows('Asset_Registry', fromId), asT = rows('Asset_Registry', toId), kc = asF.h.indexOf('Kind'), uc = asF.h.indexOf('Unit_ID');
+  if (kc >= 0) {
+    const key = r => String(r[kc] || '').trim().toLowerCase() + '|' + (uc >= 0 ? String(r[uc] || '').trim() : '');
+    const keysT = new Set(asT.list.map(key));
+    const both = Array.from(new Set(asF.list.filter(r => String(r[kc] || '').trim() && keysT.has(key(r))).map(r => String(r[kc]).trim() + (uc >= 0 && String(r[uc] || '').trim() ? ' (unit ' + String(r[uc]).trim() + ')' : ''))));
+    if (both.length) out.push('Both properties list the same equipment: ' + both.join(', ') + '. After the merge it shows twice: check for a twin before applying.');
+  }
+  return out;
 }
 const ppMergeView = plan => ({ ok: plan.ok, blocks: plan.blocks, warnings: plan.warnings, from: plan.from, to: plan.to, auto: plan.fieldPlan ? plan.fieldPlan.auto : [], conflicts: plan.fieldPlan ? plan.fieldPlan.conflicts : [], same_fields: plan.fieldPlan ? plan.fieldPlan.same : 0, tabs: (plan.tabs || []).map(t => ({ tab: t.tab, col: t.col, count: t.count })).filter(t => t.count), tabs_checked: (plan.tabs || []).length, unknown_columns: plan.unknown || [], total_rows_to_move: plan.total, unit_count_after: plan.unit_count_after });
 
@@ -35572,6 +36303,40 @@ function isPathAllowedForRole(path, role){ const s = ROLE_SCOPES[role]; return !
 // expire. Keyed by SA email so a staging/prod env swap can never reuse the wrong
 // credential. This is an app credential, not user data — safe to share across
 // requests in the same isolate.
+// Dec 17 2026: ONE retrying POST to Google's sign-in (token) server, used by every Google token fetch below that can safely be repeated.
+// Why: on Dec 17 Google's token server (through Cloudflare) answered a plain-text "error code: 520" once; the old code did resp.json() on it,
+// threw "Unexpected token 'e' ... is not valid JSON", and that single blip paused inspection booking and texted Brett. A network error,
+// timeout, 5xx, 408, 429 or an answer that is not JSON is transient, so it is tried up to GOOGLE_TOKEN_TRIES times (short pause between,
+// never past GOOGLE_TOKEN_RETRY_BUDGET_MS). A real JSON answer (a token, or Google's own error such as invalid_grant) is returned at once,
+// never retried. If every try fails it THROWS a plain-words error (still fails closed; callers keep their own codes and alerts).
+// NOT used for the Gmail authorization-code exchange (gmailOAuthCallback): a code works once, so repeating it is wrong.
+const GOOGLE_TOKEN_TRIES = 3;
+const GOOGLE_TOKEN_TRY_TIMEOUT_MS = 10000;
+const GOOGLE_TOKEN_RETRY_BUDGET_MS = 20000;
+const GOOGLE_TOKEN_RETRY_PAUSE_MS = 600;
+async function googleTokenPost(body, label) {
+  const started = Date.now(); let failMsg = '', tries = 0;
+  for (let attempt = 1; attempt <= GOOGLE_TOKEN_TRIES; attempt++) {
+    tries = attempt; failMsg = '';
+    let resp = null, text = '';
+    try {
+      resp = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: String(body), signal: AbortSignal.timeout(GOOGLE_TOKEN_TRY_TIMEOUT_MS) });
+      text = await resp.text();
+    } catch (e) { failMsg = 'could not reach Google sign-in: ' + ((e && e.message) || e); }
+    if (resp && !failMsg) {
+      let data = null; try { data = JSON.parse(text); } catch (_) { data = null; }   // silent-ok: an unreadable reply is retried below, then thrown
+      const transient = resp.status >= 500 || resp.status === 408 || resp.status === 429;
+      if (data && typeof data === 'object' && !transient) {
+        if (tries > 1) console.warn('google token (' + (label || 'auth') + ') needed ' + tries + ' tries but was read');
+        return { resp, data };
+      }
+      failMsg = 'Google sign-in answered HTTP ' + resp.status + (data ? '' : ' with a non-JSON reply: ' + JSON.stringify(String(text).slice(0, 80)));
+    }
+    if (attempt >= GOOGLE_TOKEN_TRIES || Date.now() - started >= GOOGLE_TOKEN_RETRY_BUDGET_MS) break;
+    await new Promise(res => setTimeout(res, GOOGLE_TOKEN_RETRY_PAUSE_MS * attempt));
+  }
+  throw new Error((label ? label + ': ' : '') + failMsg + (tries > 1 ? ' (tried ' + tries + ' times)' : ''));
+}
 let __sheetsToken = { key: '', token: '', exp: 0 };
 async function getAccessToken(env, pick) {
   if (pick && pick.read) { const t2 = await sa2ReadToken(env, pick); if (t2) return t2; }   // Nov 2 2026: Sheets READS may use the second account (see "Second Sheets identity" below)
@@ -35582,8 +36347,8 @@ async function getAccessToken(env, pick) {
   const claim=b64url(JSON.stringify({iss:env.GOOGLE_SA_EMAIL,scope:'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive',aud:'https://oauth2.googleapis.com/token',exp:now+3600,iat:now}));
   const sigInput=`${header}.${claim}`, key=await importPrivateKey(env.GOOGLE_SA_KEY);
   const jwt=`${sigInput}.${await signRS256(sigInput,key)}`;
-  const resp=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`});
-  const data=await resp.json(); if(!data.access_token) throw new Error('Google auth failed: '+JSON.stringify(data));
+  const { data } = await googleTokenPost(`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`, 'Google auth (Sheets)');   // Dec 17 2026: retries a transient blip
+  if(!data.access_token) throw new Error('Google auth failed: '+JSON.stringify(data));
   __sheetsToken={key:cacheKey, token:data.access_token, exp:now+3600};
   return data.access_token;
 }
@@ -35647,8 +36412,7 @@ async function getAccessToken2(env) {
   const claim = b64url(JSON.stringify({ iss: p.email, scope: 'https://www.googleapis.com/auth/spreadsheets.readonly', aud: 'https://oauth2.googleapis.com/token', exp: now + 3600, iat: now }));
   const sigInput = `${header}.${claim}`, key = await importPrivateKey(p.pem);
   const jwt = `${sigInput}.${await signRS256(sigInput, key)}`;
-  const resp = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}` });
-  const data = await resp.json();
+  const { data } = await googleTokenPost(`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`, 'Google auth (second Sheets account)');   // Dec 17 2026: retries a transient blip
   if (!data.access_token) throw new Error('Google would not sign in the second account: ' + (data.error_description || data.error || 'no token returned'));
   __sheetsToken2 = { key: p.email, token: data.access_token, exp: now + 3600 };
   return data.access_token;
@@ -35704,9 +36468,23 @@ async function sheetsIdentitiesReport(env) {
 }
 
 async function importPrivateKey(pem) {
+  pem = saKeyPem(pem);
   const pemBody=pem.replace(/-----BEGIN PRIVATE KEY-----/,'').replace(/-----END PRIVATE KEY-----/,'').replace(/\s/g,'');
   const der=Uint8Array.from(atob(pemBody),c=>c.charCodeAt(0));
   return crypto.subtle.importKey('pkcs8',der.buffer,{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['sign']);
+}
+
+// Dec 16 2026 (Decision Inbox D-49, staging gets its own Google service account): GOOGLE_SA_KEY may now hold the WHOLE key file Google downloads
+// (starts with {), or a private key copied out of it with its line breaks still written as \n. Both used to fail with a bare atob error.
+// A plain PEM (what production has today) comes back unchanged. PURE.
+function saKeyPem(v) {
+  let s = String(v == null ? '' : v).trim();
+  if (s.charAt(0) === '{') {
+    let j; try { j = JSON.parse(s); } catch (e) { throw new Error('GOOGLE_SA_KEY starts with { but is not valid JSON (cut off while pasting?). Paste the whole key file again.'); }
+    s = String((j && j.private_key) || '');
+    if (!s) throw new Error('GOOGLE_SA_KEY is a JSON file with no private_key in it. Paste the service account key file Google downloaded.');
+  }
+  return s.replace(/\\n/g, '\n');
 }
 
 async function signRS256(input, key) {
@@ -37015,6 +37793,7 @@ async function intakeNoticeTestGuard(env, subject, text) {
 // gate as HUB_TEST_WRITE_PATHS). Deny-by-default: any path not explicitly handled here returns
 // false, even if a future edit adds it to HUB_TEST_WRITE_PATHS without also adding it here.
 async function hubTestWriteAllowed(env, path, body) {
+  if (path === '/workflow-trial/start') return true; // Nov 18 2026 (queue #92): staging only (the handler refuses anywhere else); starts a receipt-scan trial run that touches only staging's own sheet
   if (path === '/admin/seed-test-fixtures') return true; // self-enforces TEST- names internally
   if (path === '/admin/ai-credit-simulate' || path === '/admin/ai-credit-resume') return true;   // Oct 16 2026: staging only; touches no customer record - only the AI pause flag (and resume makes one 1-token Claude call)
   // Ops queue upgrade (Oct 13 2026): staging token may only create/modify/sync queue rows whose Title starts with TEST-.
@@ -37111,6 +37890,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return String((body && body.Name) || '').startsWith('TEST-');
   }
   if (path === '/workorder/notify-preview') return !!(body && body.property_id) && await isTestRecord(env, 'Properties', body.property_id);   // sends nothing; TEST property only
+  if (path === '/admin/merge-property') return true;   // q381: retired path; it changes no record (410 + one FAILED telemetry row), so the staging token may prove the refusal
   if (path === '/workorder') {
     const _pid = body && body.property_id;
     const _prows = await fetchTab(env, 'Properties');
@@ -37619,6 +38399,9 @@ async function hubTestWriteAllowed(env, path, body) {
     // Clear-only: the staging Config sheet can hold a stale token copied from another environment, and the
     // Config value outranks the env secret in qbAccessToken. Empty string only - never writes a token.
     if (_k === 'QB_REFRESH_TOKEN') return _b.value === '';
+    // Dec 15 2026 (vendor invoice v2 staging run): the staging token may switch v2 on ONLY for TEST- vendors (every id in the comma list
+    // must be a TEST- vendor; blank switches everyone off). This token never exists on production.
+    if (_k === 'vendor_invoice_v2') { for (const _id of String(_b.value || '').split(',').map(x => x.trim()).filter(Boolean)) { if (!(await isTestRecord(env, 'Vendors', _id))) return false; } return typeof _b.value === 'string'; }
     if (!['pricing_config', 'Access_Trade_Defaults', 'US_HOLIDAYS', 'STR_GUARD_FIXTURE', 'STR_GUARD_NOTIFIED'].includes(_k)) return false;
     if (_k === 'pricing_config') { try { return !!JSON.parse(String(_b.value || '')); } catch (_) { return false; } }   // silent-ok: an unreadable pricing_config value is refused, which is the intended result of this check
     return typeof _b.value === 'string' && _b.value.length < 5000;
@@ -48155,8 +48938,9 @@ async function getCalendarAccessToken(env, opts) {
   const claim = b64url(JSON.stringify(cs));
   const sigInput = `${header}.${claim}`, key = await importPrivateKey(env.GOOGLE_SA_KEY);
   const jwt = `${sigInput}.${await signRS256(sigInput, key)}`;
-  const resp = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}` });
-  const data = await resp.json();
+  let data;   // Dec 17 2026: retries a transient blip (the "error code: 520 ... is not valid JSON" that paused inspection booking); all tries failing stays a calendar_auth error
+  try { ({ data } = await googleTokenPost(`grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`, 'Google Calendar sign-in')); }
+  catch (e) { throw inspErr('calendar_auth', String((e && e.message) || e), 503); }
   if (!data.access_token) {
     const ge = String((data && data.error) || '');
     if (cs.sub && (ge === 'unauthorized_client' || ge === 'access_denied')) throw inspErr('calendar_delegation_not_authorized', calDelegationHelp(env, cs.sub, cs.scope), 503);
@@ -49763,7 +50547,9 @@ async function strCleanerPage(env, url) {
     }).filter(Boolean);
     const bd = String(url.searchParams.get('backup') || ''), bt = /^\d{4}-\d{2}-\d{2}$/.test(bd) ? views.find(v => v.date === bd && v.coveredAny && String(v.assigned) !== c.ID) : null;
     const pending = strPendingForCleaner(ctx, c, today);
-    return json({ ok: true, cleaner: { name: c.Name, first: strFirst(c), language: c.Language }, property: ctx.S.label, today, pending, server_time: new Date(ctx.now).toISOString(), tasks, offers, backup_prompt: bt ? { date: bt.date, label: strFmtDate(bt.date, true) } : null, ics_url: `${new URL(url).origin}/str/c/ics?k=${encodeURIComponent(c.Token)}`, coming_soon: STR_COMING_SOON });
+    // Crew Pages (Dec 17 2026): crew_page true = Brett switched this cleaner to the new crew page, and cleaner.html forwards there. Any failure = false (no forward).
+    const crewPage = await crewSwitchOn(env, c.ID);
+    return json({ ok: true, crew_page: crewPage, cleaner: { name: c.Name, first: strFirst(c), language: c.Language }, property: ctx.S.label, today, pending, server_time: new Date(ctx.now).toISOString(), tasks, offers, backup_prompt: bt ? { date: bt.date, label: strFmtDate(bt.date, true) } : null, ics_url: `${new URL(url).origin}/str/c/ics?k=${encodeURIComponent(c.Token)}`, coming_soon: STR_COMING_SOON });
   } catch (e) { return await strHandleErr(env, e, 'cleaner page'); }
 }
 
@@ -49945,8 +50731,9 @@ async function strAdminNewLink(env, body) {
   try {
     const ctx = await strHandlerCtx(env), c = ctx.st.cmap[String((body || {}).id)]; if (!c) return json({ ok: false, error: 'not_found', message: 'Cleaner not found.' }, 404);
     await strSetRow(env, 'STR_Cleaners', c.ID, { Link_Token: inspRandToken(24) }); await strLog(ctx, '', c.ID, 'link_rotated', 'old link no longer works');
+    const crewWarn = await crewForgetStr(env, c.ID);   // Crew Pages: the old link must stop opening the crew page too
     await strLoad(ctx, true);
-    return json({ ok: true, cleaner: strCleanerOut(ctx.st.cmap[c.ID], ctx.st.pool) });
+    return json({ ok: true, cleaner: strCleanerOut(ctx.st.cmap[c.ID], ctx.st.pool), warnings: crewWarn ? [crewWarn] : [] });
   } catch (e) { return await strHandleErr(env, e, 'new link'); }
 }
 // POST /str/admin/config {values:{STR_ENGINE_ENABLED:'TRUE', ...}}  — allow-listed keys only
@@ -54911,11 +55698,12 @@ async function fiPremierRepair(env, body) {
 // Neutral, factual rewording of the inspector's own note about access / cooperation. Returns a SUGGESTION only - the phone never saves it without Brett's tap.
 const FI_REWORD_SYSTEM = `You rewrite an inspector's short note about access and cooperation during a rental property inspection into neutral, factual, professional wording for the property owner's report.
 Rules: state only what happened (who was or was not present, which areas were declined or blocked, whether the inspection ended early). No words about attitude or emotion (never rude, hostile, tense, unwelcoming, uncooperative, angry). No guesses about reasons, motives, personal circumstances, health, money or lifestyle. No judgement or advice. Do not add any fact that is not in the note. 1 to 3 short sentences, past tense, say "the occupant". If the note is already neutral, change as little as possible. Output a single JSON object {"text":""} and nothing else.`;
+function fiRewordPrompt(text) { return `Inspector's note:\n"""\n${text}\n"""\n\nReturn JSON only: {"text":""}`; }   // shared with the live AI regression check (queue #229)
 async function fiReword(env, body) {
   const text = fiStr(body && body.text, 1000).trim();
   if (!text) return fiErr(400, 'empty', 'Type a note first.');
   let ai;
-  try { ai = await routeAI(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: `Inspector's note:\n"""\n${text}\n"""\n\nReturn JSON only: {"text":""}`, maxTokens: 400, source: 'field-inspect' }); }
+  try { ai = await routeAI(env, { type: 'fi_reword', customerFacing: true, schema: true, system: FI_REWORD_SYSTEM, prompt: fiRewordPrompt(text), maxTokens: 400, source: 'field-inspect' }); }
   catch (e) { if (aiCreditIsPausedError(e)) return fiErr(503, AI_CREDIT_CODE, 'Rewording is paused (AI credit). Your note is kept exactly as you wrote it.', { code: AI_CREDIT_CODE, paused: true }); return fiErr(502, 'ai_failed', 'The AI could not reword this. Your note is kept exactly as you wrote it.', { detail: String((e && e.message) || e).slice(0, 200) }); }
   const parsed = fiExtractJson(ai.result), t = parsed ? fiClean(parsed.text, 600).trim() : '';
   if (!t) return fiErr(502, 'ai_bad_output', 'The AI answered in an unexpected format. Your note is kept exactly as you wrote it.');
@@ -55740,6 +56528,222 @@ async function assetWarrantyCheck(env, url, now) {
   return json({ ok: true, today, wo_id: woId || null, property_id: pid, unit_id: uid, matched_by: hit.length ? 'kind' : 'all_for_unit', kinds_guessed: kinds, unknown_count, count: assets.length, assets });
 }
 // ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
+
+// ═══ RECALL-BLOCK-START ════════════════════════════════════════════════════════════════════════
+// APPLIANCE RECALL CHECK, PHASE 1 of 3 (Ops_Build_Queue #257, Dec 11 2026). Once a week the scheduler job `asset_recall_check` compares the brand + model of
+// every ACTIVE Asset_Registry row (#145) with the U.S. CPSC recall list and tells Brett (and only Brett) about a match: one row in the isolated
+// `Asset_Recalls` tab and, for an EXACT match, one P1 row on Needs Attention. "Possible" matches are saved and listed, never alerted.
+// CPSC service, checked live Dec 11 2026 (free, no key): GET https://www.saferproducts.gov/RestWebServices/Recall?format=json&Manufacturer=<brand>&RecallDateStart=YYYY-MM-DD
+//   -> JSON array of { RecallID, RecallNumber, RecallDate, Title, Description, URL, Products:[{Name, Model, Type, Description}], Manufacturers:[{Name}] }.
+//   The Products[].Model field is usually BLANK; model numbers are in Description / Title / Products[].Name, so the matcher searches that text.
+// Nothing is ever sent to an owner or tenant (Phase 3, GATED). No cron: SCHED_JOBS + the Apps Script JOBS row only.
+//   GET  /assets/recalls              admin only, lists Asset_Recalls (?status=open|handled|not_ours, default open)
+//   POST /assets/recall/status        admin only, {id, status:'handled'|'not_ours'|'open', note}: written with updateRowVerified (read back)
+const RECALL_TAB = 'Asset_Recalls';
+const RECALL_HEADERS = ['ID', 'Asset_ID', 'Property_ID', 'Unit_ID', 'Kind', 'Brand', 'Model', 'Recall_Number', 'Recall_Date', 'Recall_Title', 'Recall_URL', 'Match_Kind', 'First_Seen', 'Last_Seen', 'Status', 'Status_By', 'Status_At', 'Status_Note', 'Active'];
+const RECALL_BRAND_CAP = 40;            // brands per run; the rest resume on the next tick (progress in Config `asset_recall_progress`)
+const RECALL_FIRST_RUN_YEARS = 15;      // first run looks back this far
+const RECALL_OVERLAP_DAYS = 30;         // later runs look back to (last good run - 30 days)
+const RECALL_TIMEOUT_MS = 10000;
+const RECALL_STATUSES = ['open', 'handled', 'not_ours'];
+const RECALL_KIND_WORDS = { furnace: ['furnace'], boiler: ['boiler'], central_ac: ['air conditioner', 'a/c', 'conditioner'], heat_pump: ['heat pump'], water_heater: ['water heater'], refrigerator: ['refrigerator', 'freezer', 'fridge'], range: ['range', 'oven', 'cooktop', 'stove'], dishwasher: ['dishwasher'], microwave: ['microwave'], washer: ['washer', 'washing machine'], dryer: ['dryer'], disposal: ['disposal'], electrical_panel: ['panel', 'breaker', 'load center'] };
+// Uppercase letters and digits only: "NE63-A6511/SS" -> "NE63A6511SS".
+const recallNormModel = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+const recallNormBrand = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]/g, '');
+// All the text of one recall that can name a model. Products may arrive as an array (live) or be missing.
+function recallText(r) {
+  const prods = Array.isArray(r && r.Products) ? r.Products : [];
+  return [r && r.Title, r && r.Description].concat(prods.map(p => [p && p.Name, p && p.Model, p && p.Description].join(' '))).join(' ');
+}
+// Pure. asset = {Brand, Model, Kind}; recall = one CPSC record fetched for that asset's brand. Returns 'exact', 'possible' or null.
+//   exact    = the asset's model (5+ characters with at least one digit, letters and digits only) appears in the recall text.
+//   possible = the recall names the same kind of appliance, or shares a 6+ character model prefix. Only ever listed, never alerted.
+function recallMatch(asset, recall) {
+  const model = recallNormModel(asset && asset.Model);
+  const raw = recallText(recall);
+  const hay = recallNormModel(raw);
+  if (model.length >= 5 && /\d/.test(model) && hay.includes(model)) return 'exact';
+  const low = raw.toLowerCase();
+  const words = RECALL_KIND_WORDS[asset && asset.Kind] || [];
+  if (words.some(w => low.includes(w))) return 'possible';
+  if (model.length >= 6 && hay.includes(model.slice(0, 6))) return 'possible';
+  return null;
+}
+// Pure. The CPSC request URL for one brand and an ISO start date (YYYY-MM-DD).
+function recallUrl(brand, sinceDate) {
+  return 'https://www.saferproducts.gov/RestWebServices/Recall?format=json&Manufacturer=' + encodeURIComponent(String(brand || '').trim()) + '&RecallDateStart=' + encodeURIComponent(sinceDate);
+}
+// One CPSC call for one brand: 10 s timeout, one retry. ANY failure (network, timeout, non-200, non-JSON, not an array) throws: it is never "no recalls".
+async function recallFetch(brand, sinceDate, fetchFn) {
+  const f = fetchFn || fetch;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timer = ctl ? setTimeout(() => ctl.abort(), RECALL_TIMEOUT_MS) : null;
+      let res;
+      try { res = await f(recallUrl(brand, sinceDate), ctl ? { signal: ctl.signal } : {}); } finally { if (timer) clearTimeout(timer); }
+      if (!res || res.status !== 200) throw new Error('CPSC answered HTTP ' + (res ? res.status : 'none'));
+      const txt = await res.text();
+      let data; try { data = JSON.parse(txt); } catch (e) { throw new Error('CPSC answer was not JSON'); }
+      if (!Array.isArray(data)) throw new Error('CPSC answer was not a list');
+      return data;
+    } catch (e) { lastErr = e; }
+  }
+  throw new Error('CPSC check failed for ' + brand + ': ' + String((lastErr && lastErr.message) || lastErr).slice(0, 120));
+}
+// Pure. Which date to ask CPSC from: first run = 15 years back; later = last good run minus 30 days.
+function recallSince(lastOkIso, nowMs) {
+  const now = nowMs || Date.now(), t = Date.parse(lastOkIso || '');
+  const ms = isFinite(t) ? t - RECALL_OVERLAP_DAYS * 86400000 : now - RECALL_FIRST_RUN_YEARS * 365.25 * 86400000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+// Pure. Active registry rows that have a brand AND a model, grouped by normalized brand (one CPSC call per distinct brand, never per appliance).
+function recallGroupByBrand(assets) {
+  const groups = new Map();
+  for (const a of assets || []) {
+    if (a.Active === 'FALSE') continue;
+    const key = recallNormBrand(a.Brand);
+    if (!key || !recallNormModel(a.Model)) continue;
+    if (!groups.has(key)) groups.set(key, { key, brand: String(a.Brand).trim(), assets: [] });
+    groups.get(key).assets.push(a);
+  }
+  return [...groups.values()].sort((x, y) => x.key.localeCompare(y.key));
+}
+async function recallRows(env) {
+  try { return await fetchTab(env, RECALL_TAB); }
+  catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+async function recallTelemetry(env, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'asset_recall_check', Skill_Or_Endpoint: 'asset_recall_check', Success: ok ? 'TRUE' : 'FALSE', Notes: String(notes || '').slice(0, 200) }); }
+  catch (e) { console.error('asset_recall_check telemetry failed (best-effort):', e && e.message); }   // silent-ok: audit trail only, the job result already carries the outcome
+}
+// Config progress: {run_key, done:[brand keys], since, errors:[brand]} while a run is mid-way; '' when finished.
+async function recallReadProgress(env) {
+  const cfg = await fetchConfig(env);
+  let prog = null;
+  if (cfg.asset_recall_progress) { try { prog = JSON.parse(cfg.asset_recall_progress); } catch (e) { prog = null; } }   // a corrupt cell restarts the run (safe: matches dedupe)
+  return { cfg, prog };
+}
+async function recallWriteConfig(env, key, value) {
+  const r = await setConfigKey(env, { key, value });
+  let j = null; try { j = await r.clone().json(); } catch (e) { j = null; }
+  if (!r.ok || !j || j.success !== true) throw new Error('Config ' + key + ' was not saved');
+}
+// Pure. Builds the Asset_Recalls row for one asset + recall.
+function recallBuildRow(asset, recall, kind, nowIso) {
+  return { Asset_ID: String(asset.ID), Property_ID: String(asset.Property_ID || ''), Unit_ID: String(asset.Unit_ID || ''), Kind: String(asset.Kind || ''), Brand: String(asset.Brand || ''), Model: String(asset.Model || ''),
+    Recall_Number: String(recall.RecallNumber || ''), Recall_Date: String(recall.RecallDate || '').slice(0, 10), Recall_Title: String(recall.Title || '').slice(0, 300), Recall_URL: String(recall.URL || ''),
+    Match_Kind: kind, First_Seen: nowIso, Last_Seen: nowIso, Status: 'open', Active: 'TRUE' };
+}
+// The weekly job. Returns { ok, errors, detail, partial?, progress_made? } (never throws: every failure is an `errors` entry with a step name).
+//   opts.fetchFn / opts.now are for tests.
+async function schedRunAssetRecallCheck(env, opts) {
+  opts = opts || {};
+  const errors = [], detail = { brands_checked: 0, brands_failed: [], new_exact: 0, new_possible: 0, seen_again: 0 };
+  const nowMs = opts.now || Date.now(), nowIso = new Date(nowMs).toISOString();
+  let assets;
+  try { assets = await fetchTab(env, ASSET_TAB); }
+  catch (e) {
+    if (isMissingTabError(e)) { detail.registry = 'not_set_up'; await recallTelemetry(env, true, 'registry not set up (no Asset_Registry tab yet)'); return { ok: true, errors, detail, message: 'registry not set up' }; }
+    errors.push({ step: 'read_registry', error: String((e && e.message) || e).slice(0, 200) }); return { ok: false, errors, detail };
+  }
+  const groups = recallGroupByBrand(assets);
+  if (!groups.length) { await recallTelemetry(env, true, 'no registry rows with brand and model'); return { ok: true, errors, detail, message: 'nothing to check' }; }
+  let cfg, prog;
+  try { ({ cfg, prog } = await recallReadProgress(env)); }
+  catch (e) { errors.push({ step: 'read_progress', error: String((e && e.message) || e).slice(0, 200) }); return { ok: false, errors, detail }; }
+  const since = (prog && prog.since) || recallSince(cfg.asset_recall_last_ok, nowMs);
+  const done = new Set((prog && Array.isArray(prog.done)) ? prog.done : []);
+  const failedBrands = (prog && Array.isArray(prog.failed)) ? prog.failed.slice() : [];
+  const failedKeysNow = () => new Set(failedBrands.map(recallNormBrand));   // a brand that failed earlier in this cycle is skipped until the cycle ends, so it cannot starve the others
+  const todo = groups.filter(g => !done.has(g.key) && !failedKeysNow().has(g.key)).slice(0, RECALL_BRAND_CAP);
+  let existing;
+  try { await ensureTab(env, RECALL_TAB, RECALL_HEADERS); await ensureColumns(env, RECALL_TAB, RECALL_HEADERS); existing = await recallRows(env); }   // house-ok: Asset_Recalls is new, created here
+  catch (e) { errors.push({ step: 'recall_tab', error: String((e && e.message) || e).slice(0, 200) }); return { ok: false, errors, detail }; }
+  const seen = new Map(existing.map(r => [String(r.Asset_ID) + '|' + String(r.Recall_Number), r]));
+  const newExact = [];
+  let props = null, units = null;
+  for (const g of todo) {
+    let recalls;
+    try { recalls = await recallFetch(g.brand, since, opts.fetchFn); }
+    catch (e) { if (!failedKeysNow().has(g.key)) failedBrands.push(g.brand); errors.push({ step: 'cpsc_fetch:' + g.brand, error: String((e && e.message) || e).slice(0, 200) }); continue; }   // NOT marked done: retried next run, no all-clear recorded
+    detail.brands_checked++;
+    for (const a of g.assets) {
+      for (const rc of recalls) {
+        const kind = recallMatch(a, rc);
+        if (!kind || !rc.RecallNumber) continue;
+        const key = String(a.ID) + '|' + String(rc.RecallNumber), prev = seen.get(key);
+        try {
+          if (prev) {
+            if (prev.Last_Seen !== nowIso) await updateRowVerified(env, RECALL_TAB, prev.ID, { Last_Seen: nowIso });
+            detail.seen_again++; continue;
+          }
+          const addResp = await addRow(env, RECALL_TAB, recallBuildRow(a, rc, kind, nowIso));
+          let added = null; try { added = await addResp.json(); } catch (e2) { added = null; }
+          if (!addResp.ok || !added || !added.id) throw new Error('Asset_Recalls did not accept the row');
+          invalidateTabCache(RECALL_TAB);
+          const back = (await recallRows(env)).find(r => String(r.ID) === String(added.id));
+          if (!back || String(back.Recall_Number) !== String(rc.RecallNumber)) throw new Error('Asset_Recalls row did not read back');
+          seen.set(key, back);
+          if (kind === 'exact') { newExact.push({ a, rc, id: added.id }); detail.new_exact++; } else detail.new_possible++;
+        } catch (e) { errors.push({ step: 'save_match:' + a.ID + ':' + rc.RecallNumber, error: String((e && e.message) || e).slice(0, 200) }); }
+      }
+    }
+    done.add(g.key);
+  }
+  // One P1 Needs Attention row per NEW exact match (never again for the same recall: it is only raised when its Asset_Recalls row was just created).
+  if (newExact.length) {
+    try { props = await fetchTab(env, 'Properties'); units = await fetchTab(env, 'Units'); } catch (e) { errors.push({ step: 'read_addresses', error: String((e && e.message) || e).slice(0, 200) }); props = props || []; units = units || []; }
+  }
+  for (const m of newExact) {
+    const p = (props || []).find(x => String(x.ID) === String(m.a.Property_ID)), u = (units || []).find(x => String(x.ID) === String(m.a.Unit_ID));
+    const where = (p && p.Address ? p.Address : 'property ' + m.a.Property_ID) + (u && u.Unit_Label ? ' ' + u.Unit_Label : '');
+    const rep = await reportFailure(env, { system: 'hub', source: 'worker', where: 'asset_recall_match:' + m.a.ID, ref: String(m.id), severity: 'P1',
+      message: ('Recall: ' + (m.a.Brand || '') + ' ' + (m.a.Model || '') + ' at ' + where + ': ' + (m.rc.Title || '') + '. ' + (m.rc.URL || '')).slice(0, 480), context: 'CPSC recall ' + m.rc.RecallNumber + '. Mark it handled in the Asset_Recalls list.' });
+    if (!rep || rep.ok === false) errors.push({ step: 'alert:' + m.a.ID + ':' + m.rc.RecallNumber, error: 'the Needs Attention row could not be saved: ' + String((rep && rep.error) || 'dropped').slice(0, 120) });
+  }
+  const remaining = groups.filter(g => !done.has(g.key) && !failedKeysNow().has(g.key)).length;
+  detail.brands_failed = failedBrands;
+  try {
+    if (remaining > 0) {
+      await recallWriteConfig(env, 'asset_recall_progress', JSON.stringify({ since, done: [...done], failed: failedBrands }));
+      await recallTelemetry(env, !errors.length, 'slice done, brands left=' + remaining);
+      return { ok: !errors.length, errors, detail, partial: true, progress_made: todo.length > 0 };
+    }
+    if (failedBrands.length) {
+      // Failed brands stay un-done so the next run retries only them; the clean ones are not asked again. No all-clear is recorded (asset_recall_last_ok is NOT moved).
+      await recallWriteConfig(env, 'asset_recall_progress', JSON.stringify({ since, done: [...done], failed: [] }));
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'asset_recall_check', severity: 'P2', message: 'The recall check could not reach CPSC for: ' + failedBrands.join(', ') + '. Those brands were NOT checked and will be retried on the next run.', context: 'no all-clear was recorded for them' });
+      await recallTelemetry(env, false, 'brands not checked: ' + failedBrands.join(', '));
+      return { ok: false, errors, detail };
+    }
+    await recallWriteConfig(env, 'asset_recall_progress', '');
+    await recallWriteConfig(env, 'asset_recall_last_ok', nowIso);
+  } catch (e) { errors.push({ step: 'save_progress', error: String((e && e.message) || e).slice(0, 200) }); }
+  await recallTelemetry(env, !errors.length, 'checked=' + detail.brands_checked + ' new_exact=' + detail.new_exact + ' possible=' + detail.new_possible + ' again=' + detail.seen_again);
+  return { ok: !errors.length, errors, detail };
+}
+async function recallList(env, url) {
+  const want = String(url.searchParams.get('status') || 'open').toLowerCase();
+  if (!RECALL_STATUSES.includes(want)) return fiErr(400, 'bad_status', 'status must be open, handled or not_ours.');
+  const rows = (await recallRows(env)).filter(r => r.Active !== 'FALSE' && String(r.Status || 'open') === want);
+  rows.sort((a, b) => (a.Match_Kind === b.Match_Kind ? 0 : a.Match_Kind === 'exact' ? -1 : 1) || Number(b.ID) - Number(a.ID));
+  return json({ ok: true, status: want, count: rows.length, recalls: rows, last_checked: (await fetchConfig(env)).asset_recall_last_ok || '' });
+}
+async function recallSetStatus(env, body) {
+  body = body || {};
+  const id = String(body.id || '').trim(), status = String(body.status || '').toLowerCase();
+  if (!id) return fiErr(400, 'bad_request', 'id is required.');
+  if (!RECALL_STATUSES.includes(status)) return fiErr(400, 'bad_status', 'status must be open, handled or not_ours.');
+  const row = (await recallRows(env)).find(r => String(r.ID) === id);
+  if (!row) return fiErr(404, 'not_found', 'No recall row with that id. Nothing was changed.');
+  const by = String(body.by || 'admin').slice(0, 60);
+  const fields = { Status: status, Status_By: by, Status_At: new Date().toISOString(), Status_Note: String(body.note || '').slice(0, 300) };
+  const back = await updateRowVerified(env, RECALL_TAB, id, fields);   // throws if not saved or not read back: the route wrapper reports it
+  return json({ ok: true, id, row: back });
+}
+// ═══ RECALL-BLOCK-END ══════════════════════════════════════════════════════════════════════════
 
 // ═══ INSB-BLOCK-START ══════════════════════════════════════════════════════
 // INSPECTION BILLING (Oct 22 2026) — "complete the inspection, everything else follows".
@@ -57457,3 +58461,339 @@ return { TasksStore };
 })();
 export class TasksStore extends __TasksStoreImpl {}
 // ===== END tasks-store.js =====
+
+// ===== BEGIN crew-store.js (inlined by scripts/inline-crew-store.mjs; edit crew-store.js, never this block) =====
+const { CrewStore: __CrewStoreImpl, crewVisitPlan, crewSummary, crewSha256 } = (() => {
+// Crew store (Crew Pages, Context Pack v1.1, Dec 17 2026). ONE SQLite Durable Object (class CrewStore) holds every site (property / location), the people who
+// work them and their role per site, storage locations ("where things are"), lock and box codes, each person's PIN, the code-view log and the event feed
+// that the 6 PM summary email reads. Scheduling stays in the STR Sheet tabs; nothing here touches Google Sheets.
+//
+// ROLLBACK WARNING: the class must stay exported from worker.js forever (migration tag v4 created it). Rolling back to code from before v4 is not allowed.
+//
+// Every request reaches this class ONLY through the Worker (worker.js crewRoute / crewAdmin), which has already deleted any X-Crew-* header the caller sent
+// and set X-Crew-Mode to 'internal' (the crew page, after the Worker resolved the person's link) or 'admin' (the Hub auth gate passed). Codes are only
+// ever returned by /internal/codes after the PIN check; never by /internal/page, never by an admin route, never in a log or an event.
+//
+// The SQL interface used is the Durable Object one: sql.exec(query, ...params) -> cursor. test/_tasks-sql-shim.mjs adapts node:sqlite.
+
+const CREW_ROLES = ['cleaner', 'helper', 'inspector'];
+const CODE_ACCESS = ['always', 'scheduled', 'never'];
+const LOCATION_KINDS = ['footlocker', 'kitchen_bin', 'supply_box', 'firewood', 'kindling', 'lock', 'other'];
+const PIN_MAX_FAILS = 5;
+const PIN_LOCK_MINUTES = 15;
+const PIN_ITERS = 20000;
+const J = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+async function crewSha256(s) { return hex(await crypto.subtle.digest('SHA-256', enc.encode(String(s)))); }
+function randHex(n) { const r = new Uint8Array(n); crypto.getRandomValues(r); return hex(r); }
+function newId(prefix) { return prefix + '_' + Date.now().toString(36) + randHex(4); }
+function ctEq(a, b) { a = String(a); b = String(b); let d = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) d |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return d === 0; }
+async function pinHash(pin, saltHex) {
+  const salt = new Uint8Array(saltHex.match(/../g).map(h => parseInt(h, 16)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(String(pin)), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PIN_ITERS }, key, 256));
+}
+const clip = (s, n) => String(s == null ? '' : s).trim().slice(0, n);
+function crewNewToken() { return 'c' + randHex(16); }   // 33 characters, the same "long random link" idea as the cleaner links
+function firstName(name) { return String(name || '').trim().split(/\s+/)[0] || ''; }
+
+// ── Pure rules (exported for tests) ──
+// May this person see this site's codes right now? policy is the per-site, per-person setting (Q2): always / only on my scheduled dates / never.
+function codeAllowed(policy, scheduledToday) {
+  if (policy === 'always') return { ok: true };
+  if (policy === 'scheduled') return scheduledToday ? { ok: true } : { ok: false, reason: 'not_scheduled' };
+  return { ok: false, reason: 'never' };
+}
+function validPin(pin) { return /^\d{4}$/.test(String(pin == null ? '' : pin)); }
+
+// What the Today card says about the next visit at a site, from the cleaning scheduler's turnovers (simplified views: {date, kind, status, mine, next}).
+// "No guests since last clean" = the scheduler's pre-arrival clean (Context Pack v1.1 §12). A visit covered only by a hand-typed calendar entry is checked
+// against the bookings feed by the Worker; feedOk false = say it could not be checked, never guess (Pack §6).
+function crewVisitPlan({ views, today, role, feedOk, feedChecked }) {
+  const vs = (Array.isArray(views) ? views : []).filter(v => v && v.date >= today).sort((a, b) => a.date.localeCompare(b.date));
+  const pick = role === 'cleaner' ? (vs.find(v => v.mine) || null) : (vs[0] || null);
+  if (!pick) return { visit: null, layout: 'none', warning: '' };
+  const visit = { date: pick.date, kind: pick.kind, mine: !!pick.mine, next_arrival: pick.next || '', today: pick.date === today };
+  if (pick.status === 'ext_covered' && feedChecked && !feedOk) return { visit, layout: 'unknown', warning: 'bookings_unreadable' };
+  return { visit, layout: pick.kind === 'prearrival' ? 'work_day' : 'turnover', warning: '' };
+}
+
+// The 6 PM email (Phase 0, Brett Q27): changes only, no texts, nothing sent when there is nothing to say.
+function crewSummary({ events, headsUps, today }) {
+  const ev = Array.isArray(events) ? events : [], hu = Array.isArray(headsUps) ? headsUps : [];
+  if (!ev.length && !hu.length) return null;
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const sections = [];
+  if (hu.length) sections.push({ title: 'Coming up', lines: hu.map(h => h.text) });
+  const views = ev.filter(e => e.kind === 'code_view');
+  if (views.length) {
+    const by = {}; views.forEach(e => { const k = (e.person_name || 'Someone') + ' at ' + (e.site_name || 'a site'); by[k] = (by[k] || 0) + 1; });
+    sections.push({ title: 'Codes viewed', lines: Object.entries(by).map(([k, n]) => k + (n > 1 ? ' (' + n + ' times)' : '')) });
+  }
+  const problems = ev.filter(e => ['pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  if (problems.length) sections.push({ title: 'Needs a look', lines: problems.map(e => e.text) });
+  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  if (other.length) sections.push({ title: 'Changes', lines: other.map(e => e.text) });
+  const subject = 'Crew summary ' + today + ': ' + sections.map(s => s.title.toLowerCase()).join(', ');
+  const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.45">' + sections.map(s => '<h3 style="margin:16px 0 6px">' + esc(s.title) + '</h3><ul style="margin:0;padding-left:20px">' + s.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>').join('') +
+    '<p style="color:#666;font-size:13px;margin-top:18px">Crew admin: https://ridge-co.github.io/RidgeCo/crew-admin.html</p></div>';
+  const text = sections.map(s => s.title + '\n' + s.lines.map(l => '- ' + l).join('\n')).join('\n\n');
+  return { subject, html, text, count: ev.length + hu.length };
+}
+
+class CrewStore {
+  constructor(state, env) { this.state = state; this.env = env; this.sql = state.storage.sql; this.ready = false; }
+  q(query, ...p) { return [...this.sql.exec(query, ...p)]; }
+  one(query, ...p) { return this.q(query, ...p)[0] || null; }
+  run(query, ...p) { this.sql.exec(query, ...p); }
+  tx(fn) { return this.state.storage.transactionSync ? this.state.storage.transactionSync(fn) : fn(); }
+
+  init() {
+    if (this.ready) return;
+    this.run('CREATE TABLE IF NOT EXISTS sites (id TEXT PRIMARY KEY, name TEXT, short TEXT, str_property TEXT, work_day_note TEXT, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT, phone TEXT, str_cleaner_id TEXT, token_hash TEXT, active INTEGER DEFAULT 1, crew_page_on INTEGER DEFAULT 0, codes_off INTEGER DEFAULT 0, pin_hash TEXT, pin_salt TEXT, pin_fails INTEGER DEFAULT 0, pin_lock_until INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS assignments (person_id TEXT, site_id TEXT, role TEXT, code_access TEXT, created INTEGER, PRIMARY KEY (person_id, site_id))');
+    this.run('CREATE TABLE IF NOT EXISTS locations (id TEXT PRIMARY KEY, site_id TEXT, name TEXT, kind TEXT, contents TEXT, photo_url TEXT, sort INTEGER DEFAULT 0, has_code INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created INTEGER, updated INTEGER)');
+    // Codes live in their own table so no query that builds a page can pick them up by accident. hub_ref: a later hook so a code can point at a Hub
+    // property or key-registry entry (Brett Q26: cross-listing is NOT built now).
+    this.run('CREATE TABLE IF NOT EXISTS codes (location_id TEXT PRIMARY KEY, code TEXT, hub_ref TEXT, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS code_views (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, person_id TEXT, site_id TEXT, ok INTEGER, reason TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, site_id TEXT, person_id TEXT, text TEXT, summarized INTEGER DEFAULT 0)');
+    this.run('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)');
+    this.run('CREATE INDEX IF NOT EXISTS i_people_token ON people(token_hash)');
+    this.run('CREATE INDEX IF NOT EXISTS i_people_str ON people(str_cleaner_id)');
+    this.run('CREATE INDEX IF NOT EXISTS i_events_sum ON events(summarized, at)');
+    this.ready = true;
+  }
+  event(kind, { site_id = '', person_id = '', text = '' } = {}) { this.run('INSERT INTO events (at, kind, site_id, person_id, text, summarized) VALUES (?, ?, ?, ?, ?, 0)', Date.now(), kind, site_id, person_id, clip(text, 400)); }
+  person(id) { return this.one('SELECT * FROM people WHERE id = ?', id); }
+  site(id) { return this.one('SELECT * FROM sites WHERE id = ?', id); }
+
+  async fetch(request) {
+    try {
+      this.init();
+      const url = new URL(request.url), path = url.pathname, mode = request.headers.get('X-Crew-Mode') || '';
+      let body = {};
+      if (request.method === 'POST') { const t = await request.text(); if (t) { try { body = JSON.parse(t); } catch (e) { return J({ ok: false, error: 'bad_json', message: 'The request was not valid JSON.' }, 400); } } }
+      const out = (r) => { const st = r.status || (r.ok === false ? 400 : 200); delete r.status; return J(r, st); };
+      if (mode === 'internal' && path.startsWith('/internal/')) return out(await this.internal(path.slice(10), body, url));
+      if (mode === 'admin' && path.startsWith('/admin/')) return out(await this.admin(path.slice(7), body));
+      return J({ ok: false, error: 'unauthorized' }, 401);
+    } catch (e) {
+      const status = (e && e.status) || 500;
+      return J({ ok: false, error: (e && e.code) || 'store_error', message: String((e && e.message) || e).slice(0, 300) }, status);
+    }
+  }
+  fail(code, message, status) { const e = new Error(message); e.code = code; e.status = status || 400; throw e; }
+
+  // ── internal: called by the Worker for the crew page and the scheduler ──
+  async internal(op, b) {
+    if (op === 'whois') {
+      const p = b.hash ? this.one('SELECT id, name, str_cleaner_id, active FROM people WHERE token_hash = ?', String(b.hash)) : null;
+      return { ok: true, person: p && p.active ? { id: p.id, name: p.name, str_cleaner_id: p.str_cleaner_id || '' } : null };
+    }
+    if (op === 'bind-str') {   // the Worker proved this STR cleaner link is valid right now: remember its hash for later taps
+      const p = this.one('SELECT id FROM people WHERE str_cleaner_id = ? AND active = 1', String(b.str_cleaner_id || ''));
+      if (!p || !b.hash) return { ok: true, person: null };
+      this.run('UPDATE people SET token_hash = ?, updated = ? WHERE id = ?', String(b.hash), Date.now(), p.id);
+      return { ok: true, person: { id: p.id } };
+    }
+    if (op === 'forget-str') {   // the cleaner's link was replaced or turned off on the cleaning board: the old link stops opening the crew page at once
+      this.run('UPDATE people SET token_hash = NULL, updated = ? WHERE str_cleaner_id = ?', Date.now(), String(b.str_cleaner_id || ''));
+      return { ok: true };
+    }
+    if (op === 'switch-status') {   // cleaner.html forwards to the crew page only when this says on (Pack decision 4)
+      const p = this.one('SELECT crew_page_on, active FROM people WHERE str_cleaner_id = ?', String(b.str_cleaner_id || ''));
+      return { ok: true, crew_page_on: !!(p && p.active && p.crew_page_on) };
+    }
+    if (op === 'page') return this.page(String(b.person_id || ''));
+    if (op === 'set-pin') return this.setPin(String(b.person_id || ''), b.pin);
+    if (op === 'codes') return this.codes(String(b.person_id || ''), String(b.site_id || ''), b.pin, !!b.scheduled_today);
+    if (op === 'log-event') { this.event(clip(b.kind, 40) || 'note', { site_id: clip(b.site_id, 60), person_id: clip(b.person_id, 60), text: b.text }); return { ok: true }; }
+    if (op === 'summary-pending') {
+      const evs = this.q('SELECT e.id, e.at, e.kind, e.text, s.name site_name, p.name person_name FROM events e LEFT JOIN sites s ON s.id = e.site_id LEFT JOIN people p ON p.id = e.person_id WHERE e.summarized = 0 ORDER BY e.at LIMIT 300');
+      const seen = (Array.isArray(b.keys) ? b.keys : []).filter(k => this.one('SELECT v FROM kv WHERE k = ?', 'sent|' + k)).map(String);
+      return { ok: true, events: evs, already_sent: seen, sites: this.q('SELECT id, name, str_property FROM sites WHERE active = 1') };
+    }
+    if (op === 'summary-ack') {
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Number.isFinite), keys = (Array.isArray(b.keys) ? b.keys : []).map(String), now = Date.now();
+      this.tx(() => { ids.forEach(id => this.run('UPDATE events SET summarized = 1 WHERE id = ?', id)); keys.forEach(k => this.run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'sent|' + k, String(now))); });
+      return { ok: true, acked: ids.length, keys: keys.length };
+    }
+    if (op === 'str-sites') return { ok: true, sites: this.q("SELECT id, name, short, str_property FROM sites WHERE active = 1 AND str_property IS NOT NULL AND str_property != ''") };
+    return this.fail('unknown_route', 'Unknown crew route.', 404);
+  }
+
+  page(personId) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
+    const asg = this.q('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1 ORDER BY s.sort, s.name', personId);
+    const sites = asg.map(a => ({
+      id: a.site_id, name: a.name, short: a.short || a.name, role: a.role, str_property: a.str_property || '', work_day_note: a.work_day_note || '',
+      codes: p.codes_off ? 'off' : (a.code_access || 'never'),
+      // NOTE: no code values here, ever. has_code only says a code exists behind "Show codes".
+      locations: this.q('SELECT id, name, kind, contents, photo_url, has_code FROM locations WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(l => ({ id: l.id, name: l.name, kind: l.kind, contents: l.contents || '', photo_url: l.photo_url || '', has_code: !!l.has_code })),
+    }));
+    return { ok: true, person: { id: p.id, name: p.name, first: firstName(p.name), str_cleaner_id: p.str_cleaner_id || '' }, pin_set: !!p.pin_hash, sites };
+  }
+
+  async setPin(personId, pin) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more.', 404);
+    if (p.pin_hash) this.fail('pin_exists', 'You already have a PIN. If you forgot it, text Brett to reset it.', 409);
+    if (!validPin(pin)) this.fail('bad_pin', 'The PIN must be exactly 4 numbers.', 400);
+    const salt = randHex(16), h = await pinHash(pin, salt);
+    this.run('UPDATE people SET pin_hash = ?, pin_salt = ?, pin_fails = 0, pin_lock_until = 0, updated = ? WHERE id = ?', h, salt, Date.now(), personId);
+    this.event('pin_set', { person_id: personId, text: (p.name || 'Someone') + ' set their PIN on the crew page.' });
+    return { ok: true };
+  }
+
+  async codes(personId, siteId, pin, scheduledToday) {
+    const now = Date.now(), p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more.', 404);
+    const a = this.one('SELECT a.code_access, s.name FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND a.site_id = ? AND s.active = 1', personId, siteId);
+    const deny = (reason, msg, status) => {
+      this.run('INSERT INTO code_views (at, person_id, site_id, ok, reason) VALUES (?, ?, ?, 0, ?)', now, personId, siteId, reason);
+      return { ok: false, error: reason, message: msg, status: status || 403 };
+    };
+    if (!a) return deny('not_assigned', 'You are not set up for this place.', 404);
+    if (p.codes_off) return deny('switched_off', 'Codes are switched off for you. Text Brett if you need them.');
+    const allowed = codeAllowed(a.code_access, scheduledToday);
+    if (!allowed.ok) {
+      const r = deny(allowed.reason, allowed.reason === 'not_scheduled' ? 'Codes show on the days you are scheduled to clean here.' : 'Codes are not available to you for this place. Text Brett if you need one.');
+      if (allowed.reason === 'not_scheduled') this.event('code_denied', { site_id: siteId, person_id: personId, text: (p.name || 'Someone') + ' tried to open codes for ' + a.name + ' on a day they are not scheduled.' });
+      return r;
+    }
+    if (!p.pin_hash) return deny('pin_not_set', 'Make your 4-number PIN first.', 409);
+    if (Number(p.pin_lock_until) > now) return deny('pin_locked', 'Too many wrong PINs. Try again in ' + Math.ceil((Number(p.pin_lock_until) - now) / 60000) + ' minutes, or text Brett.', 429);
+    if (!validPin(pin) || !ctEq(await pinHash(pin, p.pin_salt), p.pin_hash)) {
+      const fails = Number(p.pin_fails || 0) + 1, lock = fails >= PIN_MAX_FAILS;
+      this.run('UPDATE people SET pin_fails = ?, pin_lock_until = ? WHERE id = ?', lock ? 0 : fails, lock ? now + PIN_LOCK_MINUTES * 60000 : 0, personId);
+      if (lock) { this.event('pin_locked', { site_id: siteId, person_id: personId, text: (p.name || 'Someone') + ' typed a wrong PIN ' + PIN_MAX_FAILS + ' times; codes are locked for ' + PIN_LOCK_MINUTES + ' minutes.' }); return deny('pin_locked', 'Too many wrong PINs. Codes are locked for ' + PIN_LOCK_MINUTES + ' minutes. Text Brett if you need in now.', 429); }
+      return deny('bad_pin', 'That PIN is not right. ' + (PIN_MAX_FAILS - fails) + ' tries left.', 401);
+    }
+    this.run('UPDATE people SET pin_fails = 0, pin_lock_until = 0 WHERE id = ?', personId);
+    const codes = this.q("SELECT l.id, l.name, c.code FROM locations l JOIN codes c ON c.location_id = l.id WHERE l.site_id = ? AND l.active = 1 AND l.has_code = 1 AND c.code IS NOT NULL AND c.code != '' ORDER BY l.sort, l.name", siteId);
+    this.run('INSERT INTO code_views (at, person_id, site_id, ok, reason) VALUES (?, ?, ?, 1, ?)', now, personId, siteId, 'shown');
+    this.event('code_view', { site_id: siteId, person_id: personId, text: (p.name || 'Someone') + ' opened the codes for ' + a.name + '.' });
+    return { ok: true, codes: codes.map(c => ({ location_id: c.id, name: c.name, code: c.code })) };
+  }
+
+  // ── admin: called by the Worker after the Hub auth gate ──
+  async admin(op, b) {
+    const now = Date.now();
+    if (op === 'state') return this.adminState();
+    if (op === 'site/save') {
+      const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'A site needs a name.');
+      const id = b.id ? String(b.id) : newId('site'), ex = this.site(id), strp = clip(b.str_property, 60);
+      if (b.id && !ex) this.fail('not_found', 'Site not found.', 404);
+      if (strp && this.one('SELECT id FROM sites WHERE str_property = ? AND id != ?', strp, id)) this.fail('bad_value', 'Another site is already linked to that cleaning schedule.');
+      const wdn = clip(b.work_day_note, 2000);
+      if (ex) this.run('UPDATE sites SET name = ?, short = ?, str_property = ?, work_day_note = ?, active = ?, sort = ?, updated = ? WHERE id = ?', name, clip(b.short, 30) || name, strp || null, wdn, b.active === false ? 0 : 1, Number(b.sort) || 0, now, id);
+      else this.run('INSERT INTO sites (id, name, short, str_property, work_day_note, active, sort, created, updated) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)', id, name, clip(b.short, 30) || name, strp || null, wdn, Number(b.sort) || 0, now, now);
+      this.event('admin_change', { site_id: id, text: (ex ? 'Site updated: ' : 'New site: ') + name });
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'person/save') {
+      const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'A person needs a name.');
+      const strId = clip(b.str_cleaner_id, 40), id = b.id ? String(b.id) : newId('per'), ex = this.person(id);
+      if (b.id && !ex) this.fail('not_found', 'Person not found.', 404);
+      if (strId && this.one('SELECT id FROM people WHERE str_cleaner_id = ? AND id != ?', strId, id)) this.fail('bad_value', 'That cleaner is already linked to another person.');
+      let token = null;
+      if (ex) {
+        const changedLink = (ex.str_cleaner_id || '') !== strId;
+        this.run('UPDATE people SET name = ?, phone = ?, str_cleaner_id = ?, active = ?, token_hash = CASE WHEN ? THEN NULL ELSE token_hash END, updated = ? WHERE id = ?', name, clip(b.phone, 30), strId || null, b.active === false ? 0 : 1, changedLink ? 1 : 0, now, id);
+      } else {
+        // Cleaners use their existing cleaning-schedule link; helpers and inspectors get a new link of their own (shown to Brett once).
+        let hash = null; if (!strId) { token = crewNewToken(); hash = await crewSha256(token); }
+        this.run('INSERT INTO people (id, name, phone, str_cleaner_id, token_hash, active, created, updated) VALUES (?, ?, ?, ?, ?, 1, ?, ?)', id, name, clip(b.phone, 30), strId || null, hash, now, now);
+      }
+      this.event('admin_change', { person_id: id, text: (ex ? 'Person updated: ' : 'New person: ') + name });
+      return { ok: true, id, token, state: this.adminState() };
+    }
+    if (op === 'person/new-link') {
+      const p = this.person(String(b.id || '')); if (!p) this.fail('not_found', 'Person not found.', 404);
+      if (p.str_cleaner_id) this.fail('bad_value', 'Cleaners use their cleaning-schedule link. Make a new one on the cleaning board.');
+      const token = crewNewToken(); this.run('UPDATE people SET token_hash = ?, updated = ? WHERE id = ?', await crewSha256(token), now, p.id);
+      this.event('admin_change', { person_id: p.id, text: 'New crew link made for ' + p.name + ' (the old link stopped working).' });
+      return { ok: true, token, state: this.adminState() };
+    }
+    if (op === 'person/flags') {
+      const p = this.person(String(b.id || '')); if (!p) this.fail('not_found', 'Person not found.', 404);
+      const sets = [], vals = [], said = [];
+      if (typeof b.crew_page_on === 'boolean') { sets.push('crew_page_on = ?'); vals.push(b.crew_page_on ? 1 : 0); said.push(b.crew_page_on ? 'moved to the crew page' : 'moved back to the old cleaning page'); }
+      if (typeof b.codes_off === 'boolean') { sets.push('codes_off = ?'); vals.push(b.codes_off ? 1 : 0); said.push(b.codes_off ? 'codes switched OFF' : 'codes switched back on'); }
+      if (!sets.length) this.fail('bad_value', 'Nothing to change.');
+      this.run('UPDATE people SET ' + sets.join(', ') + ', updated = ? WHERE id = ?', ...vals, now, p.id);
+      this.event('admin_change', { person_id: p.id, text: p.name + ': ' + said.join(', ') + '.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'pin/reset') {
+      const p = this.person(String(b.id || '')); if (!p) this.fail('not_found', 'Person not found.', 404);
+      this.run('UPDATE people SET pin_hash = NULL, pin_salt = NULL, pin_fails = 0, pin_lock_until = 0, updated = ? WHERE id = ?', now, p.id);
+      this.event('admin_change', { person_id: p.id, text: p.name + "'s PIN was cleared; they make a new one next time they open codes." });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'assign/save') {
+      const p = this.person(String(b.person_id || '')), s = this.site(String(b.site_id || ''));
+      if (!p || !s) this.fail('not_found', 'Person or site not found.', 404);
+      if (!CREW_ROLES.includes(b.role)) this.fail('bad_value', 'Role must be cleaner, helper or inspector.');
+      if (!CODE_ACCESS.includes(b.code_access)) this.fail('bad_value', 'Code access must be always, scheduled or never.');
+      if (b.code_access === 'scheduled' && !p.str_cleaner_id) this.fail('bad_value', '"Only on scheduled dates" needs a person linked to the cleaning schedule.');
+      if (b.role === 'cleaner' && !p.str_cleaner_id) this.fail('bad_value', 'A cleaner must be linked to their cleaning-schedule entry first.');
+      this.run('INSERT INTO assignments (person_id, site_id, role, code_access, created) VALUES (?, ?, ?, ?, ?) ON CONFLICT(person_id, site_id) DO UPDATE SET role = excluded.role, code_access = excluded.code_access', p.id, s.id, b.role, b.code_access, now);
+      this.event('admin_change', { person_id: p.id, site_id: s.id, text: p.name + ' at ' + s.name + ': ' + b.role + ', codes ' + b.code_access + '.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'assign/remove') {
+      this.run('DELETE FROM assignments WHERE person_id = ? AND site_id = ?', String(b.person_id || ''), String(b.site_id || ''));
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'location/save') {
+      const s = this.site(String(b.site_id || '')); if (!s) this.fail('not_found', 'Site not found.', 404);
+      const name = clip(b.name, 80); if (!name) this.fail('bad_value', 'A location needs a name.');
+      const kind = LOCATION_KINDS.includes(b.kind) ? b.kind : 'other', id = b.id ? String(b.id) : newId('loc'), ex = this.one('SELECT id FROM locations WHERE id = ?', id);
+      if (b.id && !ex) this.fail('not_found', 'Location not found.', 404);
+      const photo = clip(b.photo_url, 500); if (photo && !/^https:\/\//.test(photo)) this.fail('bad_value', 'The photo link must start with https://');
+      if (ex) this.run('UPDATE locations SET name = ?, kind = ?, contents = ?, photo_url = ?, sort = ?, has_code = ?, active = ?, updated = ? WHERE id = ?', name, kind, clip(b.contents, 1500), photo, Number(b.sort) || 0, b.has_code ? 1 : 0, b.active === false ? 0 : 1, now, id);
+      else this.run('INSERT INTO locations (id, site_id, name, kind, contents, photo_url, sort, has_code, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', id, s.id, name, kind, clip(b.contents, 1500), photo, Number(b.sort) || 0, b.has_code ? 1 : 0, now, now);
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'location/bulk') {   // one per line: Name | kind | contents   (the Drive box sheet pasted in once)
+      const s = this.site(String(b.site_id || '')); if (!s) this.fail('not_found', 'Site not found.', 404);
+      const lines = String(b.text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean); if (!lines.length || lines.length > 200) this.fail('bad_value', 'Paste between 1 and 200 lines.');
+      const rows = lines.map((l, i) => { const [name, kind, ...rest] = l.split('|').map(x => x.trim()); return { name: clip(name, 80), kind: LOCATION_KINDS.includes(kind) ? kind : 'other', contents: clip(rest.join(' | '), 1500), sort: i + 1 }; });
+      const bad = rows.find(r => !r.name); if (bad) this.fail('bad_value', 'Every line needs a name before the first |.');
+      let added = 0, updated = 0;
+      this.tx(() => rows.forEach(r => {
+        const ex = this.one('SELECT id FROM locations WHERE site_id = ? AND lower(name) = lower(?)', s.id, r.name);
+        if (ex) { this.run('UPDATE locations SET kind = ?, contents = ?, sort = ?, active = 1, updated = ? WHERE id = ?', r.kind, r.contents, r.sort, now, ex.id); updated++; }
+        else { this.run("INSERT INTO locations (id, site_id, name, kind, contents, photo_url, sort, has_code, active, created, updated) VALUES (?, ?, ?, ?, ?, '', ?, 0, 1, ?, ?)", newId('loc'), s.id, r.name, r.kind, r.contents, r.sort, now, now); added++; }
+      }));
+      return { ok: true, added, updated, state: this.adminState() };
+    }
+    if (op === 'code/save') {   // write-only: the admin screen never reads a code back
+      const l = this.one('SELECT id, site_id, name FROM locations WHERE id = ?', String(b.location_id || '')); if (!l) this.fail('not_found', 'Location not found.', 404);
+      const code = clip(b.code, 60);
+      if (code) { this.run('INSERT INTO codes (location_id, code, hub_ref, updated) VALUES (?, ?, ?, ?) ON CONFLICT(location_id) DO UPDATE SET code = excluded.code, updated = excluded.updated', l.id, code, clip(b.hub_ref, 120) || null, now); this.run('UPDATE locations SET has_code = 1, updated = ? WHERE id = ?', now, l.id); }
+      else { this.run('DELETE FROM codes WHERE location_id = ?', l.id); this.run('UPDATE locations SET has_code = 0, updated = ? WHERE id = ?', now, l.id); }
+      this.event('admin_change', { site_id: l.site_id, text: 'Code ' + (code ? 'set' : 'removed') + ' for ' + l.name + '.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'views') return { ok: true, views: this.q('SELECT v.at, v.ok, v.reason, p.name person, s.name site FROM code_views v LEFT JOIN people p ON p.id = v.person_id LEFT JOIN sites s ON s.id = v.site_id ORDER BY v.at DESC LIMIT 200') };
+    return this.fail('unknown_route', 'Unknown crew admin route.', 404);
+  }
+  adminState() {
+    const now = Date.now();
+    return {
+      ok: true,
+      sites: this.q('SELECT id, name, short, str_property, work_day_note, active, sort FROM sites ORDER BY sort, name'),
+      people: this.q('SELECT id, name, phone, str_cleaner_id, active, crew_page_on, codes_off, pin_hash IS NOT NULL AS pin_set, pin_lock_until, token_hash IS NOT NULL AS link_set FROM people ORDER BY name').map(p => ({ ...p, pin_set: !!p.pin_set, link_set: !!p.link_set, pin_locked: Number(p.pin_lock_until) > now })),
+      assignments: this.q('SELECT person_id, site_id, role, code_access FROM assignments'),
+      locations: this.q('SELECT l.id, l.site_id, l.name, l.kind, l.contents, l.photo_url, l.sort, l.has_code, l.active, c.updated code_updated FROM locations l LEFT JOIN codes c ON c.location_id = l.id ORDER BY l.site_id, l.sort, l.name').map(l => ({ ...l, has_code: !!l.has_code, code_set: !!l.code_updated })),
+    };
+  }
+}
+
+return { CrewStore, crewVisitPlan, crewSummary, crewSha256 };
+})();
+export class CrewStore extends __CrewStoreImpl {}
+// ===== END crew-store.js =====

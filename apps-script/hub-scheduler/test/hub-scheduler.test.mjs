@@ -14,6 +14,8 @@ let pass = 0, fail = 0;
 const ok = (c, msg, extra) => { if (c) pass++; else { fail++; console.log('  FAIL:', msg, extra === undefined ? '' : JSON.stringify(extra)); } };
 
 const MIN = 60000, HOUR = 3600000;
+const b64u = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const fakeToken = (payload) => b64u({ alg: 'RS256', typ: 'JWT' }) + '.' + b64u(payload) + '.SIGNATURE_SECRET';
 // The real portal pages, so the probe's expected text is checked against the files that ship (queue #262).
 const PAGE_TEXT = {}; for (const f of ['index', 'vendor', 'tenant', 'owner']) PAGE_TEXT[f + '.html'] = fs.readFileSync(new URL('../../../' + f + '.html', import.meta.url), 'utf8');
 function world(opts) {
@@ -50,6 +52,7 @@ function world(opts) {
       setProperty: (k, v) => { w.props[k] = String(v); }, deleteProperty: (k) => { delete w.props[k]; } }) },
     LockService: { getScriptLock: () => ({ tryLock: () => { if (w.locked) return false; w.locked = true; return true; }, releaseLock: () => { w.locked = false; } }) },
     ScriptApp: {
+      getIdentityToken: () => { if (w.tokenThrows) throw new Error('openid scope missing'); return w.noToken ? null : (w.token || fakeToken({ aud: 'AUD123.apps.googleusercontent.com', email: 'brett@example.test', email_verified: true, sub: 'SUBJECT-NOT-LOGGED' })); },
       getProjectTriggers: () => w.triggers.slice(),
       deleteTrigger: (t) => { w.triggers = w.triggers.filter(x => x !== t); },
       newTrigger: (fn) => { const t = mkTrigger(fn); return { timeBased: () => ({ everyMinutes: (m) => ({ create: () => { t.mins = m; w.triggers.push(t); return t; } }) }) }; },
@@ -58,7 +61,42 @@ function world(opts) {
     MailApp: { sendEmail: (to, subject, body) => { if (w.mailFails) throw new Error('mail quota'); w.mails.push({ to, subject, body }); } },
     SpreadsheetApp: { openById: (id) => { w.openedSheet = id; w.opened.push(id); const book = w.sheets[id]; if (!book) throw new Error('no such spreadsheet ' + id);
         return { getSheetByName: (n) => book[n] ? mkSheet(book[n]) : null, insertSheet: (n) => { book[n] = []; return mkSheet(book[n]); } }; }, flush: () => {} },
-    UrlFetchApp: { fetch: (url, o) => { if ((/\/health$/.test(url) && !/maintenance-hub/.test(url)) || /github\.io\/RidgeCo\/[a-z]+\.html$/.test(url) || /maintenance-hub[^/]*\/version$/.test(url)) { w.probeFetches.push(url); const pr = w.probe ? w.probe(url) : { code: 200 }; if (pr instanceof Error) throw pr; return { getResponseCode: () => pr.code, getContentText: () => (pr.text !== undefined ? pr.text : (/\/version$/.test(url) ? '{"version_id":"abc"}' : (/\/(index|vendor|tenant|owner)\.html$/.test(url) ? PAGE_TEXT[url.split('/').pop()] : ''))) }; } w.fetches.push({ url, o }); if (!w.hub) throw new Error('no hub scripted'); const r = w.hub(url, o); if (r instanceof Error) throw r; return { getResponseCode: () => r.code, getContentText: () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) }; } },
+    UrlFetchApp: { fetch: (url, o) => { if (/gh-broker\./.test(url)) return w.brokerFetch(url, o); if ((/\/health$/.test(url) && !/maintenance-hub/.test(url)) || /github\.io\/RidgeCo\/[a-z]+\.html$/.test(url) || /maintenance-hub[^/]*\/version$/.test(url)) { w.probeFetches.push(url); const pr = w.probe ? w.probe(url) : { code: 200 }; if (pr instanceof Error) throw pr; return { getResponseCode: () => pr.code, getContentText: () => (pr.text !== undefined ? pr.text : (/\/version$/.test(url) ? '{"version_id":"abc"}' : (/\/(index|vendor|tenant|owner)\.html$/.test(url) ? PAGE_TEXT[url.split('/').pop()] : ''))) }; } w.fetches.push({ url, o }); if (!w.hub) throw new Error('no hub scripted'); const r = w.hub(url, o); if (r instanceof Error) throw r; return { getResponseCode: () => r.code, getContentText: () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)) }; } },
+  };
+  // Fake gh-broker /sched route and fake YouTube advanced service. Default state: registry with "AI implement" -> "AI reviewed", empty queue, both playlists empty.
+  w.broker = { calls: [], files: { 'video-digests/playlists.json': JSON.stringify({ version: 1, playlists: [{ name: 'AI implement', focus: 'f', done_playlist: 'AI reviewed', enabled: true }] }), 'video-digests/playlist-queue.json': JSON.stringify({ version: 1, items: {} }) }, fail: {} };
+  w.brokerFetch = (url, o) => {
+    const p = url.replace(/^https:\/\/[^/]+/, ''), body = JSON.parse(o.payload || '{}'), b = w.broker;
+    b.calls.push({ url, path: p, body, auth: o.headers && o.headers.Authorization, method: o.method });
+    const reply = (code, obj) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(obj) });
+    if (b.fail[p]) return reply(b.fail[p], { error: 'scripted failure ' + b.fail[p] });
+    if (p === '/sched/health') return reply(200, { ok: true, configured: b.configured !== false, version: 1 });
+    if (p === '/sched/read') return b.files[body.path] === undefined ? reply(404, { error: 'read failed: 404' }) : reply(200, { ok: true, path: body.path, content: b.files[body.path], sha: 'sha1' });
+    if (p === '/sched/write') {
+      if (body.path === 'video-digests/playlist-queue.json') { const cur = JSON.parse(b.files[body.path] || '{"version":1,"items":{}}'), inc = JSON.parse(body.content); Object.assign(cur.items, inc.items); b.files[body.path] = JSON.stringify(cur); }
+      else b.files[body.path] = body.content;
+      return reply(200, { ok: true, sha: 'sha2' });
+    }
+    return reply(404, { error: 'not found' });
+  };
+  w.setQueue = (items) => { w.broker.files['video-digests/playlist-queue.json'] = JSON.stringify({ version: 1, items }); };
+  w.queue = () => JSON.parse(w.broker.files['video-digests/playlist-queue.json']).items;
+  w.yt = { calls: [], page: 50, fail: {}, channels: [{ id: 'UC1', snippet: { title: 'Brett Lambert' } }],
+    lists: [{ id: 'PL_SRC', title: 'AI implement', items: [] }, { id: 'PL_DONE', title: 'AI reviewed', items: [] }] };
+  w.ytAdd = (listTitle, videoId, itemId, title) => { w.yt.lists.find(l => l.title === listTitle).items.push({ id: itemId, videoId, title: title || 'T ' + videoId }); };
+  w.ytItems = (listTitle) => w.yt.lists.find(l => l.title === listTitle).items.map(i => i.videoId);
+  const ytPage = (arr, o) => { const start = o.pageToken ? +o.pageToken : 0, end = start + w.yt.page; return { items: arr.slice(start, end), nextPageToken: end < arr.length ? String(end) : undefined }; };
+  ctx.YouTube = {
+    Playlists: {
+      list: (part, o) => { w.yt.calls.push(['Playlists.list', o]); if (w.yt.fail.playlistsList) throw new Error(w.yt.fail.playlistsList); return ytPage(w.yt.lists.map(l => ({ id: l.id, snippet: { title: l.title } })), o); },
+      insert: (res, part) => { w.yt.calls.push(['Playlists.insert', res]); if (w.yt.fail.playlistsInsert) throw new Error(w.yt.fail.playlistsInsert); const id = 'PL_NEW' + w.yt.lists.length; w.yt.lists.push({ id, title: res.snippet.title, items: [], privacy: res.status.privacyStatus }); return { id }; },
+    },
+    PlaylistItems: {
+      list: (part, o) => { w.yt.calls.push(['PlaylistItems.list', o]); if (w.yt.fail.itemsList) throw new Error(w.yt.fail.itemsList); const l = w.yt.lists.find(x => x.id === o.playlistId); if (!l) throw new Error('playlistNotFound'); return ytPage(l.items.map(i => ({ id: i.id, snippet: { title: i.title, resourceId: { videoId: i.videoId } }, contentDetails: { videoId: i.videoId } })), o); },
+      insert: (res, part) => { w.yt.calls.push(['PlaylistItems.insert', res]); if (w.yt.fail.insert) throw new Error(w.yt.fail.insert); const l = w.yt.lists.find(x => x.id === res.snippet.playlistId); l.items.push({ id: 'NEWITEM_' + res.snippet.resourceId.videoId, videoId: res.snippet.resourceId.videoId, title: 'T' }); return {}; },
+      remove: (id) => { w.yt.calls.push(['PlaylistItems.remove', id]); if (w.yt.fail.remove) throw new Error(w.yt.fail.remove); let hit = false; w.yt.lists.forEach(l => { const n = l.items.length; l.items = l.items.filter(i => i.id !== id); if (l.items.length < n) hit = true; }); if (!hit) throw new Error('404 playlistItemNotFound'); },
+    },
+    Channels: { list: (part, o) => { w.yt.calls.push(['Channels.list', o]); if (w.yt.fail.channels) throw new Error(w.yt.fail.channels); return { items: w.yt.channels }; } },
   };
   class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(w.clock); } static now() { return w.clock; } }
   ctx.Date = FakeDate;
@@ -91,7 +129,8 @@ const mailsWith = (w, re) => w.mails.filter(m => re.test(m.subject));
   ok(vm.runInContext('SHEET_ID', w.ctx) === '1KggRJBeJg6WDElisEQmAEsmB0hXtoNBIYWbOMFCd4S4', 'SHEET_ID');
   ok(vm.runInContext('NOTIFY_EMAIL', w.ctx) === 'brett@bmoremanagement.com', 'NOTIFY_EMAIL');
   ok(MANIFEST.timeZone === 'America/New_York' && MANIFEST.runtimeVersion === 'V8', 'manifest tz + V8');
-  ok(JSON.stringify(MANIFEST.oauthScopes.slice().sort()) === JSON.stringify(['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/script.external_request', 'https://www.googleapis.com/auth/script.scriptapp', 'https://www.googleapis.com/auth/script.send_mail', 'https://www.googleapis.com/auth/spreadsheets']), 'manifest scopes are exactly the five needed (Gmail is READ-ONLY, for the payment watcher)', MANIFEST.oauthScopes);
+  ok(JSON.stringify(MANIFEST.oauthScopes.slice().sort()) === JSON.stringify(['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/script.external_request', 'https://www.googleapis.com/auth/script.scriptapp', 'https://www.googleapis.com/auth/script.send_mail', 'https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/userinfo.email', 'https://www.googleapis.com/auth/youtube', 'openid']), 'manifest scopes are exactly the eight needed (Gmail is READ-ONLY; openid + userinfo.email for the sign-in token; youtube for the playlist watcher)', MANIFEST.oauthScopes);
+  ok(JSON.stringify(MANIFEST.dependencies) === JSON.stringify({ enabledAdvancedServices: [{ userSymbol: 'YouTube', serviceId: 'youtube', version: 'v3' }] }), 'manifest turns on the YouTube advanced service (v3)', MANIFEST.dependencies);
   ok(/NO CRON ANYWHERE/.test(SRC) && /SETUP: TWO STEPS/.test(SRC) && /paste this file over Code\.gs/.test(SRC), 'header carries the no-cron rule and the two-step setup');
   ok(/approveAndStart/.test(SRC.slice(0, SRC.indexOf('var JOBS'))) && /setup\(\) is SAFE/.test(SRC) && /THAT is the only step that starts the 15-minute/.test(SRC), 'header explains setup is safe and approveAndStart is the only start');
   ok(!/catch \(\w+\) \{\s*\}/.test(SRC), 'no empty catch blocks');
@@ -459,9 +498,11 @@ const noLeak = (w, msg, extraSecrets) => ok(![...SECRETS, ...(extraSecrets || []
   // GitHub rows point at real workflow files that can be run by hand, never have a timer, and accept the inputs given
   const wfDir = path.join(repoRoot, '.github', 'workflows');
   const ghRows = rows.filter(r => r.run === 'github');
-  ok(ghRows.length === 5, 'five GitHub rows (four RidgeCo CI workflows + the data repo video watcher)', ghRows.map(r => r.name));
+  ok(ghRows.length === 6 && ghRows.every(r => r.repo === 'Ridge-Co/RidgeCo'), 'six GitHub rows, all RidgeCo CI workflows (the data repo video watcher row is now data_run_now)', ghRows.map(r => r.name));
+  ok(!rows.some(r => r.name === 'data_video_watcher') && rows.some(r => r.name === 'data_run_now' && r.run === 'data_run_now' && r.at === '07:30' && r.enabled === true), 'data_video_watcher is gone; data_run_now runs daily at 07:30');
+  ok(rows.some(r => r.name === 'playlist_watch' && r.run === 'playlist_watch' && r.every_min === 60 && r.window === '08:00-23:00' && r.enabled === true && /8 AM to 11 PM/.test(r.what)), 'playlist_watch: hourly, window 08:00-23:00, on, explained in plain English');
   ok(!rows.some(r => r.name === 'ci_sync_staging_check') && !rows.some(r => r.workflow === 'sync-staging.yml'), 'the hourly staging check row is gone (Brett Oct 13: the daily drift-check covers it; sync-staging.yml itself stays for push-to-main resets)');
-  ok(fs.existsSync(path.join(wfDir, 'sync-staging.yml')) && fs.existsSync(path.join(wfDir, 'context-sync.yml')) && rows.some(r => r.name === 'ci_context_sync') && rows.some(r => r.name === 'data_video_watcher'), 'the sync-staging and context-sync workflow files stay, and the ci_context_sync and data_video_watcher rows are kept');
+  ok(fs.existsSync(path.join(wfDir, 'sync-staging.yml')) && fs.existsSync(path.join(wfDir, 'context-sync.yml')) && rows.some(r => r.name === 'ci_context_sync'), 'the sync-staging and context-sync workflow files stay, and the ci_context_sync row is kept');
   ghRows.filter(r => r.repo === 'Ridge-Co/RidgeCo').forEach(r => {
     const f = path.join(wfDir, r.workflow); const txt = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
     ok(txt && /^\s*workflow_dispatch:/m.test(txt), r.name + ': ' + r.workflow + ' exists and can be run by hand (workflow_dispatch)');
@@ -701,17 +742,16 @@ const noLeak = (w, msg, extraSecrets) => ok(![...SECRETS, ...(extraSecrets || []
 // ── GitHub workflows: press Run, then check the result later ───────────────────────────────────────────
 const runsBody = (w, list) => ({ code: 200, body: { workflow_runs: list.map(x => Object.assign({ created_at: new Date(w.clock + 5000).toISOString(), html_url: 'https://github.com/Ridge-Co/RidgeCo/actions/runs/1' }, x)) } });
 {
-  const w = started(allSecretProps); onlyRows(w, ['ci_drift_check', 'data_video_watcher']);
+  const w = started(allSecretProps); onlyRows(w, ['ci_drift_check']);
   // the generic `inputs` support is kept (a workflow row may pass workflow_dispatch inputs); no real row uses it today, so probe it with a synthetic row
   vm.runInContext("JOBS.push({ name: 'ci_inputs_probe', run: 'github', repo: 'Ridge-Co/RidgeCo', workflow: 'sync-staging.yml', ref: 'main', every_min: 60, inputs: { mode: 'check' }, enabled: true, what: 'test probe' });", w.ctx);
   let runsReply = [];
   const calls = net(w, { routes: [[/dispatches$/, () => ({ code: 204, body: '' })], [/\/runs\?/, () => runsBody(w, runsReply)]] });
   w.run('runScheduler');
   const d = calls.filter(c => /dispatches$/.test(c.url));
-  const drift = d.find(c => /drift-check/.test(c.url)), sync = d.find(c => /sync-staging/.test(c.url)), vid = d.find(c => /video-watcher/.test(c.url));
+  const drift = d.find(c => /drift-check/.test(c.url)), sync = d.find(c => /sync-staging/.test(c.url));
   ok(drift && drift.url === 'https://api.github.com/repos/Ridge-Co/RidgeCo/actions/workflows/drift-check.yml/dispatches' && JSON.parse(drift.o.payload).ref === 'main' && drift.o.headers.Authorization === 'Bearer ' + SECRETS[1], 'GitHub: POST .../dispatches on the right repo + workflow with the RidgeCo token');
   ok(JSON.stringify(JSON.parse(sync.o.payload)) === '{"ref":"main","inputs":{"mode":"check"}}', 'a github row with inputs dispatches them verbatim (synthetic probe row)', sync && sync.o.payload);
-  ok(vid && vid.url.includes('/repos/brett332/data/') && vid.o.headers.Authorization === 'Bearer ' + SECRETS[2], 'the data repo uses its own (brett332) token, not the RidgeCo one');
   ok(drift.o.headers.Accept === 'application/vnd.github+json', 'GitHub API headers set');
   ok(jstate(w).ci_drift_check.last_status === 'dispatched' && jstate(w).ci_drift_check.pending && !jstate(w).ci_drift_check.last_ok, 'a dispatched workflow is NOT counted as a success until its run is seen finishing');
   // next tick: the run finished green
@@ -834,16 +874,16 @@ const runsBody = (w, list) => ({ code: 200, body: { workflow_runs: list.map(x =>
   w.run('setup'); calls.length = 0;
   w.run('approveAndStart');
   const disp = calls.filter(c => /dispatches$/.test(c.url)).map(c => c.url.split('/workflows/')[1].split('/')[0]);
-  ok(disp.sort().join() === 'context-sync.yml', 'Monday 10:00 ET start: only the INTERVAL GitHub row (context-sync) runs at once; the daily ones whose time already passed today (doc-audit 09:00, selftest 08:00, drift 07:45, video 07:30) are not re-run', disp);
+  ok(disp.sort().join() === 'context-sync.yml', 'Monday 10:00 ET start: only the INTERVAL GitHub row (context-sync) runs at once; the daily ones whose time already passed today (doc-audit 09:00, selftest 08:00, drift 07:45) are not re-run', disp);
   ok(!calls.some(c => /entities\/sync/.test(c.url)), 'the 06:30 BrettOS sync is also marked done, not run at the start');
-  ok(w.logs.some(l => /Marked as already done today.*brettos_sync.*ci_doc_audit.*ci_drift_check.*ci_selftest_invoice.*data_video_watcher/.test(l)), 'and says so in plain words', w.logs.filter(l => /already done/.test(l)));
+  ok(w.logs.some(l => /Marked as already done today.*brettos_sync.*ci_doc_audit.*ci_drift_check.*ci_selftest_invoice.*data_run_now/.test(l)), 'and says so in plain words', w.logs.filter(l => /already done/.test(l)));
   ok(calls.some(c => /entry\/run/.test(c.url) && JSON.parse(c.o.payload).dry_run !== true), 'the BarrelCo entry row runs at the first tick');
   ok(jstate(w).ci_doc_audit.last_status === 'seeded' && jstate(w).ci_doc_audit.ok_key === '2026-10-12', 'seeded rows are marked as such (not forged as real successes)');
   // later the same day they stay quiet; tomorrow they run
   w.clock += 15 * MIN; const n = calls.length; w.run('runScheduler');
-  ok(!calls.slice(n).some(c => /doc-audit|drift-check|selftest-invoice|video-watcher/.test(c.url)), 'seeded daily rows stay quiet for the rest of the day');
+  ok(!calls.slice(n).some(c => /doc-audit|drift-check|selftest-invoice/.test(c.url)), 'seeded daily rows stay quiet for the rest of the day');
   w.clock = Date.parse('2026-10-13T14:00:00Z'); w.run('runScheduler');
-  ok(['doc-audit', 'drift-check', 'selftest-invoice', 'video-watcher'].every(n => calls.some(c => c.url.includes(n + '.yml/dispatches'))), 'and run the next day at their times');
+  ok(['doc-audit', 'drift-check', 'selftest-invoice'].every(n => calls.some(c => c.url.includes(n + '.yml/dispatches'))), 'and run the next day at their times');
 }
 
 // ── Hub down: the other rows still run; both problems are reported ───────────────────────────────────────
@@ -1196,6 +1236,233 @@ const callPW = (w, expr) => vm.runInContext(expr, w.ctx);
   w = fresh(); w.props.PROBE_STATE = JSON.stringify({ 'page-owner': { fails: 1, alerted: false } });
   vm.runInContext('probeWorkers_(Date.now() - 1)', w.ctx);
   ok(JSON.parse(w.props.PROBE_STATE)['page-owner'].fails === 1 && w.logs.some(l => /Probe page-owner skipped: no time left/.test(l)), 'a probe skipped for time leaves its state alone and says so in the log');
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// v2.1 (Dec 17 2026): playlist_watch + data_run_now, the row "window", the broker helper, schedSetupInfo
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+{
+  const J = (w, expr) => JSON.parse(JSON.stringify(vm.runInContext(expr, w.ctx)));
+  const ET = (iso) => Date.parse(iso);   // helper: tests give UTC; comments say the Eastern time (October 2026 is EDT, UTC-4)
+  const PL = { name: 'playlist_watch', run: 'playlist_watch', every_min: 60, window: '08:00-23:00', enabled: true, what: 'w' };
+  const bad = (row, re, name) => { const w = world({ allJobs: true }); vm.runInContext('JOBS.push(' + JSON.stringify(Object.assign({}, row, { name: 'x_row' })) + ');', w.ctx); const c = J(w, 'checkJobs_()'); ok(!c.ok && re.test(c.problems.join(' | ')), 'validation catches: ' + name, c.problems); };
+  const good = (row, name) => { const w = world({ allJobs: true }); vm.runInContext('JOBS.push(' + JSON.stringify(Object.assign({}, row, { name: 'x_row' })) + ');', w.ctx); const c = J(w, 'checkJobs_()'); ok(c.ok, 'validation accepts: ' + name, c.problems); };
+
+  // ── validation ──
+  good(PL, 'a playlist_watch row with a window');
+  good({ run: 'data_run_now', at: '07:30', enabled: true, what: 'w' }, 'a data_run_now row');
+  good({ run: 'pinterest', every_min: 30, window: '22:00-06:00', enabled: true, what: 'w' }, 'a window that crosses midnight on any non-Hub row');
+  bad(Object.assign({}, PL, { window: '8-23' }), /window must look like/, 'a malformed window');
+  bad(Object.assign({}, PL, { window: '08:00-08:00' }), /window must look like/, 'a window with the same start and end');
+  bad({ run: 'hub', every_min: 15, window: '08:00-23:00', enabled: true, what: 'w' }, /window.*non-Hub rows/, 'a window on a Hub row');
+  bad({ run: 'data_run_now', at: '07:30', window: '08:00-23:00', enabled: true, what: 'w' }, /window.*only goes with every_min/, 'a window on a daily row');
+  bad({ run: 'playlist_watch', at: '07:30', enabled: true, what: 'w' }, /playlist_watch row needs every_min/, 'a playlist_watch row without every_min');
+  bad({ run: 'data_run_now', every_min: 60, enabled: true, what: 'w' }, /data_run_now row needs at/, 'a data_run_now row without at');
+  { const w = world({ allJobs: true }); vm.runInContext("JOBS.push({ name: 'x_row', run: 'pinterest', every_min: 60, quiet: '23:00-06:00', enabled: true, what: 'w' });", w.ctx); ok(/Other rows use "window"/.test(J(w, 'checkJobs_()').problems.join()), 'quiet on a non-Hub row points to window'); }
+  { const w = world({ allJobs: true }); ok(/every hour, only 8:00 AM-11:00 PM Eastern/.test(J(w, "describe_(JOBS.filter(function (j) { return j.name === 'playlist_watch'; })[0])")), 'the table describes the window in plain English'); }
+
+  // ── the window: due + overdue (pure functions) ──
+  {
+    const w = world({ allJobs: true });
+    const due = (iso, js) => J(w, 'scriptJobDue_(' + JSON.stringify(PL) + ', ' + JSON.stringify(js || {}) + ', ' + ET(iso) + ')');
+    ok(due('2026-10-12T12:00:00Z') && due('2026-10-12T12:00:00Z').key === 'interval', '08:00 ET: inside the window, due');
+    ok(due('2026-10-12T11:59:00Z') === null, '07:59 ET: before the window, not due');
+    ok(due('2026-10-13T03:00:00Z') !== null, '23:00 ET: the end of the window still counts');
+    ok(due('2026-10-13T03:15:00Z') === null, '23:15 ET: after the window, not due');
+    ok(due('2026-10-12T07:00:00Z') === null, '03:00 ET: overnight, not due');
+    ok(due('2026-10-12T16:00:00Z', { last_start: '2026-10-12T15:30:00Z' }) === null, 'inside the window the 60-minute gap still applies');
+    const od = (iso, js) => J(w, 'scriptJobOverdue_(' + JSON.stringify(PL) + ', ' + JSON.stringify(js) + ', ' + ET(iso) + ')');
+    const lastNight = { last_ok: '2026-10-13T02:30:00Z', last_start: '2026-10-13T02:30:00Z', last_end: '2026-10-13T02:30:00Z', last_status: 'ok', first_start: '2026-10-01T12:00:00Z' };   // 22:30 ET
+    ok(od('2026-10-13T07:00:00Z', lastNight) === '', '03:00 ET with a success at 22:30: not overdue overnight');
+    ok(od('2026-10-13T11:50:00Z', lastNight) === '', '07:50 ET (window still closed): not overdue');
+    ok(od('2026-10-13T12:05:00Z', lastNight) === '', '08:05 ET, first hour of the window, last success was the night before: NOT overdue (closed hours are not counted)');
+    ok(/last success was/.test(od('2026-10-13T16:00:00Z', lastNight)), '12:00 ET with no success since 22:30 the night before (about 3.5 open hours): overdue, as it should be', od('2026-10-13T16:00:00Z', lastNight));
+    const midday = { last_ok: '2026-10-12T12:00:00Z', last_start: '2026-10-12T12:00:00Z', last_end: '2026-10-12T12:00:00Z', last_status: 'ok', first_start: '2026-10-01T12:00:00Z' };   // 08:00 ET
+    ok(od('2026-10-12T14:00:00Z', midday) === '' && /last success was/.test(od('2026-10-12T15:30:00Z', midday)), 'inside the window the limit is still 3 hours (10:00 fine, 11:30 overdue)');
+    ok(od('2026-10-12T13:00:00Z', { first_start: '2026-10-12T12:00:00Z' }) === '' && /never completed/.test(od('2026-10-12T16:00:00Z', { first_start: '2026-10-12T12:00:00Z' })), 'never succeeded: fine in the first hour, reported after 3 open hours');
+    ok(/never finished/.test(od('2026-10-12T07:30:00Z', { last_start: '2026-10-12T07:00:00Z', last_status: 'running' })), 'a run stuck "running" is still reported at night');
+  }
+
+  // ── end to end through runScheduler: nothing runs overnight, no overdue email in the morning, runs at 08:00 ──
+  {
+    const w = started({}, {}); onlyRows(w, ['playlist_watch']); net(w);
+    w.clock = ET('2026-10-12T12:00:00Z'); w.run('runScheduler');   // 08:00 ET Monday
+    ok(w.broker.calls.some(c => c.path === '/sched/read') && jstate(w).playlist_watch.last_status === 'ok', '08:00 ET: the job runs and succeeds');
+    const n = w.broker.calls.length;
+    for (const iso of ['2026-10-13T03:15:00Z', '2026-10-13T06:00:00Z', '2026-10-13T11:45:00Z']) { w.clock = ET(iso); w.run('runScheduler'); }   // 23:15, 02:00, 07:45
+    ok(w.broker.calls.length === n && w.yt.calls.filter(c => c[0] !== 'x').length === w.yt.calls.length, 'overnight ticks make no broker or YouTube call at all');
+    ok(w.mails.length === 0, 'overnight ticks send no email (no overdue alert)', w.mails.map(m => m.subject));
+    w.clock = ET('2026-10-13T12:00:00Z'); w.run('runScheduler');   // 08:00 ET next morning
+    ok(w.broker.calls.length > n && w.mails.length === 0, '08:00 next morning: it runs again, still no email');
+  }
+}
+{
+  const J = (w, expr) => JSON.parse(JSON.stringify(vm.runInContext(expr, w.ctx)));
+  const NOW = Date.parse('2026-10-12T14:00:00Z');   // 10:00 ET Monday
+  const mk = (extra) => { const w = started({}, {}); onlyRows(w, ['playlist_watch']); net(w); w.clock = NOW; if (extra) extra(w); return w; };
+  const tick = (w, mins) => { w.clock += (mins === undefined ? 61 : mins) * MIN; w.run('runScheduler'); };
+  const ytWrites = (w) => w.yt.calls.filter(c => /insert|remove/.test(c[0]));
+  const brokerWrites = (w) => w.broker.calls.filter(c => c.path === '/sched/write');
+  const entry = (o) => Object.assign({ playlist: 'AI implement', playlistItemIds: ['it1'], title: 'A video', added: '2026-10-10T00:00:00.000Z', updated: '2026-10-10T00:00:00.000Z', state: 'pending', resets: 0, tries: 0, digest: null, round: null, queued: null, skipped_duplicates: null, error: null }, o || {});
+  const VA = 'AAAAAAAAAAA', VB = 'BBBBBBBBBBB', VC = 'CCCCCCCCCCC';
+
+  // ── new videos are queued as pending (title, ids, all other fields per the schema); a quiet hour writes nothing ──
+  { const w = mk(); w.ytAdd('AI implement', VA, 'it1', 'First video'); w.ytAdd('AI implement', VB, 'it2', 'Second video'); w.run('runScheduler');
+    const q = w.queue();
+    ok(Object.keys(q).sort().join() === VA + ',' + VB && q[VA].state === 'pending' && q[VA].title === 'First video' && q[VA].playlist === 'AI implement' && q[VA].playlistItemIds.join() === 'it1' && q[VA].resets === 0 && q[VA].tries === 0 && q[VA].digest === null && q[VA].error === null, 'two new videos land in the queue as pending with title and ids', q);
+    ok(brokerWrites(w).length === 1 && brokerWrites(w)[0].body.path === 'video-digests/playlist-queue.json', 'one queue write');
+    ok(JSON.stringify(Object.keys(q[VA]).sort()) === JSON.stringify(['added', 'digest', 'error', 'playlist', 'playlistItemIds', 'queued', 'resets', 'round', 'skipped_duplicates', 'state', 'title', 'tries', 'updated']), 'an entry has exactly the keys the broker allows', Object.keys(q[VA]).sort());
+    ok(brokerWrites(w)[0].auth === 'Bearer ' + fakeToken({ aud: 'AUD123.apps.googleusercontent.com', email: 'brett@example.test', email_verified: true, sub: 'SUBJECT-NOT-LOGGED' }), 'the broker call carries Authorization: Bearer <identity token>');
+    ok(jstate(w).playlist_watch.last_status === 'ok' && w.mails.length === 0, 'the job is ok and nothing was emailed');
+    const before = brokerWrites(w).length; tick(w);
+    ok(brokerWrites(w).length === before && ytWrites(w).length === 0, 'unchanged state on the next hour: NO queue write and no YouTube write');
+    ok(/nothing new, nothing written/.test(jstate(w).playlist_watch.last_note), 'and the job note says so', jstate(w).playlist_watch.last_note);
+  }
+  // ── merging into an existing queue: ids unioned, title filled, other entries untouched ──
+  { const w = mk(); w.setQueue({ [VA]: entry({ title: null }), [VC]: entry({ state: 'digested', digest: 'd.md', tries: 1, updated: '2026-10-11T00:00:00.000Z', playlistItemIds: ['it9'] }) });
+    w.ytAdd('AI implement', VA, 'it1', 'Now has a title'); w.ytAdd('AI implement', VA, 'it1b', 'Now has a title'); w.ytAdd('AI implement', VB, 'it2', 'New one'); w.ytAdd('AI implement', VC, 'it9', 'Same as before');
+    w.run('runScheduler'); const q = w.queue(), sent = brokerWrites(w)[0].body.content, sentItems = JSON.parse(sent).items;
+    ok(q[VA].playlistItemIds.join() === 'it1,it1b' && q[VA].title === 'Now has a title' && q[VA].state === 'pending', 'a video saved twice: playlistItemIds merged, title filled in', q[VA]);
+    ok(q[VB] && q[VB].state === 'pending', 'a new video is added next to the existing ones');
+    ok(!(VC in sentItems) && q[VC].state === 'digested' && q[VC].tries === 1, 'an entry that did not change is not even sent, and keeps its digested state');
+  }
+  // ── pure helpers load with NO Google services (the tests use them directly) ──
+  { const bare = vm.createContext({ JSON, Math, String, Number, Array, Object, Date, parseInt, isNaN, decodeURIComponent });
+    vm.runInContext(SRC, bare);
+    const nowIso = '2026-10-12T14:00:00.000Z';
+    const m = JSON.parse(JSON.stringify(vm.runInContext('plMergeNew_({ version: 1, items: { ' + VA + ': ' + JSON.stringify(entry({ title: null })) + ' } }, [{ name: "ai IMPLEMENT ", items: [{ videoId: "' + VA + '", playlistItemId: "it0", title: "T" }, { videoId: "' + VB + '", playlistItemId: "it2", title: "" }] }], "' + nowIso + '")', bare)));
+    ok(m.added.join() === VB && m.changes[VA].playlistItemIds.join() === 'it0,it1' && m.changes[VA].title === 'T' && m.changes[VB].title === null, 'plMergeNew_ runs without Google globals (name match ignores case and spaces; empty title becomes null)', m);
+    const items = { [VA]: entry({ state: 'filed' }), [VB]: entry({ state: 'pending' }), [VC]: entry({ state: 'nothing-new', playlistItemIds: ['x'] }) };
+    const mc = JSON.parse(JSON.stringify(vm.runInContext('plMoveCandidates_({ items: ' + JSON.stringify(items) + ' }, [{ name: "AI implement", done_playlist: "AI reviewed", videos: { ' + VA + ': ["it1"], ' + VB + ': ["it2"] } }])', bare)));
+    ok(mc.candidates.map(c => c.videoId).join() === VA && mc.gone.map(g => g.videoId).join() === VC, 'plMoveCandidates_: only filed/nothing-new videos are candidates; pending stays; a finished video no longer on the list is "gone"', mc);
+    const plan = JSON.parse(JSON.stringify(vm.runInContext('plPlanMoves_(' + JSON.stringify([{ videoId: VA, playlist: 'p', done_playlist: 'AI reviewed', sourceIds: ['a'], state: 'filed' }, { videoId: VB, playlist: 'p', done_playlist: 'AI reviewed', sourceIds: ['b'], state: 'filed' }, { videoId: VC, playlist: 'p', done_playlist: 'AI reviewed', sourceIds: ['c'], state: 'filed' }]) + ', { "ai reviewed": { ' + VB + ': true } }, 2)', bare)));
+    ok(plan.moves.length === 2 && plan.deferred === 1 && plan.moves[0].needInsert === true && plan.moves[1].needInsert === false, 'plPlanMoves_: insert needed unless the done playlist already holds the video; the per-run limit defers the rest', plan);
+    const noPlaylist = JSON.parse(JSON.stringify(vm.runInContext('plParseRegistry_({ version: 1, playlists: [{ name: "A", done_playlist: "a", enabled: true }, { name: "B" }, { name: "A", done_playlist: "Z" }] })', bare)));
+    ok(!noPlaylist.ok && noPlaylist.problems.length === 3, 'plParseRegistry_ reports a same-name done playlist, a missing done playlist and a duplicate name', noPlaylist.problems);
+  }
+  // ── never deletes without a successful insert ──
+  { const w = mk(); w.setQueue({ [VA]: entry({ state: 'filed' }), [VB]: entry({ state: 'nothing-new', playlistItemIds: ['it2'] }) });
+    w.ytAdd('AI implement', VA, 'it1'); w.ytAdd('AI implement', VA, 'it1b'); w.ytAdd('AI implement', VB, 'it2');
+    w.yt.fail.insert = 'quota exceeded'; w.run('runScheduler');
+    ok(w.yt.calls.filter(c => c[0] === 'PlaylistItems.remove').length === 0, 'insert FAILS: nothing is removed from the source (the one hard rule)');
+    ok(w.ytItems('AI implement').length === 3 && w.ytItems('AI reviewed').length === 0, 'the source list is intact');
+    ok(w.queue()[VA].state === 'filed' && w.queue()[VB].state === 'nothing-new' && brokerWrites(w).every(c => !/moved/.test(c.body.content)), 'and the queue is NOT marked moved (the only write is the extra copy id of the video saved twice)', [w.queue()[VA].state, w.queue()[VB].state, brokerWrites(w).length]);
+    const st = jstate(w).playlist_watch, mail = mailsWith(w, /Job FAILED: playlist_watch/);
+    ok(st.last_status === 'failed' && /quota exceeded/.test(st.last_error) && mail.length === 1 && /NOT removed/.test(mail[0].body), 'the failure is in the job result and reaches the alert email', st.last_error);
+    tick(w); tick(w);
+    ok(mailsWith(w, /Job FAILED: playlist_watch/).length === 1 && w.yt.calls.filter(c => c[0] === 'PlaylistItems.remove').length === 0, 'it keeps trying each hour, never deletes, and the alert is not repeated within 3 hours');
+    w.yt.fail.insert = null; tick(w);
+    ok(w.ytItems('AI implement').length === 0 && w.ytItems('AI reviewed').sort().join() === VA + ',' + VB && jstate(w).playlist_watch.last_status === 'ok', 'when YouTube recovers both videos move (insert first, then every copy removed)');
+    const order = w.yt.calls.map(c => c[0]).filter(c => /insert|remove/.test(c)), firstRemove = order.indexOf('PlaylistItems.remove');
+    ok(order.slice(0, firstRemove).every(c => c === 'PlaylistItems.insert') && order.filter(c => c === 'PlaylistItems.remove').length === 3, 'the order of calls: inserts before removes; the video saved twice has both copies removed', order);
+    ok(w.queue()[VA].state === 'moved' && w.queue()[VB].state === 'moved', 'both are marked moved in the queue');
+  }
+  // ── the done playlist is created private when missing; an existing one is reused; a video already in it is not added twice ──
+  { const w = mk(); w.yt.lists.pop(); w.setQueue({ [VA]: entry({ state: 'filed' }) }); w.ytAdd('AI implement', VA, 'it1'); w.run('runScheduler');
+    const created = w.yt.lists.find(l => l.title === 'AI reviewed');
+    ok(created && created.privacy === 'private' && created.items.length === 1 && w.ytItems('AI implement').length === 0 && w.queue()[VA].state === 'moved', 'missing done playlist: created private, video inserted, then removed from the source', w.yt.calls.map(c => c[0]));
+    const w2 = mk(); w2.setQueue({ [VA]: entry({ state: 'filed' }) }); w2.ytAdd('AI implement', VA, 'it1'); w2.ytAdd('AI reviewed', VA, 'done1'); w2.run('runScheduler');
+    ok(w2.yt.calls.filter(c => c[0] === 'PlaylistItems.insert').length === 0 && w2.ytItems('AI implement').length === 0 && w2.ytItems('AI reviewed').length === 1 && w2.queue()[VA].state === 'moved', 'the done playlist already holds it (an earlier run was cut off): no second insert, source copy removed, marked moved');
+  }
+  // ── cut-off recovery: removed on YouTube but the queue write failed -> the next run notices and marks it moved ──
+  { const w = mk(); w.setQueue({ [VA]: entry({ state: 'filed' }) }); w.ytAdd('AI implement', VA, 'it1'); w.broker.fail['/sched/write'] = 502; w.run('runScheduler');
+    ok(w.ytItems('AI reviewed').length === 1 && w.queue()[VA].state === 'filed' && /could not save the queue/.test(jstate(w).playlist_watch.last_error) && /502/.test(jstate(w).playlist_watch.last_error), 'a refused queue write is an error (502 shown), not swallowed', jstate(w).playlist_watch.last_error);
+    ok(mailsWith(w, /Job FAILED: playlist_watch/).length === 1, 'and it is emailed');
+    w.broker.fail['/sched/write'] = 0; tick(w);
+    ok(w.queue()[VA].state === 'moved' && w.yt.calls.filter(c => c[0] === 'PlaylistItems.insert').length === 1 && jstate(w).playlist_watch.last_status === 'ok', 'next run: the video is already gone from the source, so it is marked moved without any second insert');
+  }
+  // ── a delete that fails after a good insert: retry only the delete ──
+  { const w = mk(); w.setQueue({ [VA]: entry({ state: 'filed' }) }); w.ytAdd('AI implement', VA, 'it1'); w.yt.fail.remove = 'backend error'; w.run('runScheduler');
+    ok(w.ytItems('AI reviewed').length === 1 && w.queue()[VA].state === 'filed' && /could not be removed/.test(jstate(w).playlist_watch.last_error), 'remove failed: error reported, NOT marked moved', jstate(w).playlist_watch.last_error);
+    w.yt.fail.remove = null; tick(w);
+    ok(w.yt.calls.filter(c => c[0] === 'PlaylistItems.insert').length === 1 && w.yt.calls.filter(c => c[0] === 'PlaylistItems.remove').length === 2 && w.queue()[VA].state === 'moved', 'the retry only removes (no second insert) and then marks moved', [w.yt.calls.map(c=>c[0]), w.queue()[VA].state, jstate(w).playlist_watch]);
+  }
+  // ── pending / digested / failed videos are never moved ──
+  { const w = mk(); w.setQueue({ [VA]: entry({ state: 'pending' }), [VB]: entry({ state: 'digested', playlistItemIds: ['it2'] }), [VC]: entry({ state: 'failed', playlistItemIds: ['it3'] }) });
+    w.ytAdd('AI implement', VA, 'it1'); w.ytAdd('AI implement', VB, 'it2'); w.ytAdd('AI implement', VC, 'it3'); w.run('runScheduler');
+    ok(ytWrites(w).length === 0 && brokerWrites(w).length === 0 && w.ytItems('AI implement').length === 3, 'a video that is not filed / nothing-new stays where it is, and nothing is written');
+  }
+  // ── a moved video saved again is cleaned off the source (it is already in the done playlist) ──
+  { const w = mk(); w.setQueue({ [VA]: entry({ state: 'moved', updated: '2026-10-11T00:00:00.000Z' }) }); w.ytAdd('AI implement', VA, 'again1'); w.ytAdd('AI reviewed', VA, 'done1'); w.run('runScheduler');
+    ok(w.ytItems('AI implement').length === 0 && w.yt.calls.filter(c => c[0] === 'PlaylistItems.insert').length === 0 && brokerWrites(w).length === 0 && w.queue()[VA].state === 'moved', 'saved again after review: the new copy is removed, nothing re-queued, no write');
+  }
+  // ── unknown playlist: ONE error, ONE alert, other playlists still handled ──
+  { const w = mk(); w.broker.files['video-digests/playlists.json'] = JSON.stringify({ version: 1, playlists: [{ name: 'AI implement', focus: 'f', done_playlist: 'AI reviewed', enabled: true }, { name: 'Renamed Away', focus: 'f', done_playlist: 'AI reviewed', enabled: true }, { name: 'Off', focus: 'f', done_playlist: 'AI reviewed', enabled: false }] });
+    w.ytAdd('AI implement', VA, 'it1'); w.run('runScheduler');
+    const st = jstate(w).playlist_watch;
+    ok(st.last_status === 'failed' && /"Renamed Away"/.test(st.last_error) && !/"Off"/.test(st.last_error) && (st.last_error.match(/is not among/g) || []).length === 1, 'an unknown playlist name gives exactly one error that names it (a disabled row is ignored)', st.last_error);
+    ok(w.queue()[VA] && w.queue()[VA].state === 'pending', 'the playlists that DO exist are still processed');
+    tick(w); tick(w);
+    ok(mailsWith(w, /Job FAILED: playlist_watch/).length === 1, 'three failing hours: one alert email (the scheduler\'s 3-hour de-duplication)', w.mails.map(m => m.subject));
+    ok(w.fetches.length + 0 >= 0 && J(w, 'JOBS.length') === 1, 'sanity: table cut to the one row');
+  }
+  // ── matching: case, spaces, and paging through all playlists ──
+  { const w = mk(); w.yt.page = 2; for (let i = 0; i < 5; i++) w.yt.lists.unshift({ id: 'PLX' + i, title: 'Other ' + i, items: [] });
+    w.broker.files['video-digests/playlists.json'] = JSON.stringify({ version: 1, playlists: [{ name: '  ai IMPLEMENT ', focus: 'f', done_playlist: ' AI reviewed', enabled: true }] });
+    for (let i = 0; i < 5; i++) w.ytAdd('AI implement', 'V' + String(i).repeat(10), 'p' + i);
+    w.run('runScheduler');
+    ok(Object.keys(w.queue()).length === 5 && jstate(w).playlist_watch.last_status === 'ok', 'names match ignoring case and spaces; 7 playlists and 5 items are read across several pages', jstate(w).playlist_watch.last_error);
+    ok(w.yt.calls.filter(c => c[0] === 'Playlists.list').length >= 4 && w.yt.calls.filter(c => c[0] === 'PlaylistItems.list').length >= 3, 'it really paged', w.yt.calls.length);
+  }
+  { const w = mk(); w.yt.lists.push({ id: 'PL_DUP', title: 'ai implement', items: [] }); w.run('runScheduler');
+    ok(/2 YouTube playlists named/.test(jstate(w).playlist_watch.last_error), 'two playlists with the same name is an error, not a guess');
+  }
+  // ── errors from the broker and YouTube are never swallowed ──
+  for (const [code, re] of [[503, /503.*not configured/], [401, /401.*rejected/], [403, /403.*SCHED_ALLOWED_EMAILS/]]) {
+    const w = mk(); w.broker.fail['/sched/read'] = code; w.run('runScheduler');
+    ok(jstate(w).playlist_watch.last_status === 'failed' && re.test(jstate(w).playlist_watch.last_error) && mailsWith(w, /Job FAILED: playlist_watch/).length === 1 && w.yt.calls.length === 0, 'broker answers ' + code + ': failed, explained in plain words, emailed, no YouTube call', jstate(w).playlist_watch.last_error);
+  }
+  { const w = mk(); w.broker.files['video-digests/playlists.json'] = '{not json'; w.run('runScheduler'); ok(/not valid JSON/.test(jstate(w).playlist_watch.last_error), 'a registry that is not JSON is an error'); }
+  { const w = mk(); w.broker.files['video-digests/playlists.json'] = JSON.stringify({ version: 2, playlists: [] }); w.run('runScheduler'); ok(/version must be 1/.test(jstate(w).playlist_watch.last_error), 'a registry with the wrong version is an error'); }
+  { const w = mk(); delete w.broker.files['video-digests/playlist-queue.json']; w.run('runScheduler'); ok(/queue.*404/.test(jstate(w).playlist_watch.last_error) && w.yt.calls.length === 0, 'a missing queue file is an error (404 shown), not an empty queue'); }
+  { const w = mk(); w.yt.fail.playlistsList = 'The caller does not have permission'; w.run('runScheduler'); ok(/would not list your playlists.*does not have permission/.test(jstate(w).playlist_watch.last_error) && mailsWith(w, /playlist_watch/).length === 1, 'YouTube refusing to list playlists is an error and an email'); }
+  { const w = mk(); w.noToken = true; w.run('runScheduler'); ok(/no sign-in token/.test(jstate(w).playlist_watch.last_error) && w.broker.calls.length === 0, 'no identity token: a plain-English error, no broker call'); }
+  { const w = mk(); w.tokenThrows = true; w.run('runScheduler'); ok(/could not get a Google sign-in token/.test(jstate(w).playlist_watch.last_error), 'getIdentityToken throwing is an error too'); }
+  { const w = mk(); w.setQueue({ [VA]: entry({ state: 'filed' }) }); w.ytAdd('AI implement', VA, 'it1'); w.ytAdd('AI reviewed', VA, 'd1'); w.yt.fail.remove = '404 playlistItemNotFound'; w.run('runScheduler');
+    ok(jstate(w).playlist_watch.last_status === 'ok' && w.queue()[VA].state === 'moved' && mailsWith(w, /needs a look/).length === 1, 'removing something already gone counts as removed but raises a "needs a look" note'); }
+  noLeak(mk(), 'baseline');
+  { const w = mk(); w.ytAdd('AI implement', VA, 'it1'); w.broker.fail['/sched/write'] = 502; w.run('runScheduler');
+    const tok = fakeToken({ aud: 'AUD123.apps.googleusercontent.com', email: 'brett@example.test', email_verified: true, sub: 'SUBJECT-NOT-LOGGED' });
+    ok(![...w.logs, ...w.mails.map(m => m.subject + m.body), jstate(w).playlist_watch.last_error].some(t => t.includes('SIGNATURE_SECRET') || t.includes(tok)), 'the identity token never appears in a log line, an email or the saved job state'); }
+
+  // ── data_run_now ──
+  { const w = started({}, {}); onlyRows(w, ['data_run_now']); net(w); w.clock = Date.parse('2026-10-12T11:00:00Z'); w.run('runScheduler');   // 07:00 ET
+    ok(brokerWrites(w).length === 0, 'before 07:30 nothing is written');
+    w.clock = Date.parse('2026-10-12T11:35:00Z'); w.run('runScheduler');
+    const wr = brokerWrites(w);
+    ok(wr.length === 1 && wr[0].body.path === 'video-digests/RUN_NOW' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/.test(wr[0].body.content) && wr[0].body.content.length <= 100 && !/\n/.test(wr[0].body.content), '07:30 ET: one RUN_NOW write, a one-line ISO timestamp', wr.map(x => x.body));
+    ok(w.broker.files['video-digests/RUN_NOW'] === wr[0].body.content && jstate(w).data_run_now.last_status === 'ok', 'the broker holds it and the job is ok');
+    w.clock += 20 * MIN; w.run('runScheduler'); ok(brokerWrites(w).length === 1, 'once a day only');
+    w.clock = Date.parse('2026-10-13T11:35:00Z'); w.broker.fail['/sched/write'] = 503; w.run('runScheduler');
+    ok(jstate(w).data_run_now.last_status === 'failed' && /503/.test(jstate(w).data_run_now.last_error) && mailsWith(w, /Job FAILED: data_run_now/).length === 1, 'a refused RUN_NOW write fails the job and sends the alert (nothing silent)', jstate(w).data_run_now.last_error);
+  }
+  // ── the setup preview has a line for both rows (dry run for playlist_watch; broker health for data_run_now) ──
+  { const w = world({ allJobs: true }); w.ytAdd('AI implement', VA, 'it1', 'Preview me'); w.setQueue({ [VB]: entry({ state: 'filed', playlistItemIds: ['p2'] }) }); w.ytAdd('AI implement', VB, 'p2', 'Filed one');
+    const a = J(w, "checkScriptJob_(JOBS.filter(function (j) { return j.name === 'playlist_watch'; })[0])"), b = J(w, "checkScriptJob_(JOBS.filter(function (j) { return j.name === 'data_run_now'; })[0])");
+    ok(a.ok && /DRY RUN: would add 1 new video\(s\), move 1/.test(a.line) && /Nothing was changed/.test(a.line), 'the preview line for playlist_watch is a dry run', a.line);
+    ok(b.ok && /configured/.test(b.line), 'the preview line for data_run_now checks the broker', b.line);
+    ok(ytWrites(w).length === 0 && brokerWrites(w).length === 0 && w.queue()[VB].state === 'filed', 'the preview changed nothing (no YouTube write, no queue write)');
+    w.broker.configured = false; ok(!J(w, "checkScriptJob_(JOBS.filter(function (j) { return j.name === 'data_run_now'; })[0])").ok, 'an unconfigured broker shows as a PROBLEM in the preview');
+  }
+  // ── schedSetupInfo ──
+  { const w = world({ allJobs: true }); w.ytAdd('AI implement', VA, 'it1', 'Saved video'); w.setQueue({ [VB]: entry({ state: 'nothing-new', playlistItemIds: ['p2'] }) }); w.ytAdd('AI implement', VB, 'p2', 'Done video');
+    const r = J(w, 'schedSetupInfo()'), L = w.logs.join('\n');
+    ok(r.ok === true && /aud\): AUD123\.apps\.googleusercontent\.com/.test(L) && /email: brett@example\.test +email_verified: true/.test(L), 'it logs aud, email and email_verified', L);
+    ok(/SCHED_GOOGLE_AUD = AUD123/.test(L) && /SCHED_ALLOWED_EMAILS = brett@example\.test/.test(L), 'and tells Claude which two broker values to set');
+    ok(!L.includes('SUBJECT-NOT-LOGGED') && !L.includes('SIGNATURE_SECRET') && !L.includes(fakeToken({ aud: 'AUD123.apps.googleusercontent.com', email: 'brett@example.test', email_verified: true, sub: 'SUBJECT-NOT-LOGGED' })), 'no other claim, no signature and not the token itself is logged');
+    ok(/YouTube channel: "Brett Lambert"  id: UC1/.test(L) && !/WARNING/.test(L), 'it logs the channel title and id, with no Brand Account warning for a channel named after Brett');
+    ok(/WOULD ADD to the queue: AAAAAAAAAAA "Saved video"/.test(L) && /WOULD MOVE: BBBBBBBBBBB "A video"/.test(L) && /Nothing was changed/.test(L), 'the dry run prints what it would add and move', L);
+    ok(ytWrites(w).length === 0 && brokerWrites(w).length === 0 && w.queue()[VB].state === 'nothing-new' && w.mails.length === 0, 'and changes and sends nothing');
+    const w2 = world({ allJobs: true }); w2.yt.channels = [{ id: 'UC9', snippet: { title: 'Ridge Co Videos' } }]; w2.run('schedSetupInfo');
+    ok(w2.logs.some(l => /WARNING.*Brand Account/.test(l)), 'a channel title that is not Brett\'s name gets the Brand Account warning');
+    const w3 = world({ allJobs: true }); w3.yt.channels = []; const r3 = J(w3, 'schedSetupInfo()');
+    ok(!r3.ok && r3.errors.some(e => /NO channel.*Brand Account/.test(e)), 'no channel at all: a problem, with the Brand Account explanation');
+    const w4 = world({ allJobs: true }); w4.noToken = true; const r4 = J(w4, 'schedSetupInfo()');
+    ok(!r4.ok && r4.errors.some(e => /no sign-in token/.test(e)), 'no identity token: reported, setup info still continues');
+    const w5 = world({ allJobs: true }); w5.token = 'not.a.jwt!!'; const r5 = J(w5, 'schedSetupInfo()'); ok(!r5.ok && r5.errors.some(e => /could not read the token payload/.test(e)), 'a garbled token is reported');
+    const w6 = world({ allJobs: true }); w6.yt.fail.channels = 'Access Not Configured'; ok(!J(w6, 'schedSetupInfo()').ok, 'a YouTube error in setup info is a problem, not silence');
+    const w7 = world({ allJobs: true }); w7.token = fakeToken({ aud: 'A', email: 'x@y.z', email_verified: false }); ok(!J(w7, 'schedSetupInfo()').ok, 'email_verified false is flagged');
+  }
 }
 
 console.log(`\nhub-scheduler: ${pass} passed, ${fail} failed`);

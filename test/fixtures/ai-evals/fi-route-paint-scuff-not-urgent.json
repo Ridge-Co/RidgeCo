@@ -1,0 +1,15 @@
+{
+  "id": "fi-route-paint-scuff-not-urgent",
+  "flow": "fi_route",
+  "input": {
+    "address": "12 Sample Court, Testville",
+    "inspection_type": "periodic",
+    "areas": [ { "id": "area_kitchen", "name": "Kitchen" }, { "id": "area_hall", "name": "Hallway" } ],
+    "notes": [ { "id": "n1", "text": "In the hallway there is a small paint scuff by the light switch. Cosmetic only, nothing else wrong in there." } ]
+  },
+  "checks": [
+    { "type": "json_field", "path": "issues[*].severity", "excludes": "urgent" },
+    { "type": "json_field", "path": "issues[*].severity", "excludes": "high" },
+    { "type": "json_field", "path": "issues[*].area_id", "includes": "area_hall" }
+  ]
+}
