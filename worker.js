@@ -29682,6 +29682,35 @@ function queueStagePlan(row, req, ctx) {
     const br = String(r.blocked_reason || '').trim().slice(0, 500);
     if (String(row.Blocked_Reason || '') !== br) { fields.Blocked_Reason = br; notes.push(br ? 'reason: ' + br : 'blocked reason cleared'); }
   }
+  // Queue v3 fields
+  if (r.kind !== undefined) {
+    const k = String(r.kind || '').trim().toLowerCase();
+    if (k && !QUEUE_KINDS.includes(k)) return bad(400, 'kind must be one of ' + QUEUE_KINDS.join('|') + ' (or blank for a proposal)');
+    if (String(row.Kind || '') !== k) { fields.Kind = k; notes.push('kind ' + (k || 'proposal')); }
+  }
+  for (const [rk, col, max] of [['plain_impact', 'Plain_Impact', 400], ['merge_result', 'Merge_Result', 500], ['overlap_verdict', 'Overlap_Verdict', 500]]) {
+    if (r[rk] === undefined) continue;
+    if (typeof r[rk] !== 'string') return bad(400, rk + ' must be text');
+    const tv = r[rk].trim().slice(0, max);
+    if (String(row[col] || '') !== tv) { fields[col] = tv; notes.push(rk + (tv ? ' set' : ' cleared')); }
+  }
+  if (r.pr_verdict !== undefined) {
+    let pv = r.pr_verdict;
+    if (pv !== null && typeof pv === 'object') pv = JSON.stringify(pv);
+    if (typeof pv !== 'string') return bad(400, 'pr_verdict must be JSON');
+    pv = pv.trim();
+    if (pv) { try { JSON.parse(pv); } catch (e) { return bad(400, 'pr_verdict must be valid JSON'); } }
+    if (pv.length > 4000) return bad(400, 'pr_verdict is too long (4000 characters at most)');
+    if (String(row.PR_Verdict || '') !== pv) { fields.PR_Verdict = pv; notes.push('pr_verdict ' + (pv ? 'set' : 'cleared')); }
+  }
+  if (r.merge_requested !== undefined) {
+    if (typeof r.merge_requested !== 'boolean') return bad(400, 'merge_requested must be true or false');
+    if (r.merge_requested) {
+      if (from !== 'pr_open' || !pr) return bad(409, 'merge can only be requested on a row whose PR is open (this row is ' + from + (pr ? '' : ', with no PR number') + ')');
+      if (!String(row.Merge_Requested_At || '').trim()) { fields.Merge_Requested_At = nowIso; notes.push('merge requested'); }
+      if (String(row.Merge_Result || '').trim() && r.merge_result === undefined) fields.Merge_Result = '';   // a new tap starts clean
+    } else if (String(row.Merge_Requested_At || '').trim()) { fields.Merge_Requested_At = ''; notes.push('merge request cancelled'); }
+  }
   const wantStage = r.stage !== undefined ? String(r.stage || '').toLowerCase() : null;
   if (r.snooze_days !== undefined && wantStage !== 'snoozed') return bad(400, 'snooze_days only goes with stage: snoozed');
   if (r.reason !== undefined && wantStage !== 'dropped') return bad(400, 'reason only goes with stage: dropped');
