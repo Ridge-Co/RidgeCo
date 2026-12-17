@@ -30510,6 +30510,7 @@ async function selftestWriteProgress(env, prog, key) {
   if (schedCell(await schedReadConfigRows(env, true), key) !== value) throw new Error('the self-test progress write did not land (the Config cell does not hold what was written)');
 }
 // opts (tests): sliceMs, checks, runOne(check), golden(), now(), progress { read, write }
+// opts.finish (queue #57, deploy gate): extra options for selftestFinish, merged over the daily defaults. Absent = the daily run, unchanged.
 async function selftestRunSlice(env, today, opts) {
   opts = opts || {};
   const now = opts.now || (() => Date.now());
