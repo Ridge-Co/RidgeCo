@@ -2,9 +2,9 @@
  "pr": "752",
  "head_ref": "feat/tools-hub-sheet-link",
  "base_ref": "main",
- "base_sha": "0b194f21de340ad1dab0ed932b16ef34a41ebcae",
- "head_sha": "7addc0fe7c259d144669b3b384f4c4d30b91bd01",
- "merge_base": "0b194f21de340ad1dab0ed932b16ef34a41ebcae",
+ "base_sha": "88962e483f6614fa83a7339b58f8fd5621478426",
+ "head_sha": "f93eb0b93500d7ec4289a17971d64bfcde440deb",
+ "merge_base": "88962e483f6614fa83a7339b58f8fd5621478426",
  "files": [
   {
    "path": "context/notes/20261215-tools-hub-sheet-link.md",
@@ -20,8 +20,8 @@
    "outside_functions": [
     {
      "side": "new",
-     "start": 934,
-     "end": 934
+     "start": 936,
+     "end": 936
     }
    ]
   }
@@ -30,31 +30,7 @@
  "trial_merges": [
   {
    "number": 738,
-   "head_sha": "81fd05e128aca149eb0828cd3057fb0d1b2c3f18",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 735,
-   "head_sha": "b51b95558b4a928ba942dae99a5ad72da48af833",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 728,
-   "head_sha": "c01ac76e4efff0e9d038797ecf80186fd052d8c8",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 717,
-   "head_sha": "94e0478836afaf965173de141145b3b26831bb66",
+   "head_sha": "fd11fa09a354ed2782b1f285cb75606c2814e3d3",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -62,5 +38,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-15T23:30:00.232Z"
+ "built_at": "2026-12-17T20:06:48.242Z"
 }
