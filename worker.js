@@ -29575,7 +29575,7 @@ const QUEUE_RISK_RULES = [
 function queueRiskGuard(input) {
   const inp = input || {}, reasons = [], seen = new Set();
   const add = (rule, where, match) => { if (!seen.has(rule.key)) { seen.add(rule.key); reasons.push({ rule: rule.key, why: rule.why, plain: rule.plain || rule.why, where, match: match || '' }); } };
-  const isDoc = (name) => /\.(md|txt)$/i.test(name) || /^test\/[^\/]*\.test\.mjs$/.test(name) || /^test\/fixtures\/.*\.diff$/.test(name);
+  const isDoc = (name) => /\.(md|txt)$/i.test(name) || /^test\/[^\/]*\.test\.mjs$/.test(name) || /^test\/fixtures\/queue-v3\/[0-9a-f]{7,40}\.diff$/.test(name);
   const isHtml = (name) => /\.html?$/i.test(name);
   const isCode = (name) => /\.(m?js|cjs|ts|html?|gs|toml|ya?ml|json|css|py|sh)$/i.test(name);
   // changed (+ / -) lines of one file's patch; text that is not a diff at all is read whole (never skipped)
