@@ -295,6 +295,7 @@ function openCodes(){
 }
 
 document.addEventListener('click', function(ev){
+  var it = ev.target.closest('[data-item]'); if (it && !it.closest('.rc-sheet')) { openItem(it.getAttribute('data-item')); return; }
   var el = ev.target.closest('[data-act],[data-tab]'); if (!el) return;
   if (el.hasAttribute('data-tab')) { S.tab = el.getAttribute('data-tab'); render(); window.scrollTo(0, 0); return; }
   var a = el.getAttribute('data-act');
