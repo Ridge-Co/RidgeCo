@@ -2,7 +2,7 @@
 // Proves: a cleaner's existing cleaning link opens the crew page only once Brett has set them up; a helper link works; codes need the PIN and never ride
 // in the page; a portal session cannot reach /crew/admin; a rotated cleaning link stops opening the crew page; the old cleaner page only forwards when
 // the person's switch is ON; the 6 PM summary emails Brett once and then stays quiet. Invented data only.
-import { worker, env as worldEnv, SECRET, tab, outbound } from './_demo-world.mjs';
+import { worker, env as worldEnv, SECRET, tab, outbound, twilioPosts } from './_demo-world.mjs';
 import { CrewStore } from '../worker.js';
 import { makeState } from './_tasks-sql-shim.mjs';
 import fs from 'fs';
