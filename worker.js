@@ -28474,7 +28474,7 @@ async function opsQueueUpdate(env, body) {
   // defaults to eligible. Omitted entirely on any other /ops-queue-update call, so this never
   // changes existing greenlit/prepared/etc. transitions that don't pass it.
   if (body && body.risk_class !== undefined && body.risk_class !== null && body.risk_class !== '') {
-    fields.Risk_Class = String(body.risk_class).toUpperCase() === 'SAFE' ? 'SAFE' : 'GATED';
+    fields.Risk_Class = queueResolveRisk(body.risk_class).risk;   // Queue v3: SAFE or AUTO = SAFE; anything else (GATED, misspelt) = GATED
   }
   return await updateRow(env, OPS_QUEUE_TAB, id, fields);
 }
