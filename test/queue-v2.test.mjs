@@ -327,7 +327,7 @@ ok(L.queueActorOf({ HUB_PROD_WRITE_TOKEN: '' }, '').admin === true && L.queueAct
 
 // ── 5. risk guard ───────────────────────────────────────────────────────────────────────────
 const g = (inp) => L.queueRiskGuard(inp);
-let v = g({ files: ['proposals.html', 'context/notes/20261116-x.md'], label: 'SAFE' });
+let v = g({ files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }, 'context/notes/20261116-x.md'], label: 'SAFE' });   // Queue v3: a code file with no diff given is unread = GATED, so the patch is passed
 ok(v.risk === 'SAFE' && v.forced === false && v.reasons.length === 0, 'harmless files + SAFE label -> SAFE');
 v = g({ files: ['proposals.html'], label: 'GATED' });
 ok(v.risk === 'GATED' && v.forced === false, 'a GATED label stays GATED (the guard never loosens)');
