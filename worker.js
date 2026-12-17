@@ -29552,11 +29552,17 @@ const QUEUE_RISK_RULES = [
     diff: /api\.twilio\.com|twilio\.com\/20\d\d|api\.resend\.com|gmail\.googleapis\.com|sendgrid|mailgun|\b(addrow|appendrow\w*|insertrow|sheetsappend)\w*\s*\x28[^\n]*\b(message_queue|str_outbox|notification_queue)\b/i,
     diffBare: [/\b\w*(?:send|notify|sms|email)\w*\s*\x28/i, /\bTWILIO_\w+|\btwilio\w*\s*\x28/i, /\b(?:addRow|appendRow\w*|insertRow)\s*\x28[^\n]*\b[A-Z_]*(?:MSG|MESSAGE|OUTBOX|NOTIF|SMS)[A-Z_]*\b/],
     text: /\b(sms|texts?|texting|twilio|emails?|notif\w*)\b/i },
-  { key: 'contacts', why: 'touches tenant, owner or vendor contact details',
+  { key: 'contacts', why: 'touches tenant, owner or vendor contact details', plain: 'changes tenant, owner or vendor contact details',
     path: /tenant-roster|contact|importer/i,
-    diff: /vendor_contact_history|augment_allowed_fields/i,
-    diffBare: /\bnormalizephone\s*\x28|\b(tenant|owner|vendor)s?_?(phone|email|contact)\w*\s*[:=](?!=)|\.(phone|email|mobile|cell)\s*=(?!=)|\b(Phone|Email|Mobile|Cell)\w*\s*:/i,
+    diff: /vendor_contact_history|augment_allowed_fields|['"](?:Phone|Email|Mobile|Cell)\w*['"]\s*\x5d?\s*[:=](?![=>])/i,
+    diffBare: /\bnormalizephone\s*\x28|\b\w*(?:phone|email|mobile|cell)\w*\s*\x5d?\s*[:=](?![=>])/i,
     text: /\b(phones?|phone numbers?|contact\w*)\b/i },
+  { key: 'schema', why: 'changes the sheet columns', plain: 'changes the sheet\'s columns',
+    path: /(?!)/, diffBare: /\bensureColumns\s*\x28|\bensureTab\s*\x28|(?<![A-Za-z])[A-Z][A-Z0-9]*_COLS\b/, text: /(?!)/ },
+  { key: 'sheetops', why: 'runs against the live Sheet', plain: 'runs against the live Sheet',
+    path: /(^|\/)context\/sheet-ops\//, text: /(?!)/ },
+  { key: 'script', why: 'changes a script or workflow that runs on its own', plain: 'changes a script or workflow that runs on its own',
+    path: /(^|\/)(\.github|context)\/.*\.(py|sh|ya?ml)$/i, text: /(?!)/ },
 ];
 
 // PURE — classify a PR by its changed file paths and changed lines. Anything a rule hits is FORCED to GATED with the reason stated;
