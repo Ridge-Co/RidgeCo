@@ -39,7 +39,7 @@ Default posture today: **Rung 0 + Rung 1 only.** Rung 2 stays off until Brett tu
 - New, isolated Sheet tabs the agent creates (like `Ops_Telemetry`) — never edits to existing tabs.
 - Copy / text / label changes with no logic change.
 - Telemetry, logging, and internal reporting.
-Everything not explicitly SAFE is treated as GATED until Brett classifies it.
+Everything not explicitly SAFE is treated as GATED until Brett classifies it, with ONE exception for build-queue rows (Queue v3, Dec 17 2026, Brett's decision): a queue row approved with no risk chosen is stored SAFE, not GATED. Whether a built change is GATED is then decided by what it actually touches (money math or posting, QuickBooks calls, sign-in / PIN / session / secret code, send paths for texts and email, writes to contact fields), which the diff guard reads on the built change and which can only tighten, never loosen. Brett can flip any row either way. The wording of a proposal no longer decides risk. Brett's own Merge tap on a card whose check verdict is green is his explicit hand for merging a GATED change (Rung 3).
 
 ## The overnight loop (how "improve while I sleep" actually runs)
 1. **Scout/Reviewer (Rung 0)** propose + rank → the ranked list + bench (already built).
