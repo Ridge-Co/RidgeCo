@@ -384,7 +384,7 @@ reset([{ ID: '5', Title: 'x', PR_Number: '700', Risk_Class: 'SAFE' }, { ID: '6',
 PR_FILES(700, 'proposals.html', '@@\n+<div>hello</div>');
 PR_FILES(701, 'worker.js', '@@\n+  await notifyVendorTemplated(env, a, b, c);');
 r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
-ok(r.body.risk === 'SAFE' && r.body.risk_checked_stamped === true && /^20\d\d-/.test(S.rows[0].Risk_Checked_At) && S.rows[0].Risk_Class === 'SAFE' && !S.rows[0].Risk_Reason, 'risk-check with id: a SAFE answer stamps Risk_Checked_At and changes nothing else');
+ok(r.body.risk === 'SAFE' && r.body.risk_checked_stamped === true && /^20\d\d-/.test(S.rows[0].Risk_Checked_At) && S.rows[0].Risk_Checked_Head === 'sha700' && S.rows[0].Risk_Class === 'SAFE' && !S.rows[0].Risk_Reason, 'risk-check with id: a SAFE answer stamps Risk_Checked_At and the PR head, and changes nothing else');
 r = await L.opsQueueRiskCheck({}, { pr_number: 701, id: '6' });
 ok(r.body.risk === 'GATED' && S.rows[1].Risk_Class === 'GATED' && /sends a text or email/.test(S.rows[1].Risk_Reason) && !!S.rows[1].Risk_Checked_At, 'risk-check with id: a GATED answer writes Risk_Class GATED and the plain Risk_Reason, and stamps the check');
 reset([{ ID: '5', Title: 'x', PR_Number: '700', Risk_Class: 'SAFE' }]);
