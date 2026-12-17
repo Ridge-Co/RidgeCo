@@ -456,6 +456,7 @@ function hasPr(x){return !!String(x.PR_Number||'').trim();}
 function plainImpact(x){return String(x.Plain_Impact||'').trim()||String(x.Impact||'').trim();}
 function ageDays(x){ const t=ms(x.Timestamp), w=Number.isFinite(t)?t:when(x); return Number.isFinite(w)?Math.max(0,Math.floor((Date.now()-w)/86400000)):null; }
 function riskReason(x){return String(x.Risk_Reason||'').trim();}
+function staleMerge(x){ if(x._stage!=='pr_open') return false; const t=ms(x.Merge_Requested_At); return Number.isFinite(t)&&(Date.now()-t)>3600000; }
 function mergeRequested(x){return x._stage==='pr_open'&&!!String(x.Merge_Requested_At||'').trim();}
 function verdictOf(x){
   const raw=String(x.PR_Verdict||'').trim(); if(!raw) return null;
