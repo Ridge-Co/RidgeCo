@@ -29581,11 +29581,14 @@ function queueRiskGuard(input) {
     return (ch.length ? ch.map(l => l.slice(1)) : all);
   };
   const looksLikeCode = (l) => /[;\x7b\x7d]|=>|\w\x28|\b(await|const|let|var|return|function)\b|\s[-+*\/]?=(?![=>])\s/.test(l);
-  // drop comment lines and, for HTML, plain text/label lines; strip trailing // comments
-  const codeLines = (lines, html) => lines.map(l => l.replace(/\s\/\/\s.*$/, '')).filter(l => {
-    const t = l.trim();
+  // drop comment-only lines (a leading block comment is stripped, and what follows it is still read); for HTML also plain text / label lines
+  const codeLines = (lines, html) => lines.map(l => l.replace(/\s\/\/\s.*$/, '').trim()).map(t => {
+    let u = t, prev = '';
+    while (u !== prev) { prev = u; u = u.replace(/^\/\*.*?\*\/\s*/, '').replace(/^<!--.*?-->\s*/, ''); }
+    return u;
+  }).filter(t => {
     if (!t) return false;
-    if (/^(\/\/|\/\*|\*|<!--)/.test(t)) return false;
+    if (/^(\/\/|\/\*|<!--)/.test(t) || /^\*(\s|\/|$)/.test(t)) return false;
     if (html && !looksLikeCode(t)) return false;
     return true;
   });
