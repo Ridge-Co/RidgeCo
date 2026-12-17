@@ -255,7 +255,6 @@ const STAGE_LABEL={review:'Review',approved:'Approved',queued:'Queued',building:
 const KIND_LABEL={proposal:'Proposal',brief:'Approved brief (not built)',plan:'Plan waiting on your OK',pr:'Built — waiting to merge',switch_on:'Merged but not switched on',branch:'Branch without a PR'};
 const TABS=[['needs','Needs you'],['proposals','Proposals'],['progress','In progress'],['done','Done']];
 const NEED_GROUPS=[['merge','Merge','Built and waiting for you to merge.'],['turnon','Turn on','Merged, but still switched off or waiting on a step only you can do.'],['decide','Decide','Stuck, blocked on you, or a merge that did not go through.'],['approve','Approve','Proposals, briefs and plans waiting for your OK.']];
-const GATED_LINE='Touches money, QuickBooks, sign-in or customer texts';
 function report(where,e){ try{ if(typeof window.hubReportFailure==='function') window.hubReportFailure('proposals:'+where,String((e&&e.message)||e)); }catch(e2){ console.error('could not report',where,e2); } }
 function store(key,val){ try{ if(val===undefined) return localStorage.getItem(key)||''; localStorage.setItem(key,val); return val; }catch(e){ console.warn('This browser is not saving settings for this page ('+key+').'); return ''; } }
 let TOKEN=store(AUTH_KEY);
