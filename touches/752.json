@@ -3,7 +3,7 @@
  "head_ref": "feat/tools-hub-sheet-link",
  "base_ref": "main",
  "base_sha": "88962e483f6614fa83a7339b58f8fd5621478426",
- "head_sha": "f93eb0b93500d7ec4289a17971d64bfcde440deb",
+ "head_sha": "b283d2cfe7a4bedf0dc973ff645e7a736d9116c3",
  "merge_base": "88962e483f6614fa83a7339b58f8fd5621478426",
  "files": [
   {
@@ -24,6 +24,12 @@
      "end": 936
     }
    ]
+  },
+  {
+   "path": "test/devlog-tools.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
   }
  ],
  "conflicts_with_main": [],
@@ -38,5 +44,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-17T20:06:48.242Z"
+ "built_at": "2026-12-17T20:08:38.882Z"
 }
