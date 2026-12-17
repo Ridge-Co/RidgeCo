@@ -3,7 +3,7 @@
  "head_ref": "feat/queue-v3-page",
  "base_ref": "main",
  "base_sha": "d611efc028be1e7bb149b63ae634799d77e186ee",
- "head_sha": "dd023a78406fc4211a1dab90cbb849381f6fe9d4",
+ "head_sha": "3894401eb3e96d81b43675f54e37efb94568bfb4",
  "merge_base": "d611efc028be1e7bb149b63ae634799d77e186ee",
  "files": [
   {
@@ -233,8 +233,8 @@
       596
      ],
      "new_lines": [
-      701,
-      705
+      707,
+      711
      ]
     },
     {
@@ -245,8 +245,8 @@
       649
      ],
      "new_lines": [
-      748,
-      756
+      754,
+      762
      ]
     },
     {
@@ -257,8 +257,8 @@
       637
      ],
      "new_lines": [
-      740,
-      744
+      746,
+      750
      ]
     },
     {
@@ -266,8 +266,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      709,
-      709
+      715,
+      715
      ]
     },
     {
@@ -278,8 +278,8 @@
       615
      ],
      "new_lines": [
-      726,
-      730
+      732,
+      736
      ]
     },
     {
@@ -305,8 +305,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      713,
-      713
+      719,
+      719
      ]
     },
     {
@@ -314,8 +314,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      708,
-      708
+      714,
+      714
      ]
     },
     {
@@ -326,8 +326,8 @@
       591
      ],
      "new_lines": [
-      700,
-      700
+      706,
+      706
      ]
     },
     {
@@ -353,8 +353,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      714,
-      714
+      720,
+      720
      ]
     },
     {
@@ -362,8 +362,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      711,
-      711
+      717,
+      717
      ]
     },
     {
@@ -374,8 +374,8 @@
       609
      ],
      "new_lines": [
-      720,
-      724
+      726,
+      730
      ]
     },
     {
@@ -383,8 +383,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      712,
-      712
+      718,
+      718
      ]
     },
     {
@@ -395,8 +395,8 @@
       603
      ],
      "new_lines": [
-      718,
-      718
+      724,
+      724
      ]
     },
     {
@@ -404,8 +404,8 @@
      "kind": "method",
      "old_lines": null,
      "new_lines": [
-      710,
-      710
+      716,
+      716
      ]
     },
     {
@@ -413,8 +413,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      456,
-      456
+      457,
+      457
      ]
     },
     {
@@ -434,8 +434,8 @@
       422
      ],
      "new_lines": [
-      466,
-      479
+      469,
+      483
      ]
     },
     {
@@ -446,8 +446,8 @@
       484
      ],
      "new_lines": [
-      526,
-      579
+      532,
+      585
      ]
     },
     {
@@ -458,8 +458,8 @@
       686
      ],
      "new_lines": [
-      787,
-      793
+      793,
+      799
      ]
     },
     {
@@ -470,8 +470,8 @@
       443
      ],
      "new_lines": [
-      501,
-      513
+      507,
+      519
      ]
     },
     {
@@ -479,8 +479,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      497,
-      500
+      501,
+      506
      ]
     },
     {
@@ -488,8 +488,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      593,
-      597
+      599,
+      603
      ]
     },
     {
@@ -500,8 +500,8 @@
       325
      ],
      "new_lines": [
-      332,
-      347
+      333,
+      348
      ]
     },
     {
@@ -509,8 +509,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      454,
-      454
+      455,
+      455
      ]
     },
     {
@@ -518,8 +518,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      361,
-      368
+      362,
+      369
      ]
     },
     {
@@ -527,8 +527,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      580,
-      592
+      586,
+      598
      ]
     },
     {
@@ -536,8 +536,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      325,
-      329
+      326,
+      330
      ]
     },
     {
@@ -545,8 +545,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      514,
-      525
+      520,
+      531
      ]
     },
     {
@@ -554,8 +554,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      459,
-      459
+      462,
+      462
      ]
     },
     {
@@ -563,8 +563,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      349,
-      359
+      350,
+      360
      ]
     },
     {
@@ -575,8 +575,8 @@
       397
      ],
      "new_lines": [
-      431,
-      440
+      432,
+      441
      ]
     },
     {
@@ -584,8 +584,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      455,
-      455
+      456,
+      456
      ]
     },
     {
@@ -596,8 +596,8 @@
       303
      ],
      "new_lines": [
-      316,
-      323
+      317,
+      324
      ]
     },
     {
@@ -608,8 +608,8 @@
       434
      ],
      "new_lines": [
-      480,
-      496
+      484,
+      500
      ]
     },
     {
@@ -620,21 +620,12 @@
       566
      ],
      "new_lines": [
-      619,
-      675
+      625,
+      681
      ]
     },
     {
      "qualified": "riskReason",
-     "kind": "function",
-     "old_lines": null,
-     "new_lines": [
-      457,
-      457
-     ]
-    },
-    {
-     "qualified": "staleMerge",
      "kind": "function",
      "old_lines": null,
      "new_lines": [
@@ -643,12 +634,30 @@
      ]
     },
     {
-     "qualified": "verdictOf",
+     "qualified": "staleMerge",
      "kind": "function",
      "old_lines": null,
      "new_lines": [
       461,
-      465
+      461
+     ]
+    },
+    {
+     "qualified": "unchecked",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      460,
+      460
+     ]
+    },
+    {
+     "qualified": "verdictOf",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      464,
+      468
      ]
     },
     {
@@ -656,8 +665,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      598,
-      618
+      604,
+      624
      ]
     }
    ],
@@ -725,97 +734,97 @@
     {
      "side": "new",
      "start": 77,
-     "end": 77
+     "end": 78
     },
     {
      "side": "new",
-     "start": 79,
-     "end": 79
+     "start": 80,
+     "end": 80
     },
     {
      "side": "new",
-     "start": 81,
-     "end": 81
+     "start": 82,
+     "end": 82
     },
     {
      "side": "new",
-     "start": 84,
-     "end": 84
+     "start": 85,
+     "end": 85
     },
     {
      "side": "new",
-     "start": 93,
-     "end": 93
+     "start": 94,
+     "end": 94
     },
     {
      "side": "new",
-     "start": 95,
-     "end": 95
+     "start": 96,
+     "end": 96
     },
     {
      "side": "new",
-     "start": 100,
-     "end": 100
+     "start": 101,
+     "end": 101
     },
     {
      "side": "new",
-     "start": 109,
-     "end": 111
+     "start": 110,
+     "end": 112
     },
     {
      "side": "new",
-     "start": 114,
-     "end": 117
+     "start": 115,
+     "end": 118
     },
     {
      "side": "new",
-     "start": 119,
-     "end": 119
+     "start": 120,
+     "end": 120
     },
     {
      "side": "new",
-     "start": 122,
-     "end": 128
+     "start": 123,
+     "end": 129
     },
     {
      "side": "new",
-     "start": 180,
-     "end": 180
+     "start": 181,
+     "end": 181
     },
     {
      "side": "new",
-     "start": 205,
-     "end": 205
+     "start": 206,
+     "end": 206
     },
     {
      "side": "new",
-     "start": 207,
-     "end": 207
+     "start": 208,
+     "end": 208
     },
     {
      "side": "new",
-     "start": 231,
-     "end": 232
+     "start": 232,
+     "end": 233
     },
     {
      "side": "new",
-     "start": 244,
-     "end": 244
+     "start": 245,
+     "end": 245
     },
     {
      "side": "new",
-     "start": 252,
-     "end": 252
+     "start": 253,
+     "end": 253
     },
     {
      "side": "new",
-     "start": 254,
-     "end": 257
+     "start": 255,
+     "end": 258
     },
     {
      "side": "new",
-     "start": 261,
-     "end": 262
+     "start": 262,
+     "end": 263
     },
     {
      "side": "old",
@@ -969,8 +978,16 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
+   "number": 776,
+   "head_sha": "9b6acf4910dd772bc561dfa2fc27804c93a309a2",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
    "number": 775,
-   "head_sha": "033d48e513c884f14d49ab7f5887056af3777364",
+   "head_sha": "e2938ffef72cd5699178bc256d2be1dab9f65469",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -978,5 +995,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-17T21:04:10.109Z"
+ "built_at": "2026-12-17T21:15:00.994Z"
 }
