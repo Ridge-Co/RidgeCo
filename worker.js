@@ -58643,6 +58643,11 @@ class CrewStore {
     this.run('CREATE TABLE IF NOT EXISTS code_views (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, person_id TEXT, site_id TEXT, ok INTEGER, reason TEXT)');
     this.run('CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, kind TEXT, site_id TEXT, person_id TEXT, text TEXT, summarized INTEGER DEFAULT 0)');
     this.run('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)');
+    this.run('CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, site_id TEXT, name TEXT, aliases TEXT, category TEXT, kind TEXT, unit_label TEXT, reorder_at REAL, full REAL, critical INTEGER DEFAULT 0, use_spot TEXT, restock TEXT, backup_location_id TEXT, overstock_location_id TEXT, stores TEXT, notes TEXT, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0, count REAL, counted_at INTEGER, counted_by TEXT, red INTEGER DEFAULT 0, red_since INTEGER, shop_task_id TEXT, alerted INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS stock_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, item_id TEXT, person_id TEXT, action TEXT, before REAL, after REAL)');
+    this.run('CREATE INDEX IF NOT EXISTS i_items_site ON items(site_id, active)');
+    // Columns added after a table first shipped: add each one once. A "duplicate column" answer just means it is already there.
+    for (const [tbl, col] of [['sites', 'shop_list TEXT']]) { try { this.run('ALTER TABLE ' + tbl + ' ADD COLUMN ' + col); } catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; } }
     this.run('CREATE INDEX IF NOT EXISTS i_people_token ON people(token_hash)');
     this.run('CREATE INDEX IF NOT EXISTS i_people_str ON people(str_cleaner_id)');
     this.run('CREATE INDEX IF NOT EXISTS i_events_sum ON events(summarized, at)');
