@@ -155,7 +155,7 @@ const R = { review: row({ Status: 'proposed' }), approved: row({ Status: 'greenl
   dropped: row({ Status: 'dropped', Drop_Reason: 'no' }) };
 let p = plan(R.review, { id: '1', stage: 'approved', risk_class: 'AUTO' });
 ok(p.ok && p.from === 'review' && p.to === 'approved' && p.fields.Status === 'greenlit' && p.fields.Stage === 'approved' && p.fields.Approved_By === 'Brett', 'approve: review -> approved writes Status greenlit in step');
-eq(p.fields.Risk_Class, 'SAFE', '"Decide for me" stores SAFE when the wording is harmless');
+eq(p.fields.Risk_Class, 'SAFE', 'AUTO ("Decide for me") stores SAFE');
 ok(/^\d{4}-.* \| Brett \| review -> approved \| /.test(p.log) && p.fields.Stage_Log === p.log, 'the change is appended to Stage_Log with who and when');
 p = plan(row({ Status: 'proposed', Title: 'TEST-Fix the invoice total on deposits' }), { id: '1', stage: 'approved', risk_class: 'AUTO' });
 ok(p.ok && p.fields.Risk_Class === 'GATED' && /invoice/i.test(p.risk_reason), '"Decide for me" stores GATED when the title mentions invoices, and says why');
