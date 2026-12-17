@@ -29706,7 +29706,12 @@ function queueRiskGuard(input) {
     return cl.some(t => get.test(t)) ? (cl.find(t => setAdmin.test(t)) || '') : '';
   };
   const test1 = (re, text) => { const m = re.exec(text); return m ? m[0] : ''; };
+  // Brett's hard rule: vendors, tenants and owners never see cost, price or profit. Any changed code line in a portal page that names a money field is GATED.
+  const portalFile = /(^|\/)(owner|tenant|vendor|crew|portal)[^\/]*\.(html|js)$|(^|\/)crew\//i;
+  const moneyField = /\b(?:Customer_Total|Vendor_Cost|Markup|Margin|Profit|Amount|Total|Price|Cost|Balance|Invoice_Total|Sell_Price|Rate)\b|\.(?:customer_total|vendor_cost|markup|profit|amount|total|price|cost|balance|invoice_total|sell_price|rate)(?![\w-])/;
+  const moneyKey = /['"`](?:Customer_Total|Vendor_Cost|Markup|Margin|Profit|Amount|Total|Price|Cost|Balance|Invoice_Total|Sell_Price|Rate|customer_total|vendor_cost|invoice_total|sell_price)['"`]/;
   const hits = (rule, lines, html, name) => {
+    if (rule.key === 'portal') { if (!name || !portalFile.test(name)) return ''; const raw = codeLines(lines, html || /\.html?$/i.test(name)).join('\n'); const m = moneyField.exec(blankStrings(raw)) || moneyKey.exec(raw); return m ? m[0] : ''; }   // label text in quotes is blanked, a quoted field key is not
     const raw = codeLines(lines, html).join('\n'), bare = blankStrings(raw);
     let m = rule.diff ? test1(rule.diff, raw) : '';
     if (m) return m;
