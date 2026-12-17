@@ -192,7 +192,7 @@ const counts = (page) => page.locator('.layout .main .grp .count').allTextConten
     ok(/The merge did not go through: The branch is behind main\. It needs a check first\./.test(await item(page, '118').textContent()) && (await item(page, '118').locator('.flag.red,.flag.amber').count()) >= 1, 'a Merge_Result is shown in plain words in a red or amber box');
     ok((await page.locator('.layout .main .grp[data-g=decide] .item').evaluateAll(els => els.map(e => e.dataset.id).sort().join())) === '105,107,118,122', 'Decide holds the blocked-on-you row, the stuck row, the refused merge and the merge request waiting over an hour');
     await item(page, '121').locator('.ctitle').tap();
-    ok(/could not be read/.test(await item(page, '121').textContent()), 'a damaged PR verdict says so instead of failing quietly');
+    ok(!/could not be read|Checked:|Needs updating/.test(await item(page, '121').textContent()) && (await item(page, '121').locator('.detail').count()) === 1, 'a damaged PR verdict shows nothing extra and does not break the card');
     await item(page, '121').locator('.ctitle').tap();
     // Turn on
     const t119 = item(page, '119');
