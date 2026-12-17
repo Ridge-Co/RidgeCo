@@ -7,7 +7,7 @@ import { runReceiptScanTrial, makeHubCaller } from './workflow-trial.js';
 
 // EVERY Durable Object class worker.js exports must be re-exported here, or Cloudflare refuses the deploy (the migrations in wrangler.toml name them) and
 // the stored data is unreachable. test/workflow-trial.test.mjs fails if one is missing.
-export { ReadMeterStore, ActivityBuffer, TasksStore };
+export { ReadMeterStore, ActivityBuffer, TasksStore, CrewStore };
 export default hub;
 
 export class ReceiptScanTrialWorkflow extends WorkflowEntrypoint {
