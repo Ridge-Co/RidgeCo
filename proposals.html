@@ -5,10 +5,11 @@
 <script src="failure-reporter.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>BrettOS — Proposals and build queue</title>
+<title>BrettOS — Build Queue</title>
 <style>
-  /* Queue v2 (Nov 16 2026). Fluid layout: one column under 700px, two columns of cards from 700px, a board with one column per
-     stage group plus a detail pane from 1101px. No fixed-pixel page column. No text under 13px. Colours pass 4.5:1 on their backgrounds. */
+  /* Build Queue (queue v3, Dec 17 2026; was Queue v2 Nov 16). Fluid layout, no fixed-pixel page column: tabs on top, then one list.
+     Phone (<700px): collapsed cards, tap to expand. 700-1100px: one full-width list, detail opens inline. 1101px and up: list on the
+     left, detail pane on the right. No text under 13px. Colours pass 4.5:1 on their backgrounds. */
   :root{--bg:#e9ebef;--card:#fff;--ink:#0e1621;--muted:#4a5561;--line:#cfd4db;--colbg:#dfe3e8;
     --green:#0f6b36;--greenbg:#e3f3ea;--amber:#7a4700;--amberbg:#fbf0dd;
     --red:#a11a21;--redbg:#f9e4e4;--blue:#1a3fb0;--bluebg:#e7effb;--grey:#39434f;--greybg:#eef0f3;
@@ -18,21 +19,21 @@
   .wrap{width:100%;padding:0 clamp(10px,1.6vw,28px)}
   header{padding:12px 0 4px}
   .title{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
-  h1{font-size:19px;font-weight:800;margin:0}
-  h2{font-size:16px;font-weight:800;margin:0}
+  h1{font-size:20px;font-weight:800;margin:0}
+  h2{font-size:17px;font-weight:800;margin:0}
   .sub{font-size:13px;color:var(--muted);margin:2px 0 0}
-  a.back{color:var(--blue);font-size:14px;font-weight:700;margin-left:auto}
+  a.back{color:var(--blue);font-size:15px;font-weight:700;margin-left:auto}
   .counts{display:flex;flex-wrap:wrap;gap:6px 8px;margin:8px 0}
-  .stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:5px 10px;font-size:14px;color:var(--ink)}
-  .stat b{font-size:16px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:15px;color:var(--ink)}
+  .stat b{font-size:17px}
   .stat.warn{background:var(--amberbg);border-color:#e6cf9f;color:var(--amber)}
   .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 8px}
-  .filters label{font-size:14px;color:var(--muted);font-weight:700;display:flex;align-items:center;gap:5px}
-  input[type=search],input[type=text],input[type=number],input[type=password],select,textarea{font:inherit;font-size:15px;color:var(--ink);background:#fff;border:1px solid #8b96a3;border-radius:9px;padding:7px 9px;max-width:100%}
+  .filters label{font-size:15px;color:var(--muted);font-weight:700;display:flex;align-items:center;gap:5px}
+  input[type=search],input[type=text],input[type=number],input[type=password],select,textarea{font:inherit;font-size:15px;color:var(--ink);background:#fff;border:1px solid #8b96a3;border-radius:8px;padding:7px 9px;max-width:100%}
   #qsearch{flex:1 1 220px;min-width:0}
   input.days{width:76px}
   button{font:inherit;cursor:pointer}
-  .btn{border:1px solid #8b96a3;background:#fff;color:var(--ink);border-radius:9px;padding:8px 12px;font-size:14px;font-weight:700;min-height:36px}
+  .btn{border:1px solid #8b96a3;background:#fff;color:var(--ink);border-radius:8px;padding:8px 16px;font-size:15px;font-weight:700;min-height:44px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
   .btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
   .btn.go{background:var(--green);border-color:var(--green);color:#fff}
   .btn.danger{color:var(--red);border-color:var(--red)}
@@ -41,36 +42,46 @@
   .tog[aria-pressed=true],.seg button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
   .seg{display:inline-flex;gap:0}
   .seg button{border-radius:0;margin-left:-1px}
-  .seg button:first-child{border-radius:9px 0 0 9px;margin-left:0}
-  .seg button:last-child{border-radius:0 9px 9px 0}
+  .seg button:first-child{border-radius:8px 0 0 8px;margin-left:0}
+  .seg button:last-child{border-radius:0 8px 8px 0}
   button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid #1a3fb0;outline-offset:2px}
 
-  .board{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
-  .col{min-width:0}
-  .colhead{display:flex;align-items:center;gap:8px;margin:0 0 8px}
+  .tabs{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 12px}
+  .tabs button{border:1px solid #8b96a3;background:#fff;color:var(--ink);border-radius:8px;min-height:44px;padding:8px 16px;font-size:15px;font-weight:700;flex:1 1 auto}
+  .tabs button[aria-selected=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .tabs .n{font-weight:800;margin-left:4px}
+  .grp{margin:0 0 20px}
+  .colhead{display:flex;align-items:center;gap:8px;margin:0 0 4px}
   .count{background:var(--ink);color:#fff;border-radius:999px;padding:1px 9px;font-size:13px;font-weight:800}
-  .cards{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
-  .empty{font-size:14px;color:var(--muted);padding:8px 2px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;box-shadow:var(--shadow);min-width:0}
-  .card.sel{border-color:var(--blue);box-shadow:0 0 0 2px var(--bluebg)}
-  .card.pinned{border-left:5px solid var(--amber)}
-  .chead{display:flex;gap:6px;align-items:flex-start}
+  .gsub{font-size:13px;color:var(--muted);margin:0 0 8px}
+  .list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+  .empty{font-size:15px;color:var(--muted);padding:8px 2px}
+  .item{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;align-items:start;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;box-shadow:var(--shadow);min-width:0}
+  .item.sel{border-color:var(--blue);box-shadow:0 0 0 2px var(--bluebg)}
+  .item.pinned{border-left:5px solid var(--amber)}
+  .item>.pick{grid-column:1;grid-row:1}
+  .imain{grid-column:2;grid-row:1;min-width:0}
+  .iact{grid-column:2;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .item>.detail.inline{grid-column:1 / -1}
   .pick{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;flex:none}
   .pick input{width:20px;height:20px;accent-color:var(--blue);margin:0}
-  .ctitle{flex:1;min-width:0;text-align:left;background:none;border:none;padding:2px 0;color:var(--ink);font-size:15px;font-weight:800;line-height:1.3;overflow-wrap:anywhere}
-  .ctitle .rank{color:var(--muted);font-weight:800;margin-right:4px}
+  .ctitle{display:block;width:100%;text-align:left;background:none;border:none;padding:2px 0;color:var(--ink);line-height:1.3;overflow-wrap:anywhere}
+  .impact{display:block;font-size:17px;font-weight:700;line-height:1.35}
+  .lead{display:block;font-size:13px;font-weight:700;color:var(--muted)}
+  .isub{display:block;font-size:13px;font-weight:400;color:var(--muted);margin-top:2px}
   .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 0}
-  .chip{font-size:13px;font-weight:700;padding:2px 8px;border-radius:7px;background:var(--greybg);color:var(--grey);max-width:100%;overflow-wrap:anywhere}
+  .chip{font-size:13px;font-weight:700;padding:2px 8px;border-radius:8px;background:var(--greybg);color:var(--grey);max-width:100%;overflow-wrap:anywhere}
   .chip.safe,.chip.s-live,.chip.s-done,.chip.s-merged{background:var(--greenbg);color:var(--green)}
   .chip.gated,.chip.s-blocked,.chip.stuck,.chip.s-dropped{background:var(--redbg);color:var(--red)}
   .chip.s-building,.chip.s-queued,.chip.pin,.chip.s-snoozed{background:var(--amberbg);color:var(--amber)}
-  .chip.s-pr_open,.chip.s-approved,.chip.s-review{background:var(--bluebg);color:var(--blue)}
+  .chip.s-pr_open,.chip.s-approved,.chip.s-review,.chip.kind{background:var(--bluebg);color:var(--blue)}
   a.chip{text-decoration:underline}
-  .flag{font-size:14px;font-weight:600;margin:6px 0 0;padding:7px 9px;border-radius:9px;overflow-wrap:anywhere}
+  .flag{font-size:15px;font-weight:600;margin:6px 0 0;padding:7px 9px;border-radius:8px;overflow-wrap:anywhere}
   .flag.red{background:var(--redbg);color:var(--red)}.flag.amber{background:var(--amberbg);color:var(--amber)}.flag.blue{background:var(--bluebg);color:var(--blue)}.flag.green{background:var(--greenbg);color:var(--green)}
-  .cbtns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+  .flag .btn{min-height:44px;padding:4px 8px}
   .detail{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
   .detail p{margin:6px 0 0;font-size:15px;overflow-wrap:anywhere}
+  .detail p.what{font-size:17px;margin:0 0 4px}
   .detail .lbl{font-size:13px;font-weight:800;color:var(--muted);display:block;margin-top:10px}
   .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
   textarea.note{width:100%;margin-top:4px;resize:vertical;background:#fbfcfd}
@@ -79,13 +90,14 @@
   .dropbox input{flex:1 1 180px;min-width:0}
   pre.log{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--greybg);border-radius:8px;padding:8px;margin:6px 0 0;color:var(--ink)}
   details>summary{cursor:pointer;font-weight:800;font-size:15px;padding:4px 0}
+  details.dd{margin-top:10px;border-top:1px solid var(--line);padding-top:6px}
   .pane{display:none}
-  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin:16px 0 0;box-shadow:var(--shadow)}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:16px 0 0;box-shadow:var(--shadow)}
   .q{font-size:15px;padding:9px 0;border-bottom:1px solid var(--line)}
   .q:last-child{border-bottom:none}
   .wk{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
   .wk input{width:20px;height:20px;margin-top:3px;flex:none;accent-color:var(--blue)}
-  .banner{border-radius:11px;padding:10px 12px;font-size:15px;font-weight:600;margin:8px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--redbg);color:var(--red);border:1px solid #e3b5b8}
+  .banner{border-radius:8px;padding:10px 12px;font-size:15px;font-weight:600;margin:8px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--redbg);color:var(--red);border:1px solid #e3b5b8}
   .banner.ok{background:var(--greenbg);color:var(--green);border-color:#b5dcc4}
   .banner.info{background:var(--amberbg);color:var(--amber);border-color:#e6cf9f}
   .banner span{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}
@@ -94,23 +106,26 @@
   .bulkbar.on{display:flex}
   .bulkbar b{font-size:15px}
   .modal{display:none;position:fixed;inset:0;background:rgba(14,22,33,.5);z-index:50;padding:14px;overflow:auto}
-  .modal .box{width:min(100%,760px);margin:20px auto;background:#fff;border-radius:14px;padding:14px}
-  .modal textarea{width:100%;height:44vh;font-size:14px;font-family:ui-monospace,Menlo,Consolas,monospace;margin-top:6px}
-  .tokbar{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;width:min(100%,520px)}
+  .modal .box{width:min(100%,760px);margin:20px auto;background:#fff;border-radius:8px;padding:14px}
+  .modal textarea{width:100%;height:44vh;font-size:15px;font-family:ui-monospace,Menlo,Consolas,monospace;margin-top:6px}
+  .tokbar{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0;width:min(100%,520px)}
   .tokbar input{width:100%;margin:6px 0}
 
+  @media (max-width:699px){
+    .chip.opt,.isub .ttl{display:none}
+    .item.sel .chip.opt,.item.sel .isub .ttl{display:inline}
+  }
   @media (min-width:700px){
-    .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .card.sel{grid-column:1 / -1}
+    .iact{flex-wrap:wrap}
   }
   @media (min-width:1101px){
-    .layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,27vw,520px);gap:14px;align-items:start}
-    .board{grid-template-columns:repeat(var(--cols,5),minmax(0,1fr));gap:10px;align-items:start}
-    .col{background:var(--colbg);border-radius:12px;padding:8px}
-    .cards{grid-template-columns:minmax(0,1fr)}
-    .card.sel{grid-column:auto}
-    .card .detail.inline{display:none}
-    .pane{display:block;position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;box-shadow:var(--shadow)}
+    .layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,30vw,560px);gap:16px;align-items:start}
+    .item{grid-template-columns:auto minmax(0,1fr) auto;align-items:center}
+    .item>.pick{grid-row:1}
+    .imain{grid-column:2;grid-row:1}
+    .iact{grid-column:3;grid-row:1;justify-content:flex-end;min-width:150px}
+    .item .detail.inline{display:none}
+    .pane{display:block;position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;box-shadow:var(--shadow)}
     .pane .detail{border-top:none;margin-top:0;padding-top:0}
   }
   @media (hover:none) and (pointer:coarse){
@@ -162,7 +177,7 @@
       <option value="scope-creator.html">Scope Creator</option>
       <option value="inspect.html">Inspection Scheduler</option>
       <option value="deliveries.html">Deliveries</option>
-      <option value="proposals.html">Proposals</option>
+      <option value="proposals.html">Build Queue</option>
       <option value="tenant-wo-access.html">Tenant WO Access</option>
       <option value="building-info.html">Building Info</option>
       <option value="keys.html">Keys</option>
@@ -187,8 +202,9 @@
 
 <div class="wrap">
   <header>
-    <div class="title"><h1>Proposals and build queue</h1><span class="sub" id="asof"></span><a class="back" href="command-center.html">Command Center</a></div>
+    <div class="title"><h1>Build Queue</h1><span class="sub" id="asof"></span><a class="back" href="command-center.html">Command Center</a></div>
     <div class="counts" id="counts" aria-live="polite"></div>
+    <div class="tabs" id="tabs" role="tablist" aria-label="Build Queue sections"></div>
     <div class="filters" id="filters">
       <input id="qsearch" type="search" placeholder="Search by number or title" aria-label="Search every item by number or title">
       <label>Stage <select id="fStage">
@@ -212,8 +228,8 @@
   <button type="button" class="btn" data-act="bsafe">Set safe</button>
   <button type="button" class="btn" data-act="bgated">Set gated</button>
   <button type="button" class="btn" data-act="bpin">Pin to top</button>
-  <button type="button" class="btn danger" data-act="bdropask">Drop</button>
-  <span class="dropbox" id="bulkDrop"><input type="text" id="bulkReason" maxlength="300" placeholder="Why are these dropped?" aria-label="Reason for dropping the selected items"><button type="button" class="btn danger" data-act="bdrop">Confirm drop</button></span>
+  <button type="button" class="btn danger" data-act="bdropask">Close</button>
+  <span class="dropbox" id="bulkDrop"><input type="text" id="bulkReason" maxlength="300" placeholder="Why are these closed?" aria-label="Reason for closing the selected items"><button type="button" class="btn danger" data-act="bdrop">Confirm close</button></span>
   <button type="button" class="btn ghost" data-act="bclear">Clear selection</button>
 </div>
 
@@ -225,7 +241,7 @@
 </div></div>
 
 <script>
-// ── Queue v2 (Nov 16 2026) ───────────────────────────────────────────────────────────────────────
+// ── Build Queue (queue v3, Dec 17 2026; Queue v2 Nov 16 2026) ───────────────────────────────────────────────────────────────────────
 // Every change to a row goes to POST /ops-queue-stage (one narrow route, re-read after every write). The page never calls any AI
 // service: "Build now" only marks the row queued and pinned; a separate scheduled build run picks queued rows up.
 const _p=new URLSearchParams(location.search);
@@ -233,15 +249,19 @@ const STAGING=_p.has('staging');
 const WORKER=STAGING?'https://maintenance-hub-staging.brett-2f8.workers.dev':'https://maintenance-hub.brett-2f8.workers.dev';
 const AUTH_KEY=STAGING?'mh_auth_staging':'mh_auth';
 const REPO_URL='https://github.com/Ridge-Co/RidgeCo';
-const REVIEW_CAP=25, LIVE_CAP=12, DEFAULT_SNOOZE=10, RECHECK_GRACE_DAYS=4, BULK_MAX=40;
+const REVIEW_CAP=25, DONE_CAP=30, APPROVE_PEEK=8, SEARCH_CAP=100, DEFAULT_SNOOZE=21, RECHECK_GRACE_DAYS=4, BULK_MAX=40;
 const STAGE_LABEL={review:'Review',approved:'Approved',queued:'Queued',building:'Building',pr_open:'PR open',merged:'Merged',live:'Live',done:'Done',blocked:'Blocked',snoozed:'Snoozed',dropped:'Dropped'};
-const GROUPS=[['review','Review'],['approved','Approved and queued'],['building','Building'],['waiting','Waiting on you'],['live','Live'],['other','Other']];
+// What kind of item it is, in plain words. Kind is blank on old rows, which means "proposal" (see kindOf for the PR fallback).
+const KIND_LABEL={proposal:'Proposal',brief:'Approved brief (not built)',plan:'Plan waiting on your OK',pr:'Built — waiting to merge',switch_on:'Merged but not switched on',branch:'Branch without a PR'};
+const TABS=[['needs','Needs you'],['proposals','Proposals'],['progress','In progress'],['done','Done']];
+const NEED_GROUPS=[['merge','Merge','Built and waiting for you to merge.'],['turnon','Turn on','Merged, but still switched off or waiting on a step only you can do.'],['decide','Decide','Stuck, blocked on you, or a merge that did not go through.'],['approve','Approve','Proposals, briefs and plans waiting for your OK.']];
+const GATED_LINE='Touches money, QuickBooks, sign-in or customer texts';
 function report(where,e){ try{ if(typeof window.hubReportFailure==='function') window.hubReportFailure('proposals:'+where,String((e&&e.message)||e)); }catch(e2){ console.error('could not report',where,e2); } }
 function store(key,val){ try{ if(val===undefined) return localStorage.getItem(key)||''; localStorage.setItem(key,val); return val; }catch(e){ console.warn('This browser is not saving settings for this page ('+key+').'); return ''; } }
 let TOKEN=store(AUTH_KEY);
-let ROWS=[], BYID={}, REV=null, SEL='', SHOW_ALL_REVIEW=false, SYNCED=false, LASTQ=null;
+let ROWS=[], BYID={}, REV=null, SEL='', SHOW_ALL_REVIEW=false, SHOW_ALL_DONE=false, SYNCED=false, LASTQ=null;
+let TAB=store('prop_tab'); if(!TABS.some(function(t){return t[0]===TAB;})) TAB='needs';
 const BULK=new Set(), F={q:'',stage:'',risk:'',tag:'',mine:false,stuck:false};
-let REVIEW_ANYWAY={}; try{ REVIEW_ANYWAY=JSON.parse(store('prop_review_anyway')||'{}')||{}; }catch(e){ REVIEW_ANYWAY={}; }
 
 function h(s){return (s==null?'':(''+s)).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function ms(v){const t=Date.parse(String(v||''));return Number.isFinite(t)?t:NaN;}
@@ -298,30 +318,54 @@ function prep(x){
   x._stage=STAGE_LABEL[x.stage]?x.stage:fallbackStage(x);
   x._stuck=x.stuck===true;
   x._hours=(typeof x.stage_hours==='number')?x.stage_hours:null;
+  x._kind=kindOf(x);
   x._group=groupOf(x);
   return x;
 }
+// Kind is a plain label column. Blank means proposal, except an open PR with a number, which is plainly a built change waiting to merge.
+function kindOf(x){
+  const k=String(x.Kind||'').trim().toLowerCase().replace(/[\s-]+/g,'_');
+  if(KIND_LABEL[k]) return k;
+  return (x._stage==='pr_open'&&String(x.PR_Number||'').trim())?'pr':'proposal';
+}
+// 'review' = shows in Proposals, 'snoozedlist' = in the collapsed snoozed list, otherwise the stage itself.
+// The old "probably already built" side list is gone: an overlap is now a written verdict on the card (Overlap_Verdict), never a maybe.
 function groupOf(x){
   const s=x._stage, now=Date.now();
+  x._back=''; x._wait=false;
   if(s==='review'){
     const sn=ms(x.Snooze_Until);
     if(Number.isFinite(sn)&&sn<=now){            // snooze is up: it comes back once the Optimizer has re-checked it against builds since
       const v=String(x.Scout_Verdict||'').toLowerCase(), graceOver=(now-sn)>RECHECK_GRACE_DAYS*86400000;
-      if(v==='covered'&&!REVIEW_ANYWAY[x.ID]){ x._why=x.Scout_Note||'The Optimizer says builds shipped since cover this'; return 'built'; }
-      if(v==='keep'||v==='update'||graceOver) x._back=v?('Back from snooze. Re-checked: '+v):'Back from snooze. Not re-checked yet';
+      if(v) x._back='Back from snooze. Re-checked: '+v;
+      else if(graceOver) x._back='Back from snooze. Not re-checked yet';
       else { x._wait=true; return 'snoozedlist'; }
     }
-    if(String(x.Shipped_Match||'').trim()&&!REVIEW_ANYWAY[x.ID]){ x._why=x.Shipped_Match; return 'built'; }
     return 'review';
   }
-  if(s==='approved'||s==='queued')return 'approved';
-  if(s==='building')return 'building';
-  if(s==='pr_open')return 'waiting';
-  if(s==='blocked')return onBrett(x)?'waiting':'building';
-  if(s==='merged'||s==='live')return recent(x,14)?'live':'other';
-  if(s==='done')return recent(x,14)?'live':'other';
   if(s==='snoozed')return 'snoozedlist';
-  return 'other';
+  return s;
+}
+// Which "Needs you" section a row sits in ('' = none). Merge, Turn on, Decide, Approve in that order of importance.
+function needsGroup(x){
+  const s=x._stage;
+  if(s==='dropped'||s==='live'||s==='done'||s==='snoozed'||x._group==='snoozedlist') return '';
+  if(x._kind==='switch_on') return 'turnon';
+  if(s==='pr_open') return String(x.Merge_Result||'').trim()?'decide':'merge';
+  if(String(x.Merge_Result||'').trim()) return 'decide';
+  if(s==='blocked'&&onBrett(x)) return 'decide';
+  if(x._stuck) return 'decide';
+  if(s==='review') return 'approve';
+  return '';
+}
+const PROGRESS_STAGES=['approved','queued','building','pr_open','merged'];
+function inTab(x,t){
+  const s=x._stage;
+  if(t==='needs') return !!needsGroup(x);
+  if(t==='proposals') return s==='review'&&x._group==='review';
+  if(t==='progress') return PROGRESS_STAGES.indexOf(s)>=0||(s==='blocked'&&!onBrett(x));
+  if(t==='done') return s==='live'||s==='done'||s==='dropped'||x._group==='snoozedlist';
+  return false;
 }
 function when(x){return ms(x.Stage_Updated)||ms(x.Build_Updated)||ms(x.Timestamp);}
 function recent(x,days){const t=when(x);return Number.isFinite(t)&&Date.now()-t<days*86400000;}
@@ -391,7 +435,7 @@ function passes(x){
   if(F.risk==='SAFE'&&!isSafe(x))return false;
   if(F.risk==='GATED'&&isSafe(x))return false;
   if(F.tag&&String(x.Tag||'').trim()!==F.tag)return false;
-  if(F.mine&&!(x._stage==='pr_open'||(x._stage==='blocked'&&onBrett(x))))return false;
+  if(F.mine){ const g=needsGroup(x); if(!g||g==='approve')return false; }
   if(F.stuck&&!x._stuck)return false;
   return true;
 }
@@ -408,160 +452,226 @@ function sortRows(list,g){
 // ── render ──────────────────────────────────────────────────────────────────────────────────────
 function chip(cls,text,title){return '<span class="chip'+(cls?' '+cls:'')+'"'+(title?' title="'+h(title)+'" aria-label="'+h(title)+'"':'')+'>'+h(text)+'</span>';}
 function prUrl(x){return REPO_URL+'/pull/'+encodeURIComponent(String(x.PR_Number||'').trim());}
+function hasPr(x){return !!String(x.PR_Number||'').trim();}
+function plainImpact(x){return String(x.Plain_Impact||'').trim()||String(x.Impact||'').trim();}
+function ageDays(x){ const t=ms(x.Timestamp), w=Number.isFinite(t)?t:when(x); return Number.isFinite(w)?Math.max(0,Math.floor((Date.now()-w)/86400000)):null; }
+function riskReason(x){return String(x.Risk_Reason||'').trim();}
+function mergeRequested(x){return x._stage==='pr_open'&&!!String(x.Merge_Requested_At||'').trim();}
+function verdictOf(x){
+  const raw=String(x.PR_Verdict||'').trim(); if(!raw) return null;
+  try{ const v=JSON.parse(raw); return (v&&typeof v==='object')?v:{bad:true}; }
+  catch(e){ report('pr-verdict',e); return {bad:true}; }
+}
 function chipsOf(x){
-  const out=[], ef=effortParts(x.Effort), pinned=String(x.Pinned||'').toUpperCase()==='TRUE';
+  const out=[], ef=effortParts(x.Effort), pinned=String(x.Pinned||'').toUpperCase()==='TRUE', age=ageDays(x);
+  out.push(chip('kind',KIND_LABEL[x._kind]));
   out.push(chip('s-'+x._stage,STAGE_LABEL[x._stage]));
   if(x._stage!=='review'||String(x.Risk_Class||'').trim()) out.push(isSafe(x)?chip('safe','Safe','Safe: may be built without you'):chip('gated','Gated','Gated: needs a build you supervise'));
-  if(ef.l) out.push(chip('','Effort '+ef.l,'Effort: '+EFFORT_WORD[ef.l]));
-  if(x.Tag) out.push(chip('',x.Tag));
-  if(pinned) out.push(chip('pin','Pinned'));
+  if(age!==null) out.push(chip('opt',age===0?'Added today':age+' day'+(age>1?'s':'')+' old'));
+  if(ef.l) out.push(chip('opt','Effort '+ef.l,'Effort: '+EFFORT_WORD[ef.l]));
+  if(x.Tag) out.push(chip('opt',x.Tag));
+  if(pinned) out.push(chip('pin opt','Pinned'));
   if(x._stuck) out.push(chip('stuck','Stuck'+(x._hours!==null?' '+(x._hours>=48?Math.floor(x._hours/24)+' days':x._hours+' hours'):'')));
-  if(String(x.Requires_Spend||'').toUpperCase()==='TRUE') out.push(chip('pin','Costs money'));
-  if(String(x.PR_Number||'').trim()) out.push('<a class="chip" href="'+h(prUrl(x))+'" target="_blank" rel="noopener">PR #'+h(x.PR_Number)+'</a>');
+  if(String(x.Requires_Spend||'').toUpperCase()==='TRUE') out.push(chip('pin opt','Costs money'));
+  if(hasPr(x)) out.push('<a class="chip" href="'+h(prUrl(x))+'" target="_blank" rel="noopener">PR #'+h(x.PR_Number)+'</a>');
   return out.join('');
 }
 function pushButton(x){
   const s=x._stage;
+  if(x._kind==='switch_on'&&s!=='done'&&s!=='live'&&s!=='dropped'&&s!=='snoozed') return '<button type="button" class="btn go" data-act="turnondone">Done</button>';
   if(s==='review')return '<button type="button" class="btn go" data-act="approve">Approve</button>';
   if(s==='approved')return '<button type="button" class="btn primary" data-act="buildnow">Build now</button>';
   if(s==='queued')return '<span class="flag amber" style="margin:0">Queued for the next build run</span>';
   if(s==='building')return '<button type="button" class="btn" data-act="retry-build">Retry</button>';
-  if(s==='pr_open')return '<button type="button" class="btn primary" data-act="openpr">Open PR</button>';
+  if(s==='pr_open'){
+    if(!hasPr(x)) return '';
+    if(mergeRequested(x)) return '<button type="button" class="btn" data-act="cancelmerge">Cancel merge</button>';
+    return '<button type="button" class="btn go" data-act="merge">Merge</button>';
+  }
   if(s==='merged')return '<button type="button" class="btn primary" data-act="marklive">Mark live</button>';
   if(s==='blocked')return '<button type="button" class="btn primary" data-act="unblock">Unblock</button>';
   if(s==='snoozed'||s==='dropped')return '<button type="button" class="btn" data-act="toreview">Back to review</button>';
   return '';
 }
+function gatedLine(x){
+  if(x._stage!=='pr_open'||isSafe(x)) return '';
+  return '<div class="flag amber">'+h(GATED_LINE)+(riskReason(x)?'. '+h(riskReason(x)):'')+'</div>';
+}
 function flagsOf(x){
   let f='';
+  const mr=String(x.Merge_Result||'').trim();
+  if(mr) f+='<div class="flag '+(/needs check|checking|waiting/i.test(mr)?'amber':'red')+'">The merge did not go through: '+h(mr)+'</div>';
+  if(mergeRequested(x)) f+='<div class="flag blue">Merge requested — merges within about 15 minutes if the check is still green. <button type="button" class="btn ghost" data-act="cancelmerge">Cancel</button></div>';
   if(x._stage==='blocked') f+='<div class="flag red">Blocked'+(onBrett(x)?' on you':' on '+h(String(x.Blocked_On||'the build')))+': '+h(x.Blocked_Reason||x.Held_Note||'no reason was given')+'</div>';
-  if(x._stuck) f+='<div class="flag red">No change for '+h(x._hours)+' hours. '+(x._stage==='building'?'The build may have stopped. Retry it or pull it out.':'This PR is waiting for your merge.')+'</div>';
-  if(x._stage==='merged') f+='<div class="flag blue">Merged. Waiting for the Hub to deploy; it moves to Live by itself.</div>';
+  if(x._stuck) f+='<div class="flag red">No change for '+h(x._hours)+' hours. '+(x._stage==='building'?'The build may have stopped. Retry it or pull it out.':(x._stage==='pr_open'?'This PR is waiting for your merge.':'This item has not moved.'))+'</div>';
+  if(x._stage==='merged'&&x._kind!=='switch_on') f+='<div class="flag blue">Merged. Waiting for the Hub to deploy; it moves to Live by itself.</div>';
   if(x._back) f+='<div class="flag blue">'+h(x._back)+'</div>';
-  if(x.Dup_Of){ const o=BYID[String(x.Dup_Of)]; f+='<div class="flag amber">May overlap #'+h(x.Dup_Of)+(o?' “'+h(o.Title)+'” ('+h(STAGE_LABEL[o._stage])+')':'')+'. Check before approving.</div>'; }
+  const ov=String(x.Overlap_Verdict||'').trim();
+  if(ov) f+='<div class="flag '+(/^dropped/i.test(ov)?'amber':'blue')+'">'+h(ov)+'</div>';
   return f;
 }
+function mergeBlock(x,inline){
+  let d='<span class="lbl">Merge</span>';
+  if(inline) d+='<p class="what"><b>What changes when you merge:</b> '+h(plainImpact(x)||'Not written yet. Open Details.')+'</p>';
+  if(!hasPr(x)) return d+'<div class="flag amber">This item has no PR number yet, so there is nothing to merge.</div>';
+  const v=verdictOf(x);
+  if(v&&v.bad) d+='<div class="flag amber">The saved check result for this PR could not be read.</div>';
+  else if(v&&(v.verdict||v.reason||v.plain_reason)){
+    const green=/^(green|ok|pass|passed|good)/i.test(String(v.verdict||''));
+    d+='<div class="flag '+(green?'green':'amber')+'">'+(green?'Check passed':'Check needs a look')+(v.reason||v.plain_reason?': '+h(v.reason||v.plain_reason):'')+'</div>';
+  }
+  d+='<div class="row">'+(mergeRequested(x)?'':'<button type="button" class="btn go" data-act="merge">Merge</button>')
+    +'<a class="btn ghost" href="'+h(prUrl(x))+'" target="_blank" rel="noopener">Open PR</a></div>';
+  return d;
+}
 function detail(x,inline){
-  const s=x._stage, ef=effortParts(x.Effort), beforeMerge=['approved','queued','building','pr_open','blocked'].indexOf(s)>=0;
-  const pinned=String(x.Pinned||'').toUpperCase()==='TRUE';
+  const s=x._stage, k=x._kind, ef=effortParts(x.Effort), beforeMerge=['approved','queued','building','pr_open','blocked'].indexOf(s)>=0;
+  const pinned=String(x.Pinned||'').toUpperCase()==='TRUE', ended=(s==='live'||s==='done'||s==='dropped');
+  const switchOn=(k==='switch_on'&&!ended&&s!=='snoozed');
+  const own=(s==='pr_open'||switchOn);                    // these two draw their own main button
   let d='<div class="detail'+(inline?' inline':'')+'" data-id="'+h(x.ID)+'">';
-  if(!inline) d+='<h2><span class="sub">#'+h(x.ID)+'</span> '+h(x.Title||'')+'</h2><div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x);
-  if(x.Problem) d+='<span class="lbl">Problem</span><p>'+h(x.Problem)+'</p>';
-  if(x.First_Step) d+='<span class="lbl">First step</span><p>'+h(x.First_Step)+'</p>';
-  if(x.Impact) d+='<span class="lbl">Impact</span><p>'+h(x.Impact)+'</p>';
-  if(ef.l||ef.rest) d+='<span class="lbl">Effort</span><p>'+h((ef.l?EFFORT_WORD[ef.l].charAt(0).toUpperCase()+EFFORT_WORD[ef.l].slice(1):'')+(ef.l&&ef.rest?'. ':'')+ef.rest)+'</p>';
-  if(String(x.Requires_Spend||'').toUpperCase()==='TRUE') d+='<span class="lbl">Cost</span><p>'+h(x.Spend_Note||'This costs something.')+(x.Workaround?' Cheaper option: '+h(x.Workaround):'')+'</p>';
-  if(s==='dropped'&&x.Drop_Reason) d+='<span class="lbl">Why it was dropped</span><p>'+h(x.Drop_Reason)+'</p>';
+  if(!inline){
+    d+='<h2><span class="sub">#'+h(x.ID)+'</span> '+h(x.Title||'')+'</h2>'
+      +'<p class="what"><b>'+(s==='pr_open'?'What changes when you merge:':'What changes:')+'</b> '+h(plainImpact(x)||'Not written yet. Open Details for the problem and first step.')+'</p>'
+      +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x);
+  }
+  if(s==='pr_open') d+=mergeBlock(x,inline);
+  if(switchOn) d+='<span class="lbl">Turn on</span><p>'+h(String(x.Blocked_Reason||x.Held_Note||'').trim()||'No steps were written for this one. Open Details.')+'</p><div class="row">'+pushButton(x)+'<span class="sub">Tap Done once it is on.</span></div>';
   if(s!=='live'&&s!=='done'&&s!=='merged'&&s!=='dropped') d+='<label class="lbl">Your change (optional). It travels with the item into the build.<textarea class="note" rows="2" maxlength="1000">'+h(x.Brett_Note||'')+'</textarea></label>';
   else if(x.Brett_Note) d+='<span class="lbl">Your change</span><p>'+h(x.Brett_Note)+'</p>';
-
   if(s==='review'){
-    d+='<span class="lbl">Approve</span><div class="row"><label class="sub">Risk <select class="risk"><option value="AUTO" selected>Decide for me</option><option value="SAFE">Safe: may be built without me</option><option value="GATED">Gated: I will supervise</option></select></label>'
-      +'<button type="button" class="btn go" data-act="approve">Approve</button></div>'
-      +'<div class="sub">“Decide for me” picks safe unless the wording mentions money, sign-in, texting or contact details.</div>';
+    d+='<span class="lbl">Approve</span><div class="row"><label class="sub">Risk <select class="risk"><option value="SAFE" selected>Safe (default)</option><option value="GATED">Gated: I will supervise</option></select></label>'
+      +'<button type="button" class="btn go" data-act="approve">Approve</button></div>';
   }
   if(beforeMerge){
     d+='<span class="lbl">Risk (saves at once)</span><div class="row"><div class="seg" role="group" aria-label="Risk">'
       +'<button type="button" class="btn" data-act="risk" data-v="SAFE" aria-pressed="'+(isSafe(x)?'true':'false')+'">Safe</button>'
       +'<button type="button" class="btn" data-act="risk" data-v="GATED" aria-pressed="'+(isSafe(x)?'false':'true')+'">Gated</button></div>'
       +'<span class="sub">'+(isSafe(x)?'May be built without you.':'Needs a build you supervise.')+'</span></div>';
+  }
+  const pinBtn='<button type="button" class="btn" data-act="pin" data-v="'+(pinned?'off':'on')+'">'+(pinned?'Unpin':'Pin to top')+'</button>';
+  if(!own&&(beforeMerge||s==='merged')){
     d+='<span class="lbl">Move it forward</span><div class="row">'+pushButton(x)
-      +(s==='pr_open'?'<span class="sub">Merging the PR is what ships it. The row moves to Merged, then Live, by itself.</span>':'')
-      +'<button type="button" class="btn" data-act="pin" data-v="'+(pinned?'off':'on')+'">'+(pinned?'Unpin':'Pin to top')+'</button>'
-      +(s!=='pr_open'?'<button type="button" class="btn" data-act="copy">Copy build brief</button>':'')+'</div>';
-  }
-  if(s==='merged') d+='<span class="lbl">Move it forward</span><div class="row">'+pushButton(x)+'<span class="sub">Only needed if it does not move by itself.</span></div>';
+      +(s==='merged'?'<span class="sub">Only needed if it does not move by itself.</span>':pinBtn+'<button type="button" class="btn" data-act="copy">Copy build brief</button>')+'</div>';
+  } else if(beforeMerge) d+='<div class="row">'+pinBtn+'</div>';
   if(s==='snoozed'||s==='dropped') d+='<div class="row">'+pushButton(x)+'</div>';
-  if(s==='review'||beforeMerge||s==='snoozed'){
+  const pullable=(s==='review'||beforeMerge||s==='snoozed'||switchOn);
+  if(pullable){
     d+='<span class="lbl">Pull it out</span><div class="row">'
-      +(beforeMerge?'<button type="button" class="btn" data-act="toreview">Back to review</button>':'')
+      +(s!=='review'&&s!=='snoozed'?'<button type="button" class="btn" data-act="toreview">Send back</button>':'')
       +(s!=='snoozed'?'<button type="button" class="btn" data-act="snooze">Snooze</button><label class="sub">for <input class="days" type="number" min="1" max="365" value="'+DEFAULT_SNOOZE+'" aria-label="Days to snooze"> days</label>':'')
-      +'<button type="button" class="btn danger" data-act="dropask">Drop</button></div>'
-      +'<div class="row dropbox"><input type="text" class="reason" maxlength="300" placeholder="Why is it dropped?" aria-label="Reason for dropping"><button type="button" class="btn danger" data-act="drop">Confirm drop</button></div>';
+      +'<button type="button" class="btn danger" data-act="dropask">Close</button></div>'
+      +'<div class="row dropbox"><input type="text" class="reason" maxlength="300" placeholder="Why is it closed?" aria-label="Reason for closing"><button type="button" class="btn danger" data-act="drop">Confirm close</button></div>';
   }
+  // Details: everything technical, folded away so the plain "What changes" line stays on top.
+  let dd='';
+  if(x.Problem) dd+='<span class="lbl">Problem</span><p>'+h(x.Problem)+'</p>';
+  if(x.First_Step) dd+='<span class="lbl">First step</span><p>'+h(x.First_Step)+'</p>';
+  if(String(x.Plain_Impact||'').trim()&&x.Impact&&String(x.Impact).trim()!==String(x.Plain_Impact).trim()) dd+='<span class="lbl">Technical impact</span><p>'+h(x.Impact)+'</p>';
+  if(ef.l||ef.rest) dd+='<span class="lbl">Effort</span><p>'+h((ef.l?EFFORT_WORD[ef.l].charAt(0).toUpperCase()+EFFORT_WORD[ef.l].slice(1):'')+(ef.l&&ef.rest?'. ':'')+ef.rest)+'</p>';
+  if(String(x.Risk_Class||'').trim()) dd+='<span class="lbl">Why '+(isSafe(x)?'Safe':'Gated')+'</span><p>'+h(riskReason(x)||(isSafe(x)?'Nothing in it touches money, QuickBooks, sign-in or customer texts.':GATED_LINE+'.'))+'</p>';
+  if(String(x.Requires_Spend||'').toUpperCase()==='TRUE') dd+='<span class="lbl">Cost</span><p>'+h(x.Spend_Note||'This costs something.')+(x.Workaround?' Cheaper option: '+h(x.Workaround):'')+'</p>';
+  if(s==='dropped'&&x.Drop_Reason) dd+='<span class="lbl">Why it was closed</span><p>'+h(x.Drop_Reason)+'</p>';
+  const bb=String(x.Build_Brief||'').trim();
+  if(bb) dd+='<span class="lbl">Build brief</span><div class="row">'+(/^https?:\/\//i.test(bb)?'<a class="btn" href="'+h(bb)+'" target="_blank" rel="noopener">Open the build brief</a>':'<button type="button" class="btn" data-act="showbrief">Show the build brief</button>')+'</div>';
+  if(dd) d+='<details class="dd"><summary>Details</summary>'+dd+'</details>';
   if(String(x.Stage_Log||'').trim()) d+='<details><summary>History</summary><pre class="log">'+h(x.Stage_Log)+'</pre></details>';
   return d+'</div>';
 }
-function card(x){
+function item(x){
   const open=SEL===String(x.ID), pinned=String(x.Pinned||'').toUpperCase()==='TRUE';
-  const btn=pushButton(x);
-  return '<article class="card'+(open?' sel':'')+(pinned?' pinned':'')+'" data-id="'+h(x.ID)+'">'
-    +'<div class="chead"><label class="pick"><input type="checkbox" class="bulk"'+(BULK.has(String(x.ID))?' checked':'')+' aria-label="Select item '+h(x.ID)+'"></label>'
-    +'<button type="button" class="ctitle" data-act="open" aria-expanded="'+(open?'true':'false')+'"><span class="rank">#'+h(x.ID)+'</span>'+h(x.Title||'(no title)')+'</button></div>'
-    +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)
-    +(btn?'<div class="cbtns">'+btn+'</div>':'')
+  const btn=pushButton(x), pi=plainImpact(x), title=String(x.Title||'').trim()||'(no title)';
+  const lead=(x._stage==='pr_open')?'<span class="lead">What changes when you merge:</span>':'';
+  return '<article class="item'+(open?' sel':'')+(pinned?' pinned':'')+'" data-id="'+h(x.ID)+'">'
+    +'<label class="pick"><input type="checkbox" class="bulk"'+(BULK.has(String(x.ID))?' checked':'')+' aria-label="Select item '+h(x.ID)+'"></label>'
+    +'<div class="imain"><button type="button" class="ctitle" data-act="open" aria-expanded="'+(open?'true':'false')+'"><span class="impact">'+lead+h(pi||title)+'</span>'
+    +'<span class="isub">#'+h(x.ID)+(pi?'<span class="ttl"> · '+h(title)+'</span>':'')+'</span></button>'
+    +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x)+'</div>'
+    +(btn?'<div class="iact">'+btn+'</div>':'')
     +(open?detail(x,true):'')
     +'</article>';
+}
+function group(key,title,sub,list,emptyMsg,total,tail){
+  return '<section class="grp" data-g="'+key+'" aria-label="'+h(title)+'"><div class="colhead"><h2>'+h(title)+'</h2><span class="count">'+(total===undefined?list.length:total)+'</span></div>'
+    +(sub?'<p class="gsub">'+h(sub)+'</p>':'')
+    +'<div class="list">'+(list.length?list.map(item).join(''):'<div class="empty">'+h(emptyMsg||'Nothing here.')+'</div>')+'</div>'+(tail||'')+'</section>';
+}
+function weekPanel(row){
+  let html='';
+  let items=[]; if(row.Proposal_JSON){ try{ items=JSON.parse(row.Proposal_JSON)||[]; }catch(e){ report('week-json',e); items=[]; html+='<div class="banner"><span>This week’s review could not be read (its saved list is damaged).</span></div>'; } }
+  const open=items.filter(function(it){return !overlapsQueue(it,ROWS);}), covered=items.length-open.length;
+  window.__reviewOpen=open; window.__reviewTs=row.Timestamp||'';
+  html+='<details class="panel" id="sec-week"'+(open.length?' open':'')+'><summary>This week’s Optimizer review ('+open.length+' new)</summary><div class="sub">'+h(row.Total_Jobs||'0')+' jobs, success '+pct(row.Success_Rate)+', escalation '+pct(row.Escalation_Rate)+'</div>';
+  const tot=parseInt(row.Total_Jobs||'0',10)||0;
+  if(tot<20) html+='<div class="banner info"><span>Thin data ('+tot+' jobs; a confident review wants 20 or more). Treat these as ideas to check.</span></div>';
+  if(row.Stuck_Patterns) html+='<div class="sub">'+h(row.Stuck_Patterns)+'</div>';
+  if(!items.length) html+='<p style="white-space:pre-wrap">'+h(row.Proposal||'(none)')+'</p>';
+  if(open.length) html+='<div class="row"><button type="button" class="btn" data-act="pick" data-v="3">Top 3</button><button type="button" class="btn" data-act="pick" data-v="5">Top 5</button><button type="button" class="btn" data-act="pick" data-v="99">All</button><button type="button" class="btn" data-act="pick" data-v="0">Clear</button></div>';
+  open.forEach(function(it,i){
+    const ef=effortParts(it.effort);
+    html+='<label class="wk"><input type="checkbox" class="wkbox" data-i="'+i+'"><span><b>#'+h(it.rank||i+1)+' '+h(it.title||'')+'</b><span class="chips">'+(it.tag?chip('',it.tag):'')+(ef.l?chip('','Effort '+ef.l,'Effort: '+EFFORT_WORD[ef.l]):'')+'</span>'
+      +(it.impact?'<span style="display:block;font-size:15px"><b>What changes:</b> '+h(it.impact)+'</span>':'')
+      +(it.problem?'<span class="sub" style="display:block">'+h(it.problem)+'</span>':'')+(it.action?'<span class="sub" style="display:block">'+h(it.action)+'</span>':'')+(ef.rest?'<span class="sub" style="display:block">Effort: '+h(ef.rest)+'</span>':'')+'</span></label>';
+  });
+  if(open.length) html+='<div class="row"><button type="button" class="btn go" id="wkGo" data-act="approveweek" disabled>Approve selected</button><span class="sub">They are approved as Safe. Flip one to Gated on its card if you disagree.</span></div>';
+  if(covered) html+='<div class="sub">'+covered+' finding'+(covered>1?'s':'')+' from this review match items already in the queue, so they are not shown again.</div>';
+  return html+'</details>';
 }
 function render(){
   const body=document.getElementById('body');
   const row=(REV&&REV.rows&&REV.rows[0])||null;
   document.getElementById('asof').textContent=(row&&row.Timestamp)?('Last review '+String(row.Timestamp).slice(0,10)):'';
   // header counts
-  const waiting=ROWS.filter(function(x){return x._stage==='pr_open'||(x._stage==='blocked'&&onBrett(x));}).length;
+  const waiting=ROWS.filter(function(x){var g=needsGroup(x);return g&&g!=='approve';}).length;
   const blocked=ROWS.filter(function(x){return x._stage==='blocked';}).length;
   const stuckN=ROWS.filter(function(x){return x._stuck;}).length;
   const built=ROWS.filter(function(x){return (x._stage==='merged'||x._stage==='live'||x._stage==='done')&&recent(x,7);}).length;
   document.getElementById('counts').innerHTML='<span class="stat"><b>'+built+'</b> built this week</span><span class="stat'+(waiting?' warn':'')+'"><b>'+waiting+'</b> waiting on you</span><span class="stat'+(blocked?' warn':'')+'"><b>'+blocked+'</b> blocked</span><span class="stat'+(stuckN?' warn':'')+'"><b>'+stuckN+'</b> stuck</span>';
+  // tabs
+  const cnt={needs:ROWS.filter(function(x){return inTab(x,'needs');}).length,proposals:ROWS.filter(function(x){return inTab(x,'proposals');}).length,progress:ROWS.filter(function(x){return inTab(x,'progress');}).length};
+  document.getElementById('tabs').innerHTML=TABS.map(function(t){
+    return '<button type="button" role="tab" class="tab" id="tab-'+t[0]+'" data-act="tab" data-v="'+t[0]+'" aria-selected="'+(TAB===t[0]?'true':'false')+'">'+h(t[1])+(cnt[t[0]]!==undefined?'<span class="n">('+cnt[t[0]]+')</span>':'')+'</button>';
+  }).join('');
 
-  const shown=ROWS.filter(passes), by={review:[],approved:[],building:[],waiting:[],live:[],other:[]};
-  const showOther=filtering();
-  shown.forEach(function(x){
-    let g=x._group;
-    if(g==='built'||g==='snoozedlist') g=showOther?'other':null;       // these two have their own lists below unless you are searching / filtering
-    if(g==='other'&&!showOther) g=null;
-    if(g) by[g].push(x);
-  });
-  const groups=GROUPS.filter(function(g){return g[0]!=='other'||by.other.length;});
-  let html='<div class="layout"><div class="board" id="board" style="--cols:'+groups.length+'">';
-  groups.forEach(function(g){
-    let list=sortRows(by[g[0]],g[0]), more=0;
-    if(g[0]==='review'&&!SHOW_ALL_REVIEW&&list.length>REVIEW_CAP){ more=list.length-REVIEW_CAP; list=list.slice(0,REVIEW_CAP); }
-    if(g[0]==='live'&&!showOther&&list.length>LIVE_CAP){ list=list.slice(0,LIVE_CAP); }
-    html+='<section class="col" data-g="'+g[0]+'" aria-label="'+h(g[1])+'"><div class="colhead"><h2>'+h(g[1])+'</h2><span class="count">'+by[g[0]].length+'</span></div><div class="cards">'
-      +(list.length?list.map(card).join(''):'<div class="empty">'+(showOther?'Nothing matches the filters.':({review:'Nothing is waiting for your review.',approved:'Nothing is approved and waiting.',building:'Nothing is being built.',waiting:'Nothing needs you right now.',live:'Nothing went live in the last 14 days.'}[g[0]]||'Nothing here.'))+'</div>')
-      +'</div>'+(more?'<div class="row"><button type="button" class="btn" data-act="showall">Show the other '+more+'</button></div>':'')+'</section>';
-  });
-  html+='</div><aside class="pane" id="pane" aria-label="Details of the selected item">'+(BYID[SEL]?detail(BYID[SEL],false):'<div class="empty">Select an item to see its details and controls here.</div>')+'</aside></div>';
-
-  // probably already built
-  const builtList=ROWS.filter(function(x){return x._group==='built';});
-  if(builtList.length){
-    html+='<details class="panel" id="sec-built"><summary>Probably already built ('+builtList.length+')</summary><div class="sub">The Optimizer flagged these as already shipped, or covered by builds since you snoozed them. Drop them, or bring one back to review.</div>'
-      +'<div class="row"><button type="button" class="btn danger" data-act="dropallbuilt">Drop all '+builtList.length+' as already built</button></div>';
-    builtList.forEach(function(x){ html+='<div class="q" data-id="'+h(x.ID)+'"><b>#'+h(x.ID)+' '+h(x.Title||'')+'</b><div class="sub">'+h(x._why||'')+'</div><div class="row"><button type="button" class="btn danger" data-act="dropbuilt">Drop</button><button type="button" class="btn" data-act="reviewanyway">Review it anyway</button></div></div>'; });
-    html+='</details>';
-  }
-  // snoozed
-  const sn=ROWS.filter(function(x){return x._group==='snoozedlist';}).sort(function(a,b){return ms(a.Snooze_Until)-ms(b.Snooze_Until);});
-  html+='<details class="panel" id="sec-snoozed"><summary>Snoozed ('+sn.length+')</summary>';
-  if(!sn.length) html+='<div class="sub">Nothing is snoozed.</div>';
-  sn.forEach(function(x){
-    const dl=Math.ceil((ms(x.Snooze_Until)-Date.now())/86400000);
-    html+='<div class="q" data-id="'+h(x.ID)+'"><b>#'+h(x.ID)+' '+h(x.Title||'')+'</b><div class="sub">'+(x._wait?'The snooze is up. Waiting for the Optimizer to re-check it against recent builds.':(dl>0?'Comes back in '+dl+' day'+(dl>1?'s':'')+'.':'Due today.'))+'</div><div class="row"><button type="button" class="btn" data-act="wake">Bring back now</button></div></div>';
-  });
-  html+='</details>';
-  // this week's Optimizer review
-  if(row){
-    let items=[]; if(row.Proposal_JSON){ try{ items=JSON.parse(row.Proposal_JSON)||[]; }catch(e){ items=[]; html+='<div class="banner"><span>This week’s review could not be read (its saved list is damaged).</span></div>'; } }
-    const open=items.filter(function(it){return !overlapsQueue(it,ROWS);}), covered=items.length-open.length;
-    window.__reviewOpen=open; window.__reviewTs=row.Timestamp||'';
-    html+='<details class="panel" id="sec-week"'+(open.length?' open':'')+'><summary>This week’s Optimizer review ('+open.length+' new)</summary><div class="sub">'+h(row.Total_Jobs||'0')+' jobs, success '+pct(row.Success_Rate)+', escalation '+pct(row.Escalation_Rate)+'</div>';
-    const tot=parseInt(row.Total_Jobs||'0',10)||0;
-    if(tot<20) html+='<div class="banner info"><span>Thin data ('+tot+' jobs; a confident review wants 20 or more). Treat these as ideas to check.</span></div>';
-    if(row.Stuck_Patterns) html+='<div class="sub">'+h(row.Stuck_Patterns)+'</div>';
-    if(!items.length) html+='<p style="white-space:pre-wrap">'+h(row.Proposal||'(none)')+'</p>';
-    if(open.length) html+='<div class="row"><button type="button" class="btn" data-act="pick" data-v="3">Top 3</button><button type="button" class="btn" data-act="pick" data-v="5">Top 5</button><button type="button" class="btn" data-act="pick" data-v="99">All</button><button type="button" class="btn" data-act="pick" data-v="0">Clear</button></div>';
-    open.forEach(function(it,i){
-      const ef=effortParts(it.effort);
-      html+='<label class="wk"><input type="checkbox" class="wkbox" data-i="'+i+'"><span><b>#'+h(it.rank||i+1)+' '+h(it.title||'')+'</b><span class="chips">'+(it.tag?chip('',it.tag):'')+(ef.l?chip('','Effort '+ef.l,'Effort: '+EFFORT_WORD[ef.l]):'')+'</span>'
-        +(it.problem?'<span class="sub" style="display:block">'+h(it.problem)+'</span>':'')+(it.action?'<span style="display:block;font-size:15px">'+h(it.action)+'</span>':'')+(it.impact?'<span class="sub" style="display:block">Impact: '+h(it.impact)+'</span>':'')+(ef.rest?'<span class="sub" style="display:block">Effort: '+h(ef.rest)+'</span>':'')+'</span></label>';
+  const shown=ROWS.filter(passes);
+  let main='';
+  if(filtering()){
+    const list=sortRows(shown,'any');
+    main=group('matches','Matching items','Every stage is searched while a filter is on. Clear the filters to go back to the tabs.',list.slice(0,SEARCH_CAP),'Nothing matches the filters.',list.length,list.length>SEARCH_CAP?'<div class="sub">Showing the first '+SEARCH_CAP+'. Narrow the search to see the rest.</div>':'');
+  } else if(TAB==='needs'){
+    const by={merge:[],turnon:[],decide:[],approve:[]};
+    shown.forEach(function(x){ const g=needsGroup(x); if(g) by[g].push(x); });
+    NEED_GROUPS.forEach(function(g){
+      let list=sortRows(by[g[0]],g[0]), tail='';
+      if(g[0]==='approve'&&list.length>APPROVE_PEEK){ tail='<div class="row"><button type="button" class="btn" data-act="gotab" data-v="proposals">See all '+list.length+' in Proposals</button></div>'; list=list.slice(0,APPROVE_PEEK); }
+      if(by[g[0]].length) main+=group(g[0],g[1],g[2],list,'',by[g[0]].length,tail);
     });
-    if(open.length) html+='<div class="row"><button type="button" class="btn go" id="wkGo" data-act="approveweek" disabled>Approve selected</button><span class="sub">Risk is decided for you; change it on the card afterwards if you disagree.</span></div>';
-    if(covered) html+='<div class="sub">'+covered+' finding'+(covered>1?'s':'')+' from this review match items already in the queue, so they are not shown again.</div>';
-    html+='</details>';
-  } else if(REV) html+='<div class="panel sub">No weekly review yet. Run one from the Command Center.</div>';
-  body.innerHTML=html;
+    if(!main) main='<div class="panel"><b>Nothing needs you right now.</b><div class="sub">New proposals are under the Proposals tab.</div></div>';
+  } else if(TAB==='proposals'){
+    let list=sortRows(shown.filter(function(x){return inTab(x,'proposals');}),'review'), more=0; const total=list.length;
+    if(!SHOW_ALL_REVIEW&&list.length>REVIEW_CAP){ more=list.length-REVIEW_CAP; list=list.slice(0,REVIEW_CAP); }
+    main=group('review','Proposals','Not yet approved. Approve one to send it into the build flow, or snooze or close it.',list,'Nothing is waiting for your review.',total,more?'<div class="row"><button type="button" class="btn" data-act="showall">Show the other '+more+'</button></div>':'');
+    if(row) main+=weekPanel(row); else if(REV) main+='<div class="panel sub">No weekly review yet. Run one from the Command Center.</div>';
+  } else if(TAB==='progress'){
+    [['approved','Approved and queued',['approved','queued']],['building','Building',['building']],['pr_open','Built — waiting to merge',['pr_open']],['merged','Merged, going live',['merged']],['blocked','Blocked on the build',['blocked']]].forEach(function(g){
+      const list=sortRows(shown.filter(function(x){return inTab(x,'progress')&&g[2].indexOf(x._stage)>=0;}),g[0]);
+      if(list.length) main+=group(g[0],g[1],'',list);
+    });
+    if(!main) main='<div class="panel"><b>Nothing is in progress.</b><div class="sub">Approve a proposal to start one.</div></div>';
+  } else {
+    let list=sortRows(shown.filter(function(x){return x._stage==='live'||x._stage==='done'||x._stage==='dropped';}),'done'); const total=list.length;
+    if(!SHOW_ALL_DONE&&list.length>DONE_CAP) list=list.slice(0,DONE_CAP);
+    main=group('done','Done and closed','Live, finished, and closed items, newest first.',list,'Nothing is finished yet.',total,total>list.length?'<div class="row"><button type="button" class="btn" data-act="showalldone">Show all '+total+'</button></div>':'');
+    const sn=ROWS.filter(function(x){return x._group==='snoozedlist';}).sort(function(a,b){return ms(a.Snooze_Until)-ms(b.Snooze_Until);});
+    main+='<details class="panel" id="sec-snoozed"><summary>Snoozed ('+sn.length+')</summary>';
+    if(!sn.length) main+='<div class="sub">Nothing is snoozed.</div>';
+    sn.forEach(function(x){
+      const dl=Math.ceil((ms(x.Snooze_Until)-Date.now())/86400000);
+      main+='<div class="q" data-id="'+h(x.ID)+'"><b>#'+h(x.ID)+' '+h(plainImpact(x)||x.Title||'')+'</b><div class="sub">'+(x._wait?'The snooze is up. Waiting for the Optimizer to re-check it against recent builds.':(dl>0?'Comes back in '+dl+' day'+(dl>1?'s':'')+'.':'Due today.'))+'</div><div class="row"><button type="button" class="btn" data-act="wake">Bring back now</button></div></div>';
+    });
+    main+='</details>';
+  }
+  body.innerHTML='<div class="layout"><div class="main" role="tabpanel" aria-labelledby="tab-'+TAB+'">'+main+'</div><aside class="pane" id="pane" aria-label="Details of the selected item">'+(BYID[SEL]?detail(BYID[SEL],false):'<div class="empty">Select an item to see its details and controls here.</div>')+'</aside></div>';
   bulkBar();
 }
 
@@ -588,38 +698,36 @@ async function saveNoteIfChanged(box,id){
 }
 function riskWords(d){return d.risk_class==='SAFE'?'safe':'gated';}
 const ACT={
-  open:function(el,id){ SEL=(SEL===id&&!wide())?'':id; render(); if(SEL&&!wide()){ const c=document.querySelector('.card.sel'); if(c&&c.scrollIntoView) c.scrollIntoView({block:'nearest'}); } },
+  open:function(el,id){ SEL=(SEL===id&&!wide())?'':id; render(); if(SEL&&!wide()){ const c=document.querySelector('.item.sel'); if(c&&c.scrollIntoView) c.scrollIntoView({block:'nearest'}); } },
   approve:function(el,id,box){ guarded('stage'+id,el,async function(){
     await saveNoteIfChanged(box,id);
-    const sel=box&&box.querySelector('select.risk'); const risk=sel?sel.value:'AUTO';
-    await setStage(id,{stage:'approved',risk_class:risk},function(d){return 'Approved as '+riskWords(d)+(risk==='AUTO'&&d.risk_reason?' ('+d.risk_reason+')':'')+'. Tap Build now when you want it built.';});
+    const sel=box&&box.querySelector('select.risk'); const risk=sel?sel.value:'SAFE';
+    await setStage(id,{stage:'approved',risk_class:risk},function(d){return 'Approved as '+riskWords(d)+'. Tap Build now when you want it built.';});
   }); },
   buildnow:function(el,id,box){ guarded('stage'+id,el,async function(){ await saveNoteIfChanged(box,id); await setStage(id,{stage:'queued'},'Queued for the next build run.'); }); },
   'retry-build':function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'queued',note:'retry'},'Queued for the next build run.'); }); },
-  openpr:function(el,id){ const x=BYID[id]; if(x&&String(x.PR_Number||'').trim()) window.open(prUrl(x),'_blank','noopener'); else toast('This item has no PR number yet.'); },
+  merge:function(el,id){ guarded('merge'+id,el,function(){ return setStage(id,{merge_requested:true},'Merge requested. It merges within about 15 minutes if the check is still green.'); }); },
+  cancelmerge:function(el,id){ guarded('merge'+id,el,function(){ return setStage(id,{merge_requested:false},'Merge request cancelled.'); }); },
+  turnondone:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'done',note:'turned on by Brett'},'Marked as turned on.'); }); },
+  showbrief:function(el,id){ const x=BYID[id]; if(x) openModal('Build brief: '+(x.Title||''),String(x.Build_Brief||''),'The saved build brief for this item.'); },
+  tab:function(el){ TAB=el.getAttribute('data-v'); store('prop_tab',TAB); render(); },
+  gotab:function(el){ TAB=el.getAttribute('data-v'); store('prop_tab',TAB); render(); window.scrollTo(0,0); },
+  showalldone:function(){ SHOW_ALL_DONE=true; render(); },
   marklive:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'live'},'Marked live.'); }); },
   unblock:function(el,id){ const x=BYID[id]||{}; const to=(String(x.PR_Number||'').trim()&&String(x.Build_State||'')!=='pr_closed')?'pr_open':'queued';
     guarded('stage'+id,el,function(){ return setStage(id,{stage:to},to==='pr_open'?'Unblocked. Back to waiting for your merge.':'Unblocked. Queued for the next build run.'); }); },
-  toreview:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'review'},'Moved back to review.'); }); },
+  toreview:function(el,id,box){ guarded('stage'+id,el,async function(){ await saveNoteIfChanged(box,id); await setStage(id,{stage:'review'},'Sent back to review.'); }); },
   wake:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'review'},'Brought back to review.'); }); },
   snooze:function(el,id,box){
     const days=Math.round(parseFloat(((box&&box.querySelector('input.days'))||{}).value));
     if(!(days>=1&&days<=365)){ toast('Enter a snooze of 1 to 365 days.'); return; }
-    guarded('stage'+id,el,async function(){ await saveNoteIfChanged(box,id); await setStage(id,{stage:'snoozed',snooze_days:days},'Snoozed for '+days+' day'+(days>1?'s':'')+'. Find it under Snoozed.'); });
+    guarded('stage'+id,el,async function(){ await saveNoteIfChanged(box,id); await setStage(id,{stage:'snoozed',snooze_days:days},'Snoozed for '+days+' day'+(days>1?'s':'')+'. Find it under Done, then Snoozed.'); });
   },
   dropask:function(el,id,box){ const b=box&&box.querySelector('.dropbox'); if(!b)return; b.classList.toggle('on'); if(b.classList.contains('on')) b.querySelector('input').focus(); },
   drop:function(el,id,box){
     const why=String(((box&&box.querySelector('input.reason'))||{}).value||'').trim();
-    if(!why){ toast('Type a short reason first, so you can tell later why it was dropped.'); return; }
-    guarded('stage'+id,el,function(){ return setStage(id,{stage:'dropped',reason:why},'Dropped. To undo, choose Stage: Dropped and tap Back to review.'); });
-  },
-  dropbuilt:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'dropped',reason:'already built (per Optimizer flag)'},'Dropped as already built.'); }); },
-  reviewanyway:function(el,id){ REVIEW_ANYWAY[id]=1; store('prop_review_anyway',JSON.stringify(REVIEW_ANYWAY)); ROWS.forEach(function(x){x._why='';x._group=groupOf(x);}); render(); },
-  dropallbuilt:function(el){
-    const ids=ROWS.filter(function(x){return x._group==='built';}).map(function(x){return String(x.ID);});
-    if(!ids.length)return;
-    if(!el.getAttribute('data-armed')){ const old=el.textContent; el.setAttribute('data-armed','1'); el.textContent='Tap again to drop all '+ids.length; setTimeout(function(){ if(el.isConnected){ el.removeAttribute('data-armed'); el.textContent=old; } },4000); return; }
-    guarded('bulk',el,function(){ return bulkWrite(ids,{stage:'dropped',reason:'already built (per Optimizer flag)'},'dropped'); });
+    if(!why){ toast('Type a short reason first, so you can tell later why it was closed.'); return; }
+    guarded('stage'+id,el,function(){ return setStage(id,{stage:'dropped',reason:why},'Closed. To undo, choose Stage: Dropped and tap Back to review.'); });
   },
   risk:function(el,id){ const v=el.getAttribute('data-v'); guarded('risk'+id,el,function(){ return setStage(id,{risk_class:v},function(d){return 'Risk saved: '+riskWords(d)+'.';}); }); },
   pin:function(el,id){ const on=el.getAttribute('data-v')==='on'; guarded('pin'+id,el,function(){ return setStage(id,{pinned:on},on?'Pinned to the top.':'Unpinned.'); }); },
@@ -632,14 +740,14 @@ const ACT={
   bdropask:function(){ const b=document.getElementById('bulkDrop'); b.classList.toggle('on'); if(b.classList.contains('on')) document.getElementById('bulkReason').focus(); },
   bdrop:function(el){
     const why=document.getElementById('bulkReason').value.trim();
-    if(!why){ toast('Type a short reason first, so you can tell later why they were dropped.'); return; }
-    guarded('bulk',el,async function(){ await bulkWrite(Array.from(BULK),{stage:'dropped',reason:why},'dropped'); document.getElementById('bulkReason').value=''; document.getElementById('bulkDrop').classList.remove('on'); });
+    if(!why){ toast('Type a short reason first, so you can tell later why they were closed.'); return; }
+    guarded('bulk',el,async function(){ await bulkWrite(Array.from(BULK),{stage:'dropped',reason:why},'closed'); document.getElementById('bulkReason').value=''; document.getElementById('bulkDrop').classList.remove('on'); });
   },
   bclear:function(){ BULK.clear(); render(); },
   // weekly review list
   pick:function(el){ const nmax=+el.getAttribute('data-v'); document.querySelectorAll('#sec-week input.wkbox').forEach(function(cb){ const i=+cb.getAttribute('data-i'); const it=(window.__reviewOpen||[])[i]; cb.checked=nmax>=99?true:(nmax===0?false:!!(it&&(it.rank||i+1)<=nmax)); }); weekCount(); },
   approveweek:function(el){
-    const items=[]; document.querySelectorAll('#sec-week input.wkbox:checked').forEach(function(cb){ const it=(window.__reviewOpen||[])[+cb.getAttribute('data-i')]; if(it) items.push(Object.assign({},it,{risk_class:'AUTO'})); });
+    const items=[]; document.querySelectorAll('#sec-week input.wkbox:checked').forEach(function(cb){ const it=(window.__reviewOpen||[])[+cb.getAttribute('data-i')]; if(it) items.push(Object.assign({},it,{risk_class:'SAFE'})); });
     if(!items.length)return;
     guarded('week',el,async function(){
       const d=await postJSON('/ops-approve',{items:items.slice(0,20),review_ts:window.__reviewTs||''});
@@ -681,7 +789,7 @@ document.addEventListener('click',function(ev){
   const modal=document.getElementById('modal'); if(ev.target===modal){ modal.style.display='none'; return; }
   const el=ev.target.closest('[data-act]'); if(!el)return;
   const host=el.closest('[data-id]'); const id=host?host.getAttribute('data-id'):'';
-  const box=el.closest('.detail')||el.closest('.card')||host;
+  const box=el.closest('.detail')||el.closest('.item')||host;
   const fn=ACT[el.getAttribute('data-act')]; if(fn) fn(el,id,box);
 });
 document.addEventListener('change',function(ev){
