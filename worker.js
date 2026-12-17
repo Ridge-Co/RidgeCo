@@ -18726,11 +18726,15 @@ async function translateToEnglish(env, text) {
 // text unchanged on any miss so a translation outage never blanks the work order.
 // opts (optional, Sep 28 2026): { preserve:true } appends the link/PIN/amount-preservation rules,
 // { html:true } tells the model the input is HTML, { max_tokens } raises the default 600.
+// The ONE translate prompt (queue #229, Dec 16 2026): translateText and the live AI regression check (POST /selftest/ai-eval) both build it here, so the check always tests the real wording.
+function translatePromptText(text, fromLabel, toLabel, opts) {
+  const extra = (opts && opts.preserve ? ' ' + VENDOR_TRANSLATE_PRESERVE : '') + (opts && opts.html ? ' The input is HTML: keep every tag, attribute and link exactly as-is and translate only the visible text.' : '');
+  return `Translate the following from ${fromLabel} to ${toLabel}. Keep addresses, proper names, phone numbers and door/lock codes exactly as written.${extra} Return only the translation, nothing else:\n\n${text}`;
+}
 async function translateText(env, text, fromLabel, toLabel, opts) {
   if (!env.ANTHROPIC_API_KEY || !text || !String(text).trim()) return text;
   try {
-    const extra = (opts && opts.preserve ? ' ' + VENDOR_TRANSLATE_PRESERVE : '') + (opts && opts.html ? ' The input is HTML: keep every tag, attribute and link exactly as-is and translate only the visible text.' : '');
-    const { data } = await anthropicMessages(env, { model:'claude-sonnet-4-6', max_tokens:(opts && opts.max_tokens) || 600, messages:[{role:'user',content:`Translate the following from ${fromLabel} to ${toLabel}. Keep addresses, proper names, phone numbers and door/lock codes exactly as written.${extra} Return only the translation, nothing else:\n\n${text}`}] }, { source:'translateText' });
+    const { data } = await anthropicMessages(env, { model:'claude-sonnet-4-6', max_tokens:(opts && opts.max_tokens) || 600, messages:[{role:'user',content:translatePromptText(text, fromLabel, toLabel, opts)}] }, { source:'translateText' });
     return data.content?.[0]?.text?.trim() || text;
   } catch(e) { await aiFailOpenNote(env, 'translateText', e); return text; }
 }
