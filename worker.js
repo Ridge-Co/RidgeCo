@@ -283,6 +283,10 @@ const _hubWorkerCore = {
       // live vendor credentials; this lets scripts/selftest-vendor-file-view.mjs prove the
       // actual Drive byte-stream works end to end against a real logged Attachment row.
       '/selftest/vendor-file-view',
+      // Deploy-time golden-set gate (queue #57, Dec 16 2026): same pattern again - public at the router gate, but
+      // selfTestDeployGate self-verifies SELFTEST_TOKEN (503 if unset, 401 if wrong) before doing anything. Called only by
+      // .github/workflows/deploy-gate.yml after a worker.js push; returns check names and pass/fail, never data rows.
+      '/selftest/deploy-gate',
       // Weekly Open Item Report link (Aug 18 session): same pattern — public at the gate, but
       // every handler self-verifies a signed ar-report share token before doing anything.
       '/ar-report/view','/ar-report/pay-link',
@@ -934,6 +938,7 @@ const _hubWorkerCore = {
         if (path === '/wo/shared/bill')           return await woSharedBill(env, body);
         if (path === '/wo/shared/bill-extract')   return await woSharedBillExtract(env, body);
         if (path === '/selftest/invoice-extract') return await selfTestInvoiceExtract(env, body);
+        if (path === '/selftest/deploy-gate')     return await selfTestDeployGate(env, url, body);
         if (path === '/wo/shared/receipt')        return await woSharedReceipt(env, body);
         if (path === '/wo/shared/note')           return await woSharedNote(env, body);
         if (path === '/wo/shared/checklist')      return await woSharedChecklist(env, body);
@@ -23551,6 +23556,7 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^door_watchdog/, 'P2'],                 // the watchdog texts Brett itself; this row is the on-screen record
   [/^deposit_sweep_not_found/, 'P1'],
   [/^selftest/, 'P1'],
+  [/^deploy_gate/, 'P1'],                   // Dec 16 2026 (#57): the production self-test failed (or could not finish) right after a deploy; Needs Attention, never a text
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
   [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
@@ -30454,14 +30460,20 @@ async function selftestFinish(env, endpointResults, goldenResults, opts, t0) {
     catch (e) { delivery = { delivered: false, reason: 'error: ' + schedErrText(e) }; errors.push({ step: 'selftest_deliver', error: schedErrText(e) }); }
   }
   let logged = false;
-  try { logged = await selftestRecordResult(env, agg, !!opts.deliver, !!(delivery && delivery.delivered)); }
-  catch (e) { errors.push({ step: 'selftest_record', error: 'the self-test ran but its Selftest_Results history row did not save: ' + schedErrText(e) }); }
+  // queue #57: a deploy-gate run passes record:false. A Selftest_Results row from it would make the daily 7am self-test think it already ran today.
+  if (opts.record !== false) {
+    try { logged = await selftestRecordResult(env, agg, !!opts.deliver, !!(delivery && delivery.delivered)); }
+    catch (e) { errors.push({ step: 'selftest_record', error: 'the self-test ran but its Selftest_Results history row did not save: ' + schedErrText(e) }); }
+  }
+  const isDeploy = opts.trigger === 'deploy';
+  const verdict = isDeploy && typeof opts.verdictOf === 'function' ? opts.verdictOf(agg) : undefined;
   // Self-instrument (PAT-031 pattern, same as runWeeklyReview) — the selftest is itself a
   // measured job, and its OWN success reflects whether every check passed, not just whether the
   // function ran without throwing.
-  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'selftest', Skill_Or_Endpoint: 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: selftestTelemetryNotes(agg, endpointResults, opts) }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
+  const tNotes = (isDeploy ? `deploy ${opts.deployVersion || '?'} ${verdict || ''}: ` : '') + selftestTelemetryNotes(agg, endpointResults, opts);
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: isDeploy ? 'deploy_gate' : 'selftest', Skill_Or_Endpoint: isDeploy ? 'deployGate' : 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: isDeploy ? tNotes.slice(0, 400) : tNotes }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
   catch (e) { errors.push({ step: 'selftest_telemetry', error: schedErrText(e) }); }
-  return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults };
+  return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults, verdict };
 }
 
 async function selftestRun(env, opts) {
@@ -30487,21 +30499,24 @@ const SELFTEST_PROGRESS_KEY = 'selftest_progress';
 // The Notes on that row now name the slice count, summed check time and slowest three checks (queue #271).
 const SELFTEST_SLICE_MS = 30 * 1000;
 const SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;   // do not START the golden checks with less than this left in the slice
-async function selftestReadProgress(env) {
-  const raw = schedCell(await schedReadConfigRows(env, true), SELFTEST_PROGRESS_KEY).trim();   // fresh read: sheetsRequest caches tab reads
+async function selftestReadProgress(env, key) {
+  key = key || SELFTEST_PROGRESS_KEY;   // queue #57: the deploy gate passes its own key; the daily run passes none and is unchanged
+  const raw = schedCell(await schedReadConfigRows(env, true), key).trim();   // fresh read: sheetsRequest caches tab reads
   if (!raw) return null;
   try { return JSON.parse(raw); }
-  catch (e) { throw new Error(`Config row ${SELFTEST_PROGRESS_KEY} is not valid JSON (${schedErrText(e)}); delete that row to restart today's self-test`); }
+  catch (e) { throw new Error(`Config row ${key} is not valid JSON (${schedErrText(e)}); delete that row to restart the self-test`); }
 }
-async function selftestWriteProgress(env, prog) {
+async function selftestWriteProgress(env, prog, key) {
+  key = key || SELFTEST_PROGRESS_KEY;
   const value = JSON.stringify(prog);
   const rows = await schedReadConfigRows(env, true);
-  const idx = schedFindRow(rows, SELFTEST_PROGRESS_KEY);
+  const idx = schedFindRow(rows, key);
   if (idx >= 0) await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: [{ range: `Config!B${idx + 1}`, values: [[value]] }] });
-  else await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [[SELFTEST_PROGRESS_KEY, value]] });
-  if (schedCell(await schedReadConfigRows(env, true), SELFTEST_PROGRESS_KEY) !== value) throw new Error('the self-test progress write did not land (the Config cell does not hold what was written)');
+  else await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [[key, value]] });
+  if (schedCell(await schedReadConfigRows(env, true), key) !== value) throw new Error('the self-test progress write did not land (the Config cell does not hold what was written)');
 }
 // opts (tests): sliceMs, checks, runOne(check), golden(), now(), progress { read, write }
+// opts.finish (queue #57, deploy gate): extra options for selftestFinish, merged over the daily defaults. Absent = the daily run, unchanged.
 async function selftestRunSlice(env, today, opts) {
   opts = opts || {};
   const now = opts.now || (() => Date.now());
@@ -30527,11 +30542,104 @@ async function selftestRunSlice(env, today, opts) {
     }
     prog.golden = await (opts.golden ? opts.golden() : selftestRunGoldenChecks(env));
   }
-  const res = await selftestFinish(env, prog.endpoint, prog.golden, { deliver: true, trigger: 'cron', slices: prog.slices, lastSliceMs: now() - t0 }, t0);
+  const res = await selftestFinish(env, prog.endpoint, prog.golden, Object.assign({ deliver: true, trigger: 'cron', slices: prog.slices, lastSliceMs: now() - t0 }, opts.finish || {}), t0);
   prog.complete = true; prog.finished = new Date(now()).toISOString(); prog.summary = { total: res.total, passed: res.passed, failed: res.failed };
+  if (res.verdict) prog.summary.verdict = res.verdict;   // deploy gate only
   try { await write(prog); }
   catch (e) { res.errors.push({ step: 'selftest_progress', error: 'finished, but could not mark today as done (it may run again): ' + schedErrText(e) }); }
   return res;
+}
+
+// ── Deploy-time golden-set gate (queue #57, Dec 16 2026) ─────────────────────────────────────────────────
+// After worker.js reaches main and Cloudflare deploys it, .github/workflows/deploy-gate.yml calls POST /selftest/deploy-gate until the
+// whole self-test (the same endpoint + golden checks the daily run uses) has run against the NEW code. It records ONE Deploy_Gate_Log row
+// and ONE Ops_Telemetry row (Job_Type deploy_gate; Success FALSE reaches Needs Attention through the failure ledger). It NEVER writes
+// Selftest_Results (that would make the daily 7am run think it already ran) and NEVER emails the daily digest. Its progress lives in
+// its own Config row so it cannot corrupt the daily run's slices. Read-only against production data; it only appends to its own new tab.
+const DEPLOY_GATE_PROGRESS_KEY = 'deploy_gate_progress';
+const DEPLOY_GATE_TAB = 'Deploy_Gate_Log';
+const DEPLOY_GATE_COLS = ['ID', 'Timestamp', 'Version', 'Version_ID', 'Deployed_At', 'Commit', 'Verdict', 'Total_Checks', 'Passed', 'Failed', 'Failures_JSON', 'Run_URL', 'Notes'];
+const DEPLOY_GATE_RETRY_WAIT_MS = 3000;
+const DEPLOY_GATE_REASON_MAX = 200;
+// PURE. Google Sheets quota / 429 / timeout trouble is "could not tell", not a regression (gate C5: UNKNOWN on purpose).
+function deployGateIsTransient(reason) {
+  return /quota|\b429\b|rate.?limit|too many requests|resource.?exhausted|time[ds]?[ -]?out|timeout/i.test(String(reason == null ? '' : reason));
+}
+// PURE. GREEN = nothing failed; UNKNOWN = it failed ONLY for transient reasons (after the retry); RED = a real failure.
+function deployGateVerdict(agg) {
+  const failures = (agg && agg.failures) || [];
+  if (!failures.length) return 'GREEN';
+  return failures.every(f => deployGateIsTransient(f && f.reason)) ? 'UNKNOWN' : 'RED';
+}
+// PURE. Names + short reasons only (no rows of tenant / owner / vendor data).
+function deployGateShortFailures(failures) {
+  return (failures || []).map(f => ({ name: String((f && f.name) || '?'), reason: String((f && f.reason) || '').slice(0, DEPLOY_GATE_REASON_MAX) }));
+}
+// Appends ONE row to the new, isolated Deploy_Gate_Log tab. THROWS on failure (the caller surfaces it; nothing is swallowed).
+async function deployGateRecord(env, rec) {
+  await ensureTab(env, DEPLOY_GATE_TAB, DEPLOY_GATE_COLS);
+  await ensureColumns(env, DEPLOY_GATE_TAB, DEPLOY_GATE_COLS);
+  await addRow(env, DEPLOY_GATE_TAB, {
+    Timestamp: new Date().toISOString(), Version: rec.version || '', Version_ID: rec.version_id || '', Deployed_At: rec.deployed_at || '',
+    Commit: rec.commit || '', Verdict: rec.verdict, Total_Checks: String(rec.total), Passed: String(rec.passed), Failed: String(rec.failed),
+    Failures_JSON: JSON.stringify(deployGateShortFailures(rec.failures)), Run_URL: rec.run_url || '', Notes: rec.notes || '',
+  });
+  return true;
+}
+// POST /selftest/deploy-gate?token=...  body { run_key, commit?, run_url? }. One call = one slice (about 30 s); the caller repeats until
+// the answer is not `partial`. hooks (tests only): read, write, slice (extra selftestRunSlice opts), record, sleep.
+async function selfTestDeployGate(env, url, body, hooks) {
+  hooks = hooks || {};
+  const want = env.SELFTEST_TOKEN;
+  if (!want) return json({ error: 'SELFTEST_TOKEN not configured on this Worker', configured: false }, 503);
+  const got = url.searchParams.get('token') || '';
+  let diff = got.length ^ want.length;
+  for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
+  if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  body = body || {};
+  const runKey = String(body.run_key == null ? '' : body.run_key).trim();
+  if (!/^[A-Za-z0-9_-]{1,40}$/.test(runKey)) return json({ error: 'run_key required (the GitHub run id)' }, 400);
+  const ver = buildVersion(env);
+  const sleep = hooks.sleep || ((ms) => new Promise(r => setTimeout(r, ms)));
+  const rawRead = hooks.read || (() => selftestReadProgress(env, DEPLOY_GATE_PROGRESS_KEY));
+  const rawWrite = hooks.write || ((p) => selftestWriteProgress(env, p, DEPLOY_GATE_PROGRESS_KEY));
+  const stored = await rawRead();   // a read failure throws -> 500, never a silent pass
+  // A NEWER run (higher GitHub run id) already owns the progress row for this deploy: this older run steps aside and the caller exits neutral.
+  if (stored && String(stored.date) !== runKey && Number(runKey) < Number(stored.date) && (!stored.version_id || !ver.version_id || stored.version_id === ver.version_id)) {
+    return json({ ok: true, superseded: true, run_key: runKey, newer_run_key: String(stored.date) });
+  }
+  // A different deployed version than the one the stored progress was started on = the code under test changed: start fresh.
+  const read = async () => { const p = await rawRead(); return (p && p.version_id && ver.version_id && p.version_id !== ver.version_id) ? null : p; };
+  const write = (p) => { p.version_id = ver.version_id; p.version = ver.version; p.commit = String(body.commit || '').slice(0, 64); return rawWrite(p); };
+  const runOne = async (c) => {
+    let r = await selftestRunOneEndpointCheck(env, c);
+    if (!r.ok && deployGateIsTransient(r.reason)) { await sleep(DEPLOY_GATE_RETRY_WAIT_MS); r = Object.assign(await selftestRunOneEndpointCheck(env, c), { retried: true }); }   // retry just that one check
+    return r;
+  };
+  const golden = async () => {
+    const first = await selftestRunGoldenChecks(env);
+    if (!first.some(r => !r.ok && deployGateIsTransient(r.reason))) return first;
+    await sleep(DEPLOY_GATE_RETRY_WAIT_MS);
+    const second = await selftestRunGoldenChecks(env);
+    return first.map(r => (!r.ok && deployGateIsTransient(r.reason)) ? (second.find(x => x.name === r.name) || r) : r);   // retry only the transient ones
+  };
+  const res = await selftestRunSlice(env, runKey, Object.assign({
+    progress: { read, write }, runOne, golden,
+    finish: { deliver: false, trigger: 'deploy', record: false, verdictOf: deployGateVerdict, deployVersion: ver.version },
+  }, hooks.slice || {}));
+  if (res.partial) return json({ ok: true, partial: true, run_key: runKey, progress: res.progress });
+  if (res.skipped) { const p = await read(); return json({ ok: true, skipped: true, run_key: runKey, reason: res.reason, verdict: (p && p.summary && p.summary.verdict) || null }); }
+  const errors = (res.errors || []).slice();
+  const failures = deployGateShortFailures(res.failures);
+  const verdict = res.verdict || deployGateVerdict({ failures });
+  try {
+    await (hooks.record || deployGateRecord)(env, {
+      version: ver.version, version_id: ver.version_id, deployed_at: ver.deployed_at, commit: String(body.commit || '').slice(0, 64), verdict,
+      total: res.total, passed: res.passed, failed: res.failed, failures, run_url: String(body.run_url || '').slice(0, 300),
+      notes: verdict === 'UNKNOWN' ? 'only Google Sheets quota / timeout trouble; re-run from the Actions tab' : '',
+    });
+  } catch (e) { errors.push({ step: 'deploy_gate_record', error: 'the gate ran but its Deploy_Gate_Log row did not save: ' + schedErrText(e) }); }
+  return json({ ok: errors.length === 0, total: res.total, passed: res.passed, failed: res.failed, failures, version: ver.version, version_id: ver.version_id, verdict, errors }, errors.length ? 500 : 200);
 }
 
 // POST /selftest {deliver?} — auto-verification pass, on demand. Gated EXACTLY like /ops-review:
