@@ -29740,7 +29740,18 @@ function queueStagePlan(row, req, ctx) {
     if (pv !== null && typeof pv === 'object') pv = JSON.stringify(pv);
     if (typeof pv !== 'string') return bad(400, 'pr_verdict must be JSON');
     pv = pv.trim();
-    if (pv) { try { JSON.parse(pv); } catch (e) { return bad(400, 'pr_verdict must be valid JSON'); } }
+    if (pv) {
+      let pj; try { pj = JSON.parse(pv); } catch (e) { return bad(400, 'pr_verdict must be valid JSON'); }
+      // pinned shape: { verdict: ready|needs_update|conflicts|replaced|needs_check, reason, head, files: [..], main_shas: {file: sha} (or a list), at }
+      const shapeErr = (!pj || typeof pj !== 'object' || Array.isArray(pj)) ? 'an object'
+        : !['ready', 'needs_update', 'conflicts', 'replaced', 'needs_check'].includes(pj.verdict) ? 'verdict (ready, needs_update, conflicts, replaced or needs_check)'
+        : (typeof pj.reason !== 'string' || !pj.reason.trim()) ? 'reason (plain words)'
+        : (typeof pj.head !== 'string' || !pj.head.trim()) ? 'head (the PR head commit)'
+        : !Array.isArray(pj.files) ? 'files (a list)'
+        : (!pj.main_shas || typeof pj.main_shas !== 'object') ? 'main_shas (file to commit)'
+        : (typeof pj.at !== 'string' || !Number.isFinite(Date.parse(pj.at))) ? 'at (a date and time)' : '';
+      if (shapeErr) return bad(400, 'pr_verdict must be { verdict, reason, head, files, main_shas, at }: bad ' + shapeErr);
+    }
     if (pv.length > 4000) return bad(400, 'pr_verdict is too long (4000 characters at most)');
     if (String(row.PR_Verdict || '') !== pv) { fields.PR_Verdict = pv; notes.push('pr_verdict ' + (pv ? 'set' : 'cleared')); }
   }
