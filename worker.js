@@ -29954,6 +29954,17 @@ async function opsQueueRiskCheck(env, body) {
   const verdict = queueRiskGuard({ files, diff: b.diff, label: b.label, truncated });
   const out = Object.assign({ ok: true, pr_number: prn || undefined, files_checked: files.length }, verdict);
   if (b.title !== undefined || b.text !== undefined) out.text_check = queueRiskGuardText(String(b.title || '') + ' ' + String(b.text || ''));
+  // Queue v3: with `id` (a queue row) a GATED answer is written to the row (Risk_Class GATED + Risk_Reason in plain words). It only ever tightens: a SAFE answer writes nothing.
+  if (b.id !== undefined && verdict.risk === 'GATED') {
+    try {
+      await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
+      await updateRow(env, OPS_QUEUE_TAB, String(b.id), { Risk_Class: 'GATED', Risk_Reason: String(verdict.plain || verdict.reason || '').slice(0, 300) });
+      out.row_updated = true;
+    } catch (e) {
+      out.row_updated = false; out.row_error = String((e && e.message) || e).slice(0, 200);
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_risk_reason_write', ref: 'queue#' + String(b.id), severity: 'P2', message: 'The built-change check said GATED for queue row #' + String(b.id) + ' but saving the reason failed: ' + out.row_error });
+    }
+  }
   return json(out);
 }
 
