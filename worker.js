@@ -29637,7 +29637,7 @@ function queueRiskGuard(input) {
     return cl.some(t => get.test(t)) ? (cl.find(t => setAdmin.test(t)) || '') : '';
   };
   const test1 = (re, text) => { const m = re.exec(text); return m ? m[0] : ''; };
-  const hits = (rule, lines, html) => {
+  const hits = (rule, lines, html, name) => {
     const raw = codeLines(lines, html).join('\n'), bare = blankStrings(raw);
     let m = rule.diff ? test1(rule.diff, raw) : '';
     if (m) return m;
