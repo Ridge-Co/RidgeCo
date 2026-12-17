@@ -29653,9 +29653,9 @@ function queueRiskGuard(input) {
     const hasPatch = typeof f.patch === 'string';
     for (const rule of QUEUE_RISK_RULES) {
       if (rule.path.test(name)) add(rule, 'file ' + name);
-      else if (hasPatch) { const m = hits(rule, changedOf(f.patch), isHtml(name)); if (m) add(rule, 'changed lines in ' + name, m); }
+      else if (hasPatch) { const m = hits(rule, changedOf(f.patch), isHtml(name), name); if (m) add(rule, 'changed lines in ' + name, m); }
     }
-    if (hasPatch && name === 'worker.js') { const r = routeLine(changedOf(f.patch)); if (r) add(QUEUE_RISK_RULES.find(x => x.key === 'auth'), 'changed lines in worker.js', r.slice(0, 40)); }
+    if (hasPatch && name === 'worker.js') { const r = routeLine(changedOf(f.patch)) || bypassLine(changedOf(f.patch)); if (r) add(QUEUE_RISK_RULES.find(x => x.key === 'auth'), 'changed lines in worker.js', r.slice(0, 40)); }
     if (!hasPatch && !f.patch_missing && isCode(name)) reasons.push({ rule: 'unreadable', why: 'the change to ' + name + ' was not given, so it cannot be cleared', plain: 'could not read the change to ' + name, where: 'no diff given', match: '' });
   }
   if (String(inp.diff || '').trim()) {
