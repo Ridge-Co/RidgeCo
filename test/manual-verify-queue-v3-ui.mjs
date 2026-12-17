@@ -126,7 +126,7 @@ const counts = (page) => page.locator('.layout .main .grp .count').allTextConten
     const kinds = await page.locator('.layout .main .item .chip.kind').allTextContents();
     ok(kinds.includes('Proposal') && kinds.includes('Approved brief (not built)') && kinds.includes('Plan waiting on your OK') && kinds.includes('Branch without a PR'), 'kind labels are plain words: ' + [...new Set(kinds)].join(' / '));
     await tab(page, 'progress', true);
-    ok((await page.locator('.layout .main .item').evaluateAll(els => els.map(e => e.dataset.id).sort().join())) === '103,104,105,106,108,109,117,118,119,121,122', 'In progress holds approved, queued, building, PR open and merged rows');
+    ok((await page.locator('.layout .main .item').evaluateAll(els => els.map(e => e.dataset.id).sort().join())) === '103,104,105,106,108,109,117,118,119,121,122,123', 'In progress holds approved, queued, building, PR open and merged rows');
     ok((await page.locator('.layout .main .item .chip.kind').allTextContents()).includes('Built — waiting to merge') && (await page.locator('.layout .main .item .chip.kind').allTextContents()).includes('Merged but not switched on'), 'Built and Merged-but-not-on kind labels show');
     await tab(page, 'done', true);
     ok((await page.locator('.layout .main .item').evaluateAll(els => els.map(e => e.dataset.id).sort().join())) === '110,111,113', 'Done holds live, done and closed rows');
