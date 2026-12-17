@@ -359,7 +359,7 @@ for (const t of ['Fix the QuickBooks sync', 'Wrong invoice total', 'Let owners p
 eq(L.queueResolveRisk('SAFE', { title: 'Wrong invoice total' }).risk, 'SAFE', 'an explicit SAFE is kept (the file check is the hard gate)');
 eq(L.queueResolveRisk('AUTO', { title: 'Wrong invoice total' }).risk, 'SAFE', 'AUTO is SAFE whatever the wording says (Queue v3)');
 eq(L.queueResolveRisk('AUTO', { Title: 'Wider cards on the proposals page', Problem: 'Cards are narrow' }).reason, 'default safe', 'AUTO reason is "default safe"');
-eq([L.queueResolveRisk('', {}).risk, L.queueResolveRisk('safe-ish', {}).risk, L.queueResolveRisk(undefined, {}).risk, L.queueResolveRisk('GATED', {}).risk], ['GATED', 'GATED', 'GATED', 'GATED'], 'anything that is not exactly SAFE or AUTO is GATED');
+eq([L.queueResolveRisk('', {}).risk, L.queueResolveRisk(undefined, {}).risk, L.queueResolveRisk('GATED', {}).risk, L.queueResolveRisk('safe-ish', {}).risk], ['SAFE', 'SAFE', 'GATED', 'GATED'], 'blank is SAFE; an explicit GATED and anything misspelt stay GATED');
 ok(/queueResolveRisk\(it\.risk_class \|\| it\.riskClass, it\)\.risk/.test(grab('opsApprove')), 'opsApprove uses the same resolver (AUTO from the weekly review list)');
 // endpoint
 reset([]);
