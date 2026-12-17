@@ -30473,7 +30473,7 @@ async function selftestFinish(env, endpointResults, goldenResults, opts, t0) {
   const tNotes = (isDeploy ? `deploy ${opts.deployVersion || '?'} ${verdict || ''}: ` : '') + selftestTelemetryNotes(agg, endpointResults, opts);
   try { await logTelemetry(env, { Source: 'worker', Job_Type: isDeploy ? 'deploy_gate' : 'selftest', Skill_Or_Endpoint: isDeploy ? 'deployGate' : 'selftestRun', Success: agg.failed === 0 ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: isDeploy ? tNotes.slice(0, 400) : tNotes }); }   // Oct 21 2026: name the failing checks so Needs Attention says WHAT failed
   catch (e) { errors.push({ step: 'selftest_telemetry', error: schedErrText(e) }); }
-  return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults };
+  return { ok: true, total: agg.total, passed: agg.passed, failed: agg.failed, failures: agg.failures, digest: digestText, delivery, logged, errors, endpoint_results: endpointResults, golden_results: goldenResults, verdict };
 }
 
 async function selftestRun(env, opts) {
