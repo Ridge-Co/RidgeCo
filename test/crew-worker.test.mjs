@@ -80,6 +80,25 @@ t('crew store missing -> old page still works and does not forward', noStore.sta
 const cleanerHtml = fs.readFileSync(new URL('../cleaner.html', import.meta.url), 'utf8');
 t('cleaner.html forwards only on crew_page, and never with ?stay=1', /crew_page/.test(cleanerHtml) && /stay/.test(cleanerHtml) && /crew\/\?k=/.test(cleanerHtml));
 
+// 6b. stock (Phase 1b): a tap goes through the link check; a critical item turning red texts Brett once; red items reach the shopping list once
+await admin('POST', 'location/save', { site_id: cabin, name: 'Cleaning closet', kind: 'other', contents: 'Bin 3' });
+const seeded = await admin('POST', 'item/bulk', { site_id: cabin, items: [{ name: 'Toilet paper', unit_label: 'rolls', reorder_at: 6, full: 18, critical: true, restock: '3 fresh rolls in each bathroom TP basket', backup: 'Cleaning closet' }, { name: 'Test sugar', reorder_at: 1, full: 3 }] });
+t('items seeded through the Worker', seeded.status === 200 && seeded.j.added === 2, seeded.j);
+const tpId = seeded.j.state.items.find(i => i.name === 'Toilet paper').id, sugarId = seeded.j.state.items.find(i => i.name === 'Test sugar').id;
+const pg2 = await go(env, 'GET', '/crew/c/page?k=' + ANN_TOKEN);
+t('page carries the item with its restock standard', pg2.j.sites[0].items.some(i => i.name === 'Toilet paper' && /3 fresh rolls/.test(i.restock)));
+t('stock tap with a made-up link refused', (await go(env, 'POST', '/crew/c/stock', { body: { k: 'nopeNopeNopeNopeNopeNopeNope', site_id: cabin, item_id: tpId, action: 'count', value: 3 } })).status === 404);
+const tw0 = twilioPosts().length;
+const c1 = await go(env, 'POST', '/crew/c/stock', { body: { k: ANN_TOKEN, site_id: cabin, item_id: tpId, action: 'count', value: 7 } });
+t('count 7 saved, not red, no text', c1.status === 200 && c1.j.item.count === 7 && !c1.j.item.red && twilioPosts().length === tw0, c1.j);
+const c2 = await go(env, 'POST', '/crew/c/stock', { body: { k: ANN_TOKEN, site_id: cabin, item_id: tpId, action: 'refill' } });
+t('refill -> 6 -> red -> ONE text to Brett', c2.j.item.count === 6 && c2.j.item.red && twilioPosts().length === tw0 + 1 && /Toilet paper/.test(decodeURIComponent(twilioPosts().slice(-1)[0].body.replace(/\+/g, ' '))), c2.j);
+t('the alert text is not sent back to the phone', !('alert' in c2.j));
+await go(env, 'POST', '/crew/c/stock', { body: { k: ANN_TOKEN, site_id: cabin, item_id: tpId, action: 'refill' } });
+t('still red -> no second text', twilioPosts().length === tw0 + 1);
+await go(env, 'POST', '/crew/c/stock', { body: { k: ANN_TOKEN, site_id: cabin, item_id: sugarId, action: 'count', value: 0 } });
+t('a non-critical item going red sends no text', twilioPosts().length === tw0 + 1);
+
 // 7. a rotated cleaning link stops opening the crew page
 await go(env, 'POST', '/str/admin/cleaner/new-link', { headers: { 'X-Auth-Token': SECRET }, body: { id: 'C1' } });
 t('old cleaning link no longer opens the crew page', (await go(env, 'GET', '/crew/c/page?k=' + ANN_TOKEN)).status === 404);
