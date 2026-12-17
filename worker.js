@@ -29752,7 +29752,7 @@ function queueStagePlan(row, req, ctx) {
       set('Status', String(row.Status || '') === 'prepared' ? 'prepared' : 'greenlit'); set('Build_State', ''); set('Snooze_Until', ''); clearBlock();
       if (!['approved', 'queued'].includes(from)) freshPr();
       if (['review', 'snoozed', 'dropped'].includes(from)) { set('Approved_By', actor); notes.push('approved'); }
-      if (!String(row.Risk_Class || '').trim() && fields.Risk_Class === undefined) { set('Risk_Class', 'GATED'); risk = 'GATED'; notes.push('risk GATED (none was chosen)'); }
+      if (!String(row.Risk_Class || '').trim() && fields.Risk_Class === undefined) { set('Risk_Class', 'SAFE'); risk = 'SAFE'; riskReason = 'default safe'; notes.push('risk SAFE (default; the check on the built change can still gate it)'); }
       if (to === 'queued') set('Pinned', 'TRUE');
     } else if (to === 'building') {
       set('Status', 'building'); set('Build_State', 'building'); set('Snooze_Until', ''); clearBlock();
