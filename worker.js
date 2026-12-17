@@ -29979,12 +29979,19 @@ async function opsQueueRiskCheck(env, body) {
   const verdict = queueRiskGuard({ files, diff: b.diff, label: b.label, truncated });
   const out = Object.assign({ ok: true, pr_number: prn || undefined, files_checked: files.length }, verdict);
   if (b.title !== undefined || b.text !== undefined) out.text_check = queueRiskGuardText(String(b.title || '') + ' ' + String(b.text || ''));
-  // Queue v3: with `id` (a queue row) a GATED answer is written to the row (Risk_Class GATED + Risk_Reason in plain words). It only ever tightens: a SAFE answer writes nothing.
-  if (b.id !== undefined && verdict.risk === 'GATED') {
+  // Queue v3: with `id` (a queue row) the guard writes to the row. A GATED answer sets Risk_Class GATED + Risk_Reason (plain words); it only ever tightens.
+  // Risk_Checked_At is stamped only when the Hub read the PR files itself (pr_number, no caller-supplied files or diff) and the row's own PR matches, so a caller cannot stamp a row "checked" with a diff it wrote.
+  if (b.id !== undefined) {
+    const own = !!prn && !Array.isArray(b.files) && !(b.diff !== undefined && String(b.diff).trim());
     try {
       await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
-      await updateRow(env, OPS_QUEUE_TAB, String(b.id), { Risk_Class: 'GATED', Risk_Reason: String(verdict.plain || verdict.reason || '').slice(0, 300) });
-      out.row_updated = true;
+      const upd = {};
+      let stamp = own;
+      if (own) { const qr = (await fetchTab(env, OPS_QUEUE_TAB)).find(r => String(r.ID) === String(b.id)); if (!qr || (String(qr.PR_Number || '').trim() && String(qr.PR_Number).trim() !== String(prn))) stamp = false; }
+      if (verdict.risk === 'GATED') { upd.Risk_Class = 'GATED'; upd.Risk_Reason = String(verdict.plain || verdict.reason || '').slice(0, 300); }
+      if (stamp) upd.Risk_Checked_At = new Date().toISOString();
+      if (Object.keys(upd).length) await updateRow(env, OPS_QUEUE_TAB, String(b.id), upd);
+      out.row_updated = Object.keys(upd).length > 0; out.risk_checked_stamped = stamp;
     } catch (e) {
       out.row_updated = false; out.row_error = String((e && e.message) || e).slice(0, 200);
       await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_risk_reason_write', ref: 'queue#' + String(b.id), severity: 'P2', message: 'The built-change check said GATED for queue row #' + String(b.id) + ' but saving the reason failed: ' + out.row_error });
