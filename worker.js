@@ -23722,6 +23722,7 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^failure_ledger/, 'P1'],
   [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
   [/^asset_recall_check/, 'P2'],           // Dec 11 2026 (#257): CPSC could not be reached for some brands; they are retried next run
+  [/^crew_daily_summary/, 'P2'],          // Dec 17 2026: the 6 PM crew email failed; nothing is lost (items stay unsent and go out next run)
   [/^watch_pipeline/, 'P1'],                // Nov 29 2026 (#239): idea pipeline went quiet; shows on Needs Attention, never texts
   [/^insp_billing_money/, 'P0'],            // Oct 22 2026: a failed QuickBooks invoice / email / stamp on inspection billing is money
   [/^insp_billing_write/, 'P1'],            // Oct 22 2026: a failed customer-config / work-order-number write
