@@ -269,8 +269,9 @@ export class CrewStore {
       if (b.id && !ex) this.fail('not_found', 'Site not found.', 404);
       if (strp && this.one('SELECT id FROM sites WHERE str_property = ? AND id != ?', strp, id)) this.fail('bad_value', 'Another site is already linked to that cleaning schedule.');
       const wdn = clip(b.work_day_note, 2000);
-      if (ex) this.run('UPDATE sites SET name = ?, short = ?, str_property = ?, work_day_note = ?, active = ?, sort = ?, updated = ? WHERE id = ?', name, clip(b.short, 30) || name, strp || null, wdn, b.active === false ? 0 : 1, Number(b.sort) || 0, now, id);
-      else this.run('INSERT INTO sites (id, name, short, str_property, work_day_note, active, sort, created, updated) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)', id, name, clip(b.short, 30) || name, strp || null, wdn, Number(b.sort) || 0, now, now);
+      const shop = b.shop_list === undefined && ex ? (ex.shop_list || '') : clip(b.shop_list, 60);   // the Tasks-app list red items go to (blank = <short name> Shopping)
+      if (ex) this.run('UPDATE sites SET name = ?, short = ?, str_property = ?, work_day_note = ?, shop_list = ?, active = ?, sort = ?, updated = ? WHERE id = ?', name, clip(b.short, 30) || name, strp || null, wdn, shop, b.active === false ? 0 : 1, Number(b.sort) || 0, now, id);
+      else this.run('INSERT INTO sites (id, name, short, str_property, work_day_note, shop_list, active, sort, created, updated) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)', id, name, clip(b.short, 30) || name, strp || null, wdn, shop, Number(b.sort) || 0, now, now);
       this.event('admin_change', { site_id: id, text: (ex ? 'Site updated: ' : 'New site: ') + name });
       return { ok: true, id, state: this.adminState() };
     }
