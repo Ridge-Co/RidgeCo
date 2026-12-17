@@ -207,7 +207,7 @@ function siteForm(s){
     field('s-note', 'Work-day list (shown on “no guests since last clean” days)', s.work_day_note, { multiline: true, rows: 7, hint: 'One job per line, most important first. Until the deep-clean and task lists arrive, this is the list the crew works from.' }) +
     (s.id ? '<label class="check"><input type="checkbox" id="s-active"' + (s.active ? ' checked' : '') + '> Show this place on crew pages</label>' : ''),
     s.id ? 'Save' : 'Add place',
-    function(body){ return api('POST', '/crew/admin/site/save', { id: s.id || undefined, name: val(body, 's-name'), short: val(body, 's-short'), str_property: val(body, 's-str') ? (D.str_property || 'milam-ridge') : '', work_day_note: val(body, 's-note'), active: s.id ? val(body, 's-active') : true }).then(function(j){ after(j, 'Saved.'); }); });
+    function(body){ return api('POST', '/crew/admin/site/save', { id: s.id || undefined, name: val(body, 's-name'), short: val(body, 's-short'), str_property: val(body, 's-str') ? (D.str_property || 'milam-ridge') : '', work_day_note: val(body, 's-note'), shop_list: val(body, 's-shop'), active: s.id ? val(body, 's-active') : true }).then(function(j){ after(j, 'Saved.'); }); });
 }
 
 // ── Where things are + codes ──
