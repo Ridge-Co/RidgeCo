@@ -28378,7 +28378,9 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   // Risk_Checked_At = when the built-change check last ran for this row (stamped only by risk-check on the Hub's own read of the PR). Risk_Checked_Head = the PR head commit that was checked (the check is stale once the head moves or PR_Number changes). Blank = never checked = GATED for any automated merge.
   'Risk_Reason','Risk_Checked_At','Risk_Checked_Head',
   // Queue v3 (C): Brief_Path = where a brief written outside the queue lives ("project: claude/x.md" or "repo: context/X.md"), stored for dedupe and shown nowhere yet.
-  'Brief_Path'];
+  'Brief_Path',
+  // Filed_By = who put the row in the queue without Brett approving it ('pr-scout' for PR rows), so a token can never push such a row into the build lane.
+  'Filed_By'];
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
