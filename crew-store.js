@@ -270,8 +270,16 @@ export class CrewStore {
       if (strp && this.one('SELECT id FROM sites WHERE str_property = ? AND id != ?', strp, id)) this.fail('bad_value', 'Another site is already linked to that cleaning schedule.');
       const wdn = clip(b.work_day_note, 2000);
       const shop = b.shop_list === undefined && ex ? (ex.shop_list || '') : clip(b.shop_list, 60);   // the Tasks-app list red items go to (blank = <short name> Shopping)
-      if (ex) this.run('UPDATE sites SET name = ?, short = ?, str_property = ?, work_day_note = ?, shop_list = ?, active = ?, sort = ?, updated = ? WHERE id = ?', name, clip(b.short, 30) || name, strp || null, wdn, shop, b.active === false ? 0 : 1, Number(b.sort) || 0, now, id);
-      else this.run('INSERT INTO sites (id, name, short, str_property, work_day_note, shop_list, active, sort, created, updated) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)', id, name, clip(b.short, 30) || name, strp || null, wdn, shop, Number(b.sort) || 0, now, now);
+      // Who carries the deep-clean area on their visits (Pack 14: only Gina at the cabin). Blank = leave as it is; only people assigned to this place can be on it.
+      let deepPeople = ex ? (ex.deep_people || '[]') : '[]';
+      if (b.deep_people !== undefined) {
+        const ids = [...new Set((Array.isArray(b.deep_people) ? b.deep_people : []).map(x => String(x)))];
+        const ok = new Set(this.q('SELECT person_id FROM assignments WHERE site_id = ?', id).map(r => r.person_id));
+        const bad = ids.find(x => !ok.has(x)); if (bad) this.fail('bad_value', 'Only people assigned to this place can do its deep clean.');
+        deepPeople = JSON.stringify(ids);
+      }
+      if (ex) this.run('UPDATE sites SET name = ?, short = ?, str_property = ?, work_day_note = ?, shop_list = ?, deep_people = ?, active = ?, sort = ?, updated = ? WHERE id = ?', name, clip(b.short, 30) || name, strp || null, wdn, shop, deepPeople, b.active === false ? 0 : 1, Number(b.sort) || 0, now, id);
+      else this.run('INSERT INTO sites (id, name, short, str_property, work_day_note, shop_list, deep_people, active, sort, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)', id, name, clip(b.short, 30) || name, strp || null, wdn, shop, deepPeople, Number(b.sort) || 0, now, now);
       this.event('admin_change', { site_id: id, text: (ex ? 'Site updated: ' : 'New site: ') + name });
       return { ok: true, id, state: this.adminState() };
     }
