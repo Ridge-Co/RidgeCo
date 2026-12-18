@@ -114,7 +114,7 @@ ok(p.ok || p.noop, 'clearing a tap that is not there is harmless');
   ok(r.queued === 1 && added.length === 1, 'a new PR lands');
   const a = added[0];
   ok(a.Stage === 'pr_open' && a.Status === 'done' && a.Build_State === 'pr_open' && a.Kind === 'pr' && a.PR_Number === '771', 'at pr_open, Kind pr, PR number kept');
-  ok(a.Risk_Class === '' && a.Approved_By === 'pr-scout' && a.Plain_Impact === 'Merge button works', 'unchecked (blank risk), not approved, Plain_Impact from the item');
+  ok(a.Risk_Class === '' && a.Approved_By === '' && a.Filed_By === 'pr-scout' && a.Plain_Impact === 'Merge button works', 'unchecked (blank risk), Approved_By blank, Filed_By pr-scout, Plain_Impact from the item');
   eq(L.queueStageOf(a, NOW), 'pr_open', 'queueStageOf agrees it is pr_open');
   r = await go([{ kind: 'pr', pr_number: 700, title: 'dup by number' }]);
   ok(r.queued === 0 && r.skipped_duplicates.length === 1 && r.skipped_duplicates[0].duplicate_of === '12', 'skipped when ANY row (even done) has that PR number');
