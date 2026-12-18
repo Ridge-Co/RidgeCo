@@ -28655,7 +28655,7 @@ function queuePreparePlan(row, brief, nowMs) {
   const text = String(brief || '');
   if (!text) return { ok: false, status: 400, error: 'brief required' };
   const st = String(row.Status || '');
-  // Queue v3 (C): a plan is waiting on Brett's OK, so no brief is written for it; a row whose brief already lives somewhere (Brief_Path) counts as briefed.
+  // Queue v3 (C): a plan is waiting on Brett's OK, so no brief is written for it. A row with a Brief_Path is still prepared (the Prepare agent may use that path as its source).
   if (String(row.Kind || '').trim().toLowerCase() === 'plan') return { ok: false, status: 409, error: 'this row is a plan waiting on Brett\'s OK: no brief is written for it' };
   const stage = queueStageOf(row, nowMs || Date.now());
   if (!QUEUE_PREPARE_STAGES.includes(stage)) {
