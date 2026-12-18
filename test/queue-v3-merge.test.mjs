@@ -99,7 +99,7 @@ ok(p.ok || p.noop, 'clearing a tap that is not there is harmless');
 
 // ── 3. scout-submit ──
 {
-  const pool = [{ ID: '12', Title: 'Old', Status: 'done', PR_Number: '700' }, { ID: '30', Title: 'Brief row', Status: 'dropped', Brief_Path: 'project: claude/X-brief.md' }, { ID: '40', Title: 'Prop', Status: 'proposed' }];
+  const pool = [{ ID: '12', Title: 'Old', Status: 'done', PR_Number: '700' }, { ID: '30', Title: 'Brief row', Status: 'dropped', Brief_Path: 'project: claude/X-brief.md' }, { ID: '40', Title: 'Prop', Status: 'proposed' }, { ID: '41', Title: 'Hashed', Status: 'done', PR_Number: '#655' }];
   const added = [];
   const COLS = Object.keys(pool.reduce((o, r) => Object.assign(o, r), {}));
   const helpers = { json: (o, s) => ({ status: s || 200, body: o }), isMissingTabError: () => false, OPS_QUEUE_TAB: 'Q', OPS_REVIEW_TAB: 'R', OPS_REVIEW_COLS: [], OPS_QUEUE_COLS: L.OPS_QUEUE_COLS,
