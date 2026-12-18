@@ -58926,6 +58926,12 @@ class CrewStore {
       return { ok: true };
     }
     if (op === 'alert-undo') { this.run('UPDATE items SET alerted = 0 WHERE id = ?', String(b.item_id || '')); return { ok: true }; }   // the text to Brett failed: a later count tries again
+    if (op === 'site-info') return this.siteInfo(String(b.person_id || ''), String(b.site_id || ''));
+    if (op === 'slices') return this.slices(String(b.person_id || ''), b.today, b.plans);
+    if (op === 'visit') return this.visit(String(b.person_id || ''), String(b.site_id || ''), b);
+    if (op === 'photo-intent') return this.photoIntent(String(b.person_id || ''), String(b.site_id || ''), b);
+    if (op === 'photo-name') return this.photoName(String(b.person_id || ''), String(b.site_id || ''), b);
+    if (op === 'photo-attach') return this.photoAttach(String(b.person_id || ''), String(b.site_id || ''), b);
     if (op === 'str-sites') return { ok: true, sites: this.q("SELECT id, name, short, str_property FROM sites WHERE active = 1 AND str_property IS NOT NULL AND str_property != ''") };
     return this.fail('unknown_route', 'Unknown crew route.', 404);
   }
