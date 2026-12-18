@@ -28975,7 +28975,7 @@ function buildPrQueueRow(it, now, reviewTs) {
 // PURE — Queue v3 (C): is this PR already in the queue? Any row in any stage with the same PR_Number, or a "queue #N" in the PR's title / body that names an existing row.
 function findQueuePrMatch(it, pool) {
   const pn = String(cleanPrNumber(it && it.pr_number) || '');
-  const byNum = pn && pool.find(r => String(r.PR_Number || '').trim() === pn);
+  const byNum = pn && pool.find(r => String(cleanPrNumber(r.PR_Number) || '') === pn);   // "#771" and 771 are the same PR
   if (byNum) return { row: byNum, why: 'PR #' + pn + ' is already on queue row #' + byNum.ID };
   const text = [it && it.title, it && it.body, it && it.problem].map(x => String(x || '')).join('\n');
   for (const m of text.matchAll(/queue\s*#\s*(\d+)/gi)) {
