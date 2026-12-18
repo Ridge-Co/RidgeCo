@@ -29998,12 +29998,12 @@ async function opsQueueStage(env, body, opts) {
     const row = ri === -1 ? null : headers.reduce((o, hh, i) => { o[hh] = (v[ri][i] !== undefined) ? v[ri][i] : ''; return o; }, {});
     const ctx = { admin: !!actor.admin, actor: actor.name, nowMs };
     let plan = queueStagePlan(row, req, ctx);
-    if (!plan.ok && plan.code === 'need_pr_check') {
+    if (!plan.ok && (plan.code === 'need_pr_check' || plan.code === 'need_pr_state')) {
       if (!prCache[plan.pr]) {
-        try { const pr = await ghPublicJson('/pulls/' + plan.pr, env); prCache[plan.pr] = { merged: !!(pr && (pr.merged === true || pr.merged_at)), at: (pr && pr.merged_at) || '' }; }
-        catch (e) { prCache[plan.pr] = { merged: null, error: String((e && e.message) || e).slice(0, 200) }; }   // not swallowed: the plan turns this into a 503 with the reason
+        try { const pr = await ghPublicJson('/pulls/' + plan.pr, env); const mg = !!(pr && (pr.merged === true || pr.merged_at)); prCache[plan.pr] = { merged: mg, at: (pr && pr.merged_at) || '', state: mg ? 'merged' : (pr && pr.state === 'open' ? 'open' : 'closed') }; }
+        catch (e) { prCache[plan.pr] = { merged: null, state: null, error: String((e && e.message) || e).slice(0, 200) }; }   // not swallowed: the plan turns this into a 503 with the reason
       }
-      ctx.prMerged = prCache[plan.pr].merged; ctx.prMergedAt = prCache[plan.pr].at; ctx.prCheckError = prCache[plan.pr].error;
+      ctx.prMerged = prCache[plan.pr].merged; ctx.prMergedAt = prCache[plan.pr].at; ctx.prCheckError = prCache[plan.pr].error; ctx.prState = prCache[plan.pr].state;
       plan = queueStagePlan(row, req, ctx);
     }
     if (!plan.ok) { results.push({ id, ok: false, status: plan.status, error: plan.error }); continue; }
