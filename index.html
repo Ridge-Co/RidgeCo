@@ -7633,7 +7633,7 @@ function loadWishlist(){
 }
 function addWishlistItem(){
   var input=document.getElementById('wishlist-input'); var val=input.value.trim(); if(!val)return;
-  api('POST','/wishlist/add',{text:val}).then(function(){input.value='';loadWishlist();toast('Added','success');}).catch(function(e){toast('Error: '+e.message,'error');});
+  api('POST','/wishlist/add',{text:val}).then(function(){input.value='';if(window.rcDraftClear)window.rcDraftClear('wishlist-input');loadWishlist();toast('Added','success');}).catch(function(e){toast('Error: '+e.message,'error');});
 }
 function setWishlistStatus(id,status){
   api('POST','/wishlist/status',{id:id,status:status}).then(function(res){
