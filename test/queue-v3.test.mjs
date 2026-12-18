@@ -66,7 +66,7 @@ ok(p.ok && p.fields.Merge_Requested_At === '', 'snoozing clears Merge_Requested_
 // token-settable fields
 for (const [k, v, cell] of [['merge_result', 'branch is behind main', 'Merge_Result'], ['overlap_verdict', 'Combined into #12: same page', 'Overlap_Verdict'], ['plain_impact', 'Brett sees every PR in one list', 'Plain_Impact'], ['kind', 'brief', 'Kind'], ['pr_verdict', { verdict: 'ready', reason: 'checks green, main unchanged', head: 'abc123', files: ['a.js'], main_shas: { 'a.js': 'def456' }, at: '2026-12-17T15:00:00Z' }, 'PR_Verdict']]) {
   p = plan(row(), { id: '1', [k]: v }, false);
-  ok(p.ok && p.fields[cell] === (typeof v === 'object' ? JSON.stringify(v) : v), 'a token can set ' + k);
+  ok(p.ok && p.fields[cell] === (typeof v === 'object' ? JSON.stringify(Object.assign({}, v, { by: 'queue token' })) : v), 'a token can set ' + k + ' (queue v3 C: pr_verdict also carries who wrote it)');
   p = plan(row(), { id: '1', [k]: v }, true);
   ok(p.ok && p.fields[cell] !== undefined, 'Brett can set ' + k + ' too');
 }
