@@ -48,6 +48,7 @@ const TOOLS = {
   'messaging': "showPage('messaging',null)",
   'vendor-performance': "showPage('vendor-performance',null)",
   'vendor-onboarding': "showPage('vendor-onboarding',null)",
+  'asset-outlook': "showPage('asset-outlook',null)",   // queue #162, Dec 17 2026
   'bulk-import': "window.open('bulk-importer.html','_blank')",
   'fix-pins': "runAdminTool('fix-pins')",
   'stale-tenants': 'checkStaleTenants(false)',
