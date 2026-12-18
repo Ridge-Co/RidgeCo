@@ -154,4 +154,36 @@ ok(p.ok || p.noop, 'clearing a tap that is not there is harmless');
   q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'brief' }), 'b', NOW);
   ok(q.ok, 'a brief row with no path is still prepared normally');
 }
+// ── S1: PR-filed rows cannot be pushed into the build lane by a token ──
+{
+  const filed = PRROW({ Merge_Requested_At: '', Filed_By: 'pr-scout', Approved_By: '' });
+  for (const to of ['approved', 'queued', 'building', 'review', 'snoozed']) {
+    p = tok(filed, { stage: to });
+    ok(!p.ok && p.status === 403, 'token cannot move a PR-filed row to ' + to);
+  }
+  const kindOnly = PRROW({ Merge_Requested_At: '', Approved_By: '' });
+  p = tok(kindOnly, { stage: 'approved' });
+  ok(!p.ok && p.status === 403, 'Kind=pr with blank Approved_By is covered even without Filed_By');
+  p = tok(filed, { stage: 'blocked', blocked_reason: 'needs Brett' });
+  ok(p.ok, 'a token may still block it');
+  p = tok(PRROW({ Merge_Requested_At: '', Filed_By: 'pr-scout' }), { stage: 'merged' }, { prMerged: true });
+  ok(p.ok, 'a token may still mark it merged (GitHub-confirmed)');
+  p = tok(PRROW({ Merge_Requested_At: '', Approved_By: 'Brett' }), { stage: 'building' });
+  ok(p.ok, 'a Kind=pr row Brett approved is not locked');
+  p = L.queueStagePlan(filed, { id: '9', stage: 'approved' }, { admin: true, actor: 'Brett', nowMs: NOW });
+  ok(p.ok, 'Brett can approve a PR-filed row');
+  ok(L.OPS_QUEUE_COLS.includes('Filed_By'), 'Filed_By column exists');
+}
+
+// ── S3: the Worker stamps who wrote pr_verdict ──
+{
+  p = tok(PRROW(), { pr_verdict: Object.assign({}, good, { by: 'brett' }) });
+  ok(p.ok && JSON.parse(p.fields.PR_Verdict).by === 'broker', 'a token cannot claim by:brett; the credential name wins');
+  p = L.queueStagePlan(PRROW(), { id: '9', pr_verdict: Object.assign({}, good, { by: 'someone else' }) }, { admin: true, actor: 'Brett', nowMs: NOW });
+  ok(JSON.parse(p.fields.PR_Verdict).by === 'brett', "Brett's own writes are stamped brett");
+  p = tok(PRROW(), { pr_verdict: good });
+  ok(JSON.parse(p.fields.PR_Verdict).by === 'broker', 'stamped even when the caller sent nothing');
+  p = tok(PRROW({ PR_Verdict: JSON.stringify(good) }), { pr_verdict: '' });
+  ok(p.ok && p.fields.PR_Verdict === '', 'clearing a verdict still works (nothing to stamp)');
+}
 console.log('queue-v3-merge: ' + n + ' checks passed');
