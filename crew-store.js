@@ -145,7 +145,7 @@ export class CrewStore {
       const url = new URL(request.url), path = url.pathname, mode = request.headers.get('X-Crew-Mode') || '';
       let body = {};
       if (request.method === 'POST') { const t = await request.text(); if (t) { try { body = JSON.parse(t); } catch (e) { return J({ ok: false, error: 'bad_json', message: 'The request was not valid JSON.' }, 400); } } }
-      const out = (r) => { const st = r.status || (r.ok === false ? 400 : 200); delete r.status; return J(r, st); };
+      const out = (r) => { const st = typeof r.status === 'number' ? r.status : (r.ok === false ? 400 : 200); if (typeof r.status === 'number') delete r.status; return J(r, st); };   // a numeric status is the HTTP code; a text status (photo routes) stays in the body
       if (mode === 'internal' && path.startsWith('/internal/')) return out(await this.internal(path.slice(10), body, url));
       if (mode === 'admin' && path.startsWith('/admin/')) return out(await this.admin(path.slice(7), body));
       return J({ ok: false, error: 'unauthorized' }, 401);
