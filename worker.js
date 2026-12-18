@@ -58853,8 +58853,17 @@ class CrewStore {
     this.run('CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, site_id TEXT, name TEXT, aliases TEXT, category TEXT, kind TEXT, unit_label TEXT, reorder_at REAL, full REAL, critical INTEGER DEFAULT 0, use_spot TEXT, restock TEXT, backup_location_id TEXT, overstock_location_id TEXT, stores TEXT, notes TEXT, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0, count REAL, counted_at INTEGER, counted_by TEXT, red INTEGER DEFAULT 0, red_since INTEGER, shop_task_id TEXT, alerted INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
     this.run('CREATE TABLE IF NOT EXISTS stock_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, item_id TEXT, person_id TEXT, action TEXT, before REAL, after REAL)');
     this.run('CREATE INDEX IF NOT EXISTS i_items_site ON items(site_id, active)');
+    // Checklist (Phase 1b part 2): areas hold the deep-clean rotation state, tasks are every-time (no cadence) or recurring (cadence_days), visits are one row per
+    // person + place + day (deterministic id, so a double tap can never make two), upload_rows makes a photo's attach idempotent.
+    this.run('CREATE TABLE IF NOT EXISTS areas (id TEXT PRIMARY KEY, site_id TEXT, name TEXT, sort INTEGER DEFAULT 0, deep_clean INTEGER DEFAULT 0, priority INTEGER DEFAULT 0, last_deep_clean INTEGER, last_deep_by TEXT, active INTEGER DEFAULT 1, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, site_id TEXT, area_id TEXT, text TEXT, description TEXT, cadence_days INTEGER, who TEXT DEFAULT \'anyone\', never_role TEXT DEFAULT \'\', item_id TEXT, sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1, last_done INTEGER, last_done_by TEXT, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS visits (id TEXT PRIMARY KEY, site_id TEXT, person_id TEXT, date TEXT, kind TEXT, rating INTEGER, damage INTEGER DEFAULT 0, damage_note TEXT, report_at INTEGER, photos TEXT DEFAULT \'[]\', areas_done TEXT DEFAULT \'[]\', deep_area_id TEXT, deep_done_at INTEGER, damage_texted INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS upload_rows (client_row_id TEXT PRIMARY KEY, visit_id TEXT, person_id TEXT, file_name TEXT, state TEXT, file_id TEXT, created INTEGER, updated INTEGER)');
+    this.run('CREATE INDEX IF NOT EXISTS i_areas_site ON areas(site_id, active)');
+    this.run('CREATE INDEX IF NOT EXISTS i_tasks_site ON tasks(site_id, active)');
+    this.run('CREATE INDEX IF NOT EXISTS i_visits_site ON visits(site_id, date)');
     // Columns added after a table first shipped: add each one once. A "duplicate column" answer just means it is already there.
-    for (const [tbl, col] of [['sites', 'shop_list TEXT']]) { try { this.run('ALTER TABLE ' + tbl + ' ADD COLUMN ' + col); } catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; } }
+    for (const [tbl, col] of [['sites', 'shop_list TEXT'], ['sites', 'deep_people TEXT']]) { try { this.run('ALTER TABLE ' + tbl + ' ADD COLUMN ' + col); } catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; } }
     this.run('CREATE INDEX IF NOT EXISTS i_people_token ON people(token_hash)');
     this.run('CREATE INDEX IF NOT EXISTS i_people_str ON people(str_cleaner_id)');
     this.run('CREATE INDEX IF NOT EXISTS i_events_sum ON events(summarized, at)');
