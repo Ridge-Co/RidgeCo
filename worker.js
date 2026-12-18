@@ -29832,7 +29832,7 @@ function queueStagePlan(row, req, ctx) {
   for (const [rk, col, max] of [['plain_impact', 'Plain_Impact', 400], ['merge_result', 'Merge_Result', 500], ['overlap_verdict', 'Overlap_Verdict', 500], ['risk_reason', 'Risk_Reason', 300]]) {
     if (r[rk] === undefined) continue;
     if (typeof r[rk] !== 'string') return bad(400, rk + ' must be text');
-    const tv = r[rk].trim().slice(0, max);
+    const tv = r[rk].trim().slice(0, (!c.admin && rk === 'merge_result') ? 300 : max);   // the merge helper's plain-words result: 300 characters at most
     if (String(row[col] || '') !== tv) { fields[col] = tv; notes.push(rk + (tv ? ' set' : ' cleared')); }
   }
   if (r.pr_verdict !== undefined) {
