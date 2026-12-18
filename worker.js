@@ -29784,7 +29784,8 @@ function queueStagePlan(row, req, ctx) {
   const c = ctx || {}, r = req || {};
   const nowMs = c.nowMs || Date.now(), nowIso = new Date(nowMs).toISOString(), actor = String(c.actor || 'unknown');
   const bad = (status, error, extra) => Object.assign({ ok: false, status, error }, extra || {});
-  const allowed = QUEUE_STAGE_FIELDS.concat(c.admin ? QUEUE_STAGE_ADMIN_FIELDS : []);
+  // Queue v3 (C): a token may NAME merge_requested, but only to clear a spent / refused tap (checked below); it can never set it true.
+  const allowed = QUEUE_STAGE_FIELDS.concat(c.admin ? QUEUE_STAGE_ADMIN_FIELDS : ['merge_requested']);
   const unknown = Object.keys(r).filter(k => !allowed.includes(k));
   if (unknown.length) return bad(400, 'unknown field(s): ' + unknown.join(', ') + '. Allowed: ' + allowed.join(', '));
   if (!row) return bad(404, 'not_found: no queue row with that id');
