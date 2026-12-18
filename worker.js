@@ -56626,7 +56626,7 @@ function assetBand(age, life) {
   if (opens <= 5) return 'mid';
   return 'later';
 }
-// READ-ONLY. One batched tab read (Asset_Registry + Properties + Units + Owners) plus one Config read per page load. A missing Asset_Registry tab is
+// READ-ONLY. One batched tab read (Asset_Registry + Properties + Units) plus one Config read per page load. It returns owner IDs only; the page turns them into names from the owners the Hub already loaded, so this block never reads the owner tab. A missing Asset_Registry tab is
 // normal before the first save, so it is an empty list, never an error (the other three tabs are then read without it).
 async function assetOutlook(env, url, now) {
   const ownerId = String(url.searchParams.get('owner_id') || '').trim(), propertyId = String(url.searchParams.get('property_id') || '').trim();
