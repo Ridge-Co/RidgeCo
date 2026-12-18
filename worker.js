@@ -56675,7 +56675,7 @@ async function assetOutlook(env, url, now) {
   await assetTelemetry(env, '/assets/outlook', true, 'rows=' + rows.length + ' past=' + counts.past + ' unknown_age=' + counts.unknown_age);
   const kinds = Object.keys(FI_EQUIP_KINDS).filter(k => k !== 'other').map(k => ({ kind: k, label: FI_EQUIP_KINDS[k].label, low: life.table[k] ? life.table[k][0] : null, high: life.table[k] ? life.table[k][1] : null, from_config: life.from_config.includes(k) }));
   return json({ ok: true, today, this_year: thisYear, owner_id: ownerId, property_id: propertyId, count: rows.length, counts, rows, warnings,
-    filters: { owners: [...fOwners.values()].sort((a, b) => a.name.localeCompare(b.name)), properties: [...fProps.values()].sort((a, b) => a.address.localeCompare(b.address)) },
+    filters: { owner_ids: [...ownerIds], properties: [...fProps.values()].sort((a, b) => a.address.localeCompare(b.address)) },
     life: { config_key: ASSET_LIFE_CONFIG_KEY, raw: String(cfg[ASSET_LIFE_CONFIG_KEY] || ''), kinds, bad: life.bad } });
 }
 // ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
