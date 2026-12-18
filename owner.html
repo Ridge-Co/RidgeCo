@@ -1255,6 +1255,7 @@ function submitRequest() {
     document.getElementById('sSubmitBtn').disabled = false;
     if (!res.id) { msgEl.innerHTML = '<div class="msg error">' + esc(res.error||'Error') + '</div>'; return; }
     msgEl.innerHTML = '<div class="msg success">✓ Work order ' + esc(res.id) + ' created. Your coordinator will follow up.</div>';
+    if (window.rcDraftClear) window.rcDraftClear('panelSubmit'); // saved: the draft is no longer unsaved work
     document.getElementById('sDesc').value = '';
     document.getElementById('sOwnerRef').value = '';
     document.getElementById('sTrade').value = '';
