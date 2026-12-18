@@ -2,9 +2,9 @@
  "pr": "779",
  "head_ref": "feat/crew-checklist",
  "base_ref": "main",
- "base_sha": "517bd719e2ad00b7daa3c163b87e899bbaf9a03d",
- "head_sha": "d27835922eab3d54c4e15aeba927100974d816e6",
- "merge_base": "517bd719e2ad00b7daa3c163b87e899bbaf9a03d",
+ "base_sha": "79cda1f2edc12faed6d35de599c623a0adfbdb3e",
+ "head_sha": "dd547ad38ccf3d0aaefc2f0e464fa404fbeb125b",
+ "merge_base": "79cda1f2edc12faed6d35de599c623a0adfbdb3e",
  "files": [
   {
    "path": "context/notes/20261218-crew-checklist.md",
@@ -769,8 +769,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58932,
-      58932
+      59116,
+      59116
      ]
     },
     {
@@ -778,8 +778,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1969,
-      1981
+      1970,
+      1982
      ]
     },
     {
@@ -787,8 +787,8 @@
      "kind": "arrow",
      "old_lines": null,
      "new_lines": [
-      1985,
-      1985
+      1986,
+      1986
      ]
     },
     {
@@ -796,20 +796,20 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1986,
-      2030
+      1987,
+      2031
      ]
     },
     {
      "qualified": "crewPublic",
      "kind": "function",
      "old_lines": [
-      1864,
-      1912
+      1865,
+      1913
      ],
      "new_lines": [
-      1877,
-      1936
+      1878,
+      1937
      ]
     },
     {
@@ -817,42 +817,42 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1866,
-      1876
+      1867,
+      1877
      ]
     },
     {
      "qualified": "CrewStore.admin",
      "kind": "class-method",
      "old_lines": [
-      58988,
-      59114
+      59172,
+      59298
      ],
      "new_lines": [
-      59317,
-      59472
+      59501,
+      59656
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 58998,
-       "end": 58999
+       "start": 59182,
+       "end": 59183
       },
       {
        "side": "new",
-       "start": 59327,
-       "end": 59336
+       "start": 59511,
+       "end": 59520
       },
       {
        "side": "old",
-       "start": 59111,
-       "end": 59111
+       "start": 59295,
+       "end": 59295
       },
       {
        "side": "new",
-       "start": 59449,
-       "end": 59469
+       "start": 59633,
+       "end": 59653
       }
      ]
     },
@@ -860,12 +860,12 @@
      "qualified": "CrewStore.adminState",
      "kind": "class-method",
      "old_lines": [
-      59190,
-      59200
+      59374,
+      59384
      ],
      "new_lines": [
-      59615,
-      59631
+      59799,
+      59815
      ]
     },
     {
@@ -873,8 +873,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59123,
-      59128
+      59307,
+      59312
      ]
     },
     {
@@ -882,8 +882,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59510,
-      59535
+      59694,
+      59719
      ]
     },
     {
@@ -891,8 +891,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59159,
-      59162
+      59343,
+      59346
      ]
     },
     {
@@ -900,8 +900,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59230,
-      59230
+      59414,
+      59414
      ]
     },
     {
@@ -909,8 +909,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59130,
-      59130
+      59314,
+      59314
      ]
     },
     {
@@ -918,56 +918,56 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59116,
-      59121
+      59300,
+      59305
      ]
     },
     {
      "qualified": "CrewStore.fetch",
      "kind": "class-method",
      "old_lines": [
-      58867,
-      58881
+      59051,
+      59065
      ],
      "new_lines": [
-      59019,
-      59033
+      59203,
+      59217
      ]
     },
     {
      "qualified": "CrewStore.init",
      "kind": "class-method",
      "old_lines": [
-      58841,
-      58862
+      59025,
+      59046
      ],
      "new_lines": [
-      58984,
-      59014
+      59168,
+      59198
      ]
     },
     {
      "qualified": "CrewStore.internal",
      "kind": "class-method",
      "old_lines": [
-      58885,
-      58931
+      59069,
+      59115
      ],
      "new_lines": [
-      59037,
-      59089
+      59221,
+      59273
      ]
     },
     {
      "qualified": "CrewStore.page",
      "kind": "class-method",
      "old_lines": [
-      58933,
-      58945
+      59117,
+      59129
      ],
      "new_lines": [
-      59091,
-      59105
+      59275,
+      59289
      ]
     },
     {
@@ -975,8 +975,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59260,
-      59274
+      59444,
+      59458
      ]
     },
     {
@@ -984,8 +984,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59234,
-      59239
+      59418,
+      59423
      ]
     },
     {
@@ -993,8 +993,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59240,
-      59251
+      59424,
+      59435
      ]
     },
     {
@@ -1002,8 +1002,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59253,
-      59259
+      59437,
+      59443
      ]
     },
     {
@@ -1011,8 +1011,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59473,
-      59484
+      59657,
+      59668
      ]
     },
     {
@@ -1020,8 +1020,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59536,
-      59539
+      59720,
+      59723
      ]
     },
     {
@@ -1029,8 +1029,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59497,
-      59507
+      59681,
+      59691
      ]
     },
     {
@@ -1038,8 +1038,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59129,
-      59129
+      59313,
+      59313
      ]
     },
     {
@@ -1047,8 +1047,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59132,
-      59151
+      59316,
+      59335
      ]
     },
     {
@@ -1056,8 +1056,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59152,
-      59158
+      59336,
+      59342
      ]
     },
     {
@@ -1065,8 +1065,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59486,
-      59496
+      59670,
+      59680
      ]
     },
     {
@@ -1074,8 +1074,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59108,
-      59108
+      59292,
+      59292
      ]
     },
     {
@@ -1083,8 +1083,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59163,
-      59228
+      59347,
+      59412
      ]
     },
     {
@@ -1092,8 +1092,8 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59110,
-      59114
+      59294,
+      59298
      ]
     },
     {
@@ -1101,20 +1101,20 @@
      "kind": "class-method",
      "old_lines": null,
      "new_lines": [
-      59109,
-      59109
+      59293,
+      59293
      ]
     },
     {
      "qualified": "crewSummary",
      "kind": "function",
      "old_lines": [
-      58782,
-      58804
+      58966,
+      58988
      ],
      "new_lines": [
-      58870,
-      58894
+      59054,
+      59078
      ]
     },
     {
@@ -1122,8 +1122,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58935,
-      58935
+      59119,
+      59119
      ]
     },
     {
@@ -1131,8 +1131,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58931,
-      58931
+      59115,
+      59115
      ]
     },
     {
@@ -1140,8 +1140,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58929,
-      58929
+      59113,
+      59113
      ]
     },
     {
@@ -1149,8 +1149,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58934,
-      58934
+      59118,
+      59118
      ]
     },
     {
@@ -1158,8 +1158,8 @@
      "kind": "arrow",
      "old_lines": null,
      "new_lines": [
-      58936,
-      58936
+      59120,
+      59120
      ]
     },
     {
@@ -1167,8 +1167,8 @@
      "kind": "arrow",
      "old_lines": null,
      "new_lines": [
-      58975,
-      58975
+      59159,
+      59159
      ]
     },
     {
@@ -1176,8 +1176,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58959,
-      58968
+      59143,
+      59152
      ]
     },
     {
@@ -1185,20 +1185,20 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58971,
-      58974
+      59155,
+      59158
      ]
     },
     {
      "qualified": "strSendBrett",
      "kind": "function",
      "old_lines": [
-      50202,
-      50213
+      50288,
+      50299
      ],
      "new_lines": [
-      50290,
-      50301
+      50376,
+      50387
      ]
     },
     {
@@ -1206,8 +1206,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58938,
-      58942
+      59122,
+      59126
      ]
     },
     {
@@ -1215,8 +1215,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58948,
-      58955
+      59132,
+      59139
      ]
     },
     {
@@ -1224,8 +1224,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58943,
-      58946
+      59127,
+      59130
      ]
     },
     {
@@ -1233,8 +1233,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58930,
-      58930
+      59114,
+      59114
      ]
     },
     {
@@ -1242,32 +1242,15 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58956,
-      58956
+      59140,
+      59140
      ]
     }
    ]
   }
  ],
  "conflicts_with_main": [],
- "trial_merges": [
-  {
-   "number": 778,
-   "head_sha": "764590ce98fac03ccb58f181da409cc1588fcc35",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 777,
-   "head_sha": "1a2de00d4c3fbce3c6db8d33b86583c461029d61",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  }
- ],
+ "trial_merges": [],
  "skipped_prs": [],
- "built_at": "2026-12-18T12:01:41.631Z"
+ "built_at": "2026-12-18T12:31:02.897Z"
 }
