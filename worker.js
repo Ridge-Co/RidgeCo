@@ -28653,6 +28653,9 @@ function queuePreparePlan(row, brief, nowMs) {
   const text = String(brief || '');
   if (!text) return { ok: false, status: 400, error: 'brief required' };
   const st = String(row.Status || '');
+  // Queue v3 (C): a plan is waiting on Brett's OK, so no brief is written for it; a row whose brief already lives somewhere (Brief_Path) counts as briefed.
+  if (String(row.Kind || '').trim().toLowerCase() === 'plan') return { ok: false, status: 409, error: 'this row is a plan waiting on Brett\'s OK: no brief is written for it' };
+  if (String(row.Brief_Path || '').trim()) return { ok: false, status: 409, error: 'this row already has a brief at ' + String(row.Brief_Path).trim().slice(0, 120) + ': not replaced' };
   const stage = queueStageOf(row, nowMs || Date.now());
   if (!QUEUE_PREPARE_STAGES.includes(stage)) {
     return { ok: false, status: 409, error: `item is '${st}' (stage '${stage}'), not greenlit, approved or queued — cannot prepare` };
