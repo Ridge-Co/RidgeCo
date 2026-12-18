@@ -215,8 +215,178 @@ export class CrewStore {
       // NOTE: no code values here, ever. has_code only says a code exists behind "Show codes".
       locations: this.q('SELECT id, name, kind, contents, photo_url, has_code FROM locations WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(l => ({ id: l.id, name: l.name, kind: l.kind, contents: l.contents || '', photo_url: l.photo_url || '', has_code: !!l.has_code })),
       items: this.q('SELECT * FROM items WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(it => this.itemPublic(it, now)),
+      ...this.siteSlice(p, a, today, null),
     }));
     return { ok: true, person: { id: p.id, name: p.name, first: firstName(p.name), str_cleaner_id: p.str_cleaner_id || '' }, pin_set: !!p.pin_hash, sites };
+  }
+
+  // ── Checklist, visits and photos (Phase 1b part 2) ──
+  vid(siteId, date, personId) { return 'v|' + siteId + '|' + date + '|' + personId; }
+  visitRow(id) { return this.one('SELECT * FROM visits WHERE id = ?', id); }
+  visitPublic(v) {
+    if (!v) return null;
+    return { id: v.id, kind: v.kind, date: v.date, rating: v.rating == null ? null : Number(v.rating), damage: !!v.damage, damage_note: v.damage_note || '', report_at: v.report_at || null,
+      photos: parseArr(v.photos).length, areas_done: parseArr(v.areas_done), deep_area_id: v.deep_area_id || '', deep_done_at: v.deep_done_at || null };
+  }
+  // The row for this person at this place today; made on first need, never twice. A known kind (turnover / work_day) replaces a placeholder 'other'.
+  ensureVisit(personId, siteId, date, kind, now) {
+    const id = this.vid(siteId, date, personId);
+    this.run("INSERT OR IGNORE INTO visits (id, site_id, person_id, date, kind, damage, photos, areas_done, damage_texted, created, updated) VALUES (?, ?, ?, ?, ?, 0, '[]', '[]', 0, ?, ?)", id, siteId, personId, date, kind || 'other', now, now);
+    if (kind && kind !== 'other') this.run("UPDATE visits SET kind = ? WHERE id = ? AND (kind IS NULL OR kind = 'other')", kind, id);
+    return this.visitRow(id);
+  }
+  // A person only ever acts on a place they are assigned to; this is re-checked on every call from the link, never from the page.
+  assigned(personId, siteId) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
+    const a = this.one('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note, s.deep_people FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND a.site_id = ? AND s.active = 1', personId, siteId);
+    if (!a) this.fail('not_assigned', 'You are not set up for this place.', 404);
+    return { p, a };
+  }
+  siteInfo(personId, siteId) { const { a } = this.assigned(personId, siteId); return { ok: true, role: a.role, str_property: a.str_property || '', name: a.name }; }
+  deepEligible(a, personId) { return parseArr(a.deep_people).map(String).includes(String(personId)); }
+  // Everything the Today tab needs for one place: the areas, this person's tasks (due flags computed for today), today's deep-clean area, today's visit.
+  siteSlice(p, a, today, plan) {
+    const siteId = a.site_id, role = a.role;
+    const areas = this.q('SELECT id, name, sort, deep_clean, priority, last_deep_clean, last_deep_by, active FROM areas WHERE site_id = ? AND active = 1 ORDER BY sort, name', siteId);
+    const live = new Set(areas.map(x => x.id));
+    const all = this.q('SELECT * FROM tasks WHERE site_id = ? AND active = 1 ORDER BY sort, text', siteId).filter(t => live.has(t.area_id));
+    const items = this.q('SELECT id, name, restock, active FROM items WHERE site_id = ? AND active = 1 ORDER BY sort, name', siteId);
+    const tasks = all.filter(t => taskForPerson(t, role, p.id)).map(t => ({ id: t.id, area_id: t.area_id, text: t.text, description: t.description || '', cadence_days: t.cadence_days == null ? null : Number(t.cadence_days), item_id: t.item_id || '',
+      last_done: t.last_done || null, last_done_by: t.last_done_by || '', due: taskDue(t, today) }));
+    const elig = this.deepEligible(a, p.id), vt = this.visitPublic(this.visitRow(this.vid(siteId, today, p.id)));
+    let deep = null;
+    if (plan && plan.visit && elig) {
+      if (vt && vt.deep_done_at && vt.deep_area_id) { const ar = areas.find(x => x.id === vt.deep_area_id); deep = { area_id: vt.deep_area_id, name: ar ? ar.name : '', optional: false, done: true, done_at: vt.deep_done_at, date: today }; }
+      else {
+        const pk = pickDeepArea({ areas, visitDate: plan.visit.date, eligible: true, sameDay: plan.layout === 'turnover' && !!plan.visit.next_arrival && plan.visit.next_arrival === plan.visit.date });
+        if (pk) deep = { area_id: pk.area.id, name: pk.area.name, optional: pk.optional, done: false, done_at: null, date: plan.visit.date };
+      }
+    }
+    return { areas: areas.map(x => ({ id: x.id, name: x.name, deep_clean: !!x.deep_clean, priority: !!x.priority, last_deep_clean: x.last_deep_clean || null })), tasks, deep_eligible: elig, deep, visit_id: this.vid(siteId, today, p.id), visit_today: vt,
+      restock_lines: restockLines(items, all) };
+  }
+  slices(personId, today, plans) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
+    today = validDate(today) ? today : etDate(Date.now());
+    const out = {};
+    this.q('SELECT a.site_id, a.role, s.deep_people FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1', personId).forEach(a => { out[a.site_id] = this.siteSlice(p, a, today, plans && plans[a.site_id]); });
+    return { ok: true, slices: out };
+  }
+  cleanPlan(plan) {   // the Worker computed this from the cleaning schedule; the page never sends it
+    const pl = plan && typeof plan === 'object' ? plan : {}, v = pl.visit && typeof pl.visit === 'object' ? pl.visit : null;
+    return { layout: ['turnover', 'work_day', 'unknown', 'none'].includes(pl.layout) ? pl.layout : 'none', visit: v ? { date: validDate(v.date) ? v.date : '', kind: clip(v.kind, 20), next_arrival: validDate(v.next_arrival) ? v.next_arrival : '' } : null };
+  }
+  visit(personId, siteId, b) {
+    const now = Date.now(), action = String(b.action || ''), { p, a } = this.assigned(personId, siteId);
+    const today = validDate(b.today) ? b.today : etDate(now), plan = this.cleanPlan(b.plan), first = firstName(p.name) || 'Someone';
+    const kindToday = plan.visit && plan.visit.date === today && plan.layout === 'turnover' ? 'turnover' : (plan.visit && plan.visit.date === today && plan.layout === 'work_day' ? 'work_day' : 'other');
+    const done = (extra) => Object.assign({ ok: true, site: this.siteSlice(p, a, today, plan) }, extra || {});
+    if (action === 'alert-undo-damage') {
+      const v = this.visitRow(String(b.visit_id || '')); if (!v || v.person_id !== p.id) this.fail('not_found', 'Visit not found.', 404);
+      this.tx(() => {
+        this.run('UPDATE visits SET damage_texted = 0, updated = ? WHERE id = ?', now, v.id);
+        // The 6 PM line must not say "texted" when the text did not go out. If the line already went out in an email, a new line says so.
+        const ev = this.one("SELECT id FROM events WHERE kind = 'visit_report' AND summarized = 0 AND site_id = ? AND person_id = ? AND text LIKE '%Damage (texted):%' ORDER BY id DESC LIMIT 1", v.site_id, p.id);
+        if (ev) this.run("UPDATE events SET text = replace(text, 'Damage (texted):', 'Damage (TEXT FAILED):') WHERE id = ?", ev.id);
+        else this.event('page_error', { site_id: v.site_id, person_id: p.id, text: 'The damage text to Brett from ' + first + ' at ' + a.name + ' did NOT go out. Check the visit report in crew admin.' });
+      });
+      return done();
+    }
+    if (action === 'report') {
+      if (!(plan.layout === 'turnover' && plan.visit && plan.visit.date === today)) this.fail('not_turnover_today', 'The guest report is only for turnover days.', 409);
+      const rating = Number(b.rating);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) this.fail('bad_value', 'Pick a number from 1 (very messy) to 5 (spotless).');
+      if (typeof b.damage !== 'boolean') this.fail('bad_value', 'Say Yes or No for damage.');
+      const note = b.damage ? clip(b.damage_note, 600) : '';
+      if (b.damage && note.length < 3) this.fail('bad_value', 'Say what was damaged, in a few words.');
+      let alert = null;
+      this.tx(() => {
+        const ex = this.ensureVisit(p.id, siteId, today, 'turnover', now), n = parseArr(ex.photos).length;
+        const firstDamage = b.damage && !ex.damage_texted, changed = ex.rating == null || Number(ex.rating) !== rating || !!ex.damage !== b.damage || String(ex.damage_note || '') !== note;
+        this.run("UPDATE visits SET kind = 'turnover', rating = ?, damage = ?, damage_note = ?, report_at = ?, damage_texted = ?, updated = ? WHERE id = ?", rating, b.damage ? 1 : 0, note, now, (b.damage ? 1 : (ex.damage_texted ? 1 : 0)), now, ex.id);
+        if (changed) {
+          this.event('visit_report', { site_id: siteId, person_id: p.id, text: first + ' rated the guest condition ' + rating + '/5 at ' + a.name + '.' + (b.damage ? ' Damage' + (firstDamage ? ' (texted)' : ' (texted earlier)') + ': ' + note : '') });
+          if (rating <= 2 && !b.damage) this.event('visit_low', { site_id: siteId, person_id: p.id, text: 'Guests left ' + a.name + ' messy: ' + first + ' rated it ' + rating + '/5.' });
+        }
+        if (firstDamage) alert = { visit_id: ex.id, text: 'Damage reported at ' + a.name + ' by ' + first + ': ' + note + ' (' + n + (n === 1 ? ' photo' : ' photos') + ' so far).' };
+      });
+      return done({ visit: this.visitPublic(this.visitRow(this.vid(siteId, today, p.id))), damage_alert: alert });
+    }
+    if (action === 'area_done') {
+      const area = this.one('SELECT * FROM areas WHERE id = ? AND site_id = ? AND active = 1', String(b.area_id || ''), siteId); if (!area) this.fail('not_found', 'That area is not on the list any more. Pull down to refresh.', 404);
+      const deep = b.deep === true;
+      if (deep && !this.deepEligible(a, p.id)) this.fail('not_deep_eligible', 'The deep clean is not on your list at this place.', 403);
+      if (deep && !area.deep_clean) this.fail('bad_value', area.name + ' is not a deep-clean area.');
+      this.tx(() => {
+        const v = this.ensureVisit(p.id, siteId, today, kindToday, now), list = parseArr(v.areas_done);
+        if (list.some(x => x.area_id === area.id && !!x.deep === deep)) return;   // a second tap changes nothing
+        if (deep && v.deep_done_at && v.deep_area_id && v.deep_area_id !== area.id) this.fail('deep_already_done', 'You already finished a deep clean today.', 409);
+        const tasks = this.q('SELECT * FROM tasks WHERE area_id = ? AND site_id = ? AND active = 1', area.id, siteId).filter(t => taskForPerson(t, a.role, p.id));
+        tasks.filter(t => deep ? isRecurring(t) : !isRecurring(t)).forEach(t => this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', now, first, now, t.id));
+        list.push({ area_id: area.id, at: now, deep: deep ? 1 : 0 });
+        if (deep) {
+          this.run('UPDATE areas SET last_deep_clean = ?, last_deep_by = ?, updated = ? WHERE id = ?', now, p.name || first, now, area.id);
+          this.run('UPDATE visits SET areas_done = ?, deep_area_id = ?, deep_done_at = ?, updated = ? WHERE id = ?', JSON.stringify(list), area.id, now, now, v.id);
+          this.event('deep_done', { site_id: siteId, person_id: p.id, text: first + ' finished the deep clean of ' + area.name + ' at ' + a.name + '.' });
+        } else this.run('UPDATE visits SET areas_done = ?, updated = ? WHERE id = ?', JSON.stringify(list), now, v.id);
+      });
+      return done({ visit: this.visitPublic(this.visitRow(this.vid(siteId, today, p.id))) });
+    }
+    if (action === 'task_done') {
+      const t = this.one('SELECT t.* FROM tasks t JOIN areas ar ON ar.id = t.area_id AND ar.active = 1 WHERE t.id = ? AND t.site_id = ? AND t.active = 1', String(b.task_id || ''), siteId);
+      if (!t) this.fail('not_found', 'That task is not on the list any more. Pull down to refresh.', 404);
+      if (!isRecurring(t)) this.fail('not_recurring', 'That task is part of the every-visit checklist: use Area done.', 400);
+      if (!taskForPerson(t, a.role, p.id)) this.fail('not_for_you', 'That task is not on your list.', 403);
+      if (!(t.last_done && etDate(t.last_done) === today)) this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', now, first, now, t.id);
+      return done();
+    }
+    return this.fail('bad_value', 'Unknown visit action.');
+  }
+  // Photos: the page uploads straight to Drive; these three calls only keep the record straight (intent before the bytes, attach after, each repeatable).
+  cleanRowId(v) { const s = String(v || ''); if (!/^[A-Za-z0-9_-]{8,80}$/.test(s)) this.fail('bad_value', 'The photo id was not valid.'); return s; }
+  // A photo belongs to this person's own visit at this site, dated today or up to 3 days back: the phone keeps photos and sends them when it has signal
+  // again (the cabin's signal is weak), which can be after midnight. Returns the visit date. A refusal is 403 with code
+  // *_scope_denied, which the queue treats as final (reported), not as a sign-in problem.
+  photoGuard(p, a, siteId, visitId, today) {
+    const m = /^v\|([^|]+)\|(\d{4}-\d{2}-\d{2})\|([^|]+)$/.exec(String(visitId || ''));
+    const age = m && validDate(m[2]) ? dayNum(today) - dayNum(m[2]) : -1;
+    if (!m || m[1] !== siteId || m[3] !== p.id || !(age >= 0 && age <= 3)) { const e = new Error('That photo is not for one of your visits here in the last 3 days.'); e.code = 'visit_scope_denied'; e.status = 403; throw e; }
+    return m[2];
+  }
+  photoIntent(personId, siteId, b) {
+    const now = Date.now(), { p, a } = this.assigned(personId, siteId), today = validDate(b.today) ? b.today : etDate(now), rid = this.cleanRowId(b.client_row_id);
+    const vdate = this.photoGuard(p, a, siteId, b.visit_id, today);
+    const ex = this.one('SELECT * FROM upload_rows WHERE client_row_id = ?', rid);
+    if (ex) { if (ex.person_id !== p.id || ex.visit_id !== String(b.visit_id)) { const e = new Error('That photo id belongs to someone else.'); e.code = 'visit_scope_denied'; e.status = 403; throw e; } return { ok: true, success: true, intent_id: rid, status: ex.state === 'attached' ? 'attached' : 'pending', already: true }; }
+    if (Number(this.one('SELECT COUNT(*) n FROM upload_rows WHERE visit_id = ?', b.visit_id).n) >= 60) this.fail('too_many_photos', 'That is the most photos one visit can hold (60).', 409);
+    this.tx(() => {
+      this.ensureVisit(p.id, siteId, vdate, 'other', now);
+      this.run("INSERT INTO upload_rows (client_row_id, visit_id, person_id, file_name, state, file_id, created, updated) VALUES (?, ?, ?, ?, 'intent', '', ?, ?)", rid, b.visit_id, p.id, clip(b.file_name, 120), now, now);
+    });
+    return { ok: true, success: true, intent_id: rid, status: 'pending' };
+  }
+  // Next number for "<date> <first name> <n>.jpg": one counter per visit, so two photos never share a name.
+  photoName(personId, siteId, b) {
+    const now = Date.now(), { p, a } = this.assigned(personId, siteId), today = validDate(b.today) ? b.today : etDate(now);
+    const vdate = this.photoGuard(p, a, siteId, b.visit_id, today);
+    const k = 'pn|' + b.visit_id, n = Number((this.one('SELECT v FROM kv WHERE k = ?', k) || {}).v || 0) + 1;
+    this.run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', k, String(n));
+    return { ok: true, n, date: vdate, first: firstName(p.name) || 'crew', site_name: a.name };
+  }
+  photoAttach(personId, siteId, b) {
+    const now = Date.now(), { p } = this.assigned(personId, siteId), rid = this.cleanRowId(b.client_row_id);
+    const fid = String(b.file_id || ''); if (!/^[A-Za-z0-9_-]{10,120}$/.test(fid)) this.fail('bad_value', 'The photo file id was not valid.');
+    const row = this.one('SELECT * FROM upload_rows WHERE client_row_id = ?', rid);
+    if (!row) this.fail('not_found', 'That photo was never announced. Try the upload again.', 404);
+    const v = this.visitRow(row.visit_id);
+    if (row.person_id !== p.id || !v || v.site_id !== siteId) { const e = new Error('That photo is not for your visit.'); e.code = 'visit_scope_denied'; e.status = 403; throw e; }
+    if (row.state === 'attached') return { ok: true, success: true, status: 'attached', already: true };
+    this.tx(() => {
+      const list = parseArr(v.photos); list.push({ file_id: fid, at: now });
+      this.run('UPDATE visits SET photos = ?, updated = ? WHERE id = ?', JSON.stringify(list), now, v.id);
+      this.run("UPDATE upload_rows SET state = 'attached', file_id = ?, updated = ? WHERE client_row_id = ?", fid, now, rid);
+    });
+    return { ok: true, success: true, status: 'attached' };
   }
 
   async setPin(personId, pin) {
