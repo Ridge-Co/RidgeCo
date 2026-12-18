@@ -29035,6 +29035,19 @@ async function opsQueueScoutSubmit(env, body) {
   } catch (e) { if (!isMissingTabError(e)) throw e; }
   const shipped = items.length ? await getShippedIndex() : { ok: true, index: [] };
   for (const it of items) {
+    if (it && String(it.kind || '').toLowerCase() === 'pr') {
+      // Queue v3 (C): an open PR with no queue row. Dedupe by PR number / "queue #N" only (never fuzzy), then insert at pr_open, unchecked.
+      const hitPr = findQueuePrMatch(it, pool);
+      if (hitPr) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: hitPr.row.ID, status: hitPr.row.Status, pr_number: cleanPrNumber(it.pr_number), why: hitPr.why }); continue; }
+      const prRow = buildPrQueueRow(it, now, reviewTs);
+      const prRes = await addRow(env, OPS_QUEUE_TAB, prRow);
+      if (prRes && typeof prRes.status === 'number' && prRes.status >= 400) throw new Error('queue row for PR #' + prRow.PR_Number + ' could not be saved (HTTP ' + prRes.status + ')');
+      pool.push({ ID: 'new-' + queued, Title: prRow.Title, Problem: prRow.Problem, Status: 'done', PR_Number: prRow.PR_Number });
+      queued++;
+      continue;
+    }
+    const bpHit = findQueueBriefPathMatch(it, pool);
+    if (bpHit) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: bpHit.ID, status: bpHit.Status, why: 'a row already holds the brief at ' + String(it.brief_path).trim().slice(0, 120) }); continue; }
     const same = findQueueMatch(it, pool, 'same');
     if (same) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: same.row.ID, status: same.row.Status, source_task_id: (it && it.source_task_id) ? String(it.source_task_id) : undefined }); continue; }
     const rowObj = buildScoutQueueRow(it, now, reviewTs);
