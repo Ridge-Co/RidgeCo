@@ -29857,7 +29857,20 @@ function queueStagePlan(row, req, ctx) {
   }
   if (r.merge_requested !== undefined) {
     if (typeof r.merge_requested !== 'boolean') return bad(400, 'merge_requested must be true or false');
-    if (r.merge_requested) {
+    if (!c.admin) {
+      // The merge helper (token) can clear a tap it has finished with or refused, never make one: with a merge_result saying why, or once GitHub says the PR is merged / closed.
+      if (r.merge_requested !== false) return bad(403, 'only Brett can request a merge; a build session or the merge helper may only clear a tap');
+      if (String(row.Merge_Requested_At || '').trim()) {
+        const hasResult = typeof r.merge_result === 'string' && r.merge_result.trim() !== '';
+        if (!hasResult) {
+          if (!pr) return bad(409, 'a tap can only be cleared with a merge_result saying why, or once its PR is merged or closed (this row has no PR number)');
+          if (c.prState === undefined) return bad(428, 'the PR has to be checked on GitHub first', { code: 'need_pr_state', pr });
+          if (c.prState === null) return bad(503, 'could not check PR #' + pr + ' on GitHub (' + (c.prCheckError || 'no answer') + '), so the tap was NOT cleared. Send a merge_result to clear it, or try again in a minute.');
+          if (c.prState === 'open') return bad(409, 'PR #' + pr + ' is still open: send a merge_result saying why to clear the tap');
+        }
+        fields.Merge_Requested_At = ''; notes.push('merge request cleared');
+      }
+    } else if (r.merge_requested) {
       if (from !== 'pr_open' || !pr) return bad(409, 'merge can only be requested on a row whose PR is open (this row is ' + from + (pr ? '' : ', with no PR number') + ')');
       if (!String(row.Merge_Requested_At || '').trim()) { fields.Merge_Requested_At = nowIso; notes.push('merge requested'); }
       if (String(row.Merge_Result || '').trim() && r.merge_result === undefined) fields.Merge_Result = '';   // a new tap starts clean
