@@ -6046,6 +6046,135 @@ function loadVendorPerformance() {
   });
 }
 
+// ── Replacement Outlook (queue #162, Phase 1 of 4). Admin only, read-only: GET /assets/outlook. Owners do not see this.
+var _assetOutlook = null;
+var ASSET_BAND_INFO = {
+  past: { title: 'Past expected life', open: true, tint: 'var(--danger-bg)', ink: 'var(--danger)' },
+  soon: { title: 'Window opens within 2 years', open: true, tint: 'var(--warn-bg)', ink: 'var(--warn-text)' },
+  mid: { title: 'Opens in 3 to 5 years', open: true, tint: 'var(--info-bg)', ink: 'var(--accent)' },
+  later: { title: 'Later (more than 5 years)', open: false, tint: 'var(--success-bg)', ink: 'var(--success)' },
+  unknown_age: { title: 'Age unknown, check at next visit', open: true, tint: 'var(--surface2)', ink: 'var(--text)' },
+  no_life: { title: 'No life number set for this kind', open: true, tint: 'var(--surface2)', ink: 'var(--text)' }
+};
+function assetOutlookCardHTML(r) {
+  var place = esc(r.property) + (r.unit ? ' · ' + esc(r.unit) : '');
+  var what = esc(r.kind_label) + ((r.brand || r.model) ? ' · ' + esc((r.brand + ' ' + r.model).trim()) : '');
+  var age = r.age == null ? 'Install year not recorded'
+    : 'Installed ' + r.install_year + (r.year_source === 'warranty_start' ? ' (from the warranty start)' : '') + ' · ' + r.age + (r.age === 1 ? ' year' : ' years') + ' old';
+  var life = r.life_low == null ? 'No life number for this kind' : 'Typical life ' + r.life_low + ' to ' + r.life_high + ' years';
+  var from = r.added_from ? ' · added from ' + (r.added_from === 'nameplate_ocr' ? 'a nameplate photo' : r.added_from === 'manual' ? 'typed in by hand' : esc(String(r.added_from).replace(/_/g, ' '))) : '';
+  return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px;font-size:15px;line-height:1.45">' +
+    '<div style="font-size:17px;font-weight:600">' + what + '</div>' +
+    '<div>' + place + '</div>' +
+    (r.owner ? '<div style="color:var(--muted);font-size:13px">Owner: ' + esc(r.owner) + '</div>' : '') +
+    '<div style="margin-top:4px">' + esc(age) + '</div>' +
+    '<div style="color:var(--muted);font-size:13px">' + esc(life) + from + '</div></div>';
+}
+function assetOutlookRender() {
+  var el = document.getElementById('asset-outlook-body');
+  if (!el) return;
+  var res = _assetOutlook;
+  if (!res) return;
+  var rows = safeArray(res.rows);
+  var sum = document.getElementById('asset-outlook-summary');
+  var c = res.counts || {};
+  if (sum) sum.textContent = rows.length ? (rows.length + ' item' + (rows.length === 1 ? '' : 's') + ' · ' + (c.past || 0) + ' past expected life · ' + (c.soon || 0) + ' opening within 2 years · ' + (c.unknown_age || 0) + ' age unknown') : '';
+  var wEl = document.getElementById('asset-outlook-warnings');
+  if (wEl) wEl.innerHTML = safeArray(res.warnings).map(function(w) {
+    return '<div style="background:var(--warn-bg);border:1px solid var(--warn);color:var(--warn-text);border-radius:var(--radius);padding:8px 12px;margin-bottom:8px;font-size:13px">⚠ ' + esc(w) + '</div>';
+  }).join('');
+  if (!rows.length) {
+    el.innerHTML = '<div class="loading">' + ((res.owner_id || res.property_id) ? 'No equipment is recorded for that choice.' : 'No equipment recorded yet. Add it from a nameplate photo.') + '</div>';
+    return;
+  }
+  var html = '';
+  Object.keys(ASSET_BAND_INFO).forEach(function(b) {
+    var list = rows.filter(function(r) { return r.band === b; });
+    if (!list.length) return;
+    var info = ASSET_BAND_INFO[b];
+    html += '<details' + (info.open ? ' open' : '') + ' style="margin-bottom:12px">' +
+      '<summary style="min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:17px;font-weight:600"><span style="background:' + info.tint + ';color:' + info.ink + ';border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;font-size:13px">' + list.length + '</span>' + esc(info.title) + '</summary>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:8px">' + list.map(assetOutlookCardHTML).join('') + '</div></details>';
+  });
+  el.innerHTML = html;
+}
+function assetOutlookFilters() {
+  var res = _assetOutlook || {};
+  var f = res.filters || { owners: [], properties: [] };
+  var oSel = document.getElementById('asset-outlook-owner'), pSel = document.getElementById('asset-outlook-prop');
+  if (!oSel || !pSel) return;
+  var curO = res.owner_id || '', curP = res.property_id || '';
+  oSel.innerHTML = '<option value="">All owners</option>' + safeArray(f.owners).map(function(o) { return '<option value="' + esc(o.id) + '"' + (o.id === curO ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('');
+  pSel.innerHTML = '<option value="">All properties</option>' + safeArray(f.properties).filter(function(p) { return !curO || p.owner_id === curO; }).map(function(p) { return '<option value="' + esc(p.id) + '"' + (p.id === curP ? ' selected' : '') + '>' + esc(p.address) + '</option>'; }).join('');
+}
+function assetOutlookLifeEditorHTML(life) {
+  var inp = 'min-height:44px;font-size:16px;width:72px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:0 8px';
+  return safeArray(life && life.kinds).map(function(k) {
+    return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><span style="min-width:140px;font-size:15px">' + esc(k.label) + '</span>' +
+      '<input type="number" inputmode="numeric" min="1" max="80" data-asset-kind="' + esc(k.kind) + '" data-asset-end="low" aria-label="' + esc(k.label) + ' lowest years" value="' + (k.low == null ? '' : k.low) + '" style="' + inp + '">' +
+      '<span style="color:var(--muted)">to</span>' +
+      '<input type="number" inputmode="numeric" min="1" max="80" data-asset-kind="' + esc(k.kind) + '" data-asset-end="high" aria-label="' + esc(k.label) + ' highest years" value="' + (k.high == null ? '' : k.high) + '" style="' + inp + '">' +
+      '<span style="color:var(--muted);font-size:13px">years' + (k.from_config ? ' · your number' : (k.low == null ? '' : ' · starting value')) + '</span></div>';
+  }).join('');
+}
+// Builds the setting text from the editor inputs. Returns {value} or {error}. A kind with only one box filled is an error, never guessed.
+function assetOutlookLifeValue(pairs) {
+  var parts = [];
+  for (var i = 0; i < pairs.length; i++) {
+    var p = pairs[i], lo = String(p.low).trim(), hi = String(p.high).trim();
+    if (!lo && !hi) continue;
+    if (!/^\d{1,2}$/.test(lo) || !/^\d{1,2}$/.test(hi) || +lo < 1 || +hi < +lo || +hi > 80) return { error: p.label + ': use whole years, lowest first (for example 9 to 13).' };
+    parts.push(p.kind + ':' + (+lo) + '-' + (+hi));
+  }
+  return { value: parts.join(',') };
+}
+function assetOutlookSaveLife() {
+  var pairs = [], seen = {};
+  document.querySelectorAll('#asset-outlook-life [data-asset-kind]').forEach(function(inp) {
+    var k = inp.getAttribute('data-asset-kind');
+    if (!seen[k]) { seen[k] = { kind: k, label: inp.getAttribute('aria-label').replace(/ (lowest|highest) years$/, ''), low: '', high: '' }; pairs.push(seen[k]); }
+    seen[k][inp.getAttribute('data-asset-end')] = inp.value;
+  });
+  var built = assetOutlookLifeValue(pairs);
+  if (built.error) { toast(built.error, 'error'); return; }
+  var key = (_assetOutlook && _assetOutlook.life && _assetOutlook.life.config_key) || 'asset_life_years';
+  api('POST', '/config/set', { key: key, value: built.value }, 30000).then(function(res) {
+    if (!res || res.error || res.success === false) throw new Error((res && (res.error || res.message)) || 'the server did not accept it');
+    return assetOutlookLoad(true).then(function() {
+      var back = _assetOutlook && _assetOutlook.life ? _assetOutlook.life.raw : null;
+      if (back !== built.value) { var ce = new Error('it was sent, but reading it back showed something different. Check the Config tab.'); ce.confirm = true; throw ce; }
+      toast('Life numbers saved.', 'success');
+    });
+  }).catch(function(e) {
+    hubReportFailure('asset_life_save', String((e && e.message) || e));
+    toast((e && e.confirm ? 'Life numbers sent but NOT confirmed: ' : 'Life numbers NOT saved: ') + ((e && e.message) || 'try again'), 'error');
+  });
+}
+function assetOutlookLoad(keepEditor) {
+  var el = document.getElementById('asset-outlook-body');
+  var ownerSel = document.getElementById('asset-outlook-owner'), propSel = document.getElementById('asset-outlook-prop');
+  var qs = [];
+  if (ownerSel && ownerSel.value) qs.push('owner_id=' + encodeURIComponent(ownerSel.value));
+  if (propSel && propSel.value) qs.push('property_id=' + encodeURIComponent(propSel.value));
+  if (el && !keepEditor) el.innerHTML = '<div class="loading"><span class="spinner"></span>Loading...</div>';
+  return api('GET', '/assets/outlook' + (qs.length ? '?' + qs.join('&') : '')).then(function(res) {
+    if (!res || res.ok === false || res.error) throw new Error((res && (res.error || res.message)) || 'no answer');
+    _assetOutlook = res;
+    assetOutlookFilters();
+    var lifeEl = document.getElementById('asset-outlook-life');
+    if (lifeEl) lifeEl.innerHTML = assetOutlookLifeEditorHTML(res.life);
+    assetOutlookRender();
+  }).catch(function(e) {
+    hubReportFailure('asset_outlook_load', String((e && e.message) || e));
+    if (el) el.innerHTML = '<div style="color:var(--danger);font-size:15px;margin-bottom:8px">⚠ Could not load the outlook: ' + esc((e && e.message) || 'try again') + '</div><button class="btn small" style="min-height:44px" onclick="assetOutlookLoad()">Try again</button>';
+    var sum = document.getElementById('asset-outlook-summary'); if (sum) sum.textContent = '';
+  });
+}
+function assetOutlookPick(which) {
+  if (which === 'owner') { var p = document.getElementById('asset-outlook-prop'); if (p) p.value = ''; }
+  assetOutlookLoad();
+}
+
 function sortVendorPerf(key) {
   if (_vendorPerfSort.key === key) { _vendorPerfSort.dir = -_vendorPerfSort.dir; }
   else { _vendorPerfSort = { key: key, dir: (key === 'name' || key === 'trade' || key === 'last_activity') ? 1 : -1 }; }
