@@ -58831,6 +58831,59 @@ function parseStores(v) {
   return (Array.isArray(arr) ? arr : []).map(x => ({ store: clip(x && x.store, 40), url: /^https:\/\//.test(String((x && x.url) || '').trim()) ? clip(x.url, 500) : '' })).filter(x => x.store).slice(0, 8);
 }
 
+// ── Checklist, deep-clean rotation and recurring items (Phase 1b part 2, Pack decisions 14-22) ──
+// Dates are Eastern calendar days ('YYYY-MM-DD'), compared as whole days so DST never moves a due date. A "last done" is stored as a millisecond time.
+const CADENCE_MAX = 730;
+const DEEP_PRIORITY_DAYS = 30;
+const ET_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+function etDate(ms) { return ET_FMT.format(new Date(Number(ms))); }
+function validDate(s) { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s || ''))) return false; const d = new Date(s + 'T12:00:00Z'); return !isNaN(d) && d.toISOString().slice(0, 10) === s; }
+function dayNum(date) { const [y, m, d] = String(date).split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; }
+function addDays(date, n) { return new Date((dayNum(date) + n) * 86400000).toISOString().slice(0, 10); }
+// Whole ET calendar days from the ET date of fromMs to toDate.
+function etDayDiff(fromMs, toDate) { return Math.round(dayNum(toDate) - dayNum(etDate(fromMs))); }
+function dateToMs(date) { return Date.parse(date + 'T12:00:00Z'); }   // noon UTC is the same ET calendar day all year
+const isRecurring = t => Number(t && t.cadence_days) > 0;
+// Recurring tasks only: due when never done, or when the cadence has passed since the last time it was done (calendar time, reset from completion: Pack 18).
+function taskDue(task, visitDate) {
+  if (!isRecurring(task)) return false;
+  if (task.last_done == null || task.last_done === '') return true;
+  return etDayDiff(task.last_done, visitDate) >= Number(task.cadence_days);
+}
+function taskNextDue(task) {
+  if (!isRecurring(task) || task.last_done == null || task.last_done === '') return '';
+  return addDays(etDate(task.last_done), Number(task.cadence_days));
+}
+// who: 'anyone' | 'role:cleaner' | 'role:helper' | 'role:inspector' | 'person:<id>'. never_role wins over everything (e.g. hot tub interior never a helper).
+function taskForPerson(task, role, personId) {
+  if (task.never_role && task.never_role === role) return false;
+  const w = String(task.who || 'anyone');
+  if (w === 'anyone') return true;
+  if (w.startsWith('role:')) return w.slice(5) === role;
+  if (w.startsWith('person:')) return w.slice(7) === String(personId);
+  return false;
+}
+function validWho(w) { return w === 'anyone' || CREW_ROLES.some(r => w === 'role:' + r) || /^person:[A-Za-z0-9_-]{1,60}$/.test(String(w)); }
+// Which area gets the deep clean on this visit. Only people on the site's deep-clean list get one (Pack 14: Gina). Never-done areas count as infinitely old.
+// An area marked "first when 30+ days" (Kitchen, Bathrooms) goes first once it is 30+ days; otherwise the oldest area goes. A same-day turnover makes it optional.
+function pickDeepArea({ areas, visitDate, eligible, sameDay }) {
+  if (!eligible) return null;
+  const cands = (Array.isArray(areas) ? areas : []).filter(a => a && a.deep_clean && a.active !== 0 && a.active !== false);
+  if (!cands.length) return null;
+  const age = a => (a.last_deep_clean == null || a.last_deep_clean === '') ? Infinity : etDayDiff(a.last_deep_clean, visitDate);
+  const order = (x, y) => (age(y) - age(x)) || ((Number(x.sort) || 0) - (Number(y.sort) || 0)) || String(x.name).localeCompare(String(y.name));
+  const urgent = cands.filter(a => a.priority && age(a) >= DEEP_PRIORITY_DAYS).sort(order);
+  const area = (urgent.length ? urgent : cands.slice().sort(order))[0];
+  return { area, optional: !!sameDay };
+}
+// Stock items with a restock standard that no every-time task points at. They become a "Restock" group at the end of the turnover checklist, so one edit to the
+// item's restock text changes the checklist, the search and the stock card together.
+function restockLines(items, tasks) {
+  const linked = new Set((Array.isArray(tasks) ? tasks : []).filter(t => t && !isRecurring(t) && t.item_id && t.active !== 0 && t.active !== false).map(t => String(t.item_id)));
+  return (Array.isArray(items) ? items : []).filter(i => i && i.active !== 0 && i.active !== false && String(i.restock || '').trim() && !linked.has(String(i.id))).map(i => ({ item_id: i.id, name: i.name, restock: i.restock }));
+}
+const parseArr = v => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };   // silent-ok: a damaged cell reads as an empty list; every write rewrites it whole
+
 class CrewStore {
   constructor(state, env) { this.state = state; this.env = env; this.sql = state.storage.sql; this.ready = false; }
   q(query, ...p) { return [...this.sql.exec(query, ...p)]; }
