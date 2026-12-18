@@ -104,7 +104,7 @@ function siteName(id){ var s = (D.sites || []).find(function(x){ return x.id ===
 function strName(id){ var c = (D.str_cleaners || []).find(function(x){ return String(x.id) === String(id); }); return c ? c.name : 'cleaner #' + id; }
 
 function render(){
-  var tabs = [['people', 'People'], ['sites', 'Places'], ['info', 'Where things are + codes'], ['stock', 'Stock + reorder'], ['log', 'Code views']];
+  var tabs = [['people', 'People'], ['sites', 'Places'], ['info', 'Where things are + codes'], ['stock', 'Stock + reorder'], ['lists', 'Checklists'], ['visits', 'Visit reports'], ['log', 'Code views']];
   $('tabs').innerHTML = tabs.map(function(x){ return '<button class="rc-btn rc-btn--secondary" data-tab="' + x[0] + '" aria-pressed="' + (TAB === x[0]) + '">' + esc(x[1]) + '</button>'; }).join('');
   var h = '';
   if (D.str_error) h += '<div class="card rc-error">' + esc(D.str_error) + '</div>';
@@ -112,6 +112,8 @@ function render(){
   else if (TAB === 'sites') h += renderSites();
   else if (TAB === 'info') h += renderInfo();
   else if (TAB === 'stock') h += renderStock();
+  else if (TAB === 'lists') h += renderLists();
+  else if (TAB === 'visits') h += renderVisits();
   else { h += '<div class="card rc-loading">Loading the code-view log…</div>'; loadLog(); }
   $('view').innerHTML = h;
 }
@@ -205,10 +207,21 @@ function siteForm(s){
     '<label class="check"><input type="checkbox" id="s-str"' + (s.str_property ? ' checked' : '') + '> Linked to the cleaning schedule (the cabin)</label>' +
     field('s-shop', 'Tasks-app list for reorders (optional)', s.shop_list, { hint: 'Red stock items are added here each evening. Blank = “' + ((s.short || s.name || 'Place') + ' Shopping') + '”.' }) +
     field('s-note', 'Work-day list (shown on “no guests since last clean” days)', s.work_day_note, { multiline: true, rows: 7, hint: 'One job per line, most important first. Until the deep-clean and task lists arrive, this is the list the crew works from.' }) +
+    (s.id ? deepPeopleBox(s) : '') +
     (s.id ? '<label class="check"><input type="checkbox" id="s-active"' + (s.active ? ' checked' : '') + '> Show this place on crew pages</label>' : ''),
     s.id ? 'Save' : 'Add place',
-    function(body){ return api('POST', '/crew/admin/site/save', { id: s.id || undefined, name: val(body, 's-name'), short: val(body, 's-short'), str_property: val(body, 's-str') ? (D.str_property || 'milam-ridge') : '', work_day_note: val(body, 's-note'), shop_list: val(body, 's-shop'), active: s.id ? val(body, 's-active') : true }).then(function(j){ after(j, 'Saved.'); }); });
+    function(body){ return api('POST', '/crew/admin/site/save', { id: s.id || undefined, deep_people: s.id ? deepPeoplePicked(body, s) : undefined, name: val(body, 's-name'), short: val(body, 's-short'), str_property: val(body, 's-str') ? (D.str_property || 'milam-ridge') : '', work_day_note: val(body, 's-note'), shop_list: val(body, 's-shop'), active: s.id ? val(body, 's-active') : true }).then(function(j){ after(j, 'Saved.'); }); });
 }
+
+// Who gets the deep-clean visit: only people assigned to this place can be picked. Nobody ticked = no deep clean is offered to anyone here.
+function deepPeople(s){ var ids = {}; (D.assignments || []).forEach(function(a){ if (a.site_id === s.id) ids[a.person_id] = 1; }); return (D.people || []).filter(function(p){ return ids[p.id] && p.active; }); }
+function deepPeopleBox(s){
+  var list = deepPeople(s), on = s.deep_people || [];
+  if (!list.length) return '<p class="muted">Deep-clean visits go to: nobody yet. Assign people to this place first (People tab).</p>';
+  return '<fieldset style="border:0;padding:0;margin:0 0 12px"><legend style="font-size:var(--rc-fs-sm);font-weight:600;margin-bottom:4px">Deep-clean visits go to</legend>' + list.map(function(p){
+    return '<label class="check"><input type="checkbox" data-deep="' + esc(p.id) + '"' + (on.indexOf(p.id) >= 0 ? ' checked' : '') + '> ' + esc(p.name) + '</label>'; }).join('') + '</fieldset>';
+}
+function deepPeoplePicked(body, s){ var out = []; body.querySelectorAll('input[data-deep]').forEach(function(c){ if (c.checked) out.push(c.getAttribute('data-deep')); }); return deepPeople(s).length ? out : undefined; }
 
 // ── Where things are + codes ──
 function renderInfo(){
@@ -321,6 +334,89 @@ function countForm(i){
   });
 }
 
+
+// ── Checklists (Phase 1b part 2, Dec 18 2026): areas, their every-time tasks and their recurring tasks, per place. ──
+var CAD_OPTS = [['', 'Every time'], ['7', 'Weekly'], ['14', 'Every 2 weeks'], ['30', 'Monthly'], ['91', 'Quarterly'], ['182', 'Twice a year'], ['365', 'Yearly'], ['custom', 'Custom number of days']];
+function cadLabel(n){ if (n == null) return 'Every time'; var o = CAD_OPTS.filter(function(x){ return x[0] === String(n); })[0]; return o ? o[1] : 'Every ' + n + ' days'; }
+function whoLabel(t){ var w = t.who || 'anyone'; if (w === 'anyone') return 'Anyone'; if (w.indexOf('role:') === 0) return 'Any ' + w.slice(5); var p = find('people', w.slice(7)); return p ? p.name : 'A person who is no longer listed'; }
+function isoOf(ms){ var d = new Date(Number(ms)); return isNaN(d) ? '' : d.toISOString().slice(0, 10); }
+function dayLabel(iso){ var d = new Date(String(iso).slice(0, 10) + 'T12:00:00Z'); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }); }
+function renderLists(){
+  if (!D.sites.length) return '<div class="card rc-empty">Add a place first (Places tab).</div>';
+  var areas = (D.areas || []).filter(function(a){ return a.site_id === SITE; });
+  var h = '<div class="card">' + field('pick-site', 'Place', SITE, { options: D.sites.map(function(s){ return [s.id, s.name]; }) }) +
+    '<div class="actions"><button class="rc-btn rc-btn--primary" data-act="area-new">Add an area</button></div></div>';
+  if (!areas.length) return h + '<div class="card rc-empty">No areas for this place yet. Add Kitchen, Bathrooms and so on, then add their tasks.</div>';
+  return h + areas.map(function(a){
+    var ts = (D.tasks || []).filter(function(x){ return x.area_id === a.id; });
+    return '<div class="card"><div class="row sp"><h3>' + esc(a.name) + (a.active ? '' : ' (hidden)') + '</h3><div class="chips" style="margin:0">' + (a.deep_clean ? '<span class="rc-chip rc-chip--info">Deep clean</span>' : '') + (a.priority ? '<span class="rc-chip rc-chip--hold">First when 30+ days</span>' : '') + '</div></div>' +
+      (a.deep_clean ? '<div class="muted">' + (a.last_deep_clean ? 'Last deep clean: ' + esc(dayLabel(isoOf(a.last_deep_clean))) + (a.last_deep_by ? ' by ' + esc(a.last_deep_by) : '') : 'Never deep cleaned') + '</div>' : '') +
+      (ts.length ? '<ul style="padding-left:20px">' + ts.map(function(x){
+        return '<li style="margin-bottom:8px"><b>' + esc(x.text) + (x.active ? '' : ' (hidden)') + '</b><div class="muted">' + esc(cadLabel(x.cadence_days)) + ' · ' + esc(whoLabel(x)) + (x.never_role ? ' · never ' + esc(x.never_role) : '') +
+          (x.item_id && find('items', x.item_id) ? ' · stock: ' + esc(find('items', x.item_id).name) : '') + (x.cadence_days != null ? ' · last done ' + esc(x.last_done ? dayLabel(isoOf(x.last_done)) + (x.last_done_by ? ' by ' + x.last_done_by : '') : 'never') + ' · next due ' + esc(x.next_due ? dayLabel(x.next_due) : 'now') : '') + '</div>' +
+          '<button class="rc-btn rc-btn--ghost" data-act="task-edit" data-id="' + esc(x.id) + '">Edit</button></li>';
+      }).join('') + '</ul>' : '<p class="muted">No tasks yet.</p>') +
+      '<div class="actions"><button class="rc-btn rc-btn--secondary" data-act="area-edit" data-id="' + esc(a.id) + '">Edit area</button><button class="rc-btn rc-btn--secondary" data-act="task-new" data-id="' + esc(a.id) + '">Add a task</button></div></div>';
+  }).join('');
+}
+function areaForm(a){
+  a = a || { name: '', sort: 0, deep_clean: true, priority: false, active: true };
+  var cur = a.last_deep_clean ? isoOf(a.last_deep_clean) : '';
+  form(a.id ? 'Edit ' + a.name : 'Add an area',
+    field('ar-name', 'Name', a.name) + field('ar-sort', 'Order (optional)', a.sort, { type: 'number' }) +
+    '<label class="check"><input type="checkbox" id="ar-deep"' + (a.deep_clean ? ' checked' : '') + '> Deep clean: this area can be picked for the deep-clean visit</label>' +
+    '<label class="check"><input type="checkbox" id="ar-pri"' + (a.priority ? ' checked' : '') + '> First when 30+ days: goes first once its last deep clean is over 30 days ago</label>' +
+    (a.id ? field('ar-last', 'Last deep clean date', cur, { type: 'date', hint: 'Fix it by hand if the crew did it before this page existed. Empty = never.' }) + '<label class="check"><input type="checkbox" id="ar-active"' + (a.active ? ' checked' : '') + '> Show on crew pages</label>' : ''),
+    a.id ? 'Save' : 'Add area',
+    function(body){
+      return api('POST', '/crew/admin/area/save', { id: a.id || undefined, site_id: a.site_id || SITE, name: val(body, 'ar-name'), sort: Number(val(body, 'ar-sort')) || 0, deep_clean: val(body, 'ar-deep'), priority: val(body, 'ar-pri'), active: a.id ? val(body, 'ar-active') : true }).then(function(j){
+        after(j, 'Saved.');
+        if (a.id && val(body, 'ar-last') !== cur) return api('POST', '/crew/admin/area/set-deep', { id: a.id, date: val(body, 'ar-last') }).then(function(j2){ after(j2, 'Last deep clean date saved.'); });
+      });
+    });
+}
+function taskForm(x, areaId){
+  x = x || { text: '', description: '', cadence_days: null, who: 'anyone', never_role: '', item_id: '', active: true, area_id: areaId };
+  var inList = x.cadence_days == null ? '' : (CAD_OPTS.some(function(o){ return o[0] === String(x.cadence_days); }) ? String(x.cadence_days) : 'custom');
+  var people = deepPeople(find('sites', SITE) || {}).map(function(p){ return ['person:' + p.id, p.name]; });
+  var whoOpts = [['anyone', 'Anyone'], ['role:cleaner', 'Any cleaner'], ['role:helper', 'Any helper'], ['role:inspector', 'Any inspector']].concat(people);
+  var items = [['', '(none)']].concat((D.items || []).filter(function(i){ return i.site_id === SITE; }).map(function(i){ return [i.id, i.name]; }));
+  var cur = x.last_done ? isoOf(x.last_done) : '';
+  form(x.id ? 'Edit task' : 'Add a task',
+    field('t-text', 'Task', x.text) + field('t-desc', 'More detail (optional)', x.description, { multiline: true, rows: 2 }) +
+    field('t-cad', 'How often', inList, { options: CAD_OPTS }) + field('t-days', 'Custom: every how many days', x.cadence_days != null && inList === 'custom' ? x.cadence_days : '', { type: 'number', hint: 'Only used when How often is Custom. 1 to 730.' }) +
+    field('t-who', 'Who', x.who || 'anyone', { options: whoOpts }) +
+    field('t-never', 'Never for', x.never_role || '', { options: [['', '(nobody is excluded)'], ['cleaner', 'Cleaners'], ['helper', 'Helpers'], ['inspector', 'Inspectors']] }) +
+    field('t-item', 'Stock item (shows its restock line under the task)', x.item_id || '', { options: items }) +
+    (x.id && x.cadence_days != null ? field('t-last', 'Last done', cur, { type: 'date', hint: 'Fix it by hand if it was done before this page existed. Empty = never.' }) + '<p class="muted">Next due: ' + esc(x.next_due ? dayLabel(x.next_due) : 'now') + '</p>' : '') +
+    (x.id ? '<label class="check"><input type="checkbox" id="t-active"' + (x.active ? ' checked' : '') + '> Show on crew pages</label>' : ''),
+    x.id ? 'Save' : 'Add task',
+    function(body){
+      var cad = val(body, 't-cad'), days = cad === 'custom' ? Number(val(body, 't-days')) : (cad === '' ? null : Number(cad));
+      if (cad === 'custom' && (!Number.isInteger(days) || days < 1 || days > 730)) return Promise.reject(new Error('Type a whole number of days from 1 to 730.'));
+      return api('POST', '/crew/admin/task/save', { id: x.id || undefined, site_id: x.site_id || SITE, area_id: x.area_id || areaId, text: val(body, 't-text'), description: val(body, 't-desc'), cadence_days: days, who: val(body, 't-who'), never_role: val(body, 't-never'), item_id: val(body, 't-item'), active: x.id ? val(body, 't-active') : true }).then(function(j){
+        after(j, 'Saved.');
+        if (x.id && x.cadence_days != null && val(body, 't-last') !== cur) return api('POST', '/crew/admin/task/set-done', { id: x.id, date: val(body, 't-last') }).then(function(j2){ after(j2, 'Last done date saved.'); });
+      });
+    });
+}
+
+// ── Visit reports: the last 30 visits with the start-of-visit report, photos and what was finished. ──
+function renderVisits(){
+  var vs = D.visits || [];
+  var h = '<div class="row sp"><h2>Visit reports</h2></div><p class="muted">The last 30 visits, newest first. A visit shows up once someone saves a report, a photo or a finished area.</p>';
+  if (!vs.length) return h + '<div class="card rc-empty">No visits yet.</div>';
+  return h + '<div class="grid2">' + vs.map(function(v){
+    var done = (v.areas_done || []).filter(function(x){ return !x.deep; }).map(function(x){ return x.area; }), deep = (v.areas_done || []).filter(function(x){ return x.deep; }).map(function(x){ return x.area; });
+    return '<div class="card"><h3>' + esc(dayLabel(v.date)) + ': ' + esc(v.site) + '</h3><div class="muted">' + esc(v.person) + ' · ' + esc(v.kind === 'turnover' ? 'Guest turnover' : (v.kind === 'work_day' ? 'Work day' : 'Other visit')) + '</div>' +
+      '<div class="chips">' + (v.rating != null ? '<span class="rc-chip rc-chip--' + (v.rating <= 2 ? 'declined' : (v.rating >= 4 ? 'paid' : 'hold')) + '">Guests left it: ' + esc(v.rating) + ' of 5</span>' : '<span class="rc-chip rc-chip--cancelled">No report yet</span>') +
+      (v.damage ? '<span class="rc-chip rc-chip--declined">Damage reported</span>' : '') + '</div>' +
+      (v.damage_note ? '<div class="note">' + esc(v.damage_note) + '</div>' : '') +
+      (v.photos && v.photos.length ? '<div class="actions">' + v.photos.map(function(ph, n){ return '<a class="rc-btn rc-btn--secondary" href="' + esc(ph.url) + '" target="_blank" rel="noopener">Photo ' + (n + 1) + '</a>'; }).join('') + '</div>' : '<div class="muted">No photos.</div>') +
+      '<div class="muted" style="margin-top:8px">Areas done: ' + esc(done.length ? done.join(', ') : 'none') + (deep.length ? ' · Deep clean: ' + esc(deep.join(', ')) : '') + '</div></div>';
+  }).join('') + '</div>';
+}
+
 // ── Code-view log ──
 function loadLog(){
   api('GET', '/crew/admin/views').then(function(j){
@@ -351,6 +447,10 @@ document.addEventListener('click', function(ev){
   if (a === 'item-new') return itemForm(null);
   if (a === 'item-edit') return itemForm(find('items', id));
   if (a === 'item-count') return countForm(find('items', id));
+  if (a === 'area-new') return areaForm(null);
+  if (a === 'area-edit') return areaForm(find('areas', id));
+  if (a === 'task-new') return taskForm(null, id);
+  if (a === 'task-edit') return taskForm(find('tasks', id));
   var p = find('people', id); if (!p) return;
   if (a === 'switch') {
     var on = !p.crew_page_on;
