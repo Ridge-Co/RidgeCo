@@ -56664,7 +56664,7 @@ async function assetOutlook(env, url, now) {
     const u = r.Unit_ID ? unitBy.get(String(r.Unit_ID)) : null;
     rows.push({
       id: r.ID, property_id: String(r.Property_ID || ''), property: p ? (p.Address || ('Property ' + p.ID)) : '(property not found)', unit_id: String(r.Unit_ID || ''),
-      unit: r.Unit_ID ? (u ? (u.Label || u.Name || ('Unit ' + u.ID)) : '(unit not found)') : '', owner_id: p ? String(p.Owner_ID || '') : '', owner: ownerName(o),
+      unit: r.Unit_ID ? (u ? (u.Label || u.Name || ('Unit ' + u.ID)) : '(unit not found)') : '', owner_id: p ? String(p.Owner_ID || '') : '',
       kind: r.Kind || '', kind_label: (FI_EQUIP_KINDS[r.Kind] && FI_EQUIP_KINDS[r.Kind].label) || 'Equipment', brand: r.Brand || '', model: r.Model || '',
       install_year: iy.year, year_source: iy.source, age, life_low: lf ? lf[0] : null, life_high: lf ? lf[1] : null, band, added_from: r.Source || '',
     });
