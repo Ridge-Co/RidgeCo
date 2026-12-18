@@ -827,6 +827,28 @@ window.addEventListener('pageshow', function(e){
     <div id="vendor-perf-body"><div class="loading"><span class="spinner"></span>Loading...</div></div>
   </div>
 
+  <div class="page" id="page-asset-outlook">
+    <div class="section-title" style="margin-bottom:4px">🏠 REPLACEMENT OUTLOOK</div>
+    <div style="color:var(--muted);font-size:13px;line-height:1.5;margin-bottom:12px;max-width:780px">
+      Every appliance and major system in the equipment registry, grouped by how close it is to the end of its typical life. These are estimates from the install year and
+      your own life numbers, not a guarantee or an inspection. Only you see this page. Nothing here is sent to owners.
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">
+      <select id="asset-outlook-owner" aria-label="Owner" onchange="assetOutlookPick('owner')" style="min-height:44px;font-size:16px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:0 8px;max-width:100%"><option value="">All owners</option></select>
+      <select id="asset-outlook-prop" aria-label="Property" onchange="assetOutlookPick('prop')" style="min-height:44px;font-size:16px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:0 8px;max-width:100%"><option value="">All properties</option></select>
+      <button class="btn small" style="min-height:44px" onclick="assetOutlookLoad()">↻ Refresh</button>
+    </div>
+    <div id="asset-outlook-summary" style="color:var(--muted);font-size:13px;margin-bottom:8px"></div>
+    <div id="asset-outlook-warnings"></div>
+    <div id="asset-outlook-body"><div class="loading"><span class="spinner"></span>Loading...</div></div>
+    <details style="margin-top:16px;max-width:780px">
+      <summary style="min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:17px;font-weight:600">Expected life numbers (yours to change)</summary>
+      <div style="color:var(--muted);font-size:13px;margin-bottom:8px">These start as round numbers. Change them to match your rentals. The first number is when replacement could start, the second is when it should be done. Clear both boxes to go back to the starting value.</div>
+      <div id="asset-outlook-life"></div>
+      <button class="btn small" style="min-height:44px" onclick="assetOutlookSaveLife()">Save life numbers</button>
+    </details>
+  </div>
+
   <div class="page" id="page-vendor-onboarding">
     <div class="section-title" style="margin-bottom:4px">📋 VENDOR ONBOARDING — MISSING INFO</div>
     <div style="color:var(--muted);font-size:11.5px;line-height:1.5;margin-bottom:12px;max-width:780px">
