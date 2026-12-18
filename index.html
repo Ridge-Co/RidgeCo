@@ -6106,7 +6106,7 @@ function assetOutlookRender() {
 }
 function assetOutlookFilters() {
   var res = _assetOutlook || {};
-  var f = res.filters || { owners: [], properties: [] };
+  var f = res.filters || { owner_ids: [], properties: [] };
   var oSel = document.getElementById('asset-outlook-owner'), pSel = document.getElementById('asset-outlook-prop');
   if (!oSel || !pSel) return;
   var curO = res.owner_id || '', curP = res.property_id || '';
