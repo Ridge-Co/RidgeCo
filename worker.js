@@ -28946,7 +28946,43 @@ function buildScoutQueueRow(it, now, reviewTs) {
     Requires_Spend: it.requires_spend ? 'TRUE' : 'FALSE',
     Spend_Note: String(it.spend_note || '').slice(0, 300),
     Workaround: String(it.workaround || '').slice(0, 300),
+    // Queue v3 (C): a written brief or a plan waiting on Brett lands at review with its Kind and where the brief lives (shown nowhere yet). Never approved.
+    ...(['brief', 'plan'].includes(String(it.kind || '').toLowerCase()) ? { Kind: String(it.kind).toLowerCase(), Plain_Impact: String(it.plain_impact || '').slice(0, 400), Brief_Path: String(it.brief_path || '').trim().slice(0, 300) } : {}),
   };
+}
+
+// PURE — Queue v3 (C): the row for an open PR that has no queue row yet. Hardcoded like buildScoutQueueRow: stage pr_open (Status done + Build_State pr_open, the
+// same pair queueStagePlan writes), Kind pr, Risk_Class BLANK (= not checked yet; never SAFE, never approved by this route). Plain_Impact comes from the item's impact.
+function buildPrQueueRow(it, now, reviewTs) {
+  it = it || {};
+  const imp = String(it.plain_impact || it.impact || '').slice(0, 400);
+  return {
+    Timestamp: now, Title: String(it.title || '').slice(0, 200), Rank: String(it.rank || ''), Problem: String(it.problem || '').slice(0, 600),
+    Impact: imp.slice(0, 300), Plain_Impact: imp, Effort: String(it.effort || ''), Tag: String(it.tag || ''), First_Step: '', Review_TS: reviewTs,
+    Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
+    Approved_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
+    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '',
+  };
+}
+
+// PURE — Queue v3 (C): is this PR already in the queue? Any row in any stage with the same PR_Number, or a "queue #N" in the PR's title / body that names an existing row.
+function findQueuePrMatch(it, pool) {
+  const pn = String(cleanPrNumber(it && it.pr_number) || '');
+  const byNum = pn && pool.find(r => String(r.PR_Number || '').trim() === pn);
+  if (byNum) return { row: byNum, why: 'PR #' + pn + ' is already on queue row #' + byNum.ID };
+  const text = [it && it.title, it && it.body, it && it.problem].map(x => String(x || '')).join('\n');
+  for (const m of text.matchAll(/queue\s*#\s*(\d+)/gi)) {
+    const hit = pool.find(r => String(r.ID) === m[1]);
+    if (hit) return { row: hit, why: 'the PR names queue #' + m[1] + ', which is already a row' };
+  }
+  return null;
+}
+
+// PURE — Queue v3 (C): a brief / plan with a Brief_Path is a duplicate when ANY row (any stage) already has the same path.
+function findQueueBriefPathMatch(it, pool) {
+  const bp = String((it && it.brief_path) || '').trim().toLowerCase();
+  if (!bp) return null;
+  return pool.find(r => String(r.Brief_Path || '').trim().toLowerCase() === bp) || null;
 }
 
 // POST /ops-queue/scout-submit {round, summary, review_ts, items:[...]} — the Optimizer Scout &
