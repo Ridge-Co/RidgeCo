@@ -56631,11 +56631,11 @@ function assetBand(age, life) {
 async function assetOutlook(env, url, now) {
   const ownerId = String(url.searchParams.get('owner_id') || '').trim(), propertyId = String(url.searchParams.get('property_id') || '').trim();
   const today = assetEasternToday(now), thisYear = parseInt(today.slice(0, 4), 10);
-  let assets, props, units, owners;
-  try { [assets, props, units, owners] = await fetchTabs(env, [ASSET_TAB, 'Properties', 'Units', 'Owners']); }
+  let assets, props, units;
+  try { [assets, props, units] = await fetchTabs(env, [ASSET_TAB, 'Properties', 'Units']); }
   catch (e) {
     if (!isMissingTabError(e)) throw e;
-    assets = []; [props, units, owners] = await fetchTabs(env, ['Properties', 'Units', 'Owners']);
+    assets = []; [props, units] = await fetchTabs(env, ['Properties', 'Units']);
   }
   const cfg = await fetchConfig(env);
   const life = assetLifeTable(cfg[ASSET_LIFE_CONFIG_KEY]);
