@@ -53,7 +53,7 @@ ok(!p.ok && p.status === 409, 'merge cannot be requested without a PR number');
 p = plan(PR, { id: '1', merge_requested: 'yes' });
 ok(!p.ok && p.status === 400, 'merge_requested must be a boolean');
 p = plan(PR, { id: '1', merge_requested: true }, false);
-ok(!p.ok && p.status === 400 && /merge_requested/.test(p.error), 'a token cannot set merge_requested (unknown field for it)');
+ok(!p.ok && p.status === 403 && /merge/.test(p.error), 'a token cannot set merge_requested (queue v3 C: it may only clear a tap)');
 p = plan(PR, { id: '1', merge_requested: true, merge_result: 'old' });
 ok(p.ok && p.fields.Merge_Result === 'old', 'a new tap clears Merge_Result unless the caller sends one');
 p = plan(row({ Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', PR_Number: '752', Merge_Result: 'needs check' }), { id: '1', merge_requested: true });
@@ -66,7 +66,7 @@ ok(p.ok && p.fields.Merge_Requested_At === '', 'snoozing clears Merge_Requested_
 // token-settable fields
 for (const [k, v, cell] of [['merge_result', 'branch is behind main', 'Merge_Result'], ['overlap_verdict', 'Combined into #12: same page', 'Overlap_Verdict'], ['plain_impact', 'Brett sees every PR in one list', 'Plain_Impact'], ['kind', 'brief', 'Kind'], ['pr_verdict', { verdict: 'ready', reason: 'checks green, main unchanged', head: 'abc123', files: ['a.js'], main_shas: { 'a.js': 'def456' }, at: '2026-12-17T15:00:00Z' }, 'PR_Verdict']]) {
   p = plan(row(), { id: '1', [k]: v }, false);
-  ok(p.ok && p.fields[cell] === (typeof v === 'object' ? JSON.stringify(v) : v), 'a token can set ' + k);
+  ok(p.ok && p.fields[cell] === (typeof v === 'object' ? JSON.stringify(Object.assign({}, v, { by: 'queue token' })) : v), 'a token can set ' + k + ' (queue v3 C: pr_verdict also carries who wrote it)');
   p = plan(row(), { id: '1', [k]: v }, true);
   ok(p.ok && p.fields[cell] !== undefined, 'Brett can set ' + k + ' too');
 }

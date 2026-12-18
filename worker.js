@@ -28376,7 +28376,11 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   'Kind','Plain_Impact','Merge_Requested_At','Merge_Result','PR_Verdict','Overlap_Verdict',
   // Risk_Reason = plain words for why a row is GATED (written by the built-change check, shown on the card).
   // Risk_Checked_At = when the built-change check last ran for this row (stamped only by risk-check on the Hub's own read of the PR). Risk_Checked_Head = the PR head commit that was checked (the check is stale once the head moves or PR_Number changes). Blank = never checked = GATED for any automated merge.
-  'Risk_Reason','Risk_Checked_At','Risk_Checked_Head'];
+  'Risk_Reason','Risk_Checked_At','Risk_Checked_Head',
+  // Queue v3 (C): Brief_Path = where a brief written outside the queue lives ("project: claude/x.md" or "repo: context/X.md"), stored for dedupe and shown nowhere yet.
+  'Brief_Path',
+  // Filed_By = who put the row in the queue without Brett approving it ('pr-scout' for PR rows), so a token can never push such a row into the build lane.
+  'Filed_By'];
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
@@ -28456,6 +28460,9 @@ async function opsQueueRead(env, url) {
   // whether it is stuck (building over 24h, PR open over 72h) and the hours since its stage last changed. Nothing is written here.
   const _qNow = Date.now();
   rows.forEach(r => { const si = queueStuckInfo(r, _qNow); r.stage = si.stage; r.stuck = si.stuck; r.stage_hours = si.hours; r.risk_checked = false; });
+  // Queue v3 (C): ?merge_requested=1 is the merge helper's hourly look: ONLY rows Brett has tapped Merge on, oldest tap first, a few fields each (small on purpose).
+  const _mergeOnly = !!(url && url.searchParams && url.searchParams.get('merge_requested') === '1');
+  if (_mergeOnly) rows = rows.filter(r => String(r.Merge_Requested_At || '').trim()).sort((a, b) => String(a.Merge_Requested_At).localeCompare(String(b.Merge_Requested_At)));
   // Queue v3: risk_checked is true only when the row was stamped AND the stamped head is still the PR's current head. If the Hub cannot read the current head it says false (= GATED for any automated merge).
   const _stamped = rows.filter(r => String(r.Risk_Checked_At || '').trim() && String(r.Risk_Checked_Head || '').trim() && cleanPrNumber(r.PR_Number));
   if (_stamped.length) {
@@ -28469,6 +28476,10 @@ async function opsQueueRead(env, url) {
       }
     } catch (e) { /* head unknown: every row stays risk_checked false */ }
     _stamped.forEach(r => { const cur = heads[String(cleanPrNumber(r.PR_Number))]; r.risk_checked = !!cur && cur === String(r.Risk_Checked_Head).trim(); });
+  }
+  if (_mergeOnly) {
+    const queue = rows.map(r => ({ ID: r.ID, Title: r.Title, Plain_Impact: r.Plain_Impact || '', Kind: r.Kind || '', Risk_Class: r.Risk_Class || '', Risk_Reason: r.Risk_Reason || '', PR_Number: r.PR_Number || '', Merge_Requested_At: r.Merge_Requested_At, Merge_Result: r.Merge_Result || '', PR_Verdict: r.PR_Verdict || '', stage: r.stage, risk_checked: r.risk_checked }));
+    return json({ ok: true, merge_requested: true, count: queue.length, queue });
   }
   // ?all=1 → every row incl. done/dropped (capped 200), so proposals.html can flag a proposal
   // that's already been queued or built instead of re-offering it as fresh. Same read-only data
@@ -28644,6 +28655,8 @@ function queuePreparePlan(row, brief, nowMs) {
   const text = String(brief || '');
   if (!text) return { ok: false, status: 400, error: 'brief required' };
   const st = String(row.Status || '');
+  // Queue v3 (C): a plan is waiting on Brett's OK, so no brief is written for it. A row with a Brief_Path is still prepared (the Prepare agent may use that path as its source).
+  if (String(row.Kind || '').trim().toLowerCase() === 'plan') return { ok: false, status: 409, error: 'this row is a plan waiting on Brett\'s OK: no brief is written for it' };
   const stage = queueStageOf(row, nowMs || Date.now());
   if (!QUEUE_PREPARE_STAGES.includes(stage)) {
     return { ok: false, status: 409, error: `item is '${st}' (stage '${stage}'), not greenlit, approved or queued — cannot prepare` };
@@ -28905,6 +28918,11 @@ function buildStartBuildRoutineText(items, opsQueueToken) {
 function validateScoutSubmitItems(items) {
   if (!Array.isArray(items) || !items.length) return { ok: false, error: 'items required' };
   if (items.length > 20) return { ok: false, error: 'too many at once (max 20)' };
+  for (const it of items) {   // Queue v3 (C): kinds this route can file; a PR row needs a real PR number
+    const k = String((it && it.kind) || '').toLowerCase();
+    if (k && !['proposal', 'brief', 'plan', 'pr'].includes(k)) return { ok: false, error: 'kind must be proposal, brief, plan or pr' };
+    if (k === 'pr' && !cleanPrNumber(it.pr_number)) return { ok: false, error: 'kind pr needs pr_number (a positive integer)' };
+  }
   return { ok: true };
 }
 
@@ -28934,7 +28952,43 @@ function buildScoutQueueRow(it, now, reviewTs) {
     Requires_Spend: it.requires_spend ? 'TRUE' : 'FALSE',
     Spend_Note: String(it.spend_note || '').slice(0, 300),
     Workaround: String(it.workaround || '').slice(0, 300),
+    // Queue v3 (C): a written brief or a plan waiting on Brett lands at review with its Kind and where the brief lives (shown nowhere yet). Never approved.
+    ...(['brief', 'plan'].includes(String(it.kind || '').toLowerCase()) ? { Kind: String(it.kind).toLowerCase(), Plain_Impact: String(it.plain_impact || '').slice(0, 400), Brief_Path: String(it.brief_path || '').trim().slice(0, 300) } : {}),
   };
+}
+
+// PURE — Queue v3 (C): the row for an open PR that has no queue row yet. Hardcoded like buildScoutQueueRow: stage pr_open (Status done + Build_State pr_open, the
+// same pair queueStagePlan writes), Kind pr, Risk_Class BLANK (= not checked yet; never SAFE, never approved by this route). Plain_Impact comes from the item's impact.
+function buildPrQueueRow(it, now, reviewTs) {
+  it = it || {};
+  const imp = String(it.plain_impact || it.impact || '').slice(0, 400);
+  return {
+    Timestamp: now, Title: String(it.title || '').slice(0, 200), Rank: String(it.rank || ''), Problem: String(it.problem || '').slice(0, 600),
+    Impact: imp.slice(0, 300), Plain_Impact: imp, Effort: String(it.effort || ''), Tag: String(it.tag || ''), First_Step: '', Review_TS: reviewTs,
+    Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
+    Approved_By: '', Filed_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
+    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '',
+  };
+}
+
+// PURE — Queue v3 (C): is this PR already in the queue? Any row in any stage with the same PR_Number, or a "queue #N" in the PR's title / body that names an existing row.
+function findQueuePrMatch(it, pool) {
+  const pn = String(cleanPrNumber(it && it.pr_number) || '');
+  const byNum = pn && pool.find(r => String(cleanPrNumber(r.PR_Number) || '') === pn);   // "#771" and 771 are the same PR
+  if (byNum) return { row: byNum, why: 'PR #' + pn + ' is already on queue row #' + byNum.ID };
+  const text = [it && it.title, it && it.body, it && it.problem].map(x => String(x || '')).join('\n');
+  for (const m of text.matchAll(/queue\s*#\s*(\d+)/gi)) {
+    const hit = pool.find(r => String(r.ID) === m[1]);
+    if (hit) return { row: hit, why: 'the PR names queue #' + m[1] + ', which is already a row' };
+  }
+  return null;
+}
+
+// PURE — Queue v3 (C): a brief / plan with a Brief_Path is a duplicate when ANY row (any stage) already has the same path.
+function findQueueBriefPathMatch(it, pool) {
+  const bp = String((it && it.brief_path) || '').trim().toLowerCase();
+  if (!bp) return null;
+  return pool.find(r => String(r.Brief_Path || '').trim().toLowerCase() === bp) || null;
 }
 
 // POST /ops-queue/scout-submit {round, summary, review_ts, items:[...]} — the Optimizer Scout &
@@ -28987,6 +29041,19 @@ async function opsQueueScoutSubmit(env, body) {
   } catch (e) { if (!isMissingTabError(e)) throw e; }
   const shipped = items.length ? await getShippedIndex() : { ok: true, index: [] };
   for (const it of items) {
+    if (it && String(it.kind || '').toLowerCase() === 'pr') {
+      // Queue v3 (C): an open PR with no queue row. Dedupe by PR number / "queue #N" only (never fuzzy), then insert at pr_open, unchecked.
+      const hitPr = findQueuePrMatch(it, pool);
+      if (hitPr) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: hitPr.row.ID, status: hitPr.row.Status, pr_number: cleanPrNumber(it.pr_number), why: hitPr.why }); continue; }
+      const prRow = buildPrQueueRow(it, now, reviewTs);
+      const prRes = await addRow(env, OPS_QUEUE_TAB, prRow);
+      if (prRes && typeof prRes.status === 'number' && prRes.status >= 400) throw new Error('queue row for PR #' + prRow.PR_Number + ' could not be saved (HTTP ' + prRes.status + ')');
+      pool.push({ ID: 'new-' + queued, Title: prRow.Title, Problem: prRow.Problem, Status: 'done', PR_Number: prRow.PR_Number });
+      queued++;
+      continue;
+    }
+    const bpHit = findQueueBriefPathMatch(it, pool);
+    if (bpHit) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: bpHit.ID, status: bpHit.Status, why: 'a row already holds the brief at ' + String(it.brief_path).trim().slice(0, 120) }); continue; }
     const same = findQueueMatch(it, pool, 'same');
     if (same) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: same.row.ID, status: same.row.Status, source_task_id: (it && it.source_task_id) ? String(it.source_task_id) : undefined }); continue; }
     const rowObj = buildScoutQueueRow(it, now, reviewTs);
@@ -29012,7 +29079,7 @@ async function opsQueueScoutSubmit(env, body) {
       if (!newId) throw new Error('queue row for "' + rowObj.Title.slice(0, 60) + '" saved but its id was not returned');
       queued_items.push({ source_task_id: String(it.source_task_id), queue_id: newId, shipped_match: rowObj.Shipped_Match || '', overlaps: rowObj.Dup_Of || '' });
     }
-    pool.push({ ID: 'new-' + queued, Title: rowObj.Title, Problem: rowObj.Problem, First_Step: rowObj.First_Step, Status: 'proposed' });
+    pool.push({ ID: 'new-' + queued, Title: rowObj.Title, Problem: rowObj.Problem, First_Step: rowObj.First_Step, Status: 'proposed', Brief_Path: rowObj.Brief_Path || '' });
     queued++;
   }
   for (const rc of rechecks) {
@@ -29784,7 +29851,8 @@ function queueStagePlan(row, req, ctx) {
   const c = ctx || {}, r = req || {};
   const nowMs = c.nowMs || Date.now(), nowIso = new Date(nowMs).toISOString(), actor = String(c.actor || 'unknown');
   const bad = (status, error, extra) => Object.assign({ ok: false, status, error }, extra || {});
-  const allowed = QUEUE_STAGE_FIELDS.concat(c.admin ? QUEUE_STAGE_ADMIN_FIELDS : []);
+  // Queue v3 (C): a token may NAME merge_requested, but only to clear a spent / refused tap (checked below); it can never set it true.
+  const allowed = QUEUE_STAGE_FIELDS.concat(c.admin ? QUEUE_STAGE_ADMIN_FIELDS : ['merge_requested']);
   const unknown = Object.keys(r).filter(k => !allowed.includes(k));
   if (unknown.length) return bad(400, 'unknown field(s): ' + unknown.join(', ') + '. Allowed: ' + allowed.join(', '));
   if (!row) return bad(404, 'not_found: no queue row with that id');
@@ -29831,7 +29899,7 @@ function queueStagePlan(row, req, ctx) {
   for (const [rk, col, max] of [['plain_impact', 'Plain_Impact', 400], ['merge_result', 'Merge_Result', 500], ['overlap_verdict', 'Overlap_Verdict', 500], ['risk_reason', 'Risk_Reason', 300]]) {
     if (r[rk] === undefined) continue;
     if (typeof r[rk] !== 'string') return bad(400, rk + ' must be text');
-    const tv = r[rk].trim().slice(0, max);
+    const tv = r[rk].trim().slice(0, (!c.admin && rk === 'merge_result') ? 300 : max);   // the merge helper's plain-words result: 300 characters at most
     if (String(row[col] || '') !== tv) { fields[col] = tv; notes.push(rk + (tv ? ' set' : ' cleared')); }
   }
   if (r.pr_verdict !== undefined) {
@@ -29850,13 +29918,28 @@ function queueStagePlan(row, req, ctx) {
         : (!pj.main_shas || typeof pj.main_shas !== 'object') ? 'main_shas (file to commit)'
         : (typeof pj.at !== 'string' || !Number.isFinite(Date.parse(pj.at))) ? 'at (a date and time)' : '';
       if (shapeErr) return bad(400, 'pr_verdict must be { verdict, reason, head, files, main_shas, at }: bad ' + shapeErr);
+      pj.by = String(c.actor || 'unknown').toLowerCase();   // the Worker records who wrote the verdict, from the credential; whatever the caller sent is overwritten
+      pv = JSON.stringify(pj);
     }
     if (pv.length > 4000) return bad(400, 'pr_verdict is too long (4000 characters at most)');
     if (String(row.PR_Verdict || '') !== pv) { fields.PR_Verdict = pv; notes.push('pr_verdict ' + (pv ? 'set' : 'cleared')); }
   }
   if (r.merge_requested !== undefined) {
     if (typeof r.merge_requested !== 'boolean') return bad(400, 'merge_requested must be true or false');
-    if (r.merge_requested) {
+    if (!c.admin) {
+      // The merge helper (token) can clear a tap it has finished with or refused, never make one: with a merge_result saying why, or once GitHub says the PR is merged / closed.
+      if (r.merge_requested !== false) return bad(403, 'only Brett can request a merge; a build session or the merge helper may only clear a tap');
+      if (String(row.Merge_Requested_At || '').trim()) {
+        const hasResult = typeof r.merge_result === 'string' && r.merge_result.trim() !== '';
+        if (!hasResult) {
+          if (!pr) return bad(409, 'a tap can only be cleared with a merge_result saying why, or once its PR is merged or closed (this row has no PR number)');
+          if (c.prState === undefined) return bad(428, 'the PR has to be checked on GitHub first', { code: 'need_pr_state', pr });
+          if (c.prState === null) return bad(503, 'could not check PR #' + pr + ' on GitHub (' + (c.prCheckError || 'no answer') + '), so the tap was NOT cleared. Send a merge_result to clear it, or try again in a minute.');
+          if (c.prState === 'open') return bad(409, 'PR #' + pr + ' is still open: send a merge_result saying why to clear the tap');
+        }
+        fields.Merge_Requested_At = ''; notes.push('merge request cleared');
+      }
+    } else if (r.merge_requested) {
       if (from !== 'pr_open' || !pr) return bad(409, 'merge can only be requested on a row whose PR is open (this row is ' + from + (pr ? '' : ', with no PR number') + ')');
       if (!String(row.Merge_Requested_At || '').trim()) { fields.Merge_Requested_At = nowIso; notes.push('merge requested'); }
       if (String(row.Merge_Result || '').trim() && r.merge_result === undefined) fields.Merge_Result = '';   // a new tap starts clean
@@ -29872,6 +29955,8 @@ function queueStagePlan(row, req, ctx) {
     if (!c.admin) {
       if (!QUEUE_TOKEN_TO.includes(to)) return bad(403, "only Brett can move a row to '" + to + "'");
       if (!QUEUE_TOKEN_FROM.includes(from)) return bad(403, "this row is in '" + from + "': only Brett can move it out of review, snoozed, done or dropped");
+      // A row filed from an open PR was never approved by Brett: a token may not push it into the build lane.
+      if ((String(row.Filed_By || '').trim() === 'pr-scout' || (String(row.Kind || '').trim().toLowerCase() === 'pr' && !String(row.Approved_By || '').trim())) && ['approved', 'queued', 'building', 'review', 'snoozed'].includes(to)) return bad(403, "this row was filed from an open PR and Brett has not approved it: only Brett can move it to '" + to + "'");
       if (from === 'blocked' && to !== 'blocked' && String(row.Blocked_On || 'brett').toLowerCase() === 'brett') return bad(403, 'this row is blocked on Brett: only Brett can unblock it');
     }
     if (QUEUE_SHIPPED_STAGES.includes(to)) {
@@ -29984,12 +30069,12 @@ async function opsQueueStage(env, body, opts) {
     const row = ri === -1 ? null : headers.reduce((o, hh, i) => { o[hh] = (v[ri][i] !== undefined) ? v[ri][i] : ''; return o; }, {});
     const ctx = { admin: !!actor.admin, actor: actor.name, nowMs };
     let plan = queueStagePlan(row, req, ctx);
-    if (!plan.ok && plan.code === 'need_pr_check') {
+    if (!plan.ok && (plan.code === 'need_pr_check' || plan.code === 'need_pr_state')) {
       if (!prCache[plan.pr]) {
-        try { const pr = await ghPublicJson('/pulls/' + plan.pr, env); prCache[plan.pr] = { merged: !!(pr && (pr.merged === true || pr.merged_at)), at: (pr && pr.merged_at) || '' }; }
-        catch (e) { prCache[plan.pr] = { merged: null, error: String((e && e.message) || e).slice(0, 200) }; }   // not swallowed: the plan turns this into a 503 with the reason
+        try { const pr = await ghPublicJson('/pulls/' + plan.pr, env); const mg = !!(pr && (pr.merged === true || pr.merged_at)); prCache[plan.pr] = { merged: mg, at: (pr && pr.merged_at) || '', state: mg ? 'merged' : (pr && pr.state === 'open' ? 'open' : 'closed') }; }
+        catch (e) { prCache[plan.pr] = { merged: null, state: null, error: String((e && e.message) || e).slice(0, 200) }; }   // not swallowed: the plan turns this into a 503 with the reason
       }
-      ctx.prMerged = prCache[plan.pr].merged; ctx.prMergedAt = prCache[plan.pr].at; ctx.prCheckError = prCache[plan.pr].error;
+      ctx.prMerged = prCache[plan.pr].merged; ctx.prMergedAt = prCache[plan.pr].at; ctx.prCheckError = prCache[plan.pr].error; ctx.prState = prCache[plan.pr].state;
       plan = queueStagePlan(row, req, ctx);
     }
     if (!plan.ok) { results.push({ id, ok: false, status: plan.status, error: plan.error }); continue; }
