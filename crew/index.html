@@ -63,6 +63,35 @@
   .kv{margin:var(--rc-s2) 0 0}
   .kv div{margin-bottom:var(--rc-s1)}
   .pin{font-size:var(--rc-fs-xl);letter-spacing:8px;text-align:center;width:100%;min-height:56px;border:1px solid var(--rc-border);border-radius:var(--rc-radius);font-family:var(--rc-font-mono)}
+  /* Phase 1b part 2 (Dec 18 2026): start-of-visit report, checklist, deep clean, recurring tasks. */
+  .card.rep{border-left:6px solid var(--rc-warn)}
+  .card.deep{border-left:6px solid var(--rc-accent)}
+  .card.compact{padding:var(--rc-s3) var(--rc-s4)}
+  .rate{display:grid;grid-template-columns:repeat(5,1fr);gap:var(--rc-s2);margin:var(--rc-s2) 0}
+  .rate .rc-btn,.yn .rc-btn{min-height:56px;font-size:var(--rc-fs-lg);font-weight:700}
+  .rate .rc-btn[aria-pressed="true"],.yn .rc-btn[aria-pressed="true"]{outline:3px solid var(--rc-accent);background:var(--rc-info-bg)}
+  .ends{display:flex;justify-content:space-between;color:var(--rc-muted);font-size:var(--rc-fs-sm);margin-bottom:var(--rc-s3)}
+  .yn{display:grid;grid-template-columns:1fr 1fr;gap:var(--rc-s2);margin:var(--rc-s2) 0}
+  .lbl{display:block;font-weight:700;margin:var(--rc-s3) 0 var(--rc-s1)}
+  .ta{width:100%;box-sizing:border-box;min-height:96px;font:inherit;font-size:var(--rc-fs-input);border:1px solid var(--rc-border);border-radius:var(--rc-radius);padding:var(--rc-s3);background:var(--rc-surface);color:var(--rc-text)}
+  .msg{min-height:22px;margin:var(--rc-s2) 0 0}
+  .msg.bad{color:var(--rc-danger)}
+  .msg:empty{min-height:0;margin:0}
+  .area-head{display:flex;justify-content:space-between;align-items:center;gap:var(--rc-s3);width:100%;min-height:48px;border:0;background:none;font:inherit;color:inherit;text-align:left;padding:0}
+  .area-head h2{margin:0}
+  .area-head+.msg{margin:0}
+  .tk{display:flex;gap:var(--rc-s3);align-items:flex-start;width:100%;min-height:44px;text-align:left;border:0;background:none;font:inherit;color:inherit;padding:var(--rc-s2) 0;border-bottom:1px solid var(--rc-border)}
+  .tk .box{flex:none;width:28px;height:28px;margin-top:2px;border:2px solid var(--rc-border);border-radius:var(--rc-radius);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--rc-surface)}
+  .tk[aria-checked="true"] .box{background:var(--rc-success);border-color:var(--rc-success)}
+  .tk .sm{display:block;font-size:var(--rc-fs-sm);color:var(--rc-muted)}
+  .trow{display:flex;justify-content:space-between;align-items:center;gap:var(--rc-s3);padding:var(--rc-s2) 0;border-bottom:1px solid var(--rc-border)}
+  .trow:last-child{border-bottom:0}
+  .trow .rc-btn{flex:none}
+  .plain{margin:0;padding:0;list-style:none}
+  .plain li{padding:var(--rc-s2) 0;border-bottom:1px solid var(--rc-border)}
+  .plain li:last-child{border-bottom:0}
+  .okline{color:var(--rc-success);font-weight:700}
+  .photoline{margin:var(--rc-s2) 0 0}
   .full{max-width:640px;margin:48px auto;padding:var(--rc-s4);font-size:var(--rc-fs-md);text-align:center}
   @media (min-width:700px){.top .in,.main,.tabs .in{max-width:900px}.info-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--rc-s3)}.info-grid .card{margin:0}}
   @media (min-width:1100px){.top .in,.main,.tabs .in{max-width:1100px}.info-grid{grid-template-columns:1fr 1fr 1fr}}
@@ -71,9 +100,11 @@
 <body>
 <header class="top"><div class="in"><h1 id="h-title">Crew page</h1><div class="sub" id="h-sub"></div><div id="h-site"></div></div></header>
 <main class="main" id="main" aria-live="polite"><div class="card rc-loading">Loading your page…</div></main>
+<input id="photo-in" type="file" accept="image/*" multiple hidden aria-hidden="true" tabindex="-1">
 <nav class="tabs" id="tabs" aria-label="Sections" hidden><div class="in" id="tabs-in"></div></nav>
 <noscript><div class="full">This page needs JavaScript turned on to work.</div></noscript>
 <script src="../rc-ui.js?v=1"></script>
+<script src="../rc-upload-queue.js"></script>
 <script>
 // ── Every word on this page comes from this table, so Spanish (Baltimore crews) is one more block, not a rewrite. Whole sentences with {placeholders}.
 var STRINGS = {
@@ -113,7 +144,24 @@ var STRINGS = {
     level_now: 'How full is it now?', saved: 'Saved.', count_whole: 'Type a whole number from 0 up.', close: 'Close', minus: 'One less', plus: 'One more',
     kept_here: 'Kept here: {list}', as_backup: 'backup', as_over: 'overstock', open_item: 'Stock and counts',
     search_items_one: '1 stock item:', search_items_many: '{n} stock items:', search_places: 'Where to find it:',
-    search_label: 'Search stock and where things are', search_ph: 'Search, e.g. toilet paper or bin 3', search_none: 'Nothing matches “{q}”. Try a shorter word, or text Brett.', search_one: '1 place has it:', search_many: '{n} places have it:', not_saved: 'Not saved. {why}', try_signal: 'Check your signal and try again.'
+    search_label: 'Search stock and where things are', search_ph: 'Search, e.g. toilet paper or bin 3', search_none: 'Nothing matches “{q}”. Try a shorter word, or text Brett.', search_one: '1 place has it:', search_many: '{n} places have it:', not_saved: 'Not saved. {why}', try_signal: 'Check your signal and try again.',
+    // Phase 1b part 2
+    visit_report_title: 'Start of visit report', visit_report_hint: 'Before you clean: how did the guests leave it?',
+    rate_q: 'How did the guests leave it?', rate_low: '1 = very messy', rate_high: '5 = spotless', rate_n: '{n} of 5',
+    add_photos: 'Add photos', photos_hint: 'Photos of the mess or any damage. They upload in the background, so you can keep going.',
+    photo_bad_type: '{name} is not a photo, so it was not added.', photo_too_big: '{name} is over 15 MB, so it was not added.', photos_queued: '{n} photos are on your phone and uploading.',
+    photos_one_queued: '1 photo is on your phone and uploading.', photos_waiting: '{n} not uploaded yet.', photos_failed: '{n} could not upload. Tap Try again on the bar at the bottom.',
+    damage_q: 'Is anything damaged or broken?', yes: 'Yes', no: 'No', damage_note_label: 'What is damaged? (Brett gets a text.)', damage_note_ph: 'Say what and where',
+    need_rating: 'Tap a number from 1 to 5 first.', need_note: 'Write what is damaged first (at least a few words).',
+    save_report: 'Save report', save_edit: 'Save changes',
+    report_saved: 'Report saved: {n}/5', report_photos_one: ', 1 photo', report_photos_many: ', {n} photos', report_damage: ', damage reported',
+    edit: 'Edit', report_not_texted: 'Saved, but the text to Brett did not go out. Text him yourself too.',
+    checklist_title: 'Checklist', checklist_empty: 'Brett hasn’t added the checklist for this place yet.', area_done: 'Area done', area_done_at: 'Done {time}',
+    area_open: 'Show {area}', area_close: 'Hide {area}', area_count: '{n} things', area_count_one: '1 thing', task_tick_hint: 'Tick as you go if it helps. “Area done” is what counts.',
+    restock_title: 'Restock before you leave', restock_note: 'Brett wants these topped up:',
+    deep_title: 'Deep clean: {area}', deep_optional: 'Optional today (same-day turnover). If you skip it, it moves to your next clean.', deep_btn: 'Deep clean done', deep_done_at: 'Deep clean done {time}',
+    deep_planned: 'Deep clean planned: {area}', deep_tasks: 'Do these too:',
+    recurring_title: 'Due now', recurring_hint: 'These come around every so often and are due.', task_done: 'Done', task_every: 'Every {n} days', task_last: 'Last done {when} by {who}', task_never: 'Not done yet'
   }
 };
 var LANG = 'en';
@@ -209,20 +257,165 @@ function codesBlock(s){
   return '<button class="rc-btn rc-btn--primary rc-btn--big" data-act="codes" style="width:100%;margin-bottom:12px">' + esc(t('show_codes')) + '</button>';
 }
 
+// ── Phase 1b part 2 (Dec 18 2026): the visit. Report, checklist, deep clean, recurring tasks. Every tap says Saved. or the plain reason it did not save.
+var CREW_MAX_BYTES = 15 * 1024 * 1024;
+S.busy = ''; S.msg = null; S.rep = null; S.editRep = false; S.open = {}; S.photoMsg = '';
+function timeText(ms){ var d = new Date(Number(ms)); return isNaN(d) ? '' : d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
+function dayText(ms){ var d = new Date(Number(ms)); return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); }
+function areaById(s, id){ var a = s.areas || []; for (var i = 0; i < a.length; i++) if (a[i].id === id) return a[i]; return null; }
+function itemById(s, id){ var a = s.items || []; for (var i = 0; i < a.length; i++) if (a[i].id === id) return a[i]; return null; }
+function visitToday(s){ return s.visit_today || null; }
+function doneEntry(s, areaId, deep){ var v = visitToday(s), l = v ? v.areas_done || [] : []; for (var i = 0; i < l.length; i++) if (l[i].area_id === areaId && !!l[i].deep === !!deep) return l[i]; return null; }
+function everyTime(t0){ return t0.cadence_days == null; }
+function ticksKey(s){ return 'crew_ticks_' + (s.visit_id || ''); }
+function readTicks(s){ try { return JSON.parse(localStorage.getItem(ticksKey(s)) || '{}') || {}; } catch (e) { report('ticks_read', e); return {}; } }
+function writeTick(s, id, on){ try { var o = readTicks(s); if (on) o[id] = 1; else delete o[id]; localStorage.setItem(ticksKey(s), JSON.stringify(o)); } catch (e) { report('ticks_write', e); } }
+function noTextKey(s){ return 'crew_notext_' + (s.visit_id || ''); }
+function noTextFlag(s){ try { return localStorage.getItem(noTextKey(s)) === '1'; } catch (e) { report('notext_read', e); return false; } }
+function setNoText(s, on){ try { if (on) localStorage.setItem(noTextKey(s), '1'); else localStorage.removeItem(noTextKey(s)); } catch (e) { report('notext_write', e); } }
+function msgLine(where){ var m = S.msg; return '<p class="msg' + (m && m.where === where && m.bad ? ' bad' : '') + '" role="status">' + (m && m.where === where ? esc(m.text) : (S.busy === where ? esc(t('busy_saving')) : '')) + '</p>'; }
+function btnAttrs(where){ return S.busy ? ' disabled' : ''; }
+
+// One POST for everything on the visit. Merges the answer's place slice into the page data in place, so nothing flickers back to old numbers.
+function visitPost(where, body){
+  var s = site(); if (!s || S.busy) return Promise.resolve();
+  S.busy = where; S.msg = null; render();
+  return api('POST', '/crew/c/visit', Object.assign({ k: K, site_id: s.id }, body)).then(function(j){
+    S.busy = ''; if (j.site) Object.keys(j.site).forEach(function(k){ s[k] = j.site[k]; });
+    S.msg = { where: where, text: t('saved'), bad: false };
+    if (body.action === 'report') { S.editRep = false; S.rep = null; if (body.damage) { if (j.texted === false) setNoText(s, true); else if (j.texted === true) setNoText(s, false); } }
+    saveCopy(S.data); render();
+  }).catch(function(e){
+    S.busy = ''; S.msg = { where: where, text: t('not_saved', { why: e.net ? t('try_signal') : (e.message || '') }), bad: true };
+    if (!e.net && e.status !== 400 && e.status !== 403 && e.status !== 404 && e.status !== 409) report('visit_' + body.action, e);
+    render();
+  });
+}
+
+function repDraft(s){
+  if (!S.rep) { var v = visitToday(s); S.rep = { rating: v && v.rating ? v.rating : 0, damage: v ? (v.report_at ? !!v.damage : null) : null, note: v ? v.damage_note || '' : '' }; }
+  return S.rep;
+}
+function photoLine(s){
+  var v = visitToday(s), sent = v ? v.photos : 0, st = (window.RCUpload && s.visit_id) ? RCUpload.status('crew_visit', s.visit_id) : { pending: 0, failed: 0, total: 0 }, bits = [];
+  if (st.pending) bits.push(t('photos_waiting', { n: st.pending }));
+  if (st.failed) bits.push(t('photos_failed', { n: st.failed }));
+  return (S.photoMsg ? '<p class="msg bad" role="status">' + esc(S.photoMsg) + '</p>' : '') + (bits.length ? '<p class="photoline muted">' + esc(bits.join(' ')) + '</p>' : '');
+}
+function reportCard(s){
+  var v = visitToday(s), saved = v && v.report_at;
+  if (saved && !S.editRep) {
+    var line = t('report_saved', { n: v.rating }) + (v.photos ? (v.photos === 1 ? t('report_photos_one') : t('report_photos_many', { n: v.photos })) : '') + (v.damage ? t('report_damage') : '');
+    return '<div class="card compact rep"><div class="row"><b>' + esc(line) + '</b><button class="rc-btn rc-btn--secondary" data-act="rep-edit" style="min-height:44px">' + esc(t('edit')) + '</button></div>' +
+      (v.damage && noTextFlag(s) ? '<p class="msg bad" role="alert">' + esc(t('report_not_texted')) + '</p>' : '') + photoLine(s) + msgLine('report') +
+      '<button class="rc-btn rc-btn--secondary" data-act="photo-pick" style="width:100%;margin-top:8px"' + btnAttrs() + '>' + esc(t('add_photos')) + '</button></div>';
+  }
+  var r = repDraft(s), h = '<div class="card rep"><h2>' + esc(t('visit_report_title')) + '</h2><p class="muted" style="margin:0 0 8px">' + esc(t('visit_report_hint')) + '</p>';
+  h += '<b>' + esc(t('rate_q')) + '</b><div class="rate" role="group" aria-label="' + esc(t('rate_q')) + '">';
+  for (var n = 1; n <= 5; n++) h += '<button class="rc-btn rc-btn--secondary" data-rate="' + n + '" aria-pressed="' + (r.rating === n) + '" aria-label="' + esc(t('rate_n', { n: n })) + '">' + n + '</button>';
+  h += '</div><div class="ends"><span>' + esc(t('rate_low')) + '</span><span>' + esc(t('rate_high')) + '</span></div>';
+  h += '<b>' + esc(t('add_photos')) + '</b><p class="muted" style="margin:4px 0 8px">' + esc(t('photos_hint')) + '</p><button class="rc-btn rc-btn--secondary" data-act="photo-pick" style="width:100%"' + btnAttrs() + '>' + esc(t('add_photos')) + '</button>' + photoLine(s);
+  h += '<span class="lbl">' + esc(t('damage_q')) + '</span><div class="yn" role="group" aria-label="' + esc(t('damage_q')) + '"><button class="rc-btn rc-btn--secondary" data-dmg="1" aria-pressed="' + (r.damage === true) + '">' + esc(t('yes')) + '</button><button class="rc-btn rc-btn--secondary" data-dmg="0" aria-pressed="' + (r.damage === false) + '">' + esc(t('no')) + '</button></div>';
+  if (r.damage === true) h += '<label class="lbl" for="dmg-note">' + esc(t('damage_note_label')) + '</label><textarea id="dmg-note" class="ta" maxlength="600" placeholder="' + esc(t('damage_note_ph')) + '">' + esc(r.note) + '</textarea>';
+  h += msgLine('report') + '<button class="rc-btn rc-btn--primary rc-btn--big" data-act="rep-save" style="width:100%"' + btnAttrs() + '>' + esc(saved ? t('save_edit') : t('save_report')) + '</button></div>';
+  return h;
+}
+
+function taskRow(s, x, ticks){
+  var it = x.item_id ? itemById(s, x.item_id) : null;
+  return '<button class="tk" role="checkbox" aria-checked="' + (ticks[x.id] ? 'true' : 'false') + '" data-tick="' + esc(x.id) + '"><span class="box" aria-hidden="true">' + (ticks[x.id] ? '&#10003;' : '') + '</span><span><span>' + esc(x.text) + '</span>' +
+    (x.description ? '<span class="sm">' + esc(x.description) + '</span>' : '') + (it && it.restock ? '<span class="sm">' + esc(it.name + ': ' + it.restock) + '</span>' : '') + '</span></button>';
+}
+function checklistCard(s){
+  var areas = s.areas || [], ticks = readTicks(s), h = '', any = false;
+  areas.forEach(function(a){
+    var list = (s.tasks || []).filter(function(x){ return x.area_id === a.id && everyTime(x); });
+    if (!list.length) return;
+    any = true;
+    var done = doneEntry(s, a.id, false), open = S.open[a.id] != null ? S.open[a.id] : !done, w = 'area:' + a.id;
+    h += '<div class="card"><button class="area-head" data-act="toggle-area" data-area="' + esc(a.id) + '" aria-expanded="' + open + '" aria-label="' + esc(t(open ? 'area_close' : 'area_open', { area: a.name })) + '"><h2>' + esc(a.name) + '</h2><span class="muted">' + esc(done ? t('area_done_at', { time: timeText(done.at) }) : (list.length === 1 ? t('area_count_one') : t('area_count', { n: list.length }))) + '</span></button>';
+    if (open) {
+      h += '<div style="margin-top:8px">' + list.map(function(x){ return taskRow(s, x, ticks); }).join('') + '</div>' + msgLine(w);
+      h += done ? '<p class="okline" style="margin:12px 0 0">' + esc(t('area_done_at', { time: timeText(done.at) })) + '</p>' : '<button class="rc-btn rc-btn--primary rc-btn--big" data-act="area-done" data-area="' + esc(a.id) + '" style="width:100%;margin-top:8px"' + btnAttrs() + '>' + esc(S.busy === w ? t('busy_saving') : t('area_done')) + '</button>';
+    } else h += msgLine(w);
+    h += '</div>';
+  });
+  var lines = s.restock_lines || [];
+  if (lines.length) h += '<div class="card"><h2>' + esc(t('restock_title')) + '</h2><p class="muted" style="margin:0 0 8px">' + esc(t('restock_note')) + '</p><ul class="plain">' + lines.map(function(x){ return '<li><b>' + esc(x.name) + ':</b> ' + esc(x.restock) + '</li>'; }).join('') + '</ul></div>';
+  if (!any && !lines.length) return '<div class="card"><h2>' + esc(t('checklist_title')) + '</h2><p class="muted" style="margin:0">' + esc(t('checklist_empty')) + '</p></div>';
+  return (any ? '<p class="muted" style="margin:0 0 8px">' + esc(t('task_tick_hint')) + '</p>' : '') + h;
+}
+function deepTasks(s, areaId){ return (s.tasks || []).filter(function(x){ return x.area_id === areaId && !everyTime(x); }); }
+function deepCard(s){
+  var d = s.deep, p = s.plan || {}, v = p.visit; if (!d) return '';
+  if (!(v && v.today)) return '<p class="muted" style="margin:0 0 12px">' + esc(t('deep_planned', { area: d.name })) + '</p>';
+  var w = 'deep', h = '<div class="card deep"><h2>' + esc(t('deep_title', { area: d.name })) + '</h2>';
+  if (d.done) return h + '<p class="okline" style="margin:8px 0 0">' + esc(t('deep_done_at', { time: timeText(d.done_at) })) + '</p></div>';
+  if (d.optional) h += '<p class="muted" style="margin:4px 0 8px">' + esc(t('deep_optional')) + '</p>';
+  var l = deepTasks(s, d.area_id);
+  if (l.length) h += '<p style="margin:8px 0 0"><b>' + esc(t('deep_tasks')) + '</b></p><ul class="plain">' + l.map(function(x){ return '<li>' + esc(x.text) + (x.description ? '<span class="sm muted" style="display:block;font-size:var(--rc-fs-sm)">' + esc(x.description) + '</span>' : '') + '</li>'; }).join('') + '</ul>';
+  return h + msgLine(w) + '<button class="rc-btn rc-btn--primary rc-btn--big" data-act="deep-done" data-area="' + esc(d.area_id) + '" style="width:100%;margin-top:8px"' + btnAttrs() + '>' + esc(S.busy === w ? t('busy_saving') : t('deep_btn')) + '</button></div>';
+}
+function recurringCard(s){
+  var d = s.deep && !s.deep.done ? s.deep.area_id : '', v = s.plan && s.plan.visit;
+  var due = (s.tasks || []).filter(function(x){ return !everyTime(x) && x.due && !(d && v && v.today && x.area_id === d); });
+  if (!due.length) return '';
+  var h = '<div class="card"><h2>' + esc(t('recurring_title')) + '</h2><p class="muted" style="margin:0 0 8px">' + esc(t('recurring_hint')) + '</p>', last = '';
+  due.forEach(function(x){
+    var a = areaById(s, x.area_id), w = 'task:' + x.id;
+    if (a && a.id !== last) { h += '<p class="sect" style="margin:12px 0 4px">' + esc(a.name) + '</p>'; last = a.id; }
+    h += '<div class="trow"><div><div>' + esc(x.text) + '</div><div class="sm muted" style="font-size:var(--rc-fs-sm)">' + esc(x.last_done ? t('task_last', { when: dayText(x.last_done), who: x.last_done_by || '' }) : t('task_never')) + '</div></div>' +
+      '<button class="rc-btn rc-btn--primary" data-act="task-done" data-task="' + esc(x.id) + '" style="min-height:48px"' + btnAttrs() + '>' + esc(S.busy === w ? t('busy_saving') : t('task_done')) + '</button></div>' + (S.msg && S.msg.where === w ? msgLine(w) : '');
+  });
+  return h + msgLine('task') + '</div>';
+}
+
 function renderToday(s){
-  var p = s.plan || { layout: 'none' }, v = p.visit, h = '';
+  var p = s.plan || { layout: 'none' }, v = p.visit, h = '', mid = '';
   if (p.layout === 'work_day') {
-    h += '<div class="card big work"><h2>' + esc(t('work_day_title')) + '</h2><p style="margin:0">' + esc((v.today ? t('today_word') + ', ' : '') + day(v.date)) + '</p><p>' + esc(t('work_day_body')) + '</p>' +
-      (s.work_day_note ? '<div class="note">' + esc(s.work_day_note) + '</div>' : '<p class="muted">' + esc(t('work_day_empty')) + '</p>') + '</div>';
+    var dc = deepCard(s), rc = recurringCard(s), note = s.work_day_note ? '<div class="note">' + esc(s.work_day_note) + '</div>' : '<p class="muted">' + esc(t('work_day_empty')) + '</p>';
+    h += '<div class="card big work"><h2>' + esc(t('work_day_title')) + '</h2><p style="margin:0">' + esc((v.today ? t('today_word') + ', ' : '') + day(v.date)) + '</p><p>' + esc(t('work_day_body')) + '</p>' + ((dc || rc) ? '' : note) + '</div>' + dc + rc + ((dc || rc) ? '<div class="card">' + note + '</div>' : '');
   } else if (p.layout === 'turnover') {
     h += '<div class="card big turn"><h2>' + esc(t('turnover_title')) + '</h2><p style="margin:0">' + esc((v.today ? t('today_word') + ', ' : '') + t('turnover_when', { day: day(v.date) })) + '</p>' +
       (v.next_arrival ? '<p>' + esc(t('next_guest', { day: day(v.next_arrival) })) + '</p>' : '') + '</div>';
+    if (v.today) h += reportCard(s) + checklistCard(s) + deepCard(s) + recurringCard(s);
+    else h += deepCard(s) + recurringCard(s);
   } else if (p.layout === 'unknown') {
-    h += '<div class="card big warn"><h2>' + esc(t('unknown_title')) + '</h2><p style="margin:0">' + esc(day(v.date)) + '</p><p>' + esc(t('unknown_body')) + '</p></div>';
+    h += '<div class="card big warn"><h2>' + esc(t('unknown_title')) + '</h2><p style="margin:0">' + esc(day(v.date)) + '</p><p>' + esc(t('unknown_body')) + '</p></div>' + recurringCard(s);
   } else {
-    h += '<div class="card"><p style="margin:0">' + esc(t(s.role === 'cleaner' ? 'none_cleaner' : 'none_other', { site: s.short })) + '</p></div>';
+    h += '<div class="card"><p style="margin:0">' + esc(t(s.role === 'cleaner' ? 'none_cleaner' : 'none_other', { site: s.short })) + '</p></div>' + recurringCard(s);
   }
   return h + codesBlock(s);
+}
+
+// Photos: checked here first (image, 15 MB), then handed to the phone's upload queue, which keeps them safe across reloads and bad signal.
+function addPhotos(files){
+  var s = site(); if (!s || !files || !files.length) return;
+  var ok = [], bad = [];
+  for (var i = 0; i < files.length; i++) {
+    var f = files[i], nm = f.name || 'photo';
+    if (!/^image\//.test(f.type || '')) bad.push(t('photo_bad_type', { name: nm }));
+    else if (f.size > CREW_MAX_BYTES) bad.push(t('photo_too_big', { name: nm }));
+    else ok.push(f);
+  }
+  S.photoMsg = bad.join(' ');
+  if (!window.RCUpload) { S.photoMsg = t('not_saved', { why: t('try_signal') }); report('photos_no_queue', new Error('upload queue script missing')); render(); return; }
+  if (!ok.length) { render(); return; }
+  var d = S.data;
+  RCUpload.enqueue(ok, { record_type: 'crew_visit', record_id: s.visit_id, file_type: 'photo', uploader_role: 'crew', uploader_id: d.person.id, label: s.short, property: s.name }).then(function(){
+    S.photoMsg = ''; S.msg = { where: 'report', text: ok.length === 1 ? t('photos_one_queued') : t('photos_queued', { n: ok.length }), bad: false }; render();
+  }).catch(function(e){
+    S.photoMsg = t('not_saved', { why: e.message || '' }); report('photos_enqueue', e); render();
+  });
+}
+if (window.RCUpload) {
+  RCUpload.configure({ worker: function(){ return WORKER; }, token: function(){ return ''; }, signin: false, scope: 'crew', uploader: function(){ return S.data && S.data.person ? S.data.person.id : ''; },
+    paths: { intent: '/crew/c/upload/intent', session: '/crew/c/create-upload-session', attach: '/crew/c/upload/attach' },
+    extra: function(){ var s = site(); return { k: K, site_id: s ? s.id : '' }; } });
+  RCUpload.onChange(function(ev){
+    if (ev && ev.type === 'done' && S.data) { var s = site(), v = s && visitToday(s); if (v && ev.row && ev.row.record_id === s.visit_id) v.photos = (v.photos || 0) + 1; }
+    if (!document.activeElement || document.activeElement.tagName !== 'TEXTAREA') render();
+  });
 }
 
 // ── Search + stock, "full circle" (Dec 17 2026, Brett). One item record ties together where it's used, how many to keep out for guests, the backup and
@@ -396,10 +589,38 @@ document.addEventListener('click', function(ev){
   if (a === 'retry') { el.disabled = true; S.err = ''; load(); }
   else if (a === 'codes') openCodes();
   else if (a === 'hide-codes') hideCodes();
+  else crewTap(el, a);
+});
+function crewTap(el, a){
+  var s = site(); if (!s) return;
+  if (a === 'photo-pick') { var inp = $('photo-in'); if (inp) inp.click(); return; }
+  if (a === 'rep-edit') { S.editRep = true; S.rep = null; S.msg = null; render(); return; }
+  if (a === 'toggle-area') { var id = el.getAttribute('data-area'), cur = S.open[id] != null ? S.open[id] : !doneEntry(s, id, false); S.open[id] = !cur; render(); return; }
+  if (a === 'area-done') { visitPost('area:' + el.getAttribute('data-area'), { action: 'area_done', area_id: el.getAttribute('data-area'), deep: false }); return; }
+  if (a === 'deep-done') { visitPost('deep', { action: 'area_done', area_id: el.getAttribute('data-area'), deep: true }); return; }
+  if (a === 'task-done') { visitPost('task:' + el.getAttribute('data-task'), { action: 'task_done', task_id: el.getAttribute('data-task') }); return; }
+  if (a === 'rep-save') {
+    var r = repDraft(s);
+    if (!r.rating) { S.msg = { where: 'report', text: t('need_rating'), bad: true }; render(); return; }
+    if (r.damage == null) { S.msg = { where: 'report', text: t('damage_q'), bad: true }; render(); return; }
+    var note = String(r.note || '').trim();
+    if (r.damage && note.length < 3) { S.msg = { where: 'report', text: t('need_note'), bad: true }; render(); return; }
+    visitPost('report', { action: 'report', rating: r.rating, damage: r.damage === true, damage_note: r.damage ? note : '' });
+  }
+}
+document.addEventListener('click', function(ev){
+  var rt = ev.target.closest('[data-rate]'), dm = ev.target.closest('[data-dmg]'), tk = ev.target.closest('[data-tick]'), s = site();
+  if (!s) return;
+  if (rt) { repDraft(s).rating = Number(rt.getAttribute('data-rate')); S.msg = null; render(); }
+  else if (dm) { var r = repDraft(s); r.damage = dm.getAttribute('data-dmg') === '1'; S.msg = null; render(); }
+  else if (tk) { var id = tk.getAttribute('data-tick'), on = tk.getAttribute('aria-checked') !== 'true'; writeTick(s, id, on); render(); }
+});
+document.addEventListener('change', function(ev){
+  if (ev.target && ev.target.id === 'photo-in') { var f = ev.target.files; addPhotos(f); ev.target.value = ''; }
 });
 document.addEventListener('change', function(ev){ if (ev.target && ev.target.id === 'sitepick') { S.site = Number(ev.target.value) || 0; S.codes = null; S.q = ''; render(); } });
 // Only the list redraws while typing, so the search box keeps focus and the keyboard stays up.
-document.addEventListener('input', function(ev){ if (ev.target && ev.target.id === 'crew-q') { S.q = ev.target.value; var s = site(), box = $('loc-list'); if (s && box) box.innerHTML = listBody(s); } });
+document.addEventListener('input', function(ev){ if (ev.target && ev.target.id === 'dmg-note' && S.rep) { S.rep.note = ev.target.value; return; } if (ev.target && ev.target.id === 'crew-q') { S.q = ev.target.value; var s = site(), box = $('loc-list'); if (s && box) box.innerHTML = listBody(s); } });
 document.addEventListener('visibilitychange', function(){ if (document.hidden && S.codes) hideCodes(); });   // codes never sit on a screen in a pocket
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function(e){ report('sw_register', e); });
 load();

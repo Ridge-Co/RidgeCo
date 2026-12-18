@@ -1,0 +1,607 @@
+{
+  "_note": "The Small cabin list is Claude's draft for Brett to edit. Everything else comes from Brett's cleaning lists. Apply with POST /crew/admin/checklist/bulk after adding the place's site_id: {\"site_id\":\"<cabin id>\", \"areas\": <the areas below>}. Re-running it updates by name and never duplicates or deletes.",
+  "areas": [
+    {
+      "name": "Kitchen",
+      "sort": 1,
+      "deep_clean": true,
+      "priority": true,
+      "tasks": [
+        {
+          "text": "Shelves",
+          "who": "anyone",
+          "sort": 1
+        },
+        {
+          "text": "Vent hood",
+          "who": "anyone",
+          "sort": 2
+        },
+        {
+          "text": "Fridge wipe-down",
+          "who": "anyone",
+          "sort": 3
+        },
+        {
+          "text": "Oven",
+          "who": "anyone",
+          "sort": 4
+        },
+        {
+          "text": "Dishwasher",
+          "who": "anyone",
+          "sort": 5
+        },
+        {
+          "text": "Trash can exterior and lid (interior as needed)",
+          "who": "anyone",
+          "sort": 6
+        },
+        {
+          "text": "Sink",
+          "who": "anyone",
+          "sort": 7
+        },
+        {
+          "text": "Faucet",
+          "who": "anyone",
+          "sort": 8
+        },
+        {
+          "text": "Toaster",
+          "who": "anyone",
+          "sort": 9
+        },
+        {
+          "text": "Utensil drawers",
+          "who": "anyone",
+          "sort": 10
+        },
+        {
+          "text": "Range top and knobs",
+          "who": "anyone",
+          "sort": 11
+        },
+        {
+          "text": "Microwave in and out",
+          "who": "anyone",
+          "sort": 12
+        },
+        {
+          "text": "Wipe stools",
+          "who": "anyone",
+          "sort": 13
+        },
+        {
+          "text": "Cabinet fronts and drawer tops",
+          "who": "anyone",
+          "sort": 14
+        },
+        {
+          "text": "Thoroughly under the island",
+          "who": "anyone",
+          "sort": 15
+        },
+        {
+          "text": "Light switches",
+          "who": "anyone",
+          "sort": 16
+        },
+        {
+          "text": "Replenish soaps",
+          "who": "anyone",
+          "sort": 17
+        },
+        {
+          "text": "Replenish and reset the welcome basket",
+          "who": "anyone",
+          "sort": 18
+        },
+        {
+          "text": "Chandeliers",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 19
+        },
+        {
+          "text": "Hanging lights",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 20
+        },
+        {
+          "text": "Fridge door gaskets",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 21
+        },
+        {
+          "text": "Dust skylights",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 22
+        },
+        {
+          "text": "Clean kettle and Keurig with vinegar",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 23
+        },
+        {
+          "text": "HVAC filters",
+          "cadence_days": 30,
+          "who": "anyone",
+          "sort": 24
+        },
+        {
+          "text": "Vent hood filter",
+          "cadence_days": 30,
+          "who": "anyone",
+          "sort": 25
+        },
+        {
+          "text": "Trash can interior",
+          "cadence_days": 30,
+          "who": "anyone",
+          "sort": 26
+        },
+        {
+          "text": "Skylight glass",
+          "cadence_days": 91,
+          "who": "anyone",
+          "sort": 27
+        }
+      ]
+    },
+    {
+      "name": "Bathrooms",
+      "sort": 2,
+      "deep_clean": true,
+      "priority": true,
+      "tasks": [
+        {
+          "text": "Light switches",
+          "who": "anyone",
+          "sort": 1
+        },
+        {
+          "text": "Replenish vanity soaps",
+          "who": "anyone",
+          "sort": 2
+        },
+        {
+          "text": "Replenish toilet paper",
+          "who": "anyone",
+          "item_name": "Toilet paper",
+          "sort": 3
+        },
+        {
+          "text": "Reset towels",
+          "who": "anyone",
+          "sort": 4
+        },
+        {
+          "text": "Sink",
+          "who": "anyone",
+          "sort": 5
+        },
+        {
+          "text": "Toilet",
+          "who": "anyone",
+          "sort": 6
+        },
+        {
+          "text": "Tile, faucet, shower/tub and glass door",
+          "who": "anyone",
+          "sort": 7
+        },
+        {
+          "text": "Dust sconces",
+          "who": "anyone",
+          "sort": 8
+        },
+        {
+          "text": "Shelves and contents",
+          "who": "anyone",
+          "sort": 9
+        },
+        {
+          "text": "Laundry exterior",
+          "who": "anyone",
+          "sort": 10
+        },
+        {
+          "text": "Detergent tray, lint catcher, washer rim, dryer door lint",
+          "who": "anyone",
+          "sort": 11
+        },
+        {
+          "text": "Vacuum and mop",
+          "who": "anyone",
+          "sort": 12
+        },
+        {
+          "text": "Corners",
+          "who": "anyone",
+          "sort": 13
+        },
+        {
+          "text": "Wash towels and bath mats",
+          "who": "anyone",
+          "sort": 14
+        },
+        {
+          "text": "Dust skylights",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 15
+        },
+        {
+          "text": "Exhaust vent",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 16
+        },
+        {
+          "text": "Storage boxes",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 17
+        },
+        {
+          "text": "Internal lint catcher",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 18
+        },
+        {
+          "text": "Sconces",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 19
+        },
+        {
+          "text": "Anti-slip bath mat",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 20
+        },
+        {
+          "text": "Dehumidifier filter",
+          "cadence_days": 30,
+          "who": "anyone",
+          "sort": 21
+        },
+        {
+          "text": "Replenish bath soaps",
+          "cadence_days": 30,
+          "who": "anyone",
+          "sort": 22
+        },
+        {
+          "text": "Skylight glass",
+          "cadence_days": 91,
+          "who": "anyone",
+          "sort": 23
+        }
+      ]
+    },
+    {
+      "name": "Living room",
+      "sort": 3,
+      "deep_clean": true,
+      "priority": false,
+      "tasks": [
+        {
+          "text": "Wood stove exterior, glass, pipe and hearth",
+          "who": "anyone",
+          "sort": 1
+        },
+        {
+          "text": "Shelves and contents",
+          "who": "anyone",
+          "sort": 2
+        },
+        {
+          "text": "Glass door, door fingerprints, locks and windows",
+          "who": "anyone",
+          "sort": 3
+        },
+        {
+          "text": "Switches and plates",
+          "who": "anyone",
+          "sort": 4
+        },
+        {
+          "text": "Disinfect remotes",
+          "who": "anyone",
+          "sort": 5
+        },
+        {
+          "text": "Chandeliers",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 6
+        },
+        {
+          "text": "Remove wood-stove ash",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 7
+        },
+        {
+          "text": "Dust skylights",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 8
+        },
+        {
+          "text": "Ceiling fan",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 9
+        },
+        {
+          "text": "HVAC filters",
+          "cadence_days": 30,
+          "who": "anyone",
+          "sort": 10
+        },
+        {
+          "text": "Skylight glass",
+          "cadence_days": 91,
+          "who": "anyone",
+          "sort": 11
+        }
+      ]
+    },
+    {
+      "name": "Main bedroom",
+      "sort": 4,
+      "deep_clean": true,
+      "priority": false,
+      "tasks": [
+        {
+          "text": "Shelves",
+          "who": "anyone",
+          "sort": 1
+        },
+        {
+          "text": "Vacuum under the bed",
+          "who": "anyone",
+          "sort": 2
+        },
+        {
+          "text": "Under-bed boxes",
+          "who": "anyone",
+          "sort": 3
+        },
+        {
+          "text": "Sconces",
+          "who": "anyone",
+          "sort": 4
+        },
+        {
+          "text": "Side tables",
+          "who": "anyone",
+          "sort": 5
+        },
+        {
+          "text": "Vacuum and mop",
+          "who": "anyone",
+          "sort": 6
+        },
+        {
+          "text": "Corners and sliding-door track",
+          "who": "anyone",
+          "sort": 7
+        },
+        {
+          "text": "Switches",
+          "who": "anyone",
+          "sort": 8
+        },
+        {
+          "text": "Wash all bed linens, including pillow protectors",
+          "who": "anyone",
+          "sort": 9
+        },
+        {
+          "text": "Chandeliers",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 10
+        },
+        {
+          "text": "Ceiling fan",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 11
+        },
+        {
+          "text": "Under and behind furniture",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 12
+        },
+        {
+          "text": "HVAC filters",
+          "cadence_days": 30,
+          "who": "anyone",
+          "sort": 13
+        }
+      ]
+    },
+    {
+      "name": "Small cabin",
+      "sort": 5,
+      "deep_clean": true,
+      "priority": false,
+      "tasks": [
+        {
+          "text": "Dust shelves and surfaces",
+          "who": "anyone",
+          "sort": 1
+        },
+        {
+          "text": "Wipe switches",
+          "who": "anyone",
+          "sort": 2
+        },
+        {
+          "text": "Vacuum and mop",
+          "who": "anyone",
+          "sort": 3
+        },
+        {
+          "text": "Under the bed",
+          "who": "anyone",
+          "sort": 4
+        },
+        {
+          "text": "Wash bed linens",
+          "who": "anyone",
+          "sort": 5
+        },
+        {
+          "text": "Check footlocker stock (cleaning backups)",
+          "who": "anyone",
+          "sort": 6
+        }
+      ]
+    },
+    {
+      "name": "Exterior",
+      "sort": 6,
+      "deep_clean": false,
+      "priority": false,
+      "tasks": [
+        {
+          "text": "Hot tub top",
+          "who": "anyone",
+          "sort": 1
+        },
+        {
+          "text": "Hot tub interior",
+          "who": "anyone",
+          "never_role": "helper",
+          "sort": 2
+        },
+        {
+          "text": "Deck sink, counter, faucet and backsplash",
+          "who": "anyone",
+          "sort": 3
+        },
+        {
+          "text": "Outdoor shower siding, shelves and fixture",
+          "who": "anyone",
+          "sort": 4
+        },
+        {
+          "text": "Firepit furniture",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 5
+        },
+        {
+          "text": "Deck furniture",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 6
+        },
+        {
+          "text": "Light switches",
+          "cadence_days": 7,
+          "who": "anyone",
+          "sort": 7
+        },
+        {
+          "text": "Deck firewood to full",
+          "cadence_days": 7,
+          "who": "anyone",
+          "item_name": "Firewood",
+          "sort": 8
+        },
+        {
+          "text": "External lint catcher",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 9
+        },
+        {
+          "text": "Hose the deck",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 10
+        },
+        {
+          "text": "Picnic table",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 11
+        },
+        {
+          "text": "Deck sconces",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 12
+        },
+        {
+          "text": "Exterior sconces",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 13
+        },
+        {
+          "text": "Scrub shower pavers",
+          "cadence_days": 14,
+          "who": "anyone",
+          "sort": 14
+        },
+        {
+          "text": "Kindling",
+          "cadence_days": 14,
+          "who": "anyone",
+          "item_name": "Kindling",
+          "sort": 15
+        },
+        {
+          "text": "Firepit ash",
+          "cadence_days": 30,
+          "who": "anyone",
+          "sort": 16
+        },
+        {
+          "text": "Scrub the deck",
+          "cadence_days": 91,
+          "who": "anyone",
+          "sort": 17
+        },
+        {
+          "text": "J-channel",
+          "cadence_days": 91,
+          "who": "anyone",
+          "sort": 18
+        },
+        {
+          "text": "Chimney",
+          "cadence_days": 182,
+          "who": "anyone",
+          "sort": 19
+        },
+        {
+          "text": "Deck roof",
+          "cadence_days": 182,
+          "who": "anyone",
+          "sort": 20
+        },
+        {
+          "text": "Skylights exterior",
+          "cadence_days": 182,
+          "who": "anyone",
+          "sort": 21
+        }
+      ]
+    }
+  ]
+}

@@ -67,9 +67,11 @@ export function crewSummary({ events, headsUps, today }) {
   }
   const reorder = ev.filter(e => e.kind === 'stock_red');
   if (reorder.length) sections.push({ title: 'Reorder', lines: reorder.map(e => e.text) });
-  const problems = ev.filter(e => ['pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  const visits = ev.filter(e => ['visit_report', 'deep_done'].includes(e.kind));
+  if (visits.length) sections.push({ title: 'Visits', lines: visits.map(e => e.text) });
+  const problems = ev.filter(e => ['pin_locked', 'code_denied', 'page_error', 'visit_low'].includes(e.kind));
   if (problems.length) sections.push({ title: 'Needs a look', lines: problems.map(e => e.text) });
-  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error', 'stock_red'].includes(e.kind));
+  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error', 'stock_red', 'visit_report', 'deep_done', 'visit_low'].includes(e.kind));
   if (other.length) sections.push({ title: 'Changes', lines: other.map(e => e.text) });
   const subject = 'Crew summary ' + today + ': ' + sections.map(s => s.title.toLowerCase()).join(', ');
   const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.45">' + sections.map(s => '<h3 style="margin:16px 0 6px">' + esc(s.title) + '</h3><ul style="margin:0;padding-left:20px">' + s.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>').join('') +
@@ -106,6 +108,59 @@ function parseStores(v) {
   return (Array.isArray(arr) ? arr : []).map(x => ({ store: clip(x && x.store, 40), url: /^https:\/\//.test(String((x && x.url) || '').trim()) ? clip(x.url, 500) : '' })).filter(x => x.store).slice(0, 8);
 }
 
+// ── Checklist, deep-clean rotation and recurring items (Phase 1b part 2, Pack decisions 14-22) ──
+// Dates are Eastern calendar days ('YYYY-MM-DD'), compared as whole days so DST never moves a due date. A "last done" is stored as a millisecond time.
+export const CADENCE_MAX = 730;
+export const DEEP_PRIORITY_DAYS = 30;
+const ET_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' });
+export function etDate(ms) { return ET_FMT.format(new Date(Number(ms))); }
+export function validDate(s) { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s || ''))) return false; const d = new Date(s + 'T12:00:00Z'); return !isNaN(d) && d.toISOString().slice(0, 10) === s; }
+function dayNum(date) { const [y, m, d] = String(date).split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; }
+export function addDays(date, n) { return new Date((dayNum(date) + n) * 86400000).toISOString().slice(0, 10); }
+// Whole ET calendar days from the ET date of fromMs to toDate.
+export function etDayDiff(fromMs, toDate) { return Math.round(dayNum(toDate) - dayNum(etDate(fromMs))); }
+export function dateToMs(date) { return Date.parse(date + 'T12:00:00Z'); }   // noon UTC is the same ET calendar day all year
+const isRecurring = t => Number(t && t.cadence_days) > 0;
+// Recurring tasks only: due when never done, or when the cadence has passed since the last time it was done (calendar time, reset from completion: Pack 18).
+export function taskDue(task, visitDate) {
+  if (!isRecurring(task)) return false;
+  if (task.last_done == null || task.last_done === '') return true;
+  return etDayDiff(task.last_done, visitDate) >= Number(task.cadence_days);
+}
+export function taskNextDue(task) {
+  if (!isRecurring(task) || task.last_done == null || task.last_done === '') return '';
+  return addDays(etDate(task.last_done), Number(task.cadence_days));
+}
+// who: 'anyone' | 'role:cleaner' | 'role:helper' | 'role:inspector' | 'person:<id>'. never_role wins over everything (e.g. hot tub interior never a helper).
+export function taskForPerson(task, role, personId) {
+  if (task.never_role && task.never_role === role) return false;
+  const w = String(task.who || 'anyone');
+  if (w === 'anyone') return true;
+  if (w.startsWith('role:')) return w.slice(5) === role;
+  if (w.startsWith('person:')) return w.slice(7) === String(personId);
+  return false;
+}
+export function validWho(w) { return w === 'anyone' || CREW_ROLES.some(r => w === 'role:' + r) || /^person:[A-Za-z0-9_-]{1,60}$/.test(String(w)); }
+// Which area gets the deep clean on this visit. Only people on the site's deep-clean list get one (Pack 14: Gina). Never-done areas count as infinitely old.
+// An area marked "first when 30+ days" (Kitchen, Bathrooms) goes first once it is 30+ days; otherwise the oldest area goes. A same-day turnover makes it optional.
+export function pickDeepArea({ areas, visitDate, eligible, sameDay }) {
+  if (!eligible) return null;
+  const cands = (Array.isArray(areas) ? areas : []).filter(a => a && a.deep_clean && a.active !== 0 && a.active !== false);
+  if (!cands.length) return null;
+  const age = a => (a.last_deep_clean == null || a.last_deep_clean === '') ? Infinity : etDayDiff(a.last_deep_clean, visitDate);
+  const order = (x, y) => (age(y) - age(x)) || ((Number(x.sort) || 0) - (Number(y.sort) || 0)) || String(x.name).localeCompare(String(y.name));
+  const urgent = cands.filter(a => a.priority && age(a) >= DEEP_PRIORITY_DAYS).sort(order);
+  const area = (urgent.length ? urgent : cands.slice().sort(order))[0];
+  return { area, optional: !!sameDay };
+}
+// Stock items with a restock standard that no every-time task points at. They become a "Restock" group at the end of the turnover checklist, so one edit to the
+// item's restock text changes the checklist, the search and the stock card together.
+export function restockLines(items, tasks) {
+  const linked = new Set((Array.isArray(tasks) ? tasks : []).filter(t => t && !isRecurring(t) && t.item_id && t.active !== 0 && t.active !== false).map(t => String(t.item_id)));
+  return (Array.isArray(items) ? items : []).filter(i => i && i.active !== 0 && i.active !== false && String(i.restock || '').trim() && !linked.has(String(i.id))).map(i => ({ item_id: i.id, name: i.name, restock: i.restock }));
+}
+const parseArr = v => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };   // silent-ok: a damaged cell reads as an empty list; every write rewrites it whole
+
 export class CrewStore {
   constructor(state, env) { this.state = state; this.env = env; this.sql = state.storage.sql; this.ready = false; }
   q(query, ...p) { return [...this.sql.exec(query, ...p)]; }
@@ -128,8 +183,17 @@ export class CrewStore {
     this.run('CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, site_id TEXT, name TEXT, aliases TEXT, category TEXT, kind TEXT, unit_label TEXT, reorder_at REAL, full REAL, critical INTEGER DEFAULT 0, use_spot TEXT, restock TEXT, backup_location_id TEXT, overstock_location_id TEXT, stores TEXT, notes TEXT, active INTEGER DEFAULT 1, sort INTEGER DEFAULT 0, count REAL, counted_at INTEGER, counted_by TEXT, red INTEGER DEFAULT 0, red_since INTEGER, shop_task_id TEXT, alerted INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
     this.run('CREATE TABLE IF NOT EXISTS stock_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, item_id TEXT, person_id TEXT, action TEXT, before REAL, after REAL)');
     this.run('CREATE INDEX IF NOT EXISTS i_items_site ON items(site_id, active)');
+    // Checklist (Phase 1b part 2): areas hold the deep-clean rotation state, tasks are every-time (no cadence) or recurring (cadence_days), visits are one row per
+    // person + place + day (deterministic id, so a double tap can never make two), upload_rows makes a photo's attach idempotent.
+    this.run('CREATE TABLE IF NOT EXISTS areas (id TEXT PRIMARY KEY, site_id TEXT, name TEXT, sort INTEGER DEFAULT 0, deep_clean INTEGER DEFAULT 0, priority INTEGER DEFAULT 0, last_deep_clean INTEGER, last_deep_by TEXT, active INTEGER DEFAULT 1, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, site_id TEXT, area_id TEXT, text TEXT, description TEXT, cadence_days INTEGER, who TEXT DEFAULT \'anyone\', never_role TEXT DEFAULT \'\', item_id TEXT, sort INTEGER DEFAULT 0, active INTEGER DEFAULT 1, last_done INTEGER, last_done_by TEXT, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS visits (id TEXT PRIMARY KEY, site_id TEXT, person_id TEXT, date TEXT, kind TEXT, rating INTEGER, damage INTEGER DEFAULT 0, damage_note TEXT, report_at INTEGER, photos TEXT DEFAULT \'[]\', areas_done TEXT DEFAULT \'[]\', deep_area_id TEXT, deep_done_at INTEGER, damage_texted INTEGER DEFAULT 0, created INTEGER, updated INTEGER)');
+    this.run('CREATE TABLE IF NOT EXISTS upload_rows (client_row_id TEXT PRIMARY KEY, visit_id TEXT, person_id TEXT, file_name TEXT, state TEXT, file_id TEXT, created INTEGER, updated INTEGER)');
+    this.run('CREATE INDEX IF NOT EXISTS i_areas_site ON areas(site_id, active)');
+    this.run('CREATE INDEX IF NOT EXISTS i_tasks_site ON tasks(site_id, active)');
+    this.run('CREATE INDEX IF NOT EXISTS i_visits_site ON visits(site_id, date)');
     // Columns added after a table first shipped: add each one once. A "duplicate column" answer just means it is already there.
-    for (const [tbl, col] of [['sites', 'shop_list TEXT']]) { try { this.run('ALTER TABLE ' + tbl + ' ADD COLUMN ' + col); } catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; } }
+    for (const [tbl, col] of [['sites', 'shop_list TEXT'], ['sites', 'deep_people TEXT']]) { try { this.run('ALTER TABLE ' + tbl + ' ADD COLUMN ' + col); } catch (e) { if (!/duplicate column/i.test(String((e && e.message) || e))) throw e; } }
     this.run('CREATE INDEX IF NOT EXISTS i_people_token ON people(token_hash)');
     this.run('CREATE INDEX IF NOT EXISTS i_people_str ON people(str_cleaner_id)');
     this.run('CREATE INDEX IF NOT EXISTS i_events_sum ON events(summarized, at)');
@@ -145,7 +209,7 @@ export class CrewStore {
       const url = new URL(request.url), path = url.pathname, mode = request.headers.get('X-Crew-Mode') || '';
       let body = {};
       if (request.method === 'POST') { const t = await request.text(); if (t) { try { body = JSON.parse(t); } catch (e) { return J({ ok: false, error: 'bad_json', message: 'The request was not valid JSON.' }, 400); } } }
-      const out = (r) => { const st = r.status || (r.ok === false ? 400 : 200); delete r.status; return J(r, st); };
+      const out = (r) => { const st = typeof r.status === 'number' ? r.status : (r.ok === false ? 400 : 200); if (typeof r.status === 'number') delete r.status; return J(r, st); };   // a numeric status is the HTTP code; a text status (photo routes) stays in the body
       if (mode === 'internal' && path.startsWith('/internal/')) return out(await this.internal(path.slice(10), body, url));
       if (mode === 'admin' && path.startsWith('/admin/')) return out(await this.admin(path.slice(7), body));
       return J({ ok: false, error: 'unauthorized' }, 401);
@@ -176,7 +240,7 @@ export class CrewStore {
       const p = this.one('SELECT crew_page_on, active FROM people WHERE str_cleaner_id = ?', String(b.str_cleaner_id || ''));
       return { ok: true, crew_page_on: !!(p && p.active && p.crew_page_on) };
     }
-    if (op === 'page') return this.page(String(b.person_id || ''));
+    if (op === 'page') return this.page(String(b.person_id || ''), b.today);
     if (op === 'set-pin') return this.setPin(String(b.person_id || ''), b.pin);
     if (op === 'codes') return this.codes(String(b.person_id || ''), String(b.site_id || ''), b.pin, !!b.scheduled_today);
     if (op === 'log-event') { this.event(clip(b.kind, 40) || 'note', { site_id: clip(b.site_id, 60), person_id: clip(b.person_id, 60), text: b.text }); return { ok: true }; }
@@ -201,22 +265,199 @@ export class CrewStore {
       return { ok: true };
     }
     if (op === 'alert-undo') { this.run('UPDATE items SET alerted = 0 WHERE id = ?', String(b.item_id || '')); return { ok: true }; }   // the text to Brett failed: a later count tries again
+    if (op === 'site-info') return this.siteInfo(String(b.person_id || ''), String(b.site_id || ''));
+    if (op === 'slices') return this.slices(String(b.person_id || ''), b.today, b.plans);
+    if (op === 'visit') return this.visit(String(b.person_id || ''), String(b.site_id || ''), b);
+    if (op === 'photo-intent') return this.photoIntent(String(b.person_id || ''), String(b.site_id || ''), b);
+    if (op === 'photo-name') return this.photoName(String(b.person_id || ''), String(b.site_id || ''), b);
+    if (op === 'photo-attach') return this.photoAttach(String(b.person_id || ''), String(b.site_id || ''), b);
     if (op === 'str-sites') return { ok: true, sites: this.q("SELECT id, name, short, str_property FROM sites WHERE active = 1 AND str_property IS NOT NULL AND str_property != ''") };
     return this.fail('unknown_route', 'Unknown crew route.', 404);
   }
 
-  page(personId) {
+  page(personId, today) {
     const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
     const now = Date.now();
-    const asg = this.q('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1 ORDER BY s.sort, s.name', personId);
+    today = validDate(today) ? today : etDate(now);
+    const asg = this.q('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note, s.deep_people FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1 ORDER BY s.sort, s.name', personId);
     const sites = asg.map(a => ({
       id: a.site_id, name: a.name, short: a.short || a.name, role: a.role, str_property: a.str_property || '', work_day_note: a.work_day_note || '',
       codes: p.codes_off ? 'off' : (a.code_access || 'never'),
       // NOTE: no code values here, ever. has_code only says a code exists behind "Show codes".
       locations: this.q('SELECT id, name, kind, contents, photo_url, has_code FROM locations WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(l => ({ id: l.id, name: l.name, kind: l.kind, contents: l.contents || '', photo_url: l.photo_url || '', has_code: !!l.has_code })),
       items: this.q('SELECT * FROM items WHERE site_id = ? AND active = 1 ORDER BY sort, name', a.site_id).map(it => this.itemPublic(it, now)),
+      ...this.siteSlice(p, a, today, null),
     }));
     return { ok: true, person: { id: p.id, name: p.name, first: firstName(p.name), str_cleaner_id: p.str_cleaner_id || '' }, pin_set: !!p.pin_hash, sites };
+  }
+
+  // ── Checklist, visits and photos (Phase 1b part 2) ──
+  vid(siteId, date, personId) { return 'v|' + siteId + '|' + date + '|' + personId; }
+  visitRow(id) { return this.one('SELECT * FROM visits WHERE id = ?', id); }
+  visitPublic(v) {
+    if (!v) return null;
+    return { id: v.id, kind: v.kind, date: v.date, rating: v.rating == null ? null : Number(v.rating), damage: !!v.damage, damage_note: v.damage_note || '', report_at: v.report_at || null,
+      photos: parseArr(v.photos).length, areas_done: parseArr(v.areas_done), deep_area_id: v.deep_area_id || '', deep_done_at: v.deep_done_at || null };
+  }
+  // The row for this person at this place today; made on first need, never twice. A known kind (turnover / work_day) replaces a placeholder 'other'.
+  ensureVisit(personId, siteId, date, kind, now) {
+    const id = this.vid(siteId, date, personId);
+    this.run("INSERT OR IGNORE INTO visits (id, site_id, person_id, date, kind, damage, photos, areas_done, damage_texted, created, updated) VALUES (?, ?, ?, ?, ?, 0, '[]', '[]', 0, ?, ?)", id, siteId, personId, date, kind || 'other', now, now);
+    if (kind && kind !== 'other') this.run("UPDATE visits SET kind = ? WHERE id = ? AND (kind IS NULL OR kind = 'other')", kind, id);
+    return this.visitRow(id);
+  }
+  // A person only ever acts on a place they are assigned to; this is re-checked on every call from the link, never from the page.
+  assigned(personId, siteId) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
+    const a = this.one('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note, s.deep_people FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND a.site_id = ? AND s.active = 1', personId, siteId);
+    if (!a) this.fail('not_assigned', 'You are not set up for this place.', 404);
+    return { p, a };
+  }
+  siteInfo(personId, siteId) { const { a } = this.assigned(personId, siteId); return { ok: true, role: a.role, str_property: a.str_property || '', name: a.name }; }
+  deepEligible(a, personId) { return parseArr(a.deep_people).map(String).includes(String(personId)); }
+  // Everything the Today tab needs for one place: the areas, this person's tasks (due flags computed for today), today's deep-clean area, today's visit.
+  siteSlice(p, a, today, plan) {
+    const siteId = a.site_id, role = a.role;
+    const areas = this.q('SELECT id, name, sort, deep_clean, priority, last_deep_clean, last_deep_by, active FROM areas WHERE site_id = ? AND active = 1 ORDER BY sort, name', siteId);
+    const live = new Set(areas.map(x => x.id));
+    const all = this.q('SELECT * FROM tasks WHERE site_id = ? AND active = 1 ORDER BY sort, text', siteId).filter(t => live.has(t.area_id));
+    const items = this.q('SELECT id, name, restock, active FROM items WHERE site_id = ? AND active = 1 ORDER BY sort, name', siteId);
+    const tasks = all.filter(t => taskForPerson(t, role, p.id)).map(t => ({ id: t.id, area_id: t.area_id, text: t.text, description: t.description || '', cadence_days: t.cadence_days == null ? null : Number(t.cadence_days), item_id: t.item_id || '',
+      last_done: t.last_done || null, last_done_by: t.last_done_by || '', due: taskDue(t, today) }));
+    const elig = this.deepEligible(a, p.id), vt = this.visitPublic(this.visitRow(this.vid(siteId, today, p.id)));
+    let deep = null;
+    if (plan && plan.visit && elig) {
+      if (vt && vt.deep_done_at && vt.deep_area_id) { const ar = areas.find(x => x.id === vt.deep_area_id); deep = { area_id: vt.deep_area_id, name: ar ? ar.name : '', optional: false, done: true, done_at: vt.deep_done_at, date: today }; }
+      else {
+        const pk = pickDeepArea({ areas, visitDate: plan.visit.date, eligible: true, sameDay: plan.layout === 'turnover' && !!plan.visit.next_arrival && plan.visit.next_arrival === plan.visit.date });
+        if (pk) deep = { area_id: pk.area.id, name: pk.area.name, optional: pk.optional, done: false, done_at: null, date: plan.visit.date };
+      }
+    }
+    return { areas: areas.map(x => ({ id: x.id, name: x.name, deep_clean: !!x.deep_clean, priority: !!x.priority, last_deep_clean: x.last_deep_clean || null })), tasks, deep_eligible: elig, deep, visit_id: this.vid(siteId, today, p.id), visit_today: vt,
+      restock_lines: restockLines(items, all) };
+  }
+  slices(personId, today, plans) {
+    const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
+    today = validDate(today) ? today : etDate(Date.now());
+    const out = {};
+    this.q('SELECT a.site_id, a.role, s.deep_people FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1', personId).forEach(a => { out[a.site_id] = this.siteSlice(p, a, today, plans && plans[a.site_id]); });
+    return { ok: true, slices: out };
+  }
+  cleanPlan(plan) {   // the Worker computed this from the cleaning schedule; the page never sends it
+    const pl = plan && typeof plan === 'object' ? plan : {}, v = pl.visit && typeof pl.visit === 'object' ? pl.visit : null;
+    return { layout: ['turnover', 'work_day', 'unknown', 'none'].includes(pl.layout) ? pl.layout : 'none', visit: v ? { date: validDate(v.date) ? v.date : '', kind: clip(v.kind, 20), next_arrival: validDate(v.next_arrival) ? v.next_arrival : '' } : null };
+  }
+  visit(personId, siteId, b) {
+    const now = Date.now(), action = String(b.action || ''), { p, a } = this.assigned(personId, siteId);
+    const today = validDate(b.today) ? b.today : etDate(now), plan = this.cleanPlan(b.plan), first = firstName(p.name) || 'Someone';
+    const kindToday = plan.visit && plan.visit.date === today && plan.layout === 'turnover' ? 'turnover' : (plan.visit && plan.visit.date === today && plan.layout === 'work_day' ? 'work_day' : 'other');
+    const done = (extra) => Object.assign({ ok: true, site: this.siteSlice(p, a, today, plan) }, extra || {});
+    if (action === 'alert-undo-damage') {
+      const v = this.visitRow(String(b.visit_id || '')); if (!v || v.person_id !== p.id) this.fail('not_found', 'Visit not found.', 404);
+      this.tx(() => {
+        this.run('UPDATE visits SET damage_texted = 0, updated = ? WHERE id = ?', now, v.id);
+        // The 6 PM line must not say "texted" when the text did not go out. If the line already went out in an email, a new line says so.
+        const ev = this.one("SELECT id FROM events WHERE kind = 'visit_report' AND summarized = 0 AND site_id = ? AND person_id = ? AND text LIKE '%Damage (texted):%' ORDER BY id DESC LIMIT 1", v.site_id, p.id);
+        if (ev) this.run("UPDATE events SET text = replace(text, 'Damage (texted):', 'Damage (TEXT FAILED):') WHERE id = ?", ev.id);
+        else this.event('page_error', { site_id: v.site_id, person_id: p.id, text: 'The damage text to Brett from ' + first + ' at ' + a.name + ' did NOT go out. Check the visit report in crew admin.' });
+      });
+      return done();
+    }
+    if (action === 'report') {
+      if (!(plan.layout === 'turnover' && plan.visit && plan.visit.date === today)) this.fail('not_turnover_today', 'The guest report is only for turnover days.', 409);
+      const rating = Number(b.rating);
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) this.fail('bad_value', 'Pick a number from 1 (very messy) to 5 (spotless).');
+      if (typeof b.damage !== 'boolean') this.fail('bad_value', 'Say Yes or No for damage.');
+      const note = b.damage ? clip(b.damage_note, 600) : '';
+      if (b.damage && note.length < 3) this.fail('bad_value', 'Say what was damaged, in a few words.');
+      let alert = null;
+      this.tx(() => {
+        const ex = this.ensureVisit(p.id, siteId, today, 'turnover', now), n = parseArr(ex.photos).length;
+        const firstDamage = b.damage && !ex.damage_texted, changed = ex.rating == null || Number(ex.rating) !== rating || !!ex.damage !== b.damage || String(ex.damage_note || '') !== note;
+        this.run("UPDATE visits SET kind = 'turnover', rating = ?, damage = ?, damage_note = ?, report_at = ?, damage_texted = ?, updated = ? WHERE id = ?", rating, b.damage ? 1 : 0, note, now, (b.damage ? 1 : (ex.damage_texted ? 1 : 0)), now, ex.id);
+        if (changed) {
+          this.event('visit_report', { site_id: siteId, person_id: p.id, text: first + ' rated the guest condition ' + rating + '/5 at ' + a.name + '.' + (b.damage ? ' Damage' + (firstDamage ? ' (texted)' : ' (texted earlier)') + ': ' + note : '') });
+          if (rating <= 2 && !b.damage) this.event('visit_low', { site_id: siteId, person_id: p.id, text: 'Guests left ' + a.name + ' messy: ' + first + ' rated it ' + rating + '/5.' });
+        }
+        if (firstDamage) alert = { visit_id: ex.id, text: 'Damage reported at ' + a.name + ' by ' + first + ': ' + note + ' (' + n + (n === 1 ? ' photo' : ' photos') + ' so far).' };
+      });
+      return done({ visit: this.visitPublic(this.visitRow(this.vid(siteId, today, p.id))), damage_alert: alert });
+    }
+    if (action === 'area_done') {
+      const area = this.one('SELECT * FROM areas WHERE id = ? AND site_id = ? AND active = 1', String(b.area_id || ''), siteId); if (!area) this.fail('not_found', 'That area is not on the list any more. Pull down to refresh.', 404);
+      const deep = b.deep === true;
+      if (deep && !this.deepEligible(a, p.id)) this.fail('not_deep_eligible', 'The deep clean is not on your list at this place.', 403);
+      if (deep && !area.deep_clean) this.fail('bad_value', area.name + ' is not a deep-clean area.');
+      this.tx(() => {
+        const v = this.ensureVisit(p.id, siteId, today, kindToday, now), list = parseArr(v.areas_done);
+        if (list.some(x => x.area_id === area.id && !!x.deep === deep)) return;   // a second tap changes nothing
+        if (deep && v.deep_done_at && v.deep_area_id && v.deep_area_id !== area.id) this.fail('deep_already_done', 'You already finished a deep clean today.', 409);
+        const tasks = this.q('SELECT * FROM tasks WHERE area_id = ? AND site_id = ? AND active = 1', area.id, siteId).filter(t => taskForPerson(t, a.role, p.id));
+        tasks.filter(t => deep ? isRecurring(t) : !isRecurring(t)).forEach(t => this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', now, first, now, t.id));
+        list.push({ area_id: area.id, at: now, deep: deep ? 1 : 0 });
+        if (deep) {
+          this.run('UPDATE areas SET last_deep_clean = ?, last_deep_by = ?, updated = ? WHERE id = ?', now, p.name || first, now, area.id);
+          this.run('UPDATE visits SET areas_done = ?, deep_area_id = ?, deep_done_at = ?, updated = ? WHERE id = ?', JSON.stringify(list), area.id, now, now, v.id);
+          this.event('deep_done', { site_id: siteId, person_id: p.id, text: first + ' finished the deep clean of ' + area.name + ' at ' + a.name + '.' });
+        } else this.run('UPDATE visits SET areas_done = ?, updated = ? WHERE id = ?', JSON.stringify(list), now, v.id);
+      });
+      return done({ visit: this.visitPublic(this.visitRow(this.vid(siteId, today, p.id))) });
+    }
+    if (action === 'task_done') {
+      const t = this.one('SELECT t.* FROM tasks t JOIN areas ar ON ar.id = t.area_id AND ar.active = 1 WHERE t.id = ? AND t.site_id = ? AND t.active = 1', String(b.task_id || ''), siteId);
+      if (!t) this.fail('not_found', 'That task is not on the list any more. Pull down to refresh.', 404);
+      if (!isRecurring(t)) this.fail('not_recurring', 'That task is part of the every-visit checklist: use Area done.', 400);
+      if (!taskForPerson(t, a.role, p.id)) this.fail('not_for_you', 'That task is not on your list.', 403);
+      if (!(t.last_done && etDate(t.last_done) === today)) this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', now, first, now, t.id);
+      return done();
+    }
+    return this.fail('bad_value', 'Unknown visit action.');
+  }
+  // Photos: the page uploads straight to Drive; these three calls only keep the record straight (intent before the bytes, attach after, each repeatable).
+  cleanRowId(v) { const s = String(v || ''); if (!/^[A-Za-z0-9_-]{8,80}$/.test(s)) this.fail('bad_value', 'The photo id was not valid.'); return s; }
+  // A photo belongs to this person's own visit at this site, dated today or up to 3 days back: the phone keeps photos and sends them when it has signal
+  // again (the cabin's signal is weak), which can be after midnight. Returns the visit date. A refusal is 403 with code
+  // *_scope_denied, which the queue treats as final (reported), not as a sign-in problem.
+  photoGuard(p, a, siteId, visitId, today) {
+    const m = /^v\|([^|]+)\|(\d{4}-\d{2}-\d{2})\|([^|]+)$/.exec(String(visitId || ''));
+    const age = m && validDate(m[2]) ? dayNum(today) - dayNum(m[2]) : -1;
+    if (!m || m[1] !== siteId || m[3] !== p.id || !(age >= 0 && age <= 3)) { const e = new Error('That photo is not for one of your visits here in the last 3 days.'); e.code = 'visit_scope_denied'; e.status = 403; throw e; }
+    return m[2];
+  }
+  photoIntent(personId, siteId, b) {
+    const now = Date.now(), { p, a } = this.assigned(personId, siteId), today = validDate(b.today) ? b.today : etDate(now), rid = this.cleanRowId(b.client_row_id);
+    const vdate = this.photoGuard(p, a, siteId, b.visit_id, today);
+    const ex = this.one('SELECT * FROM upload_rows WHERE client_row_id = ?', rid);
+    if (ex) { if (ex.person_id !== p.id || ex.visit_id !== String(b.visit_id)) { const e = new Error('That photo id belongs to someone else.'); e.code = 'visit_scope_denied'; e.status = 403; throw e; } return { ok: true, success: true, intent_id: rid, status: ex.state === 'attached' ? 'attached' : 'pending', already: true }; }
+    if (Number(this.one('SELECT COUNT(*) n FROM upload_rows WHERE visit_id = ?', b.visit_id).n) >= 60) this.fail('too_many_photos', 'That is the most photos one visit can hold (60).', 409);
+    this.tx(() => {
+      this.ensureVisit(p.id, siteId, vdate, 'other', now);
+      this.run("INSERT INTO upload_rows (client_row_id, visit_id, person_id, file_name, state, file_id, created, updated) VALUES (?, ?, ?, ?, 'intent', '', ?, ?)", rid, b.visit_id, p.id, clip(b.file_name, 120), now, now);
+    });
+    return { ok: true, success: true, intent_id: rid, status: 'pending' };
+  }
+  // Next number for "<date> <first name> <n>.jpg": one counter per visit, so two photos never share a name.
+  photoName(personId, siteId, b) {
+    const now = Date.now(), { p, a } = this.assigned(personId, siteId), today = validDate(b.today) ? b.today : etDate(now);
+    const vdate = this.photoGuard(p, a, siteId, b.visit_id, today);
+    const k = 'pn|' + b.visit_id, n = Number((this.one('SELECT v FROM kv WHERE k = ?', k) || {}).v || 0) + 1;
+    this.run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', k, String(n));
+    return { ok: true, n, date: vdate, first: firstName(p.name) || 'crew', site_name: a.name };
+  }
+  photoAttach(personId, siteId, b) {
+    const now = Date.now(), { p } = this.assigned(personId, siteId), rid = this.cleanRowId(b.client_row_id);
+    const fid = String(b.file_id || ''); if (!/^[A-Za-z0-9_-]{10,120}$/.test(fid)) this.fail('bad_value', 'The photo file id was not valid.');
+    const row = this.one('SELECT * FROM upload_rows WHERE client_row_id = ?', rid);
+    if (!row) this.fail('not_found', 'That photo was never announced. Try the upload again.', 404);
+    const v = this.visitRow(row.visit_id);
+    if (row.person_id !== p.id || !v || v.site_id !== siteId) { const e = new Error('That photo is not for your visit.'); e.code = 'visit_scope_denied'; e.status = 403; throw e; }
+    if (row.state === 'attached') return { ok: true, success: true, status: 'attached', already: true };
+    this.tx(() => {
+      const list = parseArr(v.photos); list.push({ file_id: fid, at: now });
+      this.run('UPDATE visits SET photos = ?, updated = ? WHERE id = ?', JSON.stringify(list), now, v.id);
+      this.run("UPDATE upload_rows SET state = 'attached', file_id = ?, updated = ? WHERE client_row_id = ?", fid, now, rid);
+    });
+    return { ok: true, success: true, status: 'attached' };
   }
 
   async setPin(personId, pin) {
@@ -270,8 +511,16 @@ export class CrewStore {
       if (strp && this.one('SELECT id FROM sites WHERE str_property = ? AND id != ?', strp, id)) this.fail('bad_value', 'Another site is already linked to that cleaning schedule.');
       const wdn = clip(b.work_day_note, 2000);
       const shop = b.shop_list === undefined && ex ? (ex.shop_list || '') : clip(b.shop_list, 60);   // the Tasks-app list red items go to (blank = <short name> Shopping)
-      if (ex) this.run('UPDATE sites SET name = ?, short = ?, str_property = ?, work_day_note = ?, shop_list = ?, active = ?, sort = ?, updated = ? WHERE id = ?', name, clip(b.short, 30) || name, strp || null, wdn, shop, b.active === false ? 0 : 1, Number(b.sort) || 0, now, id);
-      else this.run('INSERT INTO sites (id, name, short, str_property, work_day_note, shop_list, active, sort, created, updated) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)', id, name, clip(b.short, 30) || name, strp || null, wdn, shop, Number(b.sort) || 0, now, now);
+      // Who carries the deep-clean area on their visits (Pack 14: only Gina at the cabin). Blank = leave as it is; only people assigned to this place can be on it.
+      let deepPeople = ex ? (ex.deep_people || '[]') : '[]';
+      if (b.deep_people !== undefined) {
+        const ids = [...new Set((Array.isArray(b.deep_people) ? b.deep_people : []).map(x => String(x)))];
+        const ok = new Set(this.q('SELECT person_id FROM assignments WHERE site_id = ?', id).map(r => r.person_id));
+        const bad = ids.find(x => !ok.has(x)); if (bad) this.fail('bad_value', 'Only people assigned to this place can do its deep clean.');
+        deepPeople = JSON.stringify(ids);
+      }
+      if (ex) this.run('UPDATE sites SET name = ?, short = ?, str_property = ?, work_day_note = ?, shop_list = ?, deep_people = ?, active = ?, sort = ?, updated = ? WHERE id = ?', name, clip(b.short, 30) || name, strp || null, wdn, shop, deepPeople, b.active === false ? 0 : 1, Number(b.sort) || 0, now, id);
+      else this.run('INSERT INTO sites (id, name, short, str_property, work_day_note, shop_list, deep_people, active, sort, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)', id, name, clip(b.short, 30) || name, strp || null, wdn, shop, deepPeople, Number(b.sort) || 0, now, now);
       this.event('admin_change', { site_id: id, text: (ex ? 'Site updated: ' : 'New site: ') + name });
       return { ok: true, id, state: this.adminState() };
     }
@@ -384,8 +633,96 @@ export class CrewStore {
       const r = this.setCount(it, this.cleanCount(it, b.value), 'brett', 'admin_count', now);
       return { ok: true, alert: r.alert ? { item_id: it.id, text: 'Crew stock: ' + it.name + ' is at its reorder level.' } : null, state: this.adminState() };
     }
+    if (op === 'area/save') {
+      const st = this.site(String(b.site_id || '')); if (!st) this.fail('not_found', 'Place not found.', 404);
+      const id = this.saveArea(b, st, now);
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'task/save') {
+      const st = this.site(String(b.site_id || '')); if (!st) this.fail('not_found', 'Place not found.', 404);
+      const id = this.saveTask(b, st, now);
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'area/set-deep' || op === 'task/set-done') {   // Brett fixes "last done" by hand (Dec 17: every list editable by him). Blank date = never done.
+      const isArea = op === 'area/set-deep', row = this.one('SELECT * FROM ' + (isArea ? 'areas' : 'tasks') + ' WHERE id = ?', String(b.id || '')); if (!row) this.fail('not_found', (isArea ? 'Area' : 'Task') + ' not found.', 404);
+      const date = String(b.date || '').trim(); if (date && !validDate(date)) this.fail('bad_value', 'Pick a real date.');
+      if (date && date > etDate(now)) this.fail('bad_value', 'A last-done date cannot be in the future.');
+      const ms = date ? dateToMs(date) : null;
+      if (isArea) this.run('UPDATE areas SET last_deep_clean = ?, last_deep_by = ?, updated = ? WHERE id = ?', ms, date ? 'Brett (by hand)' : null, now, row.id);
+      else this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', ms, date ? 'Brett (by hand)' : null, now, row.id);
+      this.event('admin_change', { site_id: row.site_id, text: (isArea ? 'Deep clean date for ' + row.name : 'Last done for "' + clip(row.text, 60) + '"') + ' set to ' + (date || 'never') + ' by hand.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'checklist/bulk') return this.checklistBulk(b, now);
     if (op === 'views') return { ok: true, views: this.q('SELECT v.at, v.ok, v.reason, p.name person, s.name site FROM code_views v LEFT JOIN people p ON p.id = v.person_id LEFT JOIN sites s ON s.id = v.site_id ORDER BY v.at DESC LIMIT 200') };
     return this.fail('unknown_route', 'Unknown crew admin route.', 404);
+  }
+  saveArea(b, st, now) {
+    const name = clip(b.name, 60); if (!name) this.fail('bad_value', 'An area needs a name.');
+    const id = b.id ? String(b.id) : newId('area'), ex = this.one('SELECT * FROM areas WHERE id = ?', id);
+    if (b.id && !ex) this.fail('not_found', 'Area not found.', 404);
+    if (ex && ex.site_id !== st.id) this.fail('bad_value', 'That area belongs to another place.');
+    if (this.one('SELECT id FROM areas WHERE site_id = ? AND lower(name) = lower(?) AND id != ?', st.id, name, id)) this.fail('bad_value', 'There is already an area called "' + name + '" at ' + st.name + '.');
+    const f = { sort: Number(b.sort) || 0, deep_clean: b.deep_clean ? 1 : 0, priority: b.priority ? 1 : 0, active: b.active === false ? 0 : 1 };
+    if (ex) this.run('UPDATE areas SET name = ?, sort = ?, deep_clean = ?, priority = ?, active = ?, updated = ? WHERE id = ?', name, f.sort, f.deep_clean, f.priority, f.active, now, id);
+    else this.run('INSERT INTO areas (id, site_id, name, sort, deep_clean, priority, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, st.id, name, f.sort, f.deep_clean, f.priority, f.active, now, now);
+    this.event('admin_change', { site_id: st.id, text: (ex ? 'Area updated: ' : 'New area: ') + name + ' at ' + st.name + '.' });
+    return id;
+  }
+  // Validates one task's fields (shared by task/save and checklist/bulk). itemId is resolved by the caller when it came in as a name.
+  taskFields(b, st, area, itemId) {
+    const text = clip(b.text, 160); if (!text) this.fail('bad_value', 'A task needs words.');
+    let cad = null;
+    if (b.cadence_days !== undefined && b.cadence_days !== null && b.cadence_days !== '') { cad = Number(b.cadence_days); if (!Number.isInteger(cad) || cad < 0 || cad > CADENCE_MAX) this.fail('bad_value', '"How often" must be a whole number of days from 0 to ' + CADENCE_MAX + ' (0 or blank = every visit): ' + text + '.'); if (cad === 0) cad = null; }
+    const who = b.who === undefined || b.who === null || b.who === '' ? 'anyone' : String(b.who);
+    if (!validWho(who)) this.fail('bad_value', '"Who" is not valid for "' + text + '".');
+    if (who.startsWith('person:') && !this.one('SELECT person_id FROM assignments WHERE person_id = ? AND site_id = ?', who.slice(7), st.id)) this.fail('bad_value', 'The person for "' + text + '" is not assigned to ' + st.name + '.');
+    const never = String(b.never_role || ''); if (never && !CREW_ROLES.includes(never)) this.fail('bad_value', '"Never for" must be one of ' + CREW_ROLES.join(', ') + ' (' + text + ').');
+    if (itemId && !this.one('SELECT id FROM items WHERE id = ? AND site_id = ?', itemId, st.id)) this.fail('bad_value', 'The stock item for "' + text + '" is not at ' + st.name + '.');
+    return { text, description: clip(b.description, 600), cadence_days: cad, who, never_role: never, item_id: itemId || '' };
+  }
+  saveTask(b, st, now) {
+    const id = b.id ? String(b.id) : newId('task'), ex = this.one('SELECT * FROM tasks WHERE id = ?', id);
+    if (b.id && !ex) this.fail('not_found', 'Task not found.', 404);
+    if (ex && ex.site_id !== st.id) this.fail('bad_value', 'That task belongs to another place.');
+    const area = this.one('SELECT * FROM areas WHERE id = ? AND site_id = ?', String(b.area_id || ''), st.id); if (!area) this.fail('bad_value', 'Pick an area at ' + st.name + ' for this task.');
+    const f = this.taskFields(b, st, area, clip(b.item_id, 60)), sort = Number(b.sort) || 0, active = b.active === false ? 0 : 1;
+    if (ex) this.run('UPDATE tasks SET area_id = ?, text = ?, description = ?, cadence_days = ?, who = ?, never_role = ?, item_id = ?, sort = ?, active = ?, updated = ? WHERE id = ?', area.id, f.text, f.description, f.cadence_days, f.who, f.never_role, f.item_id, sort, active, now, id);
+    else this.run('INSERT INTO tasks (id, site_id, area_id, text, description, cadence_days, who, never_role, item_id, sort, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', id, st.id, area.id, f.text, f.description, f.cadence_days, f.who, f.never_role, f.item_id, sort, active, now, now);
+    this.event('admin_change', { site_id: st.id, text: (ex ? 'Task updated: ' : 'New task: ') + clip(f.text, 80) + ' (' + area.name + ', ' + st.name + ').' });
+    return id;
+  }
+  // Seeding and big edits (Claude's seed file, Brett's paste). Same area name (any case) = update; same task text in the same area = update. Item names are resolved
+  // on this place's stock list; a name that does not resolve is reported back (and the task is still saved, with no link), never dropped quietly. Never deletes.
+  checklistBulk(b, now) {
+    const st = this.site(String(b.site_id || '')); if (!st) this.fail('not_found', 'Place not found.', 404);
+    const list = Array.isArray(b.areas) ? b.areas : [];
+    const total = list.reduce((n, x) => n + (Array.isArray(x && x.tasks) ? x.tasks.length : 0), 0);
+    if (!list.length || list.length > 40 || total > 600) this.fail('bad_value', 'Send between 1 and 40 areas and at most 600 tasks.');
+    const out = { added_areas: 0, updated_areas: 0, added_tasks: 0, updated_tasks: 0, unresolved: [] };
+    this.tx(() => list.forEach((ar, ai) => {
+      const name = clip(ar && ar.name, 60); if (!name) this.fail('bad_value', 'Every area needs a name.');
+      const ex = this.one('SELECT * FROM areas WHERE site_id = ? AND lower(name) = lower(?)', st.id, name);
+      const has = k => Object.prototype.hasOwnProperty.call(ar, k);
+      const areaId = this.saveAreaBulk(ex, st, name, { sort: has('sort') ? Number(ar.sort) || 0 : (ex ? ex.sort : ai + 1), deep_clean: has('deep_clean') ? !!ar.deep_clean : (ex ? !!ex.deep_clean : false), priority: has('priority') ? !!ar.priority : (ex ? !!ex.priority : false) }, now);
+      out[ex ? 'updated_areas' : 'added_areas']++;
+      (Array.isArray(ar.tasks) ? ar.tasks : []).forEach((tk, ti) => {
+        const text = clip(tk && tk.text, 160); if (!text) this.fail('bad_value', 'Every task in ' + name + ' needs words.');
+        let itemId = '';
+        if (tk.item_name) { const it = this.one('SELECT id FROM items WHERE site_id = ? AND lower(name) = lower(?)', st.id, String(tk.item_name).trim()); if (it) itemId = it.id; else out.unresolved.push({ area: name, task: text, item_name: String(tk.item_name) }); }
+        const tex = this.one('SELECT * FROM tasks WHERE area_id = ? AND lower(text) = lower(?)', areaId, text);
+        const hasT = k => tex && !Object.prototype.hasOwnProperty.call(tk, k);   // an update keeps whatever the file did not mention
+        const f = this.taskFields({ text, description: hasT('description') ? tex.description : tk.description, cadence_days: hasT('cadence_days') ? tex.cadence_days : tk.cadence_days, who: hasT('who') ? tex.who : tk.who, never_role: hasT('never_role') ? tex.never_role : tk.never_role }, st, null, tk.item_name ? itemId : (tex ? tex.item_id : ''));
+        if (tex) { this.run('UPDATE tasks SET text = ?, description = ?, cadence_days = ?, who = ?, never_role = ?, item_id = ?, sort = ?, updated = ? WHERE id = ?', f.text, f.description, f.cadence_days, f.who, f.never_role, f.item_id, Object.prototype.hasOwnProperty.call(tk, 'sort') ? Number(tk.sort) || 0 : tex.sort, now, tex.id); out.updated_tasks++; }
+        else { this.run('INSERT INTO tasks (id, site_id, area_id, text, description, cadence_days, who, never_role, item_id, sort, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', newId('task'), st.id, areaId, f.text, f.description, f.cadence_days, f.who, f.never_role, f.item_id, Object.prototype.hasOwnProperty.call(tk, 'sort') ? Number(tk.sort) || 0 : ti + 1, now, now); out.added_tasks++; }
+      });
+    }));
+    this.event('admin_change', { site_id: st.id, text: 'Checklist for ' + st.name + ': ' + out.added_areas + ' areas added, ' + out.updated_areas + ' updated; ' + out.added_tasks + ' tasks added, ' + out.updated_tasks + ' updated' + (out.unresolved.length ? '; ' + out.unresolved.length + ' stock-item names did not match' : '') + '.' });
+    return Object.assign({ ok: true }, out, { state: this.adminState() });
+  }
+  saveAreaBulk(ex, st, name, f, now) {
+    if (ex) { this.run('UPDATE areas SET sort = ?, deep_clean = ?, priority = ?, updated = ? WHERE id = ?', f.sort, f.deep_clean ? 1 : 0, f.priority ? 1 : 0, now, ex.id); return ex.id; }
+    const id = newId('area'); this.run('INSERT INTO areas (id, site_id, name, sort, deep_clean, priority, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)', id, st.id, name, f.sort, f.deep_clean ? 1 : 0, f.priority ? 1 : 0, now, now); return id;
   }
   amountText(it) {
     if (it.count == null) return 'not counted yet';
@@ -466,10 +803,16 @@ export class CrewStore {
     const now = Date.now();
     return {
       ok: true,
-      sites: this.q('SELECT id, name, short, str_property, work_day_note, shop_list, active, sort FROM sites ORDER BY sort, name'),
+      sites: this.q('SELECT id, name, short, str_property, work_day_note, shop_list, deep_people, active, sort FROM sites ORDER BY sort, name').map(x => ({ ...x, deep_people: parseArr(x.deep_people) })),
       people: this.q('SELECT id, name, phone, str_cleaner_id, active, crew_page_on, codes_off, pin_hash IS NOT NULL AS pin_set, pin_lock_until, token_hash IS NOT NULL AS link_set FROM people ORDER BY name').map(p => ({ ...p, pin_set: !!p.pin_set, link_set: !!p.link_set, pin_locked: Number(p.pin_lock_until) > now })),
       assignments: this.q('SELECT person_id, site_id, role, code_access FROM assignments'),
       items: this.q('SELECT * FROM items ORDER BY site_id, sort, name').map(it => Object.assign(this.itemPublic(it, now), { site_id: it.site_id, active: !!it.active, sort: it.sort, stores: parseStores(it.stores), on_shop_list: !!it.shop_task_id, red_since: it.red_since || null })),
+      areas: this.q('SELECT id, site_id, name, sort, deep_clean, priority, last_deep_clean, last_deep_by, active FROM areas ORDER BY site_id, sort, name').map(x => ({ ...x, deep_clean: !!x.deep_clean, priority: !!x.priority, active: !!x.active })),
+      tasks: this.q('SELECT id, site_id, area_id, text, description, cadence_days, who, never_role, item_id, sort, active, last_done, last_done_by FROM tasks ORDER BY site_id, area_id, sort, text').map(x => ({ ...x, active: !!x.active, next_due: taskNextDue(x), due_now: taskDue(x, etDate(now)) })),
+      visits: this.q('SELECT v.*, p.name person_name, s.name site_name FROM visits v LEFT JOIN people p ON p.id = v.person_id LEFT JOIN sites s ON s.id = v.site_id ORDER BY v.date DESC, v.updated DESC LIMIT 30').map(v => ({
+        id: v.id, date: v.date, kind: v.kind, person: v.person_name || '?', site: v.site_name || '?', rating: v.rating == null ? null : Number(v.rating), damage: !!v.damage, damage_note: v.damage_note || '', report_at: v.report_at || null,
+        photos: parseArr(v.photos).map(x => ({ url: 'https://drive.google.com/file/d/' + x.file_id + '/view', at: x.at })), deep_area_id: v.deep_area_id || '', deep_done_at: v.deep_done_at || null,
+        areas_done: parseArr(v.areas_done).map(x => ({ at: x.at, deep: !!x.deep, area: (this.one('SELECT name FROM areas WHERE id = ?', x.area_id) || {}).name || '(removed area)' })) })),
       locations: this.q('SELECT l.id, l.site_id, l.name, l.kind, l.contents, l.photo_url, l.sort, l.has_code, l.active, c.updated code_updated FROM locations l LEFT JOIN codes c ON c.location_id = l.id ORDER BY l.site_id, l.sort, l.name').map(l => ({ ...l, has_code: !!l.has_code, code_set: !!l.code_updated })),
     };
   }

@@ -14,6 +14,9 @@
  *   RCUpload.pump()  ->  Promise                        (runs on load, after each enqueue, when back online, when the tab is shown again)
  *   RCUpload.onChange(fn) -> off()                      (fn({type:'state'|'done'|'failed', row}) for each row change)
  *   RCUpload.list(filter) / RCUpload.retry(id)          (rows as plain objects / put a failed row back in the queue)
+ * Other pages (the crew page, Dec 18 2026) may configure three more things, all optional: paths { intent, session, attach } (default '/upload/intent', '/create-upload-session',
+ * '/upload/attach'), extra() (an object merged into every JSON body, e.g. the person's own link; default {}) scope:'crew' (rows made on this page are only worked by pages with the same scope; default '' = every existing page) and signin:false (no Hub login on this page: the queue runs with
+ * an empty token and sends no X-Auth-Token header; default true = nothing is sent until there is a token). With none of them set, nothing differs from before.
  * Draft binding: a record that does not exist yet (a trash visit) enqueues with { record_type:'trash_visit', draft_id:<uuid> } and no record_id; the record's own
  * save call sends the same draft_id and the server binds the already-uploaded files to it.
  *
@@ -37,7 +40,12 @@
     worker: function () { return String(window.WORKER || '').replace(/\/+$/, ''); },
     token: function () { return String(window.AUTH_TOKEN || window.SECRET || ''); },
     uploader: function () { return ''; },
-    t: function (s) { return s; }
+    t: function (s) { return s; },
+    // Optional, for pages that are not the Hub (the crew page, Dec 18 2026). Defaults are exactly what the vendor portal and the trash page have always used.
+    paths: { intent: '/upload/intent', session: '/create-upload-session', attach: '/upload/attach' },   // the three Worker routes
+    extra: function () { return {}; },                                                                   // merged into every JSON body (e.g. the person's own link)
+    scope: '',                                                                                           // rows are only worked by a page with the same scope (crew page = 'crew'), so two kinds of pages that share this phone's queue never send each other's photos to the wrong routes
+    signin: true                                                                                         // false = this page has no Hub login: the queue runs without a token and sends no X-Auth-Token
   };
   var rows = {};                 // id -> row (no blob): the in-memory mirror of the rows store
   var memBlobs = {};             // id -> blob, only for rows the phone could not store
@@ -149,7 +157,7 @@
         property: String(ctx.property || ''), property_id: String(ctx.property_id || ''), session_wo_id: String(ctx.session_wo_id || ''), visit_date: String(ctx.visit_date || ''),
         file_name: String(f.name || 'photo'), mime: String(f.type || 'application/octet-stream'), size: Number(f.size) || 0,
         state: 'pending', tries: 0, busy_rounds: 0, err: '', created_at: new Date().toISOString(), next_at: 0, intent_id: '', file_id: '', file_url: '',
-        folder_id: '', folder_url: '', drive_name: '', reported: false, auth: false
+        folder_id: '', folder_url: '', drive_name: '', reported: false, auth: false, scope: cfg.scope
       };
     });
     render();
@@ -173,10 +181,13 @@
   }
 
   // ---- network ----
+  function extraBody() { var x = {}; try { x = cfg.extra() || {}; } catch (e) { report('upload queue: extra() threw', String((e && e.message) || e)); } return x; }
   function post(path, body, timeoutMs) {
     var ctl = window.AbortController ? new AbortController() : null, timedOut = false;
     var to = setTimeout(function () { timedOut = true; if (ctl) ctl.abort(); }, timeoutMs || CALL_TIMEOUT_MS);
-    var opts = { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Auth-Token': cfg.token() }, body: JSON.stringify(body) };
+    var tok = cfg.token(), hdrs = { 'Content-Type': 'application/json' };
+    if (tok) hdrs['X-Auth-Token'] = tok;
+    var opts = { method: 'POST', headers: hdrs, body: JSON.stringify(Object.assign({}, extraBody(), body)) };
     if (ctl) opts.signal = ctl.signal;
     return fetch(cfg.worker() + path, opts).then(function (res) {
       clearTimeout(to);
@@ -200,7 +211,7 @@
   function folderKey(row) { return row.record_type + ':' + (row.record_id || row.draft_id); }
 
   function postIntent(row) {
-    return post('/upload/intent', {
+    return post(cfg.paths.intent, {
       client_row_id: row.id, record_type: row.record_type, record_id: row.record_id, draft_id: row.draft_id, wo_id: row.record_type === 'wo' ? row.record_id : '',
       file_name: row.file_name, file_type: row.file_type, size: row.size, mime_type: row.mime, property_id: row.property_id, visit_date: row.visit_date
     }).then(function (r) { var c = classify(r, 'intent'); if (c.kind === 'ok' && r.json && r.json.intent_id) c.intent_id = String(r.json.intent_id); return c; });
@@ -209,7 +220,7 @@
     var f = folders[folderKey(row)] || (row.folder_id ? { id: row.folder_id, url: row.folder_url } : null);
     var b = { wo_id: row.session_wo_id || row.record_id, property: row.property || 'Unknown Property', property_id: row.property_id, file_name: row.file_name, file_type: row.file_type, mime_type: row.mime, origin: window.location && window.location.origin || '' };
     if (f && f.id) { b.folder_id = f.id; b.folder_url = f.url; }
-    return post('/create-upload-session', b).then(function (r) {
+    return post(cfg.paths.session, b).then(function (r) {
       var c = classify(r, 'session');
       if (c.kind === 'ok' && !(r.json && r.json.upload_url)) return { kind: 'transient', text: 'the server gave no upload address' };
       if (c.kind === 'ok') { c.session = r.json; }
@@ -231,7 +242,7 @@
     }, function () { clearTimeout(to); return { kind: 'network', text: timedOut ? 'the upload to Drive timed out' : 'the connection dropped during the upload' }; });
   }
   function postAttach(row) {
-    return post('/upload/attach', {
+    return post(cfg.paths.attach, {
       client_row_id: row.id, intent_id: row.intent_id, record_type: row.record_type, record_id: row.record_id, draft_id: row.draft_id, wo_id: row.record_type === 'wo' ? row.record_id : '',
       file_id: row.file_id, file_url: row.file_url, file_name: row.file_name, file_type: row.file_type, mime_type: row.mime, size: row.size, drive_name: row.drive_name,
       wo_folder_id: row.folder_id, wo_folder_url: row.folder_url, property_id: row.property_id, visit_date: row.visit_date
@@ -322,9 +333,10 @@
     var todo = Object.keys(rows).map(function (id) { return rows[id]; }).filter(function (r) { return r.state === 'pending'; });
     todo.sort(function (a, b) { return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0; });
     if (!todo.length) return Promise.resolve();
-    if (!token) return Promise.resolve();                                   // not signed in yet: the bar says so; the page calls pump() after login
+    if (!token && cfg.signin) return Promise.resolve();                     // not signed in yet: the bar says so; the page calls pump() after login
     if (window.navigator && window.navigator.onLine === false) return Promise.resolve();
     todo = todo.filter(function (r) {
+      if (String(r.scope || '') !== cfg.scope) return false;                       // a photo from a page with another scope waits for that page
       if (who && r.uploader_id && String(r.uploader_id) !== who) return false;   // another person's photos on a shared phone wait for that person
       if (r.lease_until > now() && r.lease_owner && r.lease_owner !== OWNER) return false;   // another tab is working on it
       if (r.auth && !(opts && opts.retryAuth)) return false;
@@ -417,7 +429,7 @@
     var active = all.filter(function (r) { return r.state === 'pending'; });
     var mem = memPending();
     var token = cfg.token(), who = currentWho();
-    var held = active.filter(function (r) { return r.auth || !token || (who && r.uploader_id && String(r.uploader_id) !== who); });
+    var held = active.filter(function (r) { return r.auth || (cfg.signin && !token) || (who && r.uploader_id && String(r.uploader_id) !== who); });
     var sub = '';
     if (mem) return { cls: 'warn', msg: 'This phone can\'t hold the photo; stay on this page until it finishes.', sub: idbFault ? ('Reason: ' + idbFault) : '', buttons: [] };
     if (failed.length) {
@@ -468,7 +480,13 @@
 
   window.RCUpload = {
     enqueue: enqueue, pump: pump, status: status, list: list, retry: retry,
-    configure: function (o) { o = o || {}; ['worker', 'token', 'uploader', 't'].forEach(function (k) { if (typeof o[k] === 'function') cfg[k] = o[k]; }); render(); },
+    configure: function (o) {
+      o = o || {}; ['worker', 'token', 'uploader', 't', 'extra'].forEach(function (k) { if (typeof o[k] === 'function') cfg[k] = o[k]; });
+      if (o.paths && typeof o.paths === 'object') ['intent', 'session', 'attach'].forEach(function (k) { if (typeof o.paths[k] === 'string' && o.paths[k].charAt(0) === '/') cfg.paths[k] = o.paths[k]; });
+      if (typeof o.signin === 'boolean') cfg.signin = o.signin;
+      if (typeof o.scope === 'string') cfg.scope = o.scope;
+      render();
+    },
     onChange: function (fn) { listeners.push(fn); return function () { listeners = listeners.filter(function (x) { return x !== fn; }); }; },
     ready: startP, noIdb: function () { return noIdb; }
   };

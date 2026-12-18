@@ -446,5 +446,33 @@ const files3 = () => [bytesOf('a.jpg'), bytesOf('b.jpg'), bytesOf('c.jpg')];
   t('lease: a row another tab is working on is skipped', B.calls.length === 0, B.kinds());
 }
 
+// ── Dec 18 2026 (crew page): optional paths / extra / signin. The DEFAULT config must stay exactly what the vendor portal and the trash page always used ──
+{
+  const P = loadPage({}); await P.RC.ready;
+  await P.RC.enqueue([bytesOf('d.jpg')], wo()); await P.RC.pump();
+  const urls = P.calls.filter(c => !/drive\.test/.test(c.url)).map(c => c.url.replace('https://maintenance-hub.test', ''));
+  t('default config: the same three paths, in the same order', urls.join() === '/upload/intent,/create-upload-session,/upload/attach', urls);
+  const ib = P.calls[0].body, sb = P.calls.find(c => c.url.endsWith('/create-upload-session')).body, ab = P.calls.find(c => c.url.endsWith('/upload/attach')).body;
+  t('default config: intent body has exactly the keys it always had', Object.keys(ib).join() === 'client_row_id,record_type,record_id,draft_id,wo_id,file_name,file_type,size,mime_type,property_id,visit_date', Object.keys(ib));
+  t('default config: session body has exactly the keys it always had', Object.keys(sb).join() === 'wo_id,property,property_id,file_name,file_type,mime_type,origin', Object.keys(sb));
+  t('default config: attach body has exactly the keys it always had', Object.keys(ab).join() === 'client_row_id,intent_id,record_type,record_id,draft_id,wo_id,file_id,file_url,file_name,file_type,mime_type,size,drive_name,wo_folder_id,wo_folder_url,property_id,visit_date', Object.keys(ab));
+  t('default config: every Worker call carries the X-Auth-Token header', P.calls.filter(c => !/drive\.test/.test(c.url)).every(c => c.token === 'tok-1'));
+  const none = loadPage({ token: '' }); await none.RC.ready;
+  await none.RC.enqueue([bytesOf('n.jpg')], wo()); await none.RC.pump();
+  t('default config: no token = nothing is sent (the bar says sign in)', none.calls.length === 0 && /sign in again/.test(none.bar()), none.bar());
+}
+{
+  const P = loadPage({ token: '', configure: false }); await P.RC.ready;
+  await P.RC.enqueue([bytesOf('old.jpg')], wo());   // a photo from a page with the default scope (vendor / trash) sits in the same phone queue
+  P.RC.configure({ uploader: () => 'per_1', token: () => '', signin: false, scope: 'crew', paths: { intent: '/crew/c/upload/intent', session: '/crew/c/create-upload-session', attach: '/crew/c/upload/attach' }, extra: () => ({ k: 'LINK', site_id: 'site_1' }) });
+  await P.RC.enqueue([bytesOf('c.jpg')], { record_type: 'crew_visit', record_id: 'v|site_1|2026-12-18|per_1', file_type: 'photo', uploader_role: 'crew', uploader_id: 'per_1', label: 'Visit' }); await P.RC.pump();
+  const w = P.calls.filter(c => !/drive\.test/.test(c.url));
+  t('crew config: the three crew paths are used', w.map(c => c.url.replace('https://maintenance-hub.test', '')).join() === '/crew/c/upload/intent,/crew/c/create-upload-session,/crew/c/upload/attach', w.map(c => c.url));
+  t('crew config: the link and place ride on every body, the queue\'s own keys win', w.every(c => c.body.k === 'LINK' && c.body.site_id === 'site_1') && w[0].body.record_type === 'crew_visit' && w[0].body.record_id === 'v|site_1|2026-12-18|per_1');
+  t('crew config: no X-Auth-Token header is sent', w.every(c => c.token === undefined), w.map(c => c.token));
+  t('crew config: the photo went all the way up without a Hub login', P.RC.list().filter(r => r.scope === 'crew')[0].state === 'done' && P.srv.attached.size === 1, P.RC.list());
+  t('crew config: a photo made by a page with another scope is left alone (it waits for its own page)', P.RC.list().filter(r => r.scope === '').every(r => r.state === 'pending') && w.length === 3, P.RC.list().map(r => [r.scope, r.state]));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

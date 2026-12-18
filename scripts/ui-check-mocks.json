@@ -1,19 +1,672 @@
 {
- "_about": "Made-up answers for scripts/ui-check.mjs screenshots. Key = Worker path, value = the JSON the page gets. Paths not listed here answer [] for GET and {success:true} for anything else. TEST data only: never put a real name, phone, address or code in this file.",
- "/vendor-workorders": [
-  {"ID": "WO-TEST-1", "WO_ID": "WO-TEST-1", "Status": "Assigned", "Priority": "High", "Trade": "Plumbing", "property_address": "456 Example Ave", "Address": "456 Example Ave", "Unit": "2B", "Room": "Kitchen", "Description": "TEST: kitchen sink drains slowly and the cabinet floor is wet.", "Scheduled_Date": "", "Notes": ""},
-  {"ID": "WO-TEST-2", "WO_ID": "WO-TEST-2", "Status": "In Progress", "Priority": "Normal", "Trade": "Electrical", "property_address": "12 Sample Street", "Address": "12 Sample Street", "Unit": "", "Room": "Hallway", "Description": "TEST: hallway light flickers. A long description so wrapping can be seen on a phone: the tenant says it started after the storm and happens most evenings.", "Scheduled_Date": "2026-11-18", "Notes": "TEST note"},
-  {"ID": "WO-TEST-3", "WO_ID": "WO-TEST-3", "Status": "Complete", "Priority": "Low", "Trade": "General", "property_address": "789 Placeholder Rd", "Address": "789 Placeholder Rd", "Unit": "1", "Room": "Bath", "Description": "TEST: re-caulk the tub.", "Scheduled_Date": "2026-11-10", "Notes": ""}
- ],
- "/tenant-workorders": [
-  {"ID": "WO-TEST-1", "WO_ID": "WO-TEST-1", "Status": "Assigned", "Priority": "High", "Trade": "Plumbing", "property_address": "456 Example Ave", "Address": "456 Example Ave", "Unit": "2B", "Room": "Kitchen", "Description": "TEST: kitchen sink drains slowly and the cabinet floor is wet.", "Scheduled_Date": "", "Notes": ""},
-  {"ID": "WO-TEST-2", "WO_ID": "WO-TEST-2", "Status": "In Progress", "Priority": "Normal", "Trade": "Electrical", "property_address": "456 Example Ave", "Address": "456 Example Ave", "Unit": "2B", "Room": "Hallway", "Description": "TEST: hallway light flickers.", "Scheduled_Date": "2026-11-18", "Notes": ""}
- ],
- "/owner-workorders": [
-  {"ID": "WO-TEST-1", "WO_ID": "WO-TEST-1", "Status": "Assigned", "Priority": "High", "Trade": "Plumbing", "property_address": "456 Example Ave", "Address": "456 Example Ave", "Unit": "2B", "Room": "Kitchen", "Description": "TEST: kitchen sink drains slowly and the cabinet floor is wet.", "Scheduled_Date": "", "Notes": ""},
-  {"ID": "WO-TEST-3", "WO_ID": "WO-TEST-3", "Status": "Complete", "Priority": "Low", "Trade": "General", "property_address": "789 Placeholder Rd", "Address": "789 Placeholder Rd", "Unit": "1", "Room": "Bath", "Description": "TEST: re-caulk the tub.", "Scheduled_Date": "2026-11-10", "Notes": ""}
- ],
- "/crew/c/page": {"ok": true, "person": {"id": "per_test", "name": "Test Cleaner", "first": "Test"}, "pin_set": false, "is_cleaner": true, "today": "2026-12-17", "warnings": [], "sites": [{"id": "site_test", "name": "Test Cabin", "short": "Cabin", "role": "cleaner", "str_property": "milam-ridge", "codes": "always", "scheduled_today": true, "work_day_note": "TEST: 1. Walk every room and check nothing changed since the last clean.\nTEST: 2. Restock the kindling reserve to full.\nTEST: 3. Split firewood for the porch rack.", "plan": {"visit": {"date": "2026-12-17", "kind": "prearrival", "mine": true, "next_arrival": "2026-12-18", "today": true}, "layout": "work_day", "warning": ""}, "my_dates": [{"date": "2026-12-17", "kind": "prearrival", "next_arrival": "2026-12-18"}, {"date": "2026-12-21", "kind": "checkout", "next_arrival": "2026-12-23"}], "locations": [{"id": "loc1", "name": "Supply box 6", "kind": "supply_box", "contents": "TEST: paper towels, toilet paper backups", "photo_url": "", "has_code": true}, {"id": "loc2", "name": "Kitchen bin 4", "kind": "kitchen_bin", "contents": "TEST: sugar, coffee pods, tea", "photo_url": "", "has_code": false}, {"id": "loc3", "name": "Footlocker (small cabin)", "kind": "footlocker", "contents": "TEST: cleaning backups: toilet cleaner, floor cleaner, laundry pods", "photo_url": "", "has_code": true}], "items": [{"id": "it1", "name": "Toilet paper", "aliases": "TP", "category": "Paper goods", "kind": "count", "unit_label": "rolls", "reorder_at": 6, "full": 18, "critical": true, "use_spot": "TEST: bathroom TP baskets under the sinks", "restock": "TEST: 3 fresh rolls in each bathroom TP basket under the sinks", "notes": "", "backup_location_id": "loc1", "overstock_location_id": "loc3", "count": 5, "counted_at": 1765990000000, "counted_by": "Test", "state": "reorder", "red": true, "stale": false, "pct": 0.28, "one_more": false}, {"id": "it2", "name": "Toilet cleaner", "aliases": "", "category": "Cleaning", "kind": "count", "unit_label": "bottles", "reorder_at": 2, "full": 3, "critical": false, "use_spot": "", "restock": "", "notes": "", "backup_location_id": "loc3", "overstock_location_id": "", "count": 3, "counted_at": 1765990000000, "counted_by": "Test", "state": "full", "red": false, "stale": false, "pct": 1, "one_more": true}, {"id": "it3", "name": "Firewood", "aliases": "logs", "category": "Outside", "kind": "level", "unit_label": "", "reorder_at": 0.25, "full": 1, "critical": false, "use_spot": "", "restock": "", "notes": "", "backup_location_id": "", "overstock_location_id": "", "count": 0.5, "counted_at": 1765990000000, "counted_by": "Test", "state": "low", "red": false, "stale": false, "pct": 0.5, "one_more": false}, {"id": "it4", "name": "Sugar", "aliases": "", "category": "Pantry", "kind": "count", "unit_label": "bags", "reorder_at": 1, "full": 3, "critical": false, "use_spot": "TEST: sugar bowl", "restock": "", "notes": "", "backup_location_id": "loc2", "overstock_location_id": "", "count": null, "counted_at": null, "counted_by": "", "state": "unknown", "red": false, "stale": false, "pct": 0, "one_more": false}]}]},
- "/crew/admin/state": {"ok": true, "str_property": "milam-ridge", "str_cleaners": [{"id": "C1", "name": "Test Cleaner", "active": true}], "sites": [{"id": "site_test", "name": "Test Cabin", "short": "Cabin", "str_property": "milam-ridge", "work_day_note": "TEST: walk every room\nTEST: restock kindling", "active": 1, "sort": 0}], "people": [{"id": "per_test", "name": "Test Cleaner", "phone": "", "str_cleaner_id": "C1", "active": 1, "crew_page_on": 0, "codes_off": 0, "pin_set": true, "pin_lock_until": 0, "link_set": true, "pin_locked": false}, {"id": "per_help", "name": "Test Helper", "phone": "", "str_cleaner_id": null, "active": 1, "crew_page_on": 0, "codes_off": 0, "pin_set": false, "pin_lock_until": 0, "link_set": true, "pin_locked": false}], "assignments": [{"person_id": "per_test", "site_id": "site_test", "role": "cleaner", "code_access": "always"}, {"person_id": "per_help", "site_id": "site_test", "role": "helper", "code_access": "never"}], "locations": [{"id": "loc1", "site_id": "site_test", "name": "Supply box 6", "kind": "supply_box", "contents": "TEST: paper towels", "photo_url": "", "sort": 1, "has_code": true, "active": 1, "code_set": true}], "items": [{"id": "it1", "site_id": "site_test", "name": "Toilet paper", "aliases": "TP", "category": "Paper goods", "kind": "count", "unit_label": "rolls", "reorder_at": 6, "full": 18, "critical": true, "use_spot": "TEST: bathroom baskets", "restock": "TEST: 3 fresh rolls in each bathroom TP basket", "notes": "", "backup_location_id": "loc1", "overstock_location_id": "", "count": 5, "counted_at": 1765990000000, "counted_by": "Test", "state": "reorder", "red": true, "stale": false, "pct": 0.28, "one_more": false, "active": true, "sort": 1, "stores": [{"store": "Amazon", "url": "https://example.com/tp"}], "on_shop_list": true, "red_since": 1765990000000}, {"id": "it2", "site_id": "site_test", "name": "Toilet cleaner", "aliases": "", "category": "Cleaning", "kind": "count", "unit_label": "bottles", "reorder_at": 2, "full": 3, "critical": false, "use_spot": "", "restock": "", "notes": "", "backup_location_id": "loc1", "overstock_location_id": "", "count": 3, "counted_at": 1765990000000, "counted_by": "Test", "state": "full", "red": false, "stale": false, "pct": 1, "one_more": true, "active": true, "sort": 2, "stores": [{"store": "Walmart", "url": ""}], "on_shop_list": false, "red_since": null}, {"id": "it3", "site_id": "site_test", "name": "Firewood", "aliases": "", "category": "Outside", "kind": "level", "unit_label": "", "reorder_at": 0.25, "full": 1, "critical": false, "use_spot": "", "restock": "", "notes": "", "backup_location_id": "", "overstock_location_id": "", "count": 0.5, "counted_at": 1765990000000, "counted_by": "Test", "state": "low", "red": false, "stale": false, "pct": 0.5, "one_more": false, "active": true, "sort": 3, "stores": [], "on_shop_list": false, "red_since": null}]},
- "/crew/admin/views": {"ok": true, "views": []}
+  "_about": "Made-up answers for scripts/ui-check.mjs screenshots. Key = Worker path, value = the JSON the page gets. Paths not listed here answer [] for GET and {success:true} for anything else. TEST data only: never put a real name, phone, address or code in this file.",
+  "/vendor-workorders": [
+    {
+      "ID": "WO-TEST-1",
+      "WO_ID": "WO-TEST-1",
+      "Status": "Assigned",
+      "Priority": "High",
+      "Trade": "Plumbing",
+      "property_address": "456 Example Ave",
+      "Address": "456 Example Ave",
+      "Unit": "2B",
+      "Room": "Kitchen",
+      "Description": "TEST: kitchen sink drains slowly and the cabinet floor is wet.",
+      "Scheduled_Date": "",
+      "Notes": ""
+    },
+    {
+      "ID": "WO-TEST-2",
+      "WO_ID": "WO-TEST-2",
+      "Status": "In Progress",
+      "Priority": "Normal",
+      "Trade": "Electrical",
+      "property_address": "12 Sample Street",
+      "Address": "12 Sample Street",
+      "Unit": "",
+      "Room": "Hallway",
+      "Description": "TEST: hallway light flickers. A long description so wrapping can be seen on a phone: the tenant says it started after the storm and happens most evenings.",
+      "Scheduled_Date": "2026-11-18",
+      "Notes": "TEST note"
+    },
+    {
+      "ID": "WO-TEST-3",
+      "WO_ID": "WO-TEST-3",
+      "Status": "Complete",
+      "Priority": "Low",
+      "Trade": "General",
+      "property_address": "789 Placeholder Rd",
+      "Address": "789 Placeholder Rd",
+      "Unit": "1",
+      "Room": "Bath",
+      "Description": "TEST: re-caulk the tub.",
+      "Scheduled_Date": "2026-11-10",
+      "Notes": ""
+    }
+  ],
+  "/tenant-workorders": [
+    {
+      "ID": "WO-TEST-1",
+      "WO_ID": "WO-TEST-1",
+      "Status": "Assigned",
+      "Priority": "High",
+      "Trade": "Plumbing",
+      "property_address": "456 Example Ave",
+      "Address": "456 Example Ave",
+      "Unit": "2B",
+      "Room": "Kitchen",
+      "Description": "TEST: kitchen sink drains slowly and the cabinet floor is wet.",
+      "Scheduled_Date": "",
+      "Notes": ""
+    },
+    {
+      "ID": "WO-TEST-2",
+      "WO_ID": "WO-TEST-2",
+      "Status": "In Progress",
+      "Priority": "Normal",
+      "Trade": "Electrical",
+      "property_address": "456 Example Ave",
+      "Address": "456 Example Ave",
+      "Unit": "2B",
+      "Room": "Hallway",
+      "Description": "TEST: hallway light flickers.",
+      "Scheduled_Date": "2026-11-18",
+      "Notes": ""
+    }
+  ],
+  "/owner-workorders": [
+    {
+      "ID": "WO-TEST-1",
+      "WO_ID": "WO-TEST-1",
+      "Status": "Assigned",
+      "Priority": "High",
+      "Trade": "Plumbing",
+      "property_address": "456 Example Ave",
+      "Address": "456 Example Ave",
+      "Unit": "2B",
+      "Room": "Kitchen",
+      "Description": "TEST: kitchen sink drains slowly and the cabinet floor is wet.",
+      "Scheduled_Date": "",
+      "Notes": ""
+    },
+    {
+      "ID": "WO-TEST-3",
+      "WO_ID": "WO-TEST-3",
+      "Status": "Complete",
+      "Priority": "Low",
+      "Trade": "General",
+      "property_address": "789 Placeholder Rd",
+      "Address": "789 Placeholder Rd",
+      "Unit": "1",
+      "Room": "Bath",
+      "Description": "TEST: re-caulk the tub.",
+      "Scheduled_Date": "2026-11-10",
+      "Notes": ""
+    }
+  ],
+  "/crew/c/page": {
+    "ok": true,
+    "person": {
+      "id": "per_test",
+      "name": "Test Cleaner",
+      "first": "Test"
+    },
+    "pin_set": false,
+    "is_cleaner": true,
+    "today": "2026-12-17",
+    "warnings": [],
+    "sites": [
+      {
+        "id": "site_test",
+        "name": "Test Cabin",
+        "short": "Cabin",
+        "role": "cleaner",
+        "str_property": "milam-ridge",
+        "codes": "always",
+        "scheduled_today": true,
+        "work_day_note": "TEST: 1. Walk every room and check nothing changed since the last clean.\nTEST: 2. Restock the kindling reserve to full.\nTEST: 3. Split firewood for the porch rack.",
+        "plan": {
+          "visit": {
+            "date": "2026-12-17",
+            "kind": "checkout",
+            "mine": true,
+            "next_arrival": "2026-12-20",
+            "today": true
+          },
+          "layout": "turnover",
+          "warning": ""
+        },
+        "my_dates": [
+          {
+            "date": "2026-12-17",
+            "kind": "prearrival",
+            "next_arrival": "2026-12-18"
+          },
+          {
+            "date": "2026-12-21",
+            "kind": "checkout",
+            "next_arrival": "2026-12-23"
+          }
+        ],
+        "locations": [
+          {
+            "id": "loc1",
+            "name": "Supply box 6",
+            "kind": "supply_box",
+            "contents": "TEST: paper towels, toilet paper backups",
+            "photo_url": "",
+            "has_code": true
+          },
+          {
+            "id": "loc2",
+            "name": "Kitchen bin 4",
+            "kind": "kitchen_bin",
+            "contents": "TEST: sugar, coffee pods, tea",
+            "photo_url": "",
+            "has_code": false
+          },
+          {
+            "id": "loc3",
+            "name": "Footlocker (small cabin)",
+            "kind": "footlocker",
+            "contents": "TEST: cleaning backups: toilet cleaner, floor cleaner, laundry pods",
+            "photo_url": "",
+            "has_code": true
+          }
+        ],
+        "items": [
+          {
+            "id": "it1",
+            "name": "Toilet paper",
+            "aliases": "TP",
+            "category": "Paper goods",
+            "kind": "count",
+            "unit_label": "rolls",
+            "reorder_at": 6,
+            "full": 18,
+            "critical": true,
+            "use_spot": "TEST: bathroom TP baskets under the sinks",
+            "restock": "TEST: 3 fresh rolls in each bathroom TP basket under the sinks",
+            "notes": "",
+            "backup_location_id": "loc1",
+            "overstock_location_id": "loc3",
+            "count": 5,
+            "counted_at": 1765990000000,
+            "counted_by": "Test",
+            "state": "reorder",
+            "red": true,
+            "stale": false,
+            "pct": 0.28,
+            "one_more": false
+          },
+          {
+            "id": "it2",
+            "name": "Toilet cleaner",
+            "aliases": "",
+            "category": "Cleaning",
+            "kind": "count",
+            "unit_label": "bottles",
+            "reorder_at": 2,
+            "full": 3,
+            "critical": false,
+            "use_spot": "",
+            "restock": "",
+            "notes": "",
+            "backup_location_id": "loc3",
+            "overstock_location_id": "",
+            "count": 3,
+            "counted_at": 1765990000000,
+            "counted_by": "Test",
+            "state": "full",
+            "red": false,
+            "stale": false,
+            "pct": 1,
+            "one_more": true
+          },
+          {
+            "id": "it3",
+            "name": "Firewood",
+            "aliases": "logs",
+            "category": "Outside",
+            "kind": "level",
+            "unit_label": "",
+            "reorder_at": 0.25,
+            "full": 1,
+            "critical": false,
+            "use_spot": "",
+            "restock": "",
+            "notes": "",
+            "backup_location_id": "",
+            "overstock_location_id": "",
+            "count": 0.5,
+            "counted_at": 1765990000000,
+            "counted_by": "Test",
+            "state": "low",
+            "red": false,
+            "stale": false,
+            "pct": 0.5,
+            "one_more": false
+          },
+          {
+            "id": "it4",
+            "name": "Sugar",
+            "aliases": "",
+            "category": "Pantry",
+            "kind": "count",
+            "unit_label": "bags",
+            "reorder_at": 1,
+            "full": 3,
+            "critical": false,
+            "use_spot": "TEST: sugar bowl",
+            "restock": "",
+            "notes": "",
+            "backup_location_id": "loc2",
+            "overstock_location_id": "",
+            "count": null,
+            "counted_at": null,
+            "counted_by": "",
+            "state": "unknown",
+            "red": false,
+            "stale": false,
+            "pct": 0,
+            "one_more": false
+          }
+        ],
+        "areas": [
+          {
+            "id": "ar1",
+            "name": "Kitchen",
+            "deep_clean": true,
+            "priority": true,
+            "last_deep_clean": 1760000000000
+          },
+          {
+            "id": "ar2",
+            "name": "Bathrooms",
+            "deep_clean": true,
+            "priority": true,
+            "last_deep_clean": null
+          },
+          {
+            "id": "ar3",
+            "name": "Exterior",
+            "deep_clean": false,
+            "priority": false,
+            "last_deep_clean": null
+          }
+        ],
+        "tasks": [
+          {
+            "id": "tk1",
+            "area_id": "ar1",
+            "text": "TEST: Wipe counters and the stovetop",
+            "description": "",
+            "cadence_days": null,
+            "item_id": "",
+            "last_done": null,
+            "last_done_by": "",
+            "due": false
+          },
+          {
+            "id": "tk2",
+            "area_id": "ar1",
+            "text": "TEST: Check the dishwasher is empty",
+            "description": "Run it if it is full of clean dishes",
+            "cadence_days": null,
+            "item_id": "",
+            "last_done": null,
+            "last_done_by": "",
+            "due": false
+          },
+          {
+            "id": "tk3",
+            "area_id": "ar1",
+            "text": "TEST: Clean inside the oven",
+            "description": "",
+            "cadence_days": 30,
+            "item_id": "",
+            "last_done": 1760000000000,
+            "last_done_by": "Test",
+            "due": true
+          },
+          {
+            "id": "tk4",
+            "area_id": "ar2",
+            "text": "TEST: Replenish toilet paper",
+            "description": "",
+            "cadence_days": null,
+            "item_id": "it1",
+            "last_done": null,
+            "last_done_by": "",
+            "due": false
+          },
+          {
+            "id": "tk5",
+            "area_id": "ar2",
+            "text": "TEST: Scrub grout in the showers",
+            "description": "",
+            "cadence_days": 91,
+            "item_id": "",
+            "last_done": null,
+            "last_done_by": "",
+            "due": true
+          },
+          {
+            "id": "tk6",
+            "area_id": "ar3",
+            "text": "TEST: Sweep the porch and steps",
+            "description": "",
+            "cadence_days": null,
+            "item_id": "",
+            "last_done": null,
+            "last_done_by": "",
+            "due": false
+          },
+          {
+            "id": "tk7",
+            "area_id": "ar3",
+            "text": "TEST: Wash the porch windows",
+            "description": "",
+            "cadence_days": 182,
+            "item_id": "",
+            "last_done": 1750000000000,
+            "last_done_by": "Test",
+            "due": true
+          }
+        ],
+        "deep_eligible": true,
+        "deep": {
+          "area_id": "ar2",
+          "name": "Bathrooms",
+          "optional": false,
+          "done": false,
+          "done_at": null,
+          "date": "2026-12-17"
+        },
+        "visit_id": "v|site_test|2026-12-17|per_test",
+        "visit_today": null,
+        "restock_lines": [
+          {
+            "item_id": "it3",
+            "name": "Firewood",
+            "restock": "TEST: fill the porch rack"
+          }
+        ]
+      }
+    ]
+  },
+  "/crew/admin/state": {
+    "ok": true,
+    "str_property": "milam-ridge",
+    "str_cleaners": [
+      {
+        "id": "C1",
+        "name": "Test Cleaner",
+        "active": true
+      }
+    ],
+    "sites": [
+      {
+        "id": "site_test",
+        "name": "Test Cabin",
+        "short": "Cabin",
+        "str_property": "milam-ridge",
+        "work_day_note": "TEST: walk every room\nTEST: restock kindling",
+        "active": 1,
+        "sort": 0,
+        "deep_people": [
+          "per_test"
+        ]
+      }
+    ],
+    "people": [
+      {
+        "id": "per_test",
+        "name": "Test Cleaner",
+        "phone": "",
+        "str_cleaner_id": "C1",
+        "active": 1,
+        "crew_page_on": 0,
+        "codes_off": 0,
+        "pin_set": true,
+        "pin_lock_until": 0,
+        "link_set": true,
+        "pin_locked": false
+      },
+      {
+        "id": "per_help",
+        "name": "Test Helper",
+        "phone": "",
+        "str_cleaner_id": null,
+        "active": 1,
+        "crew_page_on": 0,
+        "codes_off": 0,
+        "pin_set": false,
+        "pin_lock_until": 0,
+        "link_set": true,
+        "pin_locked": false
+      }
+    ],
+    "assignments": [
+      {
+        "person_id": "per_test",
+        "site_id": "site_test",
+        "role": "cleaner",
+        "code_access": "always"
+      },
+      {
+        "person_id": "per_help",
+        "site_id": "site_test",
+        "role": "helper",
+        "code_access": "never"
+      }
+    ],
+    "locations": [
+      {
+        "id": "loc1",
+        "site_id": "site_test",
+        "name": "Supply box 6",
+        "kind": "supply_box",
+        "contents": "TEST: paper towels",
+        "photo_url": "",
+        "sort": 1,
+        "has_code": true,
+        "active": 1,
+        "code_set": true
+      }
+    ],
+    "items": [
+      {
+        "id": "it1",
+        "site_id": "site_test",
+        "name": "Toilet paper",
+        "aliases": "TP",
+        "category": "Paper goods",
+        "kind": "count",
+        "unit_label": "rolls",
+        "reorder_at": 6,
+        "full": 18,
+        "critical": true,
+        "use_spot": "TEST: bathroom baskets",
+        "restock": "TEST: 3 fresh rolls in each bathroom TP basket",
+        "notes": "",
+        "backup_location_id": "loc1",
+        "overstock_location_id": "",
+        "count": 5,
+        "counted_at": 1765990000000,
+        "counted_by": "Test",
+        "state": "reorder",
+        "red": true,
+        "stale": false,
+        "pct": 0.28,
+        "one_more": false,
+        "active": true,
+        "sort": 1,
+        "stores": [
+          {
+            "store": "Amazon",
+            "url": "https://example.com/tp"
+          }
+        ],
+        "on_shop_list": true,
+        "red_since": 1765990000000
+      },
+      {
+        "id": "it2",
+        "site_id": "site_test",
+        "name": "Toilet cleaner",
+        "aliases": "",
+        "category": "Cleaning",
+        "kind": "count",
+        "unit_label": "bottles",
+        "reorder_at": 2,
+        "full": 3,
+        "critical": false,
+        "use_spot": "",
+        "restock": "",
+        "notes": "",
+        "backup_location_id": "loc1",
+        "overstock_location_id": "",
+        "count": 3,
+        "counted_at": 1765990000000,
+        "counted_by": "Test",
+        "state": "full",
+        "red": false,
+        "stale": false,
+        "pct": 1,
+        "one_more": true,
+        "active": true,
+        "sort": 2,
+        "stores": [
+          {
+            "store": "Walmart",
+            "url": ""
+          }
+        ],
+        "on_shop_list": false,
+        "red_since": null
+      },
+      {
+        "id": "it3",
+        "site_id": "site_test",
+        "name": "Firewood",
+        "aliases": "",
+        "category": "Outside",
+        "kind": "level",
+        "unit_label": "",
+        "reorder_at": 0.25,
+        "full": 1,
+        "critical": false,
+        "use_spot": "",
+        "restock": "",
+        "notes": "",
+        "backup_location_id": "",
+        "overstock_location_id": "",
+        "count": 0.5,
+        "counted_at": 1765990000000,
+        "counted_by": "Test",
+        "state": "low",
+        "red": false,
+        "stale": false,
+        "pct": 0.5,
+        "one_more": false,
+        "active": true,
+        "sort": 3,
+        "stores": [],
+        "on_shop_list": false,
+        "red_since": null
+      }
+    ],
+    "areas": [
+      {
+        "id": "ar1",
+        "site_id": "site_test",
+        "name": "Kitchen",
+        "sort": 1,
+        "deep_clean": true,
+        "priority": true,
+        "last_deep_clean": 1760000000000,
+        "last_deep_by": "Test Cleaner",
+        "active": true
+      },
+      {
+        "id": "ar2",
+        "site_id": "site_test",
+        "name": "Bathrooms",
+        "sort": 2,
+        "deep_clean": true,
+        "priority": true,
+        "last_deep_clean": null,
+        "last_deep_by": "",
+        "active": true
+      }
+    ],
+    "tasks": [
+      {
+        "id": "tk1",
+        "site_id": "site_test",
+        "area_id": "ar1",
+        "text": "TEST: Wipe counters",
+        "description": "",
+        "cadence_days": null,
+        "who": "anyone",
+        "never_role": "",
+        "item_id": "",
+        "last_done": null,
+        "last_done_by": "",
+        "active": true,
+        "sort": 1,
+        "next_due": null,
+        "due_now": false
+      },
+      {
+        "id": "tk3",
+        "site_id": "site_test",
+        "area_id": "ar1",
+        "text": "TEST: Clean inside the oven",
+        "description": "Pull the racks",
+        "cadence_days": 30,
+        "who": "anyone",
+        "never_role": "helper",
+        "item_id": "it1",
+        "last_done": 1760000000000,
+        "last_done_by": "Test",
+        "active": true,
+        "sort": 2,
+        "next_due": "2025-11-08",
+        "due_now": true
+      }
+    ],
+    "visits": [
+      {
+        "id": "v|site_test|2026-12-10|per_test",
+        "date": "2026-12-10",
+        "kind": "turnover",
+        "person": "Test Cleaner",
+        "site": "Test Cabin",
+        "rating": 2,
+        "damage": true,
+        "damage_note": "TEST: cracked porch glass",
+        "report_at": 1765990000000,
+        "photos": [
+          {
+            "url": "https://drive.google.com/file/d/f1/view",
+            "at": 1765990000000
+          }
+        ],
+        "areas_done": [
+          {
+            "area": "Kitchen",
+            "deep": false,
+            "at": 1765990000000
+          }
+        ],
+        "deep_area_id": ""
+      }
+    ]
+  },
+  "/crew/admin/views": {
+    "ok": true,
+    "views": []
+  }
 }
