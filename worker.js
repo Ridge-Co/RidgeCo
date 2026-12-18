@@ -28456,6 +28456,9 @@ async function opsQueueRead(env, url) {
   // whether it is stuck (building over 24h, PR open over 72h) and the hours since its stage last changed. Nothing is written here.
   const _qNow = Date.now();
   rows.forEach(r => { const si = queueStuckInfo(r, _qNow); r.stage = si.stage; r.stuck = si.stuck; r.stage_hours = si.hours; r.risk_checked = false; });
+  // Queue v3 (C): ?merge_requested=1 is the merge helper's hourly look: ONLY rows Brett has tapped Merge on, oldest tap first, a few fields each (small on purpose).
+  const _mergeOnly = !!(url && url.searchParams && url.searchParams.get('merge_requested') === '1');
+  if (_mergeOnly) rows = rows.filter(r => String(r.Merge_Requested_At || '').trim()).sort((a, b) => String(a.Merge_Requested_At).localeCompare(String(b.Merge_Requested_At)));
   // Queue v3: risk_checked is true only when the row was stamped AND the stamped head is still the PR's current head. If the Hub cannot read the current head it says false (= GATED for any automated merge).
   const _stamped = rows.filter(r => String(r.Risk_Checked_At || '').trim() && String(r.Risk_Checked_Head || '').trim() && cleanPrNumber(r.PR_Number));
   if (_stamped.length) {
