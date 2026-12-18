@@ -28967,7 +28967,7 @@ function buildPrQueueRow(it, now, reviewTs) {
     Timestamp: now, Title: String(it.title || '').slice(0, 200), Rank: String(it.rank || ''), Problem: String(it.problem || '').slice(0, 600),
     Impact: imp.slice(0, 300), Plain_Impact: imp, Effort: String(it.effort || ''), Tag: String(it.tag || ''), First_Step: '', Review_TS: reviewTs,
     Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
-    Approved_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
+    Approved_By: '', Filed_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
     Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '',
   };
 }
