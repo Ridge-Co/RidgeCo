@@ -1861,6 +1861,19 @@ function crewScheduledToday(ctx, strCleanerId) {
   const today = inspEtDate(ctx.now);
   return ctx.st.turnovers.some(t => t.Date === today && t.Status === 'covered' && String(t.Assigned_Cleaner_ID) === String(strCleanerId));
 }
+// The plan for one place (work day / turnover / none), computed from the cleaning schedule exactly one way for the page and for every visit tap. memo carries the
+// one bookings-feed read per request and the warnings it may add. Returns { plan, views }; views is null for a place that is not on the cleaning schedule.
+async function crewSitePlan(env, r, strProperty, role, strCleanerId, today, memo) {
+  const none = { plan: { visit: null, layout: 'none', warning: '' }, views: null };
+  if (strProperty !== STR_PROP || !r.ctx) return none;
+  const views = crewViewsFor(r.ctx, strCleanerId);
+  let plan = crewVisitPlan({ views, today, role });
+  if (plan.visit && views.find(v => v.date === plan.visit.date && v.status === 'ext_covered')) {
+    if (!memo.feed) { try { memo.feed = { ok: !!(await strReadFeed(r.ctx)) }; } catch (e) { memo.feed = { ok: false }; memo.warnings.push('Could not check the bookings calendar: ' + strErrText(e)); } }
+    plan = crewVisitPlan({ views, today, role, feedChecked: true, feedOk: memo.feed.ok });
+  }
+  return { plan, views };
+}
 async function crewPublic(request, env, url) {
   const path = url.pathname;
   try {
