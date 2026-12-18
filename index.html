@@ -6056,6 +6056,12 @@ var ASSET_BAND_INFO = {
   unknown_age: { title: 'Age unknown, check at next visit', open: true, tint: 'var(--surface2)', ink: 'var(--text)' },
   no_life: { title: 'No life number set for this kind', open: true, tint: 'var(--surface2)', ink: 'var(--text)' }
 };
+// Owner names come from the owners the Hub already loaded (the endpoint returns IDs only).
+function assetOwnerName(id) {
+  if (!id) return '';
+  var o = safeArray(state.owners).find(function(x) { return String(x.ID) === String(id); });
+  return o ? ownerLabel(o, false) : 'Owner #' + id;
+}
 function assetOutlookCardHTML(r) {
   var place = esc(r.property) + (r.unit ? ' · ' + esc(r.unit) : '');
   var what = esc(r.kind_label) + ((r.brand || r.model) ? ' · ' + esc((r.brand + ' ' + r.model).trim()) : '');
