@@ -150,7 +150,7 @@ ok(p.ok || p.noop, 'clearing a tap that is not there is harmless');
   let q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'plan' }), 'b', NOW);
   ok(!q.ok && q.status === 409 && /plan/.test(q.error), 'a plan gets no brief written');
   q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'brief', Brief_Path: 'repo: context/X.md' }), 'b', NOW);
-  ok(!q.ok && q.status === 409 && /already has a brief/.test(q.error), 'a brief row with a Brief_Path counts as briefed');
+  ok(q.ok, 'a brief row WITH a Brief_Path is still prepared (an approved backfilled brief needs a runnable Build_Brief)');
   q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'brief' }), 'b', NOW);
   ok(q.ok, 'a brief row with no path is still prepared normally');
 }
