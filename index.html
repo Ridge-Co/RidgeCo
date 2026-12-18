@@ -6072,7 +6072,7 @@ function assetOutlookCardHTML(r) {
   return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px;font-size:15px;line-height:1.45">' +
     '<div style="font-size:17px;font-weight:600">' + what + '</div>' +
     '<div>' + place + '</div>' +
-    (r.owner ? '<div style="color:var(--muted);font-size:13px">Owner: ' + esc(r.owner) + '</div>' : '') +
+    (r.owner_id ? '<div style="color:var(--muted);font-size:13px">Owner: ' + esc(assetOwnerName(r.owner_id)) + '</div>' : '') +
     '<div style="margin-top:4px">' + esc(age) + '</div>' +
     '<div style="color:var(--muted);font-size:13px">' + esc(life) + from + '</div></div>';
 }
