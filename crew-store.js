@@ -67,9 +67,11 @@ export function crewSummary({ events, headsUps, today }) {
   }
   const reorder = ev.filter(e => e.kind === 'stock_red');
   if (reorder.length) sections.push({ title: 'Reorder', lines: reorder.map(e => e.text) });
-  const problems = ev.filter(e => ['pin_locked', 'code_denied', 'page_error'].includes(e.kind));
+  const visits = ev.filter(e => ['visit_report', 'deep_done'].includes(e.kind));
+  if (visits.length) sections.push({ title: 'Visits', lines: visits.map(e => e.text) });
+  const problems = ev.filter(e => ['pin_locked', 'code_denied', 'page_error', 'visit_low'].includes(e.kind));
   if (problems.length) sections.push({ title: 'Needs a look', lines: problems.map(e => e.text) });
-  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error', 'stock_red'].includes(e.kind));
+  const other = ev.filter(e => !['code_view', 'pin_locked', 'code_denied', 'page_error', 'stock_red', 'visit_report', 'deep_done', 'visit_low'].includes(e.kind));
   if (other.length) sections.push({ title: 'Changes', lines: other.map(e => e.text) });
   const subject = 'Crew summary ' + today + ': ' + sections.map(s => s.title.toLowerCase()).join(', ');
   const html = '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.45">' + sections.map(s => '<h3 style="margin:16px 0 6px">' + esc(s.title) + '</h3><ul style="margin:0;padding-left:20px">' + s.lines.map(l => '<li>' + esc(l) + '</li>').join('') + '</ul>').join('') +
