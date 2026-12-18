@@ -745,6 +745,7 @@ const _hubWorkerCore = {
         if (path === '/stale-wos')              return await staleWos(env, url);
         if (path === '/repeat-units')           return await repeatUnitsResponse(env, url);   // #250 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
+        if (path === '/assets/outlook')         return await assetRoute(env, 'outlook', () => assetOutlook(env, url));   // #162 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/warranty-check')  return await assetRoute(env, 'warranty-check', () => assetWarrantyCheck(env, url));   // #249 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/recalls')         return await assetRoute(env, 'recalls', () => recallList(env, url));   // #257 admin only (not in ROLE_SCOPES)
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
@@ -56870,6 +56871,104 @@ async function assetWarrantyCheck(env, url, now) {
   }));
   assets.sort((a, b) => a.days_left - b.days_left || Number(a.id) - Number(b.id));
   return json({ ok: true, today, wo_id: woId || null, property_id: pid, unit_id: uid, matched_by: hit.length ? 'kind' : 'all_for_unit', kinds_guessed: kinds, unknown_count, count: assets.length, assets });
+}
+// ── REPLACEMENT OUTLOOK, PHASE 1 of 4 (Ops_Build_Queue #162, Dec 17 2026). ADMIN ONLY, READ-ONLY. Owners never see it in this phase.
+// Lists every ACTIVE Asset_Registry row with its age, an expected-life range and a band, so Brett can open it before talking to an owner or quoting
+// a repair on an old appliance. GET /assets/outlook?owner_id=&property_id= is NOT in PUBLIC_PATHS, ROLE_SCOPES, HUB_PROD_WRITE_PATHS or
+// HUB_TEST_WRITE_PATHS: it needs the full admin gate (an owner, vendor or tenant session gets 403). No money, no serial, no phone/email in the answer.
+// Life numbers are SETTINGS (Config key `asset_life_years`, text like `refrigerator:9-13,dishwasher:8-10`), edited through the existing POST /config/set.
+// The built-in values below are only a starting point (round numbers, Brett's to change); a kind with no number anywhere lands in "No life number set".
+// A band means: the replacement window OPENS at the low number and ENDS at the high number.
+//   past = older than the high number | soon = window opens within 2 years (or is open now) | mid = opens in 3 to 5 years | later = more than 5 years | unknown_age | no_life
+const ASSET_LIFE_CONFIG_KEY = 'asset_life_years';
+const ASSET_LIFE_STARTER = {
+  refrigerator: [9, 13], range: [13, 15], dishwasher: [8, 10], washer: [8, 12], dryer: [10, 13],
+  water_heater: [6, 12], furnace: [15, 25], boiler: [25, 40], central_ac: [7, 15], heat_pump: [10, 15],
+};
+const ASSET_BANDS = ['past', 'soon', 'mid', 'later', 'unknown_age', 'no_life'];
+// -> { table: {kind:[low,high]}, bad: ['entry text', ...], from_config: ['kind', ...] }. A bad entry is ignored for that kind only; every other kind still works.
+function assetLifeTable(raw) {
+  const table = {}; for (const k of Object.keys(ASSET_LIFE_STARTER)) table[k] = ASSET_LIFE_STARTER[k].slice();
+  const bad = [], fromConfig = [];
+  String(raw == null ? '' : raw).split(',').forEach(pair => {
+    const s = pair.trim(); if (!s) return;
+    const m = /^([a-z_]+)\s*:\s*(\d{1,2})\s*-\s*(\d{1,2})$/i.exec(s);
+    const kind = m ? m[1].toLowerCase() : '', lo = m ? parseInt(m[2], 10) : NaN, hi = m ? parseInt(m[3], 10) : NaN;
+    if (m && Object.prototype.hasOwnProperty.call(FI_EQUIP_KINDS, kind) && lo >= 1 && hi >= lo && hi <= 80) { table[kind] = [lo, hi]; fromConfig.push(kind); }
+    else bad.push(s.slice(0, 60));
+  });
+  return { table, bad, from_config: fromConfig };
+}
+// Install year: the Year column (first 4-digit year in it), else the year of Warranty_Start, else unknown. NEVER guessed from a serial number.
+function assetInstallYear(row, thisYear) {
+  const m = /(?:19|20)\d{2}/.exec(String((row && row.Year) == null ? '' : row.Year));
+  if (m) { const y = parseInt(m[0], 10); if (y >= 1950 && y <= thisYear) return { year: y, source: 'year' }; return { year: null, source: '', bad_year: String(row.Year).slice(0, 20) }; }
+  const w = assetIsoDate(row && row.Warranty_Start);
+  if (w) { const y = parseInt(w.slice(0, 4), 10); if (y >= 1950 && y <= thisYear) return { year: y, source: 'warranty_start' }; }
+  const typed = String((row && row.Year) == null ? '' : row.Year).trim();
+  return typed ? { year: null, source: '', bad_year: typed.slice(0, 20) } : { year: null, source: '' };   // typed text with no year in it is flagged, a blank is just unknown
+}
+function assetBand(age, life) {
+  if (age == null) return 'unknown_age';
+  if (!life) return 'no_life';
+  const lo = life[0], hi = life[1];
+  if (age > hi) return 'past';
+  const opens = lo - age;   // years until the window opens (<= 0 = open now)
+  if (opens <= 2) return 'soon';
+  if (opens <= 5) return 'mid';
+  return 'later';
+}
+// READ-ONLY. One batched tab read (Asset_Registry + Properties + Units) plus one Config read per page load. It returns owner IDs only; the page turns them into names from the owners the Hub already loaded, so this block never reads the owner tab. A missing Asset_Registry tab is
+// normal before the first save, so it is an empty list, never an error (the other three tabs are then read without it).
+async function assetOutlook(env, url, now) {
+  const ownerId = String(url.searchParams.get('owner_id') || '').trim(), propertyId = String(url.searchParams.get('property_id') || '').trim();
+  const today = assetEasternToday(now), thisYear = parseInt(today.slice(0, 4), 10);
+  let assets, props, units;
+  try { [assets, props, units] = await fetchTabs(env, [ASSET_TAB, 'Properties', 'Units']); }
+  catch (e) {
+    if (!isMissingTabError(e)) throw e;
+    assets = []; [props, units] = await fetchTabs(env, ['Properties', 'Units']);
+  }
+  const cfg = await fetchConfig(env);
+  const life = assetLifeTable(cfg[ASSET_LIFE_CONFIG_KEY]);
+  const warnings = [];
+  if (life.bad.length) {
+    warnings.push('Ignored ' + life.bad.length + ' expected-life entr' + (life.bad.length === 1 ? 'y' : 'ies') + ' in the setting "' + ASSET_LIFE_CONFIG_KEY + '": ' + life.bad.join(' | ') + '. Use kind:low-high, like refrigerator:9-13.');
+    await assetTelemetry(env, '/assets/outlook', false, 'bad_life_config: ' + life.bad.join(' | '));
+  }
+  const propBy = new Map((props || []).map(p => [String(p.ID), p]));
+  const unitBy = new Map((units || []).map(u => [String(u.ID), u]));
+  const counts = {}; for (const b of ASSET_BANDS) counts[b] = 0;
+  const rows = [], ownerIds = new Set(), fProps = new Map(); let orphans = 0, badYears = 0;
+  for (const r of assets || []) {
+    if (r.Active === 'FALSE') continue;
+    const p = propBy.get(String(r.Property_ID));
+    // The filter lists come from ALL active rows, so picking an owner does not shrink the picker.
+    fProps.set(String(r.Property_ID), { id: String(r.Property_ID), address: p ? (p.Address || ('Property ' + p.ID)) : '(property not found)', owner_id: p ? String(p.Owner_ID || '') : '' });
+    if (p && p.Owner_ID) ownerIds.add(String(p.Owner_ID));
+    if (propertyId && String(r.Property_ID) !== propertyId) continue;
+    if (ownerId && !(p && String(p.Owner_ID || '') === ownerId)) continue;
+    if (!p) orphans++;
+    const iy = assetInstallYear(r, thisYear); if (iy.bad_year) badYears++;
+    const age = iy.year == null ? null : thisYear - iy.year;
+    const lf = life.table[r.Kind] || null, band = assetBand(age, lf);
+    counts[band]++;
+    const u = r.Unit_ID ? unitBy.get(String(r.Unit_ID)) : null;
+    rows.push({
+      id: r.ID, property_id: String(r.Property_ID || ''), property: p ? (p.Address || ('Property ' + p.ID)) : '(property not found)', unit_id: String(r.Unit_ID || ''),
+      unit: r.Unit_ID ? (u ? (u.Label || u.Name || ('Unit ' + u.ID)) : '(unit not found)') : '', owner_id: p ? String(p.Owner_ID || '') : '',
+      kind: r.Kind || '', kind_label: (FI_EQUIP_KINDS[r.Kind] && FI_EQUIP_KINDS[r.Kind].label) || 'Equipment', brand: r.Brand || '', model: r.Model || '',
+      install_year: iy.year, year_source: iy.source, age, life_low: lf ? lf[0] : null, life_high: lf ? lf[1] : null, band, added_from: r.Source || '',
+    });
+  }
+  if (orphans) warnings.push(orphans + ' registry row' + (orphans === 1 ? ' points' : 's point') + ' to a property that no longer exists (shown as "property not found").');
+  if (badYears) warnings.push(badYears + ' registry row' + (badYears === 1 ? ' has' : 's have') + ' a Year that is not a real year; shown as Age unknown.');
+  rows.sort((a, b) => ASSET_BANDS.indexOf(a.band) - ASSET_BANDS.indexOf(b.band) || (b.age == null ? -1 : b.age) - (a.age == null ? -1 : a.age) || String(a.property).localeCompare(String(b.property)) || Number(a.id) - Number(b.id));
+  await assetTelemetry(env, '/assets/outlook', true, 'rows=' + rows.length + ' past=' + counts.past + ' unknown_age=' + counts.unknown_age);
+  const kinds = Object.keys(FI_EQUIP_KINDS).filter(k => k !== 'other').map(k => ({ kind: k, label: FI_EQUIP_KINDS[k].label, low: life.table[k] ? life.table[k][0] : null, high: life.table[k] ? life.table[k][1] : null, from_config: life.from_config.includes(k) }));
+  return json({ ok: true, today, this_year: thisYear, owner_id: ownerId, property_id: propertyId, count: rows.length, counts, rows, warnings,
+    filters: { owner_ids: [...ownerIds], properties: [...fProps.values()].sort((a, b) => a.address.localeCompare(b.address)) },
+    life: { config_key: ASSET_LIFE_CONFIG_KEY, raw: String(cfg[ASSET_LIFE_CONFIG_KEY] || ''), kinds, bad: life.bad } });
 }
 // ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
 
