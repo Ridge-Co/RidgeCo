@@ -1866,22 +1866,19 @@ async function crewPublic(request, env, url) {
   try {
     if (request.method === 'GET' && path === '/crew/c/page') {
       const r = await crewResolve(env, url.searchParams.get('k'), true); if (!r) return CREW_BAD_LINK();
-      const pg = await crewCall(env, 'internal', '/internal/page', { person_id: r.person.id }); if (pg.ok === false) return crewOut(pg); delete pg.__status;
-      const today = inspEtDate(Date.now()), warnings = [];
-      let feed = null;   // read the bookings feed at most once, and only when a calendar-typed visit needs checking
+      const today = inspEtDate(Date.now());
+      const pg = await crewCall(env, 'internal', '/internal/page', { person_id: r.person.id, today }); if (pg.ok === false) return crewOut(pg); delete pg.__status;
+      const warnings = [], memo = { feed: null, warnings }, plans = {};
       for (const s of pg.sites) {
-        s.plan = { visit: null, layout: 'none', warning: '' };
-        if (s.str_property !== STR_PROP || !r.ctx) continue;
-        const views = crewViewsFor(r.ctx, pg.person.str_cleaner_id);
-        let plan = crewVisitPlan({ views, today, role: s.role });
-        if (plan.visit && views.find(v => v.date === plan.visit.date && v.status === 'ext_covered')) {
-          if (!feed) { try { feed = { ok: !!(await strReadFeed(r.ctx)) }; } catch (e) { feed = { ok: false }; warnings.push('Could not check the bookings calendar: ' + strErrText(e)); } }
-          plan = crewVisitPlan({ views, today, role: s.role, feedChecked: true, feedOk: feed.ok });
+        const sp = await crewSitePlan(env, r, s.str_property, s.role, pg.person.str_cleaner_id, today, memo);
+        s.plan = sp.plan; plans[s.id] = sp.plan;
+        if (sp.views) {
+          if (s.role === 'cleaner') s.my_dates = sp.views.filter(v => v.mine).slice(0, 6).map(v => ({ date: v.date, kind: v.kind, next_arrival: v.next }));
+          s.scheduled_today = crewScheduledToday(r.ctx, pg.person.str_cleaner_id);
         }
-        s.plan = plan;
-        if (s.role === 'cleaner') s.my_dates = views.filter(v => v.mine).slice(0, 6).map(v => ({ date: v.date, kind: v.kind, next_arrival: v.next }));
-        s.scheduled_today = crewScheduledToday(r.ctx, pg.person.str_cleaner_id);
       }
+      // Phase 1b part 2: the deep-clean area depends on the planned visit, so the store is asked once more now that the plans are known.
+      if (pg.sites.some(s => s.plan && s.plan.visit)) { const sl = await crewCall(env, 'internal', '/internal/slices', { person_id: r.person.id, today, plans }); if (sl.ok === false) return crewOut(sl); pg.sites.forEach(s => { if (sl.slices && sl.slices[s.id]) Object.assign(s, sl.slices[s.id]); }); }
       delete pg.person.str_cleaner_id;
       pg.is_cleaner = !!r.person.str_cleaner_id;
       return json(Object.assign(pg, { today, server_time: new Date().toISOString(), warnings }));
