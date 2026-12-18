@@ -59195,6 +59195,12 @@ class CrewStore {
       people: this.q('SELECT id, name, phone, str_cleaner_id, active, crew_page_on, codes_off, pin_hash IS NOT NULL AS pin_set, pin_lock_until, token_hash IS NOT NULL AS link_set FROM people ORDER BY name').map(p => ({ ...p, pin_set: !!p.pin_set, link_set: !!p.link_set, pin_locked: Number(p.pin_lock_until) > now })),
       assignments: this.q('SELECT person_id, site_id, role, code_access FROM assignments'),
       items: this.q('SELECT * FROM items ORDER BY site_id, sort, name').map(it => Object.assign(this.itemPublic(it, now), { site_id: it.site_id, active: !!it.active, sort: it.sort, stores: parseStores(it.stores), on_shop_list: !!it.shop_task_id, red_since: it.red_since || null })),
+      areas: this.q('SELECT id, site_id, name, sort, deep_clean, priority, last_deep_clean, last_deep_by, active FROM areas ORDER BY site_id, sort, name').map(x => ({ ...x, deep_clean: !!x.deep_clean, priority: !!x.priority, active: !!x.active })),
+      tasks: this.q('SELECT id, site_id, area_id, text, description, cadence_days, who, never_role, item_id, sort, active, last_done, last_done_by FROM tasks ORDER BY site_id, area_id, sort, text').map(x => ({ ...x, active: !!x.active, next_due: taskNextDue(x), due_now: taskDue(x, etDate(now)) })),
+      visits: this.q('SELECT v.*, p.name person_name, s.name site_name FROM visits v LEFT JOIN people p ON p.id = v.person_id LEFT JOIN sites s ON s.id = v.site_id ORDER BY v.date DESC, v.updated DESC LIMIT 30').map(v => ({
+        id: v.id, date: v.date, kind: v.kind, person: v.person_name || '?', site: v.site_name || '?', rating: v.rating == null ? null : Number(v.rating), damage: !!v.damage, damage_note: v.damage_note || '', report_at: v.report_at || null,
+        photos: parseArr(v.photos).map(x => ({ url: 'https://drive.google.com/file/d/' + x.file_id + '/view', at: x.at })), deep_area_id: v.deep_area_id || '', deep_done_at: v.deep_done_at || null,
+        areas_done: parseArr(v.areas_done).map(x => ({ at: x.at, deep: !!x.deep, area: (this.one('SELECT name FROM areas WHERE id = ?', x.area_id) || {}).name || '(removed area)' })) })),
       locations: this.q('SELECT l.id, l.site_id, l.name, l.kind, l.contents, l.photo_url, l.sort, l.has_code, l.active, c.updated code_updated FROM locations l LEFT JOIN codes c ON c.location_id = l.id ORDER BY l.site_id, l.sort, l.name').map(l => ({ ...l, has_code: !!l.has_code, code_set: !!l.code_updated })),
     };
   }
