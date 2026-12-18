@@ -47,7 +47,7 @@ const mkSt = (o) => Object.assign({
   gh: [], updates: [], failures: [], reportResult: { ok: true },
   ghFail: () => '', ghData: () => ({ state: 'open' }),
 }, o || {});
-const RL = (p) => 'GitHub ' + p + " → HTTP 403 (GitHub rate-limits the Hub's shared address; open the Proposals page to sync from your browser)";
+const RL = (p) => 'GitHub ' + p + " → HTTP 403 (GitHub rate-limits the Hub's shared address; open the Build Queue page to sync from your browser)";
 
 console.log('queue sync vs GitHub 403 — offline tests\n');
 

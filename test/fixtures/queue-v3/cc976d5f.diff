@@ -1,0 +1,22 @@
+diff --git a/tasks-app.js b/tasks-app.js
+index b66fdd77..37a15916 100644
+--- a/tasks-app.js
++++ b/tasks-app.js
+@@ -107,0 +108,5 @@
++  /** Background syncs must never redraw the page under someone who is typing (Dec 2 2026): a redraw replaces every input, so the text, cursor and keyboard were lost.
++   *  While a field has focus the redraw waits; it runs shortly after the person leaves the field (the delay lets a tap on a button land first). Nothing is skipped: the data is already saved. */
++  function editing() { var a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || !!(a && a.isContentEditable); }
++  function softRender() { if (editing()) { S.renderPending = true; return; } S.renderPending = false; render(); }
++  document.addEventListener('focusout', function () { if (S.renderPending) setTimeout(function () { if (S.renderPending && !editing()) { S.renderPending = false; render(); } }, 700); });
+@@ -120 +125 @@
+-      S.failures = 0; S.syncState = 'ok'; S.lastSync = Date.now(); persistNow(); persist(); banner(); render(); if (S.outbox.length) schedulePush();
++      S.failures = 0; S.syncState = 'ok'; S.lastSync = Date.now(); persistNow(); persist(); banner(); softRender(); if (S.outbox.length) schedulePush();
+@@ -129,4 +134,4 @@
+-      var pendingIds = {}; S.outbox.forEach(function (m) { pendingIds[m.table + ':' + m.id] = 1; });
+-      TABLES.forEach(function (t) { (r.j.tables[t] || []).forEach(function (row) { if (!pendingIds[t + ':' + row.id]) S.rows[t][row.id] = row; }); });
+-      (r.j.purged || []).forEach(function (p) { if (S.rows[p.table]) delete S.rows[p.table][p.id]; });
+-      S.cursor = r.j.cursor; S.lastSync = Date.now(); S.syncState = 'ok'; S.failures = 0; persist(); banner(); render(); if (r.j.more) return pull();
++      var pendingIds = {}, changed = false; S.outbox.forEach(function (m) { pendingIds[m.table + ':' + m.id] = 1; });
++      TABLES.forEach(function (t) { (r.j.tables[t] || []).forEach(function (row) { if (!pendingIds[t + ':' + row.id]) { if (JSON.stringify(S.rows[t][row.id]) !== JSON.stringify(row)) changed = true; S.rows[t][row.id] = row; } }); });
++      (r.j.purged || []).forEach(function (p) { if (S.rows[p.table] && S.rows[p.table][p.id]) { changed = true; delete S.rows[p.table][p.id]; } });
++      S.cursor = r.j.cursor; S.lastSync = Date.now(); S.syncState = 'ok'; S.failures = 0; persist(); banner(); if (changed) softRender(); if (r.j.more) return pull();

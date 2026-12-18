@@ -43,6 +43,7 @@ const helpers = {
   isMissingTabError: () => false,
   ensureTab: async () => { S.ensureTab++; },
   ensureColumns: async () => { S.ensureCols++; },
+  fetchTab: async () => S.rows.map(r => Object.assign({}, r)),
   invalidateTabCache: () => {},
   buildVersion: () => S.version,
   reportFailure: async (_e, f) => { S.fails.push(f); return { ok: true, id: 'F-' + S.fails.length }; },
@@ -155,12 +156,13 @@ const R = { review: row({ Status: 'proposed' }), approved: row({ Status: 'greenl
   dropped: row({ Status: 'dropped', Drop_Reason: 'no' }) };
 let p = plan(R.review, { id: '1', stage: 'approved', risk_class: 'AUTO' });
 ok(p.ok && p.from === 'review' && p.to === 'approved' && p.fields.Status === 'greenlit' && p.fields.Stage === 'approved' && p.fields.Approved_By === 'Brett', 'approve: review -> approved writes Status greenlit in step');
-eq(p.fields.Risk_Class, 'SAFE', '"Decide for me" stores SAFE when the wording is harmless');
+eq(p.fields.Risk_Class, 'SAFE', 'AUTO ("Decide for me") stores SAFE');
 ok(/^\d{4}-.* \| Brett \| review -> approved \| /.test(p.log) && p.fields.Stage_Log === p.log, 'the change is appended to Stage_Log with who and when');
 p = plan(row({ Status: 'proposed', Title: 'TEST-Fix the invoice total on deposits' }), { id: '1', stage: 'approved', risk_class: 'AUTO' });
-ok(p.ok && p.fields.Risk_Class === 'GATED' && /invoice/i.test(p.risk_reason), '"Decide for me" stores GATED when the title mentions invoices, and says why');
+// Queue v3 (Dec 17 2026, on purpose): wording no longer decides risk; the diff guard on the built change does.
+ok(p.ok && p.fields.Risk_Class === 'SAFE' && p.risk_reason === 'default safe', 'AUTO stores SAFE even when the title mentions invoices (wording no longer decides), reason "default safe"');
 p = plan(R.review, { id: '1', stage: 'approved' });
-eq(p.fields.Risk_Class, 'GATED', 'approving with no risk chosen at all is GATED (fail-closed)');
+eq(p.fields.Risk_Class, 'SAFE', 'approving with no risk chosen at all is SAFE (Queue v3 default; the diff guard still gates a money change)');
 p = plan(R.approved, { id: '1', stage: 'queued' });
 ok(p.ok && p.fields.Stage === 'queued' && p.fields.Pinned === 'TRUE' && p.fields.Status === undefined, 'Build now: approved -> queued sets Pinned and leaves Status greenlit');
 p = plan(row({ Status: 'prepared', Risk_Class: 'SAFE' }), { id: '1', stage: 'queued' });
@@ -196,7 +198,7 @@ ok(p.ok && p.to === 'approved' && p.fields.Risk_Class === 'GATED' && p.fields.St
 p = plan(R.propen, { id: '1', risk_class: 'SAFE' });
 ok(p.ok && p.fields.Risk_Class === 'SAFE', 'risk can be changed at pr_open');
 p = plan(row({ Status: 'greenlit', Risk_Class: 'GATED', Title: 'TEST-Resend the tenant PIN text' }), { id: '1', risk_class: 'SAFE' });
-ok(p.ok && p.fields.Risk_Class === 'SAFE' && p.warnings.length === 1 && /still forces it to gated/.test(p.warnings[0]), 'Brett may choose SAFE on a risky-sounding row, with a warning that the file check still applies');
+ok(p.ok && p.fields.Risk_Class === 'SAFE' && p.warnings.length === 0, 'Brett may choose SAFE on a risky-sounding row, no wording warning any more (Queue v3: wording does not decide; the diff guard on the built change does)');
 p = plan(R.approved, { id: '1', pinned: true });
 ok(p.ok && p.fields.Pinned === 'TRUE' && /pinned/.test(p.log), 'pin to top');
 ok(plan(row({ Status: 'greenlit', Risk_Class: 'SAFE', Pinned: 'TRUE' }), { id: '1', pinned: false }).fields.Pinned === '', 'unpin');
@@ -326,17 +328,18 @@ ok(L.queueActorOf({ HUB_PROD_WRITE_TOKEN: '' }, '').admin === true && L.queueAct
 
 // ── 5. risk guard ───────────────────────────────────────────────────────────────────────────
 const g = (inp) => L.queueRiskGuard(inp);
-let v = g({ files: ['proposals.html', 'context/notes/20261116-x.md'], label: 'SAFE' });
+let v = g({ files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }, 'context/notes/20261116-x.md'], label: 'SAFE' });   // Queue v3: a code file with no diff given is unread = GATED, so the patch is passed
 ok(v.risk === 'SAFE' && v.forced === false && v.reasons.length === 0, 'harmless files + SAFE label -> SAFE');
-v = g({ files: ['proposals.html'], label: 'GATED' });
+v = g({ files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }], label: 'GATED' });
 ok(v.risk === 'GATED' && v.forced === false, 'a GATED label stays GATED (the guard never loosens)');
-ok(g({ files: ['proposals.html'] }).risk === 'GATED', 'no label at all is GATED');
+ok(g({ files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }] }).risk === 'SAFE', 'no label at all is SAFE when nothing the change touches is risky (Queue v3)');
+ok(g({ files: ['proposals.html'] }).risk === 'GATED', 'a code file listed with no diff is unread, so GATED (Queue v3)');
 for (const [files, key] of [[['qb-email-backfill.html'], 'quickbooks'], [['signed-proposals.html'], 'money'], [['ar-report.html'], 'money'], [['test-login.js'], 'auth'], [['wrangler.toml'], 'auth'], [['.github/workflows/sync-staging.yml'], 'auth'], [['message-queue.html'], 'sms'], [['tenant-roster.js'], 'contacts'], [['importer.html'], 'contacts']]) {
   v = g({ files, label: 'SAFE' });
   ok(v.risk === 'GATED' && v.forced === true && v.reasons[0].rule === key && v.reason.length > 10, 'path ' + files[0] + ' is forced GATED (' + key + ') over a SAFE label, with a reason');
 }
 const patch = (lines) => '@@ -1,3 +1,4 @@\n context line\n' + lines.join('\n') + '\n another context line';
-for (const [line, key] of [['+  const r = await qbFetch(env, url);', 'quickbooks'], ['+  const total = money2(subtotal * 1.1);', 'money'], ['-  if (invoice.Balance > 0) return;', 'money'], ['+  if (_tok === env.WORKER_SECRET) ok = true;', 'auth'],
+for (const [line, key] of [['+  const r = await qbFetch(env, url);', 'quickbooks'], ['+  const total = money2(subtotal * 1.1);', 'money'], ['-  total += line.qty * line.rate;', 'money'], ['+  if (_tok === env.WORKER_SECRET) ok = true;', 'auth'],
   ['+const HUB_PROD_WRITE_PATHS = [\'/x\'];', 'auth'], ['+  const s = await verifySessionToken(tok, secret);', 'auth'], ['+  if (pin === row.PIN) return row;', 'auth'], ['+  await sendSMS(env, to, body);', 'sms'], ['+  await smsGatedSend(env, x);', 'sms'],
   ['+  updates.Phone = normalizePhone(v);', 'contacts'], ['+  row.Email = body.email;', 'contacts'], ['+  await updateRow(env, \'Tenants\', id, { tenant_phone: p });', 'contacts']]) {
   v = g({ files: [{ filename: 'worker.js', patch: patch([line]) }], label: 'SAFE' });
@@ -356,9 +359,9 @@ ok(g({ files: ['a.html'], truncated: true, label: 'SAFE' }).risk === 'GATED', 'a
 ok(L.queueRiskGuardText('Show the vendor trade on the job card').hit === false, 'harmless wording does not hit');
 for (const t of ['Fix the QuickBooks sync', 'Wrong invoice total', 'Let owners pay a deposit', 'Reset a tenant PIN', 'Change the login screen', 'Send an SMS when the job is done', 'Text the vendor', 'Update the owner phone number', 'Edit vendor contact details']) ok(L.queueRiskGuardText(t).hit === true, 'wording "' + t + '" hits the guard');
 eq(L.queueResolveRisk('SAFE', { title: 'Wrong invoice total' }).risk, 'SAFE', 'an explicit SAFE is kept (the file check is the hard gate)');
-eq(L.queueResolveRisk('AUTO', { title: 'Wrong invoice total' }).risk, 'GATED', 'AUTO + risky wording -> GATED');
-eq(L.queueResolveRisk('AUTO', { Title: 'Wider cards on the proposals page', Problem: 'Cards are narrow' }).risk, 'SAFE', 'AUTO + harmless wording -> SAFE');
-eq([L.queueResolveRisk('', {}).risk, L.queueResolveRisk('safe-ish', {}).risk, L.queueResolveRisk(undefined, {}).risk, L.queueResolveRisk('GATED', {}).risk], ['GATED', 'GATED', 'GATED', 'GATED'], 'anything that is not exactly SAFE or AUTO is GATED');
+eq(L.queueResolveRisk('AUTO', { title: 'Wrong invoice total' }).risk, 'SAFE', 'AUTO is SAFE whatever the wording says (Queue v3)');
+eq(L.queueResolveRisk('AUTO', { Title: 'Wider cards on the proposals page', Problem: 'Cards are narrow' }).reason, 'default safe', 'AUTO reason is "default safe"');
+eq([L.queueResolveRisk('', {}).risk, L.queueResolveRisk(undefined, {}).risk, L.queueResolveRisk('GATED', {}).risk, L.queueResolveRisk('safe-ish', {}).risk], ['SAFE', 'SAFE', 'GATED', 'GATED'], 'blank is SAFE; an explicit GATED and anything misspelt stay GATED');
 ok(/queueResolveRisk\(it\.risk_class \|\| it\.riskClass, it\)\.risk/.test(grab('opsApprove')), 'opsApprove uses the same resolver (AUTO from the weekly review list)');
 // endpoint
 reset([]);
@@ -373,8 +376,42 @@ r = await L.opsQueueRiskCheck({}, { pr_number: 602, label: 'SAFE' });
 ok(r.body.risk === 'GATED' && r.body.reasons.some(x => x.rule === 'unreadable'), 'risk-check: worker.js with no readable diff is GATED');
 r = await L.opsQueueRiskCheck({}, { pr_number: 603, label: 'SAFE' });
 ok(r.status === 503 && r.body.ok === false && r.body.risk === 'GATED' && /treated as GATED/.test(r.body.error), 'risk-check: if GitHub cannot be read the answer is GATED, not a guess');
-r = await L.opsQueueRiskCheck({}, { files: ['proposals.html'], label: 'SAFE', title: 'Fix invoice totals' });
+r = await L.opsQueueRiskCheck({}, { files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }], label: 'SAFE', title: 'Fix invoice totals' });
 ok(r.body.risk === 'SAFE' && r.body.text_check.hit === true, 'risk-check: files can be passed directly; wording is reported separately');
+// Queue v3 round 3: risk-check with a row id stamps Risk_Checked_At + Risk_Checked_Head only on the Hub's own read of the row's own PR
+const PR_FILES = (n, f, patch) => { S.gh['/pulls/' + n + '/files?per_page=100&page=1'] = [{ filename: f, changes: 2, patch }]; S.gh['/pulls/' + n] = { number: n, head: { sha: 'sha' + n } }; };
+reset([{ ID: '5', Title: 'x', PR_Number: '700', Risk_Class: 'SAFE' }, { ID: '6', Title: 'y', PR_Number: '701', Risk_Class: 'SAFE' }]);
+PR_FILES(700, 'proposals.html', '@@\n+<div>hello</div>');
+PR_FILES(701, 'worker.js', '@@\n+  await notifyVendorTemplated(env, a, b, c);');
+r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
+ok(r.body.risk === 'SAFE' && r.body.risk_checked_stamped === true && /^20\d\d-/.test(S.rows[0].Risk_Checked_At) && S.rows[0].Risk_Checked_Head === 'sha700' && S.rows[0].Risk_Class === 'SAFE' && !S.rows[0].Risk_Reason, 'risk-check with id: a SAFE answer stamps Risk_Checked_At and the PR head, and changes nothing else');
+r = await L.opsQueueRiskCheck({}, { pr_number: 701, id: '6' });
+ok(r.body.risk === 'GATED' && S.rows[1].Risk_Class === 'GATED' && /sends a text or email/.test(S.rows[1].Risk_Reason) && !!S.rows[1].Risk_Checked_At, 'risk-check with id: a GATED answer writes Risk_Class GATED and the plain Risk_Reason, and stamps the check');
+reset([{ ID: '5', Title: 'x', PR_Number: '700', Risk_Class: 'SAFE' }]);
+r = await L.opsQueueRiskCheck({}, { files: [{ filename: 'proposals.html', patch: '@@\n+<div>hello</div>' }], id: '5' });
+ok(r.body.risk === 'SAFE' && r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: a diff the caller wrote never stamps Risk_Checked_At');
+PR_FILES(700, 'proposals.html', '@@\n+<div>hello</div>');
+S.rows[0].PR_Number = '999';
+r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
+ok(r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: a PR that is not the row\'s own PR never stamps it');
+S.rows[0].PR_Number = '';
+r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
+ok(r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: a row with a blank PR_Number is never stamped');
+S.rows[0].PR_Number = '700'; delete S.gh['/pulls/700'];
+r = await L.opsQueueRiskCheck({}, { pr_number: 700, id: '5' });
+ok(r.body.risk_checked_stamped === false && !S.rows[0].Risk_Checked_At, 'risk-check with id: if the PR head cannot be read nothing is stamped');
+// GET /ops-queue: risk_checked only while the stamped head is still the PR head
+const mkq = () => reset([{ ID: '5', Title: 'x', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '700', Risk_Checked_At: '2026-12-17T15:00:00Z', Risk_Checked_Head: 'sha700' },
+  { ID: '6', Title: 'y', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '701' }, { ID: '7', Title: 'z', Status: 'greenlit', Build_State: 'pr_open', PR_Number: '702', Risk_Checked_At: '2026-12-17T15:00:00Z', Risk_Checked_Head: 'old' }]);
+mkq(); S.gh['/pulls?state=open&per_page=100&page=1'] = [{ number: 700, head: { sha: 'sha700' } }, { number: 701, head: { sha: 'sha701' } }, { number: 702, head: { sha: 'new' } }];
+r = await L.opsQueueRead({}, new URL('https://x/ops-queue'));
+ok(r.body.queue.find(q => q.ID === '5').risk_checked === true && r.body.queue.find(q => q.ID === '6').risk_checked === false && r.body.queue.find(q => q.ID === '7').risk_checked === false, 'GET /ops-queue: risk_checked is true only for a stamped row whose head is still current (a moved head and an unchecked row are false)');
+mkq();
+r = await L.opsQueueRead({}, new URL('https://x/ops-queue'));
+ok(r.body.queue.every(q => q.risk_checked === false), 'GET /ops-queue: if the PR heads cannot be read every risk_checked is false');
+mkq(); S.gh['/pulls?state=open&per_page=100&page=1'] = [{ number: 702, head: { sha: 'old' } }];
+r = await L.opsQueueRead({}, new URL('https://x/ops-queue'));
+ok(r.body.queue.find(q => q.ID === '5').risk_checked === false, 'GET /ops-queue: a PR missing from the open list (head unknown) is false');
 ok((await L.opsQueueRiskCheck({}, { pr: 5 })).status === 400 && (await L.opsQueueRiskCheck({}, { pr_number: 'x' })).status === 400, 'risk-check: unknown fields and bad PR numbers are refused');
 
 // ── 6. sync + deploy check ──────────────────────────────────────────────────────────────────

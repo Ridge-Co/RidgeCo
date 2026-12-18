@@ -1,0 +1,7 @@
+diff --git a/worker.js b/worker.js
+index 191b8732..535af190 100644
+--- a/worker.js
++++ b/worker.js
+@@ -30419 +30419 @@ async function w9Check(env, year) {
+-    const bp = await w9QbQueryAll(env, token, `select Id, VendorRef, TotalAmt, TxnDate, PayType from BillPayment where TxnDate >= '${y}-01-01' and TxnDate <= '${y}-12-31'`, 'BillPayment');
++    const bp = await w9QbQueryAll(env, token, `select * from BillPayment where TxnDate >= '${y}-01-01' and TxnDate <= '${y}-12-31'`, 'BillPayment');

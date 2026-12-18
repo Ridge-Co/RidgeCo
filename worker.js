@@ -25782,7 +25782,7 @@ const SCHED_PF_WHAT = {
   str_digest_mon: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
   str_digest_wed: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
   str_digest_fri: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
-  idea_mint_mon: 'files five new proposed rows on the Proposals page (2 fixes, 2 repo adoptions, 1 build-on) once a week; files nothing when fewer than five good ones exist',
+  idea_mint_mon: 'files five new proposed rows on the Build Queue page (2 fixes, 2 repo adoptions, 1 build-on) once a week; files nothing when fewer than five good ones exist',
   overnight_heartbeat: 'builds the one morning report: which jobs ran, failed or never ran, whether the home PC runner finished, what is open on Needs Attention; emails Brett (never a text)',
 };
 async function schedPfTab(env, tab) {
@@ -28369,7 +28369,14 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   // Queue v2 (Nov 16 2026), all additive via ensureColumns: Stage = the one lifecycle value (see QUEUE_STAGES, blank on old rows = worked out
   // from Status / Build_State on read), Stage_Updated / Stage_By = when and who, Stage_Log = one line per change, Blocked_Reason /
   // Blocked_On (brett, build or external) = why a row is blocked and on whom, Pinned = TRUE puts it at the top of the board.
-  'Stage','Stage_Updated','Stage_By','Stage_Log','Blocked_Reason','Blocked_On','Pinned'];
+  'Stage','Stage_Updated','Stage_By','Stage_Log','Blocked_Reason','Blocked_On','Pinned',
+  // Queue v3 (Dec 17 2026), additive, no backfill: Kind = what sort of item (see QUEUE_KINDS, blank = proposal), Plain_Impact = the one plain sentence on what
+  // changes, Merge_Requested_At = Brett tapped Merge on a pr_open row, Merge_Result = why a requested merge did not happen, PR_Verdict = JSON (head commit,
+  // files, verdict, reason, time), Overlap_Verdict = plain 'Combined into #N: why' / 'Dropped: already built as X' or blank.
+  'Kind','Plain_Impact','Merge_Requested_At','Merge_Result','PR_Verdict','Overlap_Verdict',
+  // Risk_Reason = plain words for why a row is GATED (written by the built-change check, shown on the card).
+  // Risk_Checked_At = when the built-change check last ran for this row (stamped only by risk-check on the Hub's own read of the PR). Risk_Checked_Head = the PR head commit that was checked (the check is stale once the head moves or PR_Number changes). Blank = never checked = GATED for any automated merge.
+  'Risk_Reason','Risk_Checked_At','Risk_Checked_Head'];
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
@@ -28412,7 +28419,7 @@ async function opsApprove(env, body) {
     if (_m) {
       const _st = String(_m.row.Status || '').toLowerCase();
       if (_st === 'proposed' || _st === 'held') {
-        const _rc = queueResolveRisk(it.risk_class || it.riskClass, it).risk;   // Queue v2: 'AUTO' = decide from the wording; SAFE stays SAFE; anything else is GATED
+        const _rc = queueResolveRisk(it.risk_class || it.riskClass, it).risk;   // Queue v3: blank / AUTO / SAFE = SAFE; GATED stays GATED
         await updateRow(env, OPS_QUEUE_TAB, _m.row.ID, { Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'), Risk_Class: _rc, Snooze_Until: '', Build_Updated: now });
         _m.row.Status = 'greenlit'; promoted++;
       } else already++;
@@ -28423,7 +28430,7 @@ async function opsApprove(env, body) {
     // never defaulted to SAFE. Only the literal string 'SAFE' counts as SAFE; anything else
     // (missing, misspelled, explicitly 'GATED') stores as GATED, matching judge()'s own
     // fail-closed posture (see the OPS_QUEUE_COLS comment above).
-    // Queue v2 (Nov 16 2026): the literal 'AUTO' ("Decide for me") stores SAFE unless the wording matches the risk guard.
+    // Queue v3 (Dec 17 2026): blank and 'AUTO' store SAFE ('default safe'); an explicit GATED stays GATED.
     const riskClass = queueResolveRisk(it.risk_class || it.riskClass, it).risk;
     await addRow(env, OPS_QUEUE_TAB, {
       Timestamp: now, Title: String(it.title || '').slice(0, 200), Rank: String(it.rank || ''),
@@ -28448,7 +28455,21 @@ async function opsQueueRead(env, url) {
   // Queue v2 (Nov 16 2026): every row carries its lifecycle stage (worked out on read when the Stage cell is blank or out of step),
   // whether it is stuck (building over 24h, PR open over 72h) and the hours since its stage last changed. Nothing is written here.
   const _qNow = Date.now();
-  rows.forEach(r => { const si = queueStuckInfo(r, _qNow); r.stage = si.stage; r.stuck = si.stuck; r.stage_hours = si.hours; });
+  rows.forEach(r => { const si = queueStuckInfo(r, _qNow); r.stage = si.stage; r.stuck = si.stuck; r.stage_hours = si.hours; r.risk_checked = false; });
+  // Queue v3: risk_checked is true only when the row was stamped AND the stamped head is still the PR's current head. If the Hub cannot read the current head it says false (= GATED for any automated merge).
+  const _stamped = rows.filter(r => String(r.Risk_Checked_At || '').trim() && String(r.Risk_Checked_Head || '').trim() && cleanPrNumber(r.PR_Number));
+  if (_stamped.length) {
+    const heads = {};
+    try {
+      for (let page = 1; page <= 3; page++) {
+        const arr = await ghPublicJson('/pulls?state=open&per_page=100&page=' + page, env);
+        if (!Array.isArray(arr)) break;
+        for (const pr of arr) heads[String(pr.number)] = String((pr.head && pr.head.sha) || '');
+        if (arr.length < 100) break;
+      }
+    } catch (e) { /* head unknown: every row stays risk_checked false */ }
+    _stamped.forEach(r => { const cur = heads[String(cleanPrNumber(r.PR_Number))]; r.risk_checked = !!cur && cur === String(r.Risk_Checked_Head).trim(); });
+  }
   // ?all=1 → every row incl. done/dropped (capped 200), so proposals.html can flag a proposal
   // that's already been queued or built instead of re-offering it as fresh. Same read-only data
   // (titles/problems, no money/PII), so the narrow OPS_QUEUE_TOKEN may read it too.
@@ -28522,8 +28543,9 @@ async function opsQueueUpdate(env, body) {
   // defaults to eligible. Omitted entirely on any other /ops-queue-update call, so this never
   // changes existing greenlit/prepared/etc. transitions that don't pass it.
   if (body && body.risk_class !== undefined && body.risk_class !== null && body.risk_class !== '') {
-    fields.Risk_Class = String(body.risk_class).toUpperCase() === 'SAFE' ? 'SAFE' : 'GATED';
+    fields.Risk_Class = queueResolveRisk(body.risk_class).risk;   // Queue v3: SAFE or AUTO = SAFE; anything else (GATED, misspelt) = GATED
   }
+  if (fields.PR_Number !== undefined) { fields.Risk_Checked_At = ''; fields.Risk_Checked_Head = ''; }   // Queue v3: a different PR means the built change was never checked
   return await updateRow(env, OPS_QUEUE_TAB, id, fields);
 }
 
@@ -28694,7 +28716,7 @@ async function opsQueueStatus(env, body) {
   // Oct 13 2026 two-way sync: the build session may report the PR it opened. A 'done' report means
   // "built, PR open, awaiting Brett's merge" — opsQueueSync flips it to live/pr_closed from GitHub.
   const _prn = cleanPrNumber(body && body.pr_number);
-  if (_prn) fields.PR_Number = _prn;
+  if (_prn) { fields.PR_Number = _prn; fields.Risk_Checked_At = ''; fields.Risk_Checked_Head = ''; }
   fields.Build_Updated = new Date().toISOString();
   if (status === 'building') fields.Build_State = _prn ? 'pr_open' : 'building';
   if (status === 'done') fields.Build_State = 'pr_open';
@@ -29402,7 +29424,7 @@ async function ghPublicJson(path, env) {
     }
   }
   if (!r) r = await fetch(url, { headers: hdrs });   // no token, or GitHub refused it: the repo is public, so ask without it
-  if (!r.ok) throw new Error('GitHub ' + path + ' → HTTP ' + r.status + (r.status === 403 || r.status === 429 ? ' (GitHub rate-limits the Hub\'s shared address; open the Proposals page to sync from your browser)' : '') + (_ghTok.last403 ? ' [token also refused: ' + _ghTok.last403 + ']' : ''));
+  if (!r.ok) throw new Error('GitHub ' + path + ' → HTTP ' + r.status + (r.status === 403 || r.status === 429 ? ' (GitHub rate-limits the Hub\'s shared address; open the Build Queue page to sync from your browser)' : '') + (_ghTok.last403 ? ' [token also refused: ' + _ghTok.last403 + ']' : ''));
   return await r.json();
 }
 
@@ -29464,7 +29486,7 @@ async function opsQueueSync(env, body, opts) {
       if (!pr) { ghTried++; pr = await ghPublicJson('/pulls/' + n, env); }
       const next = prStateToBuildState(pr);
       const fields = {};
-      if (String(r.PR_Number || '') !== n) fields.PR_Number = n;
+      if (String(r.PR_Number || '') !== n) { fields.PR_Number = n; if (String(r.Risk_Checked_At || r.Risk_Checked_Head || '').trim()) { fields.Risk_Checked_At = ''; fields.Risk_Checked_Head = ''; } }
       if (next && next !== String(r.Build_State || '')) { fields.Build_State = next; fields.Build_Updated = nowIso; }
       if (next === 'live' && String(r.Status || '').toLowerCase() !== 'done') fields.Status = 'done';
       Object.assign(fields, queueSyncStageFields(r, next, pr, n, _nowMs));   // Queue v2: Stage moves in step with Status / Build_State
@@ -29497,9 +29519,9 @@ async function opsQueueSync(env, body, opts) {
   }
   if (rateLimited.length && ghTried > 0 && rateLimited.length >= ghTried && !changed.length) {
     const rep = await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_sync_github_blocked', ref: 'queue_sync', severity: 'P2',
-      message: 'The queue sync could not read GitHub: it refused ' + rateLimited.length + ' of ' + ghTried + ' lookups (HTTP 403/429, GitHub rate-limits the Hub\'s shared address). Build progress on the Proposals page may be out of date. '
+      message: 'The queue sync could not read GitHub: it refused ' + rateLimited.length + ' of ' + ghTried + ' lookups (HTTP 403/429, GitHub rate-limits the Hub\'s shared address). Build progress on the Build Queue page may be out of date. '
         + (env && env.GITHUB_READ_TOKEN ? 'A GITHUB_READ_TOKEN is set but GitHub still refused it, so it may be expired or lack read access to the repo.'
-          : 'No GITHUB_READ_TOKEN is set. Fix: add a read-only GitHub token as the Worker secret GITHUB_READ_TOKEN in Cloudflare (never paste it into chat); until then the Proposals page syncs from your browser.')
+          : 'No GITHUB_READ_TOKEN is set. Fix: add a read-only GitHub token as the Worker secret GITHUB_READ_TOKEN in Cloudflare (never paste it into chat); until then the Build Queue page syncs from your browser.')
         + ' GitHub said: ' + String((rateLimited[0] && rateLimited[0].error) || '').replace(/^GitHub \S+ → /, '').replace(/ \(GitHub rate-limits[^)]*\)/, '').slice(0, 110) });
     if (!rep || rep.ok !== true) errors.push({ id: '', error: 'could not file the GitHub-blocked failure row: ' + ((rep && rep.error) || (rep && rep.dropped ? 'rate-capped' : 'unknown')) });
   }
@@ -29524,8 +29546,11 @@ const QUEUE_DEPLOY_GRACE_MS = 30 * 60000;
 const QUEUE_DEPLOY_MARK = 'deploy-missing reported';
 const QUEUE_STAGE_LOG_MAX = 6000;
 const QUEUE_BULK_MAX = 40;
-const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note'];
-const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason'];          // Brett only: snooze needs days, drop needs a reason
+// Queue v3: kind / plain_impact / merge_result / pr_verdict / overlap_verdict can be written by the queue and broker tokens too (they report back what
+// they found); merge_requested is Brett's tap and nobody else's.
+const QUEUE_KINDS = ['proposal', 'brief', 'plan', 'pr', 'switch_on', 'branch'];
+const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict'];
+const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
 const QUEUE_BLOCKED_ON = ['brett', 'build', 'external'];
 // A token (build session) may only move rows that Brett already approved, and never into review / snoozed / dropped: those are his calls.
 const QUEUE_TOKEN_FROM = ['approved', 'queued', 'building', 'pr_open', 'merged', 'live', 'blocked'];
@@ -29572,51 +29597,163 @@ function queueLogAppend(prev, line) {
 // AUTONOMY_GUARDRAILS: money, sign-in, texting and contact details are never built unattended. `path` is tested against each
 // changed file name, `diff` against the CHANGED lines only (+ / -), `text` against a row's title and problem wording.
 const QUEUE_RISK_RULES = [
-  { key: 'quickbooks', why: 'touches QuickBooks calls',
-    path: /(^|[\/_.-])(qb|quickbooks)([\/_.-]|$)/i, diff: /quickbooks|intuit|\bqb\w*\x28|\bqb_\w+|\/qb\//i, text: /\b(quickbooks|qb|qbo)\b/i },   // \x28 is an opening round bracket, written this way so the text stays bracket-balanced for the test scanners
-  { key: 'money', why: 'touches invoice or payment math',
+  // Queue v3 (Dec 17 2026): the wording rules (`text`) no longer decide the stored risk; they only feed the explanation string. The `diff` rules
+  // run on CODE lines only (comment lines, markdown, tests, and plain HTML text/labels are skipped before they run), and `diffBare` runs on the
+  // same lines with quoted string text blanked out (template ${...} code kept), so a label like 'Enter your PIN' does not trip a sign-in rule.
+  // `path` names whole files. `plain` is the one-line plain-words reason shown to Brett. When unsure, GATED.
+  { key: 'quickbooks', why: 'touches QuickBooks calls', plain: 'calls QuickBooks',
+    path: /(^|[\/_.-])(qb|quickbooks)([\/_.-]|$)/i,
+    diff: /api\.intuit\.com|quickbooks\.api\.intuit|oauth\.platform\.intuit|\/v3\/company|\/qb\//i,
+    diffBare: /\bqb[A-Z_]\w*\s*\x28|\bqb_\w+/, text: /\b(quickbooks|qb|qbo)\b/i },   // \x28 is an opening round bracket, written this way so the text stays bracket-balanced for the test scanners
+  { key: 'money', why: 'touches invoice or payment math', plain: 'moves or calculates money',
     path: /invoice|payment|ar-report|vendor-reconcile|receipt|signed-proposals|milestone/i,
-    diff: /invoice|payment|deposit|refund|vendor_?bill|markup|milestone|money2\x28|subtotal|instant_?fee|credit_(customer|vendor)|\bamount/i,
+    diff: /\b(TotalAmt|SalesItemLineDetail|ItemBasedExpenseLineDetail|AccountBasedExpenseLineDetail|CustomerRef|VendorRef|DetailType)\b|\b\w*(?:updaterow|addrow|appendrow|insertrow|deleterow|sheetsupdate|sheetsappend|batchupdate|sheetsrequest|writerow|saverow)\w*\s*\x28[^\n]*['"`](Invoices|Invoice_Review|Vendor_Bills|Payments|Deposits|Milestones|Scope_\w+)(?:![^'"`\n]*)?['"`]/i,
+    diffBare: /\bmoney2\x28|\binstant_?fee\b|\bcredit_(customer|vendor)\b|\b\w*(refund|credit)\w*\x28|\bqb\w*(invoice|bill|payment|credit|deposit|refund)\w*\x28|Math\.(?:round|floor|ceil)\s*\x28[^\n]*\*\s*100\b/i,
     text: /\b(invoic\w*|payments?|pay|paid|deposits?|refunds?|bills?|billing|charges?|markup|pric(?:e|es|ing)|money|fees?)\b/i },
-  { key: 'auth', why: 'touches sign-in, PIN, session or token code',
+  { key: 'auth', why: 'touches sign-in, PIN, session or token code', plain: 'touches sign-in, PIN, access codes or who can reach what',
     path: /(^|\/)(test-login\.js|wrangler\.toml)$|\.github\/workflows\/|login|auth/i,
-    diff: /worker_secret|verifysessiontoken|ispathallowedforrole|role_scopes|public_paths|_token\b|x-auth-token|\bpin\b|pinlookup|pin_lockout|\bsession|_write_paths|hubtestwriteallowed|schedauthcheck|\bsecret\b|\bpassword/i,
+    diff: /x-auth-token|set-cookie|lockbox|access_?code|door_?code|gate_?code|(?<!\b(?:e|ev|evt|event)\.)key_?code|\b(?:env\.\w+\.put|\w*kv\w*\.put|setconfig\w*)\s*\x28\s*['"`][^'"`\n]*(?:token|secret|session|password|(?<![a-z])pin(?![a-z]))[^'"`\n]*['"`]/i,
+    diffBare: /worker_secret|verifysessiontoken|ispathallowedforrole|role_scopes|public_paths|_token\b|\.pin\b|\bpin\s*[!=]==|\bpin_\w+|pinlookup|pin_lockout|\bsession|_write_paths|hubtestwriteallowed|schedauthcheck|\bsecret\b|\bpassword|\brole\b|\bcallerrole\b|\bcookie\b/i,
     text: /\b(pins?|log-?ins?|sign-?ins?|passwords?|tokens?|secrets?|auth\w*|sessions?|permissions?|roles?|access codes?)\b/i },
-  { key: 'sms', why: 'touches a path that sends texts or email',
-    path: /sms|twilio|message-queue/i, diff: /sendsms|smsgatedsend|sendsmsraw|twilio|message_queue|str_outbox|notification_queue|gmailsendemail/i,
+  { key: 'sms', why: 'touches a path that sends texts or email', plain: 'sends a text or email',
+    path: /sms|twilio|message-queue/i,
+    diff: /api\.twilio\.com|twilio\.com\/20\d\d|api\.resend\.com|gmail\.googleapis\.com|sendgrid|mailgun|['"`]\/(?:sms|notify|send)(?![a-z])|\b(?:message_queue|str_outbox|notification_queue)\b|\x5b\s*['"][^'"\n]*(?:send|sms|notify)/i,
+    diffBare: [/\b\w*(?:send|notify|sms|email)\w*\s*\x28/i, /\bTWILIO_\w+|\btwilio\w*\s*\x28/i, /\b(?:addRow|appendRow\w*|insertRow)\s*\x28[^\n]*\b[A-Z_]*(?:MSG|MESSAGE|OUTBOX|NOTIF|SMS|MQ)[A-Z_]*\b/],
     text: /\b(sms|texts?|texting|twilio|emails?|notif\w*)\b/i },
-  { key: 'contacts', why: 'touches tenant, owner or vendor contact details',
+  { key: 'contacts', why: 'touches tenant, owner or vendor contact details', plain: 'changes tenant, owner or vendor contact details',
     path: /tenant-roster|contact|importer/i,
-    diff: /normalizephone|\b(tenants?|owners?|vendors?)_?(phone|email|contact)|['"`](phone|email|mobile|cell)['"`]|\.(phone|email)\b|vendor_contact_history|augment_allowed_fields/i,
+    diff: /vendor_contact_history|augment_allowed_fields|['"](?:Phone|Email|Mobile|Cell)\w*['"]\s*\x5d?\s*[:=](?![=>])|['"`][^'"`\n]*e-?mail[^'"`\n]*['"`]\s*\x5d?\s*[:=](?![=>])|\b\w*(?:updaterow|addrow|appendrow|insertrow|deleterow|sheetsupdate|sheetsappend|batchupdate|sheetsrequest|writerow|saverow)\w*\s*\x28[^\n]*['"`](Tenants|Owners|Owner_Users|Vendors)(?:![^'"`\n]*)?['"`]/i,
+    diffBare: /\bnormalizephone\s*\x28|\b\w*(?:phone|email|mobile|cell)\w*\s*\x5d?\s*[:=](?![=>])/i,
     text: /\b(phones?|phone numbers?|contact\w*)\b/i },
+  { key: 'schema', why: 'changes the sheet columns', plain: 'changes the sheet\'s columns',
+    path: /(?!)/, diffBare: /\bensureColumns\s*\x28|\bensureTab\s*\x28|(?<![A-Za-z])[A-Z][A-Z0-9]*_COLS\b/, text: /(?!)/ },
+  { key: 'sheetops', why: 'runs against the live Sheet', plain: 'runs against the live Sheet',
+    path: /(^|\/)context\/sheet-ops\//, text: /(?!)/ },
+  { key: 'script', why: 'changes a script or workflow that runs on its own', plain: 'changes a script or workflow that runs on its own',
+    path: /\.(py|sh)$|(^|\/)(\.github|context)\/.*\.ya?ml$/i, text: /(?!)/ },
+  { key: 'portal', why: 'may show money on a customer or vendor page', plain: 'may show money on a customer or vendor page',
+    path: /(?!)/, text: /(?!)/ },
+  { key: 'config', why: 'changes a live Hub setting', plain: 'changes a live Hub setting',
+    path: /(?!)/, diff: /\bsetConfig\w*\s*\x28|\b\w*(?:updaterow|addrow|appendrow|insertrow|deleterow|sheetsupdate|sheetsappend|batchupdate|sheetsrequest|writerow|saverow)\w*\s*\x28[^\n]*['"`]Config['"`]/i, text: /(?!)/ },
 ];
 
 // PURE — classify a PR by its changed file paths and changed lines. Anything a rule hits is FORCED to GATED with the reason stated;
-// a SAFE label never overrides that. Fail-closed: nothing to read, or a code file whose diff GitHub left out, is GATED too.
+// a SAFE label never overrides that. Fail-closed: nothing to read, a code file with no diff given, or a diff GitHub left out, is GATED too.
 // input: { files: ['a.js', …] or [{ filename, patch, patch_missing }], diff: 'unified diff text', label: 'SAFE' | 'GATED' }
+// Queue v3: a blank label counts as SAFE (queue rows default SAFE); the hit rules still force GATED. Returns also `plain` (plain-words reason).
 function queueRiskGuard(input) {
   const inp = input || {}, reasons = [], seen = new Set();
-  const add = (rule, where) => { if (!seen.has(rule.key)) { seen.add(rule.key); reasons.push({ rule: rule.key, why: rule.why, where }); } };
-  const changedLines = (t) => {
+  const add = (rule, where, match) => { if (!seen.has(rule.key)) { seen.add(rule.key); reasons.push({ rule: rule.key, why: rule.why, plain: rule.plain || rule.why, where, match: match || '' }); } };
+  const isDoc = (name) => /\.(md|txt)$/i.test(name) || /^test\/[^\/]*\.test\.mjs$/.test(name) || /^test\/fixtures\/queue-v3\/[0-9a-f]{7,40}\.diff$/.test(name);
+  const isHtml = (name) => /\.html?$/i.test(name);
+  const isCode = (name) => /\.(m?js|cjs|ts|html?|gs|toml|ya?ml|json|css|py|sh)$/i.test(name);
+  // changed (+ / -) lines of one file's patch; text that is not a diff at all is read whole (never skipped)
+  const changedOf = (t) => {
     const all = String(t || '').split('\n'), ch = all.filter(l => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l));
-    return (ch.length ? ch : all).join('\n');             // text that is not a diff at all is read whole (never skipped)
+    return (ch.length ? ch.map(l => l.slice(1)) : all);
   };
+  const looksLikeCode = (l) => /[;\x7b\x7d]|=>|\w\x28|\b(await|const|let|var|return|function)\b|\s[-+*\/]?=(?![=>])\s/.test(l);
+  // drop comment-only lines (a leading block comment is stripped, and what follows it is still read); for HTML also plain text / label lines
+  const codeLines = (lines, html) => lines.map(l => l.replace(/\s\/\/\s.*$/, '').trim()).map(t => {
+    let u = t, prev = '';
+    while (u !== prev) { prev = u; u = u.replace(/^\/\*.*?\*\/\s*/, '').replace(/^<!--.*?-->\s*/, ''); }
+    return u;
+  }).filter(t => {
+    if (!t) return false;
+    if (/^(\/\/|\/\*|<!--)/.test(t) || /^\*(\s|\/|$)/.test(t)) return false;
+    if (html && !looksLikeCode(t)) return false;
+    return true;
+  });
+  // quoted text is blanked, but code inside a template string (${...}) is kept
+  const blankStrings = (s) => s.replace(/`(?:[^`\\]|\\.)*`/g, (m) => ' ' + (m.match(/\$\x7b[^\x7d]*\x7d/g) || []).map(x => x.slice(2, -1)).join(' ; ') + ' ')
+    .replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"/g, '""')
+    .replace(/(?<=[\x28,=:]\s*)\/(?![\/*])(?:[^\/\\\n]|\\.)+\/[gimsuy]*/g, '""');   // regex literals read as text
+  // money words as whole words inside camelCase / snake_case / UPPER_CASE names (rate, unitPrice, CARD_FEE_PCT, lineTotal), not inside generate / feed
+  const mwSrc = ['rate', 'fee', 'markup', 'price', 'amount', 'total', 'subtotal', 'grandtotal', 'cost', 'balance', 'deposit', 'payment', 'charge', 'profit'].map(w => {
+    const C = w[0].toUpperCase() + w.slice(1), U = w.toUpperCase();
+    const X = w === 'rate' ? '(?!_?[Ll]imit|_?LIMIT)' : '';   // rate limit is not a price rate
+    return '(?<![A-Za-z])' + w + 's?(?![a-z])' + X + '|(?<![A-Za-z])' + C + 's?(?![a-z])' + X + '|(?<=[a-z0-9])' + C + 's?(?![a-z])' + X + '|(?<![A-Za-z])' + U + 'S?(?![A-Za-z])' + X;
+  }).join('|') + '|(?<=[a-z_])Margin|_margin|margin_[a-z]|MARGIN';
+  const mwAssign = new RegExp('(?:' + mwSrc + ')[A-Za-z0-9_$]*\\s*\\]?\\s*(?:[-+*\\/]?=(?![=>])\\s*[^\\s;,"]|:\\s*[^\\s,"\\x7d:])');
+  const mwAny = new RegExp(mwSrc);
+  const arith = /[*%]|\/(?![\/>])|[\w\x29\x5d]\s*\+\s*[\w\x28]|[\w\x29\x5d]\s+-\s+[\w\x28]|\.toFixed\s*\x28|Math\.(?:round|floor|ceil)\s*\x28/;
+  const moneyLine = (b) => {
+    const c = b.replace(/<\/\w+/g, ' ').replace(/\/>/g, ' ');
+    if (!mwAny.test(c)) return '';
+    const m = mwAssign.exec(c) || (arith.test(c) ? mwAny.exec(c) : null);
+    return m ? m[0].slice(0, 40) : '';
+  };
+  // neutral-name money math (discounted = base - base * 0.1, sum += it.qty * it.unit, (hours * 85).toFixed(2)) in the files that carry money; layout and time math stays SAFE
+  const neutralFiles = /^worker\.js$|^index\.html$|(^|\/)(vendor|owner)[^\/]*\.html$|invoice|scope/i;
+  const layoutWord = /\b(px|rem|em|vh|vw|width|height|margin|padding|offset\w*|scroll\w*|scale|opacity|translate\w*|rotate|transform|zoom|gap|flex|font\w*|radius|border|inset|top|left|right|bottom|ms|secs?|seconds|minutes?|days?|timeout|interval|delay|ttl|expire\w*|Date|getTime|now)\b/;
+  const tameNums = ['0', '1', '2', '7', '24', '30', '60', '100', '365', '1000', '1024', '3600', '3600000', '86400000'];
+  const neutralLine = (b, name) => {
+    if (!name || !neutralFiles.test(name)) return '';
+    const c = b.replace(/<\/\w+/g, ' ').replace(/\/>/g, ' ');
+    if (layoutWord.test(c)) return '';
+    let m = /\.toFixed\s*\x28\s*2\s*\x29/.exec(c);
+    if (m) return m[0];
+    const re = /[\w\x29\x5d]\s*[*\/]\s*(\d+(?:\.\d+)?|\.\d+)(?![\w.])|(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s*[*\/]\s*[\w\x28]/g;
+    while ((m = re.exec(c))) { if (!tameNums.includes(m[1] || m[2])) return m[0].trim(); }
+    m = /\b(qty|quantity|units?|hours?|hrs|count)\b/i.exec(c);
+    return (m && /\s[*\/]\s/.test(c)) ? m[0] + ' math' : '';
+  };
+  // a sign-in bypass in the router: an early return or an admin / role assignment that depends on a request header or query value
+  const bypassLine = (lines) => {
+    const cl = codeLines(lines, false), get = /\b(?:request|req)\.headers\.get\s*\x28|\bsearchParams\.get\s*\x28/, setAdmin = /\b(?:admin\w*|isAdmin|callerRole|role|authed|authorized)\s*=(?![=>])\s*(?:true|['"`]\w)/i;
+    const one = cl.find(t => get.test(t) && (/\bif\b[^\n]*\breturn\b/.test(t) || setAdmin.test(t)));
+    if (one) return one;
+    return cl.some(t => get.test(t)) ? (cl.find(t => setAdmin.test(t)) || '') : '';
+  };
+  const test1 = (re, text) => { const m = re.exec(text); return m ? m[0] : ''; };
+  // Brett's hard rule: vendors, tenants and owners never see cost, price or profit. Any changed code line in a portal page that names a money field is GATED.
+  const portalFile = /(^|\/)(owner|tenant|vendor|crew|portal)[^\/]*\.(html|js)$|(^|\/)crew\//i;
+  const moneyField = /\b(?:Customer_Total|Vendor_Cost|Markup|Margin|Profit|Amount|Total|Price|Cost|Balance|Invoice_Total|Sell_Price|Rate)\b|\.(?:customer_total|vendor_cost|markup|profit|amount|total|price|cost|balance|invoice_total|sell_price|rate)(?![\w-])/;
+  const moneyKey = /['"`](?:Customer_Total|Vendor_Cost|Markup|Margin|Profit|Amount|Total|Price|Cost|Balance|Invoice_Total|Sell_Price|Rate|customer_total|vendor_cost|invoice_total|sell_price)['"`]/;
+  const hits = (rule, lines, html, name) => {
+    if (rule.key === 'portal') { if (!name || !portalFile.test(name)) return ''; const raw = codeLines(lines, html || /\.html?$/i.test(name)).join('\n'); const m = moneyField.exec(blankStrings(raw)) || moneyKey.exec(raw); return m ? m[0] : ''; }   // label text in quotes is blanked, a quoted field key is not
+    const raw = codeLines(lines, html).join('\n'), bare = blankStrings(raw);
+    let m = rule.diff ? test1(rule.diff, raw) : '';
+    if (m) return m;
+    for (const re of [].concat(rule.diffBare || [])) { m = test1(re, bare); if (m) return m; }
+    if (rule.key === 'money') for (const line of bare.split('\n')) { m = moneyLine(line) || neutralLine(line, name); if (m) return m; }
+    return '';
+  };
+  const routeLine = (lines) => codeLines(lines, false).find(t => /^['"`]\/[^'"`]*['"`],?$/.test(t) || /\bpath\s*(?:===?|!==?)\s*['"`]\//.test(t)) || '';
   const files = (Array.isArray(inp.files) ? inp.files : []).map(f => (typeof f === 'string' ? { filename: f } : (f || {})));
   for (const f of files) {
     const name = String(f.filename || f.path || '');
+    if (isDoc(name)) continue;                                  // notes, docs and root tests never change what the Hub does
+    const hasPatch = typeof f.patch === 'string';
     for (const rule of QUEUE_RISK_RULES) {
       if (rule.path.test(name)) add(rule, 'file ' + name);
-      else if (f.patch && rule.diff.test(changedLines(f.patch))) add(rule, 'changed lines in ' + name);
+      else if (hasPatch) { const m = hits(rule, changedOf(f.patch), isHtml(name), name); if (m) add(rule, 'changed lines in ' + name, m); }
+    }
+    if (hasPatch && name === 'worker.js') { const r = routeLine(changedOf(f.patch)) || bypassLine(changedOf(f.patch)); if (r) add(QUEUE_RISK_RULES.find(x => x.key === 'auth'), 'changed lines in worker.js', r.slice(0, 40)); }
+    if (!hasPatch && !f.patch_missing && isCode(name)) reasons.push({ rule: 'unreadable', why: 'the change to ' + name + ' was not given, so it cannot be cleared', plain: 'could not read the change to ' + name, where: 'no diff given', match: '' });
+  }
+  if (String(inp.diff || '').trim()) {
+    // a whole-PR diff: split per file (so docs and HTML text can be skipped); no file headers = one unnamed chunk read as code
+    const parts = String(inp.diff).split(/^diff --git /m).filter(x => x.trim());
+    for (const part of parts) {
+      const m0 = /^a\/(\S+) b\/(\S+)/.exec(part), name = m0 ? m0[2] : '';
+      if (name && isDoc(name)) continue;
+      for (const rule of QUEUE_RISK_RULES) {
+        if (name && rule.path.test(name)) add(rule, 'file ' + name);
+        else { const m = hits(rule, changedOf(part), name ? isHtml(name) : false, name); if (m) add(rule, name ? 'changed lines in ' + name : 'changed lines', m); }
+      }
+      if (name === 'worker.js') { const r = routeLine(changedOf(part)) || bypassLine(changedOf(part)); if (r) add(QUEUE_RISK_RULES.find(x => x.key === 'auth'), 'changed lines in worker.js', r.slice(0, 40)); }
     }
   }
-  if (String(inp.diff || '').trim()) { const cl = changedLines(inp.diff); for (const rule of QUEUE_RISK_RULES) if (rule.diff.test(cl)) add(rule, 'changed lines'); }
   const unread = files.filter(f => f.patch_missing).map(f => String(f.filename || ''));
-  if (unread.length) reasons.push({ rule: 'unreadable', why: 'the change to ' + unread.slice(0, 3).join(', ') + ' is too large to read, so it cannot be cleared', where: 'GitHub left the diff out' });
-  if (inp.truncated) reasons.push({ rule: 'truncated', why: 'the PR changes more files than could be read, so it cannot be cleared', where: 'file list cut off' });
-  if (!files.length && !String(inp.diff || '').trim()) reasons.push({ rule: 'empty', why: 'no changed files or diff were given, so nothing could be cleared', where: 'input' });
-  const label = String(inp.label || '').toUpperCase() === 'SAFE' ? 'SAFE' : 'GATED';
+  if (unread.length) reasons.push({ rule: 'unreadable', why: 'the change to ' + unread.slice(0, 3).join(', ') + ' is too large to read, so it cannot be cleared', plain: 'the change to ' + unread.slice(0, 3).join(', ') + ' is too large to read', where: 'GitHub left the diff out', match: '' });
+  if (inp.truncated) reasons.push({ rule: 'truncated', why: 'the PR changes more files than could be read, so it cannot be cleared', plain: 'the PR changes more files than could be read', where: 'file list cut off', match: '' });
+  if (!files.length && !String(inp.diff || '').trim()) reasons.push({ rule: 'empty', why: 'no changed files or diff were given, so nothing could be cleared', plain: 'nothing was given to read', where: 'input', match: '' });
+  const lab = String(inp.label || '').toUpperCase();
+  const label = lab === 'GATED' ? 'GATED' : 'SAFE';             // blank / AUTO / SAFE = SAFE; only an explicit GATED label gates
   const forced = reasons.length > 0;
-  return { risk: (forced || label !== 'SAFE') ? 'GATED' : 'SAFE', forced, label, reasons, reason: reasons.map(x => x.why + ' (' + x.where + ')').join('; ') };
+  return { risk: (forced || label !== 'SAFE') ? 'GATED' : 'SAFE', forced, label, reasons, reason: reasons.map(x => x.why + ' (' + x.where + ')').join('; '),
+    plain: reasons.map(x => x.plain + (x.match ? ' (' + String(x.match).replace(/\s+/g, ' ').replace(/\s*\x28$/, '').trim() + ')' : '')).join('; ') };
 }
 
 // PURE — the same rules against plain wording (a row's title / problem / first step). Used by "Decide for me".
@@ -29630,14 +29767,14 @@ function queueRowText(item) {
   return [it.Title != null ? it.Title : it.title, it.Problem != null ? it.Problem : it.problem, it.First_Step != null ? it.First_Step : (it.action || it.first_step)].map(x => String(x == null ? '' : x)).join(' ');
 }
 
-// PURE — turn a label into the stored Risk_Class. SAFE stays SAFE, AUTO ("Decide for me") is SAFE unless the wording matches the
-// guard, anything else (blank, misspelt, GATED) is GATED: the fail-closed rule this queue has always had.
+// PURE — turn a label into the stored Risk_Class. Queue v3 (Dec 17 2026): blank and 'AUTO' (the old "Decide for me") are SAFE, so approval
+// no longer guesses from the wording; an explicit SAFE stays SAFE, an explicit GATED stays GATED, anything misspelt is GATED (fail-closed).
+// The real gate is queueRiskGuard on the built change. The item argument is kept for callers; the wording no longer decides.
 function queueResolveRisk(label, item) {
-  const l = String(label || '').toUpperCase();
+  const l = String(label || '').trim().toUpperCase();
   if (l === 'SAFE') return { risk: 'SAFE', reason: '' };
-  if (l !== 'AUTO') return { risk: 'GATED', reason: '' };
-  const g = queueRiskGuardText(queueRowText(item));
-  return g.hit ? { risk: 'GATED', reason: g.reason } : { risk: 'SAFE', reason: 'nothing in the title or problem looks like money, sign-in, texting or contact details' };
+  if (l === '' || l === 'AUTO') return { risk: 'SAFE', reason: 'default safe' };
+  return { risk: 'GATED', reason: '' };
 }
 
 // PURE — decide what one POST /ops-queue-stage request does to one row. Returns { ok:true, from, to, risk, fields, warnings, log }
@@ -29660,7 +29797,7 @@ function queueStagePlan(row, req, ctx) {
   if (r.pr_number !== undefined) {
     const p = cleanPrNumber(r.pr_number);
     if (!p) return bad(400, 'pr_number must be a positive integer');
-    if (p !== pr) { fields.PR_Number = p; notes.push('PR #' + p); }
+    if (p !== pr) { fields.PR_Number = p; notes.push('PR #' + p); if (String(row.Risk_Checked_At || row.Risk_Checked_Head || '').trim()) { fields.Risk_Checked_At = ''; fields.Risk_Checked_Head = ''; } }
     pr = p;
   }
   if (r.risk_class !== undefined) {
@@ -29668,9 +29805,8 @@ function queueStagePlan(row, req, ctx) {
     if (!['SAFE', 'GATED', 'AUTO'].includes(l)) return bad(400, 'risk_class must be SAFE, GATED or AUTO');
     if (l !== 'GATED' && !c.admin) return bad(403, 'only Brett can mark a row SAFE; a build session may only raise it to GATED');
     const res = queueResolveRisk(l, row);
-    if (l === 'SAFE') { const g = queueRiskGuardText(queueRowText(row)); if (g.hit) warnings.push('Saved as safe, but ' + g.reason + '. The file check at build time still forces it to gated if the change touches that code.'); }
     risk = res.risk; riskReason = res.reason;
-    if (String(row.Risk_Class || '') !== risk) { fields.Risk_Class = risk; notes.push('risk ' + risk + (l === 'AUTO' ? ' (decided for Brett: ' + res.reason + ')' : '')); }
+    if (String(row.Risk_Class || '') !== risk) { fields.Risk_Class = risk; notes.push('risk ' + risk + (l === 'AUTO' ? ' (' + res.reason + ')' : '')); }
   }
   if (r.pinned !== undefined) {
     if (typeof r.pinned !== 'boolean') return bad(400, 'pinned must be true or false');
@@ -29685,6 +29821,46 @@ function queueStagePlan(row, req, ctx) {
   if (r.blocked_reason !== undefined) {
     const br = String(r.blocked_reason || '').trim().slice(0, 500);
     if (String(row.Blocked_Reason || '') !== br) { fields.Blocked_Reason = br; notes.push(br ? 'reason: ' + br : 'blocked reason cleared'); }
+  }
+  // Queue v3 fields
+  if (r.kind !== undefined) {
+    const k = String(r.kind || '').trim().toLowerCase();
+    if (k && !QUEUE_KINDS.includes(k)) return bad(400, 'kind must be one of ' + QUEUE_KINDS.join('|') + ' (or blank for a proposal)');
+    if (String(row.Kind || '') !== k) { fields.Kind = k; notes.push('kind ' + (k || 'proposal')); }
+  }
+  for (const [rk, col, max] of [['plain_impact', 'Plain_Impact', 400], ['merge_result', 'Merge_Result', 500], ['overlap_verdict', 'Overlap_Verdict', 500], ['risk_reason', 'Risk_Reason', 300]]) {
+    if (r[rk] === undefined) continue;
+    if (typeof r[rk] !== 'string') return bad(400, rk + ' must be text');
+    const tv = r[rk].trim().slice(0, max);
+    if (String(row[col] || '') !== tv) { fields[col] = tv; notes.push(rk + (tv ? ' set' : ' cleared')); }
+  }
+  if (r.pr_verdict !== undefined) {
+    let pv = r.pr_verdict;
+    if (pv !== null && typeof pv === 'object') pv = JSON.stringify(pv);
+    if (typeof pv !== 'string') return bad(400, 'pr_verdict must be JSON');
+    pv = pv.trim();
+    if (pv) {
+      let pj; try { pj = JSON.parse(pv); } catch (e) { return bad(400, 'pr_verdict must be valid JSON'); }
+      // pinned shape: { verdict: ready|needs_update|conflicts|replaced|needs_check, reason, head, files: [..], main_shas: {file: sha} (or a list), at }
+      const shapeErr = (!pj || typeof pj !== 'object' || Array.isArray(pj)) ? 'an object'
+        : !['ready', 'needs_update', 'conflicts', 'replaced', 'needs_check'].includes(pj.verdict) ? 'verdict (ready, needs_update, conflicts, replaced or needs_check)'
+        : (typeof pj.reason !== 'string' || !pj.reason.trim()) ? 'reason (plain words)'
+        : (typeof pj.head !== 'string' || !pj.head.trim()) ? 'head (the PR head commit)'
+        : !Array.isArray(pj.files) ? 'files (a list)'
+        : (!pj.main_shas || typeof pj.main_shas !== 'object') ? 'main_shas (file to commit)'
+        : (typeof pj.at !== 'string' || !Number.isFinite(Date.parse(pj.at))) ? 'at (a date and time)' : '';
+      if (shapeErr) return bad(400, 'pr_verdict must be { verdict, reason, head, files, main_shas, at }: bad ' + shapeErr);
+    }
+    if (pv.length > 4000) return bad(400, 'pr_verdict is too long (4000 characters at most)');
+    if (String(row.PR_Verdict || '') !== pv) { fields.PR_Verdict = pv; notes.push('pr_verdict ' + (pv ? 'set' : 'cleared')); }
+  }
+  if (r.merge_requested !== undefined) {
+    if (typeof r.merge_requested !== 'boolean') return bad(400, 'merge_requested must be true or false');
+    if (r.merge_requested) {
+      if (from !== 'pr_open' || !pr) return bad(409, 'merge can only be requested on a row whose PR is open (this row is ' + from + (pr ? '' : ', with no PR number') + ')');
+      if (!String(row.Merge_Requested_At || '').trim()) { fields.Merge_Requested_At = nowIso; notes.push('merge requested'); }
+      if (String(row.Merge_Result || '').trim() && r.merge_result === undefined) fields.Merge_Result = '';   // a new tap starts clean
+    } else if (String(row.Merge_Requested_At || '').trim()) { fields.Merge_Requested_At = ''; notes.push('merge request cancelled'); }
   }
   const wantStage = r.stage !== undefined ? String(r.stage || '').toLowerCase() : null;
   if (r.snooze_days !== undefined && wantStage !== 'snoozed') return bad(400, 'snooze_days only goes with stage: snoozed');
@@ -29713,7 +29889,8 @@ function queueStagePlan(row, req, ctx) {
       if (r.blocked_on === undefined) set('Blocked_On', '');
       set('Held_Note', '');
     };
-    const freshPr = () => { if (r.pr_number === undefined) set('PR_Number', ''); };   // a rebuild starts with no PR (otherwise sync re-reads the old one)
+    // a rebuild starts with no PR (otherwise sync re-reads the old one). Queue v3: a Kind=pr row IS its PR, so snooze / send back / re-approve keep PR_Number.
+    const freshPr = () => { if (r.pr_number === undefined && String(row.Kind || '').trim().toLowerCase() !== 'pr') { set('PR_Number', ''); if (String(row.Risk_Checked_At || row.Risk_Checked_Head || '').trim()) { set('Risk_Checked_At', ''); set('Risk_Checked_Head', ''); } } };
     if (to === 'review') {
       set('Status', 'proposed'); set('Build_State', ''); set('Snooze_Until', ''); set('Pinned', ''); freshPr(); clearBlock();
     } else if (to === 'snoozed') {
@@ -29726,7 +29903,10 @@ function queueStagePlan(row, req, ctx) {
       set('Status', String(row.Status || '') === 'prepared' ? 'prepared' : 'greenlit'); set('Build_State', ''); set('Snooze_Until', ''); clearBlock();
       if (!['approved', 'queued'].includes(from)) freshPr();
       if (['review', 'snoozed', 'dropped'].includes(from)) { set('Approved_By', actor); notes.push('approved'); }
-      if (!String(row.Risk_Class || '').trim() && fields.Risk_Class === undefined) { set('Risk_Class', 'GATED'); risk = 'GATED'; notes.push('risk GATED (none was chosen)'); }
+      if (!String(row.Risk_Class || '').trim() && fields.Risk_Class === undefined) {
+        if (c.admin) { set('Risk_Class', 'SAFE'); risk = 'SAFE'; riskReason = 'default safe'; notes.push('risk SAFE (default; the check on the built change can still gate it)'); }
+        else { set('Risk_Class', 'GATED'); risk = 'GATED'; notes.push('risk GATED (a token approval never defaults SAFE)'); }   // only Brett's own approval defaults SAFE
+      }
       if (to === 'queued') set('Pinned', 'TRUE');
     } else if (to === 'building') {
       set('Status', 'building'); set('Build_State', 'building'); set('Snooze_Until', ''); clearBlock();
@@ -29746,6 +29926,7 @@ function queueStagePlan(row, req, ctx) {
       set('Status', 'dropped'); set('Drop_Reason', why); set('Pinned', ''); set('Snooze_Until', '');
       notes.push('dropped: ' + why);
     }
+    if (to !== 'pr_open' && String(row.Merge_Requested_At || '').trim() && r.merge_requested === undefined) set('Merge_Requested_At', '');   // the row left pr_open: the tap no longer applies
     if (to !== from || String(row.Stage || '').trim().toLowerCase() !== to) {
       set('Stage', to); set('Stage_By', actor);
       if (to !== from || !String(row.Stage_Updated || '').trim()) set('Stage_Updated', (to === 'merged' && c.prMergedAt) ? String(c.prMergedAt) : nowIso);
@@ -29845,13 +30026,13 @@ async function opsQueueStage(env, body, opts) {
   return json({ ok: failed === 0, bulk: true, saved: results.length - failed, failed, results });
 }
 
-// POST /ops-queue/risk-check { pr_number } or { files:[…], diff:'…' }, optional label:'SAFE'. Writes NOTHING: it only answers
+// POST /ops-queue/risk-check { pr_number } or { files:[…], diff:'…' }, optional label:'SAFE'. Writes nothing unless `id` is given (then see below): it answers
 // "may this change be treated as SAFE?" so a build session can ask before it merges. With pr_number the Hub reads the PR's changed
 // files from public GitHub itself. Fail-closed: if GitHub cannot be read the answer is GATED (HTTP 503), never a guess.
 async function opsQueueRiskCheck(env, body) {
   const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
-  const unknown = Object.keys(b).filter(k => !['pr_number', 'files', 'diff', 'label', 'title', 'text'].includes(k));
-  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') + '. Allowed: pr_number, files, diff, label, title, text' }, 400);
+  const unknown = Object.keys(b).filter(k => !['pr_number', 'files', 'diff', 'label', 'title', 'text', 'id'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') + '. Allowed: pr_number, files, diff, label, title, text, id' }, 400);
   let files = Array.isArray(b.files) ? b.files.slice(0, 400) : [], truncated = false, prn = null;
   if (b.pr_number !== undefined) {
     prn = cleanPrNumber(b.pr_number);
@@ -29860,7 +30041,7 @@ async function opsQueueRiskCheck(env, body) {
       for (let page = 1; page <= 3; page++) {
         const arr = await ghPublicJson('/pulls/' + prn + '/files?per_page=100&page=' + page, env);
         if (!Array.isArray(arr)) throw new Error('GitHub did not return a file list');
-        for (const f of arr) files.push({ filename: String(f.filename || ''), patch: f.patch || '', patch_missing: !f.patch && Number(f.changes || 0) > 0 && /\.(m?js|cjs|html|gs|toml|ya?ml|json|css)$/i.test(String(f.filename || '')) });
+        for (const f of arr) files.push({ filename: String(f.filename || ''), patch: f.patch || '', patch_missing: !f.patch && Number(f.changes || 0) > 0 && /\.(m?js|cjs|ts|html|gs|toml|ya?ml|json|css|py|sh)$/i.test(String(f.filename || '')) });
         if (arr.length < 100) break;
         if (page === 3) truncated = true;
       }
@@ -29872,6 +30053,29 @@ async function opsQueueRiskCheck(env, body) {
   const verdict = queueRiskGuard({ files, diff: b.diff, label: b.label, truncated });
   const out = Object.assign({ ok: true, pr_number: prn || undefined, files_checked: files.length }, verdict);
   if (b.title !== undefined || b.text !== undefined) out.text_check = queueRiskGuardText(String(b.title || '') + ' ' + String(b.text || ''));
+  // Queue v3: with `id` (a queue row) the guard writes to the row. A GATED answer sets Risk_Class GATED + Risk_Reason (plain words); it only ever tightens.
+  // Risk_Checked_At is stamped only when the Hub read the PR files itself (pr_number, no caller-supplied files or diff) and the row's own PR matches, so a caller cannot stamp a row "checked" with a diff it wrote.
+  if (b.id !== undefined) {
+    const own = !!prn && !Array.isArray(b.files) && !(b.diff !== undefined && String(b.diff).trim());
+    try {
+      await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
+      const upd = {};
+      let stamp = own;
+      let head = '';
+      if (own) {
+        const qr = (await fetchTab(env, OPS_QUEUE_TAB)).find(r => String(r.ID) === String(b.id));
+        if (!qr || String(qr.PR_Number || '').trim() !== String(prn)) stamp = false;      // never stamp a row with no PR or a different PR
+        else { try { const pj = await ghPublicJson('/pulls/' + prn, env); head = String((pj && pj.head && pj.head.sha) || ''); } catch (e) { head = ''; } if (!head) stamp = false; }   // no readable head = no stamp
+      }
+      if (verdict.risk === 'GATED') { upd.Risk_Class = 'GATED'; upd.Risk_Reason = String(verdict.plain || verdict.reason || '').slice(0, 300); }
+      if (stamp) { upd.Risk_Checked_At = new Date().toISOString(); upd.Risk_Checked_Head = head; }
+      if (Object.keys(upd).length) await updateRow(env, OPS_QUEUE_TAB, String(b.id), upd);
+      out.row_updated = Object.keys(upd).length > 0; out.risk_checked_stamped = stamp;
+    } catch (e) {
+      out.row_updated = false; out.row_error = String((e && e.message) || e).slice(0, 200);
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_risk_reason_write', ref: 'queue#' + String(b.id), severity: 'P2', message: 'The built-change check ran for queue row #' + String(b.id) + ' but saving the result failed: ' + out.row_error });
+    }
+  }
   return json(out);
 }
 
@@ -29883,13 +30087,15 @@ function queueSyncStageFields(row, next, pr, prNumber, nowMs) {
     if (String(row.Stage || '').trim().toLowerCase() === 'merged' || cur === 'merged') return out;
     const at = (pr && pr.merged_at) ? String(pr.merged_at) : nowIso;      // Stage_Updated = the real merge time: the deploy check measures from it
     out.Stage = 'merged'; out.Stage_Updated = at; out.Stage_By = 'sync';
+    if (String(row.Merge_Requested_At || '').trim()) out.Merge_Requested_At = '';   // Queue v3: the merge happened, the tap is spent (Merge_Result is left as written)
     log(cur + ' -> merged | PR #' + prNumber + ' merged ' + at);
   } else if (next === 'pr_open') {
     if (cur === 'pr_open' || cur === 'blocked') return out;
     out.Stage = 'pr_open'; out.Stage_Updated = nowIso; out.Stage_By = 'sync';
     log(cur + ' -> pr_open | PR #' + prNumber + ' is open');
   } else if (next === 'pr_closed') {
-    if (cur === 'blocked' && String(row.Blocked_Reason || '').trim()) return out;
+    if (String(row.Merge_Requested_At || '').trim()) out.Merge_Requested_At = '';   // Queue v3: a PR closed without merging cannot be merged by the tap
+    if (cur === 'blocked' && String(row.Blocked_Reason || '').trim()) { if (out.Merge_Requested_At !== undefined) log('closed without merging: merge request cleared'); return out; }
     out.Stage = 'blocked'; out.Stage_Updated = nowIso; out.Stage_By = 'sync';
     out.Blocked_Reason = 'PR #' + prNumber + ' was closed without merging'; out.Blocked_On = 'brett';
     log(cur + ' -> blocked | PR #' + prNumber + ' was closed without merging');
@@ -29918,6 +30124,7 @@ async function queueDeployStep(env, r, nowMs, changed, deployMissing, errors) {
   const prn = cleanPrNumber(r.PR_Number) || '';
   if (verdict.state === 'live') {
     const f = { Stage: 'live', Stage_Updated: nowIso, Stage_By: 'sync', Status: 'done', Build_State: 'live', Build_Updated: nowIso,
+      ...(String(r.Merge_Requested_At || '').trim() ? { Merge_Requested_At: '' } : {}),
       Stage_Log: queueLogAppend(r.Stage_Log, nowIso + ' | sync | merged -> live | Hub deployed ' + v.deployed_at + ' (' + String(v.version_id || '').slice(0, 8) + ')') };
     await updateQueueRowOrThrow(env, r.ID, f);
     Object.assign(r, f);

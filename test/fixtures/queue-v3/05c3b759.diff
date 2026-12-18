@@ -1,0 +1,9 @@
+diff --git a/index.html b/index.html
+index a7ac6d53..a6c3a945 100644
+--- a/index.html
++++ b/index.html
+@@ -18990 +18990 @@ function repairScopeInvoice(invoiceId, apply, allowPaid) {
+-function repairInvoice(irId, apply, docNumber) {
++function repairInvoice(irId, apply, docNumber, raise, sendEmail) {
+@@ -18992 +18992 @@ function repairInvoice(irId, apply, docNumber) {
+-  api('POST', '/qb/repair-invoice', { ir_id: irId, apply: !!apply, doc_number: docNumber || '' }).then(function(res) {
