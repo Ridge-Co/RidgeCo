@@ -29073,7 +29073,7 @@ async function opsQueueScoutSubmit(env, body) {
       if (!newId) throw new Error('queue row for "' + rowObj.Title.slice(0, 60) + '" saved but its id was not returned');
       queued_items.push({ source_task_id: String(it.source_task_id), queue_id: newId, shipped_match: rowObj.Shipped_Match || '', overlaps: rowObj.Dup_Of || '' });
     }
-    pool.push({ ID: 'new-' + queued, Title: rowObj.Title, Problem: rowObj.Problem, First_Step: rowObj.First_Step, Status: 'proposed' });
+    pool.push({ ID: 'new-' + queued, Title: rowObj.Title, Problem: rowObj.Problem, First_Step: rowObj.First_Step, Status: 'proposed', Brief_Path: rowObj.Brief_Path || '' });
     queued++;
   }
   for (const rc of rechecks) {
