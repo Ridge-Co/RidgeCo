@@ -56653,7 +56653,7 @@ async function assetOutlook(env, url, now) {
     const p = propBy.get(String(r.Property_ID));
     // The filter lists come from ALL active rows, so picking an owner does not shrink the picker.
     fProps.set(String(r.Property_ID), { id: String(r.Property_ID), address: p ? (p.Address || ('Property ' + p.ID)) : '(property not found)', owner_id: p ? String(p.Owner_ID || '') : '' });
-    if (p && p.Owner_ID) fOwners.set(String(p.Owner_ID), { id: String(p.Owner_ID), name: ownerName(ownerBy.get(String(p.Owner_ID))) || ('Owner ' + p.Owner_ID) });
+    if (p && p.Owner_ID) ownerIds.add(String(p.Owner_ID));
     if (propertyId && String(r.Property_ID) !== propertyId) continue;
     if (ownerId && !(p && String(p.Owner_ID || '') === ownerId)) continue;
     if (!p) orphans++;
