@@ -6110,7 +6110,7 @@ function assetOutlookFilters() {
   var oSel = document.getElementById('asset-outlook-owner'), pSel = document.getElementById('asset-outlook-prop');
   if (!oSel || !pSel) return;
   var curO = res.owner_id || '', curP = res.property_id || '';
-  oSel.innerHTML = '<option value="">All owners</option>' + safeArray(f.owners).map(function(o) { return '<option value="' + esc(o.id) + '"' + (o.id === curO ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('');
+  oSel.innerHTML = '<option value="">All owners</option>' + safeArray(f.owner_ids).map(function(id) { return { id: id, name: assetOwnerName(id) }; }).sort(function(a, b) { return a.name.localeCompare(b.name); }).map(function(o) { return '<option value="' + esc(o.id) + '"' + (o.id === curO ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('');
   pSel.innerHTML = '<option value="">All properties</option>' + safeArray(f.properties).filter(function(p) { return !curO || p.owner_id === curO; }).map(function(p) { return '<option value="' + esc(p.id) + '"' + (p.id === curP ? ' selected' : '') + '>' + esc(p.address) + '</option>'; }).join('');
 }
 function assetOutlookLifeEditorHTML(life) {
