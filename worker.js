@@ -1886,6 +1886,20 @@ async function crewPublic(request, env, url) {
       pg.is_cleaner = !!r.person.str_cleaner_id;
       return json(Object.assign(pg, { today, server_time: new Date().toISOString(), warnings }));
     }
+    if (request.method === 'POST' && path === '/crew/c/visit') {   // Phase 1b part 2: guest report, "area done", "deep clean done", a recurring task's own Done
+      const pj = await safeJson(request); if (!pj.ok) return json({ ok: false, error: 'bad_json', message: 'The request could not be read.' }, 400);
+      const body = pj.body || {}, action = String(body.action || '');
+      if (!['report', 'area_done', 'task_done'].includes(action)) return json({ ok: false, error: 'bad_value', message: 'Unknown visit action.' }, 400);   // alert-undo-damage is never callable from a page
+      const r = await crewResolve(env, body.k, true); if (!r) return CREW_BAD_LINK();
+      const siteId = String(body.site_id || '');
+      const info = await crewCall(env, 'internal', '/internal/site-info', { person_id: r.person.id, site_id: siteId }); if (info.ok === false) return crewOut(info);
+      const today = inspEtDate(Date.now()), sp = await crewSitePlan(env, r, info.str_property, info.role, r.person.str_cleaner_id, today, { feed: null, warnings: [] });
+      const j = await crewCall(env, 'internal', '/internal/visit', { person_id: r.person.id, site_id: siteId, action, today, plan: sp.plan, rating: body.rating, damage: body.damage, damage_note: body.damage_note, area_id: body.area_id, deep: body.deep === true, task_id: body.task_id });
+      if (j.ok === false) return crewOut(j);
+      if (j.damage_alert) { j.texted = await crewDamageAlert(env, r.person.id, siteId, j.damage_alert); delete j.damage_alert; }
+      return crewOut(j);
+    }
+    if (request.method === 'POST' && (path === '/crew/c/upload/intent' || path === '/crew/c/create-upload-session' || path === '/crew/c/upload/attach')) return await crewPhotoRoute(request, env, path);
     if (request.method === 'POST' && path === '/crew/c/stock') {   // Phase 1b: a count or "refilled from backup" tap
       const pj = await safeJson(request); if (!pj.ok) return json({ ok: false, error: 'bad_json', message: 'The request could not be read.' }, 400);
       const body = pj.body || {};
