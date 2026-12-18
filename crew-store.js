@@ -205,10 +205,11 @@ export class CrewStore {
     return this.fail('unknown_route', 'Unknown crew route.', 404);
   }
 
-  page(personId) {
+  page(personId, today) {
     const p = this.person(personId); if (!p || !p.active) this.fail('bad_link', 'This link is not valid any more. Ask Brett for a new one.', 404);
     const now = Date.now();
-    const asg = this.q('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1 ORDER BY s.sort, s.name', personId);
+    today = validDate(today) ? today : etDate(now);
+    const asg = this.q('SELECT a.site_id, a.role, a.code_access, s.name, s.short, s.str_property, s.work_day_note, s.deep_people FROM assignments a JOIN sites s ON s.id = a.site_id WHERE a.person_id = ? AND s.active = 1 ORDER BY s.sort, s.name', personId);
     const sites = asg.map(a => ({
       id: a.site_id, name: a.name, short: a.short || a.name, role: a.role, str_property: a.str_property || '', work_day_note: a.work_day_note || '',
       codes: p.codes_off ? 'off' : (a.code_access || 'never'),
