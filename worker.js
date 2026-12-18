@@ -29955,6 +29955,8 @@ function queueStagePlan(row, req, ctx) {
     if (!c.admin) {
       if (!QUEUE_TOKEN_TO.includes(to)) return bad(403, "only Brett can move a row to '" + to + "'");
       if (!QUEUE_TOKEN_FROM.includes(from)) return bad(403, "this row is in '" + from + "': only Brett can move it out of review, snoozed, done or dropped");
+      // A row filed from an open PR was never approved by Brett: a token may not push it into the build lane.
+      if ((String(row.Filed_By || '').trim() === 'pr-scout' || (String(row.Kind || '').trim().toLowerCase() === 'pr' && !String(row.Approved_By || '').trim())) && ['approved', 'queued', 'building', 'review', 'snoozed'].includes(to)) return bad(403, "this row was filed from an open PR and Brett has not approved it: only Brett can move it to '" + to + "'");
       if (from === 'blocked' && to !== 'blocked' && String(row.Blocked_On || 'brett').toLowerCase() === 'brett') return bad(403, 'this row is blocked on Brett: only Brett can unblock it');
     }
     if (QUEUE_SHIPPED_STAGES.includes(to)) {
