@@ -56644,11 +56644,10 @@ async function assetOutlook(env, url, now) {
     warnings.push('Ignored ' + life.bad.length + ' expected-life entr' + (life.bad.length === 1 ? 'y' : 'ies') + ' in the setting "' + ASSET_LIFE_CONFIG_KEY + '": ' + life.bad.join(' | ') + '. Use kind:low-high, like refrigerator:9-13.');
     await assetTelemetry(env, '/assets/outlook', false, 'bad_life_config: ' + life.bad.join(' | '));
   }
-  const propBy = new Map((props || []).map(p => [String(p.ID), p])), ownerBy = new Map((owners || []).map(o => [String(o.ID), o]));
+  const propBy = new Map((props || []).map(p => [String(p.ID), p]));
   const unitBy = new Map((units || []).map(u => [String(u.ID), u]));
-  const ownerName = o => o ? (((o.First_Name || '') + ' ' + (o.Last_Name || '')).trim() || o.Company || ('Owner ' + o.ID)) : '';
   const counts = {}; for (const b of ASSET_BANDS) counts[b] = 0;
-  const rows = [], fOwners = new Map(), fProps = new Map(); let orphans = 0, badYears = 0;
+  const rows = [], ownerIds = new Set(), fProps = new Map(); let orphans = 0, badYears = 0;
   for (const r of assets || []) {
     if (r.Active === 'FALSE') continue;
     const p = propBy.get(String(r.Property_ID));
