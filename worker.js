@@ -1940,6 +1940,70 @@ async function crewStockAlert(env, alert) {
     try { await crewCall(env, 'internal', '/internal/alert-undo', { item_id: alert.item_id }); } catch (e2) { await crewFault(env, 'stock_alert_undo', e2, 'P2'); }
   }
 }
+// A guest-damage report is a physical-world problem, so it texts Brett once (Pack decision 17; everything else about a visit waits for the 6 PM email). Returns true only
+// when the text went out. Anything else (failed, no phone, switched off): ledger P1, the store un-marks it so the next save tries again, and the page is told.
+async function crewDamageAlert(env, personId, siteId, alert) {
+  let why = '';
+  try {
+    const cfg = await fetchConfig(env), link = 'Crew admin: ' + PORTAL_BASE + '/crew-admin.html';
+    const sent = await strSendBrett(env, cfg, 'Crew: damage reported', String(alert.text).slice(0, 230) + ' ' + link, [alert.text, link], true);
+    const log = sent && Array.isArray(sent.log) ? sent.log.map(String) : [];
+    if (!log.some(x => x === 'sms: ok')) why = log.filter(x => /^sms/.test(x)).join('; ') || 'no text was sent';
+  } catch (e) { why = String((e && e.message) || e).slice(0, 200); }
+  if (!why) return true;
+  await crewFault(env, 'damage_alert', new Error('The damage text to Brett did not go out (' + why + ')'), 'P1');
+  try { await crewCall(env, 'internal', '/internal/visit', { person_id: personId, site_id: siteId, action: 'alert-undo-damage', visit_id: alert.visit_id }); } catch (e2) { await crewFault(env, 'damage_alert_undo', e2, 'P2'); }
+  return false;
+}
+// Visit photos. The crew page has no Hub login, so these three routes sit under /crew/c/ and check the person's own link like every crew route. The answers use the shapes
+// rc-upload-queue.js expects (intent_id / upload_url / status). A refusal answers 4xx (the queue stops retrying and shows it); a Drive or store fault answers 5xx (retried).
+const CREW_PHOTO_MAX = 15 * 1024 * 1024;
+const crewPhotoNo = (status, code, message) => json({ ok: false, success: false, error: message, code, message }, status);
+async function crewPhotoRoute(request, env, path) {
+  const pj = await safeJson(request); if (!pj.ok) return crewPhotoNo(400, 'bad_json', 'The request could not be read.');
+  const body = pj.body || {};
+  const r = await crewResolve(env, body.k, false); if (!r) return CREW_BAD_LINK();
+  const siteId = String(body.site_id || ''), today = inspEtDate(Date.now());
+  const visitId = String(body.record_id || body.wo_id || '');
+  const fromStore = (j) => crewPhotoNo(j.__status || 400, (j.__status === 403 ? 'crew_scope_denied' : (j.error || 'crew_error')), String(j.message || j.error || 'The photo was not accepted.'));
+  let step = 'start';
+  try {
+    if (path === '/crew/c/upload/intent') {
+      if (body.record_type !== 'crew_visit') return crewPhotoNo(403, 'crew_scope_denied', 'Photos on this page only go on today’s visit.');
+      if (!/^image\//i.test(String(body.mime_type || ''))) return crewPhotoNo(415, 'bad_type', 'Only photos can be added here.');
+      const size = Number(body.size); if (!(size > 0)) return crewPhotoNo(400, 'bad_size', 'That photo looks empty.');
+      if (size > CREW_PHOTO_MAX) return crewPhotoNo(413, 'too_big', 'That photo is bigger than 15 MB.');
+      step = 'intent';
+      const j = await crewCall(env, 'internal', '/internal/photo-intent', { person_id: r.person.id, site_id: siteId, today, client_row_id: body.client_row_id, visit_id: visitId, file_name: body.file_name });
+      return j.ok === false ? fromStore(j) : crewOut(j);
+    }
+    if (path === '/crew/c/upload/attach') {
+      step = 'attach';
+      const j = await crewCall(env, 'internal', '/internal/photo-attach', { person_id: r.person.id, site_id: siteId, client_row_id: body.client_row_id, file_id: body.file_id });
+      return j.ok === false ? fromStore(j) : crewOut(j);
+    }
+    // create-upload-session: a Drive resumable session in Crew photos / <place> / <visit date>. The folder is always worked out here, never taken from the page.
+    if (!/^image\//i.test(String(body.mime_type || ''))) return crewPhotoNo(415, 'bad_type', 'Only photos can be added here.');
+    step = 'name';
+    const nm = await crewCall(env, 'internal', '/internal/photo-name', { person_id: r.person.id, site_id: siteId, today, visit_id: visitId });
+    if (nm.ok === false) return fromStore(nm);
+    const root = env.DRIVE_PROPERTIES_ROOT; if (!root) throw new Error('DRIVE_PROPERTIES_ROOT is not set on this Worker');
+    step = 'drive_token'; const token = await getAccessToken(env);
+    const folderOf = async (name, parent) => { const f = await findOrCreateFolder(token, name, parent, parent === root ? root : undefined); if (!f || !f.id) throw new Error('Drive would not give the folder "' + name + '"' + (f && f.error ? ': ' + (f.error.message || JSON.stringify(f.error)).slice(0, 120) : '')); return f; };
+    step = 'folder_crew'; const top = await folderOf('Crew photos', root);
+    step = 'folder_site'; const siteF = await folderOf(nm.site_name, top.id);
+    step = 'folder_day'; const dayF = await folderOf(nm.date, siteF.id);
+    const mime = String(body.mime_type).toLowerCase().split(';')[0], ext = ({ 'image/png': 'png', 'image/heic': 'heic', 'image/heif': 'heif', 'image/webp': 'webp', 'image/gif': 'gif' })[mime] || 'jpg';
+    const driveName = nm.date + ' ' + nm.first + ' ' + nm.n + '.' + ext, origin = /^https:\/\/[a-z0-9.-]+$/i.test(String(body.origin || '')) ? body.origin : 'https://ridge-co.github.io';
+    step = 'drive_session';
+    const resp = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'X-Upload-Content-Type': mime, Origin: origin }, body: JSON.stringify({ name: driveName, parents: [dayF.id] }) });
+    const uploadUrl = resp.headers.get('Location'); if (!uploadUrl) throw new Error('Drive did not return an upload address (HTTP ' + resp.status + ')');
+    return json({ ok: true, success: true, upload_url: uploadUrl, wo_folder_id: dayF.id, wo_folder_url: dayF.webViewLink || '', file_name: String(body.file_name || driveName), drive_name: driveName });
+  } catch (e) {
+    const msg = await crewFault(env, 'photo_' + step, e, (e && e.code) === 'crew_store_missing' ? 'P1' : 'P2');
+    return crewPhotoNo((e && e.status) || 500, 'crew_photo_fault', 'The photo step "' + step + '" failed and Brett has been told: ' + msg.slice(0, 120));
+  }
+}
 // Red items -> the site's shopping list in the Tasks app (Pack decision 27): one task per red spell. Runs inside the 6 PM job. The Tasks store is called
 // directly as the agent (the Worker itself; no outside token). If the list does not exist yet the task goes in with no list and the summary says so.
 async function crewPushShopping(env) {
