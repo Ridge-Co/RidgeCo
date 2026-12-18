@@ -50202,7 +50202,7 @@ async function strSystemAlert(env, kind, message) {
 async function strSendBrett(env, cfg, subject, smsText, htmlLines, smsOk) {
   const log = []; let ok = false;
   if (smsOk !== false) {
-    try { if (!cfg.admin_phone) log.push('sms: no admin_phone configured'); else { const r = await sendSMS(env, cfg.admin_phone, String(smsText).slice(0, 320)); if (r && r.error) log.push('sms: FAILED ' + r.error); else if (r && r.skipped) log.push('sms: skipped (' + r.reason + ')'); else { log.push('sms: ok'); ok = true; } } } catch (e) { log.push('sms: FAILED ' + e.message); }
+    try { if (!cfg.admin_phone) log.push('sms: no admin_phone configured'); else { const r = await sendSMS(env, cfg.admin_phone, String(smsText).slice(0, 320)); const bad = sendFailure(r); if (bad) log.push('sms: FAILED ' + bad); else if (r && r.skipped) log.push('sms: skipped (' + r.reason + ')'); else { log.push('sms: ok'); ok = true; } } } catch (e) { log.push('sms: FAILED ' + e.message); }
   } else log.push('sms: held (quiet hours)');
   try {
     const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
