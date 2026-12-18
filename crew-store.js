@@ -176,7 +176,7 @@ export class CrewStore {
       const p = this.one('SELECT crew_page_on, active FROM people WHERE str_cleaner_id = ?', String(b.str_cleaner_id || ''));
       return { ok: true, crew_page_on: !!(p && p.active && p.crew_page_on) };
     }
-    if (op === 'page') return this.page(String(b.person_id || ''));
+    if (op === 'page') return this.page(String(b.person_id || ''), b.today);
     if (op === 'set-pin') return this.setPin(String(b.person_id || ''), b.pin);
     if (op === 'codes') return this.codes(String(b.person_id || ''), String(b.site_id || ''), b.pin, !!b.scheduled_today);
     if (op === 'log-event') { this.event(clip(b.kind, 40) || 'note', { site_id: clip(b.site_id, 60), person_id: clip(b.person_id, 60), text: b.text }); return { ok: true }; }
