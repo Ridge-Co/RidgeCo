@@ -28912,6 +28912,11 @@ function buildStartBuildRoutineText(items, opsQueueToken) {
 function validateScoutSubmitItems(items) {
   if (!Array.isArray(items) || !items.length) return { ok: false, error: 'items required' };
   if (items.length > 20) return { ok: false, error: 'too many at once (max 20)' };
+  for (const it of items) {   // Queue v3 (C): kinds this route can file; a PR row needs a real PR number
+    const k = String((it && it.kind) || '').toLowerCase();
+    if (k && !['proposal', 'brief', 'plan', 'pr'].includes(k)) return { ok: false, error: 'kind must be proposal, brief, plan or pr' };
+    if (k === 'pr' && !cleanPrNumber(it.pr_number)) return { ok: false, error: 'kind pr needs pr_number (a positive integer)' };
+  }
   return { ok: true };
 }
 
