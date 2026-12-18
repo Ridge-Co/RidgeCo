@@ -384,8 +384,96 @@ export class CrewStore {
       const r = this.setCount(it, this.cleanCount(it, b.value), 'brett', 'admin_count', now);
       return { ok: true, alert: r.alert ? { item_id: it.id, text: 'Crew stock: ' + it.name + ' is at its reorder level.' } : null, state: this.adminState() };
     }
+    if (op === 'area/save') {
+      const st = this.site(String(b.site_id || '')); if (!st) this.fail('not_found', 'Place not found.', 404);
+      const id = this.saveArea(b, st, now);
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'task/save') {
+      const st = this.site(String(b.site_id || '')); if (!st) this.fail('not_found', 'Place not found.', 404);
+      const id = this.saveTask(b, st, now);
+      return { ok: true, id, state: this.adminState() };
+    }
+    if (op === 'area/set-deep' || op === 'task/set-done') {   // Brett fixes "last done" by hand (Dec 17: every list editable by him). Blank date = never done.
+      const isArea = op === 'area/set-deep', row = this.one('SELECT * FROM ' + (isArea ? 'areas' : 'tasks') + ' WHERE id = ?', String(b.id || '')); if (!row) this.fail('not_found', (isArea ? 'Area' : 'Task') + ' not found.', 404);
+      const date = String(b.date || '').trim(); if (date && !validDate(date)) this.fail('bad_value', 'Pick a real date.');
+      if (date && date > etDate(now)) this.fail('bad_value', 'A last-done date cannot be in the future.');
+      const ms = date ? dateToMs(date) : null;
+      if (isArea) this.run('UPDATE areas SET last_deep_clean = ?, last_deep_by = ?, updated = ? WHERE id = ?', ms, date ? 'Brett (by hand)' : null, now, row.id);
+      else this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', ms, date ? 'Brett (by hand)' : null, now, row.id);
+      this.event('admin_change', { site_id: row.site_id, text: (isArea ? 'Deep clean date for ' + row.name : 'Last done for "' + clip(row.text, 60) + '"') + ' set to ' + (date || 'never') + ' by hand.' });
+      return { ok: true, state: this.adminState() };
+    }
+    if (op === 'checklist/bulk') return this.checklistBulk(b, now);
     if (op === 'views') return { ok: true, views: this.q('SELECT v.at, v.ok, v.reason, p.name person, s.name site FROM code_views v LEFT JOIN people p ON p.id = v.person_id LEFT JOIN sites s ON s.id = v.site_id ORDER BY v.at DESC LIMIT 200') };
     return this.fail('unknown_route', 'Unknown crew admin route.', 404);
+  }
+  saveArea(b, st, now) {
+    const name = clip(b.name, 60); if (!name) this.fail('bad_value', 'An area needs a name.');
+    const id = b.id ? String(b.id) : newId('area'), ex = this.one('SELECT * FROM areas WHERE id = ?', id);
+    if (b.id && !ex) this.fail('not_found', 'Area not found.', 404);
+    if (ex && ex.site_id !== st.id) this.fail('bad_value', 'That area belongs to another place.');
+    if (this.one('SELECT id FROM areas WHERE site_id = ? AND lower(name) = lower(?) AND id != ?', st.id, name, id)) this.fail('bad_value', 'There is already an area called "' + name + '" at ' + st.name + '.');
+    const f = { sort: Number(b.sort) || 0, deep_clean: b.deep_clean ? 1 : 0, priority: b.priority ? 1 : 0, active: b.active === false ? 0 : 1 };
+    if (ex) this.run('UPDATE areas SET name = ?, sort = ?, deep_clean = ?, priority = ?, active = ?, updated = ? WHERE id = ?', name, f.sort, f.deep_clean, f.priority, f.active, now, id);
+    else this.run('INSERT INTO areas (id, site_id, name, sort, deep_clean, priority, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', id, st.id, name, f.sort, f.deep_clean, f.priority, f.active, now, now);
+    this.event('admin_change', { site_id: st.id, text: (ex ? 'Area updated: ' : 'New area: ') + name + ' at ' + st.name + '.' });
+    return id;
+  }
+  // Validates one task's fields (shared by task/save and checklist/bulk). itemId is resolved by the caller when it came in as a name.
+  taskFields(b, st, area, itemId) {
+    const text = clip(b.text, 160); if (!text) this.fail('bad_value', 'A task needs words.');
+    let cad = null;
+    if (b.cadence_days !== undefined && b.cadence_days !== null && b.cadence_days !== '') { cad = Number(b.cadence_days); if (!Number.isInteger(cad) || cad < 0 || cad > CADENCE_MAX) this.fail('bad_value', '"How often" must be a whole number of days from 0 to ' + CADENCE_MAX + ' (0 or blank = every visit): ' + text + '.'); if (cad === 0) cad = null; }
+    const who = b.who === undefined || b.who === null || b.who === '' ? 'anyone' : String(b.who);
+    if (!validWho(who)) this.fail('bad_value', '"Who" is not valid for "' + text + '".');
+    if (who.startsWith('person:') && !this.one('SELECT person_id FROM assignments WHERE person_id = ? AND site_id = ?', who.slice(7), st.id)) this.fail('bad_value', 'The person for "' + text + '" is not assigned to ' + st.name + '.');
+    const never = String(b.never_role || ''); if (never && !CREW_ROLES.includes(never)) this.fail('bad_value', '"Never for" must be one of ' + CREW_ROLES.join(', ') + ' (' + text + ').');
+    if (itemId && !this.one('SELECT id FROM items WHERE id = ? AND site_id = ?', itemId, st.id)) this.fail('bad_value', 'The stock item for "' + text + '" is not at ' + st.name + '.');
+    return { text, description: clip(b.description, 600), cadence_days: cad, who, never_role: never, item_id: itemId || '' };
+  }
+  saveTask(b, st, now) {
+    const id = b.id ? String(b.id) : newId('task'), ex = this.one('SELECT * FROM tasks WHERE id = ?', id);
+    if (b.id && !ex) this.fail('not_found', 'Task not found.', 404);
+    if (ex && ex.site_id !== st.id) this.fail('bad_value', 'That task belongs to another place.');
+    const area = this.one('SELECT * FROM areas WHERE id = ? AND site_id = ?', String(b.area_id || ''), st.id); if (!area) this.fail('bad_value', 'Pick an area at ' + st.name + ' for this task.');
+    const f = this.taskFields(b, st, area, clip(b.item_id, 60)), sort = Number(b.sort) || 0, active = b.active === false ? 0 : 1;
+    if (ex) this.run('UPDATE tasks SET area_id = ?, text = ?, description = ?, cadence_days = ?, who = ?, never_role = ?, item_id = ?, sort = ?, active = ?, updated = ? WHERE id = ?', area.id, f.text, f.description, f.cadence_days, f.who, f.never_role, f.item_id, sort, active, now, id);
+    else this.run('INSERT INTO tasks (id, site_id, area_id, text, description, cadence_days, who, never_role, item_id, sort, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', id, st.id, area.id, f.text, f.description, f.cadence_days, f.who, f.never_role, f.item_id, sort, active, now, now);
+    this.event('admin_change', { site_id: st.id, text: (ex ? 'Task updated: ' : 'New task: ') + clip(f.text, 80) + ' (' + area.name + ', ' + st.name + ').' });
+    return id;
+  }
+  // Seeding and big edits (Claude's seed file, Brett's paste). Same area name (any case) = update; same task text in the same area = update. Item names are resolved
+  // on this place's stock list; a name that does not resolve is reported back (and the task is still saved, with no link), never dropped quietly. Never deletes.
+  checklistBulk(b, now) {
+    const st = this.site(String(b.site_id || '')); if (!st) this.fail('not_found', 'Place not found.', 404);
+    const list = Array.isArray(b.areas) ? b.areas : [];
+    const total = list.reduce((n, x) => n + (Array.isArray(x && x.tasks) ? x.tasks.length : 0), 0);
+    if (!list.length || list.length > 40 || total > 600) this.fail('bad_value', 'Send between 1 and 40 areas and at most 600 tasks.');
+    const out = { added_areas: 0, updated_areas: 0, added_tasks: 0, updated_tasks: 0, unresolved: [] };
+    this.tx(() => list.forEach((ar, ai) => {
+      const name = clip(ar && ar.name, 60); if (!name) this.fail('bad_value', 'Every area needs a name.');
+      const ex = this.one('SELECT * FROM areas WHERE site_id = ? AND lower(name) = lower(?)', st.id, name);
+      const has = k => Object.prototype.hasOwnProperty.call(ar, k);
+      const areaId = this.saveAreaBulk(ex, st, name, { sort: has('sort') ? Number(ar.sort) || 0 : (ex ? ex.sort : ai + 1), deep_clean: has('deep_clean') ? !!ar.deep_clean : (ex ? !!ex.deep_clean : false), priority: has('priority') ? !!ar.priority : (ex ? !!ex.priority : false) }, now);
+      out[ex ? 'updated_areas' : 'added_areas']++;
+      (Array.isArray(ar.tasks) ? ar.tasks : []).forEach((tk, ti) => {
+        const text = clip(tk && tk.text, 160); if (!text) this.fail('bad_value', 'Every task in ' + name + ' needs words.');
+        let itemId = '';
+        if (tk.item_name) { const it = this.one('SELECT id FROM items WHERE site_id = ? AND lower(name) = lower(?)', st.id, String(tk.item_name).trim()); if (it) itemId = it.id; else out.unresolved.push({ area: name, task: text, item_name: String(tk.item_name) }); }
+        const tex = this.one('SELECT * FROM tasks WHERE area_id = ? AND lower(text) = lower(?)', areaId, text);
+        const hasT = k => tex && !Object.prototype.hasOwnProperty.call(tk, k);   // an update keeps whatever the file did not mention
+        const f = this.taskFields({ text, description: hasT('description') ? tex.description : tk.description, cadence_days: hasT('cadence_days') ? tex.cadence_days : tk.cadence_days, who: hasT('who') ? tex.who : tk.who, never_role: hasT('never_role') ? tex.never_role : tk.never_role }, st, null, tk.item_name ? itemId : (tex ? tex.item_id : ''));
+        if (tex) { this.run('UPDATE tasks SET text = ?, description = ?, cadence_days = ?, who = ?, never_role = ?, item_id = ?, sort = ?, updated = ? WHERE id = ?', f.text, f.description, f.cadence_days, f.who, f.never_role, f.item_id, Object.prototype.hasOwnProperty.call(tk, 'sort') ? Number(tk.sort) || 0 : tex.sort, now, tex.id); out.updated_tasks++; }
+        else { this.run('INSERT INTO tasks (id, site_id, area_id, text, description, cadence_days, who, never_role, item_id, sort, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)', newId('task'), st.id, areaId, f.text, f.description, f.cadence_days, f.who, f.never_role, f.item_id, Object.prototype.hasOwnProperty.call(tk, 'sort') ? Number(tk.sort) || 0 : ti + 1, now, now); out.added_tasks++; }
+      });
+    }));
+    this.event('admin_change', { site_id: st.id, text: 'Checklist for ' + st.name + ': ' + out.added_areas + ' areas added, ' + out.updated_areas + ' updated; ' + out.added_tasks + ' tasks added, ' + out.updated_tasks + ' updated' + (out.unresolved.length ? '; ' + out.unresolved.length + ' stock-item names did not match' : '') + '.' });
+    return Object.assign({ ok: true }, out, { state: this.adminState() });
+  }
+  saveAreaBulk(ex, st, name, f, now) {
+    if (ex) { this.run('UPDATE areas SET sort = ?, deep_clean = ?, priority = ?, updated = ? WHERE id = ?', f.sort, f.deep_clean ? 1 : 0, f.priority ? 1 : 0, now, ex.id); return ex.id; }
+    const id = newId('area'); this.run('INSERT INTO areas (id, site_id, name, sort, deep_clean, priority, active, created, updated) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)', id, st.id, name, f.sort, f.deep_clean ? 1 : 0, f.priority ? 1 : 0, now, now); return id;
   }
   amountText(it) {
     if (it.count == null) return 'not counted yet';
