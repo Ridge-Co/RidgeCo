@@ -2608,7 +2608,7 @@ function toggleNav(force) {
 function navLabelFor(name) {
   var b = Array.prototype.find.call(document.querySelectorAll('.nav-btn'), function(x){ return (x.getAttribute('onclick') || '').indexOf("showPage('" + name + "'") !== -1; });
   if (b) return (b.childNodes[0] && b.childNodes[0].textContent || b.textContent).trim();
-  var names = { 'portals': 'PORTALS', 'messaging': 'MESSAGING', 'vendor-performance': 'VENDOR PERFORMANCE', 'vendor-onboarding': 'VENDOR ONBOARDING', 'qb-map': 'QB MAPPING', 'qb-send': 'SEND TO QB', 'invoices': 'INVOICES' };
+  var names = { 'portals': 'PORTALS', 'messaging': 'MESSAGING', 'vendor-performance': 'VENDOR PERFORMANCE', 'vendor-onboarding': 'VENDOR ONBOARDING', 'asset-outlook': 'REPLACEMENT OUTLOOK', 'qb-map': 'QB MAPPING', 'qb-send': 'SEND TO QB', 'invoices': 'INVOICES' };
   return names[name] || String(name || '').toUpperCase().replace(/-/g, ' ');
 }
 // True for the browser-side "could not reach the server" messages: Chrome "Failed to fetch",
