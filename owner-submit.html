@@ -377,6 +377,7 @@ function submitRequest() {
       document.getElementById('wo-ref').textContent = woId;
       document.getElementById('form-screen').style.display = 'none';
       document.getElementById('success-screen').style.display = 'block';
+      if (window.rcDraftClear) window.rcDraftClear('form-screen'); // saved: the draft is no longer unsaved work
     });
   })
   .catch(function(e) {
