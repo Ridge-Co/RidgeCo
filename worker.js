@@ -29918,6 +29918,8 @@ function queueStagePlan(row, req, ctx) {
         : (!pj.main_shas || typeof pj.main_shas !== 'object') ? 'main_shas (file to commit)'
         : (typeof pj.at !== 'string' || !Number.isFinite(Date.parse(pj.at))) ? 'at (a date and time)' : '';
       if (shapeErr) return bad(400, 'pr_verdict must be { verdict, reason, head, files, main_shas, at }: bad ' + shapeErr);
+      pj.by = String(c.actor || 'unknown').toLowerCase();   // the Worker records who wrote the verdict, from the credential; whatever the caller sent is overwritten
+      pv = JSON.stringify(pj);
     }
     if (pv.length > 4000) return bad(400, 'pr_verdict is too long (4000 characters at most)');
     if (String(row.PR_Verdict || '') !== pv) { fields.PR_Verdict = pv; notes.push('pr_verdict ' + (pv ? 'set' : 'cleared')); }
