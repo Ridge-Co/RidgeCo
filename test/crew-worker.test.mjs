@@ -2,7 +2,7 @@
 // Proves: a cleaner's existing cleaning link opens the crew page only once Brett has set them up; a helper link works; codes need the PIN and never ride
 // in the page; a portal session cannot reach /crew/admin; a rotated cleaning link stops opening the crew page; the old cleaner page only forwards when
 // the person's switch is ON; the 6 PM summary emails Brett once and then stays quiet. Invented data only.
-import { worker, env as worldEnv, SECRET, tab, outbound } from './_demo-world.mjs';
+import { worker, env as worldEnv, SECRET, tab, outbound, twilioPosts } from './_demo-world.mjs';
 import { CrewStore } from '../worker.js';
 import { makeState } from './_tasks-sql-shim.mjs';
 import fs from 'fs';
@@ -10,7 +10,12 @@ import crypto from 'node:crypto';
 let pass = 0, fail = 0; const t = (n, c, x) => { if (c) pass++; else { fail++; console.log('FAIL:', n, x === undefined ? '' : JSON.stringify(x).slice(0, 400)); } };
 const store = new CrewStore(makeState(), {});
 const ns = { idFromName: (n) => n, get: () => ({ fetch: (url, init) => store.fetch(new Request(url, init)) }) };
-const env = Object.assign({}, worldEnv, { CREW_STORE: ns });
+// A stand-in Tasks store: the first add into a list says the list does not exist (the summary must still get the item in, with no list).
+const taskAdds = []; let listExists = false;
+const tasksNs = { idFromName: (n) => n, get: () => ({ fetch: async (url, init) => { const b = JSON.parse(init.body || '{}'); taskAdds.push({ url, mode: new Headers(init.headers).get('X-Tasks-Mode'), b });
+  if (b.list && !listExists) return new Response(JSON.stringify({ ok: false, error: 'no list named ' + b.list }), { status: 400 });
+  return new Response(JSON.stringify({ ok: true, id: 'TASK' + taskAdds.length }), { status: 200 }); } }) };
+const env = Object.assign({}, worldEnv, { CREW_STORE: ns, TASKS_STORE: tasksNs });
 const BASE = 'https://maintenance-hub.brett-2f8.workers.dev';
 const go = async (e, method, path, { headers = {}, body } = {}) => {
   const res = await worker.fetch(new Request(BASE + path, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined }), e, { waitUntil() {} });
@@ -75,6 +80,25 @@ t('crew store missing -> old page still works and does not forward', noStore.sta
 const cleanerHtml = fs.readFileSync(new URL('../cleaner.html', import.meta.url), 'utf8');
 t('cleaner.html forwards only on crew_page, and never with ?stay=1', /crew_page/.test(cleanerHtml) && /stay/.test(cleanerHtml) && /crew\/\?k=/.test(cleanerHtml));
 
+// 6b. stock (Phase 1b): a tap goes through the link check; a critical item turning red texts Brett once; red items reach the shopping list once
+await admin('POST', 'location/save', { site_id: cabin, name: 'Cleaning closet', kind: 'other', contents: 'Bin 3' });
+const seeded = await admin('POST', 'item/bulk', { site_id: cabin, items: [{ name: 'Toilet paper', unit_label: 'rolls', reorder_at: 6, full: 18, critical: true, restock: '3 fresh rolls in each bathroom TP basket', backup: 'Cleaning closet' }, { name: 'Test sugar', reorder_at: 1, full: 3 }] });
+t('items seeded through the Worker', seeded.status === 200 && seeded.j.added === 2, seeded.j);
+const tpId = seeded.j.state.items.find(i => i.name === 'Toilet paper').id, sugarId = seeded.j.state.items.find(i => i.name === 'Test sugar').id;
+const pg2 = await go(env, 'GET', '/crew/c/page?k=' + ANN_TOKEN);
+t('page carries the item with its restock standard', pg2.j.sites[0].items.some(i => i.name === 'Toilet paper' && /3 fresh rolls/.test(i.restock)));
+t('stock tap with a made-up link refused', (await go(env, 'POST', '/crew/c/stock', { body: { k: 'nopeNopeNopeNopeNopeNopeNope', site_id: cabin, item_id: tpId, action: 'count', value: 3 } })).status === 404);
+const tw0 = twilioPosts().length;
+const c1 = await go(env, 'POST', '/crew/c/stock', { body: { k: ANN_TOKEN, site_id: cabin, item_id: tpId, action: 'count', value: 7 } });
+t('count 7 saved, not red, no text', c1.status === 200 && c1.j.item.count === 7 && !c1.j.item.red && twilioPosts().length === tw0, c1.j);
+const c2 = await go(env, 'POST', '/crew/c/stock', { body: { k: ANN_TOKEN, site_id: cabin, item_id: tpId, action: 'refill' } });
+t('refill -> 6 -> red -> ONE text to Brett', c2.j.item.count === 6 && c2.j.item.red && twilioPosts().length === tw0 + 1 && /Toilet paper/.test(decodeURIComponent(twilioPosts().slice(-1)[0].body.replace(/\+/g, ' '))), c2.j);
+t('the alert text is not sent back to the phone', !('alert' in c2.j));
+await go(env, 'POST', '/crew/c/stock', { body: { k: ANN_TOKEN, site_id: cabin, item_id: tpId, action: 'refill' } });
+t('still red -> no second text', twilioPosts().length === tw0 + 1);
+await go(env, 'POST', '/crew/c/stock', { body: { k: ANN_TOKEN, site_id: cabin, item_id: sugarId, action: 'count', value: 0 } });
+t('a non-critical item going red sends no text', twilioPosts().length === tw0 + 1);
+
 // 7. a rotated cleaning link stops opening the crew page
 await go(env, 'POST', '/str/admin/cleaner/new-link', { headers: { 'X-Auth-Token': SECRET }, body: { id: 'C1' } });
 t('old cleaning link no longer opens the crew page', (await go(env, 'GET', '/crew/c/page?k=' + ANN_TOKEN)).status === 404);
@@ -93,7 +117,10 @@ t('summary emailed Brett once', sendsAfter1.length === before + 1 && /To: brett@
 t('summary names the code view, never the code', /opened the codes|Codes viewed/i.test(mime) || /Q29kZXMgdmlld2Vk/.test(mime), mime.slice(0, 300));
 t('summary never carries a code', !mime.includes('TEST-731'));
 await go(env, 'POST', '/cron/run', { headers: { 'X-Auth-Token': SECRET }, body: { only: 'crew_daily_summary', force: true } });
+t('red items went to the Tasks store as the agent, once each', taskAdds.filter(a => /\/tasks\/agent\/add$/.test(a.url) && a.mode === 'agent' && !a.b.list).length === 2 && taskAdds.some(a => a.b.title === 'Test Cabin Shopping: Toilet paper (critical)' || /Shopping: Toilet paper/.test(a.b.title)), taskAdds);
+t('summary says the shopping list is missing and lists Reorder', /Reorder/.test(mime) || /UmVvcmRlcg/.test(mime), mime.slice(0, 200));
 t('second run with nothing new sends nothing', outbound.filter(o => /gmail\.googleapis\.com.*messages\/send/.test(o.url)).length === before + 1);
+t('second run adds no shopping tasks', taskAdds.filter(a => /\/tasks\/agent\/add$/.test(a.url)).length === 4);
 
 console.log(`crew-worker: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

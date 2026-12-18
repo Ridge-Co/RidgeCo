@@ -1,0 +1,11 @@
+diff --git a/worker.js b/worker.js
+index 71f48d5b..a95b4c2d 100644
+--- a/worker.js
++++ b/worker.js
+@@ -1326,6 +1326,8 @@ const _hubWorkerCore = {
++        if (path === '/scope/return-to-wo')       return await scopeReturnToWO(env, body);
++    await ensureColumns(env, 'Estimates', ['Converted_Scope_ID', 'Converted_Date', 'Needs_Info_Date', 'Approved_By', 'Approved_Date', 'Approval_Note']);
++    await ensureColumns(env, 'Work_Orders', ['Scope_ID', 'Approval_Stage', 'Estimate_Revised']);
++    await ensureColumns(env, 'Scopes', ['Approval_Stage', 'Link_Rev']);
++      const r = await notifyVendorTemplated(env, 'vendor_estimate_needs_info', woId, latest.Vendor_ID || wo.Vendor_ID);
++  if (path === '/scope/return-to-wo') {

@@ -104,13 +104,14 @@ function siteName(id){ var s = (D.sites || []).find(function(x){ return x.id ===
 function strName(id){ var c = (D.str_cleaners || []).find(function(x){ return String(x.id) === String(id); }); return c ? c.name : 'cleaner #' + id; }
 
 function render(){
-  var tabs = [['people', 'People'], ['sites', 'Places'], ['info', 'Where things are + codes'], ['log', 'Code views']];
+  var tabs = [['people', 'People'], ['sites', 'Places'], ['info', 'Where things are + codes'], ['stock', 'Stock + reorder'], ['log', 'Code views']];
   $('tabs').innerHTML = tabs.map(function(x){ return '<button class="rc-btn rc-btn--secondary" data-tab="' + x[0] + '" aria-pressed="' + (TAB === x[0]) + '">' + esc(x[1]) + '</button>'; }).join('');
   var h = '';
   if (D.str_error) h += '<div class="card rc-error">' + esc(D.str_error) + '</div>';
   if (TAB === 'people') h += renderPeople();
   else if (TAB === 'sites') h += renderSites();
   else if (TAB === 'info') h += renderInfo();
+  else if (TAB === 'stock') h += renderStock();
   else { h += '<div class="card rc-loading">Loading the code-view log…</div>'; loadLog(); }
   $('view').innerHTML = h;
 }
@@ -140,7 +141,7 @@ function field(id, label, value, opts){
   opts = opts || {};
   var inner = opts.options ? '<select id="' + id + '">' + opts.options.map(function(o){ return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(value == null ? '' : value) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>'
     : opts.multiline ? '<textarea id="' + id + '" rows="' + (opts.rows || 5) + '">' + esc(value || '') + '</textarea>'
-    : '<input id="' + id + '" type="' + (opts.type || 'text') + '" value="' + esc(value || '') + '" autocomplete="off">';
+    : '<input id="' + id + '" type="' + (opts.type || 'text') + '" value="' + esc(value == null ? '' : value) + '" autocomplete="off">';
   return '<div class="rc-field"><label for="' + id + '">' + esc(label) + '</label>' + inner + (opts.hint ? '<div class="hint">' + esc(opts.hint) + '</div>' : '') + '</div>';
 }
 function form(title, html, okLabel, save){
@@ -202,10 +203,11 @@ function siteForm(s){
   form(s.id ? 'Edit ' + s.name : 'Add a place',
     field('s-name', 'Name', s.name) + field('s-short', 'Short name (optional)', s.short) +
     '<label class="check"><input type="checkbox" id="s-str"' + (s.str_property ? ' checked' : '') + '> Linked to the cleaning schedule (the cabin)</label>' +
+    field('s-shop', 'Tasks-app list for reorders (optional)', s.shop_list, { hint: 'Red stock items are added here each evening. Blank = “' + ((s.short || s.name || 'Place') + ' Shopping') + '”.' }) +
     field('s-note', 'Work-day list (shown on “no guests since last clean” days)', s.work_day_note, { multiline: true, rows: 7, hint: 'One job per line, most important first. Until the deep-clean and task lists arrive, this is the list the crew works from.' }) +
     (s.id ? '<label class="check"><input type="checkbox" id="s-active"' + (s.active ? ' checked' : '') + '> Show this place on crew pages</label>' : ''),
     s.id ? 'Save' : 'Add place',
-    function(body){ return api('POST', '/crew/admin/site/save', { id: s.id || undefined, name: val(body, 's-name'), short: val(body, 's-short'), str_property: val(body, 's-str') ? (D.str_property || 'milam-ridge') : '', work_day_note: val(body, 's-note'), active: s.id ? val(body, 's-active') : true }).then(function(j){ after(j, 'Saved.'); }); });
+    function(body){ return api('POST', '/crew/admin/site/save', { id: s.id || undefined, name: val(body, 's-name'), short: val(body, 's-short'), str_property: val(body, 's-str') ? (D.str_property || 'milam-ridge') : '', work_day_note: val(body, 's-note'), shop_list: val(body, 's-shop'), active: s.id ? val(body, 's-active') : true }).then(function(j){ after(j, 'Saved.'); }); });
 }
 
 // ── Where things are + codes ──
@@ -250,6 +252,75 @@ function bulkForm(){
     function(body){ return api('POST', '/crew/admin/location/bulk', { site_id: SITE, text: val(body, 'b-text') }).then(function(j){ after(j, j.added + ' added, ' + j.updated + ' updated.'); }); });
 }
 
+// ── Stock + reorder (Phase 1b). One record per item ties together: where it's used and the restock standard, the backup and overstock spots, when to
+// reorder, the stores and the live count. Whatever is written here is what the crew page shows and searches.
+var ST_LABEL = { full: 'Full', almost: 'Almost full', low: 'Getting low', reorder: 'Reorder', empty: 'Out', unknown: 'Not counted yet' };
+var ST_CHIP = { full: 'paid', almost: 'done', low: 'hold', reorder: 'declined', empty: 'declined', unknown: 'cancelled' };
+var LV_LABEL = { 1: 'Full', 0.5: 'Half', 0.25: 'Low', 0: 'Empty' };
+function locLabel(id){ var l = find('locations', id); return l ? l.name : ''; }
+function amountOf(it){ if (it.count == null) return 'not counted yet'; return it.kind === 'level' ? 'level ' + (LV_LABEL[it.count] || it.count) : it.count + (it.unit_label ? ' ' + it.unit_label : '') + ' in backup'; }
+function renderStock(){
+  if (!D.sites.length) return '<div class="card rc-empty">Add a place first (Places tab).</div>';
+  var items = (D.items || []).filter(function(i){ return i.site_id === SITE; });
+  var h = '<div class="card">' + field('pick-site', 'Place', SITE, { options: D.sites.map(function(s){ return [s.id, s.name]; }) }) +
+    '<div class="actions"><button class="rc-btn rc-btn--primary" data-act="item-new">Add a stock item</button></div></div>';
+  var order = items.filter(function(i){ return i.active && (i.red || i.one_more); });
+  if (order.length) {
+    var by = {}, keys = [];
+    order.forEach(function(i){ var st = (i.stores && i.stores[0]) ? i.stores[0].store : 'No store set'; if (!by[st]) { by[st] = []; keys.push(st); } by[st].push(i); });
+    h += '<div class="card"><h2 style="margin-top:0">To order</h2><p class="muted">Red items are on the reorder list (and the Tasks-app shopping list after 6 PM). “One more use” items will turn red next time, so add them to the same order.</p>' +
+      keys.map(function(k){ return '<h3>' + esc(k) + '</h3><ul>' + by[k].map(function(i){
+        var link = (i.stores || []).filter(function(x){ return x.store === k && x.url; })[0];
+        return '<li><b>' + esc(i.name) + '</b>: ' + esc(amountOf(i)) + (i.red ? ' <span class="rc-chip rc-chip--declined">' + esc(ST_LABEL[i.state]) + '</span>' : ' <span class="rc-chip rc-chip--cancelled">One more use</span>') +
+          (i.critical ? ' <span class="rc-chip rc-chip--declined">Critical</span>' : '') + (i.on_shop_list ? ' <span class="rc-chip rc-chip--info">On the shopping list</span>' : '') +
+          (link ? ' <a href="' + esc(link.url) + '" target="_blank" rel="noopener">Open at ' + esc(k) + '</a>' : '') + '</li>';
+      }).join('') + '</ul>'; }).join('') + '</div>';
+  }
+  if (!items.length) return h + '<div class="card rc-empty">No stock items for this place yet.</div>';
+  var noBackup = items.filter(function(i){ return i.active && !i.backup_location_id; });
+  if (noBackup.length) h += '<div class="card"><b>No backup spot set:</b> ' + esc(noBackup.map(function(i){ return i.name; }).join(', ')) + '. Set one up? Until then “out” can only mean the guest spot is empty.</div>';
+  return h + '<div class="grid2">' + items.map(function(i){
+    return '<div class="card"><h3>' + esc(i.name) + (i.active ? '' : ' (hidden)') + '</h3><div class="chips"><span class="rc-chip rc-chip--' + ST_CHIP[i.state] + '">' + esc(ST_LABEL[i.state] || i.state) + '</span>' +
+      (i.stale ? '<span class="rc-chip rc-chip--cancelled">Not checked in 2 weeks</span>' : '') + (i.critical ? '<span class="rc-chip rc-chip--declined">Critical</span>' : '') + '</div>' +
+      '<div class="muted">' + esc(amountOf(i)) + (i.kind === 'level' ? '' : ' · reorder at ' + esc(i.reorder_at) + ', full ' + esc(i.full)) + (i.counted_by ? ' · counted by ' + esc(i.counted_by) : '') + '</div>' +
+      (i.restock ? '<div class="note">Keep out for guests: ' + esc(i.restock) + '</div>' : '') +
+      '<div class="muted">' + (i.use_spot ? 'Used at: ' + esc(i.use_spot) + '<br>' : '') + 'Backup: ' + esc(locLabel(i.backup_location_id) || 'none') + (i.overstock_location_id ? ' · Overstock: ' + esc(locLabel(i.overstock_location_id)) : '') +
+      ((i.stores || []).length ? '<br>Stores: ' + esc(i.stores.map(function(x){ return x.store; }).join(', ')) : '') + '</div>' +
+      '<div class="actions"><button class="rc-btn rc-btn--secondary" data-act="item-edit" data-id="' + esc(i.id) + '">Edit</button><button class="rc-btn rc-btn--secondary" data-act="item-count" data-id="' + esc(i.id) + '">Set count</button></div></div>';
+  }).join('') + '</div>';
+}
+function itemForm(i){
+  i = i || { name: '', kind: 'count', reorder_at: 1, full: 3, stores: [], active: true, site_id: SITE };
+  var locs = [['', '(none)']].concat(D.locations.filter(function(l){ return l.site_id === (i.site_id || SITE); }).map(function(l){ return [l.id, l.name]; }));
+  form(i.id ? 'Edit ' + i.name : 'Add a stock item',
+    field('i-name', 'Name', i.name) + field('i-aliases', 'Other words people search for (optional)', i.aliases, { hint: 'e.g. TP, rolls' }) + field('i-cat', 'Group (optional)', i.category, { hint: 'e.g. Paper goods, Cleaning, Pantry, Hot tub, Outside' }) +
+    field('i-kind', 'Counted how', i.kind, { options: [['count', 'Counted (bottles, rolls, packs)'], ['level', 'Level: Full / Half / Low / Empty (firewood, kindling)']] }) +
+    field('i-unit', 'Unit (optional)', i.unit_label, { hint: 'e.g. rolls, bottles, packs' }) +
+    field('i-ro', 'Reorder when the backup is down to', i.reorder_at, { type: 'number', hint: 'For a level item use 0.25 (Low).' }) + field('i-full', 'Full is', i.full, { type: 'number', hint: 'For a level item use 1 (Full).' }) +
+    field('i-use', 'Where it’s used (optional)', i.use_spot, { hint: 'e.g. bathroom TP baskets under the sinks' }) +
+    field('i-restock', 'Keep out for guests (restock standard, optional)', i.restock, { multiline: true, rows: 2, hint: 'e.g. 3 fresh rolls in each bathroom TP basket under the sinks' }) +
+    field('i-backup', 'Backup spot', i.backup_location_id || '', { options: locs }) + field('i-over', 'Overstock spot (optional)', i.overstock_location_id || '', { options: locs }) +
+    field('i-stores', 'Stores, one per line:  Store | link (link optional)', (i.stores || []).map(function(x){ return x.store + (x.url ? ' | ' + x.url : ''); }).join('\n'), { multiline: true, rows: 3 }) +
+    field('i-notes', 'Notes for the crew (optional)', i.notes, { multiline: true, rows: 2 }) + field('i-sort', 'Order (optional)', i.sort, { type: 'number' }) +
+    '<label class="check"><input type="checkbox" id="i-crit"' + (i.critical ? ' checked' : '') + '> Critical: text me the moment it hits the reorder level</label>' +
+    (i.id ? '<label class="check"><input type="checkbox" id="i-active"' + (i.active ? ' checked' : '') + '> Show on crew pages</label>' : ''),
+    i.id ? 'Save' : 'Add item',
+    function(body){
+      return api('POST', '/crew/admin/item/save', { id: i.id || undefined, site_id: i.site_id || SITE, name: val(body, 'i-name'), aliases: val(body, 'i-aliases'), category: val(body, 'i-cat'), kind: val(body, 'i-kind'), unit_label: val(body, 'i-unit'),
+        reorder_at: val(body, 'i-ro'), full: val(body, 'i-full'), use_spot: val(body, 'i-use'), restock: val(body, 'i-restock'), backup_location_id: val(body, 'i-backup'), overstock_location_id: val(body, 'i-over'),
+        stores: val(body, 'i-stores').split('\n').map(function(l){ var p = l.split('|'); return { store: (p[0] || '').trim(), url: (p.slice(1).join('|') || '').trim() }; }).filter(function(x){ return x.store; }),
+        notes: val(body, 'i-notes'), sort: Number(val(body, 'i-sort')) || 0, critical: val(body, 'i-crit'), active: i.id ? val(body, 'i-active') : true }).then(function(j){ after(j, 'Saved.'); });
+    });
+}
+function countForm(i){
+  var html = i.kind === 'level' ? field('n-val', 'Level now', i.count == null ? 1 : i.count, { options: [[1, 'Full'], [0.5, 'Half'], [0.25, 'Low'], [0, 'Empty']] })
+    : field('n-val', 'How many in the backup now' + (i.unit_label ? ' (' + i.unit_label + ')' : ''), i.count == null ? '' : i.count, { type: 'number', hint: 'e.g. after an order arrives and is put away.' });
+  form('Count: ' + i.name, html, 'Save count', function(body){
+    var v = val(body, 'n-val'); if (v === '' || !isFinite(Number(v))) return Promise.reject(new Error('Type a number.'));
+    return api('POST', '/crew/admin/item/count', { id: i.id, value: Number(v) }).then(function(j){ after(j, 'Count saved.'); });
+  });
+}
+
 // ── Code-view log ──
 function loadLog(){
   api('GET', '/crew/admin/views').then(function(j){
@@ -277,6 +348,9 @@ document.addEventListener('click', function(ev){
   if (a === 'loc-edit') return locForm(find('locations', id));
   if (a === 'loc-bulk') return bulkForm();
   if (a === 'code') return codeForm(find('locations', id));
+  if (a === 'item-new') return itemForm(null);
+  if (a === 'item-edit') return itemForm(find('items', id));
+  if (a === 'item-count') return countForm(find('items', id));
   var p = find('people', id); if (!p) return;
   if (a === 'switch') {
     var on = !p.crew_page_on;

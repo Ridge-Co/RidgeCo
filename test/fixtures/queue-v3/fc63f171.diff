@@ -1,0 +1,9 @@
+diff --git a/worker.js b/worker.js
+index 3f8d3efe..d9506c6e 100644
+--- a/worker.js
++++ b/worker.js
+@@ -36241,0 +36242,4 @@ function classifyPaymentMethod(pay, methodsById) {
++  // "QuickBooks Payments-Bank" is a bank (ACH) payment but QuickBooks files its method under Type CREDIT_CARD, so a
++  // plain bank name must be tested BEFORE the Type check (Oct 14 bank-label fix, re-applied Dec 2 2026 as PR #281 re-cut).
++  // Names with a card word stay card.
++  else if (/\bbank\b/.test(n) && !/credit|debit|\bcard\b|visa|master ?card|amex|american express|discover|paypal/.test(n)) cls = 'ach';
