@@ -510,14 +510,14 @@ const css = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
 ok(!/max-width:\s*560px/.test(page), 'page: the fixed 560px phone column is gone');
 ok(/@media \(min-width:700px\)/.test(css) && /@media \(min-width:1101px\)/.test(css), 'page: two-column and board breakpoints exist');
 ok(!/\.chip\{[^}]*white-space:\s*nowrap/.test(css) && /\.chips\{[^}]*flex-wrap:wrap/.test(css), 'page: chips wrap');
-ok(/<option value="AUTO" selected>Decide for me<\/option>/.test(page) && !/<option value="GATED" selected>/.test(page), 'page: Approve defaults to "Decide for me", never GATED');
+ok(/<option value="SAFE" selected>Safe \(default\)<\/option>/.test(page) && !/<option value="GATED" selected>/.test(page) && !/Decide for me/.test(page) && !/risk_class:'AUTO'/.test(page), 'page: Approve defaults to Safe (queue v3, on purpose: was "Decide for me"/AUTO), never GATED');
 ok(!/start-build|startBuild|ROUTINE_|buildGo/.test(page), 'page: the Start Build / routine flow is removed');
 ok(/'\/ops-queue-stage'/.test(page) && /Queued for the next build run/.test(page), 'page: writes go to the report-back route; Build now says it is queued');
 ok(/q&&q\.truncated\) toast\(/.test(page), 'page: still warns when the queue list is cut off');
 const sizes = [...page.matchAll(/font(?:-size)?:[^;"}]*?(\d+(?:\.\d+)?)px/g)].map(m => parseFloat(m[1]));
 ok(sizes.length > 10 && Math.min(...sizes) >= 13, 'page: no text under 13px (smallest is ' + Math.min(...sizes) + 'px)');
 ok(!/anthropic|api\.claude/i.test(page), 'page: calls no Claude API');
-for (const label of ['Build now', 'Retry', 'Open PR', 'Mark live', 'Unblock', 'Back to review', 'Snooze', 'Drop', 'Pin to top']) ok(page.includes(label), 'page: has the "' + label + '" control');
+for (const label of ['Build now', 'Retry', 'Open PR', 'Mark live', 'Unblock', 'Back to review', 'Snooze', 'Close', 'Send back', 'Merge', 'Pin to top']) ok(page.includes(label), 'page: has the "' + label + '" control');
 for (const f of ['fStage', 'fRisk', 'fTag', 'fMine', 'fStuck', 'qsearch']) ok(page.includes('id="' + f + '"'), 'page: filter ' + f + ' exists');
 ok(!/catch\s*\(\s*\w*\s*\)\s*\{\s*\}/.test(page.slice(page.indexOf('<script>'))) , 'page: no empty catch blocks in the page script');
 
