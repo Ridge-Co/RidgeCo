@@ -117,16 +117,16 @@ const base = () => ({
   t('orphan property is shown, not dropped, and warned', by('7').property === '(property not found)' && b.warnings.some(x => /no longer exists/.test(x)));
   t('counts add up to the rows', Object.values(b.counts).reduce((a, c) => a + c, 0) === b.rows.length && b.count === b.rows.length);
   t('rows are ordered by band: past first, no_life last', b.rows[0].band === 'past' && ['past','soon','mid','later','unknown_age','no_life'].indexOf(b.rows[b.rows.length - 1].band) >= 4 && JSON.stringify(b.rows.map(x => ['past','soon','mid','later','unknown_age','no_life'].indexOf(x.band))) === JSON.stringify(b.rows.map(x => ['past','soon','mid','later','unknown_age','no_life'].indexOf(x.band)).sort((x, y) => x - y)), b.rows.map(x => x.band));
-  t('unit and owner names are resolved', by('1').unit === 'Unit A' && by('1').owner === 'Ann Lee' && by('1').owner_id === 'O1');
+  t('unit name is resolved and the owner comes back as an ID only (no names, phone or email)', by('1').unit === 'Unit A' && by('1').owner_id === 'O1' && !('owner' in by('1')));
   const wire = JSON.stringify(b);
   t('no serial, phone, email, price or cost leaves the endpoint', !/SECRET123|555-0100|ann@example|Serial|Phone|Email|cost|price|\$/i.test(wire.replace(/this_year/, '')), wire.match(/SECRET123|555-0100|ann@example|Serial|Phone|Email|cost|price/i));
-  t('ONE batched tab read per page load (plus one Config read)', w.h.batches.length === 1 && w.h.batches[0].join() === 'Asset_Registry,Properties,Units,Owners' && w.h.cfgReads === 1, w.h.batches);
-  t('filter lists come from all active rows', b.filters.owners.length === 2 && b.filters.properties.length === 3);
+  t('ONE batched tab read per page load (plus one Config read)', w.h.batches.length === 1 && w.h.batches[0].join() === 'Asset_Registry,Properties,Units' && w.h.cfgReads === 1, w.h.batches);
+  t('filter lists come from all active rows', b.filters.owner_ids.length === 2 && b.filters.properties.length === 3);
   t('a clean call writes one OK telemetry row', w.h.tele.length === 1 && w.h.tele[0].Success === 'TRUE' && w.h.tele[0].Skill_Or_Endpoint === '/assets/outlook', w.h.tele);
 
   const wo = world({ tabs: base() });
   const ro = (await wo.assetOutlook(wo.env, U('?owner_id=O1'), NOW)).body;
-  t('owner filter keeps only that owner\'s properties', ro.rows.every(x => x.owner_id === 'O1') && ro.rows.length === 3 && ro.filters.owners.length === 2, ro.rows.map(x => x.id));
+  t('owner filter keeps only that owner\'s properties', ro.rows.every(x => x.owner_id === 'O1') && ro.rows.length === 3 && ro.filters.owner_ids.length === 2, ro.rows.map(x => x.id));
   const rp = (await wo.assetOutlook(wo.env, U('?property_id=P2'), NOW)).body;
   t('property filter', rp.rows.map(x => x.id).sort().join() === '3,4,8');
   const rn = (await wo.assetOutlook(wo.env, U('?owner_id=NOPE'), NOW)).body;
@@ -152,7 +152,7 @@ const base = () => ({
   const w = world({ tabs });
   const r = await w.assetOutlook(w.env, U(), NOW);
   t('missing Asset_Registry tab = empty list, not an error', r.status === 200 && r.body.ok === true && r.body.rows.length === 0 && r.body.count === 0, r.body);
-  t('the empty case re-reads only the other three tabs', w.h.batches.length === 2 && w.h.batches[1].join() === 'Properties,Units,Owners', w.h.batches);
+  t('the empty case re-reads only the other two tabs', w.h.batches.length === 2 && w.h.batches[1].join() === 'Properties,Units', w.h.batches);
   const w2 = world({ tabs: base() }); w2.h.readFail = true;
   const r2 = await w2.assetRoute(w2.env, 'outlook', () => w2.assetOutlook(w2.env, U(), NOW));
   t('forced Sheets failure is a loud 500 (retry-able), never an empty "none"', r2.status === 500 && r2.body.ok === false && !('rows' in r2.body), r2.body);
@@ -171,17 +171,18 @@ const base = () => ({
   t('route is wired exactly once, as a GET', (src.match(/path === '\/assets\/outlook'/g) || []).length === 1);
   t('no assetOutlook write call (read-only)', !/assetOutlook[\s\S]{0,6000}?(addRow|updateRow|setConfigKey|sheetsRequest\(env, 'POST'|sheetsRequest\(env,'POST')/.test(grab('assetOutlook', true)));
   t('no cron / scheduler row was added for it', !/assetOutlook/.test(fs.readFileSync(new URL('../apps-script/hub-scheduler/HubScheduler.gs', import.meta.url), 'utf8')));
+  t('the outlook never reads the owner tab (the existing asset-registry PII guard still holds)', !/Owners|Phone|Email/.test(grab('assetOutlook', true).replace(/\/\/[^\n]*/g, '')));
   t('no swallowing catch in the new code', !/catch\s*\(\w*\)\s*\{\s*\}/.test(grab('assetOutlook', true)));
 }
 
 // ---- the page (real functions out of index.html, tiny DOM stub) ----
 {
-  const names = ['assetOutlookCardHTML', 'assetOutlookRender', 'assetOutlookFilters', 'assetOutlookLifeEditorHTML', 'assetOutlookLifeValue', 'assetOutlookLoad', 'assetOutlookSaveLife'];
+  const names = ['assetOwnerName', 'assetOutlookCardHTML', 'assetOutlookRender', 'assetOutlookFilters', 'assetOutlookLifeEditorHTML', 'assetOutlookLifeValue', 'assetOutlookLoad', 'assetOutlookSaveLife'];
   const els = {}; const mk = id => (els[id] = els[id] || { id, innerHTML: '', textContent: '', value: '' });
   const toasts = [], fails = [];
   const posts = [];
   let apiImpl;
-  const factory = new Function('document', 'safeArray', 'esc', 'toast', 'hubReportFailure', 'api', `
+  const factory = new Function('document', 'safeArray', 'esc', 'toast', 'hubReportFailure', 'api', 'state', 'ownerLabel', `
     var _assetOutlook = null;
     ${html.slice(html.indexOf('var ASSET_BAND_INFO'), html.indexOf('function assetOutlookCardHTML'))}
     ${names.map(n => grab(n, false, html)).join('\n')}
@@ -191,7 +192,9 @@ const base = () => ({
   const safeArray = a => Array.isArray(a) ? a : [];
   const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const api = (...a) => apiImpl(...a);
-  const P = factory(document, safeArray, esc, (m, k) => toasts.push([m, k]), (k, m) => fails.push([k, m]), api);
+  const state = { owners: [{ ID: 'O1', First_Name: 'Ann', Last_Name: 'Lee' }, { ID: 'O2', First_Name: 'Bo', Last_Name: 'Ray' }] };
+  const ownerLabel = o => (o.First_Name + ' ' + o.Last_Name);
+  const P = factory(document, safeArray, esc, (m, k) => toasts.push([m, k]), (k, m) => fails.push([k, m]), api, state, ownerLabel);
   const w = world({ tabs: base() });
   const data = (await w.assetOutlook(w.env, U(), NOW)).body;
   P.set(data); P.assetOutlookRender();
@@ -201,6 +204,7 @@ const base = () => ({
   t('Age unknown rows are visible with the plain words', /Install year not recorded/.test(body));
   t('card says where the year came from', /from the warranty start/.test(body));
   t('card never prints a serial, price or cost', !/SECRET123|\$|cost|price/i.test(body));
+  t('owner names are looked up from the Hub owners the page already has', /Owner: Ann Lee/.test(body) && /Owner: Bo Ray/.test(body));
   t('summary line counts', /past expected life/.test(els['asset-outlook-summary'].textContent));
   t('warnings render as a visible banner', /no longer exists/.test(els['asset-outlook-warnings'].innerHTML));
   P.set({ rows: [], counts: {}, warnings: [], owner_id: '', property_id: '' }); P.assetOutlookRender();
