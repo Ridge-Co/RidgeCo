@@ -60,7 +60,7 @@ const code = names.map(grabConst).join('\n') + '\n' + [
   'queueTokens', 'queueDice', 'queueSimilarity', 'findQueueMatch', 'isSnoozed', 'snoozeUntilFromDays',
   'buildShippedIndex', 'findShippedMatch', 'prStateToBuildState', 'matchPrToItem', 'cleanPrNumber', 'githubTokenShape', 'ghErrText', 'ghTokenRejected', 'ghPublicJson',
   'opsApprove', 'opsQueueUpdate', 'opsQueueStatus', 'validateQueueStatusReport', 'opsQueueSync', 'updateQueueRowOrThrow',
-  'validateScoutSubmitItems', 'buildScoutQueueRow', 'opsQueueScoutSubmit', 'buildStartBuildRoutineText',
+  'validateScoutSubmitItems', 'buildScoutQueueRow', 'buildPrQueueRow', 'findQueuePrMatch', 'findQueueBriefPathMatch', 'opsQueueScoutSubmit', 'buildStartBuildRoutineText',
   'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queueLogAppend', 'queueRiskGuardText', 'queueRowText', 'queueResolveRisk',
   'queueSyncStageFields', 'queueDeployVerdict', 'queueDeployStep',
 ].map(n => grab(n)).join('\n') + `

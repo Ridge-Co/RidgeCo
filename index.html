@@ -827,6 +827,28 @@ window.addEventListener('pageshow', function(e){
     <div id="vendor-perf-body"><div class="loading"><span class="spinner"></span>Loading...</div></div>
   </div>
 
+  <div class="page" id="page-asset-outlook">
+    <div class="section-title" style="margin-bottom:4px">🏠 REPLACEMENT OUTLOOK</div>
+    <div style="color:var(--muted);font-size:13px;line-height:1.5;margin-bottom:12px;max-width:780px">
+      Every appliance and major system in the equipment registry, grouped by how close it is to the end of its typical life. These are estimates from the install year and
+      your own life numbers, not a guarantee or an inspection. Only you see this page. Nothing here is sent to owners.
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">
+      <select id="asset-outlook-owner" aria-label="Owner" onchange="assetOutlookPick('owner')" style="min-height:44px;font-size:16px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:0 8px;max-width:100%"><option value="">All owners</option></select>
+      <select id="asset-outlook-prop" aria-label="Property" onchange="assetOutlookPick('prop')" style="min-height:44px;font-size:16px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:0 8px;max-width:100%"><option value="">All properties</option></select>
+      <button class="btn small" style="min-height:44px" onclick="assetOutlookLoad()">↻ Refresh</button>
+    </div>
+    <div id="asset-outlook-summary" style="color:var(--muted);font-size:13px;margin-bottom:8px"></div>
+    <div id="asset-outlook-warnings"></div>
+    <div id="asset-outlook-body"><div class="loading"><span class="spinner"></span>Loading...</div></div>
+    <details style="margin-top:16px;max-width:780px">
+      <summary style="min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:17px;font-weight:600">Expected life numbers (yours to change)</summary>
+      <div style="color:var(--muted);font-size:13px;margin-bottom:8px">These start as round numbers. Change them to match your rentals. The first number is when replacement could start, the second is when it should be done. Clear both boxes to go back to the starting value.</div>
+      <div id="asset-outlook-life"></div>
+      <button class="btn small" style="min-height:44px" onclick="assetOutlookSaveLife()">Save life numbers</button>
+    </details>
+  </div>
+
   <div class="page" id="page-vendor-onboarding">
     <div class="section-title" style="margin-bottom:4px">📋 VENDOR ONBOARDING — MISSING INFO</div>
     <div style="color:var(--muted);font-size:11.5px;line-height:1.5;margin-bottom:12px;max-width:780px">
@@ -923,6 +945,7 @@ window.addEventListener('pageshow', function(e){
         <div class="dl-tool" data-tool="messaging" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="showPage('messaging',null)">📢 Messaging</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Edit the texts and emails the Hub sends, and send a notice to a property's tenants.</p></div>
         <div class="dl-tool" data-tool="vendor-performance" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="showPage('vendor-performance',null)">📊 Vendor Performance</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Ranks vendors by reliability, speed, volume and cost.</p></div>
         <div class="dl-tool" data-tool="vendor-onboarding" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="showPage('vendor-onboarding',null)">📋 Vendor Onboarding</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Active vendors missing a phone, billing email, address or tax ID.</p></div>
+        <div class="dl-tool" data-tool="asset-outlook" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="showPage('asset-outlook',null)">🏠 Replacement Outlook</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Which appliances and systems are near the end of their life, by owner and property.</p></div>
         <div class="dl-tool" data-tool="scope-creator" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="window.open('scope-creator.html','_blank')">📝 Scope Creator</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Turn your notes into a scope, then a work order and a proposal.</p></div>
         <div class="dl-tool" data-tool="inspection-scheduler" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="window.open('inspect.html','_blank')">🔍 Inspection Scheduler</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Set your availability and manage inspection customers and properties.</p></div>
         <div class="dl-tool" data-tool="shift-appointments" data-kind="open"><button type="button" class="btn small secondary dl-tool-btn" onclick="window.open('shift.html','_blank')">⏱ Shift Appointments</button><button type="button" class="dl-star" aria-pressed="false" title="Pin to Most used">☆</button><p class="dl-desc">Running late, or re-laying a day? Move your inspections and work-order windows, and tell the right people.</p></div>
@@ -2585,7 +2608,7 @@ function toggleNav(force) {
 function navLabelFor(name) {
   var b = Array.prototype.find.call(document.querySelectorAll('.nav-btn'), function(x){ return (x.getAttribute('onclick') || '').indexOf("showPage('" + name + "'") !== -1; });
   if (b) return (b.childNodes[0] && b.childNodes[0].textContent || b.textContent).trim();
-  var names = { 'portals': 'PORTALS', 'messaging': 'MESSAGING', 'vendor-performance': 'VENDOR PERFORMANCE', 'vendor-onboarding': 'VENDOR ONBOARDING', 'qb-map': 'QB MAPPING', 'qb-send': 'SEND TO QB', 'invoices': 'INVOICES' };
+  var names = { 'portals': 'PORTALS', 'messaging': 'MESSAGING', 'vendor-performance': 'VENDOR PERFORMANCE', 'vendor-onboarding': 'VENDOR ONBOARDING', 'asset-outlook': 'REPLACEMENT OUTLOOK', 'qb-map': 'QB MAPPING', 'qb-send': 'SEND TO QB', 'invoices': 'INVOICES' };
   return names[name] || String(name || '').toUpperCase().replace(/-/g, ' ');
 }
 // True for the browser-side "could not reach the server" messages: Chrome "Failed to fetch",
@@ -2619,6 +2642,7 @@ function showPage(name, btn) {
   if (name === 'payables') { loadPayables(false); payablesDepositSweep(); }
   if (name === 'vendor-performance') { loadVendorPerformance(); }
   if (name === 'vendor-onboarding') { loadVendorOnboardingGaps(); }
+  if (name === 'asset-outlook') { assetOutlookLoad(); }
   if (name === 'messaging') { loadMessagingPage(); }
 }
 
@@ -6020,6 +6044,141 @@ function loadVendorPerformance() {
   }).catch(function(e) {
     if (el) el.innerHTML = '<div style="color:var(--danger);font-size:12px">⚠ ' + esc(e.message) + '</div>';
   });
+}
+
+// ── Replacement Outlook (queue #162, Phase 1 of 4). Admin only, read-only: GET /assets/outlook. Owners do not see this.
+var _assetOutlook = null;
+var ASSET_BAND_INFO = {
+  past: { title: 'Past expected life', open: true, tint: 'var(--danger-bg)', ink: 'var(--danger)' },
+  soon: { title: 'Window opens within 2 years', open: true, tint: 'var(--warn-bg)', ink: 'var(--warn-text)' },
+  mid: { title: 'Opens in 3 to 5 years', open: true, tint: 'var(--info-bg)', ink: 'var(--accent)' },
+  later: { title: 'Later (more than 5 years)', open: false, tint: 'var(--success-bg)', ink: 'var(--success)' },
+  unknown_age: { title: 'Age unknown, check at next visit', open: true, tint: 'var(--surface2)', ink: 'var(--text)' },
+  no_life: { title: 'No life number set for this kind', open: true, tint: 'var(--surface2)', ink: 'var(--text)' }
+};
+// Owner names come from the owners the Hub already loaded (the endpoint returns IDs only).
+function assetOwnerName(id) {
+  if (!id) return '';
+  var o = safeArray(state.owners).find(function(x) { return String(x.ID) === String(id); });
+  return o ? ownerLabel(o, false) : 'Owner #' + id;
+}
+function assetOutlookCardHTML(r) {
+  var place = esc(r.property) + (r.unit ? ' · ' + esc(r.unit) : '');
+  var what = esc(r.kind_label) + ((r.brand || r.model) ? ' · ' + esc((r.brand + ' ' + r.model).trim()) : '');
+  var age = r.age == null ? 'Install year not recorded'
+    : 'Installed ' + r.install_year + (r.year_source === 'warranty_start' ? ' (from the warranty start)' : '') + ' · ' + r.age + (r.age === 1 ? ' year' : ' years') + ' old';
+  var life = r.life_low == null ? 'No life number for this kind' : 'Typical life ' + r.life_low + ' to ' + r.life_high + ' years';
+  var from = r.added_from ? ' · added from ' + (r.added_from === 'nameplate_ocr' ? 'a nameplate photo' : r.added_from === 'manual' ? 'typed in by hand' : esc(String(r.added_from).replace(/_/g, ' '))) : '';
+  return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px;font-size:15px;line-height:1.45">' +
+    '<div style="font-size:17px;font-weight:600">' + what + '</div>' +
+    '<div>' + place + '</div>' +
+    (r.owner_id ? '<div style="color:var(--muted);font-size:13px">Owner: ' + esc(assetOwnerName(r.owner_id)) + '</div>' : '') +
+    '<div style="margin-top:4px">' + esc(age) + '</div>' +
+    '<div style="color:var(--muted);font-size:13px">' + esc(life) + from + '</div></div>';
+}
+function assetOutlookRender() {
+  var el = document.getElementById('asset-outlook-body');
+  if (!el) return;
+  var res = _assetOutlook;
+  if (!res) return;
+  var rows = safeArray(res.rows);
+  var sum = document.getElementById('asset-outlook-summary');
+  var c = res.counts || {};
+  if (sum) sum.textContent = rows.length ? (rows.length + ' item' + (rows.length === 1 ? '' : 's') + ' · ' + (c.past || 0) + ' past expected life · ' + (c.soon || 0) + ' opening within 2 years · ' + (c.unknown_age || 0) + ' age unknown') : '';
+  var wEl = document.getElementById('asset-outlook-warnings');
+  if (wEl) wEl.innerHTML = safeArray(res.warnings).map(function(w) {
+    return '<div style="background:var(--warn-bg);border:1px solid var(--warn);color:var(--warn-text);border-radius:var(--radius);padding:8px 12px;margin-bottom:8px;font-size:13px">⚠ ' + esc(w) + '</div>';
+  }).join('');
+  if (!rows.length) {
+    el.innerHTML = '<div class="loading">' + ((res.owner_id || res.property_id) ? 'No equipment is recorded for that choice.' : 'No equipment recorded yet. Add it from a nameplate photo.') + '</div>';
+    return;
+  }
+  var html = '';
+  Object.keys(ASSET_BAND_INFO).forEach(function(b) {
+    var list = rows.filter(function(r) { return r.band === b; });
+    if (!list.length) return;
+    var info = ASSET_BAND_INFO[b];
+    html += '<details' + (info.open ? ' open' : '') + ' style="margin-bottom:12px">' +
+      '<summary style="min-height:44px;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:17px;font-weight:600"><span style="background:' + info.tint + ';color:' + info.ink + ';border:1px solid var(--border);border-radius:var(--radius);padding:4px 8px;font-size:13px">' + list.length + '</span>' + esc(info.title) + '</summary>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-top:8px">' + list.map(assetOutlookCardHTML).join('') + '</div></details>';
+  });
+  el.innerHTML = html;
+}
+function assetOutlookFilters() {
+  var res = _assetOutlook || {};
+  var f = res.filters || { owner_ids: [], properties: [] };
+  var oSel = document.getElementById('asset-outlook-owner'), pSel = document.getElementById('asset-outlook-prop');
+  if (!oSel || !pSel) return;
+  var curO = res.owner_id || '', curP = res.property_id || '';
+  oSel.innerHTML = '<option value="">All owners</option>' + safeArray(f.owner_ids).map(function(id) { return { id: id, name: assetOwnerName(id) }; }).sort(function(a, b) { return a.name.localeCompare(b.name); }).map(function(o) { return '<option value="' + esc(o.id) + '"' + (o.id === curO ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('');
+  pSel.innerHTML = '<option value="">All properties</option>' + safeArray(f.properties).filter(function(p) { return !curO || p.owner_id === curO; }).map(function(p) { return '<option value="' + esc(p.id) + '"' + (p.id === curP ? ' selected' : '') + '>' + esc(p.address) + '</option>'; }).join('');
+}
+function assetOutlookLifeEditorHTML(life) {
+  var inp = 'min-height:44px;font-size:16px;width:72px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:0 8px';
+  return safeArray(life && life.kinds).map(function(k) {
+    return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap"><span style="min-width:140px;font-size:15px">' + esc(k.label) + '</span>' +
+      '<input type="number" inputmode="numeric" min="1" max="80" data-asset-kind="' + esc(k.kind) + '" data-asset-end="low" aria-label="' + esc(k.label) + ' lowest years" value="' + (k.low == null ? '' : k.low) + '" style="' + inp + '">' +
+      '<span style="color:var(--muted)">to</span>' +
+      '<input type="number" inputmode="numeric" min="1" max="80" data-asset-kind="' + esc(k.kind) + '" data-asset-end="high" aria-label="' + esc(k.label) + ' highest years" value="' + (k.high == null ? '' : k.high) + '" style="' + inp + '">' +
+      '<span style="color:var(--muted);font-size:13px">years' + (k.from_config ? ' · your number' : (k.low == null ? '' : ' · starting value')) + '</span></div>';
+  }).join('');
+}
+// Builds the setting text from the editor inputs. Returns {value} or {error}. A kind with only one box filled is an error, never guessed.
+function assetOutlookLifeValue(pairs) {
+  var parts = [];
+  for (var i = 0; i < pairs.length; i++) {
+    var p = pairs[i], lo = String(p.low).trim(), hi = String(p.high).trim();
+    if (!lo && !hi) continue;
+    if (!/^\d{1,2}$/.test(lo) || !/^\d{1,2}$/.test(hi) || +lo < 1 || +hi < +lo || +hi > 80) return { error: p.label + ': use whole years, lowest first (for example 9 to 13).' };
+    parts.push(p.kind + ':' + (+lo) + '-' + (+hi));
+  }
+  return { value: parts.join(',') };
+}
+function assetOutlookSaveLife() {
+  var pairs = [], seen = {};
+  document.querySelectorAll('#asset-outlook-life [data-asset-kind]').forEach(function(inp) {
+    var k = inp.getAttribute('data-asset-kind');
+    if (!seen[k]) { seen[k] = { kind: k, label: inp.getAttribute('aria-label').replace(/ (lowest|highest) years$/, ''), low: '', high: '' }; pairs.push(seen[k]); }
+    seen[k][inp.getAttribute('data-asset-end')] = inp.value;
+  });
+  var built = assetOutlookLifeValue(pairs);
+  if (built.error) { toast(built.error, 'error'); return; }
+  var key = (_assetOutlook && _assetOutlook.life && _assetOutlook.life.config_key) || 'asset_life_years';
+  api('POST', '/config/set', { key: key, value: built.value }, 30000).then(function(res) {
+    if (!res || res.error || res.success === false) throw new Error((res && (res.error || res.message)) || 'the server did not accept it');
+    return assetOutlookLoad(true).then(function() {
+      var back = _assetOutlook && _assetOutlook.life ? _assetOutlook.life.raw : null;
+      if (back !== built.value) { var ce = new Error('it was sent, but reading it back showed something different. Check the Config tab.'); ce.confirm = true; throw ce; }
+      toast('Life numbers saved.', 'success');
+    });
+  }).catch(function(e) {
+    hubReportFailure('asset_life_save', String((e && e.message) || e));
+    toast((e && e.confirm ? 'Life numbers sent but NOT confirmed: ' : 'Life numbers NOT saved: ') + ((e && e.message) || 'try again'), 'error');
+  });
+}
+function assetOutlookLoad(keepEditor) {
+  var el = document.getElementById('asset-outlook-body');
+  var ownerSel = document.getElementById('asset-outlook-owner'), propSel = document.getElementById('asset-outlook-prop');
+  var qs = [];
+  if (ownerSel && ownerSel.value) qs.push('owner_id=' + encodeURIComponent(ownerSel.value));
+  if (propSel && propSel.value) qs.push('property_id=' + encodeURIComponent(propSel.value));
+  if (el && !keepEditor) el.innerHTML = '<div class="loading"><span class="spinner"></span>Loading...</div>';
+  return api('GET', '/assets/outlook' + (qs.length ? '?' + qs.join('&') : '')).then(function(res) {
+    if (!res || res.ok === false || res.error) throw new Error((res && (res.error || res.message)) || 'no answer');
+    _assetOutlook = res;
+    assetOutlookFilters();
+    var lifeEl = document.getElementById('asset-outlook-life');
+    if (lifeEl) lifeEl.innerHTML = assetOutlookLifeEditorHTML(res.life);
+    assetOutlookRender();
+  }).catch(function(e) {
+    hubReportFailure('asset_outlook_load', String((e && e.message) || e));
+    if (el) el.innerHTML = '<div style="color:var(--danger);font-size:15px;margin-bottom:8px">⚠ Could not load the outlook: ' + esc((e && e.message) || 'try again') + '</div><button class="btn small" style="min-height:44px" onclick="assetOutlookLoad()">Try again</button>';
+    var sum = document.getElementById('asset-outlook-summary'); if (sum) sum.textContent = '';
+  });
+}
+function assetOutlookPick(which) {
+  if (which === 'owner') { var p = document.getElementById('asset-outlook-prop'); if (p) p.value = ''; }
+  assetOutlookLoad();
 }
 
 function sortVendorPerf(key) {

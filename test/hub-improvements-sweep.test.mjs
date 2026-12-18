@@ -72,7 +72,7 @@ const helpers = {
 };
 const code = [grabConst('QUEUE_STOPWORDS')].join('\n') + '\n' + [
   'queueTokens', 'queueDice', 'queueSimilarity', 'findQueueMatch', 'buildShippedIndex', 'findShippedMatch', 'prStateToBuildState', 'cleanPrNumber',
-  'validateScoutSubmitItems', 'buildScoutQueueRow', 'opsQueueScoutSubmit',
+  'validateScoutSubmitItems', 'buildScoutQueueRow', 'buildPrQueueRow', 'findQueuePrMatch', 'findQueueBriefPathMatch', 'opsQueueScoutSubmit',
   'hubImpObjs', 'hubImpPickNew', 'hubImpQueueItem', 'hubImpPlan', 'hubImpUpdate', 'hubImpAdd', 'hubImpReadBrettos', 'hubImpReadTasks', 'hubImpReadApplied', 'hubImpPull', 'hubImpReconcile',
   'schedErrText', 'schedUnwrap', 'schedBadness', 'schedStep', 'schedRunHubImprovements',
 ].map(grab).join('\n') + '\n' + ['HUBIMP_TAB', 'HUBIMP_LIST', 'HUBIMP_COLS', 'HUBIMP_APPLY_STALE_MS', 'HUBIMP_ACTIVE', 'HUBIMP_TRACKED', 'HUBIMP_REVIEW_KINDS'].map(grabConst).join('\n') + `
