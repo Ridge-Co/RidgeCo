@@ -53,7 +53,7 @@ ok(!p.ok && p.status === 409, 'merge cannot be requested without a PR number');
 p = plan(PR, { id: '1', merge_requested: 'yes' });
 ok(!p.ok && p.status === 400, 'merge_requested must be a boolean');
 p = plan(PR, { id: '1', merge_requested: true }, false);
-ok(!p.ok && p.status === 400 && /merge_requested/.test(p.error), 'a token cannot set merge_requested (unknown field for it)');
+ok(!p.ok && p.status === 403 && /merge/.test(p.error), 'a token cannot set merge_requested (queue v3 C: it may only clear a tap)');
 p = plan(PR, { id: '1', merge_requested: true, merge_result: 'old' });
 ok(p.ok && p.fields.Merge_Result === 'old', 'a new tap clears Merge_Result unless the caller sends one');
 p = plan(row({ Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', PR_Number: '752', Merge_Result: 'needs check' }), { id: '1', merge_requested: true });
