@@ -1,4 +1,4 @@
-# Crew Pages Phase 1b part 2: start-of-visit report, checklist, deep-clean rotation, recurring tasks - Dec 18 2026 - PR into main, head `feat/crew-checklist` (cut from main tip 49454f6), merged: no
+# Crew Pages Phase 1b part 2: start-of-visit report, checklist, deep-clean rotation, recurring tasks - Dec 18 2026 - PR #779 into main, head `feat/crew-checklist` (cut from main tip 49454f6, rebased onto 517bd71), merged: no
 
 ## CURRENT
 **Status: built and tested locally, not pushed (GATED: texts Brett on damage, new Drive photo folders, schema change on the crew store).**
