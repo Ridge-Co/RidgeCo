@@ -1,0 +1,241 @@
+{
+ "pr": "777",
+ "head_ref": "feat/queue-162-replacement-outlook-p1",
+ "base_ref": "main",
+ "base_sha": "81b05153f68bbab361b4abd96fb21b6b85432d35",
+ "head_sha": "1a2de00d4c3fbce3c6db8d33b86583c461029d61",
+ "merge_base": "81b05153f68bbab361b4abd96fb21b6b85432d35",
+ "files": [
+  {
+   "path": "context/notes/20261217-queue-162-replacement-outlook-p1.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "assetOutlookCardHTML",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      6065,
+      6078
+     ]
+    },
+    {
+     "qualified": "assetOutlookFilters",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      6107,
+      6115
+     ]
+    },
+    {
+     "qualified": "assetOutlookLifeEditorHTML",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      6116,
+      6125
+     ]
+    },
+    {
+     "qualified": "assetOutlookLifeValue",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      6127,
+      6136
+     ]
+    },
+    {
+     "qualified": "assetOutlookLoad",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      6159,
+      6178
+     ]
+    },
+    {
+     "qualified": "assetOutlookPick",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      6179,
+      6182
+     ]
+    },
+    {
+     "qualified": "assetOutlookRender",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      6079,
+      6106
+     ]
+    },
+    {
+     "qualified": "assetOutlookSaveLife",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      6137,
+      6158
+     ]
+    },
+    {
+     "qualified": "assetOwnerName",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      6060,
+      6064
+     ]
+    },
+    {
+     "qualified": "navLabelFor",
+     "kind": "function",
+     "old_lines": [
+      2585,
+      2590
+     ],
+     "new_lines": [
+      2608,
+      2613
+     ]
+    },
+    {
+     "qualified": "showPage",
+     "kind": "function",
+     "old_lines": [
+      2604,
+      2623
+     ],
+     "new_lines": [
+      2627,
+      2647
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 830,
+     "end": 851
+    },
+    {
+     "side": "new",
+     "start": 948,
+     "end": 948
+    }
+   ]
+  },
+  {
+   "path": "test/asset-outlook.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/devlog-tools.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1494
+     ],
+     "new_lines": [
+      222,
+      1495
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 747,
+       "end": 747
+      },
+      {
+       "side": "new",
+       "start": 748,
+       "end": 748
+      }
+     ]
+    },
+    {
+     "qualified": "assetBand",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      56619,
+      56628
+     ]
+    },
+    {
+     "qualified": "assetInstallYear",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      56611,
+      56618
+     ]
+    },
+    {
+     "qualified": "assetLifeTable",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      56598,
+      56609
+     ]
+    },
+    {
+     "qualified": "assetOutlook",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      56631,
+      56680
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 775,
+   "head_sha": "c9e431e34d8f29b0fb43cad6190b2df28db07664",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 774,
+   "head_sha": "3894401eb3e96d81b43675f54e37efb94568bfb4",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-18T03:45:47.642Z"
+}
