@@ -56661,7 +56661,7 @@ async function assetOutlook(env, url, now) {
     const age = iy.year == null ? null : thisYear - iy.year;
     const lf = life.table[r.Kind] || null, band = assetBand(age, lf);
     counts[band]++;
-    const u = r.Unit_ID ? unitBy.get(String(r.Unit_ID)) : null, o = p ? ownerBy.get(String(p.Owner_ID || '')) : null;
+    const u = r.Unit_ID ? unitBy.get(String(r.Unit_ID)) : null;
     rows.push({
       id: r.ID, property_id: String(r.Property_ID || ''), property: p ? (p.Address || ('Property ' + p.ID)) : '(property not found)', unit_id: String(r.Unit_ID || ''),
       unit: r.Unit_ID ? (u ? (u.Label || u.Name || ('Unit ' + u.ID)) : '(unit not found)') : '', owner_id: p ? String(p.Owner_ID || '') : '', owner: ownerName(o),
