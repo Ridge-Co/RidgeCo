@@ -193,7 +193,7 @@ ok(/preview'\) !== '1'\) await proposalRecordHit/.test(src), 'view logging is sk
 }
 ok(/proposalSeenByOwner\(sc, sc\.Sent_Date\)/.test(src), 'the release sweep passes the scope Sent_Date to proposalSeenByOwner');
 {
-  const body = src.slice(src.indexOf('async function scopeProposalSend('), src.indexOf('async function scopeProposalSend(') + 2500);
+  const body = src.slice(src.indexOf('async function scopeProposalSend('), src.indexOf('\nasync function ', src.indexOf('async function scopeProposalSend(') + 10));   // the whole function (it grew past 2500 characters with the job label, Dec 18 2026)
   const guardAt = body.indexOf('PROPOSAL_RESEND_GUARD_MS'), emailAt = body.indexOf('gmailSendEmail');
   ok(guardAt > 0 && emailAt > guardAt, 'the double-send guard runs BEFORE the email is sent');
   ok(/code: 'just_sent' \}, 409/.test(body), 'a too-soon repeat is refused with 409 just_sent');

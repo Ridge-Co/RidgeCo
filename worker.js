@@ -1127,6 +1127,7 @@ const _hubWorkerCore = {
         if (path === '/portal-access/backfill')    return await portalBackfillApply(env);
         if (path === '/regenerate-pin')           return await regeneratePIN(env, body);
         if (path === '/message-template/update')  return await updateMessageTemplate(env, body);
+        if (path === '/message-templates/job-label-migrate') return await jobLabelTemplateMigrate(env, body);
         if (path === '/property/notice')          return await sendPropertyNotice(env, body);
         if (path === '/admin/fix-pins')           return await adminFixPins(env, body);
         if (path === '/admin/fix-stale-tenants')  return await adminFixStaleTenants(env, body);
@@ -7331,6 +7332,12 @@ async function scopeUpdate(env, body) {
     fields.Materials_Pricing_JSON = JSON.stringify(mp.value);
   }
   if (body.title !== undefined) fields.Title = body.title;
+  if (body.job_label !== undefined) {   // Dec 18 2026: the label the owner sees. Blank = use the suggestion at send time.
+    const jl = String(body.job_label || '').replace(/\s+/g, ' ').trim();
+    if (jl) { const why = scopeJobLabelProblem(jl); if (why) return json({ error: why, code: 'job_label' }, 400); }
+    await ensureColumns(env, 'Scopes', ['Job_Label']);
+    fields.Job_Label = jl;
+  }
   if (body.notes !== undefined) fields.Notes = body.notes;
   if (body.room !== undefined) fields.Room = body.room;
   if (body.raw_input !== undefined) fields.Raw_Input = body.raw_input;
@@ -8254,7 +8261,7 @@ async function scopeProposalLinkRevoke(env, body) {
 }
 
 const PROPOSAL_SEND_LOG_TAB = 'Proposal_Send_Log';
-const PROPOSAL_SEND_LOG_COLS = ['ID', 'Timestamp', 'Scope_ID', 'Owner_ID', 'Owner_Name', 'Email', 'Address', 'Link', 'Result', 'SMS_Result'];
+const PROPOSAL_SEND_LOG_COLS = ['ID', 'Timestamp', 'Scope_ID', 'Owner_ID', 'Owner_Name', 'Email', 'Address', 'Link', 'Result', 'SMS_Result', 'Job_Label'];
 
 // ── Proposal read status + owner heads-up text (Hub Improvements, Oct 14 2026; FEATURE_LOG rule 209) ──
 // Two read signals, both written onto the Scopes row:
@@ -8330,7 +8337,7 @@ async function proposalStampSms(env, scopeId, status) {
 // Quiet window 8pm-8am ET (not the global 7pm-9am); `override` (Brett's per-send choice) sends right now. When held, the
 // Message_Queue row carries Skip_If_Seen so the release sweep drops it if the owner has already opened the proposal.
 // Returns { status, ... } - every outcome (including blocked / failed / no phone) is reported, none swallowed.
-async function proposalOwnerSms(env, { scopeId, prop, owner, addr, ownerName, override }) {
+async function proposalOwnerSms(env, { scopeId, prop, owner, addr, ownerName, override, jobLabel }) {
   let out;
   try {
     const cfg = await fetchConfig(env);
@@ -8338,7 +8345,7 @@ async function proposalOwnerSms(env, { scopeId, prop, owner, addr, ownerName, ov
     if (!owner || !normalizePhone(owner.Phone)) out = { status: 'no_phone', note: 'Owner has no phone on file - email sent, no text.' };
     else {
       const r = await sendTemplatedSms(env, { type: 'owner_proposal_ready', kind: 'owner', owner, property: prop,
-        tokens: { FirstName: first, Address: addr, AssistantName: cfg.ASSISTANT_NAME || 'Riley' },
+        tokens: { FirstName: first, Address: addr, AssistantName: cfg.ASSISTANT_NAME || 'Riley', Job: jobLabel || 'Repair' },
         bypassQuietHours: !!override, quietWindow: SCOPE_SMS_QUIET_WINDOW, skip_if_seen: 'scope:' + scopeId });
       if (r && r.error) out = { status: 'failed', note: String(r.error).slice(0, 200) };
       else if (r && r.held_for_quiet_hours) out = { status: 'held', send_after: r.send_after, note: 'Held for quiet hours; sends at 8:00am ET unless the owner opens the estimate first.' };
@@ -8379,6 +8386,10 @@ async function scopeProposalSend(env, body) {
   const id = body && body.scope_id; if (!id) return json({ error: 'scope_id required' }, 400);
   const s = await scopeFind(env, id); if (!s) return json({ error: 'Scope not found' }, 404);
   if (!(s.Proposal_Text || '').trim()) return json({ error: 'Generate the proposal first (Generate proposal), then send.' }, 400);
+  // Job label (Dec 18 2026): checked here on every send, whatever the page sent. A label that fails is refused and NOTHING is sent.
+  // body.job_label (what the field holds now) wins over the stored one; blank = the suggestion from the items / work order.
+  let labelPart = String((body.job_label !== undefined ? body.job_label : s.Job_Label) || '').replace(/\s+/g, ' ').trim();
+  if (labelPart) { const why = scopeJobLabelProblem(labelPart); if (why) return json({ error: why + ' Nothing was sent.', code: 'job_label' }, 400); }
   // Double-send guard (Oct 14 2026): a double tap / retry within PROPOSAL_RESEND_GUARD_MS of the last send is refused
   // BEFORE any email or text goes out (409, nothing sent). A deliberate resend after that still works.
   const lastSent = Date.parse(s.Sent_Date || '');
@@ -8393,20 +8404,30 @@ async function scopeProposalSend(env, body) {
 
   const addr = qbPropertyDisplayName(prop) || ('Property ' + s.Property_ID);
   const ownerName = qbOwnerDisplayName(owner) || 'there';
+  if (!labelPart) {
+    let wo = null;
+    const itemsHaveTrade = /"trade"\s*:\s*"[^"\s]/.test(String(s.Proposal_Items_JSON || s.Line_Items || ''));   // the work order is read only when no item names a trade
+    try { if (s.WO_ID && !itemsHaveTrade) wo = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID) || null; }
+    catch (e) { await softFail(env, 'scopeProposalSend:jobLabelWO', e, { severity: 'P2', ref: String(id), source: 'read', context: 'the work order trade could not be read for the job label; the label falls back to the items or "Repair"' }); }
+    labelPart = scopeJobLabel(s.Proposal_Items_JSON || s.Line_Items || [], wo);
+    const why = scopeJobLabelProblem(labelPart);
+    if (why) labelPart = 'Repair';   // a trade typed into an item that breaks the rules never reaches the owner
+  }
+  const jobLabel = scopeJobLabelWithWo(labelPart, s.WO_ID);
 
   const token = await scopeProposalLinkToken(env, id);
   if (!token) return json({ error: 'Could not create the proposal link.' }, 500);
   const url = `${PORTAL_BASE}/scope-proposal.html?t=${encodeURIComponent(token)}`;
   const pixelUrl = `${String(env.WORKER_BASE_URL || 'https://maintenance-hub.brett-2f8.workers.dev').replace(/\/+$/, '')}/scope-proposal/px?t=${encodeURIComponent(token)}`;
-  const html = buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl });
-  const subject = `Ridge Co — your estimate for ${addr}`;
+  const html = buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl, jobLabel });
+  const subject = `Ridge Co — your ${jobLabel} estimate for ${addr}`;
 
   try {
     await gmailSendEmail(env, { to: email, subject, html, recipientType: 'owner' });
   } catch (e) {
     try {
       await ensureTab(env, PROPOSAL_SEND_LOG_TAB, PROPOSAL_SEND_LOG_COLS);
-      await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'FAILED: ' + String((e && e.message) || e).slice(0, 200) });
+      await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'FAILED: ' + String((e && e.message) || e).slice(0, 200), Job_Label: jobLabel });
     } catch (_) { /* silent-ok: the failed send is returned to the page as a 500; this audit row is best effort */ }
     await softFail(env, 'scopeProposalSend:email', e, { severity: 'P0', ref: String(id), source: 'send', context: 'estimate email to the owner did not go out' });
     return json({ error: 'Send failed: ' + e.message }, 500);
@@ -8414,11 +8435,11 @@ async function scopeProposalSend(env, body) {
 
   const warnings = [];
   try {
-    await ensureColumns(env, 'Scopes', ['Sent_Date', 'Sent_To', 'Send_Count']);
+    await ensureColumns(env, 'Scopes', ['Sent_Date', 'Sent_To', 'Send_Count', 'Job_Label']);
     const nextCount = String((parseInt(s.Send_Count || '0', 10) || 0) + 1);
     // A resend puts the card back to "waiting" (queue #138): the owner's earlier decline/question is cleared; the history stays in Ops_Telemetry.
     const _clearResp = String(s.Owner_Response || '') ? { Owner_Response: '', Owner_Response_At: '', Owner_Response_By: '', Owner_Response_Text: '', Owner_Response_Alerted: '' } : {};
-    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount, ..._clearResp });
+    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount, Job_Label: labelPart, ..._clearResp });   // the label the owner saw; later invoices and texts use it
   } catch (e) {
     // the email already went out, so this is not reported as a send failure; but without Sent_Date the double-send guard cannot see it, so the page is told.
     warnings.push('The estimate email went out, but the "sent" date could not be saved on the Scope. Check before sending it again.');
@@ -8429,16 +8450,16 @@ async function scopeProposalSend(env, body) {
   // Email already went; the text is held/skipped/blocked on its own rules and its outcome is always reported.
   let sms;
   if ((parseInt(s.Send_Count || '0', 10) || 0) === 0 || body.sms_again === true) {
-    sms = await proposalOwnerSms(env, { scopeId: String(id), prop, owner, addr, ownerName, override: body.override_quiet_hours === true });
+    sms = await proposalOwnerSms(env, { scopeId: String(id), prop, owner, addr, ownerName, override: body.override_quiet_hours === true, jobLabel });
   } else sms = { status: 'not_attempted', note: 'Resend: the owner was already texted on the first send.' };
 
   try {
     await ensureTab(env, PROPOSAL_SEND_LOG_TAB, PROPOSAL_SEND_LOG_COLS);
     await ensureColumns(env, PROPOSAL_SEND_LOG_TAB, PROPOSAL_SEND_LOG_COLS);
-    await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'sent', SMS_Result: sms.status + (sms.note ? ' - ' + sms.note : '') });
+    await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'sent', SMS_Result: sms.status + (sms.note ? ' - ' + sms.note : ''), Job_Label: jobLabel });
   } catch (e) { await softFail(env, 'scopeProposalSend:sendLog', e, { severity: 'P2', ref: String(id), source: 'write', context: 'the send happened; its Proposal_Send_Log row was not saved' }); }   // the send already happened, so the response still says success
 
-  return json({ success: true, sent_to: email, sent_at: new Date().toISOString(), url, sms, warnings });
+  return json({ success: true, sent_to: email, sent_at: new Date().toISOString(), url, sms, warnings, job_label: jobLabel, job_label_part: labelPart });
 }
 
 // PUBLIC (link-token gated): the customer-safe payload scope-proposal.html renders. Serves the
@@ -8527,7 +8548,13 @@ async function scopeProposalView(env, url, ua, ctx) {
       signed = { signer_name: row.Signer_Name, signed_date: row.Signed_Date, subtotal: +row.Subtotal || subtotal, deposit: +row.Deposit_Amount || deposit, selections: sel, schedule: signedSchedule };
     }
   } catch (_) {}
-  return json({ ok: true, address: addr || ('Property ' + s.Property_ID), title: s.Title || '', status: s.Status || '', items, subtotal, deposit, schedule, proposal_text: s.Proposal_Text || '', signed, photos });
+  // Dec 18 2026 (Brett): the page shows the job label, never the internal Scope title (it can hold vendor or access notes).
+  let woForLabel = null;
+  if (!String(s.Job_Label || '').trim() && s.WO_ID && !rawItems.some(it => String((it && it.trade) || '').trim())) {
+    try { woForLabel = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID) || null; }
+    catch (e) { await softFail(env, 'scopeProposalView:jobLabelWO', e, { severity: 'P2', ref: String(s.ID || ''), source: 'read', context: 'the proposal page title fell back to "Repair" because the work order could not be read' }); }
+  }
+  return json({ ok: true, address: addr || ('Property ' + s.Property_ID), title: scopeJobLabelFull(s, woForLabel), status: s.Status || '', items, subtotal, deposit, schedule, proposal_text: s.Proposal_Text || '', signed, photos });
 }
 
 // ── Scope proposal e-sign (Aug 19 2026) ─────────────────────────────────────
@@ -8845,7 +8872,7 @@ async function scopeProposalSign(env, body, ip, ua) {
   // Texts (rule 201): Brett + the vendor learn the owner signed and the deposit is pending. Best-effort.
   try {
     const c = await estimateSmsContext(env, s.WO_ID || '', s.Vendor_ID);
-    const job = s.WO_ID ? ('work order ' + s.WO_ID) : ('proposal #' + s.ID);
+    const job = scopeJobToken(s);   // Dec 18 2026: "Electrical work order WO-1253" / "Electrical proposal #7"
     await sendTemplatedSms(env, { type: 'admin_proposal_signed', kind: 'admin', wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { Signer: signer, Job: job, Address: c.address } });
     if (c.vendor && c.vendor.Phone) await sendTemplatedSms(env, { type: 'vendor_proposal_signed', kind: 'vendor', vendor: c.vendor, wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { FirstName: vendorFirstName(c.vendor), Job: job } });
   } catch (e) { await softFail(env, 'scopeProposalSign:texts', e, { severity: 'P0', ref: String(s.ID || ''), source: 'sms', context: 'the proposal was signed but the admin or vendor text was not sent' }); }
@@ -9285,12 +9312,12 @@ async function scopeProposalBillMilestones(env, body) {
   }
 
   const labelList = picked.map(m => m.Label).join(' + ');
-  const safeTitle = scopeSafeTitle(s);
+  const invHead = scopeInvoiceHead(tradeName, s);   // Dec 18 2026: the job label when the proposal was sent with one, else "<trade> — <safe title>"
   // Nov 2 2026 (invoice 1774): only the FINAL round lists the work completed; deposits/interim invoices stay as they are.
   const _pickedIdsWd = new Set(picked.map(m => m.ID));
   const isFinalRound = !sigMilestones.some(m => !_pickedIdsWd.has(m.ID) && (m.Status || 'pending') === 'pending');
   const workDone = isFinalRound ? await scopeWorkDoneForInvoice(env, s) : { block: '', warnings: [] };
-  const invoiceDesc = (tradeName + ' — ' + safeTitle + ' — ' + labelList + ' (' + addr + ')' + (workDone.block ? '\n' + workDone.block : '')).slice(0, 4000);
+  const invoiceDesc = (invHead + ' — ' + labelList + ' (' + addr + ')' + (workDone.block ? '\n' + workDone.block : '')).slice(0, 4000);
   const warnings = [];
   workDone.warnings.forEach(w => warnings.push(w));
   if (!owner) warnings.push('Owner not resolved from the property — the invoice would create/land on a fallback QB customer.');
@@ -9364,7 +9391,7 @@ async function scopeProposalBillMilestones(env, body) {
     }
     const invoicePayload = {
       Line: picked.map((m, mi) => ({ DetailType: 'SalesItemLineDetail', Amount: +(+m.Customer_Amount || 0).toFixed(2),
-        Description: (tradeName + ' — ' + safeTitle + ' — ' + m.Label + ' (' + addr + ')' + ((workDone.block && mi === picked.length - 1) ? '\n' + workDone.block : '')).slice(0, 4000),
+        Description: (invHead + ' — ' + m.Label + ' (' + addr + ')' + ((workDone.block && mi === picked.length - 1) ? '\n' + workDone.block : '')).slice(0, 4000),
         SalesItemLineDetail: { ItemRef: { value: trade.item }, Qty: 1, UnitPrice: +(+m.Customer_Amount || 0).toFixed(2) } })),
       CustomerRef: { value: customerId }, TxnDate: txnDate,
       CustomerMemo: { value: ('Scope proposal ' + row.Scope_ID + ' — ' + labelList + ' — accepted ' + (row.Signed_Date || '') + ' by ' + row.Signer_Name).slice(0, 1000) },
@@ -9500,7 +9527,7 @@ async function scopeProposalBook(env, body) {
   if (ratio !== 0.5) warnings.push('Deposit is ' + Math.round(ratio * 100) + '% of the signed subtotal (not the usual 50%) — the vendor bill is prorated to match.');
   warnings.push('Invoice is the DEPOSIT only ($' + deposit.toFixed(2) + ' of $' + subtotal.toFixed(2) + '); the vendor bill is the same ' + Math.round(ratio * 100) + '% of the vendor cost ($' + vendorBillAmount.toFixed(2) + ' of $' + vendorCostTotal.toFixed(2) + ').');
 
-  const invoiceDesc = (tradeName + ' — ' + scopeSafeTitle(s) + ' — deposit (' + addr + ')').slice(0, 4000);
+  const invoiceDesc = (scopeInvoiceHead(tradeName, s) + ' — deposit (' + addr + ')').slice(0, 4000);
   // Instant-pay fee (Oct 19 2026) — its own visible negative line, only for instant-pay vendors.
   const cfgAll = await fetchConfig(env);
   const feeCfg = instantFeeConfig(cfgAll);
@@ -9706,7 +9733,7 @@ async function scopeProposalBookFinal(env, body) {
 
   const workDoneFB = await scopeWorkDoneForInvoice(env, s);
   workDoneFB.warnings.forEach(w => warnings.push(w));
-  const invoiceDesc = (tradeName + ' — ' + scopeSafeTitle(s) + ' — final balance (' + addr + ')' + (workDoneFB.block ? '\n' + workDoneFB.block : '')).slice(0, 4000);
+  const invoiceDesc = (scopeInvoiceHead(tradeName, s) + ' — final balance (' + addr + ')' + (workDoneFB.block ? '\n' + workDoneFB.block : '')).slice(0, 4000);
   const cfgAll = await fetchConfig(env);
   const feeCfg = instantFeeConfig(cfgAll);
   feeCfg.warnings.forEach(w => warnings.push(w));
@@ -17801,7 +17828,8 @@ async function notifyVendorTemplated(env, type, woId, vendorIdHint, extraTokens,
   const c = await estimateSmsContext(env, woId, vendorIdHint);
   if (!c.vendor || !c.vendor.Phone) return { sent: false, reason: 'no vendor phone' };
   return sendTemplatedSms(env, { type, kind: 'vendor', vendor: c.vendor, wo_id: woId, property: c.property,
-    tokens: Object.assign({ FirstName: vendorFirstName(c.vendor), WO: woId, Job: job || ('work order ' + woId) }, extraTokens || {}) });
+    tokens: Object.assign({ FirstName: vendorFirstName(c.vendor), WO: woId, Job: job || ('work order ' + woId),
+      TradeNote: (c.wo && scopeTradeTidy(c.wo.Trade)) ? ' (' + scopeTradeTidy(c.wo.Trade) + ')' : '' }, extraTokens || {}) });   // Dec 18 2026: " (Electrical)" after the WO, blank when the WO has no trade
 }
 // PURE — which estimates are "awaiting Brett's decision" for the daily reminder. Latest active
 // version per WO; Pending (or blank) counts; 'Needs Info' pauses and resumes NEEDS_INFO_RESUME_DAYS
@@ -17948,7 +17976,7 @@ async function scopeDepositPaidTransition(env, scopeId, sinceISO) {
     let c;
     try { c = await estimateSmsContext(env, scope.WO_ID || '', scope.Vendor_ID); }
     catch (e) { await logAndCollectError(env, errs, 'deposit_paid_text_context', 'scopeDepositPaidTransition', ref + ' approved but texts not sent', e); return { changed: true, texted: false, text_errors: errs }; }
-    const job = scope.WO_ID ? ('work order ' + scope.WO_ID) : ('proposal #' + scope.ID);
+    const job = scopeJobToken(scope);   // Dec 18 2026: "Electrical work order WO-1253" / "Electrical proposal #7"
     const smsOk = r => !!r && !r.error && (r.sent === true || r.held_for_quiet_hours === true);
     const why = r => String((r && (r.error || r.reason)) || (r && r.gate_snapshot ? 'blocked by the SMS gate' : 'not sent'));
     const send = async (label, o) => {
@@ -22928,7 +22956,8 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'property_notice', Channel: 'sms', Subject: '', Body:
     "{AssistantName} with Ridge Co, for {Owner}: update about {Address}. [describe the issue here] (Replies are not read.)" },
   // Estimate / proposal notifications (Sep 28 2026, FEATURE_LOG rule 201). Editable in Message_Templates.
-  // Vendor texts deliberately contain NO dollar amounts. {Job} is "work order WO-1234" or "proposal #7".
+  // Vendor texts deliberately contain NO dollar amounts. {Job} is "work order WO-1234" or "proposal #7"; since Dec 18 2026 it leads with the
+  // job label's trades ("Electrical work order WO-1234", "Electrical proposal #7"). {TradeNote} = " (Electrical)" or blank.
   { Message_Type: 'admin_estimate_new', Channel: 'sms', Subject: '', Body:
     "{Kind} on {WO} at {Location} from {Vendor}: ${Amount}. Approve, decline, ask for more info, or push to proposal: {HubUrl}" },
   { Message_Type: 'admin_estimate_reminder', Channel: 'sms', Subject: '', Body:
@@ -22938,11 +22967,11 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'admin_deposit_paid', Channel: 'sms', Subject: '', Body:
     "Deposit paid for {Job} at {Location}. Proposal is now Approved." },
   { Message_Type: 'vendor_estimate_approved', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. You're clear to proceed." },
+    "Hi {FirstName}, your estimate for work order {WO}{TradeNote} at {Location} has been approved. You're clear to proceed." },
   { Message_Type: 'vendor_estimate_approved_deposit', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received." },
+    "Hi {FirstName}, your estimate for work order {WO}{TradeNote} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received." },
   { Message_Type: 'vendor_estimate_declined', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO} at {Location}. Thank you for sending it." },
+    "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO}{TradeNote} at {Location}. Thank you for sending it." },
   // Vendor invoice v2 (Dec 1 2026): ONE text per decision on a waiting invoice. Plain characters, no amounts. Sent in the vendor's language by the one gated sender.
   // Helper vendors (Dec 18 2026): the ONE text when Brett adds a helper. Goes to the helper only, in their language (the one gated sender). No amounts.
   { Message_Type: 'vendor_helper_added', Channel: 'sms', Subject: '', Body:
@@ -22952,7 +22981,7 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'vendor_bill_review_declined', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, Ridge Co did not approve your invoice for work order {WO} at {Location}. Open your portal to read the note." },
   { Message_Type: 'vendor_estimate_needs_info', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, Ridge Co needs a bit more information on your estimate for work order {WO} at {Location}. Please check your vendor portal or call us." },
+    "Hi {FirstName}, Ridge Co needs a bit more information on your estimate for work order {WO}{TradeNote} at {Location}. Please check your vendor portal or call us." },
   { Message_Type: 'vendor_proposal_signed', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, the owner has signed the proposal for {Job} at {Location}. Pending deposit payment - we'll text you when it's paid." },
   { Message_Type: 'vendor_deposit_paid', Channel: 'sms', Subject: '', Body:
@@ -22964,7 +22993,7 @@ const DEFAULT_MESSAGE_TEMPLATES = [
     "Hi {FirstName}, Ridge Co has sent your payment of ${Amount} for: {Jobs}. It should reach you shortly. Details in your vendor portal. Thank you!" },
   // Owner heads-up when a proposal is emailed (Oct 14 2026, FEATURE_LOG rule 209). No link on purpose: it points at the email.
   { Message_Type: 'owner_proposal_ready', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, it's {AssistantName} with Ridge Co. Your estimate for {Address} is ready and was just emailed to you - please check your inbox (and spam folder) to review it. Questions? Just reply to that email." },
+    "Hi {FirstName}, it's {AssistantName} with Ridge Co. Your {Job} estimate for {Address} is ready and was just emailed to you - please check your inbox (and spam folder) to review it. Questions? Just reply to that email." },
   // Milam Ridge cleaning scheduler (Oct 14 2026). Cleaner texts; editable in Message_Templates.
   { Message_Type: 'str_offer', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, it's {AssistantName} with Ridge Co. Can you clean {Property} for the {DateShort} turnover? Checkout is 11 AM{NextLine}. Tap to take it or pass: {Link}" },
@@ -23027,6 +23056,48 @@ async function ensureMessageTemplates(env) {
     await refreshUneditedTemplates(env, rows);
     _msgTemplatesToppedUp = true;
   }
+}
+// ── Job label template migration (Dec 18 2026) ──
+// DEFAULT_MESSAGE_TEMPLATES only seeds MISSING rows, so the live Message_Templates rows keep the old wording. These are the defaults as they were
+// before the job label; a live row whose Body still equals one of them EXACTLY is moved to the new default. A row Brett edited is left alone and
+// reported with a suggested wording (the caller turns that into a Decision Inbox card). Running it twice changes nothing the second time.
+const JOB_LABEL_OLD_TEMPLATE_BODIES = {
+  "vendor_estimate_approved": "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. You're clear to proceed.",
+  "vendor_estimate_approved_deposit": "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received.",
+  "vendor_estimate_declined": "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO} at {Location}. Thank you for sending it.",
+  "vendor_estimate_needs_info": "Hi {FirstName}, Ridge Co needs a bit more information on your estimate for work order {WO} at {Location}. Please check your vendor portal or call us.",
+  "owner_proposal_ready": "Hi {FirstName}, it's {AssistantName} with Ridge Co. Your estimate for {Address} is ready and was just emailed to you - please check your inbox (and spam folder) to review it. Questions? Just reply to that email."
+};
+// PURE. rows = live Message_Templates rows. Returns { update:[{id,type,from,to}], edited:[{id,type,current,suggested}], unchanged:[type] , missing:[type] }.
+function jobLabelTemplatePlan(rows) {
+  const out = { update: [], edited: [], unchanged: [], missing: [] };
+  for (const type of Object.keys(JOB_LABEL_OLD_TEMPLATE_BODIES)) {
+    const def = DEFAULT_MESSAGE_TEMPLATES.find(t => t.Message_Type === type && t.Channel === 'sms');
+    const row = (rows || []).find(r => r.Message_Type === type && r.Channel === 'sms' && r.Active !== 'FALSE');
+    if (!row) { out.missing.push(type); continue; }
+    const body = String(row.Body || '');
+    if (body === def.Body) { out.unchanged.push(type); continue; }
+    if (body === JOB_LABEL_OLD_TEMPLATE_BODIES[type]) { out.update.push({ id: row.ID, type, from: body, to: def.Body }); continue; }
+    if (/\{Job\}|\{TradeNote\}/.test(body)) { out.unchanged.push(type); continue; }   // Brett already added the label his own way
+    const suggested = type === 'owner_proposal_ready'
+      ? (/Your estimate for \{Address\}/.test(body) ? body.replace('Your estimate for {Address}', 'Your {Job} estimate for {Address}') : def.Body)
+      : (/work order \{WO\}/.test(body) ? body.replace('work order {WO}', 'work order {WO}{TradeNote}') : def.Body);
+    out.edited.push({ id: row.ID, type, current: body, suggested });
+  }
+  return out;
+}
+// POST /message-templates/job-label-migrate {apply?:true}  admin only. Without apply it only reports the plan. With apply it moves the rows that still
+// hold the old default (each write read back), and returns the edited rows with a suggested wording for a Decision Inbox card.
+async function jobLabelTemplateMigrate(env, body) {
+  await ensureMessageTemplates(env);
+  const plan = jobLabelTemplatePlan(await fetchTab(env, MSG_TEMPLATES_TAB));
+  if (!(body && body.apply === true)) return json({ ok: true, applied: false, plan });
+  const done = [], failed = [];
+  for (const u of plan.update) {
+    try { await updateRowVerified(env, MSG_TEMPLATES_TAB, u.id, { Body: u.to, Updated_Date: new Date().toISOString() }); done.push(u.type); }
+    catch (e) { failed.push({ type: u.type, error: String((e && e.message) || e).slice(0, 200) }); await softFail(env, 'jobLabelTemplateMigrate', e, { severity: 'P2', ref: u.type, source: 'write', context: 'the message template kept its old wording without the job label' }); }
+  }
+  return json({ ok: failed.length === 0, applied: true, updated: done, failed, edited: plan.edited, unchanged: plan.unchanged, missing: plan.missing }, failed.length ? 500 : 200);
 }
 // Oct 19 2026: when a default's wording improves (property + unit in the texts), rows that still carry the OLD
 // default must follow — otherwise only brand-new sheets ever get the better wording. ONLY rows whose
@@ -33025,11 +33096,13 @@ function buildArReportEmailHtml(group, link) {
 }
 
 // House-style mirror of buildArReportEmailHtml, for scopeProposalSend (B-210 follow-on).
-function buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl }) {
+function buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl, jobLabel }) {
+  // jobLabel (Dec 18 2026) passed scopeJobLabelProblem (plain characters only), but it is escaped anyway.
+  const jl = String(jobLabel || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   return `<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;max-width:520px;margin:0 auto;color:#1b1f24;">
-    <h2 style="color:#1d4ed8;">Ridge Co — Estimate for ${addr}</h2>
+    <h2 style="color:#1d4ed8;">Ridge Co — ${jl ? jl + ' estimate' : 'Estimate'} for ${addr}</h2>
     <p>Hi ${ownerName || 'there'},</p>
-    <p>Your estimate for the work at <strong>${addr}</strong> is ready to review. Tap below to see the full breakdown and sign off whenever you're ready to move forward.</p>
+    <p>Your ${jl ? '<strong>' + jl + '</strong> ' : ''}estimate for the work at <strong>${addr}</strong> is ready to review. Tap below to see the full breakdown and sign off whenever you're ready to move forward.</p>
     <p style="text-align:center;margin:24px 0;"><a href="${url}" style="background:#1d4ed8;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">View &amp; Sign Estimate</a></p>
     <p style="color:#66707c;font-size:12px;">Questions about anything in the estimate? Just reply to this email. — Ridge Co</p>
     ${pixelUrl ? `<img src="${pixelUrl}" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px;">` : ''}
@@ -39954,7 +40027,7 @@ async function qbRepairInvoice(env, body) {
 // still add up to the invoice total, and is read back afterwards. A paid invoice is previewed but only
 // rewritten when the caller passes allow_paid (the total and balance are checked unchanged afterwards).
 function scopeRepairNewDescription(kind, ctx, line, lineIndex, milestone, isFinalLine) {
-  const base = ctx.tradeName + ' — ' + ctx.safeTitle + ' — ';
+  const base = (ctx.head || (ctx.tradeName + ' — ' + ctx.safeTitle)) + ' — ';   // ctx.head = scopeInvoiceHead (Dec 18 2026); same head as a new invoice
   let d;
   if (kind === 'deposit') d = base + 'deposit (' + ctx.addr + ')';
   else if (kind === 'final_balance') d = base + 'final balance (' + ctx.addr + ')';
@@ -40029,7 +40102,7 @@ async function qbScopeRepairPlans(env, opts) {
       const parties = partiesCache[c.sig.ID] || (partiesCache[c.sig.ID] = await scopeSigResolveParties(env, s, c.sig));
       let wd = woCache[s.ID];
       if (!wd) { wd = woCache[s.ID] = await scopeWorkDoneForInvoice(env, s); }
-      const ctx = { tradeName: parties.tradeName, addr: parties.addr, safeTitle: scopeSafeTitle(s), block: wd.block, allMilestones: allMilestones.filter(m => m.Signature_ID === String(c.sig.ID) && live(m)) };
+      const ctx = { tradeName: parties.tradeName, addr: parties.addr, safeTitle: scopeSafeTitle(s), head: scopeInvoiceHead(parties.tradeName, s), block: wd.block, allMilestones: allMilestones.filter(m => m.Signature_ID === String(c.sig.ID) && live(m)) };
       const plan = scopeRepairPlanLines(c.kind, ctx, existing, c.group);
       const bal = Number(existing.Balance), tot = Number(existing.TotalAmt || 0);
       plans.push({ invoice_id: id, doc_number: existing.DocNumber || '', kind: c.kind, scope_id: s.ID, wo_id: s.WO_ID || '', signature_id: c.sig.ID,
@@ -44160,6 +44233,89 @@ function scopeSafeTitle(s) {
   const t = String((s && s.Title) || '').trim();
   if (t && !looksLikeAccessDetail(t)) return t;
   return (s && s.WO_ID) ? ('WO ' + s.WO_ID) : 'scope of work';
+}
+
+// ── Job label (Dec 18 2026, Brett): one property can have several open proposals (500 S Streeper St: Electrical and Drywall/Painting), and every
+// message about them read the same. The job label names the job in everything the owner, Brett and the vendor read: "Electrical (WO-1253)".
+// Built from the trades on the proposal's items, editable in Scope Creator before Send, checked on the server on every send (never trust the page),
+// stored in Scopes.Job_Label as the TRADE PART only (40 characters at most); the " (WO-1253)" suffix is added on use when the scope has a work order.
+const SCOPE_JOB_LABEL_MAX = 40;
+const SCOPE_JOB_LABEL_ACRONYMS = ['HVAC', 'GFCI', 'AC', 'TV'];
+// PURE. "drywall" -> "Drywall", "hvac" -> "HVAC", "pest control" -> "Pest Control".
+function scopeTradeTidy(t) {
+  return String(t || '').replace(/\s+/g, ' ').trim().split(' ').map(w => {
+    if (!w) return w;
+    const up = w.toUpperCase();
+    if (SCOPE_JOB_LABEL_ACRONYMS.includes(up)) return up;
+    if (/^(and|of|the)$/i.test(w)) return w.toLowerCase();
+    return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  }).join(' ');
+}
+// PURE. Joins trades: 1 "A", 2 "A & B", 3 "A, B & C", 4+ "A, B & more"; cut to 40 by dropping to "A & more", then by words.
+function scopeJobLabelJoin(trades) {
+  const t = trades || [];
+  let out = !t.length ? '' : t.length === 1 ? t[0] : t.length === 2 ? t[0] + ' & ' + t[1] : t.length === 3 ? t[0] + ', ' + t[1] + ' & ' + t[2] : t[0] + ', ' + t[1] + ' & more';
+  if (out.length > SCOPE_JOB_LABEL_MAX && t.length > 1) out = t[0] + ' & more';
+  if (out.length > SCOPE_JOB_LABEL_MAX) out = out.slice(0, SCOPE_JOB_LABEL_MAX).replace(/\s+\S*$/, '').trim() || out.slice(0, SCOPE_JOB_LABEL_MAX);
+  return out;
+}
+// PURE. The suggested label (trade part only) from the proposal's items in item order: unique trades ("Drywall/Painting" on one item counts as two),
+// tidied. No trades -> the linked work order's Trade -> "Repair". items: Proposal_Items_JSON / Line_Items (array or JSON text). wo: the WO row or null.
+function scopeJobLabel(items, wo) {
+  let arr = items;
+  if (typeof arr === 'string') { try { arr = JSON.parse(arr || '[]'); } catch (e) { arr = []; } }   // silent-ok: unreadable items just mean no trades, so the work order trade or "Repair" is used
+  const seen = new Set(), trades = [];
+  for (const it of (Array.isArray(arr) ? arr : [])) {
+    for (const part of String((it && it.trade) || '').split(/\s*(?:\/|&|,|\+|\band\b)\s*/i)) {
+      const tidy = scopeTradeTidy(part);
+      if (!tidy || seen.has(tidy.toLowerCase())) continue;
+      seen.add(tidy.toLowerCase()); trades.push(tidy);
+    }
+  }
+  if (trades.length) return scopeJobLabelJoin(trades);
+  const woTrade = scopeTradeTidy(wo && wo.Trade);
+  return woTrade ? scopeJobLabelJoin([woTrade]) : 'Repair';
+}
+// PURE. Why a label may not go to a customer ('' = fine). Never-leak-cost rule: no $, no number next to a money word, none of cost / markup /
+// margin / vendor / profit; no access codes (looksLikeAccessDetail); plain characters only (it is put into an email and a text).
+function scopeJobLabelProblem(label) {
+  const l = String(label == null ? '' : label).replace(/\s+/g, ' ').trim();
+  if (!l) return 'The job label is empty.';
+  if (l.length > SCOPE_JOB_LABEL_MAX) return 'The job label is ' + l.length + ' characters; keep it to ' + SCOPE_JOB_LABEL_MAX + ' or fewer (the work order number is added for you).';
+  if (/\$/.test(l) || /\d[\d,.]*\s*(?:k\b|dollars?|bucks|usd)|\b(?:usd|dollars?)\s*\d/i.test(l)) return 'The job label cannot hold a price or a dollar amount. Name the job instead, for example "Electrical".';
+  const word = l.match(/\b(?:costs?|mark[\s-]?ups?|marked[\s-]?up|margins?|vendors?'?s?|profits?)\b/i);
+  if (word) return 'The job label cannot say "' + word[0] + '": the owner never sees cost, markup, margin, vendor or profit words. Name the job instead.';
+  if (looksLikeAccessDetail(l)) return 'The job label looks like it holds an access code or key detail. Name the job instead, for example "Drywall & Painting".';
+  if (!/^[A-Za-z0-9 &\/,.'()\-]+$/.test(l)) return 'The job label can only use letters, numbers, spaces and & / , . \' ( ) -.';
+  return '';
+}
+// PURE. "WO-1253" -> " (WO-1253)" appended once; a label that already names the work order is left alone.
+function scopeJobLabelWithWo(label, woId) {
+  const l = String(label || '').trim(), w = String(woId || '').trim();
+  if (!w) return l;
+  const ref = /^WO[-\s]?/i.test(w) ? w.toUpperCase().replace(/^WO[-\s]?/, 'WO-') : 'WO-' + w;
+  return l.toUpperCase().indexOf(ref) >= 0 ? l : (l + ' (' + ref + ')');
+}
+// PURE. The trade part to use for a scope: the stored Job_Label when it passes the check, else the suggestion from its items (and WO, when given).
+function scopeJobLabelPart(s, wo) {
+  const stored = String((s && s.Job_Label) || '').replace(/\s+/g, ' ').trim();
+  if (stored && !scopeJobLabelProblem(stored)) return stored;
+  return scopeJobLabel((s && (s.Proposal_Items_JSON || s.Line_Items)) || [], wo || null);
+}
+// PURE. What the owner reads: "Electrical (WO-1253)".
+function scopeJobLabelFull(s, wo) { return scopeJobLabelWithWo(scopeJobLabelPart(s, wo), s && s.WO_ID); }
+// PURE. {Job} for Brett's and the vendor's texts: "Electrical work order WO-1253" / "Electrical proposal #7" (no WO suffix: the WO is already named).
+function scopeJobToken(s) {
+  const part = scopeJobLabelPart(s, null);
+  const base = (s && s.WO_ID) ? ('work order ' + s.WO_ID) : ('proposal #' + ((s && s.ID) || ''));
+  return (part && part !== 'Repair' ? part + ' ' : '') + base;
+}
+// PURE. The head of a proposal invoice line. Only scopes SENT with a job label use it (the owner saw that label); older ones keep "<trade> — <title>",
+// so the invoice repair tool never rewrites a label onto an invoice whose proposal never carried one.
+function scopeInvoiceHead(tradeName, s) {
+  const stored = String((s && s.Job_Label) || '').replace(/\s+/g, ' ').trim();
+  if (stored && !scopeJobLabelProblem(stored)) return scopeJobLabelWithWo(stored, s.WO_ID);
+  return tradeName + ' — ' + scopeSafeTitle(s);
 }
 
 // Work-completed block for the FINAL scope-proposal invoice, from the linked work order's checklist.

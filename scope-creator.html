@@ -337,6 +337,16 @@
         <button class="btn small" onclick="revokeAndRelink()" style="margin-top:6px;">🔁 Kill old link &amp; get a new one</button>
       </div>
       <div id="send-sms-preview" style="margin-top:10px;" aria-live="polite"></div>
+      <!-- Dec 18 2026: the job label names this job in the owner's email, text and proposal page, so two open proposals on one property read differently. -->
+      <div id="job-label-box" style="margin-top:12px;">
+        <label for="job-label" style="display:block;font-size:13px;font-weight:600;color:var(--text);margin-bottom:4px;">Job label (the owner sees this)</label>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          <input id="job-label" type="text" maxlength="40" autocomplete="off" aria-describedby="job-label-hint job-label-err" onchange="saveJobLabel()" style="flex:1 1 220px;min-width:0;font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--border);border-radius:8px;box-sizing:border-box;">
+          <span id="job-label-wo" style="font-size:15px;color:var(--muted);"></span>
+        </div>
+        <div id="job-label-hint" style="font-size:13px;color:var(--muted);margin-top:4px;">In the email subject, the text and the proposal page, for example "Electrical (WO-1253)". Filled from the trades on the items; change it if you like. 40 characters at most, no prices.</div>
+        <div id="job-label-err" role="alert" style="font-size:13px;color:var(--danger);margin-top:4px;"></div>
+      </div>
       <div class="row" style="margin-top:10px;border-top:1px dashed var(--border);padding-top:10px;">
         <button class="btn" onclick="sendEstimateEmail()">📧 Send estimate to owner</button>
         <button class="btn secondary hide" id="gmail-reconnect-btn" onclick="reconnectGmail()">🔑 Reconnect Gmail</button>
@@ -732,6 +742,7 @@ function renderEditor(){
   loadScopePhotos();
   loadSignatureIfSigned();
   renderSendStatus();
+  renderJobLabel();
   refreshSendSmsPreview();
 }
 /* ---------- return to work order (Oct 5 2026, POST /scope/return-to-wo) ---------- */
@@ -1412,8 +1423,52 @@ async function revokeAndRelink(){
 // message, etc). Recipient is checked client-side first (same ownerBillingStatus() the step-6
 // gate already uses) purely so the confirm() dialog can show the real address before sending;
 // the server re-checks independently and is the actual authority.
+// ── Job label (Dec 18 2026). Mirrors the Worker's scopeJobLabel / scopeJobLabelProblem for the suggestion and the early warning; the Worker
+// checks again on every save and send and is the authority (a blank field = the Worker's own suggestion, which can also use the work order's trade).
+var JOB_LABEL_ACRONYMS=['HVAC','GFCI','AC','TV'];
+function jobTradeTidy(t){ return String(t||'').replace(/\s+/g,' ').trim().split(' ').map(function(w){ if(!w) return w; var up=w.toUpperCase(); if(JOB_LABEL_ACRONYMS.indexOf(up)>=0) return up; if(/^(and|of|the)$/i.test(w)) return w.toLowerCase(); return w.charAt(0).toUpperCase()+w.slice(1).toLowerCase(); }).join(' '); }
+function jobLabelSuggest(items){
+  var seen={}, tr=[];
+  (items||[]).forEach(function(it){ String((it&&it.trade)||'').split(/\s*(?:\/|&|,|\+|\band\b)\s*/i).forEach(function(part){ var t=jobTradeTidy(part); if(!t||seen[t.toLowerCase()]) return; seen[t.toLowerCase()]=1; tr.push(t); }); });
+  if(!tr.length) return '';
+  var out = tr.length===1?tr[0]:tr.length===2?tr[0]+' & '+tr[1]:tr.length===3?tr[0]+', '+tr[1]+' & '+tr[2]:tr[0]+', '+tr[1]+' & more';
+  if(out.length>40 && tr.length>1) out=tr[0]+' & more';
+  if(out.length>40) out=out.slice(0,40).replace(/\s+\S*$/,'').trim()||out.slice(0,40);
+  return out;
+}
+function jobLabelProblem(l){
+  l=String(l||'').replace(/\s+/g,' ').trim(); if(!l) return '';
+  if(l.length>40) return 'Keep it to 40 characters or fewer (the work order number is added for you).';
+  if(/\$/.test(l)||/\d[\d,.]*\s*(?:k\b|dollars?|bucks|usd)|\b(?:usd|dollars?)\s*\d/i.test(l)) return 'No prices or dollar amounts. Name the job instead, for example "Electrical".';
+  var w=l.match(/\b(?:costs?|mark[\s-]?ups?|marked[\s-]?up|margins?|vendors?'?s?|profits?)\b/i); if(w) return 'The owner never sees "'+w[0]+'". Name the job instead.';
+  if(!/^[A-Za-z0-9 &\/,.'()\-]+$/.test(l)) return 'Use letters, numbers, spaces and & / , . \' ( ) - only.';
+  return '';
+}
+function jobWoRef(s){ var w=String((s&&s.WO_ID)||'').trim(); if(!w) return ''; return /^WO[-\s]?/i.test(w)?w.toUpperCase().replace(/^WO[-\s]?/,'WO-'):'WO-'+w; }
+function jobLabelItems(s){ try{ var a=JSON.parse(s.Proposal_Items_JSON||'[]'); if(a&&a.length) return a; }catch(e){ return s.line_items||[]; } // silent-ok: unreadable proposal items just mean the line items are used for the suggestion
+  return s.line_items||[]; }
+function renderJobLabel(){
+  var s=state.current, el=document.getElementById('job-label'); if(!el||!s) return;
+  var stored=String(s.Job_Label||'').trim();
+  el.value = stored || jobLabelSuggest(jobLabelItems(s));
+  el.placeholder = 'No trade on the items yet: the work order trade (or "Repair") is used';
+  var ref=jobWoRef(s); document.getElementById('job-label-wo').textContent = ref?'('+ref+')':'';
+  document.getElementById('job-label-err').textContent='';
+}
+async function saveJobLabel(){
+  var s=state.current, el=document.getElementById('job-label'), err=document.getElementById('job-label-err'); if(!s||!el) return true;
+  var v=el.value.replace(/\s+/g,' ').trim(), why=jobLabelProblem(v);
+  if(why){ err.textContent='⚠ '+why; return false; }
+  err.textContent='';
+  if(v===String(s.Job_Label||'').trim()) return true;
+  try{ await post('/scope/update',{ scope_id:s.ID, job_label:v }); s.Job_Label=v; return true; }
+  catch(e){ err.textContent='⚠ The job label was not saved: '+e.message; return false; }
+}
 async function sendEstimateEmail(){
   var s=state.current;
+  var _jlEl=document.getElementById('job-label'), _jl=_jlEl?_jlEl.value.replace(/\s+/g,' ').trim():'';
+  var _jlWhy=jobLabelProblem(_jl);
+  if(_jlWhy){ document.getElementById('job-label-err').textContent='⚠ '+_jlWhy; setStatus('send-status','⚠ Fix the job label first. Nothing was sent.','err'); if(_jlEl) _jlEl.focus(); return; }
   if(!(s.Proposal_Text||'').trim()){ setStatus('send-status','⚠ Generate the proposal first.','err'); return; }
   var st=ownerBillingStatus();
   var email=(st.owner&&st.owner.Email||'').trim();
@@ -1427,6 +1482,7 @@ async function sendEstimateEmail(){
   var confirmMsg = already
     ? 'This was already sent to '+email+' on '+new Date(already).toLocaleDateString()+'. Send it again?'
     : 'Send this estimate to '+email+'?'+(textWillGo?' (The owner also gets a short text saying it was emailed.)':'');
+  confirmMsg+='\n\nJob label: '+(_jl||'(the suggestion from the work order)')+(jobWoRef(s)?' ('+jobWoRef(s)+')':'');
   if(pv && pv._error) confirmMsg+='\n\n⚠ Could not check whether the owner text will go out ('+pv._error+'). The email will still send.';
   else if(pv && !pv.resend && !pv.will_send) confirmMsg+='\n\n'+(pv.will_send_later?'⏳ ':'⚠ ')+pv.headline+(pv.will_send_later?'':' The email will still go.');
   if(!confirm(confirmMsg)) return;
@@ -1436,7 +1492,8 @@ async function sendEstimateEmail(){
   setStatus('send-status','Sending…');
   try{
     var ov=document.getElementById('send-override-quiet');
-    var r=await post('/scope/proposal/send',{ scope_id:s.ID, override_quiet_hours: !!(ov&&ov.checked) });
+    var r=await post('/scope/proposal/send',{ scope_id:s.ID, override_quiet_hours: !!(ov&&ov.checked), job_label:_jl });
+    if(r.job_label_part!==undefined){ s.Job_Label=r.job_label_part; if(_jlEl) _jlEl.value=r.job_label_part; }
     s.Sent_Date=r.sent_at; s.Sent_To=r.sent_to; s.Send_Count=String((parseInt(s.Send_Count||'0',10)||0)+1);
     if(r.sms&&r.sms.status&&r.sms.status!=='not_attempted'){ s.Owner_SMS_Status=r.sms.status; s.Owner_SMS_Time=new Date().toISOString(); s._smsNote=r.sms.note||''; }
     document.getElementById('link-out').classList.remove('hide');
@@ -1446,7 +1503,7 @@ async function sendEstimateEmail(){
     showGmailReconnect(false);
     renderSendStatus();
     var _pvEl=document.getElementById('send-sms-preview'); if(_pvEl) _pvEl.innerHTML=smsOutcomeHtml(r.sms);   // the REAL outcome, not a prediction
-  }catch(e){ setStatus('send-status','⚠ '+e.message,'err'); showGmailReconnect(isGmailAuthError(e.message)); }
+  }catch(e){ setStatus('send-status','⚠ '+e.message,'err'); if(/job label/i.test(e.message)) document.getElementById('job-label-err').textContent='⚠ '+e.message; showGmailReconnect(isGmailAuthError(e.message)); }
   finally{ window._proposalSending=false; if(_sb) _sb.disabled=false; }
 }
 // Oct 24 2026 (FEATURE_LOG rule 231): the owner heads-up text. BEFORE sending, GET /sms/gate-preview runs the same gate the real sender uses (read-only, it
