@@ -3804,7 +3804,237 @@ function vendorOwnsWO(wo, vendorId) {
   const sid = String(vendorId || '');
   return !!wo && sid !== '' && String(wo.Vendor_ID || '') === sid;
 }
-async function vendorWriteDeny(env, path, vendorId, status, error, why) {
+// ── HELPER VENDORS ON A WORK ORDER (Dec 18 2026, Brett; brief claude/helper-vendor-on-work-order-brief-dec18.md) ───────────────
+// Brett is often the primary vendor on a job and brings in another vendor to help. Reassigning texts the owner and tenant and takes
+// his place, so instead a job can carry HELPERS: Work_Orders.Helper_Vendor_IDs (comma list of Vendors.ID, current helpers) and
+// Work_Orders.Helper_Vendor_IDs_Removed (helpers Brett removed; they keep READ access forever, never write).
+// The primary vendor (Vendor_ID) never changes. A helper:
+//   - sees the job in their own portal, built from HELPER_JOB_FIELDS (an ALLOW-list: a column added later never reaches a helper);
+//   - may write ONLY on HELPER_WRITE_PATHS (own hours, receipts, photos, checklist ticks, own bill), always as themselves;
+//   - is refused on everything else (status, schedule, en route, estimate, after-photo skip...) - those can text the owner / tenant;
+//   - loses writes (never reads) once removed, or once the main job is voided, invoiced (QBO_Invoice_Number) or closed out.
+// Config helper_vendors_enabled (blank = on) is the kill switch: FALSE = every route behaves exactly as before this build.
+// vendorOwnsWO is NOT loosened: it still means "primary", other callers rely on that.
+const HELPER_WO_COLUMNS = ['Helper_Vendor_IDs', 'Helper_Vendor_IDs_Removed'];
+const HELPER_WRITE_PATHS = ['/time-entry/add', '/time-entry/delete', '/receipt/add', '/receipt/delete', '/wo/checklist',
+  '/upload-photo', '/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach',
+  '/vendor-bill/add', '/vendor-bill/replace', '/vendor-bill/withdraw'];
+const HELPER_READ_DENIED_PATHS = ['/estimates', '/wo-audit', '/nearby-wos'];
+const HELPER_REFUSE_MSG = 'You are a helper on this job, so only Brett or the main vendor can change this. / Usted es ayudante en este trabajo; solo Brett o el contratista principal pueden cambiar esto.';
+const HELPER_LOCKED_MSG = 'This job is closed for changes. Message Brett if something is wrong. / Este trabajo está cerrado para cambios. Escríbale a Brett si algo está mal.';
+// What a helper's copy of a job may carry. Address / unit, the job text, the checklist and the access info a primary vendor of the
+// JOB's trade would get (enrichWO decides access by wo.Trade and the accept gate). Never: tenant name / phone / email, owner, notes,
+// estimates, max price, any price, the primary vendor's name / bills / hours, Brett's time.
+const HELPER_JOB_FIELDS = ['ID', 'WO_ID', 'Property_ID', 'Unit_ID', 'Trade', 'Room', 'Priority', 'Status', 'Description', 'Description_EN',
+  'Checklist', 'Scheduled_Date', 'Created_Date', 'Completed_Date',
+  'property_address', 'property_city', 'unit_label', 'lockboxes', 'legacy_lockbox', 'access_notes', 'vendor_has_access', 'access_gated'];
+// PURE. '7, 9,7' -> ['7','9'] (trimmed, blanks and repeats dropped, order kept).
+function helperIdList(cell) {
+  const out = [];
+  String(cell == null ? '' : cell).split(',').map(s => s.trim()).forEach(s => { if (s && out.indexOf(s) < 0) out.push(s); });
+  return out;
+}
+// PURE. Kill switch. Blank / missing = ON (Brett: default TRUE once merged). Only an explicit off value turns it off.
+function helperVendorsEnabled(config) {
+  const v = String((config && config.helper_vendors_enabled) == null ? '' : config.helper_vendors_enabled).trim().toUpperCase();
+  return !['FALSE', '0', 'NO', 'OFF'].includes(v);
+}
+async function helperVendorsOn(env) {
+  try { return helperVendorsEnabled(await fetchConfig(env)); }
+  catch (e) { await softFail(env, 'helperVendorsOn:config', e, { severity: 'P1', source: 'read', context: 'helper vendor access was treated as OFF for this request because settings could not be read' }); return false; }
+}
+// PURE. A CURRENT helper on this job (never the primary).
+function vendorIsHelperOn(wo, vendorId) {
+  const sid = String(vendorId == null ? '' : vendorId).trim();
+  if (!wo || !sid || String(wo.Vendor_ID || '') === sid) return false;
+  return helperIdList(wo.Helper_Vendor_IDs).includes(sid);
+}
+// PURE. A current OR removed helper: may READ the job and their own rows on it (access never ends).
+function vendorWasHelperOn(wo, vendorId) {
+  const sid = String(vendorId == null ? '' : vendorId).trim();
+  if (!wo || !sid || String(wo.Vendor_ID || '') === sid) return false;
+  return helperIdList(wo.Helper_Vendor_IDs).includes(sid) || helperIdList(wo.Helper_Vendor_IDs_Removed).includes(sid);
+}
+// PURE. Why the JOB no longer takes helper changes ('' = open). Judged on the job's CURRENT row every time, so a voided customer
+// invoice or a reopened job opens it again. Used for adding a helper too.
+function helperJobLockReason(wo) {
+  if (!wo) return 'not_found';
+  if (String(wo.Voided || '').toUpperCase() === 'TRUE') return 'voided';
+  if (String(wo.QBO_Invoice_Number || '').trim()) return 'invoiced';
+  if (WOStatus.inSet('ADDON_PARENT_BLOCKED', String(wo.Status || '').trim())) return 'closed';
+  return '';
+}
+// PURE. Why THIS helper may not write to this job ('' = may write).
+function helperWriteLockReason(wo, vendorId) {
+  if (!vendorWasHelperOn(wo, vendorId)) return 'not_helper';
+  if (!vendorIsHelperOn(wo, vendorId)) return 'removed';
+  return helperJobLockReason(wo);
+}
+// PURE. Plain words for Brett (Hub) for a lock reason.
+function helperLockText(reason) {
+  return ({ voided: 'this work order is voided', invoiced: 'this work order already has a customer invoice', closed: 'this work order is closed (Invoiced, Paid or Cancelled)', not_found: 'the work order was not found' })[reason] || reason;
+}
+// PURE. A helper may TICK the checklist (done / reason / reason note) but never add, edit, reorder or delete items.
+// Returns { ok, value } with the merged list (the server's items, the helper's ticks) or { ok:false, why }.
+function helperChecklistMerge(currentRaw, submitted) {
+  let cur = currentRaw, sub = submitted;
+  try { if (typeof cur === 'string') cur = cur.trim() ? JSON.parse(cur) : []; } catch (e) { return { ok: false, why: 'the saved checklist could not be read' }; }
+  try { if (typeof sub === 'string') sub = sub.trim() ? JSON.parse(sub) : []; } catch (e) { return { ok: false, why: 'the sent checklist could not be read' }; }
+  if (!Array.isArray(cur)) cur = [];
+  if (!Array.isArray(sub)) return { ok: false, why: 'the sent checklist is not a list' };
+  if (sub.length !== cur.length) return { ok: false, why: 'items were added or removed' };
+  const out = [];
+  for (let i = 0; i < cur.length; i++) {
+    const c = cur[i] || {}, s = sub[i] || {};
+    if (String(c.t || '').trim() !== String(s.t || '').trim()) return { ok: false, why: 'item ' + (i + 1) + ' was changed' };
+    const next = Object.assign({}, c);
+    next.done = s.done === true || String(s.done).toLowerCase() === 'true';
+    next.code = String(s.code || '').trim();
+    next.why = String(s.why || '').trim().slice(0, 300);
+    out.push(next);
+  }
+  return { ok: true, value: JSON.stringify(out) };
+}
+// PURE. A helper's copy of an enriched job: only HELPER_JOB_FIELDS, plus the helper flags. "Brett Only" codes are dropped again
+// (enrichWO lets them through when the PRIMARY vendor is Brett's in-house record; that exception is the primary's, not the helper's).
+function helperJobView(enriched, wo, vendorId, opts) {
+  const o = opts || {};
+  const out = {};
+  for (const k of HELPER_JOB_FIELDS) if (enriched && Object.prototype.hasOwnProperty.call(enriched, k)) out[k] = enriched[k];
+  if (Array.isArray(out.lockboxes) && !o.helperInHouse) out.lockboxes = out.lockboxes.filter(lb => !lb || lb.visibility !== 'Brett Only');
+  const lock = helperWriteLockReason(wo, vendorId);
+  out.is_helper = true;
+  out.helper_removed = lock === 'removed';
+  out.helper_locked = lock !== '';
+  out.helper_lock_reason = lock;
+  return out;
+}
+// PURE. Combined spend on a job for Brett's max-price warning: every live bill on the job (primary + helpers + any bill under Brett's
+// own vendor record; declined and voided bills left out) plus Brett's own billable Hub time that is not already inside a bill.
+function helperCombinedTotal(woId, bills, entries) {
+  const id = String(woId);
+  let billsTotal = 0, brettTime = 0;
+  for (const b of bills || []) {
+    if (!b || String(b.WO_ID) !== id || String(b.Active || '').toUpperCase() === 'FALSE') continue;
+    if (String(b.Status || '').trim().toLowerCase() === 'declined') continue;
+    billsTotal += parseFloat(b.Total) || 0;
+  }
+  for (const e of entries || []) {
+    if (!e || String(e.WO_ID) !== id || String(e.Active || '').toUpperCase() === 'FALSE') continue;
+    if (String(e.Role || '') !== 'hub' || String(e.Billable || '').toUpperCase() !== 'TRUE') continue;
+    if (String(e.Bill_ID || '').trim()) continue;   // already counted inside a bill ("Bill my hours")
+    brettTime += parseFloat(e.Billable_Amount) || 0;
+  }
+  const r = n => Math.round(n * 100) / 100;
+  return { bills: r(billsTotal), brett_time: r(brettTime), total: r(billsTotal + brettTime) };
+}
+// PURE. The Hub warning line ('' when not over, or no max price set).
+function helperMaxWarning(combinedTotal, maxPrice) {
+  const max = maxPriceNum(maxPrice);
+  if (!max || !(combinedTotal > max + 0.004)) return '';
+  return 'Combined total ' + maxPriceMoney(combinedTotal) + ' is over the max price ' + maxPriceMoney(max);
+}
+// Is this bill (vendor on this job) a HELPER bill? Read from the job row, never from the request body. Kill switch off = never.
+async function helperBillContext(env, wo, vendorId) {
+  if (!wo || !vendorId || String(wo.Vendor_ID || '') === String(vendorId)) return false;
+  if (!vendorWasHelperOn(wo, vendorId)) return false;
+  return await helperVendorsOn(env);
+}
+
+// GET /wo/helpers?wo_id= - ADMIN ONLY (in no ROLE_SCOPES list). The Hub's Helpers section and the combined max-price warning.
+async function woHelpersGet(env, url) {
+  const woId = String(url.searchParams.get('wo_id') || '').trim();
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  const enabled = await helperVendorsOn(env);
+  const [wos, vendors, bills, entries] = await fetchTabs(env, ['Work_Orders', 'Vendors', 'Vendor_Bills', 'Time_Entries']);
+  const wo = findWO(wos, woId);
+  if (!wo) return json({ error: 'Work order ' + woId + ' not found' }, 404);
+  const vName = v => v ? (v.Name || v.Company || [v.First_Name, v.Last_Name].filter(Boolean).join(' ') || ('Vendor ' + v.ID)) : '';
+  const cur = helperIdList(wo.Helper_Vendor_IDs), removed = helperIdList(wo.Helper_Vendor_IDs_Removed).filter(id => !cur.includes(id));
+  const row = (id, isRemoved) => {
+    const v = vendors.find(x => String(x.ID) === id) || null;
+    const mins = (entries || []).filter(e => String(e.WO_ID) === String(wo.ID) && String(e.Role) === 'vendor' && String(e.Entered_By_ID) === id && String(e.Active || '').toUpperCase() !== 'FALSE').reduce((t, e) => t + (parseFloat(e.Duration_Minutes) || 0), 0);
+    const myBills = (bills || []).filter(b => String(b.WO_ID) === String(wo.ID) && String(b.Vendor_ID) === id && String(b.Active || '').toUpperCase() !== 'FALSE')
+      .map(b => ({ id: String(b.ID), status: String(b.Status || 'submitted'), total: String(b.Total || '') }));
+    return { vendor_id: id, name: v ? vName(v) : ('Vendor ' + id + ' (not found)'), vendor_active: !!v && String(v.Active || '').toUpperCase() !== 'FALSE', removed: isRemoved, hours: Math.round(mins / 60 * 100) / 100, bills: myBills };
+  };
+  const combined = helperCombinedTotal(wo.ID, bills, entries);
+  const primary = vendors.find(x => String(x.ID) === String(wo.Vendor_ID || '')) || null;
+  return json({ ok: true, enabled, wo_id: String(wo.ID), primary_vendor_id: String(wo.Vendor_ID || ''), primary_vendor_name: vName(primary),
+    lock_reason: helperJobLockReason(wo), helpers: cur.map(id => row(id, false)), removed: removed.map(id => row(id, true)),
+    combined_total: combined.total, combined_bills: combined.bills, combined_brett_time: combined.brett_time,
+    max_price: maxPriceNum(wo.Max_Price) || 0, over_max_warning: helperMaxWarning(combined.total, wo.Max_Price) });
+}
+// Re-read the job and confirm both helper columns hold what was written.
+async function helperWriteVerified(env, woId, cur, removed) {
+  const want = { Helper_Vendor_IDs: cur.join(','), Helper_Vendor_IDs_Removed: removed.join(',') };
+  await updateWOFields(env, woId, want);
+  invalidateTabCache('Work_Orders');
+  const back = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!back || String(back.Helper_Vendor_IDs || '') !== want.Helper_Vendor_IDs || String(back.Helper_Vendor_IDs_Removed || '') !== want.Helper_Vendor_IDs_Removed) {
+    throw new Error('the helper list did not save (read back "' + String(back && back.Helper_Vendor_IDs || '') + '" / "' + String(back && back.Helper_Vendor_IDs_Removed || '') + '")');
+  }
+  return back;
+}
+// POST /wo/helper/add { wo_id, vendor_id } - ADMIN ONLY. Never touches Vendor_ID, Status, scheduling or any owner / tenant field.
+// Sends exactly ONE text, to the helper (their language, the vendor template path), and nothing to the owner, tenant or primary vendor.
+async function woHelperAdd(env, body) {
+  const woId = String((body && body.wo_id) || '').trim(), vid = String((body && body.vendor_id) || '').trim();
+  if (!woId || !vid) return json({ error: 'wo_id and vendor_id required' }, 400);
+  if (!(await helperVendorsOn(env))) return json({ error: 'Helper vendors are turned off (Config helper_vendors_enabled). Nothing was changed.', code: 'helpers_off' }, 409);
+  invalidateTabCache('Work_Orders');
+  const [wos, vendors] = await fetchTabs(env, ['Work_Orders', 'Vendors']);
+  const wo = findWO(wos, woId);
+  if (!wo) return json({ error: 'Work order ' + woId + ' not found' }, 404);
+  const v = vendors.find(x => String(x.ID) === vid);
+  if (!v) return json({ error: 'Vendor ' + vid + ' not found' }, 404);
+  if (String(v.Active || '').toUpperCase() === 'FALSE') return json({ error: 'That vendor is inactive. Pick an active vendor.', code: 'vendor_inactive' }, 409);
+  if (String(wo.Vendor_ID || '') === vid) return json({ error: 'That vendor is already the main vendor on this job.', code: 'is_primary' }, 409);
+  const lock = helperJobLockReason(wo);
+  if (lock) return json({ error: 'A helper cannot be added: ' + helperLockText(lock) + '. Nothing was changed.', code: 'wo_locked', reason: lock }, 409);
+  const cur = helperIdList(wo.Helper_Vendor_IDs);
+  if (cur.includes(vid)) return json({ success: true, unchanged: true, wo_id: String(wo.ID), helpers: cur, sms_sent: false });   // adding twice is a no-op: nothing written, nothing sent
+  const removed = helperIdList(wo.Helper_Vendor_IDs_Removed).filter(id => id !== vid);
+  const nextCur = cur.concat([vid]);
+  try { await ensureColumns(env, 'Work_Orders', HELPER_WO_COLUMNS); await helperWriteVerified(env, wo.ID, nextCur, removed); }
+  catch (e) {
+    await softFail(env, 'woHelperAdd:write', e, { severity: 'P1', ref: String(wo.ID), source: 'write', context: 'helper ' + vid + ' was NOT added; no text was sent' });
+    return json({ error: 'The helper was not added (the work order did not save). Nothing was sent. Try again.' }, 500);
+  }
+  const vName = v.Name || v.Company || [v.First_Name, v.Last_Name].filter(Boolean).join(' ') || ('Vendor ' + vid);
+  try { await logWOAudit(env, wo.ID, 'admin', 'admin', 'Helper_Vendor_IDs', cur.join(','), nextCur.join(','), 'Helper added: ' + vName); }
+  catch (e) { await softFail(env, 'woHelperAdd:audit', e, { severity: 'P2', ref: String(wo.ID), source: 'write', context: 'the helper was added but the history line was not written' }); }
+  let sms = { sent: false, reason: 'not attempted' };
+  try { sms = await notifyVendorTemplated(env, 'vendor_helper_added', String(wo.ID), vid, { PortalUrl: vendorPortalLink(String(wo.ID)) }); }
+  catch (e) { sms = { sent: false, error: String((e && e.message) || e) }; }
+  const smsFailed = !(sms && sms.sent);
+  if (smsFailed) await softFail(env, 'woHelperAdd:sms', new Error((sms && (sms.error || sms.reason)) || 'text not sent'), { severity: 'P1', ref: String(wo.ID), source: 'send', context: 'helper ' + vid + ' was added to ' + wo.ID + ' but was NOT texted the portal link; it is not retried' });
+  return json({ success: true, wo_id: String(wo.ID), helpers: nextCur, sms_sent: !smsFailed, sms_failed: smsFailed,
+    warning: smsFailed ? 'Helper added, but the text did not send' + ((sms && (sms.error || sms.reason)) ? ' (' + String(sms.error || sms.reason).slice(0, 120) + ')' : '') + '.' : '' });
+}
+// POST /wo/helper/remove { wo_id, vendor_id } - ADMIN ONLY. Turns off the helper's WRITES; they keep reading the job and their own
+// bills forever. Their rows are never deleted. Sends nothing to anyone.
+async function woHelperRemove(env, body) {
+  const woId = String((body && body.wo_id) || '').trim(), vid = String((body && body.vendor_id) || '').trim();
+  if (!woId || !vid) return json({ error: 'wo_id and vendor_id required' }, 400);
+  if (!(await helperVendorsOn(env))) return json({ error: 'Helper vendors are turned off (Config helper_vendors_enabled). Nothing was changed.', code: 'helpers_off' }, 409);
+  invalidateTabCache('Work_Orders');
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'Work order ' + woId + ' not found' }, 404);
+  const cur = helperIdList(wo.Helper_Vendor_IDs);
+  if (!cur.includes(vid)) return json({ success: true, unchanged: true, wo_id: String(wo.ID), helpers: cur });
+  const nextCur = cur.filter(id => id !== vid);
+  const removed = helperIdList(wo.Helper_Vendor_IDs_Removed).filter(id => id !== vid).concat([vid]);
+  try { await ensureColumns(env, 'Work_Orders', HELPER_WO_COLUMNS); await helperWriteVerified(env, wo.ID, nextCur, removed); }
+  catch (e) {
+    await softFail(env, 'woHelperRemove:write', e, { severity: 'P1', ref: String(wo.ID), source: 'write', context: 'helper ' + vid + ' was NOT removed (they can still write)' });
+    return json({ error: 'The helper was not removed (the work order did not save). Try again.' }, 500);
+  }
+  try { await logWOAudit(env, wo.ID, 'admin', 'admin', 'Helper_Vendor_IDs', cur.join(','), nextCur.join(','), 'Helper removed: vendor ' + vid + ' (keeps read-only access)'); }
+  catch (e) { await softFail(env, 'woHelperRemove:audit', e, { severity: 'P2', ref: String(wo.ID), source: 'write', context: 'the helper was removed but the history line was not written' }); }
+  return json({ success: true, wo_id: String(wo.ID), helpers: nextCur, removed });
+}
+async function vendorWriteDeny(env, path, vendorId, status, error, why, extra) {
   await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_write_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `vendor=${String(vendorId || '')} ${why}`.slice(0, 480) });
   return json({ error, code: 'vendor_write_scope_denied' }, status);
 }
