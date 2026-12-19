@@ -22682,7 +22682,7 @@ const DEFAULT_MESSAGE_TEMPLATES = [
     "Hi {FirstName}, Ridge Co has sent your payment of ${Amount} for: {Jobs}. It should reach you shortly. Details in your vendor portal. Thank you!" },
   // Owner heads-up when a proposal is emailed (Oct 14 2026, FEATURE_LOG rule 209). No link on purpose: it points at the email.
   { Message_Type: 'owner_proposal_ready', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, it's {AssistantName} with Ridge Co. Your estimate for {Address} is ready and was just emailed to you - please check your inbox (and spam folder) to review it. Questions? Just reply to that email." },
+    "Hi {FirstName}, it's {AssistantName} with Ridge Co. Your {Job} estimate for {Address} is ready and was just emailed to you - please check your inbox (and spam folder) to review it. Questions? Just reply to that email." },
   // Milam Ridge cleaning scheduler (Oct 14 2026). Cleaner texts; editable in Message_Templates.
   { Message_Type: 'str_offer', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, it's {AssistantName} with Ridge Co. Can you clean {Property} for the {DateShort} turnover? Checkout is 11 AM{NextLine}. Tap to take it or pass: {Link}" },
