@@ -589,6 +589,14 @@ function detail(x,inline){
   if(String(x.Stage_Log||'').trim()) d+='<details><summary>History</summary><pre class="log">'+h(x.Stage_Log)+'</pre></details>';
   return d+'</div>';
 }
+// Dec 18 2026: the "what gets built and how" line. Blank on an open row = amber "How: not worked out yet"; blank on a finished or closed row = nothing.
+function howText(x){return String((x&&(x.How_Line!==undefined?x.How_Line:x.how))||'').replace(/\s+/g,' ').trim();}
+function howLine(x){
+  const t=howText(x), s=x&&x._stage;
+  if(t) return '<span class="how">'+h(t)+'</span>';
+  if(s==='live'||s==='done'||s==='dropped') return '';
+  return '<span class="how none">How: not worked out yet</span>';
+}
 function item(x){
   const open=SEL===String(x.ID), pinned=String(x.Pinned||'').toUpperCase()==='TRUE';
   const btn=pushButton(x), pi=plainImpact(x), title=String(x.Title||'').trim()||'(no title)';
