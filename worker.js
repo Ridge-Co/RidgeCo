@@ -16326,7 +16326,7 @@ function invoiceV2Check(i) {
     if (i.hasApprovedEstimate && i.estTotal > 0 && parseFloat(i.flat) > i.estTotal + 0.004) reasons.push('raise');
     if ((i.receipts || []).some(r => r.pay === 'reimburse' && r.amount > 0)) reasons.push('own_money_flat');
   }
-  if (i.ceiling > 0 && i.total > i.ceiling + 0.004) reasons.push('ceiling');
+  if (!helper && i.ceiling > 0 && i.total > i.ceiling + 0.004) reasons.push('ceiling');
   const needsReview = reasons.length > 0;
   if (reasons.some(r => r !== 'photos_skipped') && String(i.reason || '').trim().length < 3) add('reason');
   return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skips: used };
