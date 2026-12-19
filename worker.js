@@ -7051,6 +7051,12 @@ async function scopeUpdate(env, body) {
     fields.Materials_Pricing_JSON = JSON.stringify(mp.value);
   }
   if (body.title !== undefined) fields.Title = body.title;
+  if (body.job_label !== undefined) {   // Dec 18 2026: the label the owner sees. Blank = use the suggestion at send time.
+    const jl = String(body.job_label || '').replace(/\s+/g, ' ').trim();
+    if (jl) { const why = scopeJobLabelProblem(jl); if (why) return json({ error: why, code: 'job_label' }, 400); }
+    await ensureColumns(env, 'Scopes', ['Job_Label']);
+    fields.Job_Label = jl;
+  }
   if (body.notes !== undefined) fields.Notes = body.notes;
   if (body.room !== undefined) fields.Room = body.room;
   if (body.raw_input !== undefined) fields.Raw_Input = body.raw_input;
