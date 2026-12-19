@@ -16296,8 +16296,10 @@ function photoSkipsFromJson(cell) {
 function invoiceV2Check(i) {
   const missing = [], reasons = [];
   const add = (key, extra) => missing.push(Object.assign({ key }, INVOICE_V2_TEXT[key] || {}, extra || {}));
-  if (!i.jobDone) add('complete');
-  if (i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
+  // Helper vendors (Dec 18 2026): a helper's invoice has no Complete-first, checklist or photo rule (photos optional) and no max price.
+  const helper = i.helper === true;
+  if (!helper && !i.jobDone) add('complete');
+  if (!helper && i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
   let photoCheckFailed = false, used = [];
   const skips = i.skips || { before: null, after: null, invalid: false };
   if (skips.invalid) add('skip_invalid');
