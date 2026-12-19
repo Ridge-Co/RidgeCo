@@ -24558,6 +24558,7 @@ function failQueueItem(r) {
     impact: r.Severity === 'P0' ? 'Urgent: money, texts or scheduled jobs affected.' : 'Important: data integrity or a failing path.',
     tag: 'failure', lens: 'Inward',
     first_step: 'Open Needs Attention, use "Copy for Claude" on this item, find the cause, fix it, add a test that forces this exact failure, and mark it fixed with the PR.',
+    how: failTrim('Not worked out yet: the cause is unknown until Needs Attention ' + r.ID + ' is read; the fix is a code change in ' + (r.System || 'the Hub') + ' plus a test that forces this failure.', 200),
   };
 }
 // IO. Adds the queue rows (status "proposed", Brett still decides), then stamps the ledger Notes so it is never queued twice.
