@@ -15071,8 +15071,8 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
   }
   enriched.sort((a, b) => { const pa = PRIORITY_ORDER[a.Priority?.toLowerCase()] ?? 2, pb = PRIORITY_ORDER[b.Priority?.toLowerCase()] ?? 2; return pa !== pb ? pa - pb : (a.property_address||'').localeCompare(b.property_address||''); });
   // Nov 6 2026 (Brett: Cesar's portal showed English job descriptions): the portal translated its buttons but never the job text.
-  const vendorRow = vendors.find(v => String(v.ID) === vendorId);
-  if (vendorWantsSpanish(vendorRow)) await localizeVendorDescriptions(env, vendorRow, enriched);
+  if (vendorWantsSpanish(vendorRow)) await localizeVendorDescriptions(env, vendorRow, enriched.concat(helperFull));
+  helperWos.forEach(h => enriched.push(helperJobView(h.e, h.w, vendorId, { helperInHouse: h.inHouse })));
   const _v2on = invoiceV2Listed(config && config.vendor_invoice_v2, vendorId);   // Dec 1 2026: the per-vendor switch rides on each job (D10); the login response is not touched
   enriched.forEach(w => { w.invoice_v2 = _v2on; });
   // Dec 15 2026 (Brett): the number behind "Message Brett" / "Call Brett" on a v2 job, from Config vendor_contact_sms (blank = the office default).
