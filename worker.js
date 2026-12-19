@@ -9031,7 +9031,7 @@ async function scopeProposalBillMilestones(env, body) {
   }
 
   const labelList = picked.map(m => m.Label).join(' + ');
-  const safeTitle = scopeSafeTitle(s);
+  const invHead = scopeInvoiceHead(tradeName, s);   // Dec 18 2026: the job label when the proposal was sent with one, else "<trade> — <safe title>"
   // Nov 2 2026 (invoice 1774): only the FINAL round lists the work completed; deposits/interim invoices stay as they are.
   const _pickedIdsWd = new Set(picked.map(m => m.ID));
   const isFinalRound = !sigMilestones.some(m => !_pickedIdsWd.has(m.ID) && (m.Status || 'pending') === 'pending');
