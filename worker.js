@@ -16302,8 +16302,9 @@ function invoiceV2Check(i) {
   if (!helper && i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
   let photoCheckFailed = false, used = [];
   const skips = i.skips || { before: null, after: null, invalid: false };
-  if (skips.invalid) add('skip_invalid');
-  if (i.photos === null || i.photos === undefined) {
+  if (!helper && skips.invalid) add('skip_invalid');
+  if (helper) { /* photos optional for a helper */ }
+  else if (i.photos === null || i.photos === undefined) {
     if (i.photoCheckFailedFlag === true) photoCheckFailed = true; else add('photos_unreadable');
   } else {
     const pr = photoRuleV2(i.photos, skips);
