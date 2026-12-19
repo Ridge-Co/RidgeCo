@@ -22648,7 +22648,8 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'property_notice', Channel: 'sms', Subject: '', Body:
     "{AssistantName} with Ridge Co, for {Owner}: update about {Address}. [describe the issue here] (Replies are not read.)" },
   // Estimate / proposal notifications (Sep 28 2026, FEATURE_LOG rule 201). Editable in Message_Templates.
-  // Vendor texts deliberately contain NO dollar amounts. {Job} is "work order WO-1234" or "proposal #7".
+  // Vendor texts deliberately contain NO dollar amounts. {Job} is "work order WO-1234" or "proposal #7"; since Dec 18 2026 it leads with the
+  // job label's trades ("Electrical work order WO-1234", "Electrical proposal #7"). {TradeNote} = " (Electrical)" or blank.
   { Message_Type: 'admin_estimate_new', Channel: 'sms', Subject: '', Body:
     "{Kind} on {WO} at {Location} from {Vendor}: ${Amount}. Approve, decline, ask for more info, or push to proposal: {HubUrl}" },
   { Message_Type: 'admin_estimate_reminder', Channel: 'sms', Subject: '', Body:
