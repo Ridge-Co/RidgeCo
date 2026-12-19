@@ -3,7 +3,7 @@
  "head_ref": "feat/queue-how-line",
  "base_ref": "main",
  "base_sha": "1d5efb43fe5ed06d35a8b063d01d775ba55a6e99",
- "head_sha": "37e79f45befcb9cb35a5e51d63d9a56316f1679c",
+ "head_sha": "22b970852802d96e288b569ef1280be8ba0898d4",
  "merge_base": "1d5efb43fe5ed06d35a8b063d01d775ba55a6e99",
  "files": [
   {
@@ -118,7 +118,7 @@
      ],
      "new_lines": [
       28682,
-      28734
+      28735
      ]
     },
     {
@@ -129,8 +129,8 @@
       29061
      ],
      "new_lines": [
-      29063,
-      29073
+      29064,
+      29074
      ]
     },
     {
@@ -141,8 +141,8 @@
       29047
      ],
      "new_lines": [
-      29036,
-      29059
+      29037,
+      29060
      ]
     },
     {
@@ -165,8 +165,8 @@
       29272
      ],
      "new_lines": [
-      29274,
-      29295
+      29275,
+      29296
      ]
     },
     {
@@ -177,8 +177,8 @@
       29249
      ],
      "new_lines": [
-      29249,
-      29271
+      29250,
+      29272
      ]
     },
     {
@@ -189,8 +189,8 @@
       29309
      ],
      "new_lines": [
-      29326,
-      29334
+      29327,
+      29335
      ]
     },
     {
@@ -201,8 +201,8 @@
       29357
      ],
      "new_lines": [
-      29338,
-      29382
+      29339,
+      29383
      ]
     },
     {
@@ -225,8 +225,8 @@
       29202
      ],
      "new_lines": [
-      29116,
-      29223
+      29117,
+      29224
      ]
     },
     {
@@ -237,8 +237,8 @@
       30116
      ],
      "new_lines": [
-      29964,
-      30147
+      29965,
+      30148
      ],
      "large": true,
      "windows": [
@@ -249,8 +249,8 @@
       },
       {
        "side": "new",
-       "start": 30019,
-       "end": 30024
+       "start": 30020,
+       "end": 30025
       }
      ]
     }
@@ -268,8 +268,8 @@
     },
     {
      "side": "new",
-     "start": 29733,
-     "end": 29733
+     "start": 29734,
+     "end": 29734
     }
    ]
   }
@@ -277,8 +277,24 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
+   "number": 786,
+   "head_sha": "8c467fe08b62b87072705bd77c63a8e0183c5e31",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 784,
+   "head_sha": "fd140f59e61907a4d3445bb259124c6bd01f6d7a",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
    "number": 781,
-   "head_sha": "39e741328419f962a2d750c6ba735120828ff00f",
+   "head_sha": "8c305750b9d5bad95fecf292e8ce27a914065d4c",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -286,5 +302,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-19T00:26:51.160Z"
+ "built_at": "2026-12-19T01:16:30.012Z"
 }
