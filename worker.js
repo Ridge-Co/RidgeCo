@@ -16514,8 +16514,8 @@ async function invoiceV2Add(env, body) {
     await softFail(env, 'invoiceV2Add:verify', new Error(problem), { severity: 'P1', ref: billId, source: 'write', context: 'a v2 invoice was rolled back (' + (undone ? 'bill voided, hours released' : 'ROLLBACK FAILED') + ')' });
     return invoiceV2Refuse(500, 'save_failed', 'The invoice was not saved. Nothing was billed. Try again.', 'La factura no se guardó. No se cobró nada. Intente de nuevo.');
   }
-  try {   // same as today: sending an invoice moves a not-yet-complete job to Complete (a Hub "Save anyway" can reach here)
-    if (WOStatus.sets.FIELD_OPEN.includes(plan.wo.Status)) await updateWOFields(env, woId, { Status: 'Complete', Completed_Date: plan.wo.Completed_Date || new Date().toISOString().split('T')[0] });
+  try {   // same as today: sending an invoice moves a not-yet-complete job to Complete (a Hub "Save anyway" can reach here). Never a helper's invoice (Dec 18 2026).
+    if (!plan.helper && WOStatus.sets.FIELD_OPEN.includes(plan.wo.Status)) await updateWOFields(env, woId, { Status: 'Complete', Completed_Date: plan.wo.Completed_Date || new Date().toISOString().split('T')[0] });
   } catch (e) { await softFail(env, 'invoiceV2Add:markComplete', e, { severity: 'P1', ref: woId, source: 'write', context: 'the bill saved but the Work Order was not moved to Complete' }); }
   if (plan.status === 'submitted') {   // a bill waiting on Brett is not payable yet, so no QuickBooks match and no "received" email until he approves
     await invoiceV2AfterPayable(env, vendorId, plan.fields, '/vendor-bill/add');
