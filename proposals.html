@@ -603,7 +603,7 @@ function item(x){
   const lead=(x._stage==='pr_open')?'<span class="lead">What changes when you merge:</span>':'';
   return '<article class="item'+(open?' sel':'')+(pinned?' pinned':'')+'" data-id="'+h(x.ID)+'">'
     +'<label class="pick"><input type="checkbox" class="bulk"'+(BULK.has(String(x.ID))?' checked':'')+' aria-label="Select item '+h(x.ID)+'"></label>'
-    +'<div class="imain"><button type="button" class="ctitle" data-act="open" aria-expanded="'+(open?'true':'false')+'"><span class="impact">'+lead+h(pi||title)+'</span>'
+    +'<div class="imain"><button type="button" class="ctitle" data-act="open" aria-expanded="'+(open?'true':'false')+'"><span class="impact">'+lead+h(pi||title)+'</span>'+howLine(x)
     +'<span class="isub">#'+h(x.ID)+(pi?'<span class="ttl"> · '+h(title)+'</span>':'')+'</span></button>'
     +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x)+'</div>'
     +(btn?'<div class="iact">'+btn+'</div>':'')
