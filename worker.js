@@ -29364,7 +29364,7 @@ async function ideaMintRun(env, opts) {
   else {
     try {
       const themes = ideaMintFixCandidates(ledger, nowMs, 5).map(c => c.title).join('; ');
-      const prompt = 'You propose ONE small, safe extension of something the Ridge Co Hub (property-maintenance coordination) shipped this week. PRs merged this week: ' + prTitles.join(' | ') + '. Open failure themes: ' + (themes || 'none') + '. Answer ONLY JSON: {"title":"<=12 words","why":"one or two sentences, plain words","first_step":"one concrete first step"}. No money, texting, login or customer-facing wording changes.';
+      const prompt = 'You propose ONE small, safe extension of something the Ridge Co Hub (property-maintenance coordination) shipped this week. PRs merged this week: ' + prTitles.join(' | ') + '. Open failure themes: ' + (themes || 'none') + '. Answer ONLY JSON: {"title":"<=12 words","why":"one or two sentences, plain words","first_step":"one concrete first step","how":"one sentence, at most 200 characters: what gets built and how it works, naming any blocker; if you cannot tell, write Not worked out yet: and what is missing"}. No money, texting, login or customer-facing wording changes.';
       const a = await routeAI(env, { type: 'idea_mint_buildon', tier: 'REASON', prompt, maxTokens: 400, schema: true, source: 'ideaMintRun' });
       buildOn = ideaMintParseBuildOn(a && a.result); if (!buildOn) buildOnWhy = 'AI answer failed validation';
     } catch (e) { buildOnWhy = aiCreditIsPausedError(e) ? 'AI paused' : 'AI call failed'; if (!aiCreditIsPausedError(e)) errors.push({ step: 'buildon_ai', error: String((e && e.message) || e).slice(0, 200) }); }
