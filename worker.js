@@ -28700,6 +28700,9 @@ async function agentWrite(env, body) {
     if ((fields.Drop_Reason !== undefined || fields.Superseded_By !== undefined) && String(fields.Status || '').toLowerCase() !== 'dropped') {
       return json({ error: 'Drop_Reason/Superseded_By can only be written alongside Status: dropped' }, 403);
     }
+    if (fields.How_Line !== undefined && (typeof fields.How_Line !== 'string' || fields.How_Line.replace(/\s+/g, ' ').trim().length > 200)) {
+      return json({ error: 'How_Line must be text of 200 characters or fewer' }, 400);
+    }
   }
   if (!reason) return json({ error: 'reason required — judge() needs a factual basis to verify this write' }, 400);
 
