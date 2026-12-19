@@ -16456,7 +16456,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     Photo_Skip_JSON: invoiceV2SkipJson(check.skips), Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
   };
   ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method'].forEach(k => { if (body[k]) fields[k] = String(body[k]); });
-  return { fields, timeIds: pickT.map(e => String(e.ID)), receiptIds: pickR.map(r => String(r.ID)), status, check, wo, vendor, bills, hub };
+  return { fields, timeIds: pickT.map(e => String(e.ID)), receiptIds: pickR.map(r => String(r.ID)), status, check, wo, vendor, bills, hub, helper };
 }
 // Re-read Time_Entries and confirm each id carries `billId` (or '' when releasing).
 async function invoiceV2VerifyLinks(env, ids, billId) {
