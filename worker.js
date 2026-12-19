@@ -28299,7 +28299,31 @@ const JOB_ROUTES = {
   invoice_summary:     'REASON',   // queue #266: customer-facing words on an invoice (pinned to REASON anyway)
 };
 
-// job = { type, tier?, prompt, input?, schema?, maxTokens?, customerFacing?, moneyFacing?, media?, source? }
+// Queue #246 (Dec 2026): ONE fallback call when the first model errors, times out or is rate-limited. Same or higher quality only:
+// REASON falls UP to HARD; HARD falls DOWN to REASON only for jobs that are not customer/money pinned (those fail loudly instead).
+// CHEAP is unchanged (it already escalates to REASON, and that escalation then gets this fallback too: worst case 3 calls). Never Gemini as a fallback.
+const ROUTE_AI_FALLBACKS = { REASON: 'HARD', HARD: 'REASON' };
+const ROUTE_AI_TOTAL_MS_CAP = 100000;   // stop adding calls once a request has used this long, so a Worker request cannot hang
+// Retryable = the provider or the network had a problem. A bad request, bad key or credit pause is NOT retried (it would fail the same way, or hide the credit guard).
+function routeAIRetryable(err) {
+  if (!err) return false;
+  if (err.code === AI_CREDIT_CODE) return false;
+  if (err.code === 'timeout') return true;
+  const st = Number(err.status || 0);
+  if ([408, 429, 500, 502, 503, 504, 529].includes(st)) return true;
+  if (!st && err.network) return true;
+  return false;
+}
+// Kill switch: Config route_ai_fallback_enabled (default TRUE; FALSE restores the old one-model behavior with no deploy). A Config read problem leaves it ON.
+async function routeAIFallbackEnabled(env) {
+  try {
+    const cfg = await fetchConfig(env);
+    const v = cfg && cfg.route_ai_fallback_enabled;
+    return !(v !== undefined && v !== null && String(v).trim().toUpperCase() === 'FALSE');
+  } catch (_) { return true; }   // silent-ok: a failed Config read keeps the safer default (fallback ON); the AI call itself still reports its own errors
+}
+
+// job = { type, tier?, prompt, input?, schema?, maxTokens?, customerFacing?, moneyFacing?, media?, source?, timeoutMs? }
 async function routeAI(env, job) {
   job = job || {};
   const t0 = Date.now();
@@ -28329,6 +28353,26 @@ async function routeAI(env, job) {
     attempt = await routeAICall(env, tier, job);
   }
 
+  // Queue #246: one fallback model when the answer is a provider/network failure (not a bad answer, not a credit pause).
+  let fallbackNote = '', fellBack = false;
+  if (attempt.error && attempt.code !== AI_CREDIT_CODE && routeAIRetryable(attempt) && ROUTE_AI_FALLBACKS[tier] && (Date.now() - t0) < ROUTE_AI_TOTAL_MS_CAP) {
+    const fbTier = ROUTE_AI_FALLBACKS[tier];
+    const goesDown = fbTier === 'REASON' && tier === 'HARD';
+    if (!(goesDown && pinned) && await routeAIFallbackEnabled(env)) {
+      const firstReason = String(attempt.error).slice(0, 120);
+      const firstModel = MODEL_REGISTRY[tier].model;
+      const second = await routeAICall(env, fbTier, job);
+      if (second.error && second.code === AI_CREDIT_CODE) throw new AiCreditPausedError(second.error, { tier: fbTier, job: job.type || '' });
+      fallbackNote = ` fallback_from: ${firstModel} (${firstReason})`;
+      if (second.error) {
+        // Both failed: keep the real story in the error (both reasons) so Needs Attention shows it.
+        attempt = { ...second, error: `${firstReason} | fallback ${MODEL_REGISTRY[fbTier].model}: ${String(second.error).slice(0, 120)}` };
+      } else {
+        attempt = second; tier = fbTier; fellBack = true;
+      }
+    }
+  }
+
   // Oct 16 2026: AI credit paused/exhausted. The pause was already alerted + recorded once (ai_credit_exhausted), so the skipped
   // calls write NO telemetry row each (they would flood the 1000-row grid); the caller gets a typed error and answers in plain words.
   if (attempt.error && attempt.code === AI_CREDIT_CODE) throw new AiCreditPausedError(attempt.error, { tier, job: job.type || '' });
@@ -28355,12 +28399,12 @@ async function routeAI(env, job) {
       Tier_Requested: tier, Model_Used: reg.model, Escalated: escalated ? 'TRUE' : 'FALSE',
       Tokens_In: attempt.tokens_in || 0, Tokens_Out: attempt.tokens_out || 0,
       Est_Cost: estCost.toFixed(6), Latency_ms: ms, Success: attempt.error ? 'FALSE' : 'TRUE',
-      Notes: (attempt.error ? String(attempt.error).slice(0, 200) : (escalated ? `escalated_from_cheap: ${cheapFailReason}` : (pinned ? 'pinned' : ''))) + cacheNote,
+      Notes: (attempt.error ? String(attempt.error).slice(0, 200) : (escalated ? `escalated_from_cheap: ${cheapFailReason}` : (pinned ? 'pinned' : ''))) + fallbackNote + cacheNote,
     });
   } catch (_) { /* telemetry best-effort — never fail the caller's job over a logging miss */ }
 
   if (attempt.error) throw new Error(`routeAI failed at tier ${tier}: ${attempt.error}`);
-  return { result: attempt.text, model_used: reg.model, tier_used: tier, escalated, tokens_in: attempt.tokens_in, tokens_out: attempt.tokens_out, cache_read: cacheRead, cache_write: cacheWrite, ms };
+  return { result: attempt.text, model_used: reg.model, tier_used: tier, escalated, fallback: fellBack, tokens_in: attempt.tokens_in, tokens_out: attempt.tokens_out, cache_read: cacheRead, cache_write: cacheWrite, ms };
 }
 
 async function routeAICall(env, tier, job) {
@@ -28369,8 +28413,20 @@ async function routeAICall(env, tier, job) {
     if (reg.provider === 'gemini') return await callGemini(env, reg.model, job);
     return await callClaude(env, reg.model, job);
   } catch (e) {
-    return { text: '', tokens_in: 0, tokens_out: 0, error: String((e && e.message) || e), code: (e && e.code) || undefined };
+    return { text: '', tokens_in: 0, tokens_out: 0, error: String((e && e.message) || e), code: (e && e.code) || undefined, status: (e && e.status) || undefined, network: !!(e && e.network) };   // queue #246: status + network flag let routeAIRetryable tell an outage from a bad request
   }
+}
+
+// Queue #246: per-call timeout (45 s text, 90 s with a photo/PDF; job.timeoutMs overrides). A timeout becomes an error with code 'timeout'.
+function routeAITimeoutMs(job) { return Number(job && job.timeoutMs) > 0 ? Number(job.timeoutMs) : (job && job.media ? 90000 : 45000); }
+// The signal for one provider call. Workers always have AbortSignal.timeout; a test sandbox without it simply gets no signal.
+function routeAISignal(job) { return (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(routeAITimeoutMs(job)) : undefined; }
+// Wraps one provider fetch so a timeout or a dropped connection throws a typed error instead of hanging or a bare TypeError.
+function routeAIFetchError(e) {
+  if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) { const t = new Error('timed out'); t.code = 'timeout'; return t; }
+  // Only a dropped connection (fetch TypeError) or an unreadable body (HTML error page, SyntaxError) is a network failure; a missing key or the credit pause keeps its own error and is NOT retried.
+  if (e && (e.name === 'TypeError' || e.name === 'SyntaxError')) { const n = new Error('network error: ' + String(e.message || e).slice(0, 120)); n.network = true; return n; }
+  return e;
 }
 
 // Minimal validation: non-empty text, and — if a schema was requested — valid JSON.
@@ -28394,9 +28450,12 @@ async function callGemini(env, model, job) {
   const body = { contents: [{ parts }] };
   if (job.system) body.systemInstruction = { parts: [{ text: String(job.system) }] };
   if (job.schema) body.generationConfig = { responseMimeType: 'application/json' };
-  const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await resp.json();
-  if (!resp.ok) throw new Error(data && data.error && data.error.message || `Gemini ${resp.status}`);
+  let resp, data;
+  try {
+    resp = await fetch(url, { method: 'POST', signal: routeAISignal(job), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    data = await resp.json();
+  } catch (e) { throw routeAIFetchError(e); }
+  if (!resp.ok) { const err = new Error(data && data.error && data.error.message || `Gemini ${resp.status}`); err.status = resp.status; throw err; }
   const text = (data.candidates && data.candidates[0] && data.candidates[0].content &&
                 data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text || '').trim();
   const usage = data.usageMetadata || {};
@@ -28428,8 +28487,11 @@ async function callClaude(env, model, job) {
   const reqBody = { model, max_tokens: job.maxTokens || 1200, messages: [{ role: 'user', content }] };
   if (job.system) reqBody.system = cacheable(job.system) ? [{ type: 'text', text: String(job.system), cache_control: { type: 'ephemeral' } }] : String(job.system);
   // Oct 16 2026: through the ONE guarded call (pause flag checked first; a credit/key error trips it) - see AI-CREDIT-GUARD.
-  const { resp, data } = await anthropicMessages(env, reqBody, { source: job.source || job.type || 'callClaude' });
-  if (!resp.ok) throw new Error(data && data.error && data.error.message || `Claude ${resp.status}`);
+  let resp, data;
+  try {
+    ({ resp, data } = await anthropicMessages(env, reqBody, { source: job.source || job.type || 'callClaude', signal: routeAISignal(job) }));
+  } catch (e) { throw routeAIFetchError(e); }
+  if (!resp.ok) { const err = new Error(data && data.error && data.error.message || `Claude ${resp.status}`); err.status = resp.status; throw err; }
   const text = (data.content && data.content[0] && data.content[0].text || '').trim();
   const usage = data.usage || {};
   // Anthropic's usage.input_tokens EXCLUDES cached tokens, so total prompt tokens = input + cache
