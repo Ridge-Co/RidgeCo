@@ -54,6 +54,6 @@ reset('savefail'); l = [{ ID: '1', Description: 'Fix sink' }];
 await localizeVendorDescriptions({}, V, l);
 ok(l[0].Description === 'ES:Fix sink' && telemetry.length === 1 && /not saved/.test(telemetry[0].Notes), 'save failure: Spanish still shown, failure logged');
 
-ok(/if \(vendorWantsSpanish\(vendorRow\)\) await localizeVendorDescriptions\(env, vendorRow, enriched\);/.test(src), 'vendorWorkorders calls it only for Spanish vendors');
+ok(/if \(vendorWantsSpanish\(vendorRow\)\) await localizeVendorDescriptions\(env, vendorRow, enriched\.concat\(helperFull\)\);/.test(src), 'vendorWorkorders calls it only for Spanish vendors (its own jobs and the jobs it helps on, Dec 18 2026)');
 ok(/Description_EN && wo\.Description_EN !== wo\.Description/.test(html), 'portal shows the English original under the Spanish');
 console.log('vendor-description-spanish: ' + n + ' checks passed');

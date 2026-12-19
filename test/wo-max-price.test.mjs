@@ -133,7 +133,8 @@ ok(/if \(path === '\/wo\/max-price'\)\s+return await setWoMaxPrice\(env, body\)/
   lines.forEach((l, i) => { const m = l.match(/^(?:async )?function (\w+)\(/); if (m) fnAt.push([i, m[1]]); });
   const enclosing = (i) => { let name = '(top level)'; for (const [fi, nm] of fnAt) { if (fi <= i) name = nm; else break; } return name; };
   const allowed = new Set(['createWorkOrder', 'assignVendor', 'enrichWO', 'maxPriceNum', 'estimateSubtotalOf', 'woMaxCeiling', 'vendorBillCeilingV2', 'maxPriceGateResponse', 'setWoMaxPrice',
-    'recurSanitizeTemplateFields', 'recurPostWO', 'woSharedRead', 'addEstimateVersion', 'getWOAudit']);
+    'recurSanitizeTemplateFields', 'recurPostWO', 'woSharedRead', 'addEstimateVersion', 'getWOAudit',
+    'woHelpersGet']);   // Dec 18 2026: GET /wo/helpers is ADMIN-ONLY (Brett's combined-total warning); test/helper-vendors.test.mjs pins it out of ROLE_SCOPES
   const seen = new Set();
   lines.forEach((l, i) => {
     if (!/Max_Price|max_price/.test(l)) return;

@@ -188,6 +188,8 @@ input[type=file]{display:none;}
   .sched-notify-row{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--muted);}
   .sched-notify-row input{width:auto;padding:0;}
   .sched-urgent-banner{background:#eaf6ee;border:1px solid var(--accent2);border-radius:6px;padding:8px 12px;font-size:11px;color:var(--accent2);margin-bottom:10px;display:none;}
+/* Helper vendors (Dec 18 2026): a helper whose job is closed for changes sees their hours, receipts and invoice, with nothing to change (the Worker refuses writes too). */
+.helper-ro [id^="time-wrap-"] :is(input, textarea, select, button), .helper-ro [id^="receipt-wrap-"] :is(input, textarea, select, button), .helper-ro [id^="bill-summary-"] button { display: none !important; }
 </style>
 <style id="mobile-input-font">
 /* Ops_Build_Queue #96 (Oct 9 2026): inputs must be >=16px on touch screens or Android/iOS zoom the page on focus. Mouse/desktop density unchanged. */
@@ -1556,7 +1558,7 @@ function renderWOs(wos, opts) {
       return '<button class="status-btn ' + s[1] + (isCurrent ? ' current' : '') + '" onclick="setStatus(\'' + wo.ID + '\',' + idx + ',\'' + s[0] + '\')">' + s[0] + '</button>';
     }).join('');
 
-    var clHtml = buildVendorChecklist(wo, idx);
+    var clHtml = (wo.is_helper && wo.helper_locked) ? vendorChecklistReadOnly(wo, idx) : buildVendorChecklist(wo, idx);   // Dec 18 2026: a locked helper sees the checklist read-only
 
     var cardHtml = '<div class="wo-card ' + pri + '" id="card-' + idx + '">' +
       '<div class="wo-header" onclick="toggleCard(' + idx + ')">' +
@@ -1630,6 +1632,7 @@ function renderWOs(wos, opts) {
         '</div>' +
       '</div>' +
     '</div>';
+    if (wo.is_helper) cardHtml = vendorHelperCardHtml(wo, idx, pri, statusClass, addrLine, descShort, lbHtml, gated, clHtml);   // Dec 18 2026: a job where this vendor is a helper
     if (window.VendorHome && VendorHome.on() && currentTab === 'todo') {   // plain headings between the groups (plan 4.1)
       var _hg = VendorHome.groupForWO(wo), _ht = VendorHome.headingFor(_hg);
       if (_ht && _ht !== _lastHeading) { cardHtml = VendorHome.headingHtml(_hg) + cardHtml; _lastHeading = _ht; }
@@ -1655,7 +1658,7 @@ function renderWOs(wos, opts) {
   window._wos = wos;
   window._pendingStatus = {};
   if (window.VendorHome && VendorHome.on()) VendorHome.resetLoaded();   // new layout: a card's six panels load when it is opened (toggleCard)
-  else wos.forEach(function(wo, idx) { loadPortalAttachments(wo.ID); loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx); });
+  else wos.forEach(function(wo, idx) { loadPortalAttachments(wo.ID); if (!wo.is_helper) { loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); } loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx); });   // a helper never sees the estimate or nearby jobs
   if (wos.some(awEligible)) loadVendorAddons();   // one request for every card's add-on list
   if (window.VendorInvoice && wos.some(function(w) { return w.invoice_v2 === true; })) VendorInvoice.resume();   // v2: receipts whose photo finished uploading while the page was closed get saved now
   // Deep-link from an SMS ("?wo=WO-1234") — filter straight to that job on first load only,
@@ -2486,6 +2489,16 @@ var CL_REASONS = [
   ['access', "Couldn't access / blocked"],
   ['parts', 'Needs parts / materials'],
 ];
+// Dec 18 2026: a helper whose job is closed for changes sees the checklist, ticks shown, nothing to change.
+function vendorChecklistReadOnly(wo, idx) {
+  var items = [];
+  try { items = JSON.parse(wo.Checklist || '[]') || []; } catch (e) { items = []; }   // silent-ok: an unreadable checklist shows as none; the Hub shows the real one
+  if (!items.length) return '';
+  window._checklists[idx] = items;
+  return '<div class="action-section"><div class="action-title">JOB CHECKLIST</div>' + items.map(function(it) {
+    return '<div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:15px;' + (it.done ? 'text-decoration:line-through;color:var(--muted)' : 'color:var(--text)') + '">' + (it.done ? '✓ ' : '○ ') + esc(it.t || '') + '</div>';
+  }).join('') + '</div>';
+}
 function buildVendorChecklist(wo, idx) {
   var items = [];
   try { items = JSON.parse(wo.Checklist || '[]') || []; } catch (e) { items = []; }
@@ -2510,6 +2523,57 @@ function buildVendorChecklist(wo, idx) {
     '<button class="btn btn-sm" style="margin-top:10px" onclick="saveChecklistProgress(' + idx + ')">💾 Save checklist progress</button>' +
     '<div id="cl-msg-' + idx + '" style="font-size:11px;margin-top:6px"></div>' +
     '</div>';
+}
+// ── Helper vendors (Dec 18 2026) ─────────────────────────────────────────────────────────────────────────────
+// A job where this vendor is a HELPER (wo.is_helper, sent by the Worker from an allow-list): address, the job text, the checklist and
+// the access info only. They log their own hours, photos, receipts and invoice; status, schedule, en route and estimates stay with
+// the main vendor. Removed, or the job invoiced or closed: read-only (wo.helper_locked), and the Worker refuses writes either way.
+function vendorHelperCardHtml(wo, idx, pri, statusClass, addrLine, descShort, lbHtml, gated, clHtml) {
+  var locked = !!wo.helper_locked;
+  var helperChip = '<span class="badge" style="background:var(--info-bg,#e8f0fb);color:var(--info);border:1px solid var(--info)">' + esc(t('Helper')) + '</span>';
+  return '<div class="wo-card ' + pri + (locked ? ' helper-ro' : '') + '" id="card-' + idx + '">' +
+    '<div class="wo-header" onclick="toggleCard(' + idx + ')">' +
+      '<div class="wo-header-left">' +
+        '<div class="wo-id">' + esc(wo.ID) + '</div>' +
+        '<div class="wo-address">' + esc(addrLine) + '</div>' +
+        '<div class="wo-trade">' + esc(wo.Trade || '—') + '</div>' +
+        '<div class="wo-desc">' + esc(descShort) + '</div>' +
+        '<div id="bill-badge-' + idx + '"></div>' +
+      '</div>' +
+      '<div class="wo-header-right">' + helperChip +
+        '<span class="badge ' + statusClass + '">' + esc(wo.Status) + '</span>' +
+        '<span class="expand-icon">▾</span>' +
+      '</div>' +
+    '</div>' +
+    '<div class="wo-detail" id="detail-' + idx + '">' +
+      '<div style="background:var(--info-bg,#e8f0fb);border:1px solid var(--info);border-radius:8px;padding:12px;margin-bottom:12px;font-size:15px;line-height:1.45">' +
+        esc(t('You are a helper on this job. Log your own hours, photos, receipts and invoice here. Brett or the main vendor handles the status and schedule.')) + '</div>' +
+      (locked ? '<div role="status" style="background:#fdf2e2;border:1px solid var(--warn);border-radius:8px;padding:12px;margin-bottom:12px;font-size:15px;color:#8a4b00;line-height:1.45">🔒 ' +
+        esc(t('This job is closed for changes. Message Brett if something is wrong.')) + '</div>' : '') +
+      '<div class="detail-row"><span class="detail-label">Address</span><span class="detail-val">' + esc(wo.property_address) + (wo.unit_label ? ' ' + esc(t('Unit')) + ' ' + esc(wo.unit_label) : '') + '</span></div>' +
+      (wo.Room ? '<div class="detail-row"><span class="detail-label">Room / Area</span><span class="detail-val" style="color:var(--info);font-weight:bold">' + esc(wo.Room) + '</span></div>' : '') +
+      '<div class="detail-row stack"><span class="detail-label">Issue</span><span class="detail-val" style="font-size:15px">' + esc(wo.Description || '—') + (wo.Description_EN && wo.Description_EN !== wo.Description ? '<div style="margin-top:6px;font-size:13px;color:var(--muted)">EN: ' + esc(wo.Description_EN) + '</div>' : '') + '</span></div>' +
+      (wo.Scheduled_Date ? '<div class="detail-row"><span class="detail-label">Scheduled</span><span class="detail-val">' + esc(wo.Scheduled_Date) + '</span></div>' : '') +
+      (wo.vendor_has_access === false ? '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:10px;font-size:13px;color:var(--muted)">🔒 ' + esc(t('Access codes are not shared for this work order.')) + '</div>' :
+        ((wo.access_notes && !gated ? '<div style="background:#eaf6ee;border:1px solid var(--accent2);border-radius:6px;padding:10px 12px;margin-bottom:10px">' +
+          '<div style="color:var(--accent2);font-size:13px;font-weight:bold;margin-bottom:4px">⚠ ACCESS INSTRUCTIONS</div>' +
+          '<div style="color:var(--text);font-size:15px;white-space:pre-wrap">' + esc(wo.access_notes) + '</div></div>' : '') +
+          '<div style="margin-bottom:8px;"><div class="detail-label" style="margin-bottom:6px;">ACCESS KEYS</div>' + (gated ? '<span style="color:var(--warn)">🔒 ' + esc(t('Access info shows once the main vendor accepts the job.')) + '</span>' : lbHtml) + '</div>')) +
+      '<div class="action-section">' +
+        '<div class="action-title">PHOTOS</div>' +
+        buildPhotoSection(wo.ID, wo.property_address || '', locked ? { canBefore: false, canAfter: false, canReport: false, canReceipt: false, viewAll: true } : { canBefore: true, canAfter: true, canReport: false, canReceipt: true, viewAll: true }) +
+      '</div>' +
+      clHtml +
+      '<div class="action-section">' +
+        '<div class="action-title">' + esc(t('Your hours, receipts and invoice')) + '</div>' +
+        (locked ? '' : '<div class="btn-row"><button class="btn btn-sm" id="bill-btn-' + idx + '" style="background:var(--accent2);color:#fff;min-height:44px" onclick="openBillModal(\'' + wo.ID + '\')">' + t('💰 Submit Invoice') + '</button></div>') +
+        '<div id="action-msg-' + idx + '"></div>' +
+        '<div id="bill-summary-' + idx + '" style="margin-top:8px"></div>' +
+        '<div id="time-wrap-' + idx + '" style="margin-top:8px"></div>' +
+        '<div id="receipt-wrap-' + idx + '" style="margin-top:8px"></div>' +
+      '</div>' +
+    '</div>' +
+  '</div>';
 }
 function toggleChecklistItem(idx, i, checked) {
   var it = window._checklists[idx][i]; it.done = checked; if (checked) { it.code = ''; it.why = ''; }
@@ -4118,6 +4182,7 @@ function autoReadBillInvoiceFile(input) {
 var _reconcileState = 'idle', _reconcileDetected = [], _reconcileUnmatched = [];
 
 function checkInvoiceReceiptReconcile(b64, mime) {
+  { var _hw = (window._wos || []).filter(function(w) { return String(w.ID) === String(_billWOId); })[0]; if (_hw && _hw.is_helper) { _reconcileState = 'idle'; _reconcileDetected = []; renderReconcileWarning(); return; } }   // Dec 18 2026: this check compares against every receipt on the job (other people's too), so it is the main vendor's; a helper skips it
   _reconcileState = 'busy'; renderReconcileWarning();
   api('POST', '/vendor-bill/reconcile-receipts', { image_b64: b64, mime: mime, wo_id: _billWOId })
     .then(function(res) {
