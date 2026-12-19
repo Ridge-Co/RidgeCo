@@ -1,0 +1,557 @@
+{
+ "pr": "786",
+ "head_ref": "feat/estimate-job-label",
+ "base_ref": "main",
+ "base_sha": "1d5efb43fe5ed06d35a8b063d01d775ba55a6e99",
+ "head_sha": "1ddc9aacd63ff983a1a84439f10b8f682c0ce4e8",
+ "merge_base": "1d5efb43fe5ed06d35a8b063d01d775ba55a6e99",
+ "files": [
+  {
+   "path": "context/notes/20261218-estimate-job-label.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "scope-creator.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "jobLabelItems",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1448,
+      1449
+     ]
+    },
+    {
+     "qualified": "jobLabelProblem",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1439,
+      1446
+     ]
+    },
+    {
+     "qualified": "jobLabelSuggest",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1430,
+      1438
+     ]
+    },
+    {
+     "qualified": "jobTradeTidy",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1429,
+      1429
+     ]
+    },
+    {
+     "qualified": "jobWoRef",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1447,
+      1447
+     ]
+    },
+    {
+     "qualified": "renderEditor",
+     "kind": "function",
+     "old_lines": [
+      707,
+      736
+     ],
+     "new_lines": [
+      717,
+      747
+     ]
+    },
+    {
+     "qualified": "renderJobLabel",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1450,
+      1457
+     ]
+    },
+    {
+     "qualified": "saveJobLabel",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1458,
+      1466
+     ]
+    },
+    {
+     "qualified": "sendEstimateEmail",
+     "kind": "function",
+     "old_lines": [
+      1415,
+      1451
+     ],
+     "new_lines": [
+      1467,
+      1508
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 340,
+     "end": 349
+    }
+   ]
+  },
+  {
+   "path": "test/_job-label-src.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/deposit-paid-who-to-pay.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/job-label.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/proposal-read-status-owner-sms.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/scope-addons.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/scope-rc-materials.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1495
+     ],
+     "new_lines": [
+      222,
+      1496
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1126,
+       "end": 1126
+      },
+      {
+       "side": "new",
+       "start": 1127,
+       "end": 1127
+      }
+     ]
+    },
+    {
+     "qualified": "buildScopeProposalEmailHtml",
+     "kind": "function",
+     "old_lines": [
+      32717,
+      32726
+     ],
+     "new_lines": [
+      32788,
+      32799
+     ]
+    },
+    {
+     "qualified": "jobLabelTemplateMigrate",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      22780,
+      22790
+     ]
+    },
+    {
+     "qualified": "jobLabelTemplatePlan",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      22761,
+      22777
+     ]
+    },
+    {
+     "qualified": "notifyVendorTemplated",
+     "kind": "function",
+     "old_lines": [
+      17497,
+      17502
+     ],
+     "new_lines": [
+      17524,
+      17530
+     ]
+    },
+    {
+     "qualified": "proposalOwnerSms",
+     "kind": "function",
+     "old_lines": [
+      8052,
+      8075
+     ],
+     "new_lines": [
+      8059,
+      8082
+     ]
+    },
+    {
+     "qualified": "qbScopeRepairPlans",
+     "kind": "function",
+     "old_lines": [
+      39685,
+      39730
+     ],
+     "new_lines": [
+      39758,
+      39803
+     ]
+    },
+    {
+     "qualified": "scopeDepositPaidTransition",
+     "kind": "function",
+     "old_lines": [
+      17620,
+      17660
+     ],
+     "new_lines": [
+      17648,
+      17688
+     ]
+    },
+    {
+     "qualified": "scopeInvoiceHead",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      44002,
+      44006
+     ]
+    },
+    {
+     "qualified": "scopeJobLabel",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      43951,
+      43965
+     ]
+    },
+    {
+     "qualified": "scopeJobLabelFull",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      43993,
+      43993
+     ]
+    },
+    {
+     "qualified": "scopeJobLabelJoin",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      43942,
+      43948
+     ]
+    },
+    {
+     "qualified": "scopeJobLabelPart",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      43987,
+      43991
+     ]
+    },
+    {
+     "qualified": "scopeJobLabelProblem",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      43968,
+      43978
+     ]
+    },
+    {
+     "qualified": "scopeJobLabelWithWo",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      43980,
+      43985
+     ]
+    },
+    {
+     "qualified": "scopeJobToken",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      43995,
+      43999
+     ]
+    },
+    {
+     "qualified": "scopeProposalBillMilestones",
+     "kind": "function",
+     "old_lines": [
+      8948,
+      9178
+     ],
+     "new_lines": [
+      8975,
+      9205
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 9007,
+       "end": 9007
+      },
+      {
+       "side": "new",
+       "start": 9034,
+       "end": 9034
+      },
+      {
+       "side": "old",
+       "start": 9012,
+       "end": 9012
+      },
+      {
+       "side": "new",
+       "start": 9039,
+       "end": 9039
+      },
+      {
+       "side": "old",
+       "start": 9086,
+       "end": 9086
+      },
+      {
+       "side": "new",
+       "start": 9113,
+       "end": 9113
+      }
+     ]
+    },
+    {
+     "qualified": "scopeProposalBook",
+     "kind": "function",
+     "old_lines": [
+      9180,
+      9315
+     ],
+     "new_lines": [
+      9207,
+      9342
+     ]
+    },
+    {
+     "qualified": "scopeProposalBookFinal",
+     "kind": "function",
+     "old_lines": [
+      9378,
+      9537
+     ],
+     "new_lines": [
+      9405,
+      9564
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 9428,
+       "end": 9428
+      },
+      {
+       "side": "new",
+       "start": 9455,
+       "end": 9455
+      }
+     ]
+    },
+    {
+     "qualified": "scopeProposalSend",
+     "kind": "function",
+     "old_lines": [
+      8097,
+      8161
+     ],
+     "new_lines": [
+      8104,
+      8182
+     ]
+    },
+    {
+     "qualified": "scopeProposalSign",
+     "kind": "function",
+     "old_lines": [
+      8438,
+      8572
+     ],
+     "new_lines": [
+      8465,
+      8599
+     ]
+    },
+    {
+     "qualified": "scopeProposalView",
+     "kind": "function",
+     "old_lines": [
+      8207,
+      8250
+     ],
+     "new_lines": [
+      8228,
+      8277
+     ]
+    },
+    {
+     "qualified": "scopeRepairNewDescription",
+     "kind": "function",
+     "old_lines": [
+      39644,
+      39652
+     ],
+     "new_lines": [
+      39717,
+      39725
+     ]
+    },
+    {
+     "qualified": "scopeTradeTidy",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      43932,
+      43940
+     ]
+    },
+    {
+     "qualified": "scopeUpdate",
+     "kind": "function",
+     "old_lines": [
+      7039,
+      7076
+     ],
+     "new_lines": [
+      7040,
+      7083
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 7983,
+     "end": 7983
+    },
+    {
+     "side": "new",
+     "start": 22651,
+     "end": 22652
+    },
+    {
+     "side": "new",
+     "start": 22662,
+     "end": 22662
+    },
+    {
+     "side": "new",
+     "start": 22664,
+     "end": 22664
+    },
+    {
+     "side": "new",
+     "start": 22666,
+     "end": 22666
+    },
+    {
+     "side": "new",
+     "start": 22673,
+     "end": 22673
+    },
+    {
+     "side": "new",
+     "start": 22685,
+     "end": 22685
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 784,
+   "head_sha": "fd140f59e61907a4d3445bb259124c6bd01f6d7a",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 782,
+   "head_sha": "37e79f45befcb9cb35a5e51d63d9a56316f1679c",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 781,
+   "head_sha": "39e741328419f962a2d750c6ba735120828ff00f",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [
+  {
+   "number": 787,
+   "reason": "base is staging, not main"
+  }
+ ],
+ "built_at": "2026-12-19T01:00:38.766Z"
+}
