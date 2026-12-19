@@ -1466,6 +1466,9 @@ async function saveJobLabel(){
 }
 async function sendEstimateEmail(){
   var s=state.current;
+  var _jlEl=document.getElementById('job-label'), _jl=_jlEl?_jlEl.value.replace(/\s+/g,' ').trim():'';
+  var _jlWhy=jobLabelProblem(_jl);
+  if(_jlWhy){ document.getElementById('job-label-err').textContent='⚠ '+_jlWhy; setStatus('send-status','⚠ Fix the job label first. Nothing was sent.','err'); if(_jlEl) _jlEl.focus(); return; }
   if(!(s.Proposal_Text||'').trim()){ setStatus('send-status','⚠ Generate the proposal first.','err'); return; }
   var st=ownerBillingStatus();
   var email=(st.owner&&st.owner.Email||'').trim();
