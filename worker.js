@@ -8105,6 +8105,10 @@ async function scopeProposalSend(env, body) {
   const id = body && body.scope_id; if (!id) return json({ error: 'scope_id required' }, 400);
   const s = await scopeFind(env, id); if (!s) return json({ error: 'Scope not found' }, 404);
   if (!(s.Proposal_Text || '').trim()) return json({ error: 'Generate the proposal first (Generate proposal), then send.' }, 400);
+  // Job label (Dec 18 2026): checked here on every send, whatever the page sent. A label that fails is refused and NOTHING is sent.
+  // body.job_label (what the field holds now) wins over the stored one; blank = the suggestion from the items / work order.
+  let labelPart = String((body.job_label !== undefined ? body.job_label : s.Job_Label) || '').replace(/\s+/g, ' ').trim();
+  if (labelPart) { const why = scopeJobLabelProblem(labelPart); if (why) return json({ error: why + ' Nothing was sent.', code: 'job_label' }, 400); }
   // Double-send guard (Oct 14 2026): a double tap / retry within PROPOSAL_RESEND_GUARD_MS of the last send is refused
   // BEFORE any email or text goes out (409, nothing sent). A deliberate resend after that still works.
   const lastSent = Date.parse(s.Sent_Date || '');
