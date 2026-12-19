@@ -28671,7 +28671,7 @@ async function opsQueueUpdate(env, body) {
 // judge() itself already refuses outright if ever handed anything but riskClass 'SAFE' (see its
 // own structural backstop) — so this can never be the accidental path to a GATED change.
 const AGENT_WRITE_FIELD_POLICY = {
-  Ops_Build_Queue: { Status: 'SAFE', Drop_Reason: 'SAFE', Superseded_By: 'SAFE' },
+  Ops_Build_Queue: { Status: 'SAFE', Drop_Reason: 'SAFE', Superseded_By: 'SAFE', How_Line: 'SAFE' },   // How_Line (Dec 18 2026): a close-out may carry the how-line; it is still one line of 200 characters
 };
 // Even within a SAFE-classified field, Status is further restricted: this endpoint can only
 // ever CLOSE an item out (done|dropped), never move it into greenlit/prepared/building/held or
