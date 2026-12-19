@@ -1,0 +1,290 @@
+{
+ "pr": "782",
+ "head_ref": "feat/queue-how-line",
+ "base_ref": "main",
+ "base_sha": "1d5efb43fe5ed06d35a8b063d01d775ba55a6e99",
+ "head_sha": "37e79f45befcb9cb35a5e51d63d9a56316f1679c",
+ "merge_base": "1d5efb43fe5ed06d35a8b063d01d775ba55a6e99",
+ "files": [
+  {
+   "path": "context/notes/20261218-queue-how-line.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "proposals.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "detail",
+     "kind": "function",
+     "old_lines": [
+      532,
+      585
+     ],
+     "new_lines": [
+      536,
+      591
+     ]
+    },
+    {
+     "qualified": "howLine",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      594,
+      599
+     ]
+    },
+    {
+     "qualified": "howText",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      593,
+      593
+     ]
+    },
+    {
+     "qualified": "item",
+     "kind": "function",
+     "old_lines": [
+      586,
+      598
+     ],
+     "new_lines": [
+      600,
+      612
+     ]
+    },
+    {
+     "qualified": "render",
+     "kind": "function",
+     "old_lines": [
+      625,
+      681
+     ],
+     "new_lines": [
+      639,
+      695
+     ]
+    },
+    {
+     "qualified": "weekPanel",
+     "kind": "function",
+     "old_lines": [
+      604,
+      624
+     ],
+     "new_lines": [
+      618,
+      638
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 72,
+     "end": 75
+    }
+   ]
+  },
+  {
+   "path": "test/manual-verify-queue-how-ui.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/queue-how-line.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "agentWrite",
+     "kind": "function",
+     "old_lines": [
+      28674,
+      28723
+     ],
+     "new_lines": [
+      28682,
+      28734
+     ]
+    },
+    {
+     "qualified": "buildPrQueueRow",
+     "kind": "function",
+     "old_lines": [
+      29051,
+      29061
+     ],
+     "new_lines": [
+      29063,
+      29073
+     ]
+    },
+    {
+     "qualified": "buildScoutQueueRow",
+     "kind": "function",
+     "old_lines": [
+      29025,
+      29047
+     ],
+     "new_lines": [
+      29036,
+      29059
+     ]
+    },
+    {
+     "qualified": "failQueueItem",
+     "kind": "function",
+     "old_lines": [
+      24554,
+      24562
+     ],
+     "new_lines": [
+      24554,
+      24563
+     ]
+    },
+    {
+     "qualified": "ideaMintAdoptCandidates",
+     "kind": "function",
+     "old_lines": [
+      29252,
+      29272
+     ],
+     "new_lines": [
+      29274,
+      29295
+     ]
+    },
+    {
+     "qualified": "ideaMintFixCandidates",
+     "kind": "function",
+     "old_lines": [
+      29228,
+      29249
+     ],
+     "new_lines": [
+      29249,
+      29271
+     ]
+    },
+    {
+     "qualified": "ideaMintParseBuildOn",
+     "kind": "function",
+     "old_lines": [
+      29303,
+      29309
+     ],
+     "new_lines": [
+      29326,
+      29334
+     ]
+    },
+    {
+     "qualified": "ideaMintRun",
+     "kind": "function",
+     "old_lines": [
+      29313,
+      29357
+     ],
+     "new_lines": [
+      29338,
+      29382
+     ]
+    },
+    {
+     "qualified": "opsApprove",
+     "kind": "function",
+     "old_lines": [
+      28493,
+      28539
+     ],
+     "new_lines": [
+      28500,
+      28547
+     ]
+    },
+    {
+     "qualified": "opsQueueScoutSubmit",
+     "kind": "function",
+     "old_lines": [
+      29104,
+      29202
+     ],
+     "new_lines": [
+      29116,
+      29223
+     ]
+    },
+    {
+     "qualified": "queueStagePlan",
+     "kind": "function",
+     "old_lines": [
+      29939,
+      30116
+     ],
+     "new_lines": [
+      29964,
+      30147
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 29993,
+       "end": 29993
+      },
+      {
+       "side": "new",
+       "start": 30019,
+       "end": 30024
+      }
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 28473,
+     "end": 28479
+    },
+    {
+     "side": "new",
+     "start": 28674,
+     "end": 28674
+    },
+    {
+     "side": "new",
+     "start": 29733,
+     "end": 29733
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 781,
+   "head_sha": "39e741328419f962a2d750c6ba735120828ff00f",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-19T00:26:51.160Z"
+}
