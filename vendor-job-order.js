@@ -159,7 +159,7 @@ var JobOrder = (function () {
   // On the collapsed-or-open job card: a Complete job with no invoice yet says so, in red.
   function cardNeeds(woId, idx) {
     var wrap = document.getElementById('bill-summary-' + idx), w = woById(woId);
-    if (!wrap || !w || w.Status !== 'Complete' || hasBill(woId)) return;
+    if (!wrap || !w || w.is_helper || w.Status !== 'Complete' || hasBill(woId)) return;
     loadAfter(woId).then(function (n) {
       if (hasBill(woId) || w.Status !== 'Complete') return;
       var list = [{ key: 'invoice' }];
