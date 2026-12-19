@@ -4008,9 +4008,10 @@ async function woHelperAdd(env, body) {
   try { sms = await notifyVendorTemplated(env, 'vendor_helper_added', String(wo.ID), vid, { PortalUrl: vendorPortalLink(String(wo.ID)) }); }
   catch (e) { sms = { sent: false, error: String((e && e.message) || e) }; }
   const smsFailed = !(sms && sms.sent);
-  if (smsFailed) await softFail(env, 'woHelperAdd:sms', new Error((sms && (sms.error || sms.reason)) || 'text not sent'), { severity: 'P1', ref: String(wo.ID), source: 'send', context: 'helper ' + vid + ' was added to ' + wo.ID + ' but was NOT texted the portal link; it is not retried' });
+  const smsWhy = String((sms && (sms.error || sms.reason || sms.gate_snapshot)) || '').slice(0, 120);   // e.g. "skipped: Silent work order", "Global OFF", quiet hours
+  if (smsFailed) await softFail(env, 'woHelperAdd:sms', new Error(smsWhy || 'text not sent'), { severity: 'P1', ref: String(wo.ID), source: 'send', context: 'helper ' + vid + ' was added to ' + wo.ID + ' but was NOT texted the portal link; it is not retried' });
   return json({ success: true, wo_id: String(wo.ID), helpers: nextCur, sms_sent: !smsFailed, sms_failed: smsFailed,
-    warning: smsFailed ? 'Helper added, but the text did not send' + ((sms && (sms.error || sms.reason)) ? ' (' + String(sms.error || sms.reason).slice(0, 120) + ')' : '') + '.' : '' });
+    warning: smsFailed ? 'Helper added, but the text did not send' + (smsWhy ? ' (' + smsWhy + ')' : '') + '.' : '' });
 }
 // POST /wo/helper/remove { wo_id, vendor_id } - ADMIN ONLY. Turns off the helper's WRITES; they keep reading the job and their own
 // bills forever. Their rows are never deleted. Sends nothing to anyone.
