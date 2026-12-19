@@ -28177,7 +28177,7 @@ async function callClaude(env, model, job) {
   // Oct 16 2026: through the ONE guarded call (pause flag checked first; a credit/key error trips it) - see AI-CREDIT-GUARD.
   let resp, data;
   try {
-    ({ resp, data } = await anthropicMessages(env, reqBody, { source: job.source || job.type || 'callClaude', signal: AbortSignal.timeout(routeAITimeoutMs(job)) }));
+    ({ resp, data } = await anthropicMessages(env, reqBody, { source: job.source || job.type || 'callClaude', signal: routeAISignal(job) }));
   } catch (e) { throw routeAIFetchError(e); }
   if (!resp.ok) { const err = new Error(data && data.error && data.error.message || `Claude ${resp.status}`); err.status = resp.status; throw err; }
   const text = (data.content && data.content[0] && data.content[0].text || '').trim();
