@@ -4075,7 +4075,20 @@ async function vendorWriteScopeDenied(env, path, body, vendorId) {
     return null;                                              // an upload with no job (bill-with-no-job photos): nothing of anyone else's is touched
   }
   if (optional && woId === 'VENDOR-' + sid) return null;      // the vendor's own onboarding documents
-  if (!vendorOwnsWO(findWO(await fetchTab(env, 'Work_Orders'), woId), sid)) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, `wo=${woId.slice(0, 40)}`);
+  const _wwo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!vendorOwnsWO(_wwo, sid)) {
+    // Helper vendors (Dec 18 2026): a helper may write ONLY on HELPER_WRITE_PATHS, only while not locked, and only as themselves.
+    if (!(_wwo && vendorWasHelperOn(_wwo, sid) && await helperVendorsOn(env))) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, `wo=${woId.slice(0, 40)}`);
+    if (!HELPER_WRITE_PATHS.includes(path)) return await vendorWriteDeny(env, path, sid, 403, HELPER_REFUSE_MSG, `helper may not use ${path} wo=${woId.slice(0, 40)}`, { code: 'helper_not_allowed' });
+    const _lk = helperWriteLockReason(_wwo, sid);
+    if (_lk) return await vendorWriteDeny(env, path, sid, 403, HELPER_LOCKED_MSG, `helper write locked (${_lk}) wo=${woId.slice(0, 40)}`, { code: 'helper_locked', reason: _lk });
+    if (path === '/wo/checklist') {
+      const _m = helperChecklistMerge(_wwo.Checklist, b.checklist);
+      if (!_m.ok) return await vendorWriteDeny(env, path, sid, 403, 'You can tick checklist items, but not add, change or remove them. Nothing was saved. / Puede marcar los puntos de la lista, pero no agregarlos, cambiarlos ni quitarlos. No se guardó nada.', `helper checklist edit refused: ${_m.why} wo=${woId.slice(0, 40)}`, { code: 'helper_checklist_edit' });
+      b.checklist = _m.value;
+      b.updated_by = 'helper vendor ' + sid;
+    }
+  }
   // The identity is the session's, never the client's: no bill "from" another vendor, no status change "as admin".
   if (b.Vendor_ID !== undefined && b.Vendor_ID !== null && b.Vendor_ID !== '' && String(b.Vendor_ID) !== sid) return await vendorWriteDeny(env, path, sid, 403, 'Forbidden', `sent Vendor_ID=${String(b.Vendor_ID).slice(0, 40)}`);
   if (path === '/vendor-bill/add' || path === '/vendor-bill/replace' || path === '/vendor-bill/withdraw') { b.Vendor_ID = sid; if (String(b.Entered_By || '').toLowerCase() === 'hub') delete b.Entered_By; }   // 'hub' is how the Hub marks its own bills (it skips the vendor checklist gate); a vendor session cannot claim it
