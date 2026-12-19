@@ -4152,7 +4152,15 @@ async function viewInternalFile(env, url, callerRole, callerSessionId) {
     // Admin secret / internal token (callerRole null) is unchanged. Same generic 404 as "no such file".
     if (callerRole) {
       const [wos, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
-      if (!attachmentScopeAllows(callerRole, callerSessionId, findWO(wos, woId), tenants, properties)) {
+      const _fwo = findWO(wos, woId);
+      let _fileOk = attachmentScopeAllows(callerRole, callerSessionId, _fwo, tenants, properties, callerRole === 'vendor' ? await helperVendorsOn(env) : false);
+      // Helper vendors (Dec 18 2026): a helper's cost-document file must be their own receipt picture or their own invoice file.
+      if (_fileOk && callerRole === 'vendor' && !vendorOwnsWO(_fwo, callerSessionId) && ATTACHMENT_COST_DOC_TYPES.includes(String(row.File_Type || '').toLowerCase())) {
+        const [_rc, _vb] = await fetchTabs(env, ['Receipts', 'Vendor_Bills']);
+        const _sid = String(callerSessionId);
+        _fileOk = _rc.some(r => String(r.Source_File_ID || '') === fileId && String(r.Added_By_ID || '') === _sid) || _vb.some(b => String(b.Invoice_File_ID || '') === fileId && String(b.Vendor_ID || '') === _sid);
+      }
+      if (!_fileOk) {
         await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_file_scope_denied', Skill_Or_Endpoint: '/vendor-file/view', Success: 'FALSE', Notes: `role=${callerRole} session=${callerSessionId} wo=${woId} file=${fileId}` });
         return json({ error: 'File not found for this work order' }, 404);
       }
