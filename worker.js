@@ -16710,10 +16710,10 @@ async function addVendorBill(env, body) {
       if (created && created.id) await linkTimeEntriesToBill(env, timeIds, String(created.id), body.WO_ID || body.wo_id);
     } catch (e) { await softFail(env, 'addVendorBill:linkHours', e, { severity: 'P1', ref: String(body.WO_ID || body.wo_id || ''), source: 'write', context: 'the bill saved but its hours were not marked spent, so they may be billed again' }); }   // the bill itself is saved, so it is not failed
   }
-  // Automation: entering a bill moves the WO to Complete (if still pre-complete).
+  // Automation: entering a bill moves the WO to Complete (if still pre-complete). Never for a helper's bill (Dec 18 2026).
   try {
     const woKey = body.WO_ID || body.wo_id;
-    if (woKey) {
+    if (woKey && !_helperBill) {
       const wos = await fetchTab(env, 'Work_Orders');
       const wo = findWO(wos, woKey);
       const preComplete = WOStatus.sets.FIELD_OPEN;
