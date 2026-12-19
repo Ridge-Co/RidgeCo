@@ -8169,7 +8169,7 @@ async function scopeProposalSend(env, body) {
   // Email already went; the text is held/skipped/blocked on its own rules and its outcome is always reported.
   let sms;
   if ((parseInt(s.Send_Count || '0', 10) || 0) === 0 || body.sms_again === true) {
-    sms = await proposalOwnerSms(env, { scopeId: String(id), prop, owner, addr, ownerName, override: body.override_quiet_hours === true });
+    sms = await proposalOwnerSms(env, { scopeId: String(id), prop, owner, addr, ownerName, override: body.override_quiet_hours === true, jobLabel });
   } else sms = { status: 'not_attempted', note: 'Resend: the owner was already texted on the first send.' };
 
   try {
