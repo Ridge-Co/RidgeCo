@@ -1482,6 +1482,7 @@ async function sendEstimateEmail(){
   var confirmMsg = already
     ? 'This was already sent to '+email+' on '+new Date(already).toLocaleDateString()+'. Send it again?'
     : 'Send this estimate to '+email+'?'+(textWillGo?' (The owner also gets a short text saying it was emailed.)':'');
+  confirmMsg+='\n\nJob label: '+(_jl||'(the suggestion from the work order)')+(jobWoRef(s)?' ('+jobWoRef(s)+')':'');
   if(pv && pv._error) confirmMsg+='\n\n⚠ Could not check whether the owner text will go out ('+pv._error+'). The email will still send.';
   else if(pv && !pv.resend && !pv.will_send) confirmMsg+='\n\n'+(pv.will_send_later?'⏳ ':'⚠ ')+pv.headline+(pv.will_send_later?'':' The email will still go.');
   if(!confirm(confirmMsg)) return;
