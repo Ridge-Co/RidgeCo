@@ -39790,7 +39790,7 @@ async function qbScopeRepairPlans(env, opts) {
       const parties = partiesCache[c.sig.ID] || (partiesCache[c.sig.ID] = await scopeSigResolveParties(env, s, c.sig));
       let wd = woCache[s.ID];
       if (!wd) { wd = woCache[s.ID] = await scopeWorkDoneForInvoice(env, s); }
-      const ctx = { tradeName: parties.tradeName, addr: parties.addr, safeTitle: scopeSafeTitle(s), block: wd.block, allMilestones: allMilestones.filter(m => m.Signature_ID === String(c.sig.ID) && live(m)) };
+      const ctx = { tradeName: parties.tradeName, addr: parties.addr, safeTitle: scopeSafeTitle(s), head: scopeInvoiceHead(parties.tradeName, s), block: wd.block, allMilestones: allMilestones.filter(m => m.Signature_ID === String(c.sig.ID) && live(m)) };
       const plan = scopeRepairPlanLines(c.kind, ctx, existing, c.group);
       const bal = Number(existing.Balance), tot = Number(existing.TotalAmt || 0);
       plans.push({ invoice_id: id, doc_number: existing.DocNumber || '', kind: c.kind, scope_id: s.ID, wo_id: s.WO_ID || '', signature_id: c.sig.ID,
