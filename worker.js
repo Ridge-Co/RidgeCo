@@ -17525,7 +17525,8 @@ async function notifyVendorTemplated(env, type, woId, vendorIdHint, extraTokens,
   const c = await estimateSmsContext(env, woId, vendorIdHint);
   if (!c.vendor || !c.vendor.Phone) return { sent: false, reason: 'no vendor phone' };
   return sendTemplatedSms(env, { type, kind: 'vendor', vendor: c.vendor, wo_id: woId, property: c.property,
-    tokens: Object.assign({ FirstName: vendorFirstName(c.vendor), WO: woId, Job: job || ('work order ' + woId) }, extraTokens || {}) });
+    tokens: Object.assign({ FirstName: vendorFirstName(c.vendor), WO: woId, Job: job || ('work order ' + woId),
+      TradeNote: (c.wo && scopeTradeTidy(c.wo.Trade)) ? ' (' + scopeTradeTidy(c.wo.Trade) + ')' : '' }, extraTokens || {}) });   // Dec 18 2026: " (Electrical)" after the WO, blank when the WO has no trade
 }
 // PURE — which estimates are "awaiting Brett's decision" for the daily reminder. Latest active
 // version per WO; Pending (or blank) counts; 'Needs Info' pauses and resumes NEEDS_INFO_RESUME_DAYS
