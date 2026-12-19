@@ -29068,7 +29068,7 @@ function buildPrQueueRow(it, now, reviewTs) {
     Impact: imp.slice(0, 300), Plain_Impact: imp, Effort: String(it.effort || ''), Tag: String(it.tag || ''), First_Step: '', Review_TS: reviewTs,
     Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
     Approved_By: '', Filed_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
-    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '',
+    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '', How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
   };
 }
 
