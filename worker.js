@@ -4066,6 +4066,10 @@ async function vendorWriteScopeDenied(env, path, body, vendorId) {
     return null;
   }
   const woId = String(b.wo_id || b.WO_ID || b.wo || '').trim();
+  // Dec 18 2026 (independent review): handlers read body.WO_ID first, this gate read wo_id first, so a body naming TWO different jobs
+  // was checked against one and written to the other. A request may name one work order only; two different ones are refused.
+  { const _named = [b.wo_id, b.WO_ID, b.wo].map(v => String(v == null ? '' : v).trim()).filter(Boolean);
+    if (_named.some(v => v !== woId)) return await vendorWriteDeny(env, path, sid, 400, 'This request named two different work orders, so nothing was saved. Reload the page. / Esta solicitud nombró dos órdenes de trabajo distintas, así que no se guardó nada. Recargue la página.', `conflicting work order ids: ${_named.join(' / ').slice(0, 120)}`, { code: 'wo_id_conflict' }); }
   if (!woId) {
     if (required) return await vendorWriteDeny(env, path, sid, 400, 'wo_id required', 'no work order named');
     return null;                                              // an upload with no job (bill-with-no-job photos): nothing of anyone else's is touched
