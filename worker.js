@@ -28136,9 +28136,12 @@ async function callGemini(env, model, job) {
   const body = { contents: [{ parts }] };
   if (job.system) body.systemInstruction = { parts: [{ text: String(job.system) }] };
   if (job.schema) body.generationConfig = { responseMimeType: 'application/json' };
-  const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await resp.json();
-  if (!resp.ok) throw new Error(data && data.error && data.error.message || `Gemini ${resp.status}`);
+  let resp, data;
+  try {
+    resp = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(routeAITimeoutMs(job)), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    data = await resp.json();
+  } catch (e) { throw routeAIFetchError(e); }
+  if (!resp.ok) { const err = new Error(data && data.error && data.error.message || `Gemini ${resp.status}`); err.status = resp.status; throw err; }
   const text = (data.candidates && data.candidates[0] && data.candidates[0].content &&
                 data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text || '').trim();
   const usage = data.usageMetadata || {};
