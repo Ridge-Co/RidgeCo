@@ -89,7 +89,7 @@ var JobOrder = (function () {
   function hasBill(woId) { return !!(window._vendorBillCache && window._vendorBillCache[woId]); }
   function billNeedsComplete(woId) {
     var w = woById(woId);
-    return !!w && !hasBill(woId) && !isDone(w.Status);
+    return !!w && !w.is_helper && !hasBill(woId) && !isDone(w.Status);   // Dec 18 2026: a helper's invoice has no Complete-first rule
   }
 
   function loadAfter(woId) {
