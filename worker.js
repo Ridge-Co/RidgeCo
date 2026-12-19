@@ -28041,6 +28041,26 @@ async function routeAI(env, job) {
     attempt = await routeAICall(env, tier, job);
   }
 
+  // Queue #246: one fallback model when the answer is a provider/network failure (not a bad answer, not a credit pause).
+  let fallbackNote = '', fellBack = false;
+  if (attempt.error && attempt.code !== AI_CREDIT_CODE && routeAIRetryable(attempt) && ROUTE_AI_FALLBACKS[tier] && (Date.now() - t0) < ROUTE_AI_TOTAL_MS_CAP) {
+    const fbTier = ROUTE_AI_FALLBACKS[tier];
+    const goesDown = fbTier === 'REASON' && tier === 'HARD';
+    if (!(goesDown && pinned) && await routeAIFallbackEnabled(env)) {
+      const firstReason = String(attempt.error).slice(0, 120);
+      const firstModel = MODEL_REGISTRY[tier].model;
+      const second = await routeAICall(env, fbTier, job);
+      if (second.error && second.code === AI_CREDIT_CODE) throw new AiCreditPausedError(second.error, { tier: fbTier, job: job.type || '' });
+      fallbackNote = ` fallback_from: ${firstModel} (${firstReason})`;
+      if (second.error) {
+        // Both failed: keep the real story in the error (both reasons) so Needs Attention shows it.
+        attempt = { ...second, error: `${firstReason} | fallback ${MODEL_REGISTRY[fbTier].model}: ${String(second.error).slice(0, 120)}` };
+      } else {
+        attempt = second; tier = fbTier; fellBack = true;
+      }
+    }
+  }
+
   // Oct 16 2026: AI credit paused/exhausted. The pause was already alerted + recorded once (ai_credit_exhausted), so the skipped
   // calls write NO telemetry row each (they would flood the 1000-row grid); the caller gets a typed error and answers in plain words.
   if (attempt.error && attempt.code === AI_CREDIT_CODE) throw new AiCreditPausedError(attempt.error, { tier, job: job.type || '' });
