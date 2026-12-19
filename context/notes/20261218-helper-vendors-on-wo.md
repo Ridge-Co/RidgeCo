@@ -18,7 +18,7 @@ kill switch: off = every route behaves as before, the Hub section hides, rows ar
 Routes (admin only, in no ROLE_SCOPES list): `GET /wo/helpers?wo_id=`, `POST /wo/helper/add {wo_id, vendor_id}`,
 `POST /wo/helper/remove {wo_id, vendor_id}`. The staging test token may use add/remove on TEST- work orders.
 
-Tests: `test/helper-vendors.test.mjs` (192 checks, real worker over fake Sheets / Twilio / QuickBooks). Full suite 640/640 locally.
+Tests: `test/helper-vendors.test.mjs` (197 checks, real worker over fake Sheets / Twilio / QuickBooks). Full suite 640/640 locally.
 Updated pins (on purpose, explained in each file): vendor-invoice-v2-hub (openWODetail, renderIRCard hashes), attachments-scope,
 fewer-sheets-reads, wo-en-route (harness gets the helper functions), vendor-description-spanish (localize regex), wo-max-price
 (woHelpersGet may read Max_Price: admin only).
@@ -48,6 +48,15 @@ Decisions made by the builder (Brett can overrule):
 - Remove has no pop-up: it is undone by adding the helper again, and the message says so.
 - Locks are judged on the job's current row on every request: removed; voided; QBO_Invoice_Number set; status in
   ADDON_PARENT_BLOCKED (Invoiced, Paid, Cancelled, Closed). Each per-bill approval lock is the existing v2 lock.
+
+Independent review (ridgeco-validate, fresh agent) first said FAIL with 2 criticals, both fixed in this PR and tested:
+(1) a v2 helper could send a FLAT invoice priced against the primary's approved estimate (estimate leak + a second payable bill):
+helpers now bill hourly only (`helper_hourly_only`); (2) `vendorWriteScopeDenied` checked `wo_id` while the bill handlers read
+`WO_ID`, so a body naming two jobs was checked against one and billed to the other (older than this PR, but it defeated the helper
+locks): any vendor request naming two different work orders is now refused (`wo_id_conflict`). Also done from the review: both
+money firewall tests extended with a helper session; the portal skips the receipt reconcile check for helpers (it compares
+against everyone's receipts on the job, so it stays the primary's). Left as-is on purpose: the QuickBooks payment sync rule that a
+HELPER bill never closes the job is data-based, not tied to the kill switch.
 
 ## Late requests
 None yet.
