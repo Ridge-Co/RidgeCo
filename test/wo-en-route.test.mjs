@@ -120,7 +120,7 @@ test('vendor session: another vendor cannot trigger it (real vendorWriteScopeDen
   const f = new Function('fetchTab', 'logTelemetry', 'findWO', 'json', `
     const VENDOR_WO_WRITE_PATHS = ['/estimate', '/status', '/wo/checklist', '/schedule', '/wo/en-route'];
     const VENDOR_WO_OPTIONAL_PATHS = []; const VENDOR_OWN_ROW_DELETE_PATHS = {}; const VENDOR_NOT_YOURS_MSG = 'nope';
-    ${grab('vendorOwnsWO')} ${grab('vendorWriteDeny')} ${grab('vendorWriteScopeDenied')}
+    ${grab('vendorOwnsWO')} ${grab('helperIdList')} ${grab('vendorWasHelperOn')} ${grab('vendorWriteDeny')} ${grab('vendorWriteScopeDenied')}
     return vendorWriteScopeDenied;`);
   const wos = [{ ID: '7', Vendor_ID: '3' }];
   const fn = f(async () => wos, async () => {}, (l, id) => l.find(w => w.ID === id), (b, s) => ({ status: s || 200, body: b }));
