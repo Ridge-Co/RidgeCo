@@ -54,6 +54,7 @@ const fns = factory(
   async (_e, tabs) => tabs.map(t => sheets[t] || []),
   async (_e, rec) => { if (telemetryShouldFail) throw new Error('telemetry down'); tel.push(rec); },
   (wos, id) => (id ? wos.find(w => w.ID === id) || null : null),
+  () => helpersOnFlag,
 );
 
 const att = (wo, type, extra = {}) => ({ WO_ID: wo, File_Type: type, File_Name: type + '.jpg', Drive_URL: 'https://d/' + wo + type, Active: 'TRUE', ...extra });
