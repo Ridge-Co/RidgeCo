@@ -69,6 +69,10 @@
   .impact{display:block;font-size:17px;font-weight:700;line-height:1.35}
   .lead{display:block;font-size:13px;font-weight:700;color:var(--muted)}
   .isub{display:block;font-size:13px;font-weight:400;color:var(--muted);margin-top:2px}
+  /* Dec 18 2026: line 2 of a card = what gets built and how (How_Line). Muted, two lines at most; the full sentence is in Details. */
+  .how{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;font-weight:400;line-height:1.4;color:var(--muted);margin-top:3px}
+  .how.none{color:var(--amber);font-weight:600}
+  .q .how,.wk .how{margin:2px 0 4px}
   .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 0}
   .chip{font-size:13px;font-weight:700;padding:2px 8px;border-radius:8px;background:var(--greybg);color:var(--grey);max-width:100%;overflow-wrap:anywhere}
   .chip.safe,.chip.s-live,.chip.s-done,.chip.s-merged{background:var(--greenbg);color:var(--green)}
