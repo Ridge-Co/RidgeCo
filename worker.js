@@ -28107,6 +28107,8 @@ async function routeAICall(env, tier, job) {
 
 // Queue #246: per-call timeout (45 s text, 90 s with a photo/PDF; job.timeoutMs overrides). A timeout becomes an error with code 'timeout'.
 function routeAITimeoutMs(job) { return Number(job && job.timeoutMs) > 0 ? Number(job.timeoutMs) : (job && job.media ? 90000 : 45000); }
+// The signal for one provider call. Workers always have AbortSignal.timeout; a test sandbox without it simply gets no signal.
+function routeAISignal(job) { return (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(routeAITimeoutMs(job)) : undefined; }
 // Wraps one provider fetch so a timeout or a dropped connection throws a typed error instead of hanging or a bare TypeError.
 function routeAIFetchError(e) {
   if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) { const t = new Error('timed out'); t.code = 'timeout'; return t; }
