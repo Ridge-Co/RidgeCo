@@ -2486,6 +2486,16 @@ var CL_REASONS = [
   ['access', "Couldn't access / blocked"],
   ['parts', 'Needs parts / materials'],
 ];
+// Dec 18 2026: a helper whose job is closed for changes sees the checklist, ticks shown, nothing to change.
+function vendorChecklistReadOnly(wo, idx) {
+  var items = [];
+  try { items = JSON.parse(wo.Checklist || '[]') || []; } catch (e) { items = []; }   // silent-ok: an unreadable checklist shows as none; the Hub shows the real one
+  if (!items.length) return '';
+  window._checklists[idx] = items;
+  return '<div class="action-section"><div class="action-title">JOB CHECKLIST</div>' + items.map(function(it) {
+    return '<div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:15px;' + (it.done ? 'text-decoration:line-through;color:var(--muted)' : 'color:var(--text)') + '">' + (it.done ? '✓ ' : '○ ') + esc(it.t || '') + '</div>';
+  }).join('') + '</div>';
+}
 function buildVendorChecklist(wo, idx) {
   var items = [];
   try { items = JSON.parse(wo.Checklist || '[]') || []; } catch (e) { items = []; }
