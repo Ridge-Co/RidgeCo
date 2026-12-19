@@ -44002,12 +44002,16 @@ function scopeJobToken(s) {
   const base = (s && s.WO_ID) ? ('work order ' + s.WO_ID) : ('proposal #' + ((s && s.ID) || ''));
   return (part && part !== 'Repair' ? part + ' ' : '') + base;
 }
-// PURE. The head of a proposal invoice line. Only scopes SENT with a job label use it (the owner saw that label); older ones keep "<trade> — <title>",
-// so the invoice repair tool never rewrites a label onto an invoice whose proposal never carried one.
+// PURE. The head of a proposal invoice line. Only a label the owner was SENT (Job_Label_Sent, stamped by scopeProposalSend) is used; a scope sent
+// before labels keeps "<trade> — <title>", so the invoice repair tool never rewrites a label onto an invoice whose proposal never carried one, and
+// editing the field after sending never changes invoice wording. That old title is now also checked: a title with cost / markup / margin / vendor /
+// profit words or a price (the never-leak-cost rule) is replaced by the work order reference, as scopeSafeTitle already does for access codes.
 function scopeInvoiceHead(tradeName, s) {
-  const stored = String((s && s.Job_Label) || '').replace(/\s+/g, ' ').trim();
-  if (stored && !scopeJobLabelProblem(stored)) return scopeJobLabelWithWo(stored, s.WO_ID);
-  return tradeName + ' — ' + scopeSafeTitle(s);
+  const sent = String((s && s.Job_Label_Sent) || '').replace(/\s+/g, ' ').trim();
+  if (sent && !scopeJobLabelProblem(sent)) return scopeJobLabelWithWo(sent, s.WO_ID);
+  let title = scopeSafeTitle(s);
+  if (/\$|\b(?:costs?|mark[\s-]?ups?|marked[\s-]?up|margins?|vendors?'?s?|profits?|quoted?)\b/i.test(title)) title = (s && s.WO_ID) ? ('WO ' + s.WO_ID) : 'scope of work';
+  return tradeName + ' — ' + title;
 }
 
 // Work-completed block for the FINAL scope-proposal invoice, from the linked work order's checklist.
