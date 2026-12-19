@@ -15059,6 +15059,16 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
   // enrichWO itself rather than trusted from the filter, since that's the one place a leak
   // to another vendor would matter).
   const enriched = wos.map(wo => enrichWO(wo, properties, units, tenants, keys, { tradeAccessDefaults, vendorView: true, vendors, viewingVendorId: vendorId }, masterKeys, masterKeyHolders));
+  // Helper vendors (Dec 18 2026): jobs where this vendor is a helper. Read access never ends (a removed helper still sees the job,
+  // read-only). Built from enrichWO (the JOB's trade and accept gate decide access info; no master key, that is the primary's) and then
+  // cut to HELPER_JOB_FIELDS, so nothing outside the allow-list ever leaves the server for a helper.
+  const vendorRow = vendors.find(v => String(v.ID) === vendorId);
+  const helperFull = [], helperWos = [];
+  if (helperVendorsEnabled(config)) {
+    const _inHouse = String((vendorRow && vendorRow.In_House) || '').toUpperCase() === 'TRUE';
+    workorders.filter(w => w.Voided !== 'TRUE' && String(w.Vendor_ID || '') !== vendorId && vendorWasHelperOn(w, vendorId) && (includeClosed || OPEN_WO_STATUSES.includes(w.Status)))
+      .forEach(w => { const e = enrichWO(w, properties, units, tenants, keys, { tradeAccessDefaults, vendorView: true, vendors }, [], []); helperFull.push(e); helperWos.push({ e, w, inHouse: _inHouse }); });
+  }
   enriched.sort((a, b) => { const pa = PRIORITY_ORDER[a.Priority?.toLowerCase()] ?? 2, pb = PRIORITY_ORDER[b.Priority?.toLowerCase()] ?? 2; return pa !== pb ? pa - pb : (a.property_address||'').localeCompare(b.property_address||''); });
   // Nov 6 2026 (Brett: Cesar's portal showed English job descriptions): the portal translated its buttons but never the job text.
   const vendorRow = vendors.find(v => String(v.ID) === vendorId);
