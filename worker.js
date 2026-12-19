@@ -8138,8 +8138,8 @@ async function scopeProposalSend(env, body) {
   if (!token) return json({ error: 'Could not create the proposal link.' }, 500);
   const url = `${PORTAL_BASE}/scope-proposal.html?t=${encodeURIComponent(token)}`;
   const pixelUrl = `${String(env.WORKER_BASE_URL || 'https://maintenance-hub.brett-2f8.workers.dev').replace(/\/+$/, '')}/scope-proposal/px?t=${encodeURIComponent(token)}`;
-  const html = buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl });
-  const subject = `Ridge Co — your estimate for ${addr}`;
+  const html = buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl, jobLabel });
+  const subject = `Ridge Co — your ${jobLabel} estimate for ${addr}`;
 
   try {
     await gmailSendEmail(env, { to: email, subject, html, recipientType: 'owner' });
