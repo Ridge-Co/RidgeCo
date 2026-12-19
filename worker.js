@@ -22746,6 +22746,48 @@ async function ensureMessageTemplates(env) {
     _msgTemplatesToppedUp = true;
   }
 }
+// ── Job label template migration (Dec 18 2026) ──
+// DEFAULT_MESSAGE_TEMPLATES only seeds MISSING rows, so the live Message_Templates rows keep the old wording. These are the defaults as they were
+// before the job label; a live row whose Body still equals one of them EXACTLY is moved to the new default. A row Brett edited is left alone and
+// reported with a suggested wording (the caller turns that into a Decision Inbox card). Running it twice changes nothing the second time.
+const JOB_LABEL_OLD_TEMPLATE_BODIES = {
+  "vendor_estimate_approved": "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. You're clear to proceed.",
+  "vendor_estimate_approved_deposit": "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received.",
+  "vendor_estimate_declined": "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO} at {Location}. Thank you for sending it.",
+  "vendor_estimate_needs_info": "Hi {FirstName}, Ridge Co needs a bit more information on your estimate for work order {WO} at {Location}. Please check your vendor portal or call us.",
+  "owner_proposal_ready": "Hi {FirstName}, it's {AssistantName} with Ridge Co. Your estimate for {Address} is ready and was just emailed to you - please check your inbox (and spam folder) to review it. Questions? Just reply to that email."
+};
+// PURE. rows = live Message_Templates rows. Returns { update:[{id,type,from,to}], edited:[{id,type,current,suggested}], unchanged:[type] , missing:[type] }.
+function jobLabelTemplatePlan(rows) {
+  const out = { update: [], edited: [], unchanged: [], missing: [] };
+  for (const type of Object.keys(JOB_LABEL_OLD_TEMPLATE_BODIES)) {
+    const def = DEFAULT_MESSAGE_TEMPLATES.find(t => t.Message_Type === type && t.Channel === 'sms');
+    const row = (rows || []).find(r => r.Message_Type === type && r.Channel === 'sms' && r.Active !== 'FALSE');
+    if (!row) { out.missing.push(type); continue; }
+    const body = String(row.Body || '');
+    if (body === def.Body) { out.unchanged.push(type); continue; }
+    if (body === JOB_LABEL_OLD_TEMPLATE_BODIES[type]) { out.update.push({ id: row.ID, type, from: body, to: def.Body }); continue; }
+    if (/\{Job\}|\{TradeNote\}/.test(body)) { out.unchanged.push(type); continue; }   // Brett already added the label his own way
+    const suggested = type === 'owner_proposal_ready'
+      ? (/Your estimate for \{Address\}/.test(body) ? body.replace('Your estimate for {Address}', 'Your {Job} estimate for {Address}') : def.Body)
+      : (/work order \{WO\}/.test(body) ? body.replace('work order {WO}', 'work order {WO}{TradeNote}') : def.Body);
+    out.edited.push({ id: row.ID, type, current: body, suggested });
+  }
+  return out;
+}
+// POST /message-templates/job-label-migrate {apply?:true}  admin only. Without apply it only reports the plan. With apply it moves the rows that still
+// hold the old default (each write read back), and returns the edited rows with a suggested wording for a Decision Inbox card.
+async function jobLabelTemplateMigrate(env, body) {
+  await ensureMessageTemplates(env);
+  const plan = jobLabelTemplatePlan(await fetchTab(env, MSG_TEMPLATES_TAB));
+  if (!(body && body.apply === true)) return json({ ok: true, applied: false, plan });
+  const done = [], failed = [];
+  for (const u of plan.update) {
+    try { await updateRowVerified(env, MSG_TEMPLATES_TAB, u.id, { Body: u.to, Updated_Date: new Date().toISOString() }); done.push(u.type); }
+    catch (e) { failed.push({ type: u.type, error: String((e && e.message) || e).slice(0, 200) }); await softFail(env, 'jobLabelTemplateMigrate', e, { severity: 'P2', ref: u.type, source: 'write', context: 'the message template kept its old wording without the job label' }); }
+  }
+  return json({ ok: failed.length === 0, applied: true, updated: done, failed, edited: plan.edited, unchanged: plan.unchanged, missing: plan.missing }, failed.length ? 500 : 200);
+}
 // Oct 19 2026: when a default's wording improves (property + unit in the texts), rows that still carry the OLD
 // default must follow — otherwise only brand-new sheets ever get the better wording. ONLY rows whose
 // Updated_By is still 'system_default' (nobody has edited them) are rewritten; a template Brett edited is never
