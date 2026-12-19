@@ -28470,7 +28470,13 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   // Queue v3 (C): Brief_Path = where a brief written outside the queue lives ("project: claude/x.md" or "repo: context/X.md"), stored for dedupe and shown nowhere yet.
   'Brief_Path',
   // Filed_By = who put the row in the queue without Brett approving it ('pr-scout' for PR rows), so a token can never push such a row into the build lane.
-  'Filed_By'];
+  'Filed_By',
+  // How_Line (Dec 18 2026, Build Queue card line 2): one plain sentence, 200 characters at most: what gets built, how it works, and any blocker.
+  // Blank = "How: not worked out yet" on the card. Never invented: a writer that cannot tell says "Not worked out yet: <what is missing>".
+  'How_Line'];
+// The how-line is cut to 200 characters by every writer (the stage route refuses longer text instead). Writers inline the rule because the unit tests
+// lift single functions out of this file. A "Fix:" row from the Failures ledger says the cause is not known yet: its fixer (the row's First_Step) opens the
+// Needs Attention item, finds the cause and fixes it with a test, so nothing more can honestly be said when the row is filed.
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
