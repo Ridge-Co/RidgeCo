@@ -1503,7 +1503,7 @@ async function sendEstimateEmail(){
     showGmailReconnect(false);
     renderSendStatus();
     var _pvEl=document.getElementById('send-sms-preview'); if(_pvEl) _pvEl.innerHTML=smsOutcomeHtml(r.sms);   // the REAL outcome, not a prediction
-  }catch(e){ setStatus('send-status','⚠ '+e.message,'err'); showGmailReconnect(isGmailAuthError(e.message)); }
+  }catch(e){ setStatus('send-status','⚠ '+e.message,'err'); if(/job label/i.test(e.message)) document.getElementById('job-label-err').textContent='⚠ '+e.message; showGmailReconnect(isGmailAuthError(e.message)); }
   finally{ window._proposalSending=false; if(_sb) _sb.disabled=false; }
 }
 // Oct 24 2026 (FEATURE_LOG rule 231): the owner heads-up text. BEFORE sending, GET /sms/gate-preview runs the same gate the real sender uses (read-only, it
