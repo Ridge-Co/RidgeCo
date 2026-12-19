@@ -8267,7 +8267,13 @@ async function scopeProposalView(env, url, ua, ctx) {
       signed = { signer_name: row.Signer_Name, signed_date: row.Signed_Date, subtotal: +row.Subtotal || subtotal, deposit: +row.Deposit_Amount || deposit, selections: sel, schedule: signedSchedule };
     }
   } catch (_) {}
-  return json({ ok: true, address: addr || ('Property ' + s.Property_ID), title: s.Title || '', status: s.Status || '', items, subtotal, deposit, schedule, proposal_text: s.Proposal_Text || '', signed, photos });
+  // Dec 18 2026 (Brett): the page shows the job label, never the internal Scope title (it can hold vendor or access notes).
+  let woForLabel = null;
+  if (!String(s.Job_Label || '').trim() && s.WO_ID && !rawItems.some(it => String((it && it.trade) || '').trim())) {
+    try { woForLabel = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID) || null; }
+    catch (e) { await softFail(env, 'scopeProposalView:jobLabelWO', e, { severity: 'P2', ref: String(s.ID || ''), source: 'read', context: 'the proposal page title fell back to "Repair" because the work order could not be read' }); }
+  }
+  return json({ ok: true, address: addr || ('Property ' + s.Property_ID), title: scopeJobLabelFull(s, woForLabel), status: s.Status || '', items, subtotal, deposit, schedule, proposal_text: s.Proposal_Text || '', signed, photos });
 }
 
 // ── Scope proposal e-sign (Aug 19 2026) ─────────────────────────────────────
