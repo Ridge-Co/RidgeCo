@@ -8123,6 +8123,16 @@ async function scopeProposalSend(env, body) {
 
   const addr = qbPropertyDisplayName(prop) || ('Property ' + s.Property_ID);
   const ownerName = qbOwnerDisplayName(owner) || 'there';
+  if (!labelPart) {
+    let wo = null;
+    const itemsHaveTrade = /"trade"\s*:\s*"[^"\s]/.test(String(s.Proposal_Items_JSON || s.Line_Items || ''));   // the work order is read only when no item names a trade
+    try { if (s.WO_ID && !itemsHaveTrade) wo = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID) || null; }
+    catch (e) { await softFail(env, 'scopeProposalSend:jobLabelWO', e, { severity: 'P2', ref: String(id), source: 'read', context: 'the work order trade could not be read for the job label; the label falls back to the items or "Repair"' }); }
+    labelPart = scopeJobLabel(s.Proposal_Items_JSON || s.Line_Items || [], wo);
+    const why = scopeJobLabelProblem(labelPart);
+    if (why) labelPart = 'Repair';   // a trade typed into an item that breaks the rules never reaches the owner
+  }
+  const jobLabel = scopeJobLabelWithWo(labelPart, s.WO_ID);
 
   const token = await scopeProposalLinkToken(env, id);
   if (!token) return json({ error: 'Could not create the proposal link.' }, 500);
