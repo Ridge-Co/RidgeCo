@@ -14000,6 +14000,105 @@ function irToggleTruckStockLog() {
   }).catch(function() { host.innerHTML = '<div style="color:var(--danger);font-size:12px;padding:8px 0">Could not load.</div>'; });
 }
 
+// ── HELPER VENDORS ON A WORK ORDER (Dec 18 2026, Brett) ─────────────────────────────────────────────
+// A helper logs their own hours, photos, receipts and bill on the MAIN work order; the primary vendor never changes and the owner and
+// tenant are told nothing. Data: GET /wo/helpers, POST /wo/helper/add, /wo/helper/remove (admin only). Words a vendor reads live in the Worker.
+function hubHelperIds(cell) { var out = []; String(cell == null ? '' : cell).split(',').forEach(function(x) { x = x.trim(); if (x && out.indexOf(x) < 0) out.push(x); }); return out; }
+function hubVendorName(v) { return v ? (v.Name || v.Company || ((v.First_Name || '') + ' ' + (v.Last_Name || '')).trim() || ('Vendor ' + v.ID)) : ''; }
+// "Helper on WO-1300 (primary: Brett Lambert)" when the bill's vendor is a helper (current or removed) on its job, else ''.
+function hubHelperBillLabel(wo, bill) {
+  if (!wo || !bill || !bill.Vendor_ID || String(wo.Vendor_ID || '') === String(bill.Vendor_ID)) return '';
+  var all = hubHelperIds(wo.Helper_Vendor_IDs).concat(hubHelperIds(wo.Helper_Vendor_IDs_Removed));
+  if (all.indexOf(String(bill.Vendor_ID)) < 0) return '';
+  var primary = safeArray(state.vendors).find(function(v) { return String(v.ID) === String(wo.Vendor_ID || ''); });
+  return 'Helper on ' + String(wo.ID) + ' (primary: ' + (primary ? hubVendorName(primary) : 'none') + ')';
+}
+function hubHelperBillStatus(st) {
+  st = String(st || '').toLowerCase();
+  return ({ waiting_review: 'Waiting on you', submitted: 'Sent', reviewed: 'Approved', declined: 'Declined' })[st] || (st ? st : 'Sent');
+}
+function loadWOHelpers(woId) {
+  var el = document.getElementById('helpers-sec-' + woId); if (!el) return;
+  api('GET', '/wo/helpers?wo_id=' + encodeURIComponent(woId)).then(function(d) {
+    if (!d || d.ok !== true) {
+      el.style.display = 'block';
+      el.innerHTML = '<div role="alert" style="color:var(--danger);font-size:13px">Could not load the helpers on this job: ' + esc((d && d.error) || 'no answer') + ' <button class="btn small secondary" style="min-height:44px" onclick="loadWOHelpers(\'' + esc(woId) + '\')">Retry</button></div>';
+      return;
+    }
+    if (!d.enabled) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    el.style.display = 'block';
+    el.innerHTML = woHelpersHtml(woId, d);
+  }).catch(function(e) {
+    el.style.display = 'block';
+    el.innerHTML = '<div role="alert" style="color:var(--danger);font-size:13px">Could not load the helpers on this job (' + esc((e && e.message) || 'connection') + '). <button class="btn small secondary" style="min-height:44px" onclick="loadWOHelpers(\'' + esc(woId) + '\')">Retry</button></div>';
+  });
+}
+function woHelpersHtml(woId, d) {
+  var used = (d.helpers || []).map(function(h) { return String(h.vendor_id); });
+  var opts = safeArray(state.vendors).filter(function(v) { return String(v.Active || '').toUpperCase() !== 'FALSE' && String(v.ID) !== String(d.primary_vendor_id || '') && used.indexOf(String(v.ID)) < 0; })
+    .sort(function(a, b) { return hubVendorName(a).localeCompare(hubVendorName(b)); });
+  var row = function(h) {
+    var grey = h.removed || !h.vendor_active;
+    var bills = (h.bills || []).length ? h.bills.map(function(b) { return hubHelperBillStatus(b.status) + (b.total ? ' $' + (parseFloat(b.total) || 0).toFixed(2) : ''); }).join(', ') : 'No bill yet';
+    return '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--border);' + (grey ? 'color:var(--muted)' : '') + '">' +
+      '<div style="flex:1;min-width:180px"><div style="font-size:15px;font-weight:600">' + esc(h.name) +
+        (h.removed ? ' <span style="font-size:13px;font-weight:400">(removed, read-only)</span>' : '') +
+        (!h.vendor_active ? ' <span style="font-size:13px;font-weight:400">(inactive)</span>' : '') + '</div>' +
+      '<div style="font-size:13px;color:var(--muted)">' + esc(String(h.hours || 0)) + ' h logged · ' + esc(bills) + '</div></div>' +
+      (!h.removed ? '<button class="btn small secondary" style="min-height:44px" onclick="hubHelperRemove(\'' + esc(woId) + '\',\'' + esc(h.vendor_id) + '\',this)">Remove</button>' : '') +
+    '</div>';
+  };
+  var list = (d.helpers || []).map(row).join('') + (d.removed || []).map(row).join('');
+  return '<div style="font-size:13px;font-weight:600;margin-bottom:8px">Helpers</div>' +
+    '<div style="font-size:13px;color:var(--muted);margin-bottom:8px">A helper logs their own hours, photos, receipts and bill on this job. ' + esc(d.primary_vendor_name || 'The main vendor') + ' stays the main vendor. The owner and tenant are not told.</div>' +
+    (d.over_max_warning ? '<div role="alert" style="background:var(--warn-bg,#fdf2e2);border:1px solid var(--warn);border-radius:var(--radius);padding:8px 12px;margin-bottom:8px;font-size:13px;color:var(--warn-text,#8a4b00)">⚠ ' + esc(d.over_max_warning) + '. Nothing is blocked; you decide.</div>' : '') +
+    (list || '<div style="font-size:13px;color:var(--muted)">No helpers on this job.</div>') +
+    (d.lock_reason ? '<div style="font-size:13px;color:var(--muted);margin-top:8px">Helpers cannot be added: ' + esc({ voided: 'this work order is voided', invoiced: 'it already has a customer invoice', closed: 'it is closed (Invoiced, Paid or Cancelled)' }[d.lock_reason] || d.lock_reason) + '.</div>'
+      : '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' +
+        '<label for="helper-pick-' + esc(woId) + '" style="position:absolute;left:-9999px">Pick a helper</label>' +
+        '<select id="helper-pick-' + esc(woId) + '" style="flex:1;min-width:180px;min-height:44px;font-size:16px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:8px">' +
+          '<option value="">Add a helper…</option>' + opts.map(function(v) { return '<option value="' + esc(v.ID) + '">' + esc(hubVendorName(v)) + '</option>'; }).join('') +
+        '</select>' +
+        '<button class="btn small" style="min-height:44px" onclick="hubHelperAdd(\'' + esc(woId) + '\',this)">Add helper</button>' +
+      '</div>') +
+    '<div id="helper-msg-' + esc(woId) + '" role="status" style="font-size:13px;margin-top:8px"></div>';
+}
+function hubHelperAdd(woId, btn) {
+  var sel = document.getElementById('helper-pick-' + woId), msg = document.getElementById('helper-msg-' + woId);
+  var vid = sel ? sel.value : '';
+  if (!vid) { if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = 'Pick a vendor first.'; } return; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Adding…'; }
+  api('POST', '/wo/helper/add', { wo_id: woId, vendor_id: vid }).then(function(r) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Add helper'; }
+    if (!r || !r.success) { if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = (r && r.error) || 'The helper was not added.'; } return; }
+    loadWOHelpers(woId);
+    setTimeout(function() {
+      var m2 = document.getElementById('helper-msg-' + woId); if (!m2) return;
+      if (r.unchanged) { m2.style.color = 'var(--muted)'; m2.textContent = 'Already a helper on this job. Nothing was sent.'; }
+      else if (r.sms_failed) { m2.style.color = 'var(--danger)'; m2.textContent = r.warning || 'Helper added, but the text did not send.'; }
+      else { m2.style.color = 'var(--accent2)'; m2.textContent = '✓ Helper added and texted the portal link.'; }
+    }, 600);
+  }).catch(function(e) { if (btn) { btn.disabled = false; btn.textContent = 'Add helper'; } if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = 'Connection error: the helper may not have been added. ' + ((e && e.message) || ''); } });
+}
+function hubHelperRemove(woId, vid, btn) {
+  // No pop-up (DESIGN.md rule 4): removing is undone by adding the helper back, and the message below says so.
+  var msg = document.getElementById('helper-msg-' + woId);
+  if (btn) { btn.disabled = true; btn.textContent = 'Removing…'; }
+  api('POST', '/wo/helper/remove', { wo_id: woId, vendor_id: vid }).then(function(r) {
+    if (!r || !r.success) { if (btn) { btn.disabled = false; btn.textContent = 'Remove'; } if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = (r && r.error) || 'The helper was not removed.'; } return; }
+    loadWOHelpers(woId);
+    setTimeout(function() { var m2 = document.getElementById('helper-msg-' + woId); if (m2) { m2.style.color = 'var(--muted)'; m2.textContent = 'Removed. They can still see the job and their own bills, but cannot change anything. Add them again to undo.'; } }, 600);
+  }).catch(function(e) { if (btn) { btn.disabled = false; btn.textContent = 'Remove'; } if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = 'Connection error: the helper may not have been removed. ' + ((e && e.message) || ''); } });
+}
+// Review Bills: the combined max-price warning under a helper bill's label (fetched for that card only).
+function hubHelperWarnInto(elId, woId) {
+  api('GET', '/wo/helpers?wo_id=' + encodeURIComponent(woId)).then(function(d) {
+    var el = document.getElementById(elId); if (!el) return;
+    if (!d || d.ok !== true) { el.innerHTML = '<div role="alert" style="color:var(--danger);font-size:13px">Could not check the combined total against the max price: ' + esc((d && d.error) || 'no answer') + '</div>'; return; }
+    el.innerHTML = d.over_max_warning ? '<div role="alert" style="background:#fdf2e2;border:1px solid var(--warn);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:13px;color:#8a4b00">⚠ ' + esc(d.over_max_warning) + '</div>' : '';
+  }).catch(function(e) { var el = document.getElementById(elId); if (el) el.innerHTML = '<div role="alert" style="color:var(--danger);font-size:13px">Could not check the combined total against the max price (' + esc((e && e.message) || 'connection') + ').</div>'; });
+}
+
 function renderIRCard(b, i) {
   var woId = b.WO_ID || '—';
   var vendorName = b.Vendor_Name || '—';
