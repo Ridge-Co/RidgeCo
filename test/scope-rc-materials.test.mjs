@@ -4,6 +4,7 @@
 // the vendor. Tests the REAL shipped helpers pulled out of worker.js (same grab() technique as
 // payment-schedule.test.mjs), plus a runtime pass through scopeProposalView with stubbed I/O to
 // prove Ridge Co's materials COST never reaches the customer payload.
+import { JOB_LABEL_SRC } from './_job-label-src.mjs';
 import fs from 'fs';
 import assert from 'node:assert';
 globalThis.parseJsonCell = globalThis.parseJsonCell || ((c, fb) => { if (c === undefined || c === null || String(c).trim() === '') return fb; try { return JSON.parse(c); } catch (e) { return fb; } });   // fake of the worker helper (the report itself is covered by json-cells-money-failure-reports.test.mjs)
@@ -212,7 +213,7 @@ const r2 = x => Math.round(x * 100) / 100;
     scopeSigTab: async () => {}, fetchTab: async () => [], paymentMilestonesTab: async () => {},
     json: (o) => o, proposalRecordHit: async () => {},
   };
-  const view = new Function(...Object.keys(stubs), viewSrc + '\nreturn scopeProposalView;')(...Object.values(stubs));
+  const view = new Function(...Object.keys(stubs), JOB_LABEL_SRC + viewSrc + '\nreturn scopeProposalView;')(...Object.values(stubs));
   const out = await view({}, { searchParams: { get: () => 't' } });
   const s = JSON.stringify(out);
   ok(!/rc_materials_cost/.test(s) && !/vendor_cost/.test(s), 'customer payload carries no rc_materials_cost and no vendor_cost');
