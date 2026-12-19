@@ -4053,6 +4053,16 @@ async function vendorWriteScopeDenied(env, path, body, vendorId) {
     if (!row || String(row.Role || '') !== 'vendor' || String(row[delRule.by] || '') !== sid) {
       return await vendorWriteDeny(env, path, sid, 403, `This ${delRule.what} is not yours, so it was not removed. / Este registro no es suyo, así que no se eliminó.`, `${delRule.tab} id=${id.slice(0, 40)} ${row ? 'belongs to ' + String(row.Role || '?') + ':' + String(row[delRule.by] || '?').slice(0, 40) : 'not found'}`);
     }
+    // Helper vendors (Dec 18 2026): the row is theirs, but on a job where they are a helper whose writes are locked
+    // (removed, or the job is voided / invoiced / closed) nothing is removed. A primary vendor's own rows behave as before.
+    const _rowWo = String(row.WO_ID || '').trim();
+    if (_rowWo) {
+      const _dwo = findWO(await fetchTab(env, 'Work_Orders'), _rowWo);
+      if (_dwo && !vendorOwnsWO(_dwo, sid) && vendorWasHelperOn(_dwo, sid) && await helperVendorsOn(env)) {
+        const _lk = helperWriteLockReason(_dwo, sid);
+        if (_lk) return await vendorWriteDeny(env, path, sid, 403, HELPER_LOCKED_MSG, `helper delete locked (${_lk}) wo=${_rowWo.slice(0, 40)}`, { code: 'helper_locked', reason: _lk });
+      }
+    }
     return null;
   }
   const woId = String(b.wo_id || b.WO_ID || b.wo || '').trim();
