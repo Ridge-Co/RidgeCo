@@ -3701,6 +3701,13 @@ async function woKeyedReadDenied(env, path, url, role, sessionId) {
   const [workorders, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
   let wo = findWO(workorders, woId);
   if (attachmentScopeAllows(role, sessionId, wo, tenants, properties)) return null;
+  // Helper vendors (Dec 18 2026): a current or removed helper reads /time-entries, /receipts, /vendor-bills (the router has already
+  // forced vendor_id = the session, so only THEIR rows come back). Estimates, history and nearby jobs stay closed to a helper.
+  if (role === 'vendor' && wo && vendorWasHelperOn(wo, sessionId) && await helperVendorsOn(env)) {
+    if (!HELPER_READ_DENIED_PATHS.includes(path)) return null;
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=vendor session=${sessionId} wo=${woId} (helper on this job; ${path} is primary-vendor only)` });
+    return json({ error: HELPER_REFUSE_MSG, code: 'helper_not_allowed' }, 403);
+  }
   // Dec 16 2026 (WO-1303): Alex (vendor 2) was refused on his OWN accepted job at 17:19Z; the job row says Vendor_ID 2 and no reassignment is logged.
   // A refusal must never rest on an old copy of the job, so before refusing a vendor, read Work_Orders fresh once and check again. The vendor the
   // guard saw goes into the (internal) telemetry note so a repeat shows exactly what it compared. Costs one Sheets read, only on a refusal.
