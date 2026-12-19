@@ -4107,6 +4107,7 @@ async function getAttachments(env, url, callerRole, callerSessionId) {
   const rows = attachments.filter(a => { if (a.Active === 'FALSE') return false; if (woId && a.WO_ID === woId) return true; if (invoiceId && a.Invoice_ID === invoiceId) return true; return false; });
   if (!callerRole) return json(rows);   // admin secret / internal token: full access, as before
   const [workorders, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
+  const _helpersOn = callerRole === 'vendor' ? await helperVendorsOn(env) : false;
   const allowedWO = new Map();
   const woAllowed = (id) => {
     if (!id) return false;
