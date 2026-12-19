@@ -8435,11 +8435,11 @@ async function scopeProposalSend(env, body) {
 
   const warnings = [];
   try {
-    await ensureColumns(env, 'Scopes', ['Sent_Date', 'Sent_To', 'Send_Count', 'Job_Label']);
+    await ensureColumns(env, 'Scopes', ['Sent_Date', 'Sent_To', 'Send_Count', 'Job_Label', 'Job_Label_Sent']);
     const nextCount = String((parseInt(s.Send_Count || '0', 10) || 0) + 1);
     // A resend puts the card back to "waiting" (queue #138): the owner's earlier decline/question is cleared; the history stays in Ops_Telemetry.
     const _clearResp = String(s.Owner_Response || '') ? { Owner_Response: '', Owner_Response_At: '', Owner_Response_By: '', Owner_Response_Text: '', Owner_Response_Alerted: '' } : {};
-    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount, Job_Label: labelPart, ..._clearResp });   // the label the owner saw; later invoices and texts use it
+    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount, Job_Label: labelPart, Job_Label_Sent: labelPart, ..._clearResp });   // Job_Label_Sent = what the owner saw; the page, texts and later invoices use it
   } catch (e) {
     // the email already went out, so this is not reported as a send failure; but without Sent_Date the double-send guard cannot see it, so the page is told.
     warnings.push('The estimate email went out, but the "sent" date could not be saved on the Scope. Check before sending it again.');
@@ -44296,11 +44296,16 @@ function scopeJobLabelWithWo(label, woId) {
   const ref = /^WO[-\s]?/i.test(w) ? w.toUpperCase().replace(/^WO[-\s]?/, 'WO-') : 'WO-' + w;
   return l.toUpperCase().indexOf(ref) >= 0 ? l : (l + ' (' + ref + ')');
 }
-// PURE. The trade part to use for a scope: the stored Job_Label when it passes the check, else the suggestion from its items (and WO, when given).
+// PURE. The trade part to use for a scope: the label the owner was SENT (Job_Label_Sent), else the stored draft (Job_Label), when it passes the check;
+// else the suggestion from its items (and WO, when given). A suggestion that fails the check (an odd trade typed on an item) becomes "Repair".
+// Job_Label_Sent wins so the page, Brett's texts and later invoices match the email even if the field is edited after sending.
 function scopeJobLabelPart(s, wo) {
-  const stored = String((s && s.Job_Label) || '').replace(/\s+/g, ' ').trim();
-  if (stored && !scopeJobLabelProblem(stored)) return stored;
-  return scopeJobLabel((s && (s.Proposal_Items_JSON || s.Line_Items)) || [], wo || null);
+  for (const k of ['Job_Label_Sent', 'Job_Label']) {
+    const v = String((s && s[k]) || '').replace(/\s+/g, ' ').trim();
+    if (v && !scopeJobLabelProblem(v)) return v;
+  }
+  const sug = scopeJobLabel((s && (s.Proposal_Items_JSON || s.Line_Items)) || [], wo || null);
+  return scopeJobLabelProblem(sug) ? 'Repair' : sug;
 }
 // PURE. What the owner reads: "Electrical (WO-1253)".
 function scopeJobLabelFull(s, wo) { return scopeJobLabelWithWo(scopeJobLabelPart(s, wo), s && s.WO_ID); }
@@ -44310,12 +44315,16 @@ function scopeJobToken(s) {
   const base = (s && s.WO_ID) ? ('work order ' + s.WO_ID) : ('proposal #' + ((s && s.ID) || ''));
   return (part && part !== 'Repair' ? part + ' ' : '') + base;
 }
-// PURE. The head of a proposal invoice line. Only scopes SENT with a job label use it (the owner saw that label); older ones keep "<trade> — <title>",
-// so the invoice repair tool never rewrites a label onto an invoice whose proposal never carried one.
+// PURE. The head of a proposal invoice line. Only a label the owner was SENT (Job_Label_Sent, stamped by scopeProposalSend) is used; a scope sent
+// before labels keeps "<trade> — <title>", so the invoice repair tool never rewrites a label onto an invoice whose proposal never carried one, and
+// editing the field after sending never changes invoice wording. That old title is now also checked: a title with cost / markup / margin / vendor /
+// profit words or a price (the never-leak-cost rule) is replaced by the work order reference, as scopeSafeTitle already does for access codes.
 function scopeInvoiceHead(tradeName, s) {
-  const stored = String((s && s.Job_Label) || '').replace(/\s+/g, ' ').trim();
-  if (stored && !scopeJobLabelProblem(stored)) return scopeJobLabelWithWo(stored, s.WO_ID);
-  return tradeName + ' — ' + scopeSafeTitle(s);
+  const sent = String((s && s.Job_Label_Sent) || '').replace(/\s+/g, ' ').trim();
+  if (sent && !scopeJobLabelProblem(sent)) return scopeJobLabelWithWo(sent, s.WO_ID);
+  let title = scopeSafeTitle(s);
+  if (/\$|\b(?:costs?|mark[\s-]?ups?|marked[\s-]?up|margins?|vendors?'?s?|profits?|quoted?)\b/i.test(title)) title = (s && s.WO_ID) ? ('WO ' + s.WO_ID) : 'scope of work';
+  return tradeName + ' — ' + title;
 }
 
 // Work-completed block for the FINAL scope-proposal invoice, from the linked work order's checklist.

@@ -341,10 +341,11 @@
       <div id="job-label-box" style="margin-top:12px;">
         <label for="job-label" style="display:block;font-size:13px;font-weight:600;color:var(--text);margin-bottom:4px;">Job label (the owner sees this)</label>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
-          <input id="job-label" type="text" maxlength="40" autocomplete="off" aria-describedby="job-label-hint job-label-err" onchange="saveJobLabel()" style="flex:1 1 220px;min-width:0;font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--border);border-radius:8px;box-sizing:border-box;">
+          <input id="job-label" type="text" maxlength="40" autocomplete="off" aria-describedby="job-label-hint job-label-err" onchange="saveJobLabel()" oninput="jobLabelSentNote()" style="flex:1 1 220px;min-width:0;font-size:16px;min-height:44px;padding:0 12px;border:1px solid var(--border);border-radius:8px;box-sizing:border-box;">
           <span id="job-label-wo" style="font-size:15px;color:var(--muted);"></span>
         </div>
         <div id="job-label-hint" style="font-size:13px;color:var(--muted);margin-top:4px;">In the email subject, the text and the proposal page, for example "Electrical (WO-1253)". Filled from the trades on the items; change it if you like. 40 characters at most, no prices.</div>
+        <div id="job-label-sent" style="font-size:13px;color:#7a4700;margin-top:4px;" aria-live="polite"></div>
         <div id="job-label-err" role="alert" style="font-size:13px;color:var(--danger);margin-top:4px;"></div>
       </div>
       <div class="row" style="margin-top:10px;border-top:1px dashed var(--border);padding-top:10px;">
@@ -1454,6 +1455,13 @@ function renderJobLabel(){
   el.placeholder = 'No trade on the items yet: the work order trade (or "Repair") is used';
   var ref=jobWoRef(s); document.getElementById('job-label-wo').textContent = ref?'('+ref+')':'';
   document.getElementById('job-label-err').textContent='';
+  jobLabelSentNote();
+}
+// After sending, the owner's email, the proposal page, the texts and later invoices keep the label that was SENT (Scopes.Job_Label_Sent).
+function jobLabelSentNote(){
+  var s=state.current, el=document.getElementById('job-label'), n=document.getElementById('job-label-sent'); if(!s||!el||!n) return;
+  var sent=String(s.Job_Label_Sent||'').trim(), v=el.value.replace(/\s+/g,' ').trim();
+  n.textContent = (sent && v && v!==sent) ? 'The owner was sent "'+sent+'". The page and invoices keep that until you send the estimate again.' : '';
 }
 async function saveJobLabel(){
   var s=state.current, el=document.getElementById('job-label'), err=document.getElementById('job-label-err'); if(!s||!el) return true;
@@ -1493,7 +1501,7 @@ async function sendEstimateEmail(){
   try{
     var ov=document.getElementById('send-override-quiet');
     var r=await post('/scope/proposal/send',{ scope_id:s.ID, override_quiet_hours: !!(ov&&ov.checked), job_label:_jl });
-    if(r.job_label_part!==undefined){ s.Job_Label=r.job_label_part; if(_jlEl) _jlEl.value=r.job_label_part; }
+    if(r.job_label_part!==undefined){ s.Job_Label=r.job_label_part; s.Job_Label_Sent=r.job_label_part; if(_jlEl) _jlEl.value=r.job_label_part; jobLabelSentNote(); }
     s.Sent_Date=r.sent_at; s.Sent_To=r.sent_to; s.Send_Count=String((parseInt(s.Send_Count||'0',10)||0)+1);
     if(r.sms&&r.sms.status&&r.sms.status!=='not_attempted'){ s.Owner_SMS_Status=r.sms.status; s.Owner_SMS_Time=new Date().toISOString(); s._smsNote=r.sms.note||''; }
     document.getElementById('link-out').classList.remove('hide');
