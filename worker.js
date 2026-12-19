@@ -28520,7 +28520,8 @@ async function opsApprove(env, body) {
       const _st = String(_m.row.Status || '').toLowerCase();
       if (_st === 'proposed' || _st === 'held') {
         const _rc = queueResolveRisk(it.risk_class || it.riskClass, it).risk;   // Queue v3: blank / AUTO / SAFE = SAFE; GATED stays GATED
-        await updateRow(env, OPS_QUEUE_TAB, _m.row.ID, { Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'), Risk_Class: _rc, Snooze_Until: '', Build_Updated: now });
+        await updateRow(env, OPS_QUEUE_TAB, _m.row.ID, Object.assign({ Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'), Risk_Class: _rc, Snooze_Until: '', Build_Updated: now },
+          (String(it.how || '').trim() && !String(_m.row.How_Line || '').trim()) ? { How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200) } : {}));   // fills a blank how-line, never replaces one
         _m.row.Status = 'greenlit'; promoted++;
       } else already++;
       continue;
