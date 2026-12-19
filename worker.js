@@ -29154,6 +29154,7 @@ async function opsQueueScoutSubmit(env, body) {
       const hitPr = findQueuePrMatch(it, pool);
       if (hitPr) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: hitPr.row.ID, status: hitPr.row.Status, pr_number: cleanPrNumber(it.pr_number), why: hitPr.why }); continue; }
       const prRow = buildPrQueueRow(it, now, reviewTs);
+      howWarn(it);
       const prRes = await addRow(env, OPS_QUEUE_TAB, prRow);
       if (prRes && typeof prRes.status === 'number' && prRes.status >= 400) throw new Error('queue row for PR #' + prRow.PR_Number + ' could not be saved (HTTP ' + prRes.status + ')');
       pool.push({ ID: 'new-' + queued, Title: prRow.Title, Problem: prRow.Problem, Status: 'done', PR_Number: prRow.PR_Number });
