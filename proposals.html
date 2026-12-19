@@ -575,6 +575,7 @@ function detail(x,inline){
   }
   // Details: everything technical, folded away so the plain "What changes" line stays on top.
   let dd='';
+  if(howText(x)) dd+='<span class="lbl">What gets built and how</span><p>'+h(howText(x))+'</p>';
   if(x.Problem) dd+='<span class="lbl">Problem</span><p>'+h(x.Problem)+'</p>';
   if(x.First_Step) dd+='<span class="lbl">First step</span><p>'+h(x.First_Step)+'</p>';
   if(String(x.Plain_Impact||'').trim()&&x.Impact&&String(x.Impact).trim()!==String(x.Plain_Impact).trim()) dd+='<span class="lbl">Technical impact</span><p>'+h(x.Impact)+'</p>';
