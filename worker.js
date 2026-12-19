@@ -4111,7 +4111,7 @@ async function getAttachments(env, url, callerRole, callerSessionId) {
   const allowedWO = new Map();
   const woAllowed = (id) => {
     if (!id) return false;
-    if (!allowedWO.has(id)) allowedWO.set(id, attachmentScopeAllows(callerRole, callerSessionId, findWO(workorders, id), tenants, properties));
+    if (!allowedWO.has(id)) allowedWO.set(id, attachmentScopeAllows(callerRole, callerSessionId, findWO(workorders, id), tenants, properties, _helpersOn));
     return allowedWO.get(id);
   };
   if (woId && !woAllowed(woId)) {
