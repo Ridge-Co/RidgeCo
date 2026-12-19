@@ -14122,6 +14122,9 @@ function renderIRCard(b, i) {
 
   // After photo skipped by the vendor (reason shown). Screen only: no text goes to Brett (standing rule R-1).
   flagHtml += afterSkipBadgeHTML(safeArray(state.workorders).find(function(w) { return String(w.ID) === String(woId); }), true);
+  // Helper vendors (Dec 18 2026): a helper's bill says so, and gets the combined max-price warning.
+  { var _hLbl = hubHelperBillLabel(safeArray(state.workorders).find(function(w) { return String(w.ID) === String(woId); }), b);
+    if (_hLbl) { flagHtml += '<div style="background:#e8f0fb;border:1px solid var(--info);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:13px;font-weight:600">' + esc(_hLbl) + '</div><div id="ir-helper-warn-' + i + '"></div>'; setTimeout(function() { hubHelperWarnInto('ir-helper-warn-' + i, woId); }, 0); } }
 
   var laborLine = billType === 'hourly'
     ? hrs + ' hrs × $' + rate.toFixed(0) + '/hr = <b>$' + laborTotal.toFixed(2) + '</b>'
