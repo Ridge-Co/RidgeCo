@@ -9452,7 +9452,7 @@ async function scopeProposalBookFinal(env, body) {
 
   const workDoneFB = await scopeWorkDoneForInvoice(env, s);
   workDoneFB.warnings.forEach(w => warnings.push(w));
-  const invoiceDesc = (tradeName + ' — ' + scopeSafeTitle(s) + ' — final balance (' + addr + ')' + (workDoneFB.block ? '\n' + workDoneFB.block : '')).slice(0, 4000);
+  const invoiceDesc = (scopeInvoiceHead(tradeName, s) + ' — final balance (' + addr + ')' + (workDoneFB.block ? '\n' + workDoneFB.block : '')).slice(0, 4000);
   const cfgAll = await fetchConfig(env);
   const feeCfg = instantFeeConfig(cfgAll);
   feeCfg.warnings.forEach(w => warnings.push(w));
