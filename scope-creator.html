@@ -1501,7 +1501,7 @@ async function sendEstimateEmail(){
   try{
     var ov=document.getElementById('send-override-quiet');
     var r=await post('/scope/proposal/send',{ scope_id:s.ID, override_quiet_hours: !!(ov&&ov.checked), job_label:_jl });
-    if(r.job_label_part!==undefined){ s.Job_Label=r.job_label_part; if(_jlEl) _jlEl.value=r.job_label_part; }
+    if(r.job_label_part!==undefined){ s.Job_Label=r.job_label_part; s.Job_Label_Sent=r.job_label_part; if(_jlEl) _jlEl.value=r.job_label_part; jobLabelSentNote(); }
     s.Sent_Date=r.sent_at; s.Sent_To=r.sent_to; s.Send_Count=String((parseInt(s.Send_Count||'0',10)||0)+1);
     if(r.sms&&r.sms.status&&r.sms.status!=='not_attempted'){ s.Owner_SMS_Status=r.sms.status; s.Owner_SMS_Time=new Date().toISOString(); s._smsNote=r.sms.note||''; }
     document.getElementById('link-out').classList.remove('hide');
