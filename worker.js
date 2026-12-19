@@ -3639,7 +3639,9 @@ function attachmentScopeAllows(role, sessionId, wo, tenants, properties, helpers
   if (role === 'vendor') {
     // Assigned vendor only. A voided WO is still theirs: additional-work drafts are stored as voided
     // children and the vendor attaches photos to them before submitting.
-    return String(wo.Vendor_ID || '') !== '' && String(wo.Vendor_ID) === sid;
+    if (String(wo.Vendor_ID || '') !== '' && String(wo.Vendor_ID) === sid) return true;
+    // Helper vendors (Dec 18 2026): only when the caller passes helpersOn (the kill switch), and the caller then hides cost documents.
+    return helpersOn === true && wo.Voided !== 'TRUE' && vendorWasHelperOn(wo, sid);
   }
   if (role === 'tenant') {
     const tenant = (tenants || []).find(t => t.ID === sid && t.Active !== 'FALSE');
