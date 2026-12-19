@@ -60,7 +60,7 @@ eq(L.buildScoutQueueRow({ title: 't' }, 'n', 'r').How_Line, '', 'a scout row wit
 eq(L.buildScoutQueueRow({ title: 't', how: 'y'.repeat(300) }, 'n', 'r').How_Line.length, 200, 'scout-submit cuts a long how to 200 (and warns)');
 eq(L.buildPrQueueRow({ title: 't', pr_number: 781, how: 'One shared script replaces the copied draft block.' }, 'n', 'r').How_Line, 'One shared script replaces the copied draft block.', 'PR rows carry how');
 const fi = L.failQueueItem({ ID: 'F-77', Where: 'scheduler_job', Message: 'timeout', System: 'Worker', Severity: 'P1', Count: 3, First_Seen: 'a', Last_Seen: 'b' });
-ok(/^Not worked out yet: the cause is unknown until Needs Attention F-77 is read; the fix is a code change in Worker plus a test/.test(fi.how) && fi.how.length <= 200, 'failure rows say honestly the cause is not known yet: ' + fi.how);
+ok(/^Not worked out yet: the cause is unknown until Needs Attention F-77 \(Worker\) is read; the fixer finds it, fixes it and adds a test/.test(fi.how) && fi.how.length <= 200, 'failure rows say honestly the cause is not known yet: ' + fi.how);
 const bo = L.ideaMintParseBuildOn(JSON.stringify({ title: 'Remember the last filter on Deliveries', why: 'People lose their place.', first_step: 'Store the filter in the URL.', how: 'The Deliveries page keeps the chosen filter in the address bar, so a reload keeps it.' }));
 eq(bo.how, 'The Deliveries page keeps the chosen filter in the address bar, so a reload keeps it.', 'the build-on idea carries the model\'s how');
 const bo2 = L.ideaMintParseBuildOn(JSON.stringify({ title: 'Remember the last filter on Deliveries', why: 'People lose their place.', first_step: 'Store the filter in the URL.' }));
