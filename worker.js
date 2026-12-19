@@ -28110,8 +28110,9 @@ function routeAITimeoutMs(job) { return Number(job && job.timeoutMs) > 0 ? Numbe
 // Wraps one provider fetch so a timeout or a dropped connection throws a typed error instead of hanging or a bare TypeError.
 function routeAIFetchError(e) {
   if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) { const t = new Error('timed out'); t.code = 'timeout'; return t; }
-  if (e && e.name === 'AiCreditPausedError') return e;
-  const n = new Error('network error: ' + String((e && e.message) || e).slice(0, 120)); n.network = true; return n;
+  // Only a dropped connection (fetch TypeError) or an unreadable body (HTML error page, SyntaxError) is a network failure; a missing key or the credit pause keeps its own error and is NOT retried.
+  if (e && (e.name === 'TypeError' || e.name === 'SyntaxError')) { const n = new Error('network error: ' + String(e.message || e).slice(0, 120)); n.network = true; return n; }
+  return e;
 }
 
 // Minimal validation: non-empty text, and — if a schema was requested — valid JSON.
