@@ -29264,7 +29264,7 @@ function ideaMintFixCandidates(ledger, nowMs, max) {
     problem: 'Seen ' + x.count + ' time(s), last ' + x.r.Last_Seen + (x.reopens ? '; reopened ' + x.reopens + 'x' : '') + '. System ' + x.r.System + '. Severity ' + x.r.Severity + '. Needs Attention ID ' + x.r.ID + '.',
     impact: 'Important: a failing path that keeps coming back.',
     tag: 'fix', lens: "fixing what's broken", effort: 'S',
-    how: failTrim('Not worked out yet: the cause is unknown until Needs Attention ' + x.r.ID + ' is read; the fix is a code change in ' + (x.r.System || 'the Hub') + ' plus a test that forces this failure.', 200),
+    how: failTrim('Not worked out yet: the cause is unknown until Needs Attention ' + x.r.ID + ' (' + (x.r.System || 'Hub') + ') is read; the fixer finds it, fixes it and adds a test that forces this failure.', 200),
     first_step: failTrim('Needs Attention item ' + x.r.ID + ' (' + x.r.Where + ': ' + x.r.Message + '): "Copy for Claude", find the cause, fix it with a test.', 300),   // specifics, not the shared boilerplate, so five different fixes never look like copies of each other
     ledger_id: String(x.r.ID),
   }));
