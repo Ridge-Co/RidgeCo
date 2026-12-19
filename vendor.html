@@ -1656,7 +1656,7 @@ function renderWOs(wos, opts) {
   window._wos = wos;
   window._pendingStatus = {};
   if (window.VendorHome && VendorHome.on()) VendorHome.resetLoaded();   // new layout: a card's six panels load when it is opened (toggleCard)
-  else wos.forEach(function(wo, idx) { loadPortalAttachments(wo.ID); loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx); });
+  else wos.forEach(function(wo, idx) { loadPortalAttachments(wo.ID); if (!wo.is_helper) { loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); } loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx); });   // a helper never sees the estimate or nearby jobs
   if (wos.some(awEligible)) loadVendorAddons();   // one request for every card's add-on list
   if (window.VendorInvoice && wos.some(function(w) { return w.invoice_v2 === true; })) VendorInvoice.resume();   // v2: receipts whose photo finished uploading while the page was closed get saved now
   // Deep-link from an SMS ("?wo=WO-1234") — filter straight to that job on first load only,
