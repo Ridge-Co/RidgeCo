@@ -1556,7 +1556,7 @@ function renderWOs(wos, opts) {
       return '<button class="status-btn ' + s[1] + (isCurrent ? ' current' : '') + '" onclick="setStatus(\'' + wo.ID + '\',' + idx + ',\'' + s[0] + '\')">' + s[0] + '</button>';
     }).join('');
 
-    var clHtml = buildVendorChecklist(wo, idx);
+    var clHtml = (wo.is_helper && wo.helper_locked) ? vendorChecklistReadOnly(wo, idx) : buildVendorChecklist(wo, idx);   // Dec 18 2026: a locked helper sees the checklist read-only
 
     var cardHtml = '<div class="wo-card ' + pri + '" id="card-' + idx + '">' +
       '<div class="wo-header" onclick="toggleCard(' + idx + ')">' +
