@@ -1630,6 +1630,7 @@ function renderWOs(wos, opts) {
         '</div>' +
       '</div>' +
     '</div>';
+    if (wo.is_helper) cardHtml = vendorHelperCardHtml(wo, idx, pri, statusClass, addrLine, descShort, lbHtml, gated, clHtml);   // Dec 18 2026: a job where this vendor is a helper
     if (window.VendorHome && VendorHome.on() && currentTab === 'todo') {   // plain headings between the groups (plan 4.1)
       var _hg = VendorHome.groupForWO(wo), _ht = VendorHome.headingFor(_hg);
       if (_ht && _ht !== _lastHeading) { cardHtml = VendorHome.headingHtml(_hg) + cardHtml; _lastHeading = _ht; }
