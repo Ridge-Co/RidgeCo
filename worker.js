@@ -8056,7 +8056,7 @@ async function proposalStampSms(env, scopeId, status) {
 // Quiet window 8pm-8am ET (not the global 7pm-9am); `override` (Brett's per-send choice) sends right now. When held, the
 // Message_Queue row carries Skip_If_Seen so the release sweep drops it if the owner has already opened the proposal.
 // Returns { status, ... } - every outcome (including blocked / failed / no phone) is reported, none swallowed.
-async function proposalOwnerSms(env, { scopeId, prop, owner, addr, ownerName, override }) {
+async function proposalOwnerSms(env, { scopeId, prop, owner, addr, ownerName, override, jobLabel }) {
   let out;
   try {
     const cfg = await fetchConfig(env);
