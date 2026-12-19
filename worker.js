@@ -28173,8 +28173,11 @@ async function callClaude(env, model, job) {
   const reqBody = { model, max_tokens: job.maxTokens || 1200, messages: [{ role: 'user', content }] };
   if (job.system) reqBody.system = cacheable(job.system) ? [{ type: 'text', text: String(job.system), cache_control: { type: 'ephemeral' } }] : String(job.system);
   // Oct 16 2026: through the ONE guarded call (pause flag checked first; a credit/key error trips it) - see AI-CREDIT-GUARD.
-  const { resp, data } = await anthropicMessages(env, reqBody, { source: job.source || job.type || 'callClaude' });
-  if (!resp.ok) throw new Error(data && data.error && data.error.message || `Claude ${resp.status}`);
+  let resp, data;
+  try {
+    ({ resp, data } = await anthropicMessages(env, reqBody, { source: job.source || job.type || 'callClaude', signal: AbortSignal.timeout(routeAITimeoutMs(job)) }));
+  } catch (e) { throw routeAIFetchError(e); }
+  if (!resp.ok) { const err = new Error(data && data.error && data.error.message || `Claude ${resp.status}`); err.status = resp.status; throw err; }
   const text = (data.content && data.content[0] && data.content[0].text || '').trim();
   const usage = data.usage || {};
   // Anthropic's usage.input_tokens EXCLUDES cached tokens, so total prompt tokens = input + cache
