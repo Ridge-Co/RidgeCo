@@ -28140,7 +28140,7 @@ async function callGemini(env, model, job) {
   if (job.schema) body.generationConfig = { responseMimeType: 'application/json' };
   let resp, data;
   try {
-    resp = await fetch(url, { method: 'POST', signal: AbortSignal.timeout(routeAITimeoutMs(job)), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    resp = await fetch(url, { method: 'POST', signal: routeAISignal(job), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     data = await resp.json();
   } catch (e) { throw routeAIFetchError(e); }
   if (!resp.ok) { const err = new Error(data && data.error && data.error.message || `Gemini ${resp.status}`); err.status = resp.status; throw err; }
