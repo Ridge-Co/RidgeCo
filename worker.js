@@ -29129,6 +29129,13 @@ async function opsQueueScoutSubmit(env, body) {
   let queued = 0;
   const skipped_duplicates = [], flagged_overlaps = [], recheck_errors = [], queued_items = [];
   let rechecked = 0;
+  // Dec 18 2026: every new row should say how it would be built (card line 2). A row without one is still filed; the answer warns, it never rejects.
+  const warnings = [];
+  const howWarn = (it) => {
+    const h = String((it && it.how) || '').trim(), t = String((it && it.title) || '').slice(0, 80);
+    if (!h) warnings.push('no how line on "' + t + '": send how, one sentence on what gets built and how (or "Not worked out yet: <what is missing>")');
+    else if (h.replace(/\s+/g, ' ').length > 200) warnings.push('how line on "' + t + '" was cut to 200 characters');
+  };
   // Oct 13 2026: the old loop inserted blindly, so every Optimizer round re-proposed ideas that were
   // already queued, dropped or built. Now: read the WHOLE queue (all statuses) first; skip a
   // near-verbatim copy of ANY row (reported back in skipped_duplicates — never silent); insert a
