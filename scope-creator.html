@@ -1423,6 +1423,47 @@ async function revokeAndRelink(){
 // message, etc). Recipient is checked client-side first (same ownerBillingStatus() the step-6
 // gate already uses) purely so the confirm() dialog can show the real address before sending;
 // the server re-checks independently and is the actual authority.
+// ── Job label (Dec 18 2026). Mirrors the Worker's scopeJobLabel / scopeJobLabelProblem for the suggestion and the early warning; the Worker
+// checks again on every save and send and is the authority (a blank field = the Worker's own suggestion, which can also use the work order's trade).
+var JOB_LABEL_ACRONYMS=['HVAC','GFCI','AC','TV'];
+function jobTradeTidy(t){ return String(t||'').replace(/\s+/g,' ').trim().split(' ').map(function(w){ if(!w) return w; var up=w.toUpperCase(); if(JOB_LABEL_ACRONYMS.indexOf(up)>=0) return up; if(/^(and|of|the)$/i.test(w)) return w.toLowerCase(); return w.charAt(0).toUpperCase()+w.slice(1).toLowerCase(); }).join(' '); }
+function jobLabelSuggest(items){
+  var seen={}, tr=[];
+  (items||[]).forEach(function(it){ String((it&&it.trade)||'').split(/\s*(?:\/|&|,|\+|\band\b)\s*/i).forEach(function(part){ var t=jobTradeTidy(part); if(!t||seen[t.toLowerCase()]) return; seen[t.toLowerCase()]=1; tr.push(t); }); });
+  if(!tr.length) return '';
+  var out = tr.length===1?tr[0]:tr.length===2?tr[0]+' & '+tr[1]:tr.length===3?tr[0]+', '+tr[1]+' & '+tr[2]:tr[0]+', '+tr[1]+' & more';
+  if(out.length>40 && tr.length>1) out=tr[0]+' & more';
+  if(out.length>40) out=out.slice(0,40).replace(/\s+\S*$/,'').trim()||out.slice(0,40);
+  return out;
+}
+function jobLabelProblem(l){
+  l=String(l||'').replace(/\s+/g,' ').trim(); if(!l) return '';
+  if(l.length>40) return 'Keep it to 40 characters or fewer (the work order number is added for you).';
+  if(/\$/.test(l)||/\d[\d,.]*\s*(?:k\b|dollars?|bucks|usd)|\b(?:usd|dollars?)\s*\d/i.test(l)) return 'No prices or dollar amounts. Name the job instead, for example "Electrical".';
+  var w=l.match(/\b(?:costs?|mark[\s-]?ups?|marked[\s-]?up|margins?|vendors?'?s?|profits?)\b/i); if(w) return 'The owner never sees "'+w[0]+'". Name the job instead.';
+  if(!/^[A-Za-z0-9 &\/,.'()\-]+$/.test(l)) return 'Use letters, numbers, spaces and & / , . \' ( ) - only.';
+  return '';
+}
+function jobWoRef(s){ var w=String((s&&s.WO_ID)||'').trim(); if(!w) return ''; return /^WO[-\s]?/i.test(w)?w.toUpperCase().replace(/^WO[-\s]?/,'WO-'):'WO-'+w; }
+function jobLabelItems(s){ try{ var a=JSON.parse(s.Proposal_Items_JSON||'[]'); if(a&&a.length) return a; }catch(e){ return s.line_items||[]; } // silent-ok: unreadable proposal items just mean the line items are used for the suggestion
+  return s.line_items||[]; }
+function renderJobLabel(){
+  var s=state.current, el=document.getElementById('job-label'); if(!el||!s) return;
+  var stored=String(s.Job_Label||'').trim();
+  el.value = stored || jobLabelSuggest(jobLabelItems(s));
+  el.placeholder = 'No trade on the items yet: the work order trade (or "Repair") is used';
+  var ref=jobWoRef(s); document.getElementById('job-label-wo').textContent = ref?'('+ref+')':'';
+  document.getElementById('job-label-err').textContent='';
+}
+async function saveJobLabel(){
+  var s=state.current, el=document.getElementById('job-label'), err=document.getElementById('job-label-err'); if(!s||!el) return true;
+  var v=el.value.replace(/\s+/g,' ').trim(), why=jobLabelProblem(v);
+  if(why){ err.textContent='⚠ '+why; return false; }
+  err.textContent='';
+  if(v===String(s.Job_Label||'').trim()) return true;
+  try{ await post('/scope/update',{ scope_id:s.ID, job_label:v }); s.Job_Label=v; return true; }
+  catch(e){ err.textContent='⚠ The job label was not saved: '+e.message; return false; }
+}
 async function sendEstimateEmail(){
   var s=state.current;
   if(!(s.Proposal_Text||'').trim()){ setStatus('send-status','⚠ Generate the proposal first.','err'); return; }
