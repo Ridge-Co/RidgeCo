@@ -4036,7 +4036,7 @@ async function woHelperRemove(env, body) {
 }
 async function vendorWriteDeny(env, path, vendorId, status, error, why, extra) {
   await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_write_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `vendor=${String(vendorId || '')} ${why}`.slice(0, 480) });
-  return json({ error, code: 'vendor_write_scope_denied' }, status);
+  return json(Object.assign({ error, code: 'vendor_write_scope_denied' }, extra || {}), status);
 }
 // Returns a Response when the vendor session may NOT make this write, otherwise null (and the body now carries the session's identity).
 async function vendorWriteScopeDenied(env, path, body, vendorId) {
