@@ -37,6 +37,10 @@ const factory = new Function('json', 'fetchTab', 'fetchTabs', 'logTelemetry', 'f
   ${grab('function', 'isHiddenBidCopy')}
   ${grab('function', 'tenantCanSeeWO')}
   ${grab('function', 'attachmentScopeAllows')}
+  ${grab('function', 'vendorOwnsWO')}
+  ${grab('function', 'helperIdList')}
+  ${grab('function', 'vendorWasHelperOn')}
+  const helperVendorsOn = async () => getHelpersOn();
   ${moneyConstLines}
   ${grab('function', 'portalMoneyKeyForbidden')}
   ${grab('function', 'scrubPortalMoneyDeep')}
