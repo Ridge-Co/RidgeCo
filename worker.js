@@ -20819,7 +20819,12 @@ async function uploadCallerGuard(env, path, role, sid, recordType, recordId) {
   if (role !== 'vendor') return await uploadDeny(env, path, role, sid, 'role may not use /upload/* yet');
   if (recordType !== 'wo') return await uploadDeny(env, path, role, sid, 'vendors may only upload to a work order, not ' + String(recordType).slice(0, 30));
   const wo = findWO(await fetchTab(env, 'Work_Orders'), String(recordId || ''));
-  if (!vendorOwnsWO(wo, sid)) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, 'wo=' + String(recordId || '').slice(0, 40));
+  if (!vendorOwnsWO(wo, sid)) {
+    // Helper vendors (Dec 18 2026): photos are on the helper's list, while their writes are open.
+    if (!(wo && vendorWasHelperOn(wo, sid) && await helperVendorsOn(env))) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, 'wo=' + String(recordId || '').slice(0, 40));
+    const _lk = helperWriteLockReason(wo, sid);
+    if (_lk) return await vendorWriteDeny(env, path, sid, 403, HELPER_LOCKED_MSG, `helper upload locked (${_lk}) wo=${String(recordId || '').slice(0, 40)}`, { code: 'helper_locked', reason: _lk });
+  }
   return null;
 }
 async function uploadFail(env, path, e, body, status) {
