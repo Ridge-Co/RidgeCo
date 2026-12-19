@@ -3633,7 +3633,7 @@ function tenantCanSeeWO(tenant, w) {
   return true;
 }
 
-function attachmentScopeAllows(role, sessionId, wo, tenants, properties) {
+function attachmentScopeAllows(role, sessionId, wo, tenants, properties, helpersOn) {
   if (!wo || !role || !sessionId) return false;
   const sid = String(sessionId);
   if (role === 'vendor') {
