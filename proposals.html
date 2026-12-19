@@ -542,6 +542,7 @@ function detail(x,inline){
   if(!inline){
     d+='<h2><span class="sub">#'+h(x.ID)+'</span> '+h(x.Title||'')+'</h2>'
       +'<p class="what"><b>'+(s==='pr_open'?'What changes when you merge:':'What changes:')+'</b> '+h(plainImpact(x)||'Not written yet. Open Details for the problem and first step.')+'</p>'
+      +'<p class="what"><b>How:</b> '+h(howText(x)||'Not worked out yet.')+'</p>'
       +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x);
   }
   if(s==='pr_open') d+=mergeBlock(x,inline);
