@@ -29286,6 +29286,7 @@ function ideaMintAdoptCandidates(items, queueRows, max) {
       problem: failTrim((i.reason || '') + ' [' + (i.license || 'license unknown') + '; health ' + (i.health == null ? '?' : i.health) + ', fit ' + (i.fit == null ? '?' : i.fit) + (i.hosting ? '; ' + i.hosting : '') + ']' + ((i.flags || []).length ? ' Flags: ' + i.flags.join('; ') + '.' : '') + (i.risk ? ' Risk: ' + i.risk : '') + ' ' + (i.url || ''), 590),
       impact: 'Reuse a maintained tool instead of building one.',
       tag: 'adopt', lens: 'adopting more repos', effort: (/^[SML]$/.test(String(i.effort || '')) ? i.effort : 'S'),
+      how: failTrim('Not worked out yet: how ' + i.repo + ' plugs into the Hub is decided after vetting it (license, what it runs) and one trial on a real task.', 200),
       first_step: failTrim('Vet ' + i.repo + ' (license, what it runs), then trial it on one real task: ' + (i.reason || '').slice(0, 120), 300),
     });
     if (out.length >= (max || 8)) break;
