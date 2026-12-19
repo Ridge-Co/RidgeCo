@@ -17673,7 +17673,7 @@ async function scopeDepositPaidTransition(env, scopeId, sinceISO) {
     let c;
     try { c = await estimateSmsContext(env, scope.WO_ID || '', scope.Vendor_ID); }
     catch (e) { await logAndCollectError(env, errs, 'deposit_paid_text_context', 'scopeDepositPaidTransition', ref + ' approved but texts not sent', e); return { changed: true, texted: false, text_errors: errs }; }
-    const job = scope.WO_ID ? ('work order ' + scope.WO_ID) : ('proposal #' + scope.ID);
+    const job = scopeJobToken(scope);   // Dec 18 2026: "Electrical work order WO-1253" / "Electrical proposal #7"
     const smsOk = r => !!r && !r.error && (r.sent === true || r.held_for_quiet_hours === true);
     const why = r => String((r && (r.error || r.reason)) || (r && r.gate_snapshot ? 'blocked by the SMS gate' : 'not sent'));
     const send = async (label, o) => {
