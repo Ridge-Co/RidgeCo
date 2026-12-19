@@ -1,8 +1,8 @@
 // Manual UI check for rc-draft.js (Dec 18 2026, "Recovered unsaved entries" bar). Needs Playwright + Chromium, so it is not in the
 // node --test suite; run it by hand:  node test/manual-verify-draft-bar-ui.mjs   (PLAYWRIGHT_BROWSERS_PATH if your browsers live elsewhere)
 // Serves the repo on localhost, answers every Worker call with a stub, and checks on index.html and submit.html:
-//   type in a form -> reload -> the bar lists the field by name and value -> Restore -> reload -> no bar
-//   save a form -> reload -> no bar;  change a filter / search -> reload -> no bar;  per-entry Restore and Discard all.
+//   type in a form -> reload -> the bar lists the field by name and value -> Restore -> open the window -> filled -> reload -> no bar
+//   cancel keeps the draft; save a form -> reload -> no bar;  change a filter / search -> reload -> no bar;  per-entry Restore and Discard all.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -61,29 +61,47 @@ ok(!/1253|Search/i.test(txt), 'Hub: the WO search box and filters are not offere
 ok(/2 unsaved entries/.test(txt), 'Hub: the count is 2 (filters not counted)');
 await page.screenshot({ path: '/tmp/draft-bar-hub-412.png' });
 
-// per-entry restore: only Room
+// The window is closed after a reload. Opening it the way the Hub does (clear the fields, then add "open") must not lose the draft.
+const openNewWo = () => page.evaluate(() => { ['wo-desc', 'wo-room'].forEach(id => { document.getElementById(id).value = ''; }); document.getElementById('modal-new-wo').classList.add('open'); });
+const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('rc_draft:' + location.pathname) || '{"f":{}}').f);
+// per-entry restore while the window is closed: the entry waits for the window
 await page.click('#rc-draft-bar [data-rc-entry="wo-room"] button');
-ok(await page.inputValue('#wo-room') === 'Kitchen', 'Hub: per-entry Restore fills that one field');
+ok(await page.inputValue('#wo-room') === '', 'Hub: Restore does not fill a field inside a closed window (the Hub would wipe it on open)');
+ok(!!(await stored())['wo-room'], 'Hub: the waiting entry stays in storage until it is filled');
 txt = (await bar()) ? await (await bar()).innerText() : '';
 ok(/1 unsaved entry/.test(txt) && !/Room/.test(txt), 'Hub: the restored entry leaves the list, the other stays');
+await openNewWo(); await settle(500);
+ok(await page.inputValue('#wo-room') === 'Kitchen', 'Hub: opening the window (after its own reset) fills the waiting entry');
+ok(!(await stored())['wo-room'], 'Hub: once filled, it leaves storage');
 await settle(1200); // give the autosave its chance to (wrongly) re-save the restore
 await page.reload(); await settle();
 txt = (await bar()) ? await (await bar()).innerText() : '';
 ok(/Description/.test(txt) && !/Room/.test(txt), 'Hub: after a reload only the un-restored entry is offered (restore did not re-save)');
 await page.click('text=Restore all');
-ok(!(await bar()), 'Hub: Restore all closes the bar');
-ok(await page.inputValue('#wo-desc') === 'Kitchen faucet leaking under the sink', 'Hub: Restore all filled the description');
+txt = (await bar()) ? await (await bar()).innerText() : '';
+ok(/will fill in when you open NEW WORK ORDER/i.test(txt), 'Hub: Restore all says the entries fill in when New work order opens: ' + txt.slice(0, 90));
+await openNewWo(); await settle(500);
+ok(await page.inputValue('#wo-desc') === 'Kitchen faucet leaking under the sink', 'Hub: Restore all filled the description when the window opened');
 await settle(1200);
-await page.reload(); await settle();
+await page.reload(); await settle(9000);
 ok(!(await bar()), 'Hub: after Restore all and a reload there is no bar (the bar no longer comes back)');
 
-// saved form: a window that closes after saving clears its draft
-await page.evaluate(() => document.getElementById('modal-new-wo').classList.add('open'));
+// Cancel keeps the draft; a save (a successful write request while the window is open) then close clears it
+await openNewWo();
 await page.fill('#wo-desc', 'Replace smoke detector');
 await settle(1000);
 await page.evaluate(() => closeModal('modal-new-wo'));
 await page.reload(); await settle();
-ok(!(await bar()), 'Hub: a form saved and closed is not offered back after a reload');
+txt = (await bar()) ? await (await bar()).innerText() : '';
+ok(/Replace smoke detector/.test(txt), 'Hub: closing the window without saving (Cancel) keeps the draft');
+await page.click('text=Discard all');
+await openNewWo();
+await page.fill('#wo-desc', 'Replace smoke detector');
+await settle(1000);
+await page.evaluate(() => fetch('https://maintenance-hub.brett-2f8.workers.dev/workorder', { method: 'POST', body: '{}' }).then(r => r.json()));
+await page.evaluate(() => closeModal('modal-new-wo'));
+await page.reload(); await settle();
+ok(!(await bar()), 'Hub: a form saved (write answered OK) and closed is not offered back after a reload');
 
 // filter only
 await typeHidden('#wo-search', 'Streeper');
@@ -94,7 +112,7 @@ await page.reload(); await settle();
 ok(!(await bar()), 'Hub: changing a filter, sort or search shows no bar after a reload');
 
 // Discard all
-await page.evaluate(() => document.getElementById('modal-new-wo').classList.add('open'));
+await openNewWo();
 await page.fill('#wo-desc', 'Throw this away');
 await settle(1000);
 await page.reload(); await settle();
@@ -122,6 +140,10 @@ ok(/Type of Issue:\s*Plumbing/.test(txt), 'Tenant page: a menu entry shows the c
 ok(/Work order request/.test(txt), 'Tenant page: grouped under "Work order request"');
 await page.screenshot({ path: '/tmp/draft-bar-tenant-412.png' });
 await page.click('text=Restore all');
+ok(await page.inputValue('#description') === '', 'Tenant page: the form is still hidden behind the PIN, so nothing is filled yet');
+await page.evaluate(() => { document.getElementById('form-screen').style.display = 'block'; });   // the PIN screen hands over to the form
+await settle(600);
+ok(await page.inputValue('#description') === 'Bathtub drain is slow', 'Tenant page: the entries fill the moment the form shows');
 await settle(1200);
 await page.reload(); await settle();
 ok(!(await bar()), 'Tenant page: after Restore and a reload there is no bar');

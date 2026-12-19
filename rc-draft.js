@@ -7,7 +7,10 @@
  *  - Restoring fired input/change events, the autosave caught them and saved the same draft again, so the bar came back
  *    on every reload for 30 minutes. Events fired by a restore are now ignored, and restored entries leave storage.
  *  - A draft was never cleared when its form was saved, so saved work was offered back. A window (.modal-overlay, dialog)
- *    clears its entries when it closes, a real <form> clears on submit, and save handlers call rcDraftClear(container).
+ *    clears its entries when it closes after a successful write request (the save); Cancel keeps them. A real <form> clears
+ *    on submit, and save handlers call rcDraftClear(container).
+ *  - An entry is only filled into a field that is on screen; one inside a closed window waits until that window opens
+ *    (the page resets the form as it opens, so filling it earlier would lose the draft).
  *  - Every field with an id counted, filters and sort menus too. Only fields inside a form, a window, or an area marked
  *    data-draft-form="Title" are kept now; anything marked data-no-draft (or itself or a parent) is skipped, and so is
  *    anything whose id or name says filter, sort or search. Entries whose value already matches the field are not offered.
@@ -140,25 +143,52 @@
   window.addEventListener('pagehide', function () { if (!restoring) save(); });
   // a real <form> that is submitted has been saved
   document.addEventListener('submit', function (e) { if (e.target && e.target.tagName === 'FORM') window.rcDraftClear(e.target); }, true);
-  // a window that closes (saved, or closed on purpose) no longer has unsaved entries; a reload never fires this
+  // A window (.modal-overlay or <dialog>) clears its entries when it closes AFTER a save: a successful write request (POST/PUT/PATCH/DELETE answered
+  // 2xx) while it was open counts as the save. Closing it with Cancel, Escape or the backdrop keeps the draft (Brett's brief: clear on a successful save).
   function wasOpen(m) { return m.classList.contains('open') || m.style.display === 'flex' || m.style.display === 'block'; }
-  var openState = new WeakMap();
+  function openWindows() {
+    var out = [];
+    document.querySelectorAll('.modal-overlay').forEach(function (m) { if (wasOpen(m)) out.push(m); });
+    document.querySelectorAll('dialog[open]').forEach(function (d) { out.push(d); });
+    return out;
+  }
+  var openState = new WeakMap(), wrote = new WeakMap();
+  if (window.fetch && !window.fetch.__rcDraft) {
+    var _fetch = window.fetch;
+    var wrapped = function (input, init) {
+      var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      var wins = method === 'GET' || method === 'HEAD' ? [] : openWindows();
+      return _fetch.apply(this, arguments).then(function (res) {
+        if (res && res.ok) wins.forEach(function (w) { wrote.set(w, true); });
+        return res;
+      });
+    };
+    wrapped.__rcDraft = true;
+    window.fetch = wrapped;
+  }
+  var revealTimer = null;
   new MutationObserver(function (recs) {
+    // a waiting entry is filled as soon as its field shows (a portal shows its form only after the PIN; a tab or panel is switched in)
+    if (Object.keys(pending).length && !revealTimer) revealTimer = setTimeout(function () { revealTimer = null; fillPending(null); }, 80);
     recs.forEach(function (r) {
       var m = r.target;
       if (!m.classList || !m.classList.contains('modal-overlay')) return;
-      var now = wasOpen(m), before = openState.get(m);
+      var now = wasOpen(m), before = !!openState.get(m);
       openState.set(m, now);
-      if (before && !now) window.rcDraftClear(m);
+      if (!before && now) { wrote.set(m, false); setTimeout(function () { fillPending(m); }, 80); }   // after the page's own reset of the form
+      if (before && !now && wrote.get(m)) window.rcDraftClear(m);
     });
   }).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'], subtree: true });
-  document.addEventListener('close', function (e) { if (e.target && e.target.tagName === 'DIALOG') window.rcDraftClear(e.target); }, true);
+  document.addEventListener('close', function (e) { var d = e.target; if (d && d.tagName === 'DIALOG' && wrote.get(d)) window.rcDraftClear(d); }, true);
 
   // ── restore ─────────────────────────────────────────────────────────────
+  // A field is filled only while it is on screen. An entry whose window is closed waits (and stays in storage) until that window opens: the page
+  // resets a form as it opens it, so filling a hidden field first would be wiped and the draft lost.
   var pending = {}, mo = null;
+  function visible(el) { return !!(el && el.getClientRects().length); }
   function apply(id, v) {
     var el = document.getElementById(id);
-    if (!el) return false;
+    if (!visible(el)) return false;
     restoring = true;
     try {
       if (el.type === 'checkbox' || el.type === 'radio') { el.checked = (v === '1'); el.dispatchEvent(new Event('change', { bubbles: true })); }
@@ -170,23 +200,25 @@
     } finally { restoring = false; }
     return true;
   }
+  function fillPending(scope) {
+    var got = Object.keys(pending).filter(function (k) {
+      var el = document.getElementById(k);
+      return el && (!scope || scope.contains(el)) && apply(k, pending[k]);
+    });
+    got.forEach(function (k) { delete pending[k]; });
+    if (got.length) forget(got);
+    if (!Object.keys(pending).length && mo) { mo.disconnect(); mo = null; }
+  }
   function restore(ids) {
     var done = [];
     ids.forEach(function (k) { if (stored && stored[k]) { if (apply(k, stored[k].v)) done.push(k); else pending[k] = stored[k].v; } });
     forget(done);
-    var left = Object.keys(pending);
-    if (left.length && !mo) {
-      // entries inside a window that is not open yet are filled in the moment it opens (for 5 minutes)
-      mo = new MutationObserver(function () {
-        var got = Object.keys(pending).filter(function (k) { return apply(k, pending[k]); });
-        got.forEach(function (k) { delete pending[k]; });
-        if (got.length) forget(got);
-        if (!Object.keys(pending).length) { mo.disconnect(); mo = null; }
-      });
+    if (Object.keys(pending).length && !mo) {
+      // a form that is drawn later (not a window that opens) is filled the moment its field appears
+      mo = new MutationObserver(function () { fillPending(null); });
       mo.observe(document.body, { childList: true, subtree: true });
-      setTimeout(function () { if (mo) { mo.disconnect(); mo = null; } }, 5 * 60 * 1000);
     }
-    return left.length;
+    return Object.keys(pending).length;
   }
 
   // ── the bar ─────────────────────────────────────────────────────────────
@@ -216,7 +248,12 @@
     var ids = offerable();
     if (!ids.length) {
       var waiting = Object.keys(pending).length;
-      if (waiting && msgEl) { bar.querySelector('[data-rc-list]').innerHTML = ''; msgEl.textContent = 'Restored. ' + waiting + ' more will fill in when you open that form.'; setTimeout(close, 8000); }
+      if (waiting && msgEl) {
+        var names = {}; Object.keys(pending).forEach(function (k) { var g = stored && stored[k] && stored[k].g; if (g) names[g] = 1; });
+        bar.querySelector('[data-rc-list]').innerHTML = '';
+        msgEl.textContent = 'Restored. ' + waiting + ' more will fill in when you open ' + (Object.keys(names).join(', ') || 'that form') + '.';
+        setTimeout(close, 8000);
+      }
       else close();
       return;
     }

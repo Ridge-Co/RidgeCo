@@ -20,7 +20,10 @@ ok(/var restoring = false/.test(js) && /if \(restoring\) return;/.test(js), 'eve
 ok(/forget\(done\)/.test(js), 'restored entries leave storage');
 ok(/window\.rcDraftClear = function/.test(js), 'rcDraftClear(container) is exported for save handlers');
 ok(/addEventListener\('submit'/.test(js), 'a real <form> clears its draft on submit');
-ok(/modal-overlay/.test(js) && /if \(before && !now\) window\.rcDraftClear\(m\)/.test(js), 'a window that closes clears its draft');
+ok(/modal-overlay/.test(js) && /if \(before && !now && wrote\.get\(m\)\) window\.rcDraftClear\(m\)/.test(js), 'a window clears its draft only when it closes after a successful write (Cancel keeps it)');
+ok(/if \(res && res\.ok\) wins\.forEach/.test(js) && /method === 'GET' \|\| method === 'HEAD'/.test(js), 'only a write request answered OK counts as the save');
+ok(/function visible\(el\)/.test(js) && /if \(!visible\(el\)\) return false;/.test(js), 'a field is only filled while it is on screen (a closed window resets its form on open)');
+ok(/setTimeout\(function \(\) \{ fillPending\(m\); \}, 80\)/.test(js), 'waiting entries fill after the window opens and resets');
 ok(/data-no-draft/.test(js) && /filter\|sort\|search/.test(js), 'filters, sort, search and data-no-draft fields are skipped');
 ok(/var CONTAINER = 'form, \.modal-overlay, dialog, \[role="dialog"\], \[data-draft-form\]'/.test(js), 'only fields inside a form, a window or a data-draft-form area are kept');
 ok(/valueOf\(el\) === x\.v\) return false/.test(js), 'an entry whose value is already in the field is not offered');
