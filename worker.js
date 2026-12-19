@@ -28101,8 +28101,17 @@ async function routeAICall(env, tier, job) {
     if (reg.provider === 'gemini') return await callGemini(env, reg.model, job);
     return await callClaude(env, reg.model, job);
   } catch (e) {
-    return { text: '', tokens_in: 0, tokens_out: 0, error: String((e && e.message) || e), code: (e && e.code) || undefined };
+    return { text: '', tokens_in: 0, tokens_out: 0, error: String((e && e.message) || e), code: (e && e.code) || undefined, status: (e && e.status) || undefined, network: !!(e && e.network) };   // queue #246: status + network flag let routeAIRetryable tell an outage from a bad request
   }
+}
+
+// Queue #246: per-call timeout (45 s text, 90 s with a photo/PDF; job.timeoutMs overrides). A timeout becomes an error with code 'timeout'.
+function routeAITimeoutMs(job) { return Number(job && job.timeoutMs) > 0 ? Number(job.timeoutMs) : (job && job.media ? 90000 : 45000); }
+// Wraps one provider fetch so a timeout or a dropped connection throws a typed error instead of hanging or a bare TypeError.
+function routeAIFetchError(e) {
+  if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) { const t = new Error('timed out'); t.code = 'timeout'; return t; }
+  if (e && e.name === 'AiCreditPausedError') return e;
+  const n = new Error('network error: ' + String((e && e.message) || e).slice(0, 120)); n.network = true; return n;
 }
 
 // Minimal validation: non-empty text, and — if a schema was requested — valid JSON.
