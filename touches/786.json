@@ -3,7 +3,7 @@
  "head_ref": "feat/estimate-job-label",
  "base_ref": "main",
  "base_sha": "1d5efb43fe5ed06d35a8b063d01d775ba55a6e99",
- "head_sha": "1ddc9aacd63ff983a1a84439f10b8f682c0ce4e8",
+ "head_sha": "8c467fe08b62b87072705bd77c63a8e0183c5e31",
  "merge_base": "1d5efb43fe5ed06d35a8b063d01d775ba55a6e99",
  "files": [
   {
@@ -22,8 +22,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1448,
-      1449
+      1449,
+      1450
      ]
     },
     {
@@ -31,8 +31,17 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1439,
-      1446
+      1440,
+      1447
+     ]
+    },
+    {
+     "qualified": "jobLabelSentNote",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      1461,
+      1465
      ]
     },
     {
@@ -40,8 +49,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1430,
-      1438
+      1431,
+      1439
      ]
     },
     {
@@ -49,8 +58,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1429,
-      1429
+      1430,
+      1430
      ]
     },
     {
@@ -58,8 +67,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1447,
-      1447
+      1448,
+      1448
      ]
     },
     {
@@ -70,8 +79,8 @@
       736
      ],
      "new_lines": [
-      717,
-      747
+      718,
+      748
      ]
     },
     {
@@ -79,8 +88,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1450,
-      1457
+      1451,
+      1459
      ]
     },
     {
@@ -88,8 +97,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      1458,
-      1466
+      1466,
+      1474
      ]
     },
     {
@@ -100,8 +109,8 @@
       1451
      ],
      "new_lines": [
-      1467,
-      1508
+      1475,
+      1516
      ]
     }
    ],
@@ -109,7 +118,7 @@
     {
      "side": "new",
      "start": 340,
-     "end": 349
+     "end": 350
     }
    ]
   },
@@ -262,8 +271,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      44002,
-      44006
+      44009,
+      44015
      ]
     },
     {
@@ -280,8 +289,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      43993,
-      43993
+      43998,
+      43998
      ]
     },
     {
@@ -298,8 +307,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      43987,
-      43991
+      43989,
+      43996
      ]
     },
     {
@@ -325,8 +334,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      43995,
-      43999
+      44000,
+      44004
      ]
     },
     {
@@ -532,7 +541,7 @@
   },
   {
    "number": 782,
-   "head_sha": "37e79f45befcb9cb35a5e51d63d9a56316f1679c",
+   "head_sha": "22b970852802d96e288b569ef1280be8ba0898d4",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -540,18 +549,13 @@
   },
   {
    "number": 781,
-   "head_sha": "39e741328419f962a2d750c6ba735120828ff00f",
+   "head_sha": "8c305750b9d5bad95fecf292e8ce27a914065d4c",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
    "caused_by_this_pr": []
   }
  ],
- "skipped_prs": [
-  {
-   "number": 787,
-   "reason": "base is staging, not main"
-  }
- ],
- "built_at": "2026-12-19T01:00:38.766Z"
+ "skipped_prs": [],
+ "built_at": "2026-12-19T01:16:04.373Z"
 }
