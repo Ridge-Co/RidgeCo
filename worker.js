@@ -39715,7 +39715,7 @@ async function qbRepairInvoice(env, body) {
 // still add up to the invoice total, and is read back afterwards. A paid invoice is previewed but only
 // rewritten when the caller passes allow_paid (the total and balance are checked unchanged afterwards).
 function scopeRepairNewDescription(kind, ctx, line, lineIndex, milestone, isFinalLine) {
-  const base = ctx.tradeName + ' — ' + ctx.safeTitle + ' — ';
+  const base = (ctx.head || (ctx.tradeName + ' — ' + ctx.safeTitle)) + ' — ';   // ctx.head = scopeInvoiceHead (Dec 18 2026); same head as a new invoice
   let d;
   if (kind === 'deposit') d = base + 'deposit (' + ctx.addr + ')';
   else if (kind === 'final_balance') d = base + 'final balance (' + ctx.addr + ')';
