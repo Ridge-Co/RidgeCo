@@ -22944,6 +22944,9 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'vendor_estimate_declined', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO} at {Location}. Thank you for sending it." },
   // Vendor invoice v2 (Dec 1 2026): ONE text per decision on a waiting invoice. Plain characters, no amounts. Sent in the vendor's language by the one gated sender.
+  // Helper vendors (Dec 18 2026): the ONE text when Brett adds a helper. Goes to the helper only, in their language (the one gated sender). No amounts.
+  { Message_Type: 'vendor_helper_added', Channel: 'sms', Subject: '', Body:
+    "Hi {FirstName}, Ridge Co added you as a helper on work order {WO} at {Location}. Log your hours, photos, receipts and invoice for this job in your portal: {PortalUrl}" },
   { Message_Type: 'vendor_bill_review_approved', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, Ridge Co approved your invoice for work order {WO} at {Location}." },
   { Message_Type: 'vendor_bill_review_declined', Channel: 'sms', Subject: '', Body:
