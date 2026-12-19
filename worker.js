@@ -40804,7 +40804,8 @@ async function qbSyncPayments(env, body, opts) {
         try {
           const wo = findWO(workorders, r.wo_id);
           const cur = wo ? String(wo.Status || '') : '';
-          if (wo && !WO_DONE.includes(cur)) {
+          // Helper vendors (Dec 18 2026): a HELPER's bill being paid says nothing about the main vendor's, so it never closes the job.
+          if (wo && !WO_DONE.includes(cur) && !(r.vendor_id && vendorWasHelperOn(wo, r.vendor_id))) {
             await updateWOFields(env, r.wo_id, { Status: 'Paid' });
             try { await logWOAudit(env, r.wo_id, 'system-qb', 'system', 'Status', cur, 'Paid',
               'Vendor bill paid in QuickBooks (' + (r.vendor_ref || ('bill ' + r.bill_id)) + ')'); }
