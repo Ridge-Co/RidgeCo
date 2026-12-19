@@ -43983,11 +43983,16 @@ function scopeJobLabelWithWo(label, woId) {
   const ref = /^WO[-\s]?/i.test(w) ? w.toUpperCase().replace(/^WO[-\s]?/, 'WO-') : 'WO-' + w;
   return l.toUpperCase().indexOf(ref) >= 0 ? l : (l + ' (' + ref + ')');
 }
-// PURE. The trade part to use for a scope: the stored Job_Label when it passes the check, else the suggestion from its items (and WO, when given).
+// PURE. The trade part to use for a scope: the label the owner was SENT (Job_Label_Sent), else the stored draft (Job_Label), when it passes the check;
+// else the suggestion from its items (and WO, when given). A suggestion that fails the check (an odd trade typed on an item) becomes "Repair".
+// Job_Label_Sent wins so the page, Brett's texts and later invoices match the email even if the field is edited after sending.
 function scopeJobLabelPart(s, wo) {
-  const stored = String((s && s.Job_Label) || '').replace(/\s+/g, ' ').trim();
-  if (stored && !scopeJobLabelProblem(stored)) return stored;
-  return scopeJobLabel((s && (s.Proposal_Items_JSON || s.Line_Items)) || [], wo || null);
+  for (const k of ['Job_Label_Sent', 'Job_Label']) {
+    const v = String((s && s[k]) || '').replace(/\s+/g, ' ').trim();
+    if (v && !scopeJobLabelProblem(v)) return v;
+  }
+  const sug = scopeJobLabel((s && (s.Proposal_Items_JSON || s.Line_Items)) || [], wo || null);
+  return scopeJobLabelProblem(sug) ? 'Repair' : sug;
 }
 // PURE. What the owner reads: "Electrical (WO-1253)".
 function scopeJobLabelFull(s, wo) { return scopeJobLabelWithWo(scopeJobLabelPart(s, wo), s && s.WO_ID); }
