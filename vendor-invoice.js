@@ -683,8 +683,9 @@ var VendorInvoice = (function () {
       var J = jo(), rule = J && J.photoRule ? J.photoRule(p, readSkips()) : { missing: [], bothSkipped: false };
       return { missing: rule.missing, bothSkipped: rule.bothSkipped, counts: p };
     }
-    function isDone() { var W = E('WOStatus'); return !W || W.inSet('DONE_THROUGH_PAID', wo.Status); }
-    function openChecklist() { var items = []; try { items = JSON.parse(wo.Checklist || '[]') || []; } catch (e) { items = []; } return items.filter(function (it) { return it && !it.done && !it.code; }).length; }   // silent-ok: an unreadable checklist reads as none here; the server re-checks it before the invoice saves
+    function isDone() { var W = E('WOStatus'); return !!wo.is_helper || !W || W.inSet('DONE_THROUGH_PAID', wo.Status); }   // Dec 18 2026: no Complete-first rule for a helper
+    function openChecklist() { if (wo.is_helper) return 0; return openChecklistAll(); }   // Dec 18 2026: no checklist rule for a helper
+    function openChecklistAll() { var items = []; try { items = JSON.parse(wo.Checklist || '[]') || []; } catch (e) { items = []; } return items.filter(function (it) { return it && !it.done && !it.code; }).length; }   // silent-ok: an unreadable checklist reads as none here; the server re-checks it before the invoice saves
     function picked() {
       var visits = freeVisits(s.data.entries, editing ? editing.ID : '').filter(function (v) { return s.pickedVisits.indexOf(v.id) >= 0; });
       var entries = s.data.entries.filter(function (e) { return visits.some(function (v) { return v.id === String(e.ID); }); });
