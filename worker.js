@@ -22663,7 +22663,7 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'vendor_estimate_approved_deposit', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, your estimate for work order {WO}{TradeNote} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received." },
   { Message_Type: 'vendor_estimate_declined', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO} at {Location}. Thank you for sending it." },
+    "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO}{TradeNote} at {Location}. Thank you for sending it." },
   // Vendor invoice v2 (Dec 1 2026): ONE text per decision on a waiting invoice. Plain characters, no amounts. Sent in the vendor's language by the one gated sender.
   { Message_Type: 'vendor_bill_review_approved', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, Ridge Co approved your invoice for work order {WO} at {Location}." },
