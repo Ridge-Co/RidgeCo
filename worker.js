@@ -30016,6 +30016,12 @@ function queueStagePlan(row, req, ctx) {
     const tv = r[rk].trim().slice(0, (!c.admin && rk === 'merge_result') ? 300 : max);   // the merge helper's plain-words result: 300 characters at most
     if (String(row[col] || '') !== tv) { fields[col] = tv; notes.push(rk + (tv ? ' set' : ' cleared')); }
   }
+  if (r.how !== undefined) {   // Dec 18 2026: the card's line 2. Refused (not cut) when too long, so the writer knows to shorten it.
+    if (typeof r.how !== 'string') return bad(400, 'how must be text');
+    const hv = r.how.replace(/\s+/g, ' ').trim();
+    if (hv.length > 200) return bad(400, 'how is ' + hv.length + ' characters; keep it to one sentence of 200 or fewer');
+    if (String(row.How_Line || '') !== hv) { fields.How_Line = hv; notes.push(hv ? 'how set' : 'how cleared'); }
+  }
   if (r.pr_verdict !== undefined) {
     let pv = r.pr_verdict;
     if (pv !== null && typeof pv === 'object') pv = JSON.stringify(pv);
