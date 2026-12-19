@@ -28,7 +28,8 @@ let sheets = {};
 let telemetryShouldFail = false;
 const json = (body, status = 200) => ({ body, status });
 const env = {};
-const factory = new Function('json', 'fetchTab', 'fetchTabs', 'logTelemetry', 'findWO', `
+let helpersOnFlag = true;   // Dec 18 2026: the helper-vendor kill switch (Config helper_vendors_enabled)
+const factory = new Function('json', 'fetchTab', 'fetchTabs', 'logTelemetry', 'findWO', 'getHelpersOn', `
   ${constLine}
   ${ownerConstLines}
   ${grab('function', 'ownerPick')}
