@@ -22659,7 +22659,7 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'admin_deposit_paid', Channel: 'sms', Subject: '', Body:
     "Deposit paid for {Job} at {Location}. Proposal is now Approved." },
   { Message_Type: 'vendor_estimate_approved', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. You're clear to proceed." },
+    "Hi {FirstName}, your estimate for work order {WO}{TradeNote} at {Location} has been approved. You're clear to proceed." },
   { Message_Type: 'vendor_estimate_approved_deposit', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received." },
   { Message_Type: 'vendor_estimate_declined', Channel: 'sms', Subject: '', Body:
