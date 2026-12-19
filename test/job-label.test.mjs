@@ -58,7 +58,13 @@ eq(H.scopeJobLabelFull({ Job_Label: 'vendor quote 650', WO_ID: 'WO-9', Proposal_
 eq(H.scopeJobToken({ ID: '7', Job_Label: 'Electrical' }), 'Electrical proposal #7', 'office/vendor {Job} = "Electrical proposal #7"');
 eq(H.scopeJobToken({ ID: '7', WO_ID: 'WO-1234', Proposal_Items_JSON: JSON.stringify(items('Plumbing')) }), 'Plumbing work order WO-1234', '{Job} with a work order = "Plumbing work order WO-1234"');
 eq(H.scopeJobToken({ ID: '7' }), 'proposal #7', 'no trade anywhere -> plain "proposal #7" (never "Repair proposal")');
-eq(H.scopeInvoiceHead('Electrical', { Job_Label: 'Electrical', WO_ID: 'WO-1253', Title: 'x' }), 'Electrical (WO-1253)', 'invoice line head = the label the owner saw');
+eq(H.scopeInvoiceHead('Electrical', { Job_Label_Sent: 'Electrical', WO_ID: 'WO-1253', Title: 'x' }), 'Electrical (WO-1253)', 'invoice line head = the label the owner was sent');
+eq(H.scopeInvoiceHead('Electrical', { Job_Label: 'Electrical', WO_ID: 'WO-1253', Title: 'Fix panel' }), 'Electrical — Fix panel', 'a label typed but never sent does not change invoice wording');
+eq(H.scopeInvoiceHead('General', { Title: 'vendor quote 650 for fence', WO_ID: 'WO-1200' }), 'General — WO WO-1200', 'an old title with vendor / price words never reaches an invoice (replaced by the WO reference)');
+eq(H.scopeInvoiceHead('General', { Title: 'Markup check', WO_ID: '' }), 'General — scope of work', 'no WO: "scope of work"');
+eq(H.scopeJobLabelFull({ Job_Label: 'Plumbing', Job_Label_Sent: 'Electrical', WO_ID: 'WO-1253' }), 'Electrical (WO-1253)', 'after sending, the page keeps the label the owner was sent even if the field is edited');
+eq(H.scopeJobToken({ ID: '7', Job_Label: 'Plumbing', Job_Label_Sent: 'Electrical' }), 'Electrical proposal #7', 'texts keep the sent label too');
+eq(H.scopeJobLabelFull({ Proposal_Items_JSON: JSON.stringify(items('vendor stuff')) }), 'Repair', 'a suggestion from an odd item trade that fails the check becomes "Repair"');
 eq(H.scopeInvoiceHead('General', { Title: 'Fix fence', WO_ID: 'WO-1200' }), 'General — Fix fence', 'a proposal sent before labels keeps "<trade> — <title>" (repair never rewrites a label onto it)');
 
 // ── templates ──
@@ -115,6 +121,7 @@ const scopeBase = { ID: '7', Property_ID: 'P1', WO_ID: 'WO-1253', Proposal_Text:
   eq(w.sms[0].tokens.Job, 'Electrical (WO-1253)', 'the owner text gets {Job} = the label');
   eq(w.log[0].Job_Label, 'Electrical (WO-1253)', 'Proposal_Send_Log records the label');
   eq(w.updates[0].Job_Label, 'Electrical', 'the label sent is stored on the scope (trade part)');
+  eq(w.updates[0].Job_Label_Sent, 'Electrical', 'and stamped as the label the owner was sent');
 }
 {
   const { r, w } = await runSend({ scope: Object.assign({}, scopeBase, { Proposal_Items_JSON: JSON.stringify(items('drywall', 'painting')) }), body: { scope_id: '7', job_label: 'Drywall & Painting' } });
