@@ -29328,7 +29328,9 @@ function ideaMintParseBuildOn(text) {
   if (!j || typeof j !== 'object') return null;
   const title = String(j.title || '').trim(), step = String(j.first_step || '').trim(), why = String(j.why || '').trim();
   if (title.length < 12 || step.length < 12 || why.length < 12) return null;
-  return { title: failTrim('Build on: ' + title.replace(/^build on:\s*/i, ''), 190), problem: failTrim(why, 590), impact: 'Extends something that just shipped.', tag: 'build-on', lens: 'building on what shipped', effort: 'S', first_step: failTrim(step, 490) };
+  const how = String(j.how || '').trim();
+  return { title: failTrim('Build on: ' + title.replace(/^build on:\s*/i, ''), 190), problem: failTrim(why, 590), impact: 'Extends something that just shipped.', tag: 'build-on', lens: 'building on what shipped', effort: 'S', first_step: failTrim(step, 490),
+    how: how.length >= 12 ? failTrim(how, 200) : 'Not worked out yet: the idea did not say how it would be built.' };
 }
 
 // IO. Reads ledger, queue, radar (private data repo) and merged PR titles, asks the model for the build-on idea, files the five rows. Never throws on a
