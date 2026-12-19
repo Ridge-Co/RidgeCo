@@ -676,6 +676,7 @@ var VendorInvoice = (function () {
     function jo() { return E('JobOrder'); }
     function readSkips() { var J = jo(), list = ['before', 'after'].map(function (k) { return s.skips[k]; }).filter(Boolean); return J && J.readPhotoSkips ? J.readPhotoSkips(wo, list) : { before: s.skips.before || null, after: s.skips.after || null, invalid: false }; }
     function photoState() {
+      if (wo.is_helper) return { missing: [], bothSkipped: false };   // Dec 18 2026: photos are optional for a helper (the Worker agrees)
       var p = s.data && s.data.photos;
       if (p === undefined) return { loading: true, missing: [], bothSkipped: false };
       if (p === null) return { unreadable: true, missing: s.photoCheckFailed ? [] : ['photos_unreadable'], bothSkipped: false };
