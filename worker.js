@@ -9036,7 +9036,7 @@ async function scopeProposalBillMilestones(env, body) {
   const _pickedIdsWd = new Set(picked.map(m => m.ID));
   const isFinalRound = !sigMilestones.some(m => !_pickedIdsWd.has(m.ID) && (m.Status || 'pending') === 'pending');
   const workDone = isFinalRound ? await scopeWorkDoneForInvoice(env, s) : { block: '', warnings: [] };
-  const invoiceDesc = (tradeName + ' — ' + safeTitle + ' — ' + labelList + ' (' + addr + ')' + (workDone.block ? '\n' + workDone.block : '')).slice(0, 4000);
+  const invoiceDesc = (invHead + ' — ' + labelList + ' (' + addr + ')' + (workDone.block ? '\n' + workDone.block : '')).slice(0, 4000);
   const warnings = [];
   workDone.warnings.forEach(w => warnings.push(w));
   if (!owner) warnings.push('Owner not resolved from the property — the invoice would create/land on a fallback QB customer.');
