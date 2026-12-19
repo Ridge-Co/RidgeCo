@@ -113,7 +113,9 @@ test('Enter a vendor bill: only a v2 vendor gets the four steps; the save is a h
   assert.ok(/!check\.ok && !\(hub && body\.save_anyway === true\)/.test(plan) && /check\.needsReview && !hub \? 'waiting_review' : 'submitted'/.test(plan));
 });
 test('PR #738 overlap: openWODetail, renderIRCard, voidVendorBill, invRefreshMemoDefault match #738 as merged (Dec 17); v2 work must not change them', () => {
-  const pins = { 'function openWODetail(': '06a5620fb7ae177d', 'function renderIRCard(': '35b5df7d69ebeb65', 'function voidVendorBill(': '4ef96cc5e0fe6ad2', 'function invRefreshMemoDefault(': 'f5ed80e2e3f4f1fb' };
+  // Dec 18 2026 (helper vendors build, not v2 work): openWODetail gained the Helpers section insert and renderIRCard the "Helper on WO-x" label;
+  // both re-pinned on purpose. test/helper-vendors.test.mjs pins what those two additions do.
+  const pins = { 'function openWODetail(': '6603c31a0ccbbd7b', 'function renderIRCard(': 'da3ce9f272e93764', 'function voidVendorBill(': '4ef96cc5e0fe6ad2', 'function invRefreshMemoDefault(': 'f5ed80e2e3f4f1fb' };
   for (const [sig, h] of Object.entries(pins)) assert.equal(crypto.createHash('sha256').update(grab(idx, sig)).digest('hex').slice(0, 16), h, sig);
 });
 test('the Hub review card never puts customer price, markup or margin on screen', () => {
