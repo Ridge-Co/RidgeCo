@@ -16386,6 +16386,9 @@ async function invoiceV2Plan(env, body, replaceBill) {
   const vendor = vendors.find(v => String(v.ID) === vendorId);
   if (!vendor) return { response: invoiceV2Refuse(404, 'vendor_not_found', 'Your vendor record was not found. Message Brett.', 'No se encontró su registro de contratista. Escríbale a Brett.') };
   const selfId = replaceBill ? String(replaceBill.ID) : '';
+  const helper = await helperBillContext(env, wo, vendorId);   // Dec 18 2026: a helper's invoice skips Complete-first, checklist, photos and the max price (read from the job row)
+  // The estimate on the job is the MAIN vendor's. A helper never prices against it (it would leak the estimate and let a second vendor bill it), so a helper bills hourly.
+  if (helper && type === 'flat') return { response: invoiceV2Refuse(422, 'helper_hourly_only', 'As a helper on this job, send an hourly invoice from your Job Log. A flat price is not available to helpers.', 'Como ayudante en este trabajo, envíe una factura por hora desde su Registro del trabajo. El precio fijo no está disponible para ayudantes.') };
   const wantT = parseIdList(body.time_entry_ids), wantR = parseIdList(body.receipt_ids);
   const liveOther = bills.filter(b => String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.ID) !== selfId);
   const takenReceipt = {};
