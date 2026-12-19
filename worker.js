@@ -43922,6 +43922,89 @@ function scopeSafeTitle(s) {
   return (s && s.WO_ID) ? ('WO ' + s.WO_ID) : 'scope of work';
 }
 
+// ── Job label (Dec 18 2026, Brett): one property can have several open proposals (500 S Streeper St: Electrical and Drywall/Painting), and every
+// message about them read the same. The job label names the job in everything the owner, Brett and the vendor read: "Electrical (WO-1253)".
+// Built from the trades on the proposal's items, editable in Scope Creator before Send, checked on the server on every send (never trust the page),
+// stored in Scopes.Job_Label as the TRADE PART only (40 characters at most); the " (WO-1253)" suffix is added on use when the scope has a work order.
+const SCOPE_JOB_LABEL_MAX = 40;
+const SCOPE_JOB_LABEL_ACRONYMS = ['HVAC', 'GFCI', 'AC', 'TV'];
+// PURE. "drywall" -> "Drywall", "hvac" -> "HVAC", "pest control" -> "Pest Control".
+function scopeTradeTidy(t) {
+  return String(t || '').replace(/\s+/g, ' ').trim().split(' ').map(w => {
+    if (!w) return w;
+    const up = w.toUpperCase();
+    if (SCOPE_JOB_LABEL_ACRONYMS.includes(up)) return up;
+    if (/^(and|of|the)$/i.test(w)) return w.toLowerCase();
+    return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  }).join(' ');
+}
+// PURE. Joins trades: 1 "A", 2 "A & B", 3 "A, B & C", 4+ "A, B & more"; cut to 40 by dropping to "A & more", then by words.
+function scopeJobLabelJoin(trades) {
+  const t = trades || [];
+  let out = !t.length ? '' : t.length === 1 ? t[0] : t.length === 2 ? t[0] + ' & ' + t[1] : t.length === 3 ? t[0] + ', ' + t[1] + ' & ' + t[2] : t[0] + ', ' + t[1] + ' & more';
+  if (out.length > SCOPE_JOB_LABEL_MAX && t.length > 1) out = t[0] + ' & more';
+  if (out.length > SCOPE_JOB_LABEL_MAX) out = out.slice(0, SCOPE_JOB_LABEL_MAX).replace(/\s+\S*$/, '').trim() || out.slice(0, SCOPE_JOB_LABEL_MAX);
+  return out;
+}
+// PURE. The suggested label (trade part only) from the proposal's items in item order: unique trades ("Drywall/Painting" on one item counts as two),
+// tidied. No trades -> the linked work order's Trade -> "Repair". items: Proposal_Items_JSON / Line_Items (array or JSON text). wo: the WO row or null.
+function scopeJobLabel(items, wo) {
+  let arr = items;
+  if (typeof arr === 'string') { try { arr = JSON.parse(arr || '[]'); } catch (e) { arr = []; } }   // silent-ok: unreadable items just mean no trades, so the work order trade or "Repair" is used
+  const seen = new Set(), trades = [];
+  for (const it of (Array.isArray(arr) ? arr : [])) {
+    for (const part of String((it && it.trade) || '').split(/\s*(?:\/|&|,|\+|\band\b)\s*/i)) {
+      const tidy = scopeTradeTidy(part);
+      if (!tidy || seen.has(tidy.toLowerCase())) continue;
+      seen.add(tidy.toLowerCase()); trades.push(tidy);
+    }
+  }
+  if (trades.length) return scopeJobLabelJoin(trades);
+  const woTrade = scopeTradeTidy(wo && wo.Trade);
+  return woTrade ? scopeJobLabelJoin([woTrade]) : 'Repair';
+}
+// PURE. Why a label may not go to a customer ('' = fine). Never-leak-cost rule: no $, no number next to a money word, none of cost / markup /
+// margin / vendor / profit; no access codes (looksLikeAccessDetail); plain characters only (it is put into an email and a text).
+function scopeJobLabelProblem(label) {
+  const l = String(label == null ? '' : label).replace(/\s+/g, ' ').trim();
+  if (!l) return 'The job label is empty.';
+  if (l.length > SCOPE_JOB_LABEL_MAX) return 'The job label is ' + l.length + ' characters; keep it to ' + SCOPE_JOB_LABEL_MAX + ' or fewer (the work order number is added for you).';
+  if (/\$/.test(l) || /\d[\d,.]*\s*(?:k\b|dollars?|bucks|usd)|\b(?:usd|dollars?)\s*\d/i.test(l)) return 'The job label cannot hold a price or a dollar amount. Name the job instead, for example "Electrical".';
+  const word = l.match(/\b(?:costs?|mark[\s-]?ups?|marked[\s-]?up|margins?|vendors?'?s?|profits?)\b/i);
+  if (word) return 'The job label cannot say "' + word[0] + '": the owner never sees cost, markup, margin, vendor or profit words. Name the job instead.';
+  if (looksLikeAccessDetail(l)) return 'The job label looks like it holds an access code or key detail. Name the job instead, for example "Drywall & Painting".';
+  if (!/^[A-Za-z0-9 &\/,.'()\-]+$/.test(l)) return 'The job label can only use letters, numbers, spaces and & / , . \' ( ) -.';
+  return '';
+}
+// PURE. "WO-1253" -> " (WO-1253)" appended once; a label that already names the work order is left alone.
+function scopeJobLabelWithWo(label, woId) {
+  const l = String(label || '').trim(), w = String(woId || '').trim();
+  if (!w) return l;
+  const ref = /^WO[-\s]?/i.test(w) ? w.toUpperCase().replace(/^WO[-\s]?/, 'WO-') : 'WO-' + w;
+  return l.toUpperCase().indexOf(ref) >= 0 ? l : (l + ' (' + ref + ')');
+}
+// PURE. The trade part to use for a scope: the stored Job_Label when it passes the check, else the suggestion from its items (and WO, when given).
+function scopeJobLabelPart(s, wo) {
+  const stored = String((s && s.Job_Label) || '').replace(/\s+/g, ' ').trim();
+  if (stored && !scopeJobLabelProblem(stored)) return stored;
+  return scopeJobLabel((s && (s.Proposal_Items_JSON || s.Line_Items)) || [], wo || null);
+}
+// PURE. What the owner reads: "Electrical (WO-1253)".
+function scopeJobLabelFull(s, wo) { return scopeJobLabelWithWo(scopeJobLabelPart(s, wo), s && s.WO_ID); }
+// PURE. {Job} for Brett's and the vendor's texts: "Electrical work order WO-1253" / "Electrical proposal #7" (no WO suffix: the WO is already named).
+function scopeJobToken(s) {
+  const part = scopeJobLabelPart(s, null);
+  const base = (s && s.WO_ID) ? ('work order ' + s.WO_ID) : ('proposal #' + ((s && s.ID) || ''));
+  return (part && part !== 'Repair' ? part + ' ' : '') + base;
+}
+// PURE. The head of a proposal invoice line. Only scopes SENT with a job label use it (the owner saw that label); older ones keep "<trade> — <title>",
+// so the invoice repair tool never rewrites a label onto an invoice whose proposal never carried one.
+function scopeInvoiceHead(tradeName, s) {
+  const stored = String((s && s.Job_Label) || '').replace(/\s+/g, ' ').trim();
+  if (stored && !scopeJobLabelProblem(stored)) return scopeJobLabelWithWo(stored, s.WO_ID);
+  return tradeName + ' — ' + scopeSafeTitle(s);
+}
+
 // Work-completed block for the FINAL scope-proposal invoice, from the linked work order's checklist.
 // Never throws: a read failure or empty checklist becomes a preview warning, not a silent gap.
 async function scopeWorkDoneForInvoice(env, s) {
