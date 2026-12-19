@@ -8158,7 +8158,7 @@ async function scopeProposalSend(env, body) {
     const nextCount = String((parseInt(s.Send_Count || '0', 10) || 0) + 1);
     // A resend puts the card back to "waiting" (queue #138): the owner's earlier decline/question is cleared; the history stays in Ops_Telemetry.
     const _clearResp = String(s.Owner_Response || '') ? { Owner_Response: '', Owner_Response_At: '', Owner_Response_By: '', Owner_Response_Text: '', Owner_Response_Alerted: '' } : {};
-    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount, Job_Label: labelPart, ..._clearResp });   // the label the owner saw; later invoices and texts use it
+    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount, Job_Label: labelPart, Job_Label_Sent: labelPart, ..._clearResp });   // Job_Label_Sent = what the owner saw; the page, texts and later invoices use it
   } catch (e) {
     // the email already went out, so this is not reported as a send failure; but without Sent_Date the double-send guard cannot see it, so the page is told.
     warnings.push('The estimate email went out, but the "sent" date could not be saved on the Scope. Check before sending it again.');
