@@ -646,7 +646,7 @@ var VendorInvoice = (function () {
         call('GET', '/time-entries?wo_id=' + w + '&vendor_id=' + encodeURIComponent(vid)),
         call('GET', '/receipts?wo_id=' + w + '&vendor_id=' + encodeURIComponent(vid)),
         call('GET', '/vendor-bills?wo_id=' + w + '&vendor_id=' + encodeURIComponent(vid)),
-        call('GET', '/estimates?wo_id=' + w)
+        wo.is_helper ? Promise.resolve([]) : call('GET', '/estimates?wo_id=' + w)   // Dec 18 2026: a helper never reads the estimate (the Worker refuses it)
       ]).then(function (r) {
         var names = ['your visits', 'your receipts', 'your invoices', 'the estimate'];
         for (var i = 0; i < 4; i++) if (!Array.isArray(r[i])) throw new Error(tf('Could not load {what}.', { what: T(names[i]) }) + ' ' + serverMsg(r[i], ''));
