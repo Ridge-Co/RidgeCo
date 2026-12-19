@@ -27,6 +27,7 @@ const build = (opts) => new Function(aiCreditGuardPrelude(opts) + `
   ${grabConst('MODEL_REGISTRY')}
   ${grabConst('JOB_ROUTES')}
   ${grabConst('ROUTE_AI_CACHE_MIN_CHARS')}
+  ${grabConst('ROUTE_AI_FALLBACKS')} ${grabConst('ROUTE_AI_TOTAL_MS_CAP')} ${grab('routeAIRetryable')} ${grab('routeAIFallbackEnabled')} ${grab('routeAITimeoutMs')} ${grab('routeAISignal')} ${grab('routeAIFetchError')}
   ${grabConst('VENDOR_TRANSLATE_PRESERVE')}
   ${grabConst('FI_REWORD_SYSTEM')}
   ${grabConst('FI_ROUTE_SYSTEM')}
