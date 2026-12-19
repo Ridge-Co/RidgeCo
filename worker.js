@@ -16437,6 +16437,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     receipts: calc.receiptsJson.map((r, idx) => ({ id: r.id, amount: r.amount, pay: r.pay, hasImage: !!(String(pickR[idx].Source_File_ID || '').trim() || String(pickR[idx].Source_File_URL || '').trim()) })),
     photos, skips: photoSkipsRead(wo, skipIn), photoCheckFailedFlag: body.photo_check_failed === true,
     openChecklist: checklistUnresolvedItems(wo.Checklist, env, wo.ID), jobDone: WOStatus.inSet('DONE_THROUGH_PAID', wo.Status),
+    helper,
   });
   // Brett's own entries (Hub) are never hard-blocked when he says "Save anyway", and he never waits on himself.
   if (!check.ok && !(hub && body.save_anyway === true)) return { response: invoiceV2MissingResponse(check.missing) };
