@@ -134,6 +134,7 @@ var JobOrder = (function () {
       if (!amtEl) continue;                                   // row was removed
       receipts.push({ n: i, amount: parseFloat(amtEl.value) || 0, pay: (window._receiptPay || {})[i], hasImage: !!(window._uploadedPhotos || {})[i] });
     }
+    var helper = !!(w && w.is_helper);   // Dec 18 2026: a helper's invoice has no Complete-first or photo rule (the Worker agrees)
     return {
       jobDone: !w || hasBill(woId) || isDone(w.Status),
       afterPhotos: _after[woId] === undefined ? null : _after[woId],
