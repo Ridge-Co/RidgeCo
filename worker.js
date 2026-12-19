@@ -28719,6 +28719,7 @@ async function agentWrite(env, body) {
   }
 
   const writeFields = Object.assign({}, fields);
+  if (typeof writeFields.How_Line === 'string') writeFields.How_Line = writeFields.How_Line.replace(/\s+/g, ' ').trim();   // one line, like every other how-line writer
   const targetTab = tab === 'Ops_Build_Queue' ? OPS_QUEUE_TAB : tab;
   if (tab === 'Ops_Build_Queue') {
     await ensureTab(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
