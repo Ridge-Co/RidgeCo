@@ -40821,7 +40821,7 @@ async function qbSyncPayments(env, body, opts) {
         try {
           const wo = findWO(workorders, r.wo_id);
           const haveStr = [String((wo && wo.Vendor_Paid_Date) || ''), String(woPaidDateSeen.get(String(r.wo_id)) || '')].sort().pop();
-          if (wo && r.vendor_paid_date > haveStr) {
+          if (wo && r.vendor_paid_date > haveStr && !(r.vendor_id && vendorWasHelperOn(wo, r.vendor_id))) {   // Dec 18 2026: the job's paid date is the MAIN vendor's (it drives their PAID tab), never a helper's
             if (!woPaidDateColReady) { await ensureColumns(env, 'Work_Orders', ['Vendor_Paid_Date']); woPaidDateColReady = true; }
             await updateRowVerified(env, 'Work_Orders', wo.ID, { Vendor_Paid_Date: r.vendor_paid_date });
             woPaidDateSeen.set(String(r.wo_id), r.vendor_paid_date);
