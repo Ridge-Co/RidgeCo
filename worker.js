@@ -16644,7 +16644,7 @@ async function addVendorBill(env, body) {
   let _helperBill = false;
   if (dupeKey) { try { _helperBill = await helperBillContext(env, findWO(await fetchTab(env, 'Work_Orders'), dupeKey), String(body.Vendor_ID || body.vendor_id || '')); } catch (e) { await softFail(env, 'addVendorBill:helperCheck', e, { severity: 'P1', ref: String(dupeKey), source: 'read', context: 'could not tell whether this bill is a helper bill; the normal gates apply' }); _helperBill = false; } }
   // Nov 2 2026: a vendor (portal or share link; the Hub sends Entered_By 'hub') cannot submit an invoice while checklist items are unresolved.
-  if (dupeKey && String(body.Entered_By || '').toLowerCase() !== 'hub') {
+  if (dupeKey && !_helperBill && String(body.Entered_By || '').toLowerCase() !== 'hub') {
     let _gwo = null;
     try { _gwo = findWO(await fetchTab(env, 'Work_Orders'), dupeKey); } catch (_) { _gwo = null; }
     if (_gwo) { const _gate = await checklistGateResponse(env, _gwo, body.Vendor_ID || body.vendor_id || _gwo.Vendor_ID, 'invoice', body.lang); if (_gate) return _gate; }
