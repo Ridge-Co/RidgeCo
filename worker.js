@@ -685,6 +685,7 @@ const _hubWorkerCore = {
         if (path === '/owner-file/view')        return await viewOwnerReceiptFile(env, url, callerRole, callerSessionId);
         if (path === '/selftest/vendor-file-view') return await selfTestVendorFileView(env, url);
         if (path === '/wo-audit')               return await getWOAudit(env, url, callerRole);
+        if (path === '/wo/helpers')             return await woHelpersGet(env, url);   // ADMIN-ONLY (not in ROLE_SCOPES): Dec 18 2026 helper vendors
         if (path === '/wo/bid-group')           return await woBidGroupGet(env, url);
         if (path === '/tenant-by-pin')          return await tenantByPin(env, url);
         if (path === '/demo/slots')             return await demoListSlots(env);   // admin only (in no role scope)
