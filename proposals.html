@@ -686,7 +686,7 @@ function render(){
     if(!sn.length) main+='<div class="sub">Nothing is snoozed.</div>';
     sn.forEach(function(x){
       const dl=Math.ceil((ms(x.Snooze_Until)-Date.now())/86400000);
-      main+='<div class="q" data-id="'+h(x.ID)+'"><b>#'+h(x.ID)+' '+h(plainImpact(x)||x.Title||'')+'</b><div class="sub">'+(x._wait?'The snooze is up. Waiting for the Optimizer to re-check it against recent builds.':(dl>0?'Comes back in '+dl+' day'+(dl>1?'s':'')+'.':'Due today.'))+'</div><div class="row"><button type="button" class="btn" data-act="wake">Bring back now</button></div></div>';
+      main+='<div class="q" data-id="'+h(x.ID)+'"><b>#'+h(x.ID)+' '+h(plainImpact(x)||x.Title||'')+'</b>'+howLine(x)+'<div class="sub">'+(x._wait?'The snooze is up. Waiting for the Optimizer to re-check it against recent builds.':(dl>0?'Comes back in '+dl+' day'+(dl>1?'s':'')+'.':'Due today.'))+'</div><div class="row"><button type="button" class="btn" data-act="wake">Bring back now</button></div></div>';
     });
     main+='</details>';
   }
