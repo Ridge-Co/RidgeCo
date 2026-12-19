@@ -629,7 +629,7 @@ function weekPanel(row){
   open.forEach(function(it,i){
     const ef=effortParts(it.effort);
     html+='<label class="wk"><input type="checkbox" class="wkbox" data-i="'+i+'"><span><b>#'+h(it.rank||i+1)+' '+h(it.title||'')+'</b><span class="chips">'+(it.tag?chip('',it.tag):'')+(ef.l?chip('','Effort '+ef.l,'Effort: '+EFFORT_WORD[ef.l]):'')+'</span>'
-      +(it.impact?'<span style="display:block;font-size:15px"><b>What changes:</b> '+h(it.impact)+'</span>':'')
+      +(it.impact?'<span style="display:block;font-size:15px"><b>What changes:</b> '+h(it.impact)+'</span>':'')+howLine(it)
       +(it.problem?'<span class="sub" style="display:block">'+h(it.problem)+'</span>':'')+(it.action?'<span class="sub" style="display:block">'+h(it.action)+'</span>':'')+(ef.rest?'<span class="sub" style="display:block">Effort: '+h(ef.rest)+'</span>':'')+'</span></label>';
   });
   if(open.length) html+='<div class="row"><button type="button" class="btn go" id="wkGo" data-act="approveweek" disabled>Approve selected</button><span class="sub">They are approved as Safe. Flip one to Gated on its card if you disagree.</span></div>';
