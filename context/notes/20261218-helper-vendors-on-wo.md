@@ -23,6 +23,15 @@ Updated pins (on purpose, explained in each file): vendor-invoice-v2-hub (openWO
 fewer-sheets-reads, wo-en-route (harness gets the helper functions), vendor-description-spanish (localize regex), wo-max-price
 (woHelpersGet may read Max_Price: admin only).
 
+Staging run (Done #17, staging twin #783, TEST WO-1217: TEST-VENDOR-001 primary, TEST-VENDOR-ES-001 helper), all as expected:
+(a) adding the helper queued exactly ONE text, to the helper only, in Spanish (staging texts are off: "Global OFF"; on a Silent job it
+is skipped and the Hub now says why); no owner / tenant / primary message in the job history. (b) the helper's portal copy had only
+the allow-listed fields: no prices, max price, tenant contact or notes. (c) the helper logged 1.5 h (rate 60 from their vendor record),
+added a photo, ticked a checklist item and sent a v2 hourly invoice ($90, submitted) while the job was still Assigned with an open
+checklist; the job status did not change. (d) /status and /schedule refused with the helper message (EN + ES). (e) approving bill 29
+created Invoice_Review row 5 on WO-1217 for vendor 19. (f) after removal the helper still read the job and their bill (reviewed) and
+was refused on a new time entry ("This job is closed for changes...") and on /estimates.
+
 Not verified: a real phone, a native Spanish reader (all new Spanish is glossary style), a real QuickBooks push of a helper bill.
 Staging: see the PR body.
 
