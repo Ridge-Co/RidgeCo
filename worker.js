@@ -22670,7 +22670,7 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'vendor_bill_review_declined', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, Ridge Co did not approve your invoice for work order {WO} at {Location}. Open your portal to read the note." },
   { Message_Type: 'vendor_estimate_needs_info', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, Ridge Co needs a bit more information on your estimate for work order {WO} at {Location}. Please check your vendor portal or call us." },
+    "Hi {FirstName}, Ridge Co needs a bit more information on your estimate for work order {WO}{TradeNote} at {Location}. Please check your vendor portal or call us." },
   { Message_Type: 'vendor_proposal_signed', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, the owner has signed the proposal for {Job} at {Location}. Pending deposit payment - we'll text you when it's paid." },
   { Message_Type: 'vendor_deposit_paid', Channel: 'sms', Subject: '', Body:
