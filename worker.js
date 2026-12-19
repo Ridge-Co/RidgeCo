@@ -16639,6 +16639,10 @@ async function addVendorBill(env, body) {
   // same trip charge — so the rest of the bill has to match byte-for-byte before this
   // treats it as a re-submit. An already-reviewed bill never blocks a new one.
   const dupeKey = body.WO_ID || body.wo_id;
+  // Helper vendors (Dec 18 2026): read from the job row, never the body. A helper's bill skips the checklist and max-price gates
+  // (Brett: no Complete-first or checklist gate; max price never blocks a helper, the Hub warns him instead) and never moves the job.
+  let _helperBill = false;
+  if (dupeKey) { try { _helperBill = await helperBillContext(env, findWO(await fetchTab(env, 'Work_Orders'), dupeKey), String(body.Vendor_ID || body.vendor_id || '')); } catch (e) { await softFail(env, 'addVendorBill:helperCheck', e, { severity: 'P1', ref: String(dupeKey), source: 'read', context: 'could not tell whether this bill is a helper bill; the normal gates apply' }); _helperBill = false; } }
   // Nov 2 2026: a vendor (portal or share link; the Hub sends Entered_By 'hub') cannot submit an invoice while checklist items are unresolved.
   if (dupeKey && String(body.Entered_By || '').toLowerCase() !== 'hub') {
     let _gwo = null;
