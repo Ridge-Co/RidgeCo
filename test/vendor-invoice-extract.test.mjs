@@ -49,6 +49,7 @@ const M = new Function(aiCreditGuardPrelude() + `
   ${grab('callGemini')}
   ${grab('callClaude')}
   ${grab('routeAICall')}
+  ${grabConst('ROUTE_AI_FALLBACKS')} ${grabConst('ROUTE_AI_TOTAL_MS_CAP')} ${grab('routeAIRetryable')} ${grab('routeAIFallbackEnabled')} ${grab('routeAITimeoutMs')} ${grab('routeAISignal')} ${grab('routeAIFetchError')}
   ${grab('routeAI')}
   ${grab('invoiceExtract')}
   ${grab('vendorBillExtract')}
