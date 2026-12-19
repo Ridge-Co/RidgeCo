@@ -1124,6 +1124,7 @@ const _hubWorkerCore = {
         if (path === '/portal-access/backfill')    return await portalBackfillApply(env);
         if (path === '/regenerate-pin')           return await regeneratePIN(env, body);
         if (path === '/message-template/update')  return await updateMessageTemplate(env, body);
+        if (path === '/message-templates/job-label-migrate') return await jobLabelTemplateMigrate(env, body);
         if (path === '/property/notice')          return await sendPropertyNotice(env, body);
         if (path === '/admin/fix-pins')           return await adminFixPins(env, body);
         if (path === '/admin/fix-stale-tenants')  return await adminFixStaleTenants(env, body);
