@@ -27987,7 +27987,31 @@ const JOB_ROUTES = {
   invoice_summary:     'REASON',   // queue #266: customer-facing words on an invoice (pinned to REASON anyway)
 };
 
-// job = { type, tier?, prompt, input?, schema?, maxTokens?, customerFacing?, moneyFacing?, media?, source? }
+// Queue #246 (Dec 2026): ONE fallback call when the first model errors, times out or is rate-limited. Same or higher quality only:
+// REASON falls UP to HARD; HARD falls DOWN to REASON only for jobs that are not customer/money pinned (those fail loudly instead).
+// CHEAP is unchanged (it already escalates to REASON, and that escalation then gets this fallback too: worst case 3 calls). Never Gemini as a fallback.
+const ROUTE_AI_FALLBACKS = { REASON: 'HARD', HARD: 'REASON' };
+const ROUTE_AI_TOTAL_MS_CAP = 100000;   // stop adding calls once a request has used this long, so a Worker request cannot hang
+// Retryable = the provider or the network had a problem. A bad request, bad key or credit pause is NOT retried (it would fail the same way, or hide the credit guard).
+function routeAIRetryable(err) {
+  if (!err) return false;
+  if (err.code === AI_CREDIT_CODE) return false;
+  if (err.code === 'timeout') return true;
+  const st = Number(err.status || 0);
+  if ([408, 429, 500, 502, 503, 504, 529].includes(st)) return true;
+  if (!st && err.network) return true;
+  return false;
+}
+// Kill switch: Config route_ai_fallback_enabled (default TRUE; FALSE restores the old one-model behavior with no deploy). A Config read problem leaves it ON.
+async function routeAIFallbackEnabled(env) {
+  try {
+    const cfg = await fetchConfig(env);
+    const v = cfg && cfg.route_ai_fallback_enabled;
+    return !(v !== undefined && v !== null && String(v).trim().toUpperCase() === 'FALSE');
+  } catch (_) { return true; }   // silent-ok: a failed Config read keeps the safer default (fallback ON); the AI call itself still reports its own errors
+}
+
+// job = { type, tier?, prompt, input?, schema?, maxTokens?, customerFacing?, moneyFacing?, media?, source?, timeoutMs? }
 async function routeAI(env, job) {
   job = job || {};
   const t0 = Date.now();
