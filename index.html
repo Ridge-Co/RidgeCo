@@ -11106,6 +11106,7 @@ function loadVendorBillForInvoice(k) {
       el.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read the vendor bills for this job: ' + esc((bills && bills.error) || 'unexpected answer') + ' <button type="button" class="btn small" onclick="loadVendorBillForInvoice(\'' + esc(k) + '\')">Retry</button></div>';
       return;
     }
+    invEnsureEnglish(k, woId);   // Dec 20 2026 (WO-1308): vendor Spanish on this job is saved in English before Brett prices it
     // Whatever the answer, it's now known — the time section stays quiet until it is.
     _invBillLoaded[woId] = true;
     setTimeout(function() { hubTimeRenderNextStep(woId); }, 0);
