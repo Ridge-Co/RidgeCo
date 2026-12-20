@@ -668,6 +668,7 @@ function rowHtml(r){
     englishHtml(r) + showEn +
     (r.Status === 'pending' && r.Gate_Snapshot ? '<div class="row-gate">Not sent — ' + esc(r.Gate_Snapshot) + gateFixHtml(r) + '</div>' : '') +
     (r.Status === 'sent' ? '<div class="row-meta">Sent ' + dateLabel(r.Sent_Date) + ' → ' + esc(r.Delivered_To || '') + '</div>' : '') +
+    (channelLabel(r) ? '<div class="row-meta row-channel">' + esc(channelLabel(r)) + '</div>' : '') +
     '<div class="row-meta" title="' + esc(r.Created_Date || '') + '">Queued ' + dateLabel(r.Created_Date) + '</div>' +
     (!bulkMode && canAct ? '<div class="row-actions">' +
       '<button class="btn small go" data-id="' + idA + '" onclick="releaseOne(this.dataset.id)">Send</button>' +
