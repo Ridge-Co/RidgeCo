@@ -25308,6 +25308,11 @@ const SCHED_JOBS = [
   { name: 'idea_mint_mon',      kind: 'weekly',   dow: 1, at: '06:45', retry: false, run: (env) => schedRunIdeaMint(env) },   // queue #242 (Dec 4 2026): five proposed rows every Monday; retry:false so a retry can never double-file
   { name: 'crew_daily_summary', kind: 'daily',    at: '18:00', run: (env) => schedRunCrewDailySummary(env) },   // Crew Pages Phase 0 (Dec 17 2026): one 6 PM email to Brett with the day's crew changes + work-day heads-ups; nothing sent when there is nothing; never a text
   { name: 'asset_recall_check', kind: 'weekly', dow: 2, at: '07:45', retry: false, run: (env) => schedRunAssetRecallCheck(env) },   // queue #257 (Dec 11 2026): registry brand + model vs the CPSC recall list; matches go to Needs Attention, nothing is sent to anyone. retry:false: a CPSC outage is reported and retried next week, a partial run resumes on later ticks
+  { name: 'council_drain_mon', kind: 'weekly',   dow: 1, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_tue', kind: 'weekly',   dow: 2, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_wed', kind: 'weekly',   dow: 3, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_thu', kind: 'weekly',   dow: 4, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_fri', kind: 'weekly',   dow: 5, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
 ];
 
 async function schedRunIdeaMint(env) {
