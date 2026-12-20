@@ -23526,6 +23526,23 @@ async function pushNotify(env, opts) {
   } catch (e) { return { ok: false, sent: out.sent, failed: out.failed, devices: out.devices, error: String((e && e.message) || e).slice(0, 200) }; }
   return out;
 }
+// PUSH FIRST (queue #225, Phase 1 of 3, Dec 19 2026). Pure decision: should smsGatedSend try a free push before the paid text? Phase 1 = Brett's own
+// messages only (recipient type admin). Ships OFF: Config push_first_enabled must be TRUE. Every gate (switches, opt-out, quiet hours, duplicates) has
+// already run when this is asked, so a message a gate would hold is never pushed early. Texts stay texts for: test mode / redirects (nothing may go
+// anywhere but the test phone), PIN / login / access-code messages (a push shows on a lock screen), and any body that mentions a code or PIN.
+const PUSH_FIRST_NEVER_TYPES = ['tenant_welcome', 'pin', 'pin_reset', 'pin_change', 'login', 'login_code', 'portal_login', 'access_code', 'lockbox', 'door_code', 'otp'];
+const PUSH_FIRST_CODE_WORDS = /\b(pin|passcode|pass code|lockbox|lock box|door code|lock code|access code|login code|verification code|one[- ]time code|code)\b/i;
+function pushFirstDecide(cfg, opts, ctx) {
+  opts = opts || {}; ctx = ctx || {};
+  if (String((cfg && cfg.push_first_enabled) || '').trim().toUpperCase() !== 'TRUE') return { try: false, why: 'push first is switched off' };
+  const who = String((cfg && cfg.push_first_recipients) || 'admin').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+  if (ctx.kind !== 'admin' || who.indexOf('admin') < 0) return { try: false, why: 'recipient type ' + (ctx.kind || '(none)') + ' is not on the push-first list' };
+  if (ctx.testMode || ctx.redirect) return { try: false, why: 'test mode or a redirect is on, so the text goes as a text' };
+  const type = String(opts.message_type || '').toLowerCase();
+  if (PUSH_FIRST_NEVER_TYPES.indexOf(type) >= 0 || /(^|_)(pin|otp|passcode|lockbox)(_|$)/.test(type)) return { try: false, why: 'this message type always goes by text' };
+  if (PUSH_FIRST_CODE_WORDS.test(String(ctx.body || ''))) return { try: false, why: 'the message mentions a code or PIN, so it goes by text' };
+  return { try: true, why: '' };
+}
 // /push/* routes. A signed-in tenant/owner/vendor (or the admin) only ever sees and changes THEIR OWN devices: the identity comes from the session, never from the request.
 async function pushRoute(env, path, url, body, callerRole, callerSessionId) {
   try {
