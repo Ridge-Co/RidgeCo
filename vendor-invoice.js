@@ -625,7 +625,7 @@ var VendorInvoice = (function () {
     var s = {
       step: 1, wo: wo, type: editing ? String(editing.Bill_Type || 'hourly').toLowerCase() : '', data: null, loadErr: '',
       pickedVisits: null, pickedReceipts: null, estDone: [], flat: '', reason: editing ? String(editing.Increase_Reason || '') : '',
-      skips: {}, skipOpen: '', photoTries: 0, photoCheckFailed: false, description: editing ? String(editing.Invoice_Description || '') : '', notes: editing ? String(editing.Notes || '') : '',
+      skips: {}, skipOpen: '', photoTries: 0, photoCheckFailed: false, description: editing ? ownText(editing.Invoice_Description) : '', notes: editing ? String(editing.Notes || '') : '',
       truckManual: { desc: editing ? String(editing.Truck_Desc || '') : '', amount: editing ? String(parseFloat(editing.Truck_Stock) > 0 ? r2(editing.Truck_Stock) : '') : '' },
       sending: false, result: null, serverMissing: null, msg: ''
     };
