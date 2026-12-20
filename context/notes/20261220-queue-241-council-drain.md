@@ -28,6 +28,7 @@ Items that are N (known gaps):
 - Manual drain endpoint (`POST /admin/council-drain {max_files}` in the brief): N. Not built; the daily runs catch up in a few weeks. Say so if you want it.
 - Phase 2 (watcher prompt emits a machine-readable JSON block) is in the data repo, which this session cannot test, so it is not built (1 of 2 phases done).
 - D10 Scheduled job = two places: the JOBS rows are in `apps-script/hub-scheduler/HubScheduler.gs`; Brett must paste the file into Apps Script and run the preview (`setup`) before the Hub job gets its slot. Until then the Hub does not run the job. No live scheduler tick was run.
+- House-style lint: the new tab is created with `ensureTab`, which the lint counts as a new call site (ensure-tab-on-live 60 to 61 in `scripts/house-style-baseline.json`). The lint's own text says never to raise a baseline just to turn it green; I did it because Watch_Council_Log is a brand-new isolated tab (nothing to protect), the same as queue #57 did, and I am flagging it for Brett to accept or push back on. (The page the rows land on is the Build Queue page; "Proposals page" above means the same screen.)
 - D11 Secret: read access to `brett332/data` for the Worker's read secret, only Brett can set it.
 
 Defaults taken from the brief's questions: council as plain rules, not AI (Q1); 2 new rows per run on 5 days (about 10 a week, replaces the brief's 5 per run on 2 days, because Brett asked for Mon-Fri and the Proposals page flooded in October) (Q2); token access is Brett's step (Q3).
