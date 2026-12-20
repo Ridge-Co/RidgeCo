@@ -23824,6 +23824,7 @@ async function smsGatedSend(env, opts) {
     outcome = sent ? 'sent' : (_o.duplicate ? 'duplicate_suppressed' : (_o.demoBlocked ? 'demo_blocked' : 'failed'));
     const _fin = { Status: _o.status, Delivered_To: sent ? deliveredTo : '', Sent_Date: new Date().toISOString(), Twilio_Message_SID: _o.sid };
     if (!sent) { _fin.Error_Code = _o.errorCode; _fin.Error_Reason = _o.reason; }
+    if (_pfTried) { _fin.Channel = 'sms'; _fin.Gate_Snapshot = gateSnapshot + ' - ' + _pfNote; }   // queue #225: say why a push-first message went by text (only when push-first tried)
     const _sentSaved = await updateMessageQueueRow(env, id, _fin, mqOpts);
     // A permanent Twilio refusal is recorded ONCE as a calm P2 ledger row (the queue row says failed, with the code and the reason); it is never retried.
     if (!sent && _o.permanent && !_o.regionBlocked) await reportFailure(env, { system: 'hub', source: 'worker', where: 'sms_undeliverable', ref: 'Message_Queue ' + id, severity: 'P2', message: 'text not delivered, Twilio error ' + _o.errorCode + ' (Message_Queue row ' + id + ', number ending ' + String(recipientPhone).replace(/\D/g, '').slice(-4) + '): ' + _o.reason });
