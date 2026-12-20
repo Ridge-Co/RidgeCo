@@ -11097,6 +11097,20 @@ function invPickBill(k, billId) {
   loadVendorBillForInvoice(k);   // resets the time picks when the bill actually changes
 }
 
+// Dec 20 2026 (Brett, WO-1308 Oscar Padilla): once per job per page load, ask the Worker to save any vendor Spanish on this job's
+// unsent bills and time entries as [ES]/[EN] (English costs nothing). When something was translated the bill and time sections
+// reload so Brett reads English (original underneath) and the memo box composes English. A miss is said out loud; the invoice
+// preview tries again and warns. Asked once per job per page load (a miss does not re-ask on every refresh).
+var _invEnDone = {};
+function invEnsureEnglish(k, woId) {
+  if (!woId || _invEnDone[woId]) return;
+  _invEnDone[woId] = true;
+  api('POST', '/invoice-text/english', { wo_id: woId }).then(function(r) {
+    if (r && r.translated > 0) { loadVendorBillForInvoice(k); loadInvoiceTime(k); }
+    if (!r || r.error || r.failed) { toast('Vendor text on ' + woId + ' is still in Spanish: ' + ((r && r.error) || 'the translation did not answer') + ' The invoice preview will try again.', 'error'); }
+  }).catch(function(e) { toast('Could not translate the vendor\'s Spanish on ' + woId + ' (' + String((e && e.message) || e).slice(0, 80) + '). The invoice preview will try again.', 'error'); });
+}
+
 function loadVendorBillForInvoice(k) {
   var woId = _invWO[k] || k;
   var el = document.getElementById('inv-vendor-breakdown-' + k);
@@ -11106,6 +11120,7 @@ function loadVendorBillForInvoice(k) {
       el.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read the vendor bills for this job: ' + esc((bills && bills.error) || 'unexpected answer') + ' <button type="button" class="btn small" onclick="loadVendorBillForInvoice(\'' + esc(k) + '\')">Retry</button></div>';
       return;
     }
+    invEnsureEnglish(k, woId);   // Dec 20 2026 (WO-1308): vendor Spanish on this job is saved in English before Brett prices it
     // Whatever the answer, it's now known — the time section stays quiet until it is.
     _invBillLoaded[woId] = true;
     setTimeout(function() { hubTimeRenderNextStep(woId); }, 0);
@@ -11356,8 +11371,15 @@ function invComposeMemo(billId, timeEntries, billObj, wo) {
     var d = (isHub ? (e.Start_DateTime || '') : (e.Start_DateTime || e.Created_Date || '')).split('T')[0];
     return d ? (d + ' — ' + inv) : inv;
   }
+  // Dec 20 2026 (WO-1308): mirrors worker.js buildLaborDescription — a visit whose own words ([ES] half) are a whole line of the
+  // bill's own words is already in the bill's description, so it is not repeated.
+  var ownW = function(s) { var t = String(s == null ? '' : s), m = t.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1] : t; };
+  var normT = function(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); };
+  var billLines = {};
+  String(ownW(billObj && billObj.Invoice_Description)).split(/\r?\n/).forEach(function(l) { if (normT(l)) billLines[normT(l)] = 1; });
   safeArray(timeEntries).filter(function(e) {
-    return e && e.Active !== 'FALSE' && String(e.Billed_Bill_ID || '') === billIdStr && entryText(e);
+    return e && e.Active !== 'FALSE' && String(e.Billed_Bill_ID || '') === billIdStr && entryText(e)
+      && !(billDesc && billLines[normT(ownW(e.Invoice_Description))]);
   }).sort(function(a, b) {
     return new Date(a.Start_DateTime || a.Created_Date || 0) - new Date(b.Start_DateTime || b.Created_Date || 0);
   }).forEach(function(e) { parts.push(entryText(e)); });
@@ -12809,7 +12831,7 @@ function renderHubTimeSection(woId, entries, holder) {
     var type  = esc(e.Entry_Type || '');
     var dur   = minToStr(e.Duration_Minutes);
     var note  = esc(e.Notes || '');
-    var invDesc = esc(e.Invoice_Description || '');
+    var invDesc = renderVendorText(e.Invoice_Description || '');   // Dec 20 2026: vendor Spanish shows as English with the original under it
     // "BILLABLE" only ever meant "allowed to be charged", never "will be". Once the hours
     // are inside a bill they say so, because that is the answer to "did logging this do
     // anything" — and until then, saying BILLABLE alone is what made it look like it had.

@@ -15,6 +15,8 @@ var HubInvoiceV2 = (function () {
   'use strict';
   function G(n) { return typeof window !== 'undefined' ? window[n] : undefined; }
   function esc(s) { var f = G('esc'); return typeof f === 'function' ? f(s) : String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  // Dec 20 2026: "[ES] … [EN] …" vendor text -> the English half (failures.html has no renderVendorText).
+  function englishHalf(s) { var t = String(s == null ? '' : s), m = t.match(/\[EN\]\s*([\s\S]*)$/); return (m && m[1].trim()) ? m[1].trim() : t.replace(/^\s*\[ES\]\s*/, ''); }
   function api(m, p, b) { var f = G('api'); return typeof f === 'function' ? Promise.resolve(f(m, p, b)) : Promise.reject(new Error('api() missing')); }
   function toast(m, k) { var f = G('toast'); if (typeof f === 'function') f(m, k); else console.error('[hub-invoice-v2] ' + m); }
   function VI() { return G('VendorInvoice'); }
@@ -62,7 +64,7 @@ var HubInvoiceV2 = (function () {
       (String(bill.Photo_Check_Failed || '').toUpperCase() === 'TRUE' ? '<div style="font-size:13px;margin-top:6px;color:#b42318"><b>Photos were not checked</b> when this invoice was sent (the photo list could not be read).</div>' : '') +
       '<div style="font-size:13px;margin-top:6px">' + esc(String(bill.Bill_Type || '').toLowerCase() === 'flat' ? 'Flat ' + money(bill.Flat_Rate) : (bill.Hours || '0') + ' h = ' + money(bill.Labor_Total)) +
         (r2(bill.Receipts_Reimburse_Total) ? ' · own-money receipts ' + esc(money(bill.Receipts_Reimburse_Total)) : '') + (r2(bill.Truck_Stock) ? ' · truck stock ' + esc(money(bill.Truck_Stock)) : '') + '</div>' +
-      (bill.Invoice_Description ? '<div style="font-size:13px;margin-top:6px;white-space:pre-wrap"><b>What they did:</b> ' + esc(bill.Invoice_Description) + '</div>' : '') +
+      (bill.Invoice_Description ? '<div style="font-size:13px;margin-top:6px;white-space:pre-wrap"><b>What they did:</b> ' + (typeof window.renderVendorText === 'function' ? window.renderVendorText(bill.Invoice_Description) : esc(englishHalf(bill.Invoice_Description))) + '</div>' : '') +
       '<textarea data-hv="note" rows="2" placeholder="Note for the vendor (needed to decline; they read it)" style="width:100%;margin-top:8px;font-size:16px;padding:8px;border:1px solid #dce0e6;border-radius:8px;box-sizing:border-box"></textarea>' +
       '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">' +
         '<button type="button" class="btn" data-hv="approve" style="min-height:44px;flex:1 1 140px;background:#166534;color:#fff">Approve</button>' +

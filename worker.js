@@ -1003,7 +1003,7 @@ const _hubWorkerCore = {
         if (path === '/workorder/notes')          return await appendWONotes(env, body);
         if (path === '/wo-tenant/add')            return await addTenantToWO(env, body);
         if (path === '/wo-tenant/remove')         return await removeTenantFromWO(env, body);
-        if (path === '/time-entry/add')           return await addTimeEntry(env, body);
+        if (path === '/time-entry/add')           return await addTimeEntry(env, await invoiceTextEnglishOnWrite(env, path, body));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
         if (path === '/time-entry/delete')        return await updateRow(env, 'Time_Entries', body.id, { Active: 'FALSE' });
         if (path === '/time-entry/use-notes')     return await useTimeEntryNotes(env, body);
         if (path === '/receipt/add')              return await addReceipt(env, body);
@@ -1113,6 +1113,7 @@ const _hubWorkerCore = {
         if (path === '/wo/triage-preview')        return await woTriagePreview(env, body);   // queue #142, admin only, writes nothing
         if (path === '/invoice/draft-summary')    return await invoiceDraftSummary(env, body);      // queue #266, admin only (in no ROLE_SCOPES list), writes nothing
         if (path === '/invoice/draft-summary/use') return await invoiceDraftSummaryUse(env, body);  // queue #266, admin only, saves Invoice_Description after a tap
+        if (path === '/invoice-text/english')     return await invoiceTextEnglishForWO(env, body);   // Dec 20 2026, admin only (in no ROLE_SCOPES list): vendor Spanish on an unsent job -> [ES]/[EN]
         if (path === '/wo/bid-group/unlink')      return await woBidGroupUnlink(env, body);
         if (path === '/wo/bid-group/cancel')      return await woBidGroupCancel(env, body);
         if (path === '/turnover/start')           return await startTurnoverManual(env, body);
@@ -1178,8 +1179,8 @@ const _hubWorkerCore = {
         if (path === '/log-attachment')           return await logAttachment(env, body);
         if (path === '/upload/intent')            return await uploadIntentRoute(env, body, callerRole, callerSessionId);   // Dec 2 2026: background photo uploads, Phase 1
         if (path === '/upload/attach')            return await uploadAttachRoute(env, body, callerRole, callerSessionId);
-        if (path === '/vendor-bill/add')          return await addVendorBill(env, body);
-        if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, body);     // vendor invoice v2: edit a sent invoice in place
+        if (path === '/vendor-bill/add')          return await addVendorBill(env, await invoiceTextEnglishOnWrite(env, path, body));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
+        if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, await invoiceTextEnglishOnWrite(env, path, body));     // vendor invoice v2: edit a sent invoice in place
         if (path === '/vendor-bill/withdraw')     return await invoiceV2Withdraw(env, body);    // vendor invoice v2: withdraw a declined invoice
         if (path === '/vendor-bill/review')       return await invoiceV2Review(env, body);      // ADMIN-ONLY (in no ROLE_SCOPES list): approve / decline a waiting invoice
         if (path === '/vendor-loan/add')          return await vendorLoanAdd(env, body);
@@ -19379,7 +19380,8 @@ function plausiblyNonEnglish(text) {
   const s = String(text || '');
   if (!s.trim()) return false;
   if (/[áéíóúñüÁÉÍÓÚÑÜ¿¡]/.test(s)) return true;
-  const stop = new Set(['el','la','los','las','de','del','para','con','por','una','un','y','se','que','en','es','hay','muy','pero','como','hacer','trabajo','materiales','instalacion','reparacion','cambiar','pintura','mano','obra','bano','cocina','puerta','ventana','tuberia','agua','luz','piso','pared','techo','lavabo','inodoro','llave','arreglar','limpieza','servicio','cotizacion','incluye','pintar','reemplazar','colocar','poner','quitar','tubo','fuga','falta']);
+  const stop = new Set(['el','la','los','las','de','del','para','con','por','una','un','y','se','que','en','es','hay','muy','pero','como','hacer','trabajo','materiales','instalacion','reparacion','cambiar','pintura','mano','obra','bano','cocina','puerta','ventana','tuberia','agua','luz','piso','pared','techo','lavabo','inodoro','llave','arreglar','limpieza','servicio','cotizacion','incluye','pintar','reemplazar','colocar','poner','quitar','tubo','fuga','falta',
+    'cambio','cambie','cabio','chequeo','chekeo','filtro','filtros','desague','desagues','desugue','aiga','tapado','entapiado','destape','instale','repare','arregle']);   // Dec 20 2026: WO-1308 vendor wording
   const words = s.toLowerCase().match(/[a-z]+/g) || [];
   let hits = 0; for (const w of words) if (stop.has(w)) hits++;
   return hits >= 2 || (words.length <= 3 && hits >= 1);
@@ -19394,6 +19396,96 @@ function englishOnly(text) {
   return s.replace(/^\[ES\]\s*/, '');
 }
 
+// ── Vendor invoice text in English (Dec 20 2026, Brett: "spanish from vendor invoice input is going to produce spanish on the
+// final invoice as evidenced by WO 1308 Oscar Padilla") ─────────────────────────────────────────────────────────────────
+// The customer-facing "what I did" text (bill Invoice_Description / Truck_Desc, time entry Invoice_Description) is stored as
+// "[ES] <vendor's words>\n[EN] <English>": on save (invoiceTextEnglishOnWrite), when Brett opens the job's invoice builder
+// (/invoice-text/english) and on the invoice preview/send (invoiceInputsEnglish persist). Brett reads English with the original
+// beside it (renderVendorText), every invoice builder reads the English half (englishOnly / enOnly), the vendor's v2 portal shows
+// their own words (ownText), and duplicate guards compare the vendor's words (findRecentDuplicate). English text costs nothing:
+// only text that looks Spanish is sent to the model. A translation miss never blocks the vendor; it is reported (P2) and retried.
+
+// The vendor's own words: the [ES] half of tagged text, else the text with a stray leading "[ES]" removed.
+function vendorOriginalText(text) {
+  const s = String(text == null ? '' : text);
+  const m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/);
+  return m ? m[1].trim() : s.replace(/^\s*\[ES\]\s*/, '');
+}
+function tagSpanishEnglish(orig, en) { return '[ES] ' + String(orig).trim() + '\n[EN] ' + String(en).trim(); }
+
+// Spanish -> English for invoice text. A result that is blank, the same text back, or still Spanish counts as a miss (ok stays
+// true for the rest) and is never cached. Temperature 0 + a small per-isolate cache so a double tap stores the same English.
+async function englishForInvoiceTexts(env, texts) {
+  const cache = englishForInvoiceTexts._cache || (englishForInvoiceTexts._cache = new Map());
+  const out = texts.map(t => cache.get(String(t).trim()));
+  const missed = [];
+  const need = texts.map((t, i) => out[i] === undefined ? i : -1).filter(i => i >= 0);
+  if (!need.length) return { ok: true, out, missed };
+  const r = await translateBatchToEnglish(env, need.map(i => texts[i]));
+  if (!r.ok) { need.forEach(i => { out[i] = ''; missed.push(i); }); return { ok: false, out, missed, error: r.error }; }   // cached English still stands
+  need.forEach((i, k) => {
+    const src = String(texts[i]).trim(), en = String(r.out[k] || '').trim();
+    // Still Spanish = 2+ Spanish words in a 4+ word answer; accents and short lines alone never count ("Fixed Y-trap", "José's unit").
+    const stillEs = (en.match(/[A-Za-z]+/g) || []).length > 3 && plausiblyNonEnglish(en.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[¿¡]/g, ''));
+    if (!en || en.toLowerCase() === src.toLowerCase() || stillEs) { out[i] = ''; missed.push(i); return; }
+    out[i] = en;
+    if (cache.size > 300) cache.clear();
+    cache.set(src, en);
+  });
+  return { ok: true, out, missed };
+}
+
+async function invoiceTextEnglishOnWrite(env, path, body) {
+  const fields = { '/time-entry/add': ['invoice_description'], '/vendor-bill/add': ['Invoice_Description', 'Truck_Desc'], '/vendor-bill/replace': ['Invoice_Description', 'Truck_Desc'] }[path];
+  if (!fields || !body || typeof body !== 'object') return body;
+  const slots = [];
+  for (const f of fields) {
+    if (typeof body[f] !== 'string') continue;
+    const orig = vendorOriginalText(body[f]).trim();   // an edit of tagged text starts again from the vendor's own words
+    body[f] = orig;
+    if (orig && plausiblyNonEnglish(orig)) slots.push({ f, orig });
+  }
+  if (!slots.length) return body;
+  let r;
+  try { r = await englishForInvoiceTexts(env, slots.map(s => s.orig)); }
+  catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+  slots.forEach((s, i) => { if (r.out[i]) body[s.f] = tagSpanishEnglish(s.orig, r.out[i]); });
+  if (r.missed && r.missed.length) await softFail(env, 'invoiceTextEnglishOnWrite:' + path, new Error(String(r.error || 'no usable English came back')), { severity: 'P2', source: 'ai', context: r.missed.length + ' vendor invoice text(s) saved in Spanish; the invoice builder and the invoice preview translate them again and warn if they still cannot' });
+  return body;
+}
+
+// POST /invoice-text/english { wo_id } (admin only). The Hub's invoice builder calls this when it opens a job: every live vendor
+// bill and active time entry on the job whose invoice text is still plain Spanish is saved as [ES]/[EN]. Rows on a bill that is
+// already in QuickBooks are left alone (that invoice is out; /qb/repair-invoice is the deliberate way to change it).
+async function invoiceTextEnglishForWO(env, body) {
+  const woId = String((body && body.wo_id) || '').trim();
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  const [bills, entries, irs] = await fetchTabs(env, ['Vendor_Bills', 'Time_Entries', 'Invoice_Review']);
+  const sent = new Set(irs.filter(r => r && r.Active !== 'FALSE' && String(r.WO_ID) === woId && String(r.QB_Invoice_ID || '').trim()).map(r => String(r.Bill_ID || '')));
+  const slots = [];
+  const consider = (tab, row, key) => {
+    const raw = String(row[key] || '');
+    if (!raw.trim() || /\[EN\]/.test(raw)) return;
+    const orig = vendorOriginalText(raw).trim();
+    if (orig && plausiblyNonEnglish(orig)) slots.push({ tab, id: String(row.ID), key, orig });
+  };
+  bills.filter(b => b && b.Active !== 'FALSE' && String(b.WO_ID) === woId && !sent.has(String(b.ID))).forEach(b => { consider('Vendor_Bills', b, 'Invoice_Description'); consider('Vendor_Bills', b, 'Truck_Desc'); });
+  entries.filter(e => e && e.Active !== 'FALSE' && String(e.WO_ID) === woId && !sent.has(String(e.Bill_ID || e.Billed_Bill_ID || '')) ).forEach(e => consider('Time_Entries', e, 'Invoice_Description'));
+  if (!slots.length) return json({ ok: true, translated: 0, failed: 0 });
+  let r;
+  try { r = await englishForInvoiceTexts(env, slots.map(s => s.orig)); }
+  catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+  const saved = [], errors = [];
+  await Promise.all(slots.map(async (s, i) => {
+    if (!r.out[i]) return;
+    try { await updateRowVerified(env, s.tab, s.id, { [s.key]: tagSpanishEnglish(s.orig, r.out[i]) }); saved.push({ tab: s.tab, id: s.id, key: s.key }); }
+    catch (e) { errors.push(s.tab + ' ' + s.id + ': ' + String((e && e.message) || e).slice(0, 120)); }
+  }));
+  const failed = slots.length - saved.length;
+  if (failed) await softFail(env, 'invoiceTextEnglishForWO', new Error((errors.join(' | ') || String(r.error || 'no usable English came back')).slice(0, 400)), { severity: 'P2', ref: woId, source: 'ai', context: failed + ' vendor invoice text(s) on ' + woId + ' are still Spanish; the invoice preview tries again and warns' });
+  return json({ ok: failed === 0, translated: saved.length, failed, saved, error: failed ? 'Some of the vendor\'s Spanish could not be translated right now (' + failed + '). The invoice preview will try again.' : undefined });
+}
+
 // Direct-Anthropic translation. Batch of short strings → same-length array; ok:false on any miss.
 async function translateBatchToEnglish(env, strings) {
   const arr = (strings || []).map(s => String(s == null ? '' : s));
@@ -19404,7 +19496,7 @@ async function translateBatchToEnglish(env, strings) {
   try {
     const ctrl = new AbortController(); timer = setTimeout(() => ctrl.abort(), 20000);
     const prompt = 'Below is a JSON array of short texts a property-maintenance contractor wrote for an estimate. Translate every item that is in Spanish (or any non-English language) into natural, plain English; return items that are already English EXACTLY unchanged. Keep dollar amounts, numbers, addresses, names and units exactly as written. Return ONLY a JSON array of strings, same length and same order, no commentary.\n\n' + JSON.stringify(idx.map(i => arr[i]));
-    const { data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 1500, messages: [{ role: 'user', content: prompt }] }, { signal: ctrl.signal, source: 'translateBatchToEnglish' });
+    const { data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 1500, temperature: 0, messages: [{ role: 'user', content: prompt }] }, { signal: ctrl.signal, source: 'translateBatchToEnglish' });
     const txt = (data && data.content && data.content[0] && data.content[0].text) || '';
     const m = txt.match(/\[[\s\S]*\]/);
     const parsed = m ? JSON.parse(m[0]) : null;
@@ -38431,7 +38523,9 @@ async function findRecentDuplicate(env, tab, signature, windowSeconds, match) {
     for (let i = rows.length - 1; i >= 0; i--) {   // newest first — duplicates are recent
       const r = rows[i];
       if (!r || r.Active === 'FALSE') continue;
-      if (!keys.every(k => String(r[k] === undefined || r[k] === null ? '' : r[k]) === String(signature[k] === undefined || signature[k] === null ? '' : signature[k]))) continue;
+      // Dec 20 2026: vendor text is stored as "[ES] <words>\n[EN] <English>" (model output), so a field is compared on the vendor's own words.
+      const _own = v => { const s = String(v === undefined || v === null ? '' : v), m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1].trim() : s; };
+      if (!keys.every(k => _own(r[k]) === _own(signature[k]))) continue;
       if (typeof match === 'function' && !match(r)) continue;   // optional extra predicate (Sep 28 2026: estimates compare Line_Items minus desc_en)
       const ts = Date.parse(r.Created_Date || '');
       // An undateable row must NOT count as a duplicate. Getting this backwards meant any
@@ -39277,6 +39371,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return true;
   }
   if (path === '/invoice-review/approve') return !!_b.wo_id && await isTestWO(env, _b.wo_id);
+  if (path === '/invoice-text/english') return !!_b.wo_id && await isTestWO(env, _b.wo_id);   // Dec 20 2026: staging translates only a TEST- work order's rows
   if (path === '/invoice-review/unapprove') {
     if (!_b.id) return false;
     const _ir2 = (await fetchTab(env, 'Invoice_Review')).find(r => String(r.ID) === String(_b.id));
@@ -44279,8 +44374,15 @@ function buildLaborDescription(billRow, timeEntries, wo, env) {
   const parts = [];
   const billDesc = englishOnly((billRow && billRow.Invoice_Description) || '').trim();   // customer-facing = English (Sep 28 2026): [ES]/[EN] tags resolve to the EN half
   if (billDesc) parts.push(billDesc);
+  // Dec 20 2026 (WO-1308): a v2 invoice's description is the vendor's visit texts, one per line (vendor-invoice.js descriptionFrom), so
+  // printing each visit again repeated every sentence on the owner's invoice. A visit whose OWN words (the [ES] half, or the Spanish
+  // kept in memory by invoiceInputsEnglish as _orig_*) are one whole line of the bill's own words is not printed twice.
+  const _own = (row, key) => { const k = '_orig_' + key; if (row && row[k]) return row[k]; const s = String((row && row[key]) || ''), m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1] : s; };
+  const _norm = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const _billLines = new Set(String(_own(billRow, 'Invoice_Description')).split(/\r?\n/).map(_norm).filter(Boolean));
   (Array.isArray(timeEntries) ? timeEntries : [])
     .filter(e => e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId && laborEntryText(e))
+    .filter(e => !(billDesc && _billLines.has(_norm(_own(e, 'Invoice_Description')))))
     .sort((a, b) => new Date(a.Start_DateTime || a.Created_Date || 0) - new Date(b.Start_DateTime || b.Created_Date || 0))
     .forEach(e => parts.push(laborEntryText(e)));
   // Nov 2 2026: the checklist (what was actually done) follows anything the vendor typed, and replaces
@@ -44406,20 +44508,63 @@ async function invoiceDraftSummaryUse(env, body) {
 // time entry is not translated at write time) is replaced by its English translation, in memory
 // only — nothing is written back. [ES]/[EN]-tagged text is resolved by englishOnly() inside the
 // builders themselves. Fails open: a translation miss leaves the original.
-async function invoiceInputsEnglish(env, billRow, timeEntries) {
+// Dec 20 2026 (WO-1308): opts.persist (the single and combined send/preview paths only, never the drift sweep or repair) also SAVES
+// the English onto the bill and its own time entries as "[ES] … [EN] …" when they held plain Spanish. opts.receipts (Brett's own
+// Receipts rows on the invoice) come back translated as `receipts`, and receipt descriptions inside the bill are translated too
+// (both in memory only). Each translated copy keeps the Spanish as _orig_<field> so buildLaborDescription can match visits.
+// `missed` counts text that still looks Spanish after this; the caller shows it as a warning before anything is sent.
+async function invoiceInputsEnglish(env, billRow, timeEntries, opts) {
+  opts = opts || {};
   const bill = Object.assign({}, billRow || {});
   const entries = (Array.isArray(timeEntries) ? timeEntries : []).map(e => Object.assign({}, e));
+  const receiptsOwn = (Array.isArray(opts.receipts) ? opts.receipts : []).map(r => Object.assign({}, r));
+  const billId = String(bill.ID || '').trim();
   const slots = [];
-  const consider = (obj, key) => { const t = englishOnly(obj[key] || ''); if (t.trim() && plausiblyNonEnglish(t)) slots.push({ obj, key, text: t }); };
-  consider(bill, 'Invoice_Description'); consider(bill, 'Truck_Desc');
-  entries.forEach(e => { if (e && e.Active !== 'FALSE') consider(e, 'Invoice_Description'); });
-  if (slots.length) {
-    try {
-      const r = await translateBatchToEnglish(env, slots.map(s => s.text));
-      if (r.ok) slots.forEach((s, i) => { if (r.out[i] && r.out[i].trim()) s.obj[s.key] = r.out[i]; });
-    } catch (_) {}
+  const consider = (obj, key, tab) => {
+    const raw = String(obj[key] || ''), t = englishOnly(raw);
+    if (!t.trim() || !plausiblyNonEnglish(t)) return;
+    slots.push({ obj, key, text: t.trim(), tab: /\[EN\]/.test(raw) ? '' : tab, orig: vendorOriginalText(raw).trim() });
+  };
+  consider(bill, 'Invoice_Description', 'Vendor_Bills'); consider(bill, 'Truck_Desc', 'Vendor_Bills');
+  // Only text that can reach THIS invoice: the bill's own entries, or (no bill) entries not on any bill.
+  entries.forEach(e => { if (e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId) consider(e, 'Invoice_Description', billId ? 'Time_Entries' : ''); });
+  receiptsOwn.forEach(rc => consider(rc, 'Description', ''));
+  let inBill = null;
+  if (String(bill.Receipts_JSON || '').trim()) {
+    try { inBill = JSON.parse(bill.Receipts_JSON); } catch (_) { inBill = null; }   // silent-ok: buildInvoiceLines parses it again and reports an unreadable cell (P1)
+    if (Array.isArray(inBill)) inBill.forEach(rc => { if (rc && typeof rc.desc === 'string') consider(rc, 'desc', ''); });
   }
-  return { billRow: bill, timeEntries: entries };
+  let missed = 0, persisted = 0, error = '';
+  const persistErrors = [];
+  if (slots.length) {
+    let r;
+    try { r = await englishForInvoiceTexts(env, slots.map(s => s.text)); }
+    catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+    if (r.error) error = String(r.error);
+    const writes = [];
+    slots.forEach((s, i) => {
+      const en = r.out[i];
+      if (!en) { missed++; return; }
+      s.obj['_orig_' + s.key] = s.orig;
+      s.obj[s.key] = en;
+      if (opts.persist && s.tab && String(s.obj.ID || '').trim()) writes.push((async () => {
+        try { await updateRowVerified(env, s.tab, s.obj.ID, { [s.key]: tagSpanishEnglish(s.orig, en) }); persisted++; }
+        catch (e) { persistErrors.push(s.tab + ' ' + s.obj.ID + ': ' + String((e && e.message) || e).slice(0, 120)); }
+      })());
+    });
+    await Promise.all(writes);
+    if (Array.isArray(inBill)) bill.Receipts_JSON = JSON.stringify(inBill);
+  }
+  if (persistErrors.length) await softFail(env, 'invoiceInputsEnglish:persist', new Error(persistErrors.join(' | ').slice(0, 400)), { severity: 'P2', source: 'sheets', context: 'the English was used on this invoice but could not be saved onto the row, so the Hub still shows the Spanish' });
+  return { billRow: bill, timeEntries: entries, receipts: receiptsOwn, missed, persisted, error };
+}
+
+// Preview / send warnings for vendor Spanish (single and combined send paths). Nothing is ever sent with Spanish silently: a miss is
+// a ⚠ line in the preview Brett reads before he creates the invoice.
+function invoiceEnglishWarnings(inEn, warnings, label) {
+  const p = label ? label + ': ' : '';
+  if (inEn && inEn.missed) warnings.push('⚠ ' + p + inEn.missed + ' piece' + (inEn.missed === 1 ? '' : 's') + ' of the vendor\'s text still read' + (inEn.missed === 1 ? 's' : '') + ' as Spanish and could not be translated right now' + (inEn.error ? ' (' + String(inEn.error).slice(0, 80) + ')' : '') + '. Preview again in a minute, or type the English on the bill, before creating the invoice.');
+  if (inEn && inEn.persisted) warnings.push('🌐 ' + p + 'The vendor\'s Spanish was translated to English for this invoice (' + inEn.persisted + ' text' + (inEn.persisted === 1 ? '' : 's') + '); the Spanish original is kept on the bill and time entries.');
 }
 
 // Oct 23 2026 (Brett: "split these billable hours into line items. That way it makes more sense"):
@@ -44816,7 +44961,7 @@ async function qbSendStandaloneInvoice(env, body, ctx) {
   }).filter(Boolean);
   if (!invLines.length && custTotal > 0) {
     invLines.push({ DetailType: 'SalesItemLineDetail', Amount: custTotal,
-      Description: (billRow.Invoice_Description || (ir.Vendor_Name + ' — standalone bill')).slice(0, 4000),
+      Description: (englishOnly(billRow.Invoice_Description || '') || (ir.Vendor_Name + ' — standalone bill')).slice(0, 4000),
       SalesItemLineDetail: { ItemRef: itemRef, Qty: 1, UnitPrice: custTotal } });
   }
 
@@ -45671,8 +45816,9 @@ async function qbSendInvoice(env, body) {
       } catch (e) { warnings.push('Could not read the Receipts tab — materials you bought are not itemised on this invoice.'); }
     }
 
-    const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries);
-    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries, env);
+    const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries, { persist: true, receipts: ownReceipts });   // Dec 20 2026 (WO-1308): English for the owner, saved for Brett
+    invoiceEnglishWarnings(_inEn, warnings);
+    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, _inEn.receipts, _inEn.timeEntries, env);
     if (inv.laborAmt < 0) warnings.push('Materials exceed the customer total — labor line is negative; check the bill.');
     // Nov 2 2026: checklist items left off (vendor reason code) or withheld (looked like an access code) are flagged here.
     workDoneWarnings(wo, env).forEach(w => warnings.push(w));
@@ -46259,14 +46405,15 @@ async function qbSendCombinedInvoice(env, ctx) {
         } catch (e) { warnings.push('Could not read the Receipts tab for bill ' + (r.Bill_ID || r.ID) + '.'); }
       }
 
-      const _inEn = await invoiceInputsEnglish(env, billRow, timeEntries);
+      const _inEn = await invoiceInputsEnglish(env, billRow, timeEntries, { persist: true, receipts: ownReceipts });   // Dec 20 2026 (WO-1308)
+      invoiceEnglishWarnings(_inEn, warnings, 'Bill ' + (r.Bill_ID || r.ID));
       // Additional work (Sep 30 2026): a row on an add-on CHILD WO is labelled "Additional work — … — WO <parent>"
       // and carries the parent's WO number. Any other row takes the original path unchanged.
       const _rowWo = ctx.woList ? findWO(ctx.woList, r.WO_ID) : null;
       const _isAddon = !!(_rowWo && String(_rowWo.Type || '') === 'addon' && String(_rowWo.Parent_WO_ID || '').trim() && String(r.WO_ID) !== String(woId));
       const inv = _isAddon
-        ? buildInvoiceLines(Object.assign({}, r, { WO_ID: _rowWo.Parent_WO_ID }), _inEn.billRow, trade, tradeName, _rowWo, null, ownReceipts, _inEn.timeEntries, env)
-        : buildInvoiceLines(r, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries, env);
+        ? buildInvoiceLines(Object.assign({}, r, { WO_ID: _rowWo.Parent_WO_ID }), _inEn.billRow, trade, tradeName, _rowWo, null, _inEn.receipts, _inEn.timeEntries, env)
+        : buildInvoiceLines(r, _inEn.billRow, trade, tradeName, wo, null, _inEn.receipts, _inEn.timeEntries, env);
       if (_isAddon) inv.lines.forEach(l => { l.Description = ('Additional work — ' + l.Description).slice(0, 4000); });
       if (inv.laborAmt < 0) warnings.push(`Bill ${r.Bill_ID || r.ID}: materials exceed its customer total — labor line is negative, check the bill.`);
 
