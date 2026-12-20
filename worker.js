@@ -45816,8 +45816,9 @@ async function qbSendInvoice(env, body) {
       } catch (e) { warnings.push('Could not read the Receipts tab — materials you bought are not itemised on this invoice.'); }
     }
 
-    const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries);
-    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries, env);
+    const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries, { persist: true, receipts: ownReceipts });   // Dec 20 2026 (WO-1308): English for the owner, saved for Brett
+    invoiceEnglishWarnings(_inEn, warnings);
+    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, _inEn.receipts, _inEn.timeEntries, env);
     if (inv.laborAmt < 0) warnings.push('Materials exceed the customer total — labor line is negative; check the bill.');
     // Nov 2 2026: checklist items left off (vendor reason code) or withheld (looked like an access code) are flagged here.
     workDoneWarnings(wo, env).forEach(w => warnings.push(w));
