@@ -15,6 +15,8 @@ var HubInvoiceV2 = (function () {
   'use strict';
   function G(n) { return typeof window !== 'undefined' ? window[n] : undefined; }
   function esc(s) { var f = G('esc'); return typeof f === 'function' ? f(s) : String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  // Dec 20 2026: "[ES] … [EN] …" vendor text -> the English half (failures.html has no renderVendorText).
+  function englishHalf(s) { var t = String(s == null ? '' : s), m = t.match(/\[EN\]\s*([\s\S]*)$/); return (m && m[1].trim()) ? m[1].trim() : t.replace(/^\s*\[ES\]\s*/, ''); }
   function api(m, p, b) { var f = G('api'); return typeof f === 'function' ? Promise.resolve(f(m, p, b)) : Promise.reject(new Error('api() missing')); }
   function toast(m, k) { var f = G('toast'); if (typeof f === 'function') f(m, k); else console.error('[hub-invoice-v2] ' + m); }
   function VI() { return G('VendorInvoice'); }
