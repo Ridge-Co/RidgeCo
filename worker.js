@@ -38432,7 +38432,9 @@ async function findRecentDuplicate(env, tab, signature, windowSeconds, match) {
     for (let i = rows.length - 1; i >= 0; i--) {   // newest first — duplicates are recent
       const r = rows[i];
       if (!r || r.Active === 'FALSE') continue;
-      if (!keys.every(k => String(r[k] === undefined || r[k] === null ? '' : r[k]) === String(signature[k] === undefined || signature[k] === null ? '' : signature[k]))) continue;
+      // Dec 20 2026: vendor text is stored as "[ES] <words>\n[EN] <English>" (model output), so a field is compared on the vendor's own words.
+      const _own = v => { const s = String(v === undefined || v === null ? '' : v), m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1].trim() : s; };
+      if (!keys.every(k => _own(r[k]) === _own(signature[k]))) continue;
       if (typeof match === 'function' && !match(r)) continue;   // optional extra predicate (Sep 28 2026: estimates compare Line_Items minus desc_en)
       const ts = Date.parse(r.Created_Date || '');
       // An undateable row must NOT count as a duplicate. Getting this backwards meant any
