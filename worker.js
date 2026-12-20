@@ -1178,8 +1178,8 @@ const _hubWorkerCore = {
         if (path === '/log-attachment')           return await logAttachment(env, body);
         if (path === '/upload/intent')            return await uploadIntentRoute(env, body, callerRole, callerSessionId);   // Dec 2 2026: background photo uploads, Phase 1
         if (path === '/upload/attach')            return await uploadAttachRoute(env, body, callerRole, callerSessionId);
-        if (path === '/vendor-bill/add')          return await addVendorBill(env, body);
-        if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, body);     // vendor invoice v2: edit a sent invoice in place
+        if (path === '/vendor-bill/add')          return await addVendorBill(env, await invoiceTextEnglishOnWrite(env, path, body));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
+        if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, await invoiceTextEnglishOnWrite(env, path, body));     // vendor invoice v2: edit a sent invoice in place
         if (path === '/vendor-bill/withdraw')     return await invoiceV2Withdraw(env, body);    // vendor invoice v2: withdraw a declined invoice
         if (path === '/vendor-bill/review')       return await invoiceV2Review(env, body);      // ADMIN-ONLY (in no ROLE_SCOPES list): approve / decline a waiting invoice
         if (path === '/vendor-loan/add')          return await vendorLoanAdd(env, body);
