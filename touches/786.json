@@ -2,9 +2,9 @@
  "pr": "786",
  "head_ref": "feat/estimate-job-label",
  "base_ref": "main",
- "base_sha": "9508365ae311fab33f5f2875ea283891debc5bb8",
- "head_sha": "d588fc22dc3cd9fc7fe661b698726dacfe512d27",
- "merge_base": "9508365ae311fab33f5f2875ea283891debc5bb8",
+ "base_sha": "89bc8d8b5c921717bc261cb63ca6a9a3197e6c22",
+ "head_sha": "02ed4b72857216ab6786da4ad924f67493eb91d9",
+ "merge_base": "89bc8d8b5c921717bc261cb63ca6a9a3197e6c22",
  "files": [
   {
    "path": "context/notes/20261218-estimate-job-label.md",
@@ -532,6 +532,14 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
+   "number": 794,
+   "head_sha": "b15ff688ce9d218d4d7032c684f555a58a8829a5",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
    "number": 792,
    "head_sha": "5196fe8d3e4dea322727b90fde0b9dc7874cb59c",
    "conflicted_files": [],
@@ -557,5 +565,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-20T18:37:56.864Z"
+ "built_at": "2026-12-20T18:58:01.314Z"
 }
