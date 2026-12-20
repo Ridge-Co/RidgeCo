@@ -44501,20 +44501,63 @@ async function invoiceDraftSummaryUse(env, body) {
 // time entry is not translated at write time) is replaced by its English translation, in memory
 // only — nothing is written back. [ES]/[EN]-tagged text is resolved by englishOnly() inside the
 // builders themselves. Fails open: a translation miss leaves the original.
-async function invoiceInputsEnglish(env, billRow, timeEntries) {
+// Dec 20 2026 (WO-1308): opts.persist (the single and combined send/preview paths only, never the drift sweep or repair) also SAVES
+// the English onto the bill and its own time entries as "[ES] … [EN] …" when they held plain Spanish. opts.receipts (Brett's own
+// Receipts rows on the invoice) come back translated as `receipts`, and receipt descriptions inside the bill are translated too
+// (both in memory only). Each translated copy keeps the Spanish as _orig_<field> so buildLaborDescription can match visits.
+// `missed` counts text that still looks Spanish after this; the caller shows it as a warning before anything is sent.
+async function invoiceInputsEnglish(env, billRow, timeEntries, opts) {
+  opts = opts || {};
   const bill = Object.assign({}, billRow || {});
   const entries = (Array.isArray(timeEntries) ? timeEntries : []).map(e => Object.assign({}, e));
+  const receiptsOwn = (Array.isArray(opts.receipts) ? opts.receipts : []).map(r => Object.assign({}, r));
+  const billId = String(bill.ID || '').trim();
   const slots = [];
-  const consider = (obj, key) => { const t = englishOnly(obj[key] || ''); if (t.trim() && plausiblyNonEnglish(t)) slots.push({ obj, key, text: t }); };
-  consider(bill, 'Invoice_Description'); consider(bill, 'Truck_Desc');
-  entries.forEach(e => { if (e && e.Active !== 'FALSE') consider(e, 'Invoice_Description'); });
-  if (slots.length) {
-    try {
-      const r = await translateBatchToEnglish(env, slots.map(s => s.text));
-      if (r.ok) slots.forEach((s, i) => { if (r.out[i] && r.out[i].trim()) s.obj[s.key] = r.out[i]; });
-    } catch (_) {}
+  const consider = (obj, key, tab) => {
+    const raw = String(obj[key] || ''), t = englishOnly(raw);
+    if (!t.trim() || !plausiblyNonEnglish(t)) return;
+    slots.push({ obj, key, text: t.trim(), tab: /\[EN\]/.test(raw) ? '' : tab, orig: vendorOriginalText(raw).trim() });
+  };
+  consider(bill, 'Invoice_Description', 'Vendor_Bills'); consider(bill, 'Truck_Desc', 'Vendor_Bills');
+  // Only text that can reach THIS invoice: the bill's own entries, or (no bill) entries not on any bill.
+  entries.forEach(e => { if (e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId) consider(e, 'Invoice_Description', billId ? 'Time_Entries' : ''); });
+  receiptsOwn.forEach(rc => consider(rc, 'Description', ''));
+  let inBill = null;
+  if (String(bill.Receipts_JSON || '').trim()) {
+    try { inBill = JSON.parse(bill.Receipts_JSON); } catch (_) { inBill = null; }   // silent-ok: buildInvoiceLines parses it again and reports an unreadable cell (P1)
+    if (Array.isArray(inBill)) inBill.forEach(rc => { if (rc && typeof rc.desc === 'string') consider(rc, 'desc', ''); });
   }
-  return { billRow: bill, timeEntries: entries };
+  let missed = 0, persisted = 0, error = '';
+  const persistErrors = [];
+  if (slots.length) {
+    let r;
+    try { r = await englishForInvoiceTexts(env, slots.map(s => s.text)); }
+    catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+    if (r.error) error = String(r.error);
+    const writes = [];
+    slots.forEach((s, i) => {
+      const en = r.out[i];
+      if (!en) { missed++; return; }
+      s.obj['_orig_' + s.key] = s.orig;
+      s.obj[s.key] = en;
+      if (opts.persist && s.tab && String(s.obj.ID || '').trim()) writes.push((async () => {
+        try { await updateRowVerified(env, s.tab, s.obj.ID, { [s.key]: tagSpanishEnglish(s.orig, en) }); persisted++; }
+        catch (e) { persistErrors.push(s.tab + ' ' + s.obj.ID + ': ' + String((e && e.message) || e).slice(0, 120)); }
+      })());
+    });
+    await Promise.all(writes);
+    if (Array.isArray(inBill)) bill.Receipts_JSON = JSON.stringify(inBill);
+  }
+  if (persistErrors.length) await softFail(env, 'invoiceInputsEnglish:persist', new Error(persistErrors.join(' | ').slice(0, 400)), { severity: 'P2', source: 'sheets', context: 'the English was used on this invoice but could not be saved onto the row, so the Hub still shows the Spanish' });
+  return { billRow: bill, timeEntries: entries, receipts: receiptsOwn, missed, persisted, error };
+}
+
+// Preview / send warnings for vendor Spanish (single and combined send paths). Nothing is ever sent with Spanish silently: a miss is
+// a ⚠ line in the preview Brett reads before he creates the invoice.
+function invoiceEnglishWarnings(inEn, warnings, label) {
+  const p = label ? label + ': ' : '';
+  if (inEn && inEn.missed) warnings.push('⚠ ' + p + inEn.missed + ' piece' + (inEn.missed === 1 ? '' : 's') + ' of the vendor\'s text still read' + (inEn.missed === 1 ? 's' : '') + ' as Spanish and could not be translated right now' + (inEn.error ? ' (' + String(inEn.error).slice(0, 80) + ')' : '') + '. Preview again in a minute, or type the English on the bill, before creating the invoice.');
+  if (inEn && inEn.persisted) warnings.push('🌐 ' + p + 'The vendor\'s Spanish was translated to English for this invoice (' + inEn.persisted + ' text' + (inEn.persisted === 1 ? '' : 's') + '); the Spanish original is kept on the bill and time entries.');
 }
 
 // Oct 23 2026 (Brett: "split these billable hours into line items. That way it makes more sense"):
