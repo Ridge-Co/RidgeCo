@@ -44821,7 +44821,7 @@ async function qbSendStandaloneInvoice(env, body, ctx) {
   }).filter(Boolean);
   if (!invLines.length && custTotal > 0) {
     invLines.push({ DetailType: 'SalesItemLineDetail', Amount: custTotal,
-      Description: (billRow.Invoice_Description || (ir.Vendor_Name + ' — standalone bill')).slice(0, 4000),
+      Description: (englishOnly(billRow.Invoice_Description || '') || (ir.Vendor_Name + ' — standalone bill')).slice(0, 4000),
       SalesItemLineDetail: { ItemRef: itemRef, Qty: 1, UnitPrice: custTotal } });
   }
 
