@@ -44374,8 +44374,15 @@ function buildLaborDescription(billRow, timeEntries, wo, env) {
   const parts = [];
   const billDesc = englishOnly((billRow && billRow.Invoice_Description) || '').trim();   // customer-facing = English (Sep 28 2026): [ES]/[EN] tags resolve to the EN half
   if (billDesc) parts.push(billDesc);
+  // Dec 20 2026 (WO-1308): a v2 invoice's description is the vendor's visit texts, one per line (vendor-invoice.js descriptionFrom), so
+  // printing each visit again repeated every sentence on the owner's invoice. A visit whose OWN words (the [ES] half, or the Spanish
+  // kept in memory by invoiceInputsEnglish as _orig_*) are one whole line of the bill's own words is not printed twice.
+  const _own = (row, key) => { const k = '_orig_' + key; if (row && row[k]) return row[k]; const s = String((row && row[key]) || ''), m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1] : s; };
+  const _norm = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const _billLines = new Set(String(_own(billRow, 'Invoice_Description')).split(/\r?\n/).map(_norm).filter(Boolean));
   (Array.isArray(timeEntries) ? timeEntries : [])
     .filter(e => e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId && laborEntryText(e))
+    .filter(e => !(billDesc && _billLines.has(_norm(_own(e, 'Invoice_Description')))))
     .sort((a, b) => new Date(a.Start_DateTime || a.Created_Date || 0) - new Date(b.Start_DateTime || b.Created_Date || 0))
     .forEach(e => parts.push(laborEntryText(e)));
   // Nov 2 2026: the checklist (what was actually done) follows anything the vendor typed, and replaces
