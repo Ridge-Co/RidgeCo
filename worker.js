@@ -28944,12 +28944,28 @@ async function opsQueueRead(env, url) {
     const queue = rows.map(r => ({ ID: r.ID, Title: r.Title, Plain_Impact: r.Plain_Impact || '', Kind: r.Kind || '', Risk_Class: r.Risk_Class || '', Risk_Reason: r.Risk_Reason || '', PR_Number: r.PR_Number || '', Merge_Requested_At: r.Merge_Requested_At, Merge_Result: r.Merge_Result || '', PR_Verdict: r.PR_Verdict || '', stage: r.stage, risk_checked: r.risk_checked }));
     return json({ ok: true, merge_requested: true, count: queue.length, queue });
   }
+  // Queue #64 Phase 0 (Dec 19 2026): the full read is 600 KB+ because every row carries its whole Build_Brief (up to 45,000 characters). A caller that only needs
+  // some rows, or no briefs, says so: ?ids=56,57,64 returns only those rows (any status; ids not found come back in missing_ids, never dropped quietly; over 100 ids = 400),
+  // and brief=0 swaps each Build_Brief for Build_Brief_Chars (its length, a number). With neither parameter the response is exactly what it was.
+  const _qs = (url && url.searchParams) || null;
+  const _noBrief = !!_qs && _qs.get('brief') === '0';
+  const _slim = rs => _noBrief ? rs.map(r => { const o = Object.assign({}, r); o.Build_Brief_Chars = String(r.Build_Brief || '').length; delete o.Build_Brief; return o; }) : rs;
+  const _idsRaw = _qs ? String(_qs.get('ids') || '').trim() : '';
+  if (_idsRaw) {
+    const want = Array.from(new Set(_idsRaw.split(',').map(s => s.trim()).filter(Boolean)));
+    if (want.length > 100) return json({ ok: false, error: 'too_many_ids', message: 'ids takes at most 100 ids; ' + want.length + ' were sent, so nothing was returned.' }, 400);
+    const bad = want.filter(s => !/^[A-Za-z0-9_-]{1,20}$/.test(s));
+    if (bad.length) return json({ ok: false, error: 'bad_ids', message: 'ids must be queue ids like 56,57,64; these are not: ' + bad.slice(0, 5).join(', ') }, 400);
+    const byId = new Map(rows.map(r => [String(r.ID).trim(), r]));
+    const got = want.filter(s => byId.has(s)).map(s => byId.get(s));
+    return json({ ok: true, ids: true, count: got.length, truncated: false, missing_ids: want.filter(s => !byId.has(s)), queue: _slim(got) });
+  }
   // ?all=1 → every row incl. done/dropped (capped 200), so proposals.html can flag a proposal
   // that's already been queued or built instead of re-offering it as fresh. Same read-only data
   // (titles/problems, no money/PII), so the narrow OPS_QUEUE_TOKEN may read it too.
   if (url && url.searchParams && url.searchParams.get('all') === '1') {
     // Oct 23 2026: a cap that drops rows must say so. `truncated` is true when older rows were left out.
-    return json({ ok: true, all: true, count: rows.length, truncated: rows.length > 400, queue: rows.slice().reverse().slice(0, 400) });
+    return json({ ok: true, all: true, count: rows.length, truncated: rows.length > 400, queue: _slim(rows.slice().reverse().slice(0, 400)) });
   }
   const active = rows.filter(r => r.Status && r.Status !== 'done' && r.Status !== 'dropped');
   // Oct 23 2026 (Brett: "fix the invisible old items issue"): this used to be active.reverse().slice(0, 50), i.e. only
