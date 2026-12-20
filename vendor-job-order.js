@@ -89,7 +89,7 @@ var JobOrder = (function () {
   function hasBill(woId) { return !!(window._vendorBillCache && window._vendorBillCache[woId]); }
   function billNeedsComplete(woId) {
     var w = woById(woId);
-    return !!w && !hasBill(woId) && !isDone(w.Status);
+    return !!w && !w.is_helper && !hasBill(woId) && !isDone(w.Status);   // Dec 18 2026: a helper's invoice has no Complete-first rule
   }
 
   function loadAfter(woId) {
@@ -134,10 +134,11 @@ var JobOrder = (function () {
       if (!amtEl) continue;                                   // row was removed
       receipts.push({ n: i, amount: parseFloat(amtEl.value) || 0, pay: (window._receiptPay || {})[i], hasImage: !!(window._uploadedPhotos || {})[i] });
     }
+    var helper = !!(w && w.is_helper);   // Dec 18 2026: a helper's invoice has no Complete-first or photo rule (the Worker agrees)
     return {
-      jobDone: !w || hasBill(woId) || isDone(w.Status),
+      jobDone: !w || helper || hasBill(woId) || isDone(w.Status),
       afterPhotos: _after[woId] === undefined ? null : _after[woId],
-      afterSkipped: isSkipped(w),
+      afterSkipped: helper || isSkipped(w),
       description: (document.getElementById('bill-invdesc') || {}).value || '',
       receipts: receipts
     };
@@ -158,7 +159,7 @@ var JobOrder = (function () {
   // On the collapsed-or-open job card: a Complete job with no invoice yet says so, in red.
   function cardNeeds(woId, idx) {
     var wrap = document.getElementById('bill-summary-' + idx), w = woById(woId);
-    if (!wrap || !w || w.Status !== 'Complete' || hasBill(woId)) return;
+    if (!wrap || !w || w.is_helper || w.Status !== 'Complete' || hasBill(woId)) return;
     loadAfter(woId).then(function (n) {
       if (hasBill(woId) || w.Status !== 'Complete') return;
       var list = [{ key: 'invoice' }];

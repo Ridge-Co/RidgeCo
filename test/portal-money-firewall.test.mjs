@@ -109,4 +109,15 @@ console.log(`portal-money-firewall: ${n}/${n} passing`);
   const v = scrubPortalMoney([bill], 'vendor').data[0];
   ok(v.Labor_Total === 300 && v.invoice_number === 'V-77' && !('Markup' in v) && !('Profit' in v) && !('Customer_Total' in v) && !('Processing_Fee' in v), 'a vendor bill row keeps the vendor\'s own figures and loses the customer side');
 }
+// ── 7. helper vendors (Dec 18 2026): a HELPER session's copy of a job is an allow-list with no money field in it ─────
+{
+  const H = new Function('WOStatus', [src.slice(src.indexOf('const HELPER_JOB_FIELDS'), src.indexOf('];', src.indexOf('const HELPER_JOB_FIELDS')) + 2), grabFn('function helperIdList('), grabFn('function vendorIsHelperOn('), grabFn('function vendorWasHelperOn('),
+    grabFn('function helperJobLockReason('), grabFn('function helperWriteLockReason('), grabFn('function helperJobView(')].join('\n') + '\nreturn { HELPER_JOB_FIELDS, helperJobView };')({ inSet: () => false });
+  for (const k of H.HELPER_JOB_FIELDS) assert.ok(!portalMoneyKeyForbidden(k, 'vendor'), 'HELPER_JOB_FIELDS must hold no vendor-forbidden money key: ' + k);
+  ok(true, 'HELPER_JOB_FIELDS holds no markup / customer price / invoice field');
+  const leaky = { ID: 'WO-1', Description: 'fix', Max_Price: '300', Customer_Charge: '999', Invoice_Memo: 'm', QBO_Invoice_Number: '1801', Vendor_Cost: '200', Markup: '.35', Notes: 'Brett note', tenant_name: 'Tina', tenant_phone: '4105550191', vendor_name: 'Brett', Hourly_Rate: '75', lockboxes: [] };
+  const v = H.helperJobView(leaky, { ID: 'WO-1', Vendor_ID: 'V1', Helper_Vendor_IDs: 'V2' }, 'V2', {});
+  ok(['Max_Price', 'Customer_Charge', 'Invoice_Memo', 'QBO_Invoice_Number', 'Vendor_Cost', 'Markup', 'Notes', 'tenant_name', 'tenant_phone', 'vendor_name', 'Hourly_Rate'].every(k => !(k in v)) && v.is_helper === true, 'a helper copy of a leaky job row carries none of its money, tenant or primary-vendor fields');
+  ok(JSON.stringify(scrubPortalMoney([v], 'vendor').data[0]) === JSON.stringify(v), 'the front-door firewall has nothing left to remove from a helper copy');
+}
 console.log(`portal-money-firewall (with source fixes): ${n} checks`);

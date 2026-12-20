@@ -685,6 +685,7 @@ const _hubWorkerCore = {
         if (path === '/owner-file/view')        return await viewOwnerReceiptFile(env, url, callerRole, callerSessionId);
         if (path === '/selftest/vendor-file-view') return await selfTestVendorFileView(env, url);
         if (path === '/wo-audit')               return await getWOAudit(env, url, callerRole);
+        if (path === '/wo/helpers')             return await woHelpersGet(env, url);   // ADMIN-ONLY (not in ROLE_SCOPES): Dec 18 2026 helper vendors
         if (path === '/wo/bid-group')           return await woBidGroupGet(env, url);
         if (path === '/tenant-by-pin')          return await tenantByPin(env, url);
         if (path === '/demo/slots')             return await demoListSlots(env);   // admin only (in no role scope)
@@ -996,6 +997,8 @@ const _hubWorkerCore = {
         if (path === '/sms-intake/retry-photos')  return await smsIntakeRetryPhotos(env, body);
         if (path === '/intake/delivery-email')    return await deliveryEmailIntake(env, _idEmail ? Object.assign({}, body, { mailbox: _idEmail, mailbox_claimed: String(body && body.mailbox || '').slice(0, 120) }) : body);   // a verified identity replaces whatever mailbox the body claims   // Oct 23 2026: store delivery emails (INTAKE_TOKEN or WORKER_SECRET)
         if (path === '/workorder/update')         return await updateRow(env, 'Work_Orders', body.id, body.fields);
+        if (path === '/wo/helper/add')            return await woHelperAdd(env, body);      // ADMIN-ONLY (not in ROLE_SCOPES): Dec 18 2026 helper vendors
+        if (path === '/wo/helper/remove')         return await woHelperRemove(env, body);   // ADMIN-ONLY
         if (path === '/wo/max-price')             return await setWoMaxPrice(env, body);   // ADMIN-ONLY (not in ROLE_SCOPES): set / clear the vendor max price
         if (path === '/workorder/notes')          return await appendWONotes(env, body);
         if (path === '/wo-tenant/add')            return await addTenantToWO(env, body);
@@ -3631,13 +3634,15 @@ function tenantCanSeeWO(tenant, w) {
   return true;
 }
 
-function attachmentScopeAllows(role, sessionId, wo, tenants, properties) {
+function attachmentScopeAllows(role, sessionId, wo, tenants, properties, helpersOn) {
   if (!wo || !role || !sessionId) return false;
   const sid = String(sessionId);
   if (role === 'vendor') {
     // Assigned vendor only. A voided WO is still theirs: additional-work drafts are stored as voided
     // children and the vendor attaches photos to them before submitting.
-    return String(wo.Vendor_ID || '') !== '' && String(wo.Vendor_ID) === sid;
+    if (String(wo.Vendor_ID || '') !== '' && String(wo.Vendor_ID) === sid) return true;
+    // Helper vendors (Dec 18 2026): only when the caller passes helpersOn (the kill switch), and the caller then hides cost documents.
+    return helpersOn === true && wo.Voided !== 'TRUE' && vendorWasHelperOn(wo, sid);
   }
   if (role === 'tenant') {
     const tenant = (tenants || []).find(t => t.ID === sid && t.Active !== 'FALSE');
@@ -3697,6 +3702,13 @@ async function woKeyedReadDenied(env, path, url, role, sessionId) {
   const [workorders, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
   let wo = findWO(workorders, woId);
   if (attachmentScopeAllows(role, sessionId, wo, tenants, properties)) return null;
+  // Helper vendors (Dec 18 2026): a current or removed helper reads /time-entries, /receipts, /vendor-bills (the router has already
+  // forced vendor_id = the session, so only THEIR rows come back). Estimates, history and nearby jobs stay closed to a helper.
+  if (role === 'vendor' && wo && vendorWasHelperOn(wo, sessionId) && await helperVendorsOn(env)) {
+    if (!HELPER_READ_DENIED_PATHS.includes(path)) return null;
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'wo_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `role=vendor session=${sessionId} wo=${woId} (helper on this job; ${path} is primary-vendor only)` });
+    return json({ error: HELPER_REFUSE_MSG, code: 'helper_not_allowed' }, 403);
+  }
   // Dec 16 2026 (WO-1303): Alex (vendor 2) was refused on his OWN accepted job at 17:19Z; the job row says Vendor_ID 2 and no reassignment is logged.
   // A refusal must never rest on an old copy of the job, so before refusing a vendor, read Work_Orders fresh once and check again. The vendor the
   // guard saw goes into the (internal) telemetry note so a repeat shows exactly what it compared. Costs one Sheets read, only on a refusal.
@@ -3793,9 +3805,240 @@ function vendorOwnsWO(wo, vendorId) {
   const sid = String(vendorId || '');
   return !!wo && sid !== '' && String(wo.Vendor_ID || '') === sid;
 }
-async function vendorWriteDeny(env, path, vendorId, status, error, why) {
+// ── HELPER VENDORS ON A WORK ORDER (Dec 18 2026, Brett; brief claude/helper-vendor-on-work-order-brief-dec18.md) ───────────────
+// Brett is often the primary vendor on a job and brings in another vendor to help. Reassigning texts the owner and tenant and takes
+// his place, so instead a job can carry HELPERS: Work_Orders.Helper_Vendor_IDs (comma list of Vendors.ID, current helpers) and
+// Work_Orders.Helper_Vendor_IDs_Removed (helpers Brett removed; they keep READ access forever, never write).
+// The primary vendor (Vendor_ID) never changes. A helper:
+//   - sees the job in their own portal, built from HELPER_JOB_FIELDS (an ALLOW-list: a column added later never reaches a helper);
+//   - may write ONLY on HELPER_WRITE_PATHS (own hours, receipts, photos, checklist ticks, own bill), always as themselves;
+//   - is refused on everything else (status, schedule, en route, estimate, after-photo skip...) - those can text the owner / tenant;
+//   - loses writes (never reads) once removed, or once the main job is voided, invoiced (QBO_Invoice_Number) or closed out.
+// Config helper_vendors_enabled (blank = on) is the kill switch: FALSE = every route behaves exactly as before this build.
+// vendorOwnsWO is NOT loosened: it still means "primary", other callers rely on that.
+const HELPER_WO_COLUMNS = ['Helper_Vendor_IDs', 'Helper_Vendor_IDs_Removed'];
+const HELPER_WRITE_PATHS = ['/time-entry/add', '/time-entry/delete', '/receipt/add', '/receipt/delete', '/wo/checklist',
+  '/upload-photo', '/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach',
+  '/vendor-bill/add', '/vendor-bill/replace', '/vendor-bill/withdraw'];
+const HELPER_READ_DENIED_PATHS = ['/estimates', '/wo-audit', '/nearby-wos'];
+const HELPER_REFUSE_MSG = 'You are a helper on this job, so only Brett or the main vendor can change this. / Usted es ayudante en este trabajo; solo Brett o el contratista principal pueden cambiar esto.';
+const HELPER_LOCKED_MSG = 'This job is closed for changes. Message Brett if something is wrong. / Este trabajo está cerrado para cambios. Escríbale a Brett si algo está mal.';
+// What a helper's copy of a job may carry. Address / unit, the job text, the checklist and the access info a primary vendor of the
+// JOB's trade would get (enrichWO decides access by wo.Trade and the accept gate). Never: tenant name / phone / email, owner, notes,
+// estimates, max price, any price, the primary vendor's name / bills / hours, Brett's time.
+const HELPER_JOB_FIELDS = ['ID', 'WO_ID', 'Property_ID', 'Unit_ID', 'Trade', 'Room', 'Priority', 'Status', 'Description', 'Description_EN',
+  'Checklist', 'Scheduled_Date', 'Created_Date', 'Completed_Date',
+  'property_address', 'property_city', 'unit_label', 'lockboxes', 'legacy_lockbox', 'access_notes', 'vendor_has_access', 'access_gated'];
+// PURE. '7, 9,7' -> ['7','9'] (trimmed, blanks and repeats dropped, order kept).
+function helperIdList(cell) {
+  const out = [];
+  String(cell == null ? '' : cell).split(',').map(s => s.trim()).forEach(s => { if (s && out.indexOf(s) < 0) out.push(s); });
+  return out;
+}
+// PURE. Kill switch. Blank / missing = ON (Brett: default TRUE once merged). Only an explicit off value turns it off.
+function helperVendorsEnabled(config) {
+  const v = String((config && config.helper_vendors_enabled) == null ? '' : config.helper_vendors_enabled).trim().toUpperCase();
+  return !['FALSE', '0', 'NO', 'OFF'].includes(v);
+}
+async function helperVendorsOn(env) {
+  try { return helperVendorsEnabled(await fetchConfig(env)); }
+  catch (e) { await softFail(env, 'helperVendorsOn:config', e, { severity: 'P1', source: 'read', context: 'helper vendor access was treated as OFF for this request because settings could not be read' }); return false; }
+}
+// PURE. A CURRENT helper on this job (never the primary).
+function vendorIsHelperOn(wo, vendorId) {
+  const sid = String(vendorId == null ? '' : vendorId).trim();
+  if (!wo || !sid || String(wo.Vendor_ID || '') === sid) return false;
+  return helperIdList(wo.Helper_Vendor_IDs).includes(sid);
+}
+// PURE. A current OR removed helper: may READ the job and their own rows on it (access never ends).
+function vendorWasHelperOn(wo, vendorId) {
+  const sid = String(vendorId == null ? '' : vendorId).trim();
+  if (!wo || !sid || String(wo.Vendor_ID || '') === sid) return false;
+  return helperIdList(wo.Helper_Vendor_IDs).includes(sid) || helperIdList(wo.Helper_Vendor_IDs_Removed).includes(sid);
+}
+// PURE. Why the JOB no longer takes helper changes ('' = open). Judged on the job's CURRENT row every time, so a voided customer
+// invoice or a reopened job opens it again. Used for adding a helper too.
+function helperJobLockReason(wo) {
+  if (!wo) return 'not_found';
+  if (String(wo.Voided || '').toUpperCase() === 'TRUE') return 'voided';
+  if (String(wo.QBO_Invoice_Number || '').trim()) return 'invoiced';
+  if (WOStatus.inSet('ADDON_PARENT_BLOCKED', String(wo.Status || '').trim())) return 'closed';
+  return '';
+}
+// PURE. Why THIS helper may not write to this job ('' = may write).
+function helperWriteLockReason(wo, vendorId) {
+  if (!vendorWasHelperOn(wo, vendorId)) return 'not_helper';
+  if (!vendorIsHelperOn(wo, vendorId)) return 'removed';
+  return helperJobLockReason(wo);
+}
+// PURE. Plain words for Brett (Hub) for a lock reason.
+function helperLockText(reason) {
+  return ({ voided: 'this work order is voided', invoiced: 'this work order already has a customer invoice', closed: 'this work order is closed (Invoiced, Paid or Cancelled)', not_found: 'the work order was not found' })[reason] || reason;
+}
+// PURE. A helper may TICK the checklist (done / reason / reason note) but never add, edit, reorder or delete items.
+// Returns { ok, value } with the merged list (the server's items, the helper's ticks) or { ok:false, why }.
+function helperChecklistMerge(currentRaw, submitted) {
+  let cur = currentRaw, sub = submitted;
+  try { if (typeof cur === 'string') cur = cur.trim() ? JSON.parse(cur) : []; } catch (e) { return { ok: false, why: 'the saved checklist could not be read' }; }
+  try { if (typeof sub === 'string') sub = sub.trim() ? JSON.parse(sub) : []; } catch (e) { return { ok: false, why: 'the sent checklist could not be read' }; }
+  if (!Array.isArray(cur)) cur = [];
+  if (!Array.isArray(sub)) return { ok: false, why: 'the sent checklist is not a list' };
+  if (sub.length !== cur.length) return { ok: false, why: 'items were added or removed' };
+  const out = [];
+  for (let i = 0; i < cur.length; i++) {
+    const c = cur[i] || {}, s = sub[i] || {};
+    if (String(c.t || '').trim() !== String(s.t || '').trim()) return { ok: false, why: 'item ' + (i + 1) + ' was changed' };
+    const next = Object.assign({}, c);
+    next.done = s.done === true || String(s.done).toLowerCase() === 'true';
+    next.code = String(s.code || '').trim();
+    next.why = String(s.why || '').trim().slice(0, 300);
+    out.push(next);
+  }
+  return { ok: true, value: JSON.stringify(out) };
+}
+// PURE. A helper's copy of an enriched job: only HELPER_JOB_FIELDS, plus the helper flags. "Brett Only" codes are dropped again
+// (enrichWO lets them through when the PRIMARY vendor is Brett's in-house record; that exception is the primary's, not the helper's).
+function helperJobView(enriched, wo, vendorId, opts) {
+  const o = opts || {};
+  const out = {};
+  for (const k of HELPER_JOB_FIELDS) if (enriched && Object.prototype.hasOwnProperty.call(enriched, k)) out[k] = enriched[k];
+  if (Array.isArray(out.lockboxes) && !o.helperInHouse) out.lockboxes = out.lockboxes.filter(lb => !lb || lb.visibility !== 'Brett Only');
+  const lock = helperWriteLockReason(wo, vendorId);
+  out.is_helper = true;
+  out.helper_removed = lock === 'removed';
+  out.helper_locked = lock !== '';
+  out.helper_lock_reason = lock;
+  return out;
+}
+// PURE. Combined spend on a job for Brett's max-price warning: every live bill on the job (primary + helpers + any bill under Brett's
+// own vendor record; declined and voided bills left out) plus Brett's own billable Hub time that is not already inside a bill.
+function helperCombinedTotal(woId, bills, entries) {
+  const id = String(woId);
+  let billsTotal = 0, brettTime = 0;
+  for (const b of bills || []) {
+    if (!b || String(b.WO_ID) !== id || String(b.Active || '').toUpperCase() === 'FALSE') continue;
+    if (String(b.Status || '').trim().toLowerCase() === 'declined') continue;
+    billsTotal += parseFloat(b.Total) || 0;
+  }
+  for (const e of entries || []) {
+    if (!e || String(e.WO_ID) !== id || String(e.Active || '').toUpperCase() === 'FALSE') continue;
+    if (String(e.Role || '') !== 'hub' || String(e.Billable || '').toUpperCase() !== 'TRUE') continue;
+    if (String(e.Bill_ID || '').trim()) continue;   // already counted inside a bill ("Bill my hours")
+    brettTime += parseFloat(e.Billable_Amount) || 0;
+  }
+  const r = n => Math.round(n * 100) / 100;
+  return { bills: r(billsTotal), brett_time: r(brettTime), total: r(billsTotal + brettTime) };
+}
+// PURE. The Hub warning line ('' when not over, or no max price set).
+function helperMaxWarning(combinedTotal, maxPrice) {
+  const max = maxPriceNum(maxPrice);
+  if (!max || !(combinedTotal > max + 0.004)) return '';
+  return 'Combined total ' + maxPriceMoney(combinedTotal) + ' is over the max price ' + maxPriceMoney(max);
+}
+// Is this bill (vendor on this job) a HELPER bill? Read from the job row, never from the request body. Kill switch off = never.
+async function helperBillContext(env, wo, vendorId) {
+  if (!wo || !vendorId || String(wo.Vendor_ID || '') === String(vendorId)) return false;
+  if (!vendorWasHelperOn(wo, vendorId)) return false;
+  return await helperVendorsOn(env);
+}
+
+// GET /wo/helpers?wo_id= - ADMIN ONLY (in no ROLE_SCOPES list). The Hub's Helpers section and the combined max-price warning.
+async function woHelpersGet(env, url) {
+  const woId = String(url.searchParams.get('wo_id') || '').trim();
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  const enabled = await helperVendorsOn(env);
+  const [wos, vendors, bills, entries] = await fetchTabs(env, ['Work_Orders', 'Vendors', 'Vendor_Bills', 'Time_Entries']);
+  const wo = findWO(wos, woId);
+  if (!wo) return json({ error: 'Work order ' + woId + ' not found' }, 404);
+  const vName = v => v ? (v.Name || v.Company || [v.First_Name, v.Last_Name].filter(Boolean).join(' ') || ('Vendor ' + v.ID)) : '';
+  const cur = helperIdList(wo.Helper_Vendor_IDs), removed = helperIdList(wo.Helper_Vendor_IDs_Removed).filter(id => !cur.includes(id));
+  const row = (id, isRemoved) => {
+    const v = vendors.find(x => String(x.ID) === id) || null;
+    const mins = (entries || []).filter(e => String(e.WO_ID) === String(wo.ID) && String(e.Role) === 'vendor' && String(e.Entered_By_ID) === id && String(e.Active || '').toUpperCase() !== 'FALSE').reduce((t, e) => t + (parseFloat(e.Duration_Minutes) || 0), 0);
+    const myBills = (bills || []).filter(b => String(b.WO_ID) === String(wo.ID) && String(b.Vendor_ID) === id && String(b.Active || '').toUpperCase() !== 'FALSE')
+      .map(b => ({ id: String(b.ID), status: String(b.Status || 'submitted'), total: String(b.Total || '') }));
+    return { vendor_id: id, name: v ? vName(v) : ('Vendor ' + id + ' (not found)'), vendor_active: !!v && String(v.Active || '').toUpperCase() !== 'FALSE', removed: isRemoved, hours: Math.round(mins / 60 * 100) / 100, bills: myBills };
+  };
+  const combined = helperCombinedTotal(wo.ID, bills, entries);
+  const primary = vendors.find(x => String(x.ID) === String(wo.Vendor_ID || '')) || null;
+  return json({ ok: true, enabled, wo_id: String(wo.ID), primary_vendor_id: String(wo.Vendor_ID || ''), primary_vendor_name: vName(primary),
+    lock_reason: helperJobLockReason(wo), helpers: cur.map(id => row(id, false)), removed: removed.map(id => row(id, true)),
+    combined_total: combined.total, combined_bills: combined.bills, combined_brett_time: combined.brett_time,
+    max_price: maxPriceNum(wo.Max_Price) || 0, over_max_warning: helperMaxWarning(combined.total, wo.Max_Price) });
+}
+// Re-read the job and confirm both helper columns hold what was written.
+async function helperWriteVerified(env, woId, cur, removed) {
+  const want = { Helper_Vendor_IDs: cur.join(','), Helper_Vendor_IDs_Removed: removed.join(',') };
+  await updateWOFields(env, woId, want);
+  invalidateTabCache('Work_Orders');
+  const back = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!back || String(back.Helper_Vendor_IDs || '') !== want.Helper_Vendor_IDs || String(back.Helper_Vendor_IDs_Removed || '') !== want.Helper_Vendor_IDs_Removed) {
+    throw new Error('the helper list did not save (read back "' + String(back && back.Helper_Vendor_IDs || '') + '" / "' + String(back && back.Helper_Vendor_IDs_Removed || '') + '")');
+  }
+  return back;
+}
+// POST /wo/helper/add { wo_id, vendor_id } - ADMIN ONLY. Never touches Vendor_ID, Status, scheduling or any owner / tenant field.
+// Sends exactly ONE text, to the helper (their language, the vendor template path), and nothing to the owner, tenant or primary vendor.
+async function woHelperAdd(env, body) {
+  const woId = String((body && body.wo_id) || '').trim(), vid = String((body && body.vendor_id) || '').trim();
+  if (!woId || !vid) return json({ error: 'wo_id and vendor_id required' }, 400);
+  if (!(await helperVendorsOn(env))) return json({ error: 'Helper vendors are turned off (Config helper_vendors_enabled). Nothing was changed.', code: 'helpers_off' }, 409);
+  invalidateTabCache('Work_Orders');
+  const [wos, vendors] = await fetchTabs(env, ['Work_Orders', 'Vendors']);
+  const wo = findWO(wos, woId);
+  if (!wo) return json({ error: 'Work order ' + woId + ' not found' }, 404);
+  const v = vendors.find(x => String(x.ID) === vid);
+  if (!v) return json({ error: 'Vendor ' + vid + ' not found' }, 404);
+  if (String(v.Active || '').toUpperCase() === 'FALSE') return json({ error: 'That vendor is inactive. Pick an active vendor.', code: 'vendor_inactive' }, 409);
+  if (String(wo.Vendor_ID || '') === vid) return json({ error: 'That vendor is already the main vendor on this job.', code: 'is_primary' }, 409);
+  const lock = helperJobLockReason(wo);
+  if (lock) return json({ error: 'A helper cannot be added: ' + helperLockText(lock) + '. Nothing was changed.', code: 'wo_locked', reason: lock }, 409);
+  const cur = helperIdList(wo.Helper_Vendor_IDs);
+  if (cur.includes(vid)) return json({ success: true, unchanged: true, wo_id: String(wo.ID), helpers: cur, sms_sent: false });   // adding twice is a no-op: nothing written, nothing sent
+  const removed = helperIdList(wo.Helper_Vendor_IDs_Removed).filter(id => id !== vid);
+  const nextCur = cur.concat([vid]);
+  try { await ensureColumns(env, 'Work_Orders', HELPER_WO_COLUMNS); await helperWriteVerified(env, wo.ID, nextCur, removed); }
+  catch (e) {
+    await softFail(env, 'woHelperAdd:write', e, { severity: 'P1', ref: String(wo.ID), source: 'write', context: 'helper ' + vid + ' was NOT added; no text was sent' });
+    return json({ error: 'The helper was not added (the work order did not save). Nothing was sent. Try again.' }, 500);
+  }
+  const vName = v.Name || v.Company || [v.First_Name, v.Last_Name].filter(Boolean).join(' ') || ('Vendor ' + vid);
+  try { await logWOAudit(env, wo.ID, 'admin', 'admin', 'Helper_Vendor_IDs', cur.join(','), nextCur.join(','), 'Helper added: ' + vName); }
+  catch (e) { await softFail(env, 'woHelperAdd:audit', e, { severity: 'P2', ref: String(wo.ID), source: 'write', context: 'the helper was added but the history line was not written' }); }
+  let sms = { sent: false, reason: 'not attempted' };
+  try { sms = await notifyVendorTemplated(env, 'vendor_helper_added', String(wo.ID), vid, { PortalUrl: vendorPortalLink(String(wo.ID)) }); }
+  catch (e) { sms = { sent: false, error: String((e && e.message) || e) }; }
+  const smsFailed = !(sms && sms.sent);
+  const smsWhy = String((sms && (sms.error || sms.reason || sms.gate_snapshot)) || '').slice(0, 120);   // e.g. "skipped: Silent work order", "Global OFF", quiet hours
+  if (smsFailed) await softFail(env, 'woHelperAdd:sms', new Error(smsWhy || 'text not sent'), { severity: 'P1', ref: String(wo.ID), source: 'send', context: 'helper ' + vid + ' was added to ' + wo.ID + ' but was NOT texted the portal link; it is not retried' });
+  return json({ success: true, wo_id: String(wo.ID), helpers: nextCur, sms_sent: !smsFailed, sms_failed: smsFailed,
+    warning: smsFailed ? 'Helper added, but the text did not send' + (smsWhy ? ' (' + smsWhy + ')' : '') + '.' : '' });
+}
+// POST /wo/helper/remove { wo_id, vendor_id } - ADMIN ONLY. Turns off the helper's WRITES; they keep reading the job and their own
+// bills forever. Their rows are never deleted. Sends nothing to anyone.
+async function woHelperRemove(env, body) {
+  const woId = String((body && body.wo_id) || '').trim(), vid = String((body && body.vendor_id) || '').trim();
+  if (!woId || !vid) return json({ error: 'wo_id and vendor_id required' }, 400);
+  if (!(await helperVendorsOn(env))) return json({ error: 'Helper vendors are turned off (Config helper_vendors_enabled). Nothing was changed.', code: 'helpers_off' }, 409);
+  invalidateTabCache('Work_Orders');
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!wo) return json({ error: 'Work order ' + woId + ' not found' }, 404);
+  const cur = helperIdList(wo.Helper_Vendor_IDs);
+  if (!cur.includes(vid)) return json({ success: true, unchanged: true, wo_id: String(wo.ID), helpers: cur });
+  const nextCur = cur.filter(id => id !== vid);
+  const removed = helperIdList(wo.Helper_Vendor_IDs_Removed).filter(id => id !== vid).concat([vid]);
+  try { await ensureColumns(env, 'Work_Orders', HELPER_WO_COLUMNS); await helperWriteVerified(env, wo.ID, nextCur, removed); }
+  catch (e) {
+    await softFail(env, 'woHelperRemove:write', e, { severity: 'P1', ref: String(wo.ID), source: 'write', context: 'helper ' + vid + ' was NOT removed (they can still write)' });
+    return json({ error: 'The helper was not removed (the work order did not save). Try again.' }, 500);
+  }
+  try { await logWOAudit(env, wo.ID, 'admin', 'admin', 'Helper_Vendor_IDs', cur.join(','), nextCur.join(','), 'Helper removed: vendor ' + vid + ' (keeps read-only access)'); }
+  catch (e) { await softFail(env, 'woHelperRemove:audit', e, { severity: 'P2', ref: String(wo.ID), source: 'write', context: 'the helper was removed but the history line was not written' }); }
+  return json({ success: true, wo_id: String(wo.ID), helpers: nextCur, removed });
+}
+async function vendorWriteDeny(env, path, vendorId, status, error, why, extra) {
   await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_write_scope_denied', Skill_Or_Endpoint: path, Success: 'FALSE', Notes: `vendor=${String(vendorId || '')} ${why}`.slice(0, 480) });
-  return json({ error, code: 'vendor_write_scope_denied' }, status);
+  return json(Object.assign({ error, code: 'vendor_write_scope_denied' }, extra || {}), status);
 }
 // Returns a Response when the vendor session may NOT make this write, otherwise null (and the body now carries the session's identity).
 async function vendorWriteScopeDenied(env, path, body, vendorId) {
@@ -3812,15 +4055,42 @@ async function vendorWriteScopeDenied(env, path, body, vendorId) {
     if (!row || String(row.Role || '') !== 'vendor' || String(row[delRule.by] || '') !== sid) {
       return await vendorWriteDeny(env, path, sid, 403, `This ${delRule.what} is not yours, so it was not removed. / Este registro no es suyo, así que no se eliminó.`, `${delRule.tab} id=${id.slice(0, 40)} ${row ? 'belongs to ' + String(row.Role || '?') + ':' + String(row[delRule.by] || '?').slice(0, 40) : 'not found'}`);
     }
+    // Helper vendors (Dec 18 2026): the row is theirs, but on a job where they are a helper whose writes are locked
+    // (removed, or the job is voided / invoiced / closed) nothing is removed. A primary vendor's own rows behave as before.
+    const _rowWo = String(row.WO_ID || '').trim();
+    if (_rowWo) {
+      const _dwo = findWO(await fetchTab(env, 'Work_Orders'), _rowWo);
+      if (_dwo && !vendorOwnsWO(_dwo, sid) && vendorWasHelperOn(_dwo, sid) && await helperVendorsOn(env)) {
+        const _lk = helperWriteLockReason(_dwo, sid);
+        if (_lk) return await vendorWriteDeny(env, path, sid, 403, HELPER_LOCKED_MSG, `helper delete locked (${_lk}) wo=${_rowWo.slice(0, 40)}`, { code: 'helper_locked', reason: _lk });
+      }
+    }
     return null;
   }
   const woId = String(b.wo_id || b.WO_ID || b.wo || '').trim();
+  // Dec 18 2026 (independent review): handlers read body.WO_ID first, this gate read wo_id first, so a body naming TWO different jobs
+  // was checked against one and written to the other. A request may name one work order only; two different ones are refused.
+  { const _named = [b.wo_id, b.WO_ID, b.wo].map(v => String(v == null ? '' : v).trim()).filter(Boolean);
+    if (_named.some(v => v !== woId)) return await vendorWriteDeny(env, path, sid, 400, 'This request named two different work orders, so nothing was saved. Reload the page. / Esta solicitud nombró dos órdenes de trabajo distintas, así que no se guardó nada. Recargue la página.', `conflicting work order ids: ${_named.join(' / ').slice(0, 120)}`, { code: 'wo_id_conflict' }); }
   if (!woId) {
     if (required) return await vendorWriteDeny(env, path, sid, 400, 'wo_id required', 'no work order named');
     return null;                                              // an upload with no job (bill-with-no-job photos): nothing of anyone else's is touched
   }
   if (optional && woId === 'VENDOR-' + sid) return null;      // the vendor's own onboarding documents
-  if (!vendorOwnsWO(findWO(await fetchTab(env, 'Work_Orders'), woId), sid)) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, `wo=${woId.slice(0, 40)}`);
+  const _wwo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+  if (!vendorOwnsWO(_wwo, sid)) {
+    // Helper vendors (Dec 18 2026): a helper may write ONLY on HELPER_WRITE_PATHS, only while not locked, and only as themselves.
+    if (!(_wwo && vendorWasHelperOn(_wwo, sid) && await helperVendorsOn(env))) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, `wo=${woId.slice(0, 40)}`);
+    if (!HELPER_WRITE_PATHS.includes(path)) return await vendorWriteDeny(env, path, sid, 403, HELPER_REFUSE_MSG, `helper may not use ${path} wo=${woId.slice(0, 40)}`, { code: 'helper_not_allowed' });
+    const _lk = helperWriteLockReason(_wwo, sid);
+    if (_lk) return await vendorWriteDeny(env, path, sid, 403, HELPER_LOCKED_MSG, `helper write locked (${_lk}) wo=${woId.slice(0, 40)}`, { code: 'helper_locked', reason: _lk });
+    if (path === '/wo/checklist') {
+      const _m = helperChecklistMerge(_wwo.Checklist, b.checklist);
+      if (!_m.ok) return await vendorWriteDeny(env, path, sid, 403, 'You can tick checklist items, but not add, change or remove them. Nothing was saved. / Puede marcar los puntos de la lista, pero no agregarlos, cambiarlos ni quitarlos. No se guardó nada.', `helper checklist edit refused: ${_m.why} wo=${woId.slice(0, 40)}`, { code: 'helper_checklist_edit' });
+      b.checklist = _m.value;
+      b.updated_by = 'helper vendor ' + sid;
+    }
+  }
   // The identity is the session's, never the client's: no bill "from" another vendor, no status change "as admin".
   if (b.Vendor_ID !== undefined && b.Vendor_ID !== null && b.Vendor_ID !== '' && String(b.Vendor_ID) !== sid) return await vendorWriteDeny(env, path, sid, 403, 'Forbidden', `sent Vendor_ID=${String(b.Vendor_ID).slice(0, 40)}`);
   if (path === '/vendor-bill/add' || path === '/vendor-bill/replace' || path === '/vendor-bill/withdraw') { b.Vendor_ID = sid; if (String(b.Entered_By || '').toLowerCase() === 'hub') delete b.Entered_By; }   // 'hub' is how the Hub marks its own bills (it skips the vendor checklist gate); a vendor session cannot claim it
@@ -3839,10 +4109,11 @@ async function getAttachments(env, url, callerRole, callerSessionId) {
   const rows = attachments.filter(a => { if (a.Active === 'FALSE') return false; if (woId && a.WO_ID === woId) return true; if (invoiceId && a.Invoice_ID === invoiceId) return true; return false; });
   if (!callerRole) return json(rows);   // admin secret / internal token: full access, as before
   const [workorders, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
+  const _helpersOn = callerRole === 'vendor' ? await helperVendorsOn(env) : false;
   const allowedWO = new Map();
   const woAllowed = (id) => {
     if (!id) return false;
-    if (!allowedWO.has(id)) allowedWO.set(id, attachmentScopeAllows(callerRole, callerSessionId, findWO(workorders, id), tenants, properties));
+    if (!allowedWO.has(id)) allowedWO.set(id, attachmentScopeAllows(callerRole, callerSessionId, findWO(workorders, id), tenants, properties, _helpersOn));
     return allowedWO.get(id);
   };
   if (woId && !woAllowed(woId)) {
@@ -3851,6 +4122,9 @@ async function getAttachments(env, url, callerRole, callerSessionId) {
   }
   let visible = rows.filter(a => woAllowed(a.WO_ID));
   if (callerRole === 'tenant') visible = visible.filter(a => !ATTACHMENT_COST_DOC_TYPES.includes(String(a.File_Type || '').toLowerCase()));
+  // Helper vendors (Dec 18 2026): on a job where this vendor is a helper (not the primary), only the job's photos; never a receipt,
+  // bill or invoice file (those are the primary vendor's or Brett's cost documents). Their own receipts come back through /receipts.
+  if (callerRole === 'vendor') visible = visible.filter(a => { const w = findWO(workorders, a.WO_ID); return vendorOwnsWO(w, callerSessionId) || !ATTACHMENT_COST_DOC_TYPES.includes(String(a.File_Type || '').toLowerCase()); });
   // Owner allow-list (Nov 16 2026): photos and receipts only, and only the named columns. Vendor bill / invoice file rows never reach an owner.
   if (callerRole === 'owner') visible = visible.filter(a => OWNER_ATTACHMENT_TYPES.includes(String(a.File_Type || 'photo').toLowerCase())).map(a => ownerPick(a, OWNER_ATTACHMENT_FIELDS));
   return json(scrubPortalMoney(visible, callerRole).data);   // Nov 24 2026: Invoice_ID (the customer invoice) never reaches a vendor or tenant; fixed at the source after the money firewall's P1
@@ -3880,7 +4154,15 @@ async function viewInternalFile(env, url, callerRole, callerSessionId) {
     // Admin secret / internal token (callerRole null) is unchanged. Same generic 404 as "no such file".
     if (callerRole) {
       const [wos, tenants, properties] = await fetchTabs(env, ['Work_Orders', 'Tenants', 'Properties']);
-      if (!attachmentScopeAllows(callerRole, callerSessionId, findWO(wos, woId), tenants, properties)) {
+      const _fwo = findWO(wos, woId);
+      let _fileOk = attachmentScopeAllows(callerRole, callerSessionId, _fwo, tenants, properties, callerRole === 'vendor' ? await helperVendorsOn(env) : false);
+      // Helper vendors (Dec 18 2026): a helper's cost-document file must be their own receipt picture or their own invoice file.
+      if (_fileOk && callerRole === 'vendor' && !vendorOwnsWO(_fwo, callerSessionId) && ATTACHMENT_COST_DOC_TYPES.includes(String(row.File_Type || '').toLowerCase())) {
+        const [_rc, _vb] = await fetchTabs(env, ['Receipts', 'Vendor_Bills']);
+        const _sid = String(callerSessionId);
+        _fileOk = _rc.some(r => String(r.Source_File_ID || '') === fileId && String(r.Added_By_ID || '') === _sid) || _vb.some(b => String(b.Invoice_File_ID || '') === fileId && String(b.Vendor_ID || '') === _sid);
+      }
+      if (!_fileOk) {
         await logTelemetry(env, { Source: 'worker', Job_Type: 'vendor_file_scope_denied', Skill_Or_Endpoint: '/vendor-file/view', Success: 'FALSE', Notes: `role=${callerRole} session=${callerSessionId} wo=${woId} file=${fileId}` });
         return json({ error: 'File not found for this work order' }, 404);
       }
@@ -14805,10 +15087,20 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
   // enrichWO itself rather than trusted from the filter, since that's the one place a leak
   // to another vendor would matter).
   const enriched = wos.map(wo => enrichWO(wo, properties, units, tenants, keys, { tradeAccessDefaults, vendorView: true, vendors, viewingVendorId: vendorId }, masterKeys, masterKeyHolders));
+  // Helper vendors (Dec 18 2026): jobs where this vendor is a helper. Read access never ends (a removed helper still sees the job,
+  // read-only). Built from enrichWO (the JOB's trade and accept gate decide access info; no master key, that is the primary's) and then
+  // cut to HELPER_JOB_FIELDS, so nothing outside the allow-list ever leaves the server for a helper.
+  const vendorRow = vendors.find(v => String(v.ID) === vendorId);
+  const helperFull = [], helperWos = [];
+  if (helperVendorsEnabled(config)) {
+    const _inHouse = String((vendorRow && vendorRow.In_House) || '').toUpperCase() === 'TRUE';
+    workorders.filter(w => w.Voided !== 'TRUE' && String(w.Vendor_ID || '') !== vendorId && vendorWasHelperOn(w, vendorId) && (includeClosed || OPEN_WO_STATUSES.includes(w.Status)))
+      .forEach(w => { const e = enrichWO(w, properties, units, tenants, keys, { tradeAccessDefaults, vendorView: true, vendors }, [], []); helperFull.push(e); helperWos.push({ e, w, inHouse: _inHouse }); });
+  }
   enriched.sort((a, b) => { const pa = PRIORITY_ORDER[a.Priority?.toLowerCase()] ?? 2, pb = PRIORITY_ORDER[b.Priority?.toLowerCase()] ?? 2; return pa !== pb ? pa - pb : (a.property_address||'').localeCompare(b.property_address||''); });
   // Nov 6 2026 (Brett: Cesar's portal showed English job descriptions): the portal translated its buttons but never the job text.
-  const vendorRow = vendors.find(v => String(v.ID) === vendorId);
-  if (vendorWantsSpanish(vendorRow)) await localizeVendorDescriptions(env, vendorRow, enriched);
+  if (vendorWantsSpanish(vendorRow)) await localizeVendorDescriptions(env, vendorRow, enriched.concat(helperFull));
+  helperWos.forEach(h => enriched.push(helperJobView(h.e, h.w, vendorId, { helperInHouse: h.inHouse })));
   const _v2on = invoiceV2Listed(config && config.vendor_invoice_v2, vendorId);   // Dec 1 2026: the per-vendor switch rides on each job (D10); the login response is not touched
   enriched.forEach(w => { w.invoice_v2 = _v2on; });
   // Dec 15 2026 (Brett): the number behind "Message Brett" / "Call Brett" on a v2 job, from Config vendor_contact_sms (blank = the office default).
@@ -15086,6 +15378,7 @@ function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], 
   // and only the vendor portal view (vendorView) keeps it — tenant, owner and shared-link views never carry it.
   if (!opts.vendorView) delete base.Max_Price;
   delete base.Notify_Mode;   // Silent work orders (Nov 30 2026): Brett's switch, never shown to a tenant, owner or vendor
+  delete base.Helper_Vendor_IDs; delete base.Helper_Vendor_IDs_Removed;   // Helper vendors (Dec 18 2026): who helps on a job is Brett's; never on a tenant, owner, shared-link or vendor view
   // After-photo skip (Nov 30 2026): the reason is for Brett and the vendor only; tenant, owner and shared-link views never carry it.
   if (opts.tenantView || opts.ownerView || opts.sharedView) { delete base.After_Photo_Skip; delete base.After_Photo_Skip_Reason; delete base.After_Photo_Skip_At; }
   // Tenants get the full technician contact (name+phone+trade) so they can coordinate
@@ -16031,12 +16324,15 @@ function photoSkipsFromJson(cell) {
 function invoiceV2Check(i) {
   const missing = [], reasons = [];
   const add = (key, extra) => missing.push(Object.assign({ key }, INVOICE_V2_TEXT[key] || {}, extra || {}));
-  if (!i.jobDone) add('complete');
-  if (i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
+  // Helper vendors (Dec 18 2026): a helper's invoice has no Complete-first, checklist or photo rule (photos optional) and no max price.
+  const helper = i.helper === true;
+  if (!helper && !i.jobDone) add('complete');
+  if (!helper && i.openChecklist && i.openChecklist.length) add('checklist', { n: i.openChecklist.length });
   let photoCheckFailed = false, used = [];
   const skips = i.skips || { before: null, after: null, invalid: false };
-  if (skips.invalid) add('skip_invalid');
-  if (i.photos === null || i.photos === undefined) {
+  if (!helper && skips.invalid) add('skip_invalid');
+  if (helper) { /* photos optional for a helper */ }
+  else if (i.photos === null || i.photos === undefined) {
     if (i.photoCheckFailedFlag === true) photoCheckFailed = true; else add('photos_unreadable');
   } else {
     const pr = photoRuleV2(i.photos, skips);
@@ -16058,7 +16354,7 @@ function invoiceV2Check(i) {
     if (i.hasApprovedEstimate && i.estTotal > 0 && parseFloat(i.flat) > i.estTotal + 0.004) reasons.push('raise');
     if ((i.receipts || []).some(r => r.pay === 'reimburse' && r.amount > 0)) reasons.push('own_money_flat');
   }
-  if (i.ceiling > 0 && i.total > i.ceiling + 0.004) reasons.push('ceiling');
+  if (!helper && i.ceiling > 0 && i.total > i.ceiling + 0.004) reasons.push('ceiling');
   const needsReview = reasons.length > 0;
   if (reasons.some(r => r !== 'photos_skipped') && String(i.reason || '').trim().length < 3) add('reason');
   return { ok: missing.length === 0, missing, needsReview, reasons, photoCheckFailed, skips: used };
@@ -16118,6 +16414,9 @@ async function invoiceV2Plan(env, body, replaceBill) {
   const vendor = vendors.find(v => String(v.ID) === vendorId);
   if (!vendor) return { response: invoiceV2Refuse(404, 'vendor_not_found', 'Your vendor record was not found. Message Brett.', 'No se encontró su registro de contratista. Escríbale a Brett.') };
   const selfId = replaceBill ? String(replaceBill.ID) : '';
+  const helper = await helperBillContext(env, wo, vendorId);   // Dec 18 2026: a helper's invoice skips Complete-first, checklist, photos and the max price (read from the job row)
+  // The estimate on the job is the MAIN vendor's. A helper never prices against it (it would leak the estimate and let a second vendor bill it), so a helper bills hourly.
+  if (helper && type === 'flat') return { response: invoiceV2Refuse(422, 'helper_hourly_only', 'As a helper on this job, send an hourly invoice from your Job Log. A flat price is not available to helpers.', 'Como ayudante en este trabajo, envíe una factura por hora desde su Registro del trabajo. El precio fijo no está disponible para ayudantes.') };
   const wantT = parseIdList(body.time_entry_ids), wantR = parseIdList(body.receipt_ids);
   const liveOther = bills.filter(b => String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.ID) !== selfId);
   const takenReceipt = {};
@@ -16166,6 +16465,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     receipts: calc.receiptsJson.map((r, idx) => ({ id: r.id, amount: r.amount, pay: r.pay, hasImage: !!(String(pickR[idx].Source_File_ID || '').trim() || String(pickR[idx].Source_File_URL || '').trim()) })),
     photos, skips: photoSkipsRead(wo, skipIn), photoCheckFailedFlag: body.photo_check_failed === true,
     openChecklist: checklistUnresolvedItems(wo.Checklist, env, wo.ID), jobDone: WOStatus.inSet('DONE_THROUGH_PAID', wo.Status),
+    helper,
   });
   // Brett's own entries (Hub) are never hard-blocked when he says "Save anyway", and he never waits on himself.
   if (!check.ok && !(hub && body.save_anyway === true)) return { response: invoiceV2MissingResponse(check.missing) };
@@ -16184,7 +16484,7 @@ async function invoiceV2Plan(env, body, replaceBill) {
     Photo_Skip_JSON: invoiceV2SkipJson(check.skips), Photo_Check_Failed: check.photoCheckFailed ? 'TRUE' : '',
   };
   ['Vendor_Invoice_No', 'Vendor_Invoice_Date', 'Invoice_File_URL', 'Invoice_File_ID', 'Payment_Method'].forEach(k => { if (body[k]) fields[k] = String(body[k]); });
-  return { fields, timeIds: pickT.map(e => String(e.ID)), receiptIds: pickR.map(r => String(r.ID)), status, check, wo, vendor, bills, hub };
+  return { fields, timeIds: pickT.map(e => String(e.ID)), receiptIds: pickR.map(r => String(r.ID)), status, check, wo, vendor, bills, hub, helper };
 }
 // Re-read Time_Entries and confirm each id carries `billId` (or '' when releasing).
 async function invoiceV2VerifyLinks(env, ids, billId) {
@@ -16242,8 +16542,8 @@ async function invoiceV2Add(env, body) {
     await softFail(env, 'invoiceV2Add:verify', new Error(problem), { severity: 'P1', ref: billId, source: 'write', context: 'a v2 invoice was rolled back (' + (undone ? 'bill voided, hours released' : 'ROLLBACK FAILED') + ')' });
     return invoiceV2Refuse(500, 'save_failed', 'The invoice was not saved. Nothing was billed. Try again.', 'La factura no se guardó. No se cobró nada. Intente de nuevo.');
   }
-  try {   // same as today: sending an invoice moves a not-yet-complete job to Complete (a Hub "Save anyway" can reach here)
-    if (WOStatus.sets.FIELD_OPEN.includes(plan.wo.Status)) await updateWOFields(env, woId, { Status: 'Complete', Completed_Date: plan.wo.Completed_Date || new Date().toISOString().split('T')[0] });
+  try {   // same as today: sending an invoice moves a not-yet-complete job to Complete (a Hub "Save anyway" can reach here). Never a helper's invoice (Dec 18 2026).
+    if (!plan.helper && WOStatus.sets.FIELD_OPEN.includes(plan.wo.Status)) await updateWOFields(env, woId, { Status: 'Complete', Completed_Date: plan.wo.Completed_Date || new Date().toISOString().split('T')[0] });
   } catch (e) { await softFail(env, 'invoiceV2Add:markComplete', e, { severity: 'P1', ref: woId, source: 'write', context: 'the bill saved but the Work Order was not moved to Complete' }); }
   if (plan.status === 'submitted') {   // a bill waiting on Brett is not payable yet, so no QuickBooks match and no "received" email until he approves
     await invoiceV2AfterPayable(env, vendorId, plan.fields, '/vendor-bill/add');
@@ -16367,8 +16667,12 @@ async function addVendorBill(env, body) {
   // same trip charge — so the rest of the bill has to match byte-for-byte before this
   // treats it as a re-submit. An already-reviewed bill never blocks a new one.
   const dupeKey = body.WO_ID || body.wo_id;
+  // Helper vendors (Dec 18 2026): read from the job row, never the body. A helper's bill skips the checklist and max-price gates
+  // (Brett: no Complete-first or checklist gate; max price never blocks a helper, the Hub warns him instead) and never moves the job.
+  let _helperBill = false;
+  if (dupeKey) { try { _helperBill = await helperBillContext(env, findWO(await fetchTab(env, 'Work_Orders'), dupeKey), String(body.Vendor_ID || body.vendor_id || '')); } catch (e) { await softFail(env, 'addVendorBill:helperCheck', e, { severity: 'P1', ref: String(dupeKey), source: 'read', context: 'could not tell whether this bill is a helper bill; the normal gates apply' }); _helperBill = false; } }
   // Nov 2 2026: a vendor (portal or share link; the Hub sends Entered_By 'hub') cannot submit an invoice while checklist items are unresolved.
-  if (dupeKey && String(body.Entered_By || '').toLowerCase() !== 'hub') {
+  if (dupeKey && !_helperBill && String(body.Entered_By || '').toLowerCase() !== 'hub') {
     let _gwo = null;
     try { _gwo = findWO(await fetchTab(env, 'Work_Orders'), dupeKey); } catch (_) { _gwo = null; }
     if (_gwo) { const _gate = await checklistGateResponse(env, _gwo, body.Vendor_ID || body.vendor_id || _gwo.Vendor_ID, 'invoice', body.lang); if (_gate) return _gate; }
@@ -16434,10 +16738,10 @@ async function addVendorBill(env, body) {
       if (created && created.id) await linkTimeEntriesToBill(env, timeIds, String(created.id), body.WO_ID || body.wo_id);
     } catch (e) { await softFail(env, 'addVendorBill:linkHours', e, { severity: 'P1', ref: String(body.WO_ID || body.wo_id || ''), source: 'write', context: 'the bill saved but its hours were not marked spent, so they may be billed again' }); }   // the bill itself is saved, so it is not failed
   }
-  // Automation: entering a bill moves the WO to Complete (if still pre-complete).
+  // Automation: entering a bill moves the WO to Complete (if still pre-complete). Never for a helper's bill (Dec 18 2026).
   try {
     const woKey = body.WO_ID || body.wo_id;
-    if (woKey) {
+    if (woKey && !_helperBill) {
       const wos = await fetchTab(env, 'Work_Orders');
       const wo = findWO(wos, woKey);
       const preComplete = WOStatus.sets.FIELD_OPEN;
@@ -20544,7 +20848,12 @@ async function uploadCallerGuard(env, path, role, sid, recordType, recordId) {
   if (role !== 'vendor') return await uploadDeny(env, path, role, sid, 'role may not use /upload/* yet');
   if (recordType !== 'wo') return await uploadDeny(env, path, role, sid, 'vendors may only upload to a work order, not ' + String(recordType).slice(0, 30));
   const wo = findWO(await fetchTab(env, 'Work_Orders'), String(recordId || ''));
-  if (!vendorOwnsWO(wo, sid)) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, 'wo=' + String(recordId || '').slice(0, 40));
+  if (!vendorOwnsWO(wo, sid)) {
+    // Helper vendors (Dec 18 2026): photos are on the helper's list, while their writes are open.
+    if (!(wo && vendorWasHelperOn(wo, sid) && await helperVendorsOn(env))) return await vendorWriteDeny(env, path, sid, 403, VENDOR_NOT_YOURS_MSG, 'wo=' + String(recordId || '').slice(0, 40));
+    const _lk = helperWriteLockReason(wo, sid);
+    if (_lk) return await vendorWriteDeny(env, path, sid, 403, HELPER_LOCKED_MSG, `helper upload locked (${_lk}) wo=${String(recordId || '').slice(0, 40)}`, { code: 'helper_locked', reason: _lk });
+  }
   return null;
 }
 async function uploadFail(env, path, e, body, status) {
@@ -22665,6 +22974,9 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'vendor_estimate_declined', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO}{TradeNote} at {Location}. Thank you for sending it." },
   // Vendor invoice v2 (Dec 1 2026): ONE text per decision on a waiting invoice. Plain characters, no amounts. Sent in the vendor's language by the one gated sender.
+  // Helper vendors (Dec 18 2026): the ONE text when Brett adds a helper. Goes to the helper only, in their language (the one gated sender). No amounts.
+  { Message_Type: 'vendor_helper_added', Channel: 'sms', Subject: '', Body:
+    "Hi {FirstName}, Ridge Co added you as a helper on work order {WO} at {Location}. Log your hours, photos, receipts and invoice for this job in your portal: {PortalUrl}" },
   { Message_Type: 'vendor_bill_review_approved', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, Ridge Co approved your invoice for work order {WO} at {Location}." },
   { Message_Type: 'vendor_bill_review_declined', Channel: 'sms', Subject: '', Body:
@@ -24629,6 +24941,7 @@ function failQueueItem(r) {
     impact: r.Severity === 'P0' ? 'Urgent: money, texts or scheduled jobs affected.' : 'Important: data integrity or a failing path.',
     tag: 'failure', lens: 'Inward',
     first_step: 'Open Needs Attention, use "Copy for Claude" on this item, find the cause, fix it, add a test that forces this exact failure, and mark it fixed with the PR.',
+    how: failTrim('Not worked out yet: the cause is unknown until Needs Attention ' + r.ID + ' (' + (r.System || 'Hub') + ') is read; the fixer finds it, fixes it and adds a test that forces this failure.', 200),
   };
 }
 // IO. Adds the queue rows (status "proposed", Brett still decides), then stamps the ledger Notes so it is never queued twice.
@@ -28058,7 +28371,31 @@ const JOB_ROUTES = {
   invoice_summary:     'REASON',   // queue #266: customer-facing words on an invoice (pinned to REASON anyway)
 };
 
-// job = { type, tier?, prompt, input?, schema?, maxTokens?, customerFacing?, moneyFacing?, media?, source? }
+// Queue #246 (Dec 2026): ONE fallback call when the first model errors, times out or is rate-limited. Same or higher quality only:
+// REASON falls UP to HARD; HARD falls DOWN to REASON only for jobs that are not customer/money pinned (those fail loudly instead).
+// CHEAP is unchanged (it already escalates to REASON, and that escalation then gets this fallback too: worst case 3 calls). Never Gemini as a fallback.
+const ROUTE_AI_FALLBACKS = { REASON: 'HARD', HARD: 'REASON' };
+const ROUTE_AI_TOTAL_MS_CAP = 100000;   // stop adding calls once a request has used this long, so a Worker request cannot hang
+// Retryable = the provider or the network had a problem. A bad request, bad key or credit pause is NOT retried (it would fail the same way, or hide the credit guard).
+function routeAIRetryable(err) {
+  if (!err) return false;
+  if (err.code === AI_CREDIT_CODE) return false;
+  if (err.code === 'timeout') return true;
+  const st = Number(err.status || 0);
+  if ([408, 429, 500, 502, 503, 504, 529].includes(st)) return true;
+  if (!st && err.network) return true;
+  return false;
+}
+// Kill switch: Config route_ai_fallback_enabled (default TRUE; FALSE restores the old one-model behavior with no deploy). A Config read problem leaves it ON.
+async function routeAIFallbackEnabled(env) {
+  try {
+    const cfg = await fetchConfig(env);
+    const v = cfg && cfg.route_ai_fallback_enabled;
+    return !(v !== undefined && v !== null && String(v).trim().toUpperCase() === 'FALSE');
+  } catch (_) { return true; }   // silent-ok: a failed Config read keeps the safer default (fallback ON); the AI call itself still reports its own errors
+}
+
+// job = { type, tier?, prompt, input?, schema?, maxTokens?, customerFacing?, moneyFacing?, media?, source?, timeoutMs? }
 async function routeAI(env, job) {
   job = job || {};
   const t0 = Date.now();
@@ -28088,6 +28425,26 @@ async function routeAI(env, job) {
     attempt = await routeAICall(env, tier, job);
   }
 
+  // Queue #246: one fallback model when the answer is a provider/network failure (not a bad answer, not a credit pause).
+  let fallbackNote = '', fellBack = false;
+  if (attempt.error && attempt.code !== AI_CREDIT_CODE && routeAIRetryable(attempt) && ROUTE_AI_FALLBACKS[tier] && (Date.now() - t0) < ROUTE_AI_TOTAL_MS_CAP) {
+    const fbTier = ROUTE_AI_FALLBACKS[tier];
+    const goesDown = fbTier === 'REASON' && tier === 'HARD';
+    if (!(goesDown && pinned) && await routeAIFallbackEnabled(env)) {
+      const firstReason = String(attempt.error).slice(0, 120);
+      const firstModel = MODEL_REGISTRY[tier].model;
+      const second = await routeAICall(env, fbTier, job);
+      if (second.error && second.code === AI_CREDIT_CODE) throw new AiCreditPausedError(second.error, { tier: fbTier, job: job.type || '' });
+      fallbackNote = ` fallback_from: ${firstModel} (${firstReason})`;
+      if (second.error) {
+        // Both failed: keep the real story in the error (both reasons) so Needs Attention shows it.
+        attempt = { ...second, error: `${firstReason} | fallback ${MODEL_REGISTRY[fbTier].model}: ${String(second.error).slice(0, 120)}` };
+      } else {
+        attempt = second; tier = fbTier; fellBack = true;
+      }
+    }
+  }
+
   // Oct 16 2026: AI credit paused/exhausted. The pause was already alerted + recorded once (ai_credit_exhausted), so the skipped
   // calls write NO telemetry row each (they would flood the 1000-row grid); the caller gets a typed error and answers in plain words.
   if (attempt.error && attempt.code === AI_CREDIT_CODE) throw new AiCreditPausedError(attempt.error, { tier, job: job.type || '' });
@@ -28114,12 +28471,12 @@ async function routeAI(env, job) {
       Tier_Requested: tier, Model_Used: reg.model, Escalated: escalated ? 'TRUE' : 'FALSE',
       Tokens_In: attempt.tokens_in || 0, Tokens_Out: attempt.tokens_out || 0,
       Est_Cost: estCost.toFixed(6), Latency_ms: ms, Success: attempt.error ? 'FALSE' : 'TRUE',
-      Notes: (attempt.error ? String(attempt.error).slice(0, 200) : (escalated ? `escalated_from_cheap: ${cheapFailReason}` : (pinned ? 'pinned' : ''))) + cacheNote,
+      Notes: (attempt.error ? String(attempt.error).slice(0, 200) : (escalated ? `escalated_from_cheap: ${cheapFailReason}` : (pinned ? 'pinned' : ''))) + fallbackNote + cacheNote,
     });
   } catch (_) { /* telemetry best-effort — never fail the caller's job over a logging miss */ }
 
   if (attempt.error) throw new Error(`routeAI failed at tier ${tier}: ${attempt.error}`);
-  return { result: attempt.text, model_used: reg.model, tier_used: tier, escalated, tokens_in: attempt.tokens_in, tokens_out: attempt.tokens_out, cache_read: cacheRead, cache_write: cacheWrite, ms };
+  return { result: attempt.text, model_used: reg.model, tier_used: tier, escalated, fallback: fellBack, tokens_in: attempt.tokens_in, tokens_out: attempt.tokens_out, cache_read: cacheRead, cache_write: cacheWrite, ms };
 }
 
 async function routeAICall(env, tier, job) {
@@ -28128,8 +28485,20 @@ async function routeAICall(env, tier, job) {
     if (reg.provider === 'gemini') return await callGemini(env, reg.model, job);
     return await callClaude(env, reg.model, job);
   } catch (e) {
-    return { text: '', tokens_in: 0, tokens_out: 0, error: String((e && e.message) || e), code: (e && e.code) || undefined };
+    return { text: '', tokens_in: 0, tokens_out: 0, error: String((e && e.message) || e), code: (e && e.code) || undefined, status: (e && e.status) || undefined, network: !!(e && e.network) };   // queue #246: status + network flag let routeAIRetryable tell an outage from a bad request
   }
+}
+
+// Queue #246: per-call timeout (45 s text, 90 s with a photo/PDF; job.timeoutMs overrides). A timeout becomes an error with code 'timeout'.
+function routeAITimeoutMs(job) { return Number(job && job.timeoutMs) > 0 ? Number(job.timeoutMs) : (job && job.media ? 90000 : 45000); }
+// The signal for one provider call. Workers always have AbortSignal.timeout; a test sandbox without it simply gets no signal.
+function routeAISignal(job) { return (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(routeAITimeoutMs(job)) : undefined; }
+// Wraps one provider fetch so a timeout or a dropped connection throws a typed error instead of hanging or a bare TypeError.
+function routeAIFetchError(e) {
+  if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) { const t = new Error('timed out'); t.code = 'timeout'; return t; }
+  // Only a dropped connection (fetch TypeError) or an unreadable body (HTML error page, SyntaxError) is a network failure; a missing key or the credit pause keeps its own error and is NOT retried.
+  if (e && (e.name === 'TypeError' || e.name === 'SyntaxError')) { const n = new Error('network error: ' + String(e.message || e).slice(0, 120)); n.network = true; return n; }
+  return e;
 }
 
 // Minimal validation: non-empty text, and — if a schema was requested — valid JSON.
@@ -28153,9 +28522,12 @@ async function callGemini(env, model, job) {
   const body = { contents: [{ parts }] };
   if (job.system) body.systemInstruction = { parts: [{ text: String(job.system) }] };
   if (job.schema) body.generationConfig = { responseMimeType: 'application/json' };
-  const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await resp.json();
-  if (!resp.ok) throw new Error(data && data.error && data.error.message || `Gemini ${resp.status}`);
+  let resp, data;
+  try {
+    resp = await fetch(url, { method: 'POST', signal: routeAISignal(job), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    data = await resp.json();
+  } catch (e) { throw routeAIFetchError(e); }
+  if (!resp.ok) { const err = new Error(data && data.error && data.error.message || `Gemini ${resp.status}`); err.status = resp.status; throw err; }
   const text = (data.candidates && data.candidates[0] && data.candidates[0].content &&
                 data.candidates[0].content.parts && data.candidates[0].content.parts[0] && data.candidates[0].content.parts[0].text || '').trim();
   const usage = data.usageMetadata || {};
@@ -28187,8 +28559,11 @@ async function callClaude(env, model, job) {
   const reqBody = { model, max_tokens: job.maxTokens || 1200, messages: [{ role: 'user', content }] };
   if (job.system) reqBody.system = cacheable(job.system) ? [{ type: 'text', text: String(job.system), cache_control: { type: 'ephemeral' } }] : String(job.system);
   // Oct 16 2026: through the ONE guarded call (pause flag checked first; a credit/key error trips it) - see AI-CREDIT-GUARD.
-  const { resp, data } = await anthropicMessages(env, reqBody, { source: job.source || job.type || 'callClaude' });
-  if (!resp.ok) throw new Error(data && data.error && data.error.message || `Claude ${resp.status}`);
+  let resp, data;
+  try {
+    ({ resp, data } = await anthropicMessages(env, reqBody, { source: job.source || job.type || 'callClaude', signal: routeAISignal(job) }));
+  } catch (e) { throw routeAIFetchError(e); }
+  if (!resp.ok) { const err = new Error(data && data.error && data.error.message || `Claude ${resp.status}`); err.status = resp.status; throw err; }
   const text = (data.content && data.content[0] && data.content[0].text || '').trim();
   const usage = data.usage || {};
   // Anthropic's usage.input_tokens EXCLUDES cached tokens, so total prompt tokens = input + cache
@@ -28540,7 +28915,13 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   // Queue v3 (C): Brief_Path = where a brief written outside the queue lives ("project: claude/x.md" or "repo: context/X.md"), stored for dedupe and shown nowhere yet.
   'Brief_Path',
   // Filed_By = who put the row in the queue without Brett approving it ('pr-scout' for PR rows), so a token can never push such a row into the build lane.
-  'Filed_By'];
+  'Filed_By',
+  // How_Line (Dec 18 2026, Build Queue card line 2): one plain sentence, 200 characters at most: what gets built, how it works, and any blocker.
+  // Blank = "How: not worked out yet" on the card. Never invented: a writer that cannot tell says "Not worked out yet: <what is missing>".
+  'How_Line'];
+// The how-line is cut to 200 characters by every writer (the stage route refuses longer text instead). Writers inline the rule because the unit tests
+// lift single functions out of this file. A "Fix:" row from the Failures ledger says the cause is not known yet: its fixer (the row's First_Step) opens the
+// Needs Attention item, finds the cause and fixes it with a test, so nothing more can honestly be said when the row is filed.
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
@@ -28584,7 +28965,8 @@ async function opsApprove(env, body) {
       const _st = String(_m.row.Status || '').toLowerCase();
       if (_st === 'proposed' || _st === 'held') {
         const _rc = queueResolveRisk(it.risk_class || it.riskClass, it).risk;   // Queue v3: blank / AUTO / SAFE = SAFE; GATED stays GATED
-        await updateRow(env, OPS_QUEUE_TAB, _m.row.ID, { Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'), Risk_Class: _rc, Snooze_Until: '', Build_Updated: now });
+        await updateRow(env, OPS_QUEUE_TAB, _m.row.ID, Object.assign({ Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'), Risk_Class: _rc, Snooze_Until: '', Build_Updated: now },
+          (String(it.how || '').trim() && !String(_m.row.How_Line || '').trim()) ? { How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200) } : {}));   // fills a blank how-line, never replaces one
         _m.row.Status = 'greenlit'; promoted++;
       } else already++;
       continue;
@@ -28602,7 +28984,7 @@ async function opsApprove(env, body) {
       Impact: String(it.impact || '').slice(0, 300), Effort: String(it.effort || ''), Tag: String(it.tag || ''),
       First_Step: String(it.action || it.first_step || '').slice(0, 500),
       Review_TS: String((body && body.review_ts) || ''), Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'),
-      Risk_Class: riskClass,
+      Risk_Class: riskClass, How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     });
     queued++;
   }
@@ -28734,7 +29116,7 @@ async function opsQueueUpdate(env, body) {
 // judge() itself already refuses outright if ever handed anything but riskClass 'SAFE' (see its
 // own structural backstop) — so this can never be the accidental path to a GATED change.
 const AGENT_WRITE_FIELD_POLICY = {
-  Ops_Build_Queue: { Status: 'SAFE', Drop_Reason: 'SAFE', Superseded_By: 'SAFE' },
+  Ops_Build_Queue: { Status: 'SAFE', Drop_Reason: 'SAFE', Superseded_By: 'SAFE', How_Line: 'SAFE' },   // How_Line (Dec 18 2026): a close-out may carry the how-line; it is still one line of 200 characters
 };
 // Even within a SAFE-classified field, Status is further restricted: this endpoint can only
 // ever CLOSE an item out (done|dropped), never move it into greenlit/prepared/building/held or
@@ -28763,6 +29145,9 @@ async function agentWrite(env, body) {
     if ((fields.Drop_Reason !== undefined || fields.Superseded_By !== undefined) && String(fields.Status || '').toLowerCase() !== 'dropped') {
       return json({ error: 'Drop_Reason/Superseded_By can only be written alongside Status: dropped' }, 403);
     }
+    if (fields.How_Line !== undefined && (typeof fields.How_Line !== 'string' || fields.How_Line.replace(/\s+/g, ' ').trim().length > 200)) {
+      return json({ error: 'How_Line must be text of 200 characters or fewer' }, 400);
+    }
   }
   if (!reason) return json({ error: 'reason required — judge() needs a factual basis to verify this write' }, 400);
 
@@ -28779,6 +29164,7 @@ async function agentWrite(env, body) {
   }
 
   const writeFields = Object.assign({}, fields);
+  if (typeof writeFields.How_Line === 'string') writeFields.How_Line = writeFields.How_Line.replace(/\s+/g, ' ').trim();   // one line, like every other how-line writer
   const targetTab = tab === 'Ops_Build_Queue' ? OPS_QUEUE_TAB : tab;
   if (tab === 'Ops_Build_Queue') {
     await ensureTab(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
@@ -29112,6 +29498,7 @@ function buildScoutQueueRow(it, now, reviewTs) {
     Requires_Spend: it.requires_spend ? 'TRUE' : 'FALSE',
     Spend_Note: String(it.spend_note || '').slice(0, 300),
     Workaround: String(it.workaround || '').slice(0, 300),
+    How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     // Queue v3 (C): a written brief or a plan waiting on Brett lands at review with its Kind and where the brief lives (shown nowhere yet). Never approved.
     ...(['brief', 'plan'].includes(String(it.kind || '').toLowerCase()) ? { Kind: String(it.kind).toLowerCase(), Plain_Impact: String(it.plain_impact || '').slice(0, 400), Brief_Path: String(it.brief_path || '').trim().slice(0, 300) } : {}),
   };
@@ -29127,7 +29514,7 @@ function buildPrQueueRow(it, now, reviewTs) {
     Impact: imp.slice(0, 300), Plain_Impact: imp, Effort: String(it.effort || ''), Tag: String(it.tag || ''), First_Step: '', Review_TS: reviewTs,
     Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
     Approved_By: '', Filed_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
-    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '',
+    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '', How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
   };
 }
 
@@ -29188,6 +29575,13 @@ async function opsQueueScoutSubmit(env, body) {
   let queued = 0;
   const skipped_duplicates = [], flagged_overlaps = [], recheck_errors = [], queued_items = [];
   let rechecked = 0;
+  // Dec 18 2026: every new row should say how it would be built (card line 2). A row without one is still filed; the answer warns, it never rejects.
+  const warnings = [];
+  const howWarn = (it) => {
+    const h = String((it && it.how) || '').trim(), t = String((it && it.title) || '').slice(0, 80);
+    if (!h) warnings.push('no how line on "' + t + '": send how, one sentence on what gets built and how (or "Not worked out yet: <what is missing>")');
+    else if (h.replace(/\s+/g, ' ').length > 200) warnings.push('how line on "' + t + '" was cut to 200 characters');
+  };
   // Oct 13 2026: the old loop inserted blindly, so every Optimizer round re-proposed ideas that were
   // already queued, dropped or built. Now: read the WHOLE queue (all statuses) first; skip a
   // near-verbatim copy of ANY row (reported back in skipped_duplicates — never silent); insert a
@@ -29206,6 +29600,7 @@ async function opsQueueScoutSubmit(env, body) {
       const hitPr = findQueuePrMatch(it, pool);
       if (hitPr) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: hitPr.row.ID, status: hitPr.row.Status, pr_number: cleanPrNumber(it.pr_number), why: hitPr.why }); continue; }
       const prRow = buildPrQueueRow(it, now, reviewTs);
+      howWarn(it);
       const prRes = await addRow(env, OPS_QUEUE_TAB, prRow);
       if (prRes && typeof prRes.status === 'number' && prRes.status >= 400) throw new Error('queue row for PR #' + prRow.PR_Number + ' could not be saved (HTTP ' + prRes.status + ')');
       pool.push({ ID: 'new-' + queued, Title: prRow.Title, Problem: prRow.Problem, Status: 'done', PR_Number: prRow.PR_Number });
@@ -29217,6 +29612,7 @@ async function opsQueueScoutSubmit(env, body) {
     const same = findQueueMatch(it, pool, 'same');
     if (same) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: same.row.ID, status: same.row.Status, source_task_id: (it && it.source_task_id) ? String(it.source_task_id) : undefined }); continue; }
     const rowObj = buildScoutQueueRow(it, now, reviewTs);
+    howWarn(it);
     // Oct 14 2026: an item pulled from Brett's Google Tasks list (hub-improvements sweep) carries its task id so the
     // queue row and the ledger can always be re-linked; still Status 'proposed' (buildScoutQueueRow hardcodes it).
     if (it && it.source_task_id) { rowObj.Source_Task_ID = String(it.source_task_id).slice(0, 80); rowObj.Approved_By = 'hub-improvements-sweep'; }
@@ -29269,7 +29665,7 @@ async function opsQueueScoutSubmit(env, body) {
       Trigger: String((body && body.trigger) || 'scout_reuse_radar').slice(0, 60), Delivered: 'no',
     });
   } catch (_) { /* history write is best-effort; the queue insert above already succeeded */ }
-  return json({ ok: true, queued, queued_items, skipped_duplicates, flagged_overlaps, rechecked, recheck_errors, shipped_check: shipped.ok ? 'ok' : ('unavailable: ' + shipped.error) });
+  return json({ ok: true, queued, queued_items, skipped_duplicates, flagged_overlaps, rechecked, recheck_errors, warnings, shipped_check: shipped.ok ? 'ok' : ('unavailable: ' + shipped.error) });
 }
 
 // ── Weekly idea mint (queue #242, Dec 4 2026) ─────────────────────────────────────────────────────────────────────────
@@ -29314,6 +29710,7 @@ function ideaMintFixCandidates(ledger, nowMs, max) {
     problem: 'Seen ' + x.count + ' time(s), last ' + x.r.Last_Seen + (x.reopens ? '; reopened ' + x.reopens + 'x' : '') + '. System ' + x.r.System + '. Severity ' + x.r.Severity + '. Needs Attention ID ' + x.r.ID + '.',
     impact: 'Important: a failing path that keeps coming back.',
     tag: 'fix', lens: "fixing what's broken", effort: 'S',
+    how: failTrim('Not worked out yet: the cause is unknown until Needs Attention ' + x.r.ID + ' (' + (x.r.System || 'Hub') + ') is read; the fixer finds it, fixes it and adds a test that forces this failure.', 200),
     first_step: failTrim('Needs Attention item ' + x.r.ID + ' (' + x.r.Where + ': ' + x.r.Message + '): "Copy for Claude", find the cause, fix it with a test.', 300),   // specifics, not the shared boilerplate, so five different fixes never look like copies of each other
     ledger_id: String(x.r.ID),
   }));
@@ -29335,6 +29732,7 @@ function ideaMintAdoptCandidates(items, queueRows, max) {
       problem: failTrim((i.reason || '') + ' [' + (i.license || 'license unknown') + '; health ' + (i.health == null ? '?' : i.health) + ', fit ' + (i.fit == null ? '?' : i.fit) + (i.hosting ? '; ' + i.hosting : '') + ']' + ((i.flags || []).length ? ' Flags: ' + i.flags.join('; ') + '.' : '') + (i.risk ? ' Risk: ' + i.risk : '') + ' ' + (i.url || ''), 590),
       impact: 'Reuse a maintained tool instead of building one.',
       tag: 'adopt', lens: 'adopting more repos', effort: (/^[SML]$/.test(String(i.effort || '')) ? i.effort : 'S'),
+      how: failTrim('Not worked out yet: how ' + i.repo + ' plugs into the Hub is decided after vetting it (license, what it runs) and one trial on a real task.', 200),
       first_step: failTrim('Vet ' + i.repo + ' (license, what it runs), then trial it on one real task: ' + (i.reason || '').slice(0, 120), 300),
     });
     if (out.length >= (max || 8)) break;
@@ -29376,7 +29774,9 @@ function ideaMintParseBuildOn(text) {
   if (!j || typeof j !== 'object') return null;
   const title = String(j.title || '').trim(), step = String(j.first_step || '').trim(), why = String(j.why || '').trim();
   if (title.length < 12 || step.length < 12 || why.length < 12) return null;
-  return { title: failTrim('Build on: ' + title.replace(/^build on:\s*/i, ''), 190), problem: failTrim(why, 590), impact: 'Extends something that just shipped.', tag: 'build-on', lens: 'building on what shipped', effort: 'S', first_step: failTrim(step, 490) };
+  const how = String(j.how || '').trim();
+  return { title: failTrim('Build on: ' + title.replace(/^build on:\s*/i, ''), 190), problem: failTrim(why, 590), impact: 'Extends something that just shipped.', tag: 'build-on', lens: 'building on what shipped', effort: 'S', first_step: failTrim(step, 490),
+    how: how.length >= 12 ? failTrim(how, 200) : 'Not worked out yet: the idea did not say how it would be built.' };
 }
 
 // IO. Reads ledger, queue, radar (private data repo) and merged PR titles, asks the model for the build-on idea, files the five rows. Never throws on a
@@ -29410,7 +29810,7 @@ async function ideaMintRun(env, opts) {
   else {
     try {
       const themes = ideaMintFixCandidates(ledger, nowMs, 5).map(c => c.title).join('; ');
-      const prompt = 'You propose ONE small, safe extension of something the Ridge Co Hub (property-maintenance coordination) shipped this week. PRs merged this week: ' + prTitles.join(' | ') + '. Open failure themes: ' + (themes || 'none') + '. Answer ONLY JSON: {"title":"<=12 words","why":"one or two sentences, plain words","first_step":"one concrete first step"}. No money, texting, login or customer-facing wording changes.';
+      const prompt = 'You propose ONE small, safe extension of something the Ridge Co Hub (property-maintenance coordination) shipped this week. PRs merged this week: ' + prTitles.join(' | ') + '. Open failure themes: ' + (themes || 'none') + '. Answer ONLY JSON: {"title":"<=12 words","why":"one or two sentences, plain words","first_step":"one concrete first step","how":"one sentence, at most 200 characters: what gets built and how it works, naming any blocker; if you cannot tell, write Not worked out yet: and what is missing"}. No money, texting, login or customer-facing wording changes.';
       const a = await routeAI(env, { type: 'idea_mint_buildon', tier: 'REASON', prompt, maxTokens: 400, schema: true, source: 'ideaMintRun' });
       buildOn = ideaMintParseBuildOn(a && a.result); if (!buildOn) buildOnWhy = 'AI answer failed validation';
     } catch (e) { buildOnWhy = aiCreditIsPausedError(e) ? 'AI paused' : 'AI call failed'; if (!aiCreditIsPausedError(e)) errors.push({ step: 'buildon_ai', error: String((e && e.message) || e).slice(0, 200) }); }
@@ -29418,7 +29818,7 @@ async function ideaMintRun(env, opts) {
   if (errors.some(x => x.step === 'radar_read' || x.step === 'ledger_read' || x.step === 'merged_prs_read')) { res.ok = false; res.skipped = 'a read failed, so nothing was filed (see errors)'; return res; }
   const plan = ideaMintPlan({ ledger, radar, buildOn, buildOnWhy }, queue, nowMs);
   if (!plan.ok) { res.skipped = plan.skip; await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': ' + plan.skip, [], errors, true); return res; }
-  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step })) });
+  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step, how: p.how })) });
   let body = null;
   try { body = await out.json(); } catch (e) { errors.push({ step: 'submit_parse', error: 'the queue answer could not be read: ' + String((e && e.message) || e).slice(0, 120) }); }
   if (!body || body.ok !== true || body.queued !== 5) { res.ok = false; errors.push({ step: 'submit', error: 'expected 5 rows filed, got ' + JSON.stringify(body && { queued: body.queued, error: body.error, dup: (body.skipped_duplicates || []).length }) }); await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': FAILED to file five rows', [], errors); return res; }
@@ -29776,7 +30176,7 @@ const QUEUE_BULK_MAX = 40;
 // Queue v3: kind / plain_impact / merge_result / pr_verdict / overlap_verdict can be written by the queue and broker tokens too (they report back what
 // they found); merge_requested is Brett's tap and nobody else's.
 const QUEUE_KINDS = ['proposal', 'brief', 'plan', 'pr', 'switch_on', 'branch'];
-const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict'];
+const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how'];   // how (Dec 18 2026): any caller, like plain_impact
 const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
 const QUEUE_BLOCKED_ON = ['brett', 'build', 'external'];
 // A token (build session) may only move rows that Brett already approved, and never into review / snoozed / dropped: those are his calls.
@@ -30061,6 +30461,12 @@ function queueStagePlan(row, req, ctx) {
     if (typeof r[rk] !== 'string') return bad(400, rk + ' must be text');
     const tv = r[rk].trim().slice(0, (!c.admin && rk === 'merge_result') ? 300 : max);   // the merge helper's plain-words result: 300 characters at most
     if (String(row[col] || '') !== tv) { fields[col] = tv; notes.push(rk + (tv ? ' set' : ' cleared')); }
+  }
+  if (r.how !== undefined) {   // Dec 18 2026: the card's line 2. Refused (not cut) when too long, so the writer knows to shorten it.
+    if (typeof r.how !== 'string') return bad(400, 'how must be text');
+    const hv = r.how.replace(/\s+/g, ' ').trim();
+    if (hv.length > 200) return bad(400, 'how is ' + hv.length + ' characters; keep it to one sentence of 200 or fewer');
+    if (String(row.How_Line || '') !== hv) { fields.How_Line = hv; notes.push(hv ? 'how set' : 'how cleared'); }
   }
   if (r.pr_verdict !== undefined) {
     let pv = r.pr_verdict;
@@ -38968,7 +39374,8 @@ async function hubTestWriteAllowed(env, path, body) {
   }
   const _WO_KEYED = ['/status/preview', '/wo/share-link', '/wo/share-revoke', '/wo/add-note', '/wo/append-description', '/wo/checklist', '/wo/void', '/wo/unvoid', '/wo/after-photo-skip', '/wo/notify-mode',
     '/wo/owner-update', '/wo/set-tenant-visibility', '/wo/admin-update', '/wo/tenant-update-manual', '/workorder/notes', '/log-attachment',
-    '/create-upload-session', '/receipt/add', '/time-entry/add', '/time-entry/use-notes', '/wo-tenant/add', '/wo-tenant/remove', '/vendor-task-request/create'];
+    '/create-upload-session', '/receipt/add', '/time-entry/add', '/time-entry/use-notes', '/wo-tenant/add', '/wo-tenant/remove', '/vendor-task-request/create',
+    '/wo/helper/add', '/wo/helper/remove'];
   if (_WO_KEYED.includes(path)) {
     const woId = _b.wo_id || _b.wo;
     if (woId) { if (!(await isTestWO(env, woId))) return false; }
@@ -40565,7 +40972,8 @@ async function qbSyncPayments(env, body, opts) {
         try {
           const wo = findWO(workorders, r.wo_id);
           const cur = wo ? String(wo.Status || '') : '';
-          if (wo && !WO_DONE.includes(cur)) {
+          // Helper vendors (Dec 18 2026): a HELPER's bill being paid says nothing about the main vendor's, so it never closes the job.
+          if (wo && !WO_DONE.includes(cur) && !(r.vendor_id && vendorWasHelperOn(wo, r.vendor_id))) {
             await updateWOFields(env, r.wo_id, { Status: 'Paid' });
             try { await logWOAudit(env, r.wo_id, 'system-qb', 'system', 'Status', cur, 'Paid',
               'Vendor bill paid in QuickBooks (' + (r.vendor_ref || ('bill ' + r.bill_id)) + ')'); }
@@ -40581,7 +40989,7 @@ async function qbSyncPayments(env, body, opts) {
         try {
           const wo = findWO(workorders, r.wo_id);
           const haveStr = [String((wo && wo.Vendor_Paid_Date) || ''), String(woPaidDateSeen.get(String(r.wo_id)) || '')].sort().pop();
-          if (wo && r.vendor_paid_date > haveStr) {
+          if (wo && r.vendor_paid_date > haveStr && !(r.vendor_id && vendorWasHelperOn(wo, r.vendor_id))) {   // Dec 18 2026: the job's paid date is the MAIN vendor's (it drives their PAID tab), never a helper's
             if (!woPaidDateColReady) { await ensureColumns(env, 'Work_Orders', ['Vendor_Paid_Date']); woPaidDateColReady = true; }
             await updateRowVerified(env, 'Work_Orders', wo.ID, { Vendor_Paid_Date: r.vendor_paid_date });
             woPaidDateSeen.set(String(r.wo_id), r.vendor_paid_date);

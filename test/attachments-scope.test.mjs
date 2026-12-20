@@ -28,7 +28,8 @@ let sheets = {};
 let telemetryShouldFail = false;
 const json = (body, status = 200) => ({ body, status });
 const env = {};
-const factory = new Function('json', 'fetchTab', 'fetchTabs', 'logTelemetry', 'findWO', `
+let helpersOnFlag = true;   // Dec 18 2026: the helper-vendor kill switch (Config helper_vendors_enabled)
+const factory = new Function('json', 'fetchTab', 'fetchTabs', 'logTelemetry', 'findWO', 'getHelpersOn', `
   ${constLine}
   ${ownerConstLines}
   ${grab('function', 'ownerPick')}
@@ -36,6 +37,10 @@ const factory = new Function('json', 'fetchTab', 'fetchTabs', 'logTelemetry', 'f
   ${grab('function', 'isHiddenBidCopy')}
   ${grab('function', 'tenantCanSeeWO')}
   ${grab('function', 'attachmentScopeAllows')}
+  ${grab('function', 'vendorOwnsWO')}
+  ${grab('function', 'helperIdList')}
+  ${grab('function', 'vendorWasHelperOn')}
+  const helperVendorsOn = async () => getHelpersOn();
   ${moneyConstLines}
   ${grab('function', 'portalMoneyKeyForbidden')}
   ${grab('function', 'scrubPortalMoneyDeep')}
@@ -49,6 +54,7 @@ const fns = factory(
   async (_e, tabs) => tabs.map(t => sheets[t] || []),
   async (_e, rec) => { if (telemetryShouldFail) throw new Error('telemetry down'); tel.push(rec); },
   (wos, id) => (id ? wos.find(w => w.ID === id) || null : null),
+  () => helpersOnFlag,
 );
 
 const att = (wo, type, extra = {}) => ({ WO_ID: wo, File_Type: type, File_Name: type + '.jpg', Drive_URL: 'https://d/' + wo + type, Active: 'TRUE', ...extra });

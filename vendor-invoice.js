@@ -646,7 +646,7 @@ var VendorInvoice = (function () {
         call('GET', '/time-entries?wo_id=' + w + '&vendor_id=' + encodeURIComponent(vid)),
         call('GET', '/receipts?wo_id=' + w + '&vendor_id=' + encodeURIComponent(vid)),
         call('GET', '/vendor-bills?wo_id=' + w + '&vendor_id=' + encodeURIComponent(vid)),
-        call('GET', '/estimates?wo_id=' + w)
+        wo.is_helper ? Promise.resolve([]) : call('GET', '/estimates?wo_id=' + w)   // Dec 18 2026: a helper never reads the estimate (the Worker refuses it)
       ]).then(function (r) {
         var names = ['your visits', 'your receipts', 'your invoices', 'the estimate'];
         for (var i = 0; i < 4; i++) if (!Array.isArray(r[i])) throw new Error(tf('Could not load {what}.', { what: T(names[i]) }) + ' ' + serverMsg(r[i], ''));
@@ -676,14 +676,16 @@ var VendorInvoice = (function () {
     function jo() { return E('JobOrder'); }
     function readSkips() { var J = jo(), list = ['before', 'after'].map(function (k) { return s.skips[k]; }).filter(Boolean); return J && J.readPhotoSkips ? J.readPhotoSkips(wo, list) : { before: s.skips.before || null, after: s.skips.after || null, invalid: false }; }
     function photoState() {
+      if (wo.is_helper) return { missing: [], bothSkipped: false };   // Dec 18 2026: photos are optional for a helper (the Worker agrees)
       var p = s.data && s.data.photos;
       if (p === undefined) return { loading: true, missing: [], bothSkipped: false };
       if (p === null) return { unreadable: true, missing: s.photoCheckFailed ? [] : ['photos_unreadable'], bothSkipped: false };
       var J = jo(), rule = J && J.photoRule ? J.photoRule(p, readSkips()) : { missing: [], bothSkipped: false };
       return { missing: rule.missing, bothSkipped: rule.bothSkipped, counts: p };
     }
-    function isDone() { var W = E('WOStatus'); return !W || W.inSet('DONE_THROUGH_PAID', wo.Status); }
-    function openChecklist() { var items = []; try { items = JSON.parse(wo.Checklist || '[]') || []; } catch (e) { items = []; } return items.filter(function (it) { return it && !it.done && !it.code; }).length; }   // silent-ok: an unreadable checklist reads as none here; the server re-checks it before the invoice saves
+    function isDone() { var W = E('WOStatus'); return !!wo.is_helper || !W || W.inSet('DONE_THROUGH_PAID', wo.Status); }   // Dec 18 2026: no Complete-first rule for a helper
+    function openChecklist() { if (wo.is_helper) return 0; return openChecklistAll(); }   // Dec 18 2026: no checklist rule for a helper
+    function openChecklistAll() { var items = []; try { items = JSON.parse(wo.Checklist || '[]') || []; } catch (e) { items = []; } return items.filter(function (it) { return it && !it.done && !it.code; }).length; }   // silent-ok: an unreadable checklist reads as none here; the server re-checks it before the invoice saves
     function picked() {
       var visits = freeVisits(s.data.entries, editing ? editing.ID : '').filter(function (v) { return s.pickedVisits.indexOf(v.id) >= 0; });
       var entries = s.data.entries.filter(function (e) { return visits.some(function (v) { return v.id === String(e.ID); }); });

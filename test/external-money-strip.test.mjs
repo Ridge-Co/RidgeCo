@@ -101,4 +101,13 @@ t('Spanish description filtered too', () => assert.ok(!/\$/.test(stripExternalMo
 t('plain job text untouched', () => assert.strictEqual(stripExternalMoney({ Description: 'Replace air filter.\nCheck smoke detectors.' }, { tenantView: true }).Description, 'Replace air filter.\nCheck smoke detectors.'));
 t('vendor invoice number with no amount is kept', () => assert.strictEqual(stripExternalMoney({ Description: 'Cleaning - Sweet & Neat invoice #9908.' }, { vendorView: true }).Description, 'Cleaning - Sweet & Neat invoice #9908.'));
 
+// Helper vendors (Dec 18 2026): enrichWO (the source of every external copy, and of a helper's copy) strips who helps on a job,
+// and a helper's copy is cut from it by an allow-list that contains no money field.
+t('enrichWO strips the helper columns from every external view', () => assert.ok(/delete base\.Helper_Vendor_IDs; delete base\.Helper_Vendor_IDs_Removed;/.test(grabFn('function enrichWO('))));
+t('helper copy is an allow-list with no money field', () => {
+  const line = wsrc.slice(wsrc.indexOf('const HELPER_JOB_FIELDS'), wsrc.indexOf('];', wsrc.indexOf('const HELPER_JOB_FIELDS')) + 2);
+  assert.ok(!/Max_Price|Customer|Invoice|Vendor_Cost|Markup|Margin|Profit|Rate|Total|Charge|Notes|tenant_|vendor_name|vendor_phone/.test(line), line);
+  assert.ok(/for \(const k of HELPER_JOB_FIELDS\)/.test(grabFn('function helperJobView(')));
+});
+
 console.log(pass + ' passed');
