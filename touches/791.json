@@ -1,0 +1,157 @@
+{
+ "pr": "791",
+ "head_ref": "feat/queue-225-push-first",
+ "base_ref": "main",
+ "base_sha": "8b3e345fb8334eb159de4a764ef003e161cb13f9",
+ "head_sha": "e3560c187d51a63f25638cf0d7d08121288a1840",
+ "merge_base": "8b3e345fb8334eb159de4a764ef003e161cb13f9",
+ "files": [
+  {
+   "path": "context/notes/20261219-queue-225-push-first.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "message-queue.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "channelLabel",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      641,
+      647
+     ]
+    },
+    {
+     "qualified": "rowHtml",
+     "kind": "function",
+     "old_lines": [
+      640,
+      669
+     ],
+     "new_lines": [
+      648,
+      678
+     ]
+    }
+   ]
+  },
+  {
+   "path": "test/push-first.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/sms-cost-d16.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-translation.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "pushFirstDecide",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      23535,
+      23545
+     ]
+    },
+    {
+     "qualified": "smsGatedSend",
+     "kind": "function",
+     "old_lines": [
+      23598,
+      23808
+     ],
+     "new_lines": [
+      23615,
+      23853
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 23761,
+       "end": 23761
+      },
+      {
+       "side": "new",
+       "start": 23779,
+       "end": 23805
+      },
+      {
+       "side": "old",
+       "start": 23782,
+       "end": 23782
+      },
+      {
+       "side": "new",
+       "start": 23827,
+       "end": 23827
+      }
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 22891,
+     "end": 22891
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 790,
+   "head_sha": "a3e13ad3cc96aa121468271bdd93a449e41d538d",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 786,
+   "head_sha": "8c467fe08b62b87072705bd77c63a8e0183c5e31",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 782,
+   "head_sha": "22b970852802d96e288b569ef1280be8ba0898d4",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 781,
+   "head_sha": "8c305750b9d5bad95fecf292e8ce27a914065d4c",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-20T03:45:40.529Z"
+}
