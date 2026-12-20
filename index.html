@@ -12809,7 +12809,7 @@ function renderHubTimeSection(woId, entries, holder) {
     var type  = esc(e.Entry_Type || '');
     var dur   = minToStr(e.Duration_Minutes);
     var note  = esc(e.Notes || '');
-    var invDesc = esc(e.Invoice_Description || '');
+    var invDesc = renderVendorText(e.Invoice_Description || '');   // Dec 20 2026: vendor Spanish shows as English with the original under it
     // "BILLABLE" only ever meant "allowed to be charged", never "will be". Once the hours
     // are inside a bill they say so, because that is the answer to "did logging this do
     // anything" — and until then, saying BILLABLE alone is what made it look like it had.
