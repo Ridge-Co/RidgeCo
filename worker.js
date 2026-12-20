@@ -23776,6 +23776,33 @@ async function smsGatedSend(env, opts) {
     // TWILIO_TEST_MODE stays off, so one feature (the Milam Ridge cleaning scheduler) can be tested live without
     // redirecting every other Hub text. Only a valid, already-normalized phone is accepted; any other value
     // fails the send closed (nothing goes to the real recipient) - never silently falls through to the real phone.
+    // PUSH FIRST (queue #225 Phase 1, ships OFF). Order is fixed: every gate above has passed, THEN push, THEN text. The queue row is already "sending", so a failed
+    // save afterwards can never cause a second send. Push delivered to at least one device = no text. No device / error / no delivery = the text goes exactly as
+    // before, and the row says why. pushFirstDecide is only called when the switch is TRUE, so with it OFF this block changes nothing.
+    let _pfTried = false, _pfNote = '';
+    if (String(cfg.push_first_enabled || '').trim().toUpperCase() === 'TRUE') {
+      const _pf = pushFirstDecide(cfg, opts, { kind, testMode, redirect: _redirect || opts.redirectTo || '', body: messageBody });
+      if (_pf.try) {
+        _pfTried = true;
+        let _pr;
+        try { _pr = await pushNotify(env, { recipient_type: 'admin', recipient_id: 'brett', title: 'Ridge Co', body: messageBody, url: opts.wo_id ? '/?wo=' + encodeURIComponent(opts.wo_id) : '', tag: 'mq-' + id }); }
+        catch (e) { _pr = { ok: false, sent: 0, failed: 0, devices: [], error: String((e && e.message) || e).slice(0, 160) }; }
+        if (_pr && _pr.sent >= 1) {
+          const _pushSaved = await updateMessageQueueRow(env, id, { Status: 'sent', Sent_Date: new Date().toISOString(), Delivered_To: 'push (' + _pr.sent + ' device' + (_pr.sent === 1 ? '' : 's') + ')', Channel: 'push', Gate_Snapshot: gateSnapshot + ' - sent as a free push notification, no text' }, mqOpts);
+          if (opts.wo_id) {
+            try { await logMessageAudit(env, { woId: opts.wo_id, channel: 'push', recipientName, recipientType: kind, messageType: opts.message_type || '', messageBody, originalBody, translatedTo, outcome: 'sent', notes: 'sent as a push notification (free), no text' }); }
+            catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'message_audit', ref: opts.wo_id, severity: 'P2', message: 'could not write the WO audit row for a push (sent): ' + String((e && e.message) || e).slice(0, 160) }); }
+          }
+          return Object.assign({ queued_id: id, send_ok: sendOk, sent: true, channel: 'push', test_mode: false, gate_snapshot: gateSnapshot, delivered_to: 'push', recipient_phone: recipientPhone, message_body: messageBody, original_body: originalBody, translated_to: translatedTo },
+            _pushSaved === false ? { warning: 'The push WAS sent (no text went out) but its Message_Queue row could not be updated and may still say "sending" (see Needs Attention: message_queue_update).' } : {});
+        }
+        if (_pr && _pr.ok === false) {
+          _pfNote = 'push failed (' + String(_pr.error || 'unknown').slice(0, 120) + '), sent by text';
+          await reportFailure(env, { system: 'hub', source: 'worker', where: 'push_first_error', ref: 'Message_Queue ' + id, severity: 'P2', message: 'push-first could not try the push for Message_Queue row ' + id + ' (' + String(_pr.error || 'unknown').slice(0, 160) + '); the text was sent instead' });
+        } else if (_pr && _pr.failed > 0) _pfNote = 'push not delivered (' + _pr.failed + ' device' + (_pr.failed === 1 ? '' : 's') + ' refused it), sent by text';
+        else _pfNote = 'no push device switched on, sent by text';
+      }
+    }
     if (opts.redirectTo && !_redirect) {
       outcome = 'failed';
       await updateMessageQueueRow(env, id, { Status: 'failed', Gate_Snapshot: gateSnapshot + ', redirectTo is not a valid phone - NOT sent to the real recipient' }, mqOpts);
