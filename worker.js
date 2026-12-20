@@ -25129,7 +25129,7 @@ function schedFindRow(rows, key) { return rows.findIndex(r => String((r && r[0])
 function schedCell(rows, key) { const i = schedFindRow(rows, key); return i < 0 ? '' : String((rows[i] && rows[i][1]) || ''); }
 // The auth gate's lookup. Returns { ok } or { ok:false, error } (a Config read failure must not look like a bad token).
 async function schedAuthCheck(env, tok, method, path) {
-  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status');
+  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255
   if (!routeOk || typeof tok !== 'string' || !tok) return { ok: false };
   try { return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) }; }
   catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 300) }; }
