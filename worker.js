@@ -19380,7 +19380,8 @@ function plausiblyNonEnglish(text) {
   const s = String(text || '');
   if (!s.trim()) return false;
   if (/[áéíóúñüÁÉÍÓÚÑÜ¿¡]/.test(s)) return true;
-  const stop = new Set(['el','la','los','las','de','del','para','con','por','una','un','y','se','que','en','es','hay','muy','pero','como','hacer','trabajo','materiales','instalacion','reparacion','cambiar','pintura','mano','obra','bano','cocina','puerta','ventana','tuberia','agua','luz','piso','pared','techo','lavabo','inodoro','llave','arreglar','limpieza','servicio','cotizacion','incluye','pintar','reemplazar','colocar','poner','quitar','tubo','fuga','falta']);
+  const stop = new Set(['el','la','los','las','de','del','para','con','por','una','un','y','se','que','en','es','hay','muy','pero','como','hacer','trabajo','materiales','instalacion','reparacion','cambiar','pintura','mano','obra','bano','cocina','puerta','ventana','tuberia','agua','luz','piso','pared','techo','lavabo','inodoro','llave','arreglar','limpieza','servicio','cotizacion','incluye','pintar','reemplazar','colocar','poner','quitar','tubo','fuga','falta',
+    'cambio','cambie','cabio','chequeo','chekeo','filtro','filtros','desague','desagues','desugue','aiga','tapado','entapiado','destape','instale','repare','arregle']);   // Dec 20 2026: WO-1308 vendor wording
   const words = s.toLowerCase().match(/[a-z]+/g) || [];
   let hits = 0; for (const w of words) if (stop.has(w)) hits++;
   return hits >= 2 || (words.length <= 3 && hits >= 1);
