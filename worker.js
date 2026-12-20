@@ -28975,7 +28975,7 @@ async function opsQueueRead(env, url) {
   const lim = parseInt((url && url.searchParams && url.searchParams.get('limit')) || '', 10);
   const newestFirst = active.reverse();
   const capped = lim > 0 ? newestFirst.slice(0, Math.min(lim, 1000)) : newestFirst;
-  return json({ ok: true, count: active.length, truncated: capped.length < active.length, queue: capped });
+  return json({ ok: true, count: active.length, truncated: capped.length < active.length, queue: _slim(capped) });
 }
 
 // POST /ops-queue-update {id, status} — advance a greenlit item along its lifecycle
