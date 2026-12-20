@@ -25110,7 +25110,7 @@ function schedTokenOk(secret, tok, method, path) {
   const s = secret.trim();
   if (s.length < SCHED_TOKEN_MIN_LEN) return false;
   if (typeof tok !== 'string' || !tok) return false;
-  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status');
+  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255: the one route added
   if (!routeOk) return false;
   if (tok.length !== s.length) return false;
   let diff = 0;
