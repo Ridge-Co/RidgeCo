@@ -1113,6 +1113,7 @@ const _hubWorkerCore = {
         if (path === '/wo/triage-preview')        return await woTriagePreview(env, body);   // queue #142, admin only, writes nothing
         if (path === '/invoice/draft-summary')    return await invoiceDraftSummary(env, body);      // queue #266, admin only (in no ROLE_SCOPES list), writes nothing
         if (path === '/invoice/draft-summary/use') return await invoiceDraftSummaryUse(env, body);  // queue #266, admin only, saves Invoice_Description after a tap
+        if (path === '/invoice-text/english')     return await invoiceTextEnglishForWO(env, body);   // Dec 20 2026, admin only (in no ROLE_SCOPES list): vendor Spanish on an unsent job -> [ES]/[EN]
         if (path === '/wo/bid-group/unlink')      return await woBidGroupUnlink(env, body);
         if (path === '/wo/bid-group/cancel')      return await woBidGroupCancel(env, body);
         if (path === '/turnover/start')           return await startTurnoverManual(env, body);
