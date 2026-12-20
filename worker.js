@@ -39278,6 +39278,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return true;
   }
   if (path === '/invoice-review/approve') return !!_b.wo_id && await isTestWO(env, _b.wo_id);
+  if (path === '/invoice-text/english') return !!_b.wo_id && await isTestWO(env, _b.wo_id);   // Dec 20 2026: staging translates only a TEST- work order's rows
   if (path === '/invoice-review/unapprove') {
     if (!_b.id) return false;
     const _ir2 = (await fetchTab(env, 'Invoice_Review')).find(r => String(r.ID) === String(_b.id));
