@@ -1,0 +1,172 @@
+{
+ "pr": "796",
+ "head_ref": "feat/queue-241-council-drain",
+ "base_ref": "main",
+ "base_sha": "891c14f7fd9cf987a916ad59b9d1dc3f31698540",
+ "head_sha": "e61bdbbf44d479b34fabcf107f8d102ccb98b871",
+ "merge_base": "891c14f7fd9cf987a916ad59b9d1dc3f31698540",
+ "files": [
+  {
+   "path": "apps-script/hub-scheduler/HubScheduler.gs",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 125,
+     "end": 129
+    }
+   ]
+  },
+  {
+   "path": "context/notes/20261220-queue-241-council-drain.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "scripts/house-style-baseline.json",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/council-drain.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/no-cron-anywhere.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/scheduler.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "councilBuildItem",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      25923,
+      25946
+     ]
+    },
+    {
+     "qualified": "councilDrainRun",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      25948,
+      26054
+     ]
+    },
+    {
+     "qualified": "councilFileEnd",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      25846,
+      25851
+     ]
+    },
+    {
+     "qualified": "councilParseDigest",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      25872,
+      25912
+     ]
+    },
+    {
+     "qualified": "councilParseShortlist",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      25914,
+      25921
+     ]
+    },
+    {
+     "qualified": "councilPlanFiles",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      25854,
+      25869
+     ]
+    },
+    {
+     "qualified": "schedRunCouncilDrain",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      25816,
+      25821
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 25311,
+     "end": 25315
+    },
+    {
+     "side": "new",
+     "start": 26495,
+     "end": 26499
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 794,
+   "head_sha": "0539f9529d807f8beaca7b5444ddea5977089d0c",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 792,
+   "head_sha": "5196fe8d3e4dea322727b90fde0b9dc7874cb59c",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 791,
+   "head_sha": "e3560c187d51a63f25638cf0d7d08121288a1840",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 790,
+   "head_sha": "a3e13ad3cc96aa121468271bdd93a449e41d538d",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-20T20:40:52.768Z"
+}
