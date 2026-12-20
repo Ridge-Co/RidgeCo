@@ -25807,6 +25807,246 @@ async function schedRunHubImprovements(env, pull) {
   return { ok: !errors.length, errors, detail };
 }
 
+// Queue #241 (Dec 20 2026): the Mon-Fri council drain. councilDrainRun (below, with its pure helpers) never throws for an expected failure; an unexpected throw is caught here and returned, never swallowed.
+async function schedRunCouncilDrain(env) {
+  let r;
+  try { r = await councilDrainRun(env, Date.now()); }
+  catch (e) { r = { ok: false, errors: [{ step: 'council_drain', error: String((e && e.message) || e).slice(0, 300) }] }; }
+  return { ok: !!r.ok, errors: r.errors || [], detail: r };
+}
+
+// ── Council drain (queue #241, Dec 20 2026) ───────────────────────────────────────────────────────────────────────
+// WHY: every video digest and Repo Radar shortlist in the private data repo (brett332/data) used to wait for someone to remember to run
+// the Scout, so ideas sat for weeks. This Hub Scheduler job (Mon-Fri 06:00 ET, Brett's Dec 20 note; NO cron) reads the files that are
+// older than 48 hours and have no Watch_Council_Log row, and for each one either files its ADOPT-TEST items as PROPOSED queue rows or
+// logs "no_action". Brett judges on the Proposals page; nothing is greenlit, built or installed here, and there is no AI call.
+// The "council" is Gemini's own verdict inside the digest (ADOPT-TEST / WATCH / SKIP); this job never re-judges it.
+// The data repo is only READ (GITHUB_READ_TOKEN, same as the idea-pipeline health check). Progress lives in the isolated sheet tab
+// Watch_Council_Log, so the Hub never needs write access to the private repo.
+// Rows are filed through opsQueueScoutSubmit (insert-only, near-duplicates skipped). A log row is written ONLY after the submit answer
+// was read back and every item is accounted for (queued or duplicate), so a failed submit is retried on the next run, never lost.
+// Failures are loud: the job returns {ok:false, errors}, a GitHub refusal files one Failure ledger entry (P1 when the repo is unreadable,
+// P2 for files that would not parse), and /cron/status shows the job overdue.
+const COUNCIL_TAB = 'Watch_Council_Log';
+const COUNCIL_COLS = ['ID', 'Source', 'Key', 'Seen_At', 'Result', 'Queue_ID', 'Note'];
+const COUNCIL_DIRS = [{ source: 'digest', dir: 'video-digests' }, { source: 'radar', dir: 'radar/shortlist' }];
+const COUNCIL_MIN_AGE_MS = 48 * 3600000;          // a file must be this old before the drain touches it
+const COUNCIL_RADAR_MAX_AGE_MS = 30 * 86400000;   // older shortlists are logged "no_action" without being read (their repos are stale)
+const COUNCIL_MAX_NEW = 2;                        // new proposed rows per run: Mon-Fri means about 10 a week, the Proposals page flooded in October
+const COUNCIL_MAX_FILES = 20;                     // files read per run
+const COUNCIL_RADAR_PER_FILE = 2;                 // best radar items filed per shortlist file
+const COUNCIL_RADAR_MIN_FIT = 8;
+
+// Pure. "2026-12-18_abc.md" / "2026-12-19.json" -> ms at the END of that UTC day (so "older than 48 h" is conservative), else null.
+function councilFileEnd(name) {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(name || ''));
+  if (!m) return null;
+  const t = Date.parse(m[1] + 'T00:00:00Z');
+  return isFinite(t) ? t + 86400000 : null;
+}
+// Pure. listing: [{path,name,type,source}], seen: Set of already-logged Keys. -> { read, stale, undated }.
+// read = oldest-first files to open (max maxFiles); stale = old radar files to log without reading; undated = names with no date (logged "unparsed").
+function councilPlanFiles(listing, seen, nowMs, maxFiles) {
+  const read = [], stale = [], undated = [];
+  for (const f of Array.isArray(listing) ? listing : []) {
+    if (!f || f.type !== 'file' || !f.path || seen.has(f.path)) continue;
+    const name = String(f.name || '');
+    if (f.source === 'digest' && (!/\.md$/i.test(name) || /^readme\.md$/i.test(name))) continue;
+    if (f.source === 'radar' && (!/\.json$/i.test(name) || /^latest\./i.test(name))) continue;
+    const end = councilFileEnd(name);
+    if (end === null) { undated.push(f); continue; }
+    if (nowMs - end < COUNCIL_MIN_AGE_MS) continue;
+    if (f.source === 'radar' && nowMs - end > COUNCIL_RADAR_MAX_AGE_MS) { stale.push(f); continue; }
+    read.push({ f, end });
+  }
+  read.sort((a, b) => a.end - b.end || String(a.f.path).localeCompare(String(b.f.path)));
+  return { read: read.slice(0, maxFiles).map(x => x.f), stale, undated };
+}
+// Pure. Digest markdown -> { ok, title, video, items:[{name, venture, use, effort, question}], reason }.
+// ADOPT-TEST rows come from the "## Fit for Brett" table; "## Council hand-off" adds the council question (and any item the table lacks).
+function councilParseDigest(text) {
+  const t = String(text == null ? '' : text);
+  const fm = /^---\s*\n([\s\S]*?)\n---/.exec(t);
+  if (!fm) return { ok: false, reason: 'no front matter' };
+  const meta = {};
+  for (const line of fm[1].split('\n')) { const m = /^([A-Za-z_]+):\s*(.*)$/.exec(line); if (m) meta[m[1]] = m[2].replace(/^"(.*)"$/, '$1').trim(); }
+  if (!meta.title) return { ok: false, reason: 'front matter has no title' };
+  const section = (head) => {
+    const m = new RegExp('^##\\s+' + head + '[^\\n]*\\n([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))', 'mi').exec(t);
+    return m ? m[1] : null;
+  };
+  const fit = section('Fit for Brett'), hand = section('Council hand-off');
+  if (fit === null && hand === null) return { ok: false, reason: 'no "Fit for Brett" or "Council hand-off" section' };
+  const clean = (s) => String(s == null ? '' : s).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  const byName = new Map();
+  if (fit) {
+    const rows = fit.split('\n').filter(l => /^\s*\|/.test(l)).map(l => l.trim().replace(/^\||\|$/g, '').split('|').map(clean));
+    const hi = rows.findIndex(r => r.some(c => /^verdict$/i.test(c)));
+    if (hi >= 0) {
+      const H = rows[hi], col = (re) => H.findIndex(c => re.test(c));
+      const iV = col(/^verdict$/i), iN = 0, iVen = col(/venture/i), iUse = col(/use case|use/i), iEff = col(/effort/i);
+      for (const r of rows.slice(hi + 1)) {
+        if (r.every(c => /^:?-+:?$/.test(c))) continue;
+        if (!/ADOPT-TEST/i.test(r[iV] || '')) continue;
+        const name = clean(r[iN]);
+        if (name) byName.set(name.toLowerCase(), { name, venture: iVen >= 0 ? clean(r[iVen]) : '', use: iUse >= 0 ? clean(r[iUse]) : '', effort: iEff >= 0 ? clean(r[iEff]).toUpperCase().slice(0, 1) : '', question: '' });
+      }
+    }
+  }
+  if (hand && !/^\s*[-*]?\s*(none|n\/a)\b/i.test(hand.trim())) {
+    for (const line of hand.split('\n')) {
+      const m = /^\s*[-*]\s+\*\*(.+?)\*\*\s*(.*)$/.exec(line);
+      if (!m) continue;
+      const name = clean(m[1]).replace(/:\s*$/, ''), q = clean(m[2]).replace(/^:\s*/, '').replace(/^\*?Council question:\*?\s*/i, '').replace(/\*/g, '').trim();
+      if (!name || /^none/i.test(name)) continue;
+      const k = name.toLowerCase();
+      if (byName.has(k)) byName.get(k).question = q; else byName.set(k, { name, venture: '', use: '', effort: '', question: q });
+    }
+  }
+  return { ok: true, title: meta.title, video: meta.video || '', items: Array.from(byName.values()) };
+}
+// Pure. Radar shortlist JSON text -> { ok, items (best first, at most COUNCIL_RADAR_PER_FILE), extra, reason }.
+function councilParseShortlist(text) {
+  let j;
+  try { j = JSON.parse(String(text)); } catch (e) { return { ok: false, reason: 'not valid JSON' }; }
+  if (!j || !Array.isArray(j.items)) return { ok: false, reason: 'no items list' };
+  const q = j.items.filter(it => it && it.repo && Number(it.fit) >= COUNCIL_RADAR_MIN_FIT && /^(ADOPT|PLUG IN)$/i.test(String(it.verdict || '').trim()));
+  q.sort((a, b) => (Number(b.fit) - Number(a.fit)) || (Number(b.health || 0) - Number(a.health || 0)) || String(a.repo).localeCompare(String(b.repo)));
+  return { ok: true, items: q.slice(0, COUNCIL_RADAR_PER_FILE), extra: Math.max(0, q.length - COUNCIL_RADAR_PER_FILE) };
+}
+// Pure. One candidate -> the item shape opsQueueScoutSubmit takes. Always a PROPOSAL (tag ADOPT, never COPY); the source_task_id lets us read the new queue id back.
+function councilBuildItem(source, key, n, it, ctx) {
+  const sid = ('council:' + key + '#' + n).slice(0, 80);
+  if (source === 'digest') {
+    const q = it.question ? ' Council question: ' + it.question : '';
+    return {
+      title: ('Council: try ' + it.name).slice(0, 200), rank: '3', effort: /^[SML]$/.test(it.effort) ? it.effort : 'M', tag: 'ADOPT', lens: 'Watch pipeline',
+      problem: ('From the video "' + ctx.title + '"' + (ctx.video ? ' (' + ctx.video + ')' : '') + '. ' + (it.use ? it.use + '.' : '') + q).slice(0, 600),
+      impact: ('Gemini rated it ADOPT-TEST' + (it.venture ? ' for ' + it.venture : '') + '. Judge it here; nothing was installed or built.').slice(0, 300),
+      action: 'Decide: greenlight a small trial, snooze, or drop. Source digest: ' + key,
+      how: 'Not worked out yet: Gemini flagged it from a video digest; Brett decides whether it is worth a trial.',
+      requires_spend: false, source_task_id: sid,
+    };
+  }
+  const lic = String(it.license_class || '').toLowerCase();
+  const licNote = lic && lic !== 'permissive' ? ' LICENSE CHECK: ' + String(it.license || 'unknown') + ' (' + lic + '); never copy code from it.' : '';
+  return {
+    title: ('Radar: adopt ' + it.repo + (it.need_id ? ' for ' + it.need_id : '')).slice(0, 200), rank: '3', effort: /^[SML]$/.test(String(it.effort || '')) ? it.effort : 'M', tag: 'ADOPT', lens: 'Watch pipeline',
+    problem: (String(it.reason || it.need || '') + licNote + ' ' + (it.url || '')).trim().slice(0, 600),
+    impact: ('Repo Radar fit ' + it.fit + '/10, ' + (it.stars != null ? it.stars + ' stars, ' : '') + 'license ' + (it.license || 'unknown') + '. Judge it here; nothing was installed.').slice(0, 300),
+    action: 'Decide: greenlight a small trial, snooze, or drop. Source shortlist: ' + key,
+    how: 'Not worked out yet: the radar found this repo for a standing need; Brett decides whether it is worth a trial.',
+    requires_spend: false, source_task_id: sid,
+  };
+}
+// IO. One drain pass. Returns { ok, errors, filed, no_action, duplicates, unparsed, left, files_read }. Never throws for an expected failure.
+async function councilDrainRun(env, nowMs) {
+  const errors = [], out = { ok: true, errors, filed: 0, no_action: 0, duplicates: 0, unparsed: 0, left: 0, files_read: 0 };
+  const fail = (step, error, sev) => { out.ok = false; errors.push({ step, error: String(error).slice(0, 300) }); return sev; };
+  const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';
+  const unreadable = async (why) => {
+    fail('github', why);
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'council_drain', ref: 'council_drain', severity: 'P1', message: 'Council drain: the Hub cannot read ' + WATCH_REPO + ' (' + String(why).slice(0, 160) + '). Fix: give the Worker secret GITHUB_READ_TOKEN read access to that repo (never paste a token into chat).' }); }
+    catch (e) { errors.push({ step: 'report_failure', error: String((e && e.message) || e).slice(0, 200) }); }
+    return out;
+  };
+  if (!tok) return unreadable('no GITHUB_READ_TOKEN is set on the Worker');
+  if (/[^\x21-\x7e]/.test(tok)) return unreadable('GITHUB_READ_TOKEN has a space or odd character in it');
+  const hdr = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github.raw+json', 'Authorization': 'Bearer ' + tok };
+  const base = 'https://api.github.com/repos/' + WATCH_REPO + '/contents/';
+  const get = async (path) => {
+    let r;
+    try { r = await fetch(base + path, { headers: hdr }); } catch (e) { throw new Error('network error: ' + String((e && e.message) || e).slice(0, 100)); }
+    if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status + ' for ' + path);
+    return await r.text();
+  };
+  // 1. what is already logged
+  await ensureTab(env, COUNCIL_TAB, COUNCIL_COLS);
+  const logData = await sheetsRequest(env, 'GET', `/values/${COUNCIL_TAB}`);
+  const lv = (logData && logData.values) || [];
+  const keyCol = lv.length ? lv[0].indexOf('Key') : -1;
+  if (keyCol < 0) { fail('log', COUNCIL_TAB + ' has no Key column'); return out; }
+  const seen = new Set(lv.slice(1).map(r => String(r[keyCol] || '')));
+  // 2. list both folders
+  const listing = [];
+  for (const d of COUNCIL_DIRS) {
+    let arr;
+    try { arr = JSON.parse(await get(d.dir)); } catch (e) { return unreadable(String((e && e.message) || e)); }
+    if (!Array.isArray(arr)) return unreadable('listing of ' + d.dir + ' was not a list');
+    for (const f of arr) listing.push({ path: f.path, name: f.name, type: f.type, source: d.source });
+  }
+  const plan = councilPlanFiles(listing, seen, nowMs, COUNCIL_MAX_FILES);
+  const logRows = [], items = [], itemFiles = [];   // itemFiles: per item, the log row that owns it
+  const stamp = new Date(nowMs).toISOString();
+  const addLog = (source, key, result, queueId, note) => { const r = { Source: source, Key: key, Seen_At: stamp, Result: result, Queue_ID: queueId || '', Note: String(note || '').slice(0, 300) }; logRows.push(r); return r; };
+  for (const f of plan.stale) { addLog(f.source, f.path, 'no_action', '', 'older than 30 days; not read'); out.no_action++; }
+  const bad = [];
+  for (const f of plan.undated) { addLog(f.source, f.path, 'unparsed', '', 'no date in the file name'); out.unparsed++; bad.push(f.path + ': no date in the file name'); }
+  // 3. read and parse, oldest first. A file is taken whole when nothing was queued yet this run, otherwise only if it still fits under the cap.
+  for (let i = 0; i < plan.read.length; i++) {
+    const f = plan.read[i];
+    let text;
+    try { text = await get(f.path); } catch (e) { fail('read', String((e && e.message) || e)); out.left += plan.read.length - i; break; }
+    out.files_read++;
+    const p = f.source === 'digest' ? councilParseDigest(text) : councilParseShortlist(text);
+    if (!p.ok) { addLog(f.source, f.path, 'unparsed', '', p.reason); out.unparsed++; bad.push(f.path + ': ' + p.reason); continue; }
+    if (!p.items.length) { addLog(f.source, f.path, 'no_action', '', f.source === 'digest' ? 'no ADOPT-TEST item' : 'no ADOPT / PLUG IN item with fit ' + COUNCIL_RADAR_MIN_FIT + '+'); out.no_action++; continue; }
+    if (items.length && items.length + p.items.length > COUNCIL_MAX_NEW) { out.left += plan.read.length - i; break; }
+    const row = addLog(f.source, f.path, 'filed', '', '');
+    row._n = p.items.length; row._extra = p.extra || 0;
+    p.items.forEach((it, n) => { items.push(councilBuildItem(f.source, f.path, n + 1, it, p)); itemFiles.push(row); });
+  }
+  // 4. file the proposals, and read the answer back before anything is logged for them
+  if (items.length) {
+    let body, status;
+    try {
+      const res = await opsQueueScoutSubmit(env, { items, round: 'council-drain-' + stamp.slice(0, 10), review_ts: stamp, summary: 'Council drain: ' + items.length + ' ADOPT-TEST item(s) from video digests and radar shortlists' });
+      status = res && res.status; body = await res.json();
+    } catch (e) { body = { error: String((e && e.message) || e) }; }
+    if ((status && status >= 400) || !body || body.error || body.ok === false) {
+      fail('submit', 'the queue refused the council items: ' + String((body && (body.error || JSON.stringify(body))) || 'no answer').slice(0, 200));
+      for (const r of new Set(itemFiles)) logRows.splice(logRows.indexOf(r), 1);   // not logged -> retried on the next run
+      out.left += new Set(itemFiles).size;
+    } else {
+      const q = new Map((body.queued_items || []).map(x => [String(x.source_task_id), String(x.queue_id)]));
+      const dup = new Map((body.skipped_duplicates || []).map(x => [String(x.source_task_id || ''), String(x.duplicate_of)]));
+      const per = new Map();
+      items.forEach((it, i) => {
+        const r = itemFiles[i], e = per.get(r) || { queued: [], dups: [], lost: 0 };
+        if (q.has(it.source_task_id)) e.queued.push(q.get(it.source_task_id)); else if (dup.has(it.source_task_id)) e.dups.push(dup.get(it.source_task_id)); else e.lost++;
+        per.set(r, e);
+      });
+      for (const [r, e] of per) {
+        if (e.lost) {   // an item the queue neither filed nor called a duplicate is NOT confirmed: do not log the file, retry it
+          fail('submit', e.lost + ' item(s) of ' + r.Key + ' were not confirmed by the queue');
+          logRows.splice(logRows.indexOf(r), 1); out.left++;
+          continue;
+        }
+        out.filed += e.queued.length; out.duplicates += e.dups.length;
+        r.Result = e.queued.length ? 'filed' : 'duplicate';
+        r.Queue_ID = e.queued.map(x => '#' + x).join(',');
+        r.Note = (e.queued.length + ' filed' + (e.dups.length ? ', ' + e.dups.length + ' duplicate of ' + e.dups.map(x => '#' + x).join(',') : '') + (r._extra ? '; ' + r._extra + ' more qualifying item(s) not filed' : '')).slice(0, 300);
+      }
+    }
+  }
+  // 5. write the log, then read it back
+  const final = logRows.map((r, i) => { const o = { ID: 'CL-' + nowMs.toString(36) + '-' + (i + 1) }; for (const c of COUNCIL_COLS) if (c !== 'ID') o[c] = r[c]; return o; });
+  if (final.length) {
+    try {
+      await sheetsRequest(env, 'POST', `/values/${COUNCIL_TAB}:append?valueInputOption=RAW`, { values: final.map(o => COUNCIL_COLS.map(c => o[c] == null ? '' : o[c])) });
+      const back = await sheetsRequest(env, 'GET', `/values/${COUNCIL_TAB}`);
+      const bk = new Set(((back && back.values) || []).slice(1).map(r => String(r[keyCol] || '')));
+      const missing = final.filter(o => !bk.has(o.Key));
+      if (missing.length) fail('log_verify', missing.length + ' log row(s) did not read back from ' + COUNCIL_TAB + ' (first: ' + missing[0].Key + ')');
+    } catch (e) { fail('log_write', String((e && e.message) || e)); }
+  }
+  // 6. files that would not parse are a P2 ledger entry (one per run), never silent
+  if (bad.length) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'council_drain', ref: 'council_drain_unparsed', severity: 'P2', message: 'Council drain: ' + bad.length + ' file(s) could not be parsed and were logged "unparsed": ' + bad.slice(0, 3).join(' | ') }); }
+    catch (e) { errors.push({ step: 'report_failure', error: String((e && e.message) || e).slice(0, 200) }); out.ok = false; }
+  }
+  return out;
+}
 // ── SMS delivery check (Oct 13 2026) ─────────────────────────────────────────────────────────────────────────────
 // WHY: the notifications number (+1 410 888 0328) is registered under an A2P campaign that was declared "no embedded
 // links", yet vendor texts carry links. Carriers can filter or silently drop such texts. Brett asked for a DAILY check
