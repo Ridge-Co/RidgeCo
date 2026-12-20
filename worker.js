@@ -46405,7 +46405,8 @@ async function qbSendCombinedInvoice(env, ctx) {
         } catch (e) { warnings.push('Could not read the Receipts tab for bill ' + (r.Bill_ID || r.ID) + '.'); }
       }
 
-      const _inEn = await invoiceInputsEnglish(env, billRow, timeEntries);
+      const _inEn = await invoiceInputsEnglish(env, billRow, timeEntries, { persist: true, receipts: ownReceipts });   // Dec 20 2026 (WO-1308)
+      invoiceEnglishWarnings(_inEn, warnings, 'Bill ' + (r.Bill_ID || r.ID));
       // Additional work (Sep 30 2026): a row on an add-on CHILD WO is labelled "Additional work — … — WO <parent>"
       // and carries the parent's WO number. Any other row takes the original path unchanged.
       const _rowWo = ctx.woList ? findWO(ctx.woList, r.WO_ID) : null;
