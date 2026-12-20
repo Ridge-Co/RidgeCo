@@ -226,7 +226,7 @@ const EST = { ID: '77', WO_ID: '1222', Version: '2', Line_Items: JSON.stringify(
   ok(en.billRow.Invoice_Description === 'Paint the living room' && en.timeEntries[0].Invoice_Description === 'Replace the sink' && en.timeEntries[1].Invoice_Description === 'Replaced outlet', 'invoiceInputsEnglish: Spanish free text becomes English, English untouched');
   ok(bill.Invoice_Description === 'Pintar la sala' && ents[0].Invoice_Description === 'Cambiar el lavabo', 'originals in the Sheet rows are never mutated (in-memory only)');
   ok(calls.length === 1, 'one batched call for the whole invoice');
-  mode = 'throw';
+  mode = 'throw'; H.englishForInvoiceTexts._cache = null;   // Dec 20 2026: the per-isolate cache would otherwise answer from the run above
   const fail = await H.invoiceInputsEnglish(env, bill, ents);
   ok(fail.billRow.Invoice_Description === 'Pintar la sala', 'failure fails open to the original');
   const callSites = src.match(/await invoiceInputsEnglish\(env,/g) || [];
