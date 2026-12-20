@@ -25824,7 +25824,7 @@ async function schedRunCouncilDrain(env) {
 // WHY: every video digest and Repo Radar shortlist in the private data repo (brett332/data) used to wait for someone to remember to run
 // the Scout, so ideas sat for weeks. This Hub Scheduler job (Mon-Fri 06:00 ET, Brett's Dec 20 note; NO cron) reads the files that are
 // older than 48 hours and have no Watch_Council_Log row, and for each one either files its ADOPT-TEST items as PROPOSED queue rows or
-// logs "no_action". Brett judges on the Proposals page; nothing is greenlit, built or installed here, and there is no AI call.
+// logs "no_action". Brett judges on the Build Queue page; nothing is greenlit, built or installed here, and there is no AI call.
 // The "council" is Gemini's own verdict inside the digest (ADOPT-TEST / WATCH / SKIP); this job never re-judges it.
 // The data repo is only READ (GITHUB_READ_TOKEN, same as the idea-pipeline health check). Progress lives in the isolated sheet tab
 // Watch_Council_Log, so the Hub never needs write access to the private repo.
