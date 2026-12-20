@@ -69,7 +69,7 @@ var VendorInvoice = (function () {
   function visitRows(entries) {
     return (entries || []).filter(function (e) { return !isOff(e); }).map(function (e) {
       return { id: String(e.ID), day: dayOf(e), minutes: parseFloat(e.Duration_Minutes) || 0, type: String(e.Entry_Type || 'Labor'),
-        what: String(e.Invoice_Description || ''), note: String(e.Notes || ''),
+        what: ownText(e.Invoice_Description), note: String(e.Notes || ''),
         billed: e.Billed_Bill_ID === null ? null : String(e.Billed_Bill_ID || e.Bill_ID || '') };
     }).sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : 0; });
   }
