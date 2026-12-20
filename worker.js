@@ -24870,6 +24870,7 @@ function failQueueItem(r) {
     impact: r.Severity === 'P0' ? 'Urgent: money, texts or scheduled jobs affected.' : 'Important: data integrity or a failing path.',
     tag: 'failure', lens: 'Inward',
     first_step: 'Open Needs Attention, use "Copy for Claude" on this item, find the cause, fix it, add a test that forces this exact failure, and mark it fixed with the PR.',
+    how: failTrim('Not worked out yet: the cause is unknown until Needs Attention ' + r.ID + ' (' + (r.System || 'Hub') + ') is read; the fixer finds it, fixes it and adds a test that forces this failure.', 200),
   };
 }
 // IO. Adds the queue rows (status "proposed", Brett still decides), then stamps the ledger Notes so it is never queued twice.
@@ -28843,7 +28844,13 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   // Queue v3 (C): Brief_Path = where a brief written outside the queue lives ("project: claude/x.md" or "repo: context/X.md"), stored for dedupe and shown nowhere yet.
   'Brief_Path',
   // Filed_By = who put the row in the queue without Brett approving it ('pr-scout' for PR rows), so a token can never push such a row into the build lane.
-  'Filed_By'];
+  'Filed_By',
+  // How_Line (Dec 18 2026, Build Queue card line 2): one plain sentence, 200 characters at most: what gets built, how it works, and any blocker.
+  // Blank = "How: not worked out yet" on the card. Never invented: a writer that cannot tell says "Not worked out yet: <what is missing>".
+  'How_Line'];
+// The how-line is cut to 200 characters by every writer (the stage route refuses longer text instead). Writers inline the rule because the unit tests
+// lift single functions out of this file. A "Fix:" row from the Failures ledger says the cause is not known yet: its fixer (the row's First_Step) opens the
+// Needs Attention item, finds the cause and fixes it with a test, so nothing more can honestly be said when the row is filed.
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
@@ -28887,7 +28894,8 @@ async function opsApprove(env, body) {
       const _st = String(_m.row.Status || '').toLowerCase();
       if (_st === 'proposed' || _st === 'held') {
         const _rc = queueResolveRisk(it.risk_class || it.riskClass, it).risk;   // Queue v3: blank / AUTO / SAFE = SAFE; GATED stays GATED
-        await updateRow(env, OPS_QUEUE_TAB, _m.row.ID, { Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'), Risk_Class: _rc, Snooze_Until: '', Build_Updated: now });
+        await updateRow(env, OPS_QUEUE_TAB, _m.row.ID, Object.assign({ Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'), Risk_Class: _rc, Snooze_Until: '', Build_Updated: now },
+          (String(it.how || '').trim() && !String(_m.row.How_Line || '').trim()) ? { How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200) } : {}));   // fills a blank how-line, never replaces one
         _m.row.Status = 'greenlit'; promoted++;
       } else already++;
       continue;
@@ -28905,7 +28913,7 @@ async function opsApprove(env, body) {
       Impact: String(it.impact || '').slice(0, 300), Effort: String(it.effort || ''), Tag: String(it.tag || ''),
       First_Step: String(it.action || it.first_step || '').slice(0, 500),
       Review_TS: String((body && body.review_ts) || ''), Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'),
-      Risk_Class: riskClass,
+      Risk_Class: riskClass, How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     });
     queued++;
   }
@@ -29037,7 +29045,7 @@ async function opsQueueUpdate(env, body) {
 // judge() itself already refuses outright if ever handed anything but riskClass 'SAFE' (see its
 // own structural backstop) — so this can never be the accidental path to a GATED change.
 const AGENT_WRITE_FIELD_POLICY = {
-  Ops_Build_Queue: { Status: 'SAFE', Drop_Reason: 'SAFE', Superseded_By: 'SAFE' },
+  Ops_Build_Queue: { Status: 'SAFE', Drop_Reason: 'SAFE', Superseded_By: 'SAFE', How_Line: 'SAFE' },   // How_Line (Dec 18 2026): a close-out may carry the how-line; it is still one line of 200 characters
 };
 // Even within a SAFE-classified field, Status is further restricted: this endpoint can only
 // ever CLOSE an item out (done|dropped), never move it into greenlit/prepared/building/held or
@@ -29066,6 +29074,9 @@ async function agentWrite(env, body) {
     if ((fields.Drop_Reason !== undefined || fields.Superseded_By !== undefined) && String(fields.Status || '').toLowerCase() !== 'dropped') {
       return json({ error: 'Drop_Reason/Superseded_By can only be written alongside Status: dropped' }, 403);
     }
+    if (fields.How_Line !== undefined && (typeof fields.How_Line !== 'string' || fields.How_Line.replace(/\s+/g, ' ').trim().length > 200)) {
+      return json({ error: 'How_Line must be text of 200 characters or fewer' }, 400);
+    }
   }
   if (!reason) return json({ error: 'reason required — judge() needs a factual basis to verify this write' }, 400);
 
@@ -29082,6 +29093,7 @@ async function agentWrite(env, body) {
   }
 
   const writeFields = Object.assign({}, fields);
+  if (typeof writeFields.How_Line === 'string') writeFields.How_Line = writeFields.How_Line.replace(/\s+/g, ' ').trim();   // one line, like every other how-line writer
   const targetTab = tab === 'Ops_Build_Queue' ? OPS_QUEUE_TAB : tab;
   if (tab === 'Ops_Build_Queue') {
     await ensureTab(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
@@ -29415,6 +29427,7 @@ function buildScoutQueueRow(it, now, reviewTs) {
     Requires_Spend: it.requires_spend ? 'TRUE' : 'FALSE',
     Spend_Note: String(it.spend_note || '').slice(0, 300),
     Workaround: String(it.workaround || '').slice(0, 300),
+    How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     // Queue v3 (C): a written brief or a plan waiting on Brett lands at review with its Kind and where the brief lives (shown nowhere yet). Never approved.
     ...(['brief', 'plan'].includes(String(it.kind || '').toLowerCase()) ? { Kind: String(it.kind).toLowerCase(), Plain_Impact: String(it.plain_impact || '').slice(0, 400), Brief_Path: String(it.brief_path || '').trim().slice(0, 300) } : {}),
   };
@@ -29430,7 +29443,7 @@ function buildPrQueueRow(it, now, reviewTs) {
     Impact: imp.slice(0, 300), Plain_Impact: imp, Effort: String(it.effort || ''), Tag: String(it.tag || ''), First_Step: '', Review_TS: reviewTs,
     Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
     Approved_By: '', Filed_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
-    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '',
+    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '', How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
   };
 }
 
@@ -29491,6 +29504,13 @@ async function opsQueueScoutSubmit(env, body) {
   let queued = 0;
   const skipped_duplicates = [], flagged_overlaps = [], recheck_errors = [], queued_items = [];
   let rechecked = 0;
+  // Dec 18 2026: every new row should say how it would be built (card line 2). A row without one is still filed; the answer warns, it never rejects.
+  const warnings = [];
+  const howWarn = (it) => {
+    const h = String((it && it.how) || '').trim(), t = String((it && it.title) || '').slice(0, 80);
+    if (!h) warnings.push('no how line on "' + t + '": send how, one sentence on what gets built and how (or "Not worked out yet: <what is missing>")');
+    else if (h.replace(/\s+/g, ' ').length > 200) warnings.push('how line on "' + t + '" was cut to 200 characters');
+  };
   // Oct 13 2026: the old loop inserted blindly, so every Optimizer round re-proposed ideas that were
   // already queued, dropped or built. Now: read the WHOLE queue (all statuses) first; skip a
   // near-verbatim copy of ANY row (reported back in skipped_duplicates — never silent); insert a
@@ -29509,6 +29529,7 @@ async function opsQueueScoutSubmit(env, body) {
       const hitPr = findQueuePrMatch(it, pool);
       if (hitPr) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: hitPr.row.ID, status: hitPr.row.Status, pr_number: cleanPrNumber(it.pr_number), why: hitPr.why }); continue; }
       const prRow = buildPrQueueRow(it, now, reviewTs);
+      howWarn(it);
       const prRes = await addRow(env, OPS_QUEUE_TAB, prRow);
       if (prRes && typeof prRes.status === 'number' && prRes.status >= 400) throw new Error('queue row for PR #' + prRow.PR_Number + ' could not be saved (HTTP ' + prRes.status + ')');
       pool.push({ ID: 'new-' + queued, Title: prRow.Title, Problem: prRow.Problem, Status: 'done', PR_Number: prRow.PR_Number });
@@ -29520,6 +29541,7 @@ async function opsQueueScoutSubmit(env, body) {
     const same = findQueueMatch(it, pool, 'same');
     if (same) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: same.row.ID, status: same.row.Status, source_task_id: (it && it.source_task_id) ? String(it.source_task_id) : undefined }); continue; }
     const rowObj = buildScoutQueueRow(it, now, reviewTs);
+    howWarn(it);
     // Oct 14 2026: an item pulled from Brett's Google Tasks list (hub-improvements sweep) carries its task id so the
     // queue row and the ledger can always be re-linked; still Status 'proposed' (buildScoutQueueRow hardcodes it).
     if (it && it.source_task_id) { rowObj.Source_Task_ID = String(it.source_task_id).slice(0, 80); rowObj.Approved_By = 'hub-improvements-sweep'; }
@@ -29572,7 +29594,7 @@ async function opsQueueScoutSubmit(env, body) {
       Trigger: String((body && body.trigger) || 'scout_reuse_radar').slice(0, 60), Delivered: 'no',
     });
   } catch (_) { /* history write is best-effort; the queue insert above already succeeded */ }
-  return json({ ok: true, queued, queued_items, skipped_duplicates, flagged_overlaps, rechecked, recheck_errors, shipped_check: shipped.ok ? 'ok' : ('unavailable: ' + shipped.error) });
+  return json({ ok: true, queued, queued_items, skipped_duplicates, flagged_overlaps, rechecked, recheck_errors, warnings, shipped_check: shipped.ok ? 'ok' : ('unavailable: ' + shipped.error) });
 }
 
 // ── Weekly idea mint (queue #242, Dec 4 2026) ─────────────────────────────────────────────────────────────────────────
@@ -29617,6 +29639,7 @@ function ideaMintFixCandidates(ledger, nowMs, max) {
     problem: 'Seen ' + x.count + ' time(s), last ' + x.r.Last_Seen + (x.reopens ? '; reopened ' + x.reopens + 'x' : '') + '. System ' + x.r.System + '. Severity ' + x.r.Severity + '. Needs Attention ID ' + x.r.ID + '.',
     impact: 'Important: a failing path that keeps coming back.',
     tag: 'fix', lens: "fixing what's broken", effort: 'S',
+    how: failTrim('Not worked out yet: the cause is unknown until Needs Attention ' + x.r.ID + ' (' + (x.r.System || 'Hub') + ') is read; the fixer finds it, fixes it and adds a test that forces this failure.', 200),
     first_step: failTrim('Needs Attention item ' + x.r.ID + ' (' + x.r.Where + ': ' + x.r.Message + '): "Copy for Claude", find the cause, fix it with a test.', 300),   // specifics, not the shared boilerplate, so five different fixes never look like copies of each other
     ledger_id: String(x.r.ID),
   }));
@@ -29638,6 +29661,7 @@ function ideaMintAdoptCandidates(items, queueRows, max) {
       problem: failTrim((i.reason || '') + ' [' + (i.license || 'license unknown') + '; health ' + (i.health == null ? '?' : i.health) + ', fit ' + (i.fit == null ? '?' : i.fit) + (i.hosting ? '; ' + i.hosting : '') + ']' + ((i.flags || []).length ? ' Flags: ' + i.flags.join('; ') + '.' : '') + (i.risk ? ' Risk: ' + i.risk : '') + ' ' + (i.url || ''), 590),
       impact: 'Reuse a maintained tool instead of building one.',
       tag: 'adopt', lens: 'adopting more repos', effort: (/^[SML]$/.test(String(i.effort || '')) ? i.effort : 'S'),
+      how: failTrim('Not worked out yet: how ' + i.repo + ' plugs into the Hub is decided after vetting it (license, what it runs) and one trial on a real task.', 200),
       first_step: failTrim('Vet ' + i.repo + ' (license, what it runs), then trial it on one real task: ' + (i.reason || '').slice(0, 120), 300),
     });
     if (out.length >= (max || 8)) break;
@@ -29679,7 +29703,9 @@ function ideaMintParseBuildOn(text) {
   if (!j || typeof j !== 'object') return null;
   const title = String(j.title || '').trim(), step = String(j.first_step || '').trim(), why = String(j.why || '').trim();
   if (title.length < 12 || step.length < 12 || why.length < 12) return null;
-  return { title: failTrim('Build on: ' + title.replace(/^build on:\s*/i, ''), 190), problem: failTrim(why, 590), impact: 'Extends something that just shipped.', tag: 'build-on', lens: 'building on what shipped', effort: 'S', first_step: failTrim(step, 490) };
+  const how = String(j.how || '').trim();
+  return { title: failTrim('Build on: ' + title.replace(/^build on:\s*/i, ''), 190), problem: failTrim(why, 590), impact: 'Extends something that just shipped.', tag: 'build-on', lens: 'building on what shipped', effort: 'S', first_step: failTrim(step, 490),
+    how: how.length >= 12 ? failTrim(how, 200) : 'Not worked out yet: the idea did not say how it would be built.' };
 }
 
 // IO. Reads ledger, queue, radar (private data repo) and merged PR titles, asks the model for the build-on idea, files the five rows. Never throws on a
@@ -29713,7 +29739,7 @@ async function ideaMintRun(env, opts) {
   else {
     try {
       const themes = ideaMintFixCandidates(ledger, nowMs, 5).map(c => c.title).join('; ');
-      const prompt = 'You propose ONE small, safe extension of something the Ridge Co Hub (property-maintenance coordination) shipped this week. PRs merged this week: ' + prTitles.join(' | ') + '. Open failure themes: ' + (themes || 'none') + '. Answer ONLY JSON: {"title":"<=12 words","why":"one or two sentences, plain words","first_step":"one concrete first step"}. No money, texting, login or customer-facing wording changes.';
+      const prompt = 'You propose ONE small, safe extension of something the Ridge Co Hub (property-maintenance coordination) shipped this week. PRs merged this week: ' + prTitles.join(' | ') + '. Open failure themes: ' + (themes || 'none') + '. Answer ONLY JSON: {"title":"<=12 words","why":"one or two sentences, plain words","first_step":"one concrete first step","how":"one sentence, at most 200 characters: what gets built and how it works, naming any blocker; if you cannot tell, write Not worked out yet: and what is missing"}. No money, texting, login or customer-facing wording changes.';
       const a = await routeAI(env, { type: 'idea_mint_buildon', tier: 'REASON', prompt, maxTokens: 400, schema: true, source: 'ideaMintRun' });
       buildOn = ideaMintParseBuildOn(a && a.result); if (!buildOn) buildOnWhy = 'AI answer failed validation';
     } catch (e) { buildOnWhy = aiCreditIsPausedError(e) ? 'AI paused' : 'AI call failed'; if (!aiCreditIsPausedError(e)) errors.push({ step: 'buildon_ai', error: String((e && e.message) || e).slice(0, 200) }); }
@@ -29721,7 +29747,7 @@ async function ideaMintRun(env, opts) {
   if (errors.some(x => x.step === 'radar_read' || x.step === 'ledger_read' || x.step === 'merged_prs_read')) { res.ok = false; res.skipped = 'a read failed, so nothing was filed (see errors)'; return res; }
   const plan = ideaMintPlan({ ledger, radar, buildOn, buildOnWhy }, queue, nowMs);
   if (!plan.ok) { res.skipped = plan.skip; await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': ' + plan.skip, [], errors, true); return res; }
-  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step })) });
+  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step, how: p.how })) });
   let body = null;
   try { body = await out.json(); } catch (e) { errors.push({ step: 'submit_parse', error: 'the queue answer could not be read: ' + String((e && e.message) || e).slice(0, 120) }); }
   if (!body || body.ok !== true || body.queued !== 5) { res.ok = false; errors.push({ step: 'submit', error: 'expected 5 rows filed, got ' + JSON.stringify(body && { queued: body.queued, error: body.error, dup: (body.skipped_duplicates || []).length }) }); await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': FAILED to file five rows', [], errors); return res; }
@@ -30079,7 +30105,7 @@ const QUEUE_BULK_MAX = 40;
 // Queue v3: kind / plain_impact / merge_result / pr_verdict / overlap_verdict can be written by the queue and broker tokens too (they report back what
 // they found); merge_requested is Brett's tap and nobody else's.
 const QUEUE_KINDS = ['proposal', 'brief', 'plan', 'pr', 'switch_on', 'branch'];
-const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict'];
+const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how'];   // how (Dec 18 2026): any caller, like plain_impact
 const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
 const QUEUE_BLOCKED_ON = ['brett', 'build', 'external'];
 // A token (build session) may only move rows that Brett already approved, and never into review / snoozed / dropped: those are his calls.
@@ -30364,6 +30390,12 @@ function queueStagePlan(row, req, ctx) {
     if (typeof r[rk] !== 'string') return bad(400, rk + ' must be text');
     const tv = r[rk].trim().slice(0, (!c.admin && rk === 'merge_result') ? 300 : max);   // the merge helper's plain-words result: 300 characters at most
     if (String(row[col] || '') !== tv) { fields[col] = tv; notes.push(rk + (tv ? ' set' : ' cleared')); }
+  }
+  if (r.how !== undefined) {   // Dec 18 2026: the card's line 2. Refused (not cut) when too long, so the writer knows to shorten it.
+    if (typeof r.how !== 'string') return bad(400, 'how must be text');
+    const hv = r.how.replace(/\s+/g, ' ').trim();
+    if (hv.length > 200) return bad(400, 'how is ' + hv.length + ' characters; keep it to one sentence of 200 or fewer');
+    if (String(row.How_Line || '') !== hv) { fields.How_Line = hv; notes.push(hv ? 'how set' : 'how cleared'); }
   }
   if (r.pr_verdict !== undefined) {
     let pv = r.pr_verdict;
