@@ -11097,6 +11097,20 @@ function invPickBill(k, billId) {
   loadVendorBillForInvoice(k);   // resets the time picks when the bill actually changes
 }
 
+// Dec 20 2026 (Brett, WO-1308 Oscar Padilla): once per job per page load, ask the Worker to save any vendor Spanish on this job's
+// unsent bills and time entries as [ES]/[EN] (English costs nothing). When something was translated the bill and time sections
+// reload so Brett reads English (original underneath) and the memo box composes English. A miss is said out loud; the invoice
+// preview tries again and warns. Asked once per job per page load (a miss does not re-ask on every refresh).
+var _invEnDone = {};
+function invEnsureEnglish(k, woId) {
+  if (!woId || _invEnDone[woId]) return;
+  _invEnDone[woId] = true;
+  api('POST', '/invoice-text/english', { wo_id: woId }).then(function(r) {
+    if (r && r.translated > 0) { loadVendorBillForInvoice(k); loadInvoiceTime(k); }
+    if (!r || r.error || r.failed) { toast('Vendor text on ' + woId + ' is still in Spanish: ' + ((r && r.error) || 'the translation did not answer') + ' The invoice preview will try again.', 'error'); }
+  }).catch(function(e) { toast('Could not translate the vendor\'s Spanish on ' + woId + ' (' + String((e && e.message) || e).slice(0, 80) + '). The invoice preview will try again.', 'error'); });
+}
+
 function loadVendorBillForInvoice(k) {
   var woId = _invWO[k] || k;
   var el = document.getElementById('inv-vendor-breakdown-' + k);
