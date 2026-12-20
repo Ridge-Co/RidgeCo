@@ -14,6 +14,8 @@ Cause: the vendor portal (`/time-entry/add`, `/vendor-bill/add`, `/vendor-bill/r
 - Standalone bill invoice line reads the English half. Spanish word list gained the WO-1308 misspellings.
 - Known behaviour: an edit posted to `/vendor-bill/add` or `/replace` always re-translates from the `[ES]` half (Brett's typed English there is not kept; `/vendor-bill/update` keeps text as sent). `/qb/repair-invoice` and the drift sweep translate in memory only and never write.
 
+- **Staging run (Dec 20, twin #795, real model):** on TEST WO-1217 a vendor time entry posted with the WO-1308 wording was stored as `[ES] … [EN] TEST Toilet replacement check everything general filter and drain to make sure nothing is clogged`; the same post again answered `duplicate: true`; a TEST bill set to plain Spanish (the WO-1308 state) was fixed by `/invoice-text/english` (`translated: 1`); the invoice preview line read in English. `/invoice-text/english` on a non-TEST job was refused (403). Bill 29 restored afterwards. CI on #794: unit tests, UI check, branch policy, outside review green. Not verified: a real phone, production.
+
 ## Pre-build gate
 Shapes: write money message(customer-facing invoice text) ui.
 - B9 who sees it: owner (English), Brett (English + original), vendor (own words). B13 will it send: no new texts or emails.
