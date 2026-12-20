@@ -11356,8 +11356,15 @@ function invComposeMemo(billId, timeEntries, billObj, wo) {
     var d = (isHub ? (e.Start_DateTime || '') : (e.Start_DateTime || e.Created_Date || '')).split('T')[0];
     return d ? (d + ' — ' + inv) : inv;
   }
+  // Dec 20 2026 (WO-1308): mirrors worker.js buildLaborDescription — a visit whose own words ([ES] half) are a whole line of the
+  // bill's own words is already in the bill's description, so it is not repeated.
+  var ownW = function(s) { var t = String(s == null ? '' : s), m = t.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1] : t; };
+  var normT = function(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); };
+  var billLines = {};
+  String(ownW(billObj && billObj.Invoice_Description)).split(/\r?\n/).forEach(function(l) { if (normT(l)) billLines[normT(l)] = 1; });
   safeArray(timeEntries).filter(function(e) {
-    return e && e.Active !== 'FALSE' && String(e.Billed_Bill_ID || '') === billIdStr && entryText(e);
+    return e && e.Active !== 'FALSE' && String(e.Billed_Bill_ID || '') === billIdStr && entryText(e)
+      && !(billDesc && billLines[normT(ownW(e.Invoice_Description))]);
   }).sort(function(a, b) {
     return new Date(a.Start_DateTime || a.Created_Date || 0) - new Date(b.Start_DateTime || b.Created_Date || 0);
   }).forEach(function(e) { parts.push(entryText(e)); });
