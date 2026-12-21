@@ -47271,7 +47271,11 @@ const DEP = {
     [/\bwashers?\b/i, 'Washer', true], [/\bdryers?\b/i, 'Dryer', true],
   ],
   // Text removed before the item scan so "price range" / "over-the-range microwave" do not read as a range.
-  itemNoise: [/over[-\s]the[-\s]range/gi, /microwave\s+oven/gi, /\b(?:price|time|date|temperature|delivery)\s+range\b/gi, /\brange\s+of\b/gi, /\bwithin\s+range\b/gi],
+  // Dec 20 2026: hardware that merely contains an appliance word ("pressure washer", "lock washer", "dryer vent kit", "hair dryer") and portable microwaves are not appliances.
+  itemNoise: [/over[-\s]the[-\s]range/gi, /microwave\s+oven/gi, /\b(?:price|time|date|temperature|delivery)\s+range\b/gi, /\brange\s+of\b/gi, /\bwithin\s+range\b/gi,
+    /\bpressure\s+washers?\b/gi, /\b(?:flat|lock|fender|split|rubber|cup|finishing|sealing)\s+washers?\b/gi, /\bwasher\s+(?:hose|kit|nut|seal)s?\b/gi,
+    /\bdryer\s+(?:vent|duct|sheets?|hose|balls?|lint)\b/gi, /\bhair\s+dryers?\b/gi, /\brange\s+of\s+motion\b/gi,
+    /\bwater\s+heater\s+(?:blanket|element|thermostat|expansion\s+tank)s?\b/gi, /\b(?:refrigerator|fridge)\s+(?:water\s+)?filters?\b/gi, /\b(?:countertop|compact|portable)\s+microwaves?\b/gi],
   // Where the item scan stops (cross-sell blocks list other appliances).
   itemStop: /you\s+may\s+also\s+like|recommended\s+for\s+you|customers\s+also\s+(?:bought|viewed)|related\s+items|frequently\s+bought/i,
   brands: ['Whirlpool', 'GE', 'Samsung', 'LG', 'Frigidaire', 'Maytag', 'Kenmore', 'Amana', 'Hotpoint', 'Bosch', 'Haier', 'Midea', 'Electrolux', 'KitchenAid', 'Insignia', 'Danby', 'Avanti', 'Magic Chef', 'Crosley', 'Speed Queen', 'Fisher & Paykel', 'Beko', 'Café', 'Cafe', 'Monogram', 'Signature Kitchen', 'Rheem', 'A.O. Smith', 'AO Smith', 'Bradford White', 'Broan', 'Zephyr', 'Cosmo'],
