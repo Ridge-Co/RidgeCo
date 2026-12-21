@@ -29423,6 +29423,7 @@ async function opsApprove(env, body) {
       First_Step: String(it.action || it.first_step || '').slice(0, 500),
       Review_TS: String((body && body.review_ts) || ''), Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'),
       Risk_Class: riskClass, How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+      ...((it.business || it.impact_area) ? queueTagFields(it) : {}),
     });
     queued++;
   }
