@@ -31437,6 +31437,251 @@ async function opsQueueStage(env, body, opts) {
   return json({ ok: failed === 0, bulk: true, saved: results.length - failed, failed, results });
 }
 
+// ══ DECISION INBOX MIRROR (Build Queue v4, Dec 21 2026) ══════════════════════════════════════════════════════════════
+// WHY: the Decision Inbox lives in brett332/data ops/decision-inbox.json (17+ readers and writers) and the Hub cannot read GitHub, so Brett could
+// only answer cards in a chat. The JSON STAYS the source of truth. Two tabs, one writer each, so nothing can overwrite anything:
+//   - Decision_Inbox_Mirror: written ONLY by POST /decision-inbox/mirror (the hourly merge-helper run; HUB_PROD_WRITE_TOKEN or the admin
+//     secret), a whole-set replace of the open and answered cards. Its answer lists every page answer the JSON has not recorded yet
+//     (pending_answers), so the helper applies them to the JSON with no read token at all. A page answer the JSON still lacks after 2 mirror
+//     runs (Echo_Misses >= 2, a helper-owned count) shows Stuck.
+//   - Decision_Answers: APPENDED to only by POST /decision-inbox/answer (the page, admin secret only): one row per answer or step tick; the
+//     latest row wins. A class C card (money, QuickBooks, personal data, logins) is answered one at a time with confirm:true; a bulk answer that
+//     includes one is refused whole, naming the cards.
+//   - GET /decision-inbox/cards (admin only; the prod read-only token is excluded, the queue tokens never had it) joins the two. Reading writes
+//     nothing, so showing a card never raises asked_count.
+const DI_MIRROR_TAB = 'Decision_Inbox_Mirror';
+const DI_MIRROR_COLS = ['ID', 'Title', 'Status', 'Class', 'Why', 'Recommend', 'Source', 'Created', 'Last_Asked', 'Asked_Count', 'Json_Answered_At', 'Steps',
+  'Business', 'Impact_Area', 'Blocked', 'Mirrored_At', 'Echo_Misses'];
+const DI_LOG_TAB = 'Decision_Answers';
+const DI_LOG_COLS = ['Tick_Id', 'Card_ID', 'Kind', 'Answer', 'Note', 'Confirmed', 'Step_Key', 'Done', 'At', 'By'];
+const DI_ANSWERS = ['yes', 'no', 'more info'];
+const DI_MAX_CARDS = 200;
+const DI_STALE_MS = 3 * 3600000;
+
+// PURE — the two status words the page knows. "answered" and "answered (being carried out)" are the same thing (the JSON used both).
+function diStatusNorm(s) {
+  const v = String(s || '').trim().toLowerCase();
+  return v.startsWith('answered') ? 'answered' : v;
+}
+
+// PURE — the answer log folded per card: { answers: { 'D-60': latest answer row }, ticks: { 'D-41': [step rows in order] } }.
+function diLogState(logRows) {
+  const answers = {}, ticks = {};
+  for (const r of logRows || []) {
+    const id = String(r.Card_ID || '').trim();
+    if (!id) continue;
+    if (r.Kind === 'answer') answers[id] = r;
+    else if (r.Kind === 'step') (ticks[id] = ticks[id] || []).push(r);
+  }
+  return { answers, ticks };
+}
+
+// PURE — is this page answer still waiting for the JSON? Yes while the card is open there and the JSON has not recorded an answer at or after it.
+function diAnswerWaiting(mirrorRow, ans) {
+  if (!ans) return false;
+  if (diStatusNorm(mirrorRow.Status) !== 'open') return false;
+  const ja = Date.parse(String(mirrorRow.Json_Answered_At || '')), pa = Date.parse(String(ans.At || ''));
+  return !(Number.isFinite(ja) && Number.isFinite(pa) && ja >= pa);
+}
+
+// PURE — Stuck (Brett's Q7 + the brief's guards): a page answer the JSON has missed twice, answered on the page over 24h ago and still open,
+// open over 3 days, or asked 3+ times. Returns the plain reason, or ''.
+function diCardStuck(row, ans, nowMs) {
+  const st = diStatusNorm(row.Status);
+  const waiting = diAnswerWaiting(row, ans);
+  if (waiting && (parseInt(String(row.Echo_Misses || '0'), 10) || 0) >= 2) return 'your answer has not reached the inbox after 2 runs';
+  const at = Date.parse(String((ans && ans.At) || ''));
+  if (waiting && Number.isFinite(at) && nowMs - at > 24 * 3600000) return 'answered over a day ago and not carried out yet';
+  if (st !== 'open' || waiting) return '';
+  const cr = Date.parse(String(row.Created || ''));
+  if (Number.isFinite(cr) && nowMs - cr > 3 * 86400000) return 'open for ' + Math.floor((nowMs - cr) / 86400000) + ' days';
+  if ((parseInt(String(row.Asked_Count || '0'), 10) || 0) >= 3) return 'asked ' + row.Asked_Count + ' times';
+  return '';
+}
+
+// PURE — the helper's card set -> mirror rows. prev: the mirror rows already there (for Echo_Misses); log: diLogState of the answer log.
+// Returns { ok, rows, pending, skipped, warnings } or { ok:false, error }.
+function diMirrorMerge(prev, incoming, log, nowIso, opts) {
+  if (!Array.isArray(incoming)) return { ok: false, error: 'cards must be a list' };
+  if (incoming.length > DI_MAX_CARDS) return { ok: false, error: 'at most ' + DI_MAX_CARDS + ' cards (got ' + incoming.length + ')' };
+  const lg = log || { answers: {}, ticks: {} };
+  const before = new Map((prev || []).map(r => [String(r.ID || '').trim(), r]));
+  const rows = [], pending = [], skipped = [], warnings = [], seen = new Set();
+  for (const c of incoming) {
+    const id = String((c && c.id) || '').trim();
+    if (!/^(TEST-)?D-\d{1,5}$/.test(id)) return { ok: false, error: 'every card needs an id like D-60 (got "' + id.slice(0, 20) + '")' };
+    if (seen.has(id)) return { ok: false, error: 'card ' + id + ' is in the list twice' };
+    seen.add(id);
+    const st = diStatusNorm(c.status);
+    if (!['open', 'answered'].includes(st)) { skipped.push(id); continue; }   // snoozed / done / dropped cards are not shown on the page
+    const title = String(c.title || '').replace(/\s+/g, ' ').trim();
+    if (!title) return { ok: false, error: 'card ' + id + ' has no title' };
+    const cls0 = String(c.class || '').trim().toUpperCase();
+    const cls = ['B', 'C', 'Q'].includes(cls0) ? cls0 : 'C';   // unknown class = the strictest one
+    if (cls !== cls0) warnings.push(id + ': class "' + cls0 + '" is not B, C or Q, so it is treated as C (one at a time, with a confirm)');
+    let steps = '';
+    if (Array.isArray(c.steps) && c.steps.length) {
+      const nl = queueStepsNormalize(c.steps);
+      if (!nl.ok) return { ok: false, error: 'card ' + id + ': ' + nl.error };
+      c.steps.forEach((s, i) => { if (s && s.done === true) Object.assign(nl.steps[i], { done: true, done_by: 'session', done_at: String(s.done_at || '') }); });   // a step the session already did
+      steps = JSON.stringify(nl.steps);
+    }
+    const tag = (k) => { const t = queueTagCanon(k, c[k]); if (!t.ok) { warnings.push(id + ': ' + t.error); return ''; } return t.value; };
+    const row = {
+      ID: id, Title: title.slice(0, 200), Status: st, Class: cls,
+      Why: String(c.why || '').trim().slice(0, 1000), Recommend: String(c.recommend || '').trim().slice(0, 1000), Source: String(c.source || '').trim().slice(0, 300),
+      Created: String(c.created || ''), Last_Asked: String(c.last_asked || ''), Asked_Count: String(parseInt(String(c.asked_count || '0'), 10) || 0),
+      Json_Answered_At: String(c.answered_at || ''), Steps: steps, Business: tag('business'), Impact_Area: tag('impact_area'),
+      Blocked: String(c.blocked || '').trim().slice(0, 300), Mirrored_At: nowIso, Echo_Misses: '',
+    };
+    const ans = lg.answers[id];
+    if (diAnswerWaiting(row, ans)) {
+      const was = parseInt(String((before.get(id) || {}).Echo_Misses || '0'), 10) || 0;
+      row.Echo_Misses = String(was + 1);
+      pending.push({ id, answer: ans.Answer, note: ans.Note || '', answered_at: ans.At, class: cls, confirmed: String(ans.Confirmed).toUpperCase() === 'TRUE', runs_missed: was + 1 });
+    }
+    rows.push(row);
+  }
+  if (!rows.length && !(opts && opts.allowEmpty)) return { ok: false, error: 'no open or answered cards were sent; send allow_empty:true if the inbox really has none (this guards against a bad run wiping the mirror)' };
+  return { ok: true, rows, pending, skipped, warnings };
+}
+
+// PURE — one card as the page shows it: the mirror row joined with the answer log.
+function diCardView(row, lg, nowMs) {
+  const id = String(row.ID).trim(), ans = lg.answers[id];
+  const sp = queueStepsParse(row.Steps), ws = queueStepsWithTicks(sp.steps, lg.ticks[id] || []);
+  const stuck = diCardStuck(row, ans, nowMs);
+  return { id, title: row.Title, status: diStatusNorm(row.Status), class: row.Class, class_c: String(row.Class).toUpperCase() === 'C', why: row.Why, recommend: row.Recommend,
+    source: row.Source, created: row.Created, last_asked: row.Last_Asked, asked_count: parseInt(row.Asked_Count || '0', 10) || 0,
+    steps: ws.steps, steps_all_done: ws.all_done, steps_error: sp.ok ? '' : sp.error, business: row.Business, impact_area: row.Impact_Area, blocked: row.Blocked,
+    answer: ans ? ans.Answer : '', answer_note: ans ? ans.Note : '', answered_at: ans ? ans.At : '', answer_waiting: diAnswerWaiting(row, ans), stuck: !!stuck, stuck_reason: stuck };
+}
+
+// PURE — what one POST /decision-inbox/answer request appends for one card. req: { answer, note?, confirm? } or { step_index, done }.
+// ctx: { bulk, nowIso, who, log }. Returns { ok, append:[log rows without Tick_Id], all_done? } or { ok:false, status, error }.
+function diAnswerPlan(row, req, ctx) {
+  const c = ctx || {}, r = req || {}, lg = c.log || { answers: {}, ticks: {} };
+  const bad = (status, error) => ({ ok: false, status, error });
+  if (!row) return bad(404, 'no card with that id on the page (the mirror runs hourly)');
+  const id = String(row.ID).trim(), st = diStatusNorm(row.Status);
+  const isStep = r.step_index !== undefined || r.done !== undefined;
+  if (isStep && r.answer !== undefined) return bad(400, 'send an answer or a step tick, not both');
+  if (isStep) {
+    if (r.step_index === undefined || r.done === undefined) return bad(400, 'step_index and done go together');
+    const sp = queueStepsParse(row.Steps);
+    if (!sp.ok) return bad(409, sp.error);
+    const ws = queueStepsWithTicks(sp.steps, lg.ticks[id] || []);
+    const idx = r.step_index === 'all' ? 'all' : (Number.isInteger(r.step_index) ? r.step_index : (/^\d+$/.test(String(r.step_index)) ? Number(r.step_index) : NaN));
+    const tk = queueStepTick(ws.steps, idx, r.done, '');
+    if (!tk.ok) return bad(tk.status, tk.error);
+    return { ok: true, append: tk.ticks.map(t => ({ Card_ID: id, Kind: 'step', Step_Key: t.key, Done: t.done ? 'TRUE' : 'FALSE', Note: t.note, At: c.nowIso, By: c.who || 'Brett' })), all_done: tk.all_done };
+  }
+  const a = String(r.answer || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (!DI_ANSWERS.includes(a)) return bad(400, 'answer must be yes, no or more info');
+  if (r.note !== undefined && typeof r.note !== 'string') return bad(400, 'note must be text');
+  if (st !== 'open') return bad(409, id + ' is already answered in the inbox and being carried out');
+  const isC = String(row.Class || '').toUpperCase() === 'C';
+  if (isC && c.bulk) return bad(409, id + ' is about money, QuickBooks, personal data or a login: answer it on its own card');
+  if (isC && r.confirm !== true) return bad(409, id + ' is about money, QuickBooks, personal data or a login: confirm the answer on the card (confirm:true)');
+  const note = String(r.note || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const prevAns = lg.answers[id];
+  if (prevAns && prevAns.Answer === a && String(prevAns.Note || '') === note && diAnswerWaiting(row, prevAns)) return { ok: true, append: [] };   // the same answer twice: nothing new
+  return { ok: true, append: [{ Card_ID: id, Kind: 'answer', Answer: a, Note: note, Confirmed: isC ? 'TRUE' : '', At: c.nowIso, By: c.who || 'Brett' }] };
+}
+
+// GET /decision-inbox/cards — admin only. Never writes.
+async function diCardsRead(env) {
+  let rows;
+  try { rows = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || []).filter(r => String(r.ID || '').trim()); }
+  catch (e) {
+    if (isMissingTabError(e)) return json({ ok: true, count: 0, cards: [], mirror_missing: true, stale_mirror: true, message: 'Decision cards have not been mirrored yet: the hourly merge helper fills this in.' });
+    throw e;
+  }
+  const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
+  const nowMs = Date.now();
+  const mirroredAt = rows.map(r => Date.parse(String(r.Mirrored_At || ''))).filter(Number.isFinite).reduce((m, x) => Math.max(m, x), 0);
+  const cards = rows.filter(r => ['open', 'answered'].includes(diStatusNorm(r.Status))).map(r => diCardView(r, lg, nowMs));
+  return json({ ok: true, count: cards.length, mirrored_at: mirroredAt ? new Date(mirroredAt).toISOString() : '', stale_mirror: !mirroredAt || nowMs - mirroredAt > DI_STALE_MS, cards });
+}
+
+// POST /decision-inbox/mirror { cards:[…], allow_empty? } — the hourly merge helper. Whole-set replace of the mirror tab, read back.
+async function diMirrorWrite(env, body) {
+  const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
+  const unknown = Object.keys(b).filter(k => !['cards', 'allow_empty'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') + '. Allowed: cards, allow_empty' }, 400);
+  await ensureTab(env, DI_MIRROR_TAB, DI_MIRROR_COLS);   // house-ok: new isolated tab created by this feature, only this route writes it
+  await ensureColumns(env, DI_MIRROR_TAB, DI_MIRROR_COLS);
+  invalidateTabCache(DI_MIRROR_TAB);
+  const v = (await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || [];
+  const headers = v[0] || DI_MIRROR_COLS;
+  const nowIso = new Date().toISOString();
+  const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
+  const m = diMirrorMerge(queueValuesToObjects(v), b.cards, lg, nowIso, { allowEmpty: b.allow_empty === true });
+  if (!m.ok) return json({ ok: false, error: m.error }, 400);
+  const out = [headers].concat(m.rows.map(r => headers.map(h => r[h] !== undefined ? String(r[h]) : '')));
+  const last = col(headers.length - 1);
+  await sheetsRequest(env, 'PUT', `/values/${DI_MIRROR_TAB}!A1:${last}${out.length}?valueInputOption=RAW`, { values: out });
+  if (v.length > out.length) await sheetsRequest(env, 'POST', `/values/${DI_MIRROR_TAB}!A${out.length + 1}:${last}${v.length + 5}:clear`, {});
+  invalidateTabCache(DI_MIRROR_TAB);
+  const back = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || []).filter(r => String(r.ID || '').trim());
+  const want = m.rows.map(r => r.ID).join(','), got = back.map(r => r.ID).join(',');
+  if (want !== got) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'decision_mirror_write_lost', ref: DI_MIRROR_TAB, severity: 'P1', message: 'The Decision Inbox mirror was written but did not read back the same cards (sent ' + m.rows.length + ', read ' + back.length + ').' });
+    return json({ ok: false, error: 'the mirror did not read back the same cards (sent ' + m.rows.length + ', read ' + back.length + ')' }, 500);
+  }
+  const nowMs = Date.now();
+  const stuck = back.map(r => ({ id: r.ID, why: diCardStuck(r, lg.answers[String(r.ID).trim()], nowMs) })).filter(x => x.why);
+  return json({ ok: true, mirrored: m.rows.length, skipped: m.skipped, warnings: m.warnings, pending_answers: m.pending, stuck });
+}
+
+// POST /decision-inbox/answer { id, answer, note?, confirm? } | { ids:[…], answer:'yes' } | { id, step_index, done } | { ids, step_index:'all', done:true }
+// — the page (admin secret only). Appends to Decision_Answers; never touches the mirror tab.
+async function diAnswerWrite(env, body) {
+  const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
+  const unknown = Object.keys(b).filter(k => !['id', 'ids', 'answer', 'note', 'confirm', 'step_index', 'done'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') }, 400);
+  const bulk = b.ids !== undefined;
+  if (bulk && b.id !== undefined) return json({ ok: false, error: 'send id or ids, not both' }, 400);
+  if (bulk && (!Array.isArray(b.ids) || !b.ids.length || b.ids.length > QUEUE_BULK_MAX)) return json({ ok: false, error: 'ids must be a list of 1 to ' + QUEUE_BULK_MAX + ' card ids' }, 400);
+  if (!bulk && !String(b.id || '').trim()) return json({ ok: false, error: 'id required' }, 400);
+  if (bulk && b.step_index !== undefined && b.step_index !== 'all') return json({ ok: false, error: 'a bulk tick can only mark every step done (step_index "all")' }, 400);
+  const ids = bulk ? Array.from(new Set(b.ids.map(x => String(x).trim()))) : [String(b.id).trim()];
+  const req = Object.assign({}, b); delete req.id; delete req.ids;
+  invalidateTabCache(DI_MIRROR_TAB);
+  let mrows;
+  try { mrows = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || []); }
+  catch (e) { if (isMissingTabError(e)) return json({ ok: false, error: 'the decision cards have not been mirrored yet' }, 404); throw e; }
+  const rowOf = (id) => mrows.find(r => String(r.ID || '').trim() === id) || null;
+  if (bulk && req.answer !== undefined) {
+    const cs = ids.map(rowOf).filter(r => r && String(r.Class).toUpperCase() === 'C').map(r => r.ID);
+    if (cs.length) return json({ ok: false, error: 'these cards are about money, QuickBooks, personal data or logins and are answered one at a time: ' + cs.join(', ') + '. Nothing was saved.', class_c: cs }, 409);
+  }
+  const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
+  const nowMs = Date.now(), nowIso = new Date(nowMs).toISOString();
+  const results = [], append = [], planned = [];
+  for (const id of ids) {
+    const p = diAnswerPlan(rowOf(id), req, { bulk, nowIso, who: 'Brett', log: lg });
+    if (!p.ok) { results.push({ id, ok: false, status: p.status, error: p.error }); continue; }
+    const rowsFor = p.append.map(x => Object.assign({ Tick_Id: queueTickId(nowMs) }, x));
+    append.push(...rowsFor);
+    planned.push({ id, p, tids: rowsFor.map(x => x.Tick_Id) });
+  }
+  if (append.length) {
+    const w = await queueLogAppendRows(env, DI_LOG_TAB, DI_LOG_COLS, append);
+    for (const x of planned) {
+      const lost = x.tids.filter(t => w.missing.includes(t));
+      if (lost.length) {
+        await reportFailure(env, { system: 'hub', source: 'worker', where: 'decision_answer_write_lost', ref: x.id, severity: 'P1', message: 'Decision card ' + x.id + ': an answer or tick was appended but did not read back.' });
+        results.push({ id: x.id, ok: false, status: 500, error: 'the save did not stick; try again' });
+      } else results.push({ id: x.id, ok: true, saved: x.tids.length, noop: !x.tids.length || undefined, all_steps_done: x.p.all_done });
+    }
+  } else for (const x of planned) results.push({ id: x.id, ok: true, noop: true, all_steps_done: x.p.all_done });
+  results.sort((a, z) => ids.indexOf(a.id) - ids.indexOf(z.id));
+  if (!bulk) { const r0 = results[0]; return json(r0, r0.ok ? 200 : (r0.status || 500)); }
+  const failed = results.filter(x => !x.ok).length;
+  return json({ ok: failed === 0, bulk: true, saved: results.length - failed, failed, results });
+}
+
 // POST /ops-queue/risk-check { pr_number } or { files:[…], diff:'…' }, optional label:'SAFE'. Writes nothing unless `id` is given (then see below): it answers
 // "may this change be treated as SAFE?" so a build session can ask before it merges. With pr_number the Hub reads the PR's changed
 // files from public GitHub itself. Fail-closed: if GitHub cannot be read the answer is GATED (HTTP 503), never a guess.
