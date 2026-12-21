@@ -35929,8 +35929,17 @@ async function woSharedBill(env, body){
   if(!auth) return json({ error:'Unauthorized' }, 401);
   const vendors = await fetchTab(env, 'Vendors');
   const vendor = vendors.find(v=>v.ID===auth.vid)||{};
-  const bill = Object.assign({}, body.bill||{});
-  bill.WO_ID = auth.wo; delete bill.wo_id;
+  // Queue #392 (Dec 2026): copy ONLY the fields wo.html sends. A share-link vendor used to be able to send Entered_By:'hub' (skips the checklist and max-price gates in addVendorBill)
+  // or Status / ID / QB_* / invoice_v2 and have them saved. Everything else the server sets itself, below. Dropped names are logged (names only, never values).
+  const bill = {}, dropped = [];
+  const srcBill = (body && body.bill && typeof body.bill === 'object' && !Array.isArray(body.bill)) ? body.bill : {};
+  for (const k of Object.keys(srcBill)) {
+    const v = srcBill[k];
+    if (WO_SHARED_BILL_FIELDS.includes(k) && (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) bill[k] = v;
+    else dropped.push(String(k).slice(0, 40));
+  }
+  if (dropped.length) await softFail(env, 'woSharedBill:droppedFields', 'share-link bill sent fields that are not accepted (dropped): ' + dropped.slice(0, 20).join(', '), { severity: 'P2', ref: String(auth.wo || ''), source: 'public-route', context: 'a vendor share-link bill carried fields the share page does not send; they were ignored and the bill went through the normal checks' });
+  bill.WO_ID = auth.wo;
   bill.Vendor_ID = auth.vid||'';
   bill.Vendor_Name = vendor.Name || `${vendor.First_Name||''} ${vendor.Last_Name||''}`.trim();
   bill.Status = 'submitted';
