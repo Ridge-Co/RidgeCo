@@ -31399,14 +31399,21 @@ async function opsQueueStage(env, body, opts) {
     for (const k of Object.keys(plan.fields)) updates.push({ range: `${OPS_QUEUE_TAB}!${col(headers.indexOf(k))}${ri + 1}`, values: [[plan.fields[k]]] });
     planned.push({ id, plan });
   }
+  // Build Queue v4 (Dec 21 2026): step ticks are APPENDED to Queue_Step_Ticks (an append never overwrites another, so two ticks at the same moment both
+  // survive) and read back; then the row cells are written and read back as before.
+  const tickAppend = [];
+  for (const p of planned) p.tids = (p.plan.ticks || []).map(t => { const tr = Object.assign({ Tick_Id: queueTickId(nowMs) }, t); tickAppend.push(tr); return tr.Tick_Id; });
+  const tickMissing = tickAppend.length ? (await queueLogAppendRows(env, QUEUE_TICKS_TAB, QUEUE_TICKS_COLS, tickAppend)).missing : [];
+  let back = null, verifyErr = '';
   if (updates.length) {
     await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: updates });
     invalidateTabCache(OPS_QUEUE_TAB);
-    let back = null, verifyErr = '';
     try { back = (await sheetsRequest(env, 'GET', `/values/${OPS_QUEUE_TAB}`)).values || []; }
     catch (e) { verifyErr = String((e && e.message) || e).slice(0, 200); }                 // not swallowed: reported per row as confirmed:false
-    for (const p of planned) {
-      const out = { id: p.id, ok: true, from: p.plan.from, stage: p.plan.to, risk_class: p.plan.risk, risk_reason: p.plan.risk_reason, warnings: p.plan.warnings.slice(), log: p.plan.log, confirmed: true };
+  }
+  for (const p of planned) {
+    const out = { id: p.id, ok: true, from: p.plan.from, stage: p.plan.to, risk_class: p.plan.risk, risk_reason: p.plan.risk_reason, warnings: p.plan.warnings.slice(), log: p.plan.log, confirmed: true, steps: p.plan.steps || undefined };
+    if (Object.keys(p.plan.fields).length) {
       if (!back) { out.confirmed = false; out.warnings.push('Saved, but the check read was refused (' + verifyErr + '). Refresh in a minute to confirm.'); }
       else {
         const h2 = back[0] || [], i2 = idColIndex(h2), r2 = back.find((x, i) => i > 0 && String(x[i2]) === p.id);
