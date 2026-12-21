@@ -65,6 +65,9 @@ const FX = {
   promoWithOrderWord: { subject: 'Order now: our biggest sale of the year', body: 'Appliance blowout. 20% off ranges. Delivery included. To unsubscribe click here.' },
   unknown: { subject: 'Important information about your Home Depot order H3456-789012', body: 'Please contact us regarding your order and your delivery options. Thank you for shopping with us.' },
 };
+// Dec 20 2026 (appliance-only): an email that is the FIRST one for its order must name an appliance, or the watcher (rightly) does not file it. Follow-up fixtures that
+// are used as first emails get one appliance line so they keep testing what they were written for (dates, windows, status). The item-less case is tested in delivery-appliance-gate.test.mjs.
+for (const k of ['window', 'window2', 'enroute', 'approaching', 'approaching1', 'delivered', 'reschedule', 'cancel', 'unknown']) FX[k].body += '\nWhirlpool refrigerator WRS325SDHZ';
 const parse = (k, over) => P.deliveryParseEmail(Object.assign({ received_at: RECV }, FX[k], over || {}));
 {
   let r = parse('confirm');
