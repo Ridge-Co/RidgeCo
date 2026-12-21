@@ -34,7 +34,9 @@ What this PR adds:
 - **Decision Inbox mirror** (the JSON in brett332/data stays the source of truth; none of its 17 readers or writers change):
   - `POST /decision-inbox/mirror {cards, allow_empty?}`: the hourly merge-helper run (HUB_PROD_WRITE_PATHS, or the admin secret) replaces tab
     `Decision_Inbox_Mirror` with the open and answered cards; read back. An empty set is refused unless `allow_empty:true`. Its answer carries
-    `pending_answers` (page answers the JSON has not recorded: open there, and its `answered_at` is older than the page answer) and `stuck`.
+    `pending_answers` (page answers the JSON has not recorded: open there, and its `answered_at` is older than the page answer), `pending_steps`
+    (cards whose step ticks or reopens on the page the JSON does not show yet, each with the whole step list and `all_done`; added after the first
+    review, because the brief's answer route also stores card step ticks and nothing carried them back) and `stuck`.
   - `POST /decision-inbox/answer`: the page only (admin secret). Appends to tab `Decision_Answers` (one row per answer or step tick; latest wins), so the
     hourly mirror and a page answer at the same moment cannot overwrite each other. Answers: yes / no / more info (+ note). Class C (money, QuickBooks,
     personal data, logins): one at a time with `confirm:true`; a bulk answer that includes one is refused whole and names the cards (nothing saved).
