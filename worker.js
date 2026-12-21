@@ -31540,10 +31540,16 @@ function diMirrorMerge(prev, incoming, log, nowIso, opts) {
       row.Echo_Misses = String(was + 1);
       pending.push({ id, answer: ans.Answer, note: ans.Note || '', answered_at: ans.At, class: cls, confirmed: String(ans.Confirmed).toUpperCase() === 'TRUE', runs_missed: was + 1 });
     }
+    // Steps Brett ticked (or a check reopened) on the page that the JSON does not show yet: sent back whole so the helper copies them into the card.
+    if (steps && (lg.ticks[id] || []).length) {
+      const ws = queueStepsWithTicks(JSON.parse(steps), lg.ticks[id]);
+      const differs = ws.steps.some((s, i) => s.done !== (!!(c.steps[i] && c.steps[i].done === true)));
+      if (differs) pendingSteps.push({ id, all_done: ws.all_done, steps: ws.steps.map(s => ({ text: s.text, check: s.check, done: s.done, done_at: s.done_at, done_by: s.done_by, note: s.note })) });
+    }
     rows.push(row);
   }
   if (!rows.length && !(opts && opts.allowEmpty)) return { ok: false, error: 'no open or answered cards were sent; send allow_empty:true if the inbox really has none (this guards against a bad run wiping the mirror)' };
-  return { ok: true, rows, pending, skipped, warnings };
+  return { ok: true, rows, pending, pending_steps: pendingSteps, skipped, warnings };
 }
 
 // PURE — one card as the page shows it: the mirror row joined with the answer log.
