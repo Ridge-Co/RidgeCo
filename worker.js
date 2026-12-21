@@ -47101,7 +47101,7 @@ async function deliveriesList(env, url) {
       onsite_contact: d.Onsite_Contact || 'tenant', onsite_contact_phone: d.Onsite_Contact_Phone || '',
       backup_contact: d.Backup_Contact || '', backup_phone: d.Backup_Phone || '',
       notes: d.Delivery_Notes || '', linked_wo_ids: d.Linked_WO_IDs || '',
-      status: d.Status || 'Ordered', source: d.Source || '',
+      status: d.Status || 'Ordered', source: d.Source || '', unsure_appliance: !String(d.Item_Type || '').trim() && String(d.Last_Event || '') === 'unsure_appliance',
       tenant_rsvp: d.Tenant_RSVP || '', tenant_rsvp_at: d.Tenant_RSVP_At || '', tenant_rsvp_note: d.Tenant_RSVP_Note || '', tenant_notice_sent_at: d.Tenant_Notice_Sent_At || '', tenant_notice_status: d.Tenant_Notice_Status || '', calendar_status: d.Calendar_Status || '', calendar_event_id: d.Calendar_Event_ID || '',
     };
   });
