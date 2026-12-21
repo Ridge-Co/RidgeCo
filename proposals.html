@@ -463,7 +463,7 @@ async function maybeSync(){
     const ac=new AbortController(); const tm=setTimeout(function(){ac.abort();},6000);
     const g=await fetch('https://api.github.com/repos/Ridge-Co/RidgeCo/pulls?state=all&sort=updated&direction=desc&per_page=100',{headers:{'Accept':'application/vnd.github+json'},signal:ac.signal});
     clearTimeout(tm);
-    if(g.ok) prs=(await g.json()).map(function(p){return {number:p.number,state:p.state,merged_at:p.merged_at,title:p.title,body:(String(p.body||'').match(/(?:ops[ -]?queue\s+(?:item\s+)?#?|\bqueue\s+(?:item\s+|row\s+)?#)\d+/ig)||[]).join(' ')};});
+    if(g.ok) prs=(await g.json()).map(function(p){return {number:p.number,state:p.state,merged_at:p.merged_at,base:(p.base&&p.base.ref)||'',title:p.title,body:(String(p.body||'').match(/(?:ops[ -]?queue\s+(?:item\s+)?#?|\bqueue\s+(?:item\s+|row\s+)?#)\d+/ig)||[]).join(' ')};});
   }catch(e){ prs=[]; console.warn('GitHub could not be read from this browser; the Hub will check by itself.',e); }
   try{
     const body={prs:prs}; if(STAGING) body.title_prefix='TEST-';
