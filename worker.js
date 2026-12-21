@@ -47608,7 +47608,7 @@ function deliveryParseEmail(msg) {
   const subject = String((msg && msg.subject) || '').slice(0, 500);
   const text = deliveryEmailText(msg && (msg.body != null ? msg.body : msg.text), msg && msg.html);
   const flat = (subject + ' \n ' + text).replace(/\s+/g, ' ');
-  const out = { kind: 'unknown', order_number: '', wo_ref: '', item_type: '', make_model: '', address: '', unit_raw: '', expected_date: '', expected_window: '', stops_away: null, missing: [], notes: [], reason: '', excerpt: flat.slice(0, 400) };
+  const out = { kind: 'unknown', order_number: '', wo_ref: '', item_type: '', make_model: '', address: '', unit_raw: '', expected_date: '', expected_window: '', stops_away: null, missing: [], notes: [], reason: '', excerpt: flat.slice(0, 400), store: String((msg && msg.store) || ''), appliance_verdict: 'not_appliance', appliance_why: '', appliance_item: '' };
   const recvIso = (msg && msg.received_at) || new Date().toISOString();
   out.order_number = deliveryParseOrderNumber(subject + '\n' + text);
 
