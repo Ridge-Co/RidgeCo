@@ -306,8 +306,9 @@ function report(where,e){ try{ if(typeof window.hubReportFailure==='function') w
 function store(key,val){ try{ if(val===undefined) return localStorage.getItem(key)||''; localStorage.setItem(key,val); return val; }catch(e){ console.warn('This browser is not saving settings for this page ('+key+').'); return ''; } }
 let TOKEN=store(AUTH_KEY);
 let ROWS=[], BYID={}, REV=null, SEL='', SHOW_ALL_REVIEW=false, SHOW_ALL_DONE=false, SYNCED=false, LASTQ=null;
+let CARDS=[], CARDBYID={}, CARDS_ERR='', CARDS_META=null, LEFT_OUT=0, OLD_READ=false;
 let TAB=store('prop_tab'); if(!TABS.some(function(t){return t[0]===TAB;})) TAB='needs';
-const BULK=new Set(), F={q:'',stage:'',risk:'',tag:'',mine:false,stuck:false};
+const BULK=new Set(), F={q:'',stage:'',risk:'',tag:'',mine:false,stuck:false,biz:''};
 
 function h(s){return (s==null?'':(''+s)).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function ms(v){const t=Date.parse(String(v||''));return Number.isFinite(t)?t:NaN;}
