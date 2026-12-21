@@ -1341,6 +1341,7 @@ const _hubWorkerCore = {
         if (path === '/trash/mark-skipped')       return await trashMarkSkipped(env, body);
         if (path === '/trash/unmark-skipped')     return await trashUnmarkSkipped(env, body);
         if (path === '/delivery/add')             return await deliveryAdd(env, body);
+        if (path === '/admin/delivery-retire-non-appliance') return await deliveryRetireNonAppliance(env, body);   // Dec 20 2026: WORKER_SECRET only (NOT in HUB_PROD_WRITE_PATHS): it cancels calendar events and queued texts. Dry run unless dry_run === false.
         if (path === '/delivery/update')          return await deliveryUpdateSeeding(env, body);   // #264: same updateRow, plus a registry seed when Status becomes Delivered
         if (path === '/delivery/relay')           return await deliveryRelay(env, body);
         if (path === '/proposal/sign')            return await proposalSign(env, body);
@@ -23974,9 +23975,27 @@ async function smsGatedSend(env, opts) {
 // (a durable marker written BEFORE the text goes out); if that mark cannot be saved the text is NOT sent (it stays pending and is retried next sweep, and
 // the failure is reported). Because of the mark, a failed save of "sent" afterwards leaves the row "sending", never "pending", so no later sweep can
 // send it a second time. Returns { sent, claim_failed, outcome } and never throws.
+// Dec 20 2026: a held "delivery_tenant_notice" must not go out once its delivery was retired as not an appliance. Matches the delivery by the work order on the queue row.
+// Fails OPEN (the text is sent) but never silently: a read problem is logged to telemetry.
+async function mqDeliveryNoticeRetired(env, row) {
+  if (!row || row.Message_Type !== 'delivery_tenant_notice' || !String(row.WO_ID || '').trim()) return false;
+  try {
+    let dels = [];
+    try { dels = await fetchTab(env, 'Deliveries'); } catch (e) { if (isMissingTabError(e)) return false; throw e; }
+    const mine = dels.filter(d => String(d.Linked_WO_IDs || '').split(',').map(x => x.trim()).indexOf(String(row.WO_ID).trim()) >= 0);
+    return mine.length > 0 && mine.every(d => d.Active === 'FALSE');
+  } catch (e) {
+    return await logTelemetry(env, { Source: 'worker', Job_Type: 'delivery_notice_retired_check_failed', Skill_Or_Endpoint: 'mqDeliveryNoticeRetired', Success: 'FALSE', Notes: 'row=' + row.ID + ' err=' + String((e && e.message) || e).slice(0, 200) + ' - sending anyway' }).then(() => false, () => false);   // fails open: the text is sent, and the problem is on the telemetry tab
+  }
+}
 const __mqInFlight = new Set();   // queue ids this isolate is sending right now: a second release of the same row (sweep + a manual release) stands down
 async function mqSendQueuedRow(env, row, deliverTo, extraFields) {
   const id = row.ID;
+  // Dec 20 2026: a held delivery notice for a delivery that was retired as not-an-appliance is skipped here, for every release path (sweep and manual).
+  if (await mqDeliveryNoticeRetired(env, row)) {
+    await updateMessageQueueRow(env, id, { Status: 'skipped', Gate_Snapshot: 'skipped at release: its delivery was retired (not an appliance delivery)', Send_After: '' });
+    return { sent: false, skipped: 'delivery_retired', outcome: smsSendOutcome({ error: 'not sent: its delivery was retired (not an appliance delivery)' }) };
+  }
   if (__mqInFlight.has(String(id))) return { sent: false, claim_failed: true, outcome: smsSendOutcome({ error: 'this row is already being sent by another release; not sent twice' }) };
   __mqInFlight.add(String(id));
   try { return await mqSendQueuedRowInner(env, row, deliverTo, extraFields); } finally { __mqInFlight.delete(String(id)); }
@@ -24115,6 +24134,7 @@ async function releaseMessageQueue(env, body) {
     if (!sendOk) { await updateMessageQueueRow(env, id, { Gate_Snapshot: gateSnapshot }); results.push({ id, sent: false, gate_snapshot: gateSnapshot }); continue; }
     const deliverTo = testMode ? testRecipient : row.Recipient_Phone;
     const _r = await mqSendQueuedRow(env, row, deliverTo, { Gate_Snapshot: gateSnapshot });
+    if (_r.skipped) { results.push({ id, sent: false, skipped: _r.skipped, gate_snapshot: gateSnapshot }); continue; }
     results.push(Object.assign({ id, sent: _r.sent, gate_snapshot: gateSnapshot }, _r.claim_failed ? { error: _r.outcome.reason } : {}, !_r.sent && _r.outcome.errorCode ? { error_code: _r.outcome.errorCode, error_reason: _r.outcome.reason } : {}));
   }
   return json({ ok: true, results });
@@ -24186,6 +24206,7 @@ async function processQuietHoursQueue(env) {
     const deliverTo = testMode ? testRecipient : row.Recipient_Phone;
     const _r = await mqSendQueuedRow(env, row, deliverTo, { Gate_Snapshot: gateSnapshot, Send_After: '' });
     const sent = _r.sent;
+    if (_r.skipped) { results.push({ id, sent: false, skipped: _r.skipped, gate_snapshot: gateSnapshot }); continue; }
     if (_r.claim_failed) { results.push({ id, sent: false, failed: false, claim_failed: true, error: _r.outcome.reason, gate_snapshot: gateSnapshot }); continue; }   // still pending: tried again next sweep
     if (row.Skip_If_Seen && String(row.Skip_If_Seen).startsWith('scope:')) await proposalStampSms(env, String(row.Skip_If_Seen).slice(6), sent ? 'sent' : 'failed');
     results.push({ id, sent, failed: !sent, gate_snapshot: gateSnapshot });
@@ -47357,7 +47378,7 @@ async function deliveriesList(env, url) {
       onsite_contact: d.Onsite_Contact || 'tenant', onsite_contact_phone: d.Onsite_Contact_Phone || '',
       backup_contact: d.Backup_Contact || '', backup_phone: d.Backup_Phone || '',
       notes: d.Delivery_Notes || '', linked_wo_ids: d.Linked_WO_IDs || '',
-      status: d.Status || 'Ordered', source: d.Source || '',
+      status: d.Status || 'Ordered', source: d.Source || '', unsure_appliance: !String(d.Item_Type || '').trim() && String(d.Last_Event || '') === 'unsure_appliance',
       tenant_rsvp: d.Tenant_RSVP || '', tenant_rsvp_at: d.Tenant_RSVP_At || '', tenant_rsvp_note: d.Tenant_RSVP_Note || '', tenant_notice_sent_at: d.Tenant_Notice_Sent_At || '', tenant_notice_status: d.Tenant_Notice_Status || '', calendar_status: d.Calendar_Status || '', calendar_event_id: d.Calendar_Event_ID || '',
     };
   });
@@ -47519,16 +47540,32 @@ const DEP = {
   orderStore: [/\bH\d{4}-\d{6}\b/i, /\bW\d{9}\b/i, /\bCM\d{8}\b/i],
   orderLabel: /\border\s*(?:#|number|no\.?|num\.?)\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{5,19})\b/gi,
   // Item type -> the vocabulary deliveries.html's item dropdown already uses.
+  // Each entry: [regex, label, appliance]. `appliance: true` marks a regex that IS one of Brett's appliance words (Dec 20 2026 rule 1). The verdict decides by WHICH regex
+  // matched, never by the label (the label for a freezer used to be 'Other'). Range hood comes BEFORE range; deliveryParseItem hides "range hood" from the range regex.
   items: [
-    [/\bwater\s+heaters?\b/i, 'Water heater'], [/\bmicrowaves?\b/i, 'Microwave'], [/\bdishwashers?\b/i, 'Dishwasher'],
-    [/\b(?:refrigerators?|fridges?)\b/i, 'Refrigerator'], [/\bfreezers?\b/i, 'Other'], [/\b(?:ranges?|stoves?|ovens?|cooktops?)\b/i, 'Range'],
-    [/\bwashers?\b/i, 'Washer'], [/\bdryers?\b/i, 'Dryer'],
+    [/\bwater\s+heaters?\b/i, 'Water heater', true], [/\bmicrowaves?\b/i, 'Microwave', true], [/\bdishwashers?\b/i, 'Dishwasher', true],
+    [/\b(?:refrigerators?|fridges?)\b/i, 'Refrigerator', true], [/\bfreezers?\b/i, 'Freezer', true], [/\brange\s+hoods?\b/i, 'Range hood', true], [/\b(?:ranges?|stoves?|ovens?|cooktops?)\b/i, 'Range', true],
+    [/\bwashers?\b/i, 'Washer', true], [/\bdryers?\b/i, 'Dryer', true],
   ],
   // Text removed before the item scan so "price range" / "over-the-range microwave" do not read as a range.
-  itemNoise: [/over[-\s]the[-\s]range/gi, /microwave\s+oven/gi, /\b(?:price|time|date|temperature|delivery)\s+range\b/gi, /\brange\s+of\b/gi, /\bwithin\s+range\b/gi],
+  // Dec 20 2026: hardware that merely contains an appliance word ("pressure washer", "lock washer", "dryer vent kit", "hair dryer") and portable microwaves are not appliances.
+  itemNoise: [/over[-\s]the[-\s]range/gi, /microwave\s+oven/gi, /\b(?:price|time|date|temperature|delivery)\s+range\b/gi, /\brange\s+of\b/gi, /\bwithin\s+range\b/gi,
+    /\bpressure\s+washers?\b/gi, /\b(?:flat|lock|fender|split|rubber|cup|finishing|sealing)\s+washers?\b/gi, /\bwasher\s+(?:hose|kit|nut|seal)s?\b/gi,
+    /\bdryer\s+(?:vent|duct|sheets?|hose|balls?|lint)\b/gi, /\bhair\s+dryers?\b/gi, /\brange\s+of\s+motion\b/gi,
+    /\bwater\s+heater\s+(?:blanket|element|thermostat|expansion\s+tank)s?\b/gi, /\b(?:refrigerator|fridge)\s+(?:water\s+)?filters?\b/gi, /\b(?:countertop|compact|portable)\s+microwaves?\b/gi],
   // Where the item scan stops (cross-sell blocks list other appliances).
   itemStop: /you\s+may\s+also\s+like|recommended\s+for\s+you|customers\s+also\s+(?:bought|viewed)|related\s+items|frequently\s+bought/i,
-  brands: ['Whirlpool', 'GE', 'Samsung', 'LG', 'Frigidaire', 'Maytag', 'Kenmore', 'Amana', 'Hotpoint', 'Bosch', 'Haier', 'Midea', 'Electrolux', 'KitchenAid', 'Insignia', 'Danby', 'Avanti', 'Magic Chef', 'Crosley', 'Speed Queen', 'Fisher & Paykel', 'Beko', 'Café', 'Cafe', 'Monogram', 'Signature Kitchen'],
+  brands: ['Whirlpool', 'GE', 'Samsung', 'LG', 'Frigidaire', 'Maytag', 'Kenmore', 'Amana', 'Hotpoint', 'Bosch', 'Haier', 'Midea', 'Electrolux', 'KitchenAid', 'Insignia', 'Danby', 'Avanti', 'Magic Chef', 'Crosley', 'Speed Queen', 'Fisher & Paykel', 'Beko', 'Café', 'Cafe', 'Monogram', 'Signature Kitchen', 'Rheem', 'A.O. Smith', 'AO Smith', 'Bradford White', 'Broan', 'Zephyr', 'Cosmo'],
+  // 'State' (State Water Heaters) is only a brand for the appliance verdict, matched case-sensitively there; it is NOT in `brands` because the make/model reader would treat the word 'State' in an address as a brand.
+  verdictOnlyBrands: ['State'],
+  // Appliance model-number prefixes (Dec 20 2026, rule 5). Tune here. A token counts only when it starts with one of these AND has a digit in its first 6 characters AND an appliance brand sits within 60 characters.
+  applianceModelPrefixes: ['J[BGSVNE]', 'JVM', 'JNM', 'JES', 'G[NTDUSF][EWTSD]', 'GSS', 'GFE', 'GDE', 'P[BFHVS]', 'PVD', 'PHP', 'W[DFRT]', 'WRS', 'WFE', 'WED', 'WTW', 'RF', 'NE', 'NX', 'WF', 'DV', 'DW', 'ME', 'LR', 'LF', 'LD', 'WM', 'DLE', 'DLG', 'FF', 'FG', 'FC', 'FR', 'M[DEHVF]'],
+  // Phrases that make an email an appliance email by themselves (rule 4).
+  applianceStrong: [/\bappliance\s+delivery\b/i, /\bappliance\s+order\b/i, /\bhaul[-\s]?away\b/i, /\bappliance\s+(?:recycl|removal|pick\s?up)/i],
+  // In-store receipts, matched on the SUBJECT only (rule 1) and the bare word receipt (rule 6).
+  receiptSubject: [/\b(?:purchase|sales|refund|return)\s+receipt\b/i, /\belectronic\s+receipt\b/i],
+  // A product line in the email body: a SKU / item / model label (rule 5b).
+  productLine: /\b(?:sku|item\s*(?:#|no\.?|number)|model\s*(?:#|no\.?|number))/i,
   caseSensitiveBrands: ['GE', 'LG'],
   modelLabel: /\bmodel\s*(?:#|number|no\.?)?\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{4,17})\b/i,
   modelToken: /\b([A-Z]{1,5}\d[A-Z0-9-]{3,16})\b/,
@@ -47625,10 +47662,64 @@ function deliveryParseJobRef(text) {
 function deliveryParseItem(flat) {
   let t = flat; const stop = DEP.itemStop.exec(t); if (stop) t = t.slice(0, stop.index);
   for (const re of DEP.itemNoise) t = t.replace(re, ' ');
+  // "range hood" must not also read as a range: the range regex scans a copy with the hood blanked out (same length, so positions still compare).
+  const noHood = t.replace(/\brange\s+hoods?\b/gi, m => ' '.repeat(m.length));
   let best = null; const found = [];
-  for (const [re, label] of DEP.items) { const m = re.exec(t); if (m) { found.push({ idx: m.index, label }); if (!best || m.index < best.idx) best = { idx: m.index, label }; } }
+  for (const [re, label, isAppliance] of DEP.items) { const m = re.exec(label === 'Range' ? noHood : t); if (m) { found.push({ idx: m.index, label, appliance: !!isAppliance }); if (!best || m.index < best.idx) best = { idx: m.index, label, appliance: !!isAppliance }; } }
   const others = [...new Set(found.filter(f => !best || f.label !== best.label).map(f => f.label))];
-  return { item_type: best ? best.label : '', also: others, scan: t };
+  return { item_type: best ? best.label : '', also: others, scan: t, appliance_item: best && best.appliance ? best.label : '' };
+}
+
+// Dec 20 2026 (Brett): the Deliveries page is for APPLIANCE deliveries only. Pure. Returns { verdict: 'appliance' | 'not_appliance' | 'unsure', why }.
+//   subject = the subject line, flat = subject + body (one line), scan = the product area (before the cross-sell block, noise removed), p = the parse so far
+//   (order_number, kind, store, appliance_item). Order of checks is the spec's (DELIVERY_APPLIANCE_ONLY_BUILD_BRIEF_v1.1 section A).
+function deliveryApplianceVerdict(subject, flat, scan, p) {
+  subject = String(subject || ''); flat = String(flat || ''); scan = String(scan || ''); p = p || {};
+  // 1. in-store receipt (subject only)
+  if (DEP.receiptSubject.some(re => re.test(subject))) return { verdict: 'not_appliance', why: 'in_store_receipt' };
+  // 3. an appliance word in the product area (which regex matched, not the label)
+  let best = null;
+  for (const [re, label, isAppliance] of DEP.items) {
+    if (!isAppliance) continue;
+    const m = re.exec(label === 'Range' ? scan.replace(/\brange\s+hoods?\b/gi, x => ' '.repeat(x.length)) : scan);
+    if (m && (!best || m.index < best.idx)) best = { idx: m.index, label };
+  }
+  let found = best ? { verdict: 'appliance', why: 'appliance_word:' + best.label } : null;
+  // 4. strong phrases
+  if (!found) { const sp = DEP.applianceStrong.find(re => re.test(flat)); if (sp) found = { verdict: 'appliance', why: 'appliance_phrase' }; else if (/\bappliance/i.test(subject) && /home\s*depot\s*pro/i.test(flat)) found = { verdict: 'appliance', why: 'appliance_phrase' }; }
+  // 5. appliance model number next to an appliance brand
+  if (!found) {
+    const brands = DEP.brands.map(b => ({ b, cs: DEP.caseSensitiveBrands.indexOf(b) >= 0 })).concat(DEP.verdictOnlyBrands.map(b => ({ b, cs: true })));
+    const prefixRe = new RegExp('^(?:' + DEP.applianceModelPrefixes.join('|') + ')');
+    const tokRe = /\b[A-Z][A-Z0-9-]{4,17}\b/g; let tm;
+    while (!found && (tm = tokRe.exec(scan))) {
+      const tok = tm[0];
+      if (!prefixRe.test(tok) || !/\d/.test(tok.slice(0, 6))) continue;
+      const near = scan.slice(Math.max(0, tm.index - 60), tm.index + tok.length + 60);
+      const hit = brands.find(x => new RegExp('(?:^|[^A-Za-z])' + x.b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z])', x.cs ? '' : 'i').test(near));
+      if (hit) found = { verdict: 'appliance', why: 'model_number:' + tok + ' (' + hit.b + ')' };
+    }
+  }
+  const walmart = /^walmart(\.com)?$/i.test(String(p.store || ''));
+  if (found) return found;
+  // 2. Walmart sender: not an appliance unless 3 / 4 / 5 said so (they did not)
+  if (walmart) return { verdict: 'not_appliance', why: 'walmart_not_appliance' };
+  // 5b. a product line is shown and nothing above found an appliance
+  let productLine = DEP.productLine.test(scan);
+  if (!productLine) {
+    const priceRe = /\$\s?\d/g; let pm;
+    while (!productLine && (pm = priceRe.exec(scan))) {
+      const pre = scan.slice(Math.max(0, pm.index - 30), pm.index);
+      if (/[A-Za-z]{3,}/.test(pre) && !/(?:sub-?total|total|tax|shipping|delivery|handling|fee|savings?|discount|tip|balance|paid|payment|charged?|due|credit|refund|cost|amount|price|coupon|rebate|free|off)\W*$/i.test(pre)) productLine = true;
+    }
+  }
+  if (productLine) return { verdict: 'not_appliance', why: 'product_named_not_appliance' };
+  // 6. a bare receipt (subject only)
+  if (/\breceipt\b/i.test(subject)) return { verdict: 'not_appliance', why: 'receipt' };
+  // 7. otherwise
+  const kind = String(p.kind || '');
+  if (String(p.order_number || '') || (kind && kind !== 'unknown' && kind !== 'not_delivery')) return { verdict: 'unsure', why: 'no_appliance_named' };
+  return { verdict: 'not_appliance', why: 'no_order_no_appliance' };
 }
 
 function deliveryParseMakeModel(scan, orderNo) {
@@ -47794,7 +47885,7 @@ function deliveryParseEmail(msg) {
   const subject = String((msg && msg.subject) || '').slice(0, 500);
   const text = deliveryEmailText(msg && (msg.body != null ? msg.body : msg.text), msg && msg.html);
   const flat = (subject + ' \n ' + text).replace(/\s+/g, ' ');
-  const out = { kind: 'unknown', order_number: '', wo_ref: '', item_type: '', make_model: '', address: '', unit_raw: '', expected_date: '', expected_window: '', stops_away: null, missing: [], notes: [], reason: '', excerpt: flat.slice(0, 400) };
+  const out = { kind: 'unknown', order_number: '', wo_ref: '', item_type: '', make_model: '', address: '', unit_raw: '', expected_date: '', expected_window: '', stops_away: null, missing: [], notes: [], reason: '', excerpt: flat.slice(0, 400), store: String((msg && msg.store) || ''), appliance_verdict: 'not_appliance', appliance_why: '', appliance_item: '' };
   const recvIso = (msg && msg.received_at) || new Date().toISOString();
   out.order_number = deliveryParseOrderNumber(subject + '\n' + text);
 
@@ -47818,6 +47909,7 @@ function deliveryParseEmail(msg) {
   out.item_type = it.item_type;
   if (it.also.length) out.notes.push('also mentions: ' + it.also.join(', '));
   out.make_model = deliveryParseMakeModel(it.scan, out.order_number).make_model;
+  { const av = deliveryApplianceVerdict(subject, flat, it.scan, out); out.appliance_verdict = av.verdict; out.appliance_why = av.why; out.appliance_item = it.appliance_item || ''; }
   const ad = deliveryParseAddress(flat);
   out.address = ad.address; out.unit_raw = ad.unit_raw;
   // The Job / PO line names the work order and the unit. Some store emails leave the unit out of the address block (the Prep email), so the unit is taken from here too.
@@ -48060,6 +48152,59 @@ async function deliveryReadTabs(env) {
 async function deliveryTelemetry(env, t0, ok, notes) {
   try { await logTelemetry(env, { Source: 'worker', Job_Type: 'delivery_email_intake', Skill_Or_Endpoint: '/intake/delivery-email', Success: ok ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: String(notes).slice(0, 480) }); return true; }
   catch (_) { return false; }
+}
+
+// ── Dec 20 2026: appliance-only deliveries. "Not an appliance" is remembered per order in Delivery_Ignored so follow-up emails and the second mailbox stay quiet. ──
+const DELIVERY_UNSURE_NOTE = 'CHECK: not sure this is an appliance';
+const DELIVERY_IGNORED_TAB = 'Delivery_Ignored';
+const DELIVERY_IGNORED_HEADERS = ['ID', 'Order_Number', 'Store', 'Message_IDs', 'Why', 'Subject', 'First_Seen', 'Last_Seen', 'Count'];
+// A row Brett's Hub made only as a guess ("not sure this is an appliance"): no item set, still carrying the mark.
+function deliveryRowUnsure(r) {
+  if (!r || String(r.Item_Type || '').trim()) return false;
+  if (String(r.Last_Event || '') === 'unsure_appliance') return true;
+  return !String(r.Last_Event || '') && r.Status === 'Needs Review' && String(r.Delivery_Notes || '').indexOf(DELIVERY_UNSURE_NOTE) >= 0;
+}
+async function ensureDeliveryIgnoredTab(env) {
+  const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
+  const titles = (meta.sheets || []).map(x => x.properties && x.properties.title).filter(Boolean);
+  if (!titles.includes(DELIVERY_IGNORED_TAB)) await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: DELIVERY_IGNORED_TAB } } }] });
+  await ensureColumns(env, DELIVERY_IGNORED_TAB, DELIVERY_IGNORED_HEADERS);
+}
+async function deliveryIgnoredRead(env) {
+  invalidateTabCache(DELIVERY_IGNORED_TAB);
+  try { return await fetchTab(env, DELIVERY_IGNORED_TAB); } catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+// The record for this order (when it has an order number) or for any of these message keys.
+function deliveryIgnoredFind(list, order, keys) {
+  const want = deliveryKeyList(keys).map(k => k.toLowerCase());
+  return (list || []).filter(r => (order && deliveryNormOrder(r.Order_Number) === order) || String(r.Message_IDs || '').split(',').map(x => x.trim().toLowerCase()).some(k => k && want.indexOf(k) >= 0))
+    .sort((a, b) => deliveryRowNum(a) - deliveryRowNum(b))[0] || null;
+}
+function deliveryIgnoredKeys(existing, keys) {
+  const list = String(existing || '').split(',').map(x => x.trim()).filter(Boolean);
+  for (const k of deliveryKeyList(keys)) if (list.map(x => x.toLowerCase()).indexOf(k.toLowerCase()) < 0) list.push(k);
+  return list.slice(-40).join(',');
+}
+async function deliveryIgnoredTouch(env, rec, keys, recvIso) {
+  await updateRowVerified(env, DELIVERY_IGNORED_TAB, String(rec.ID), { Message_IDs: deliveryIgnoredKeys(rec.Message_IDs, keys), Last_Seen: recvIso || new Date().toISOString(), Count: String((parseInt(rec.Count, 10) || 1) + 1) });
+}
+// One record per order (or per message when there is no order number). Returns { created, id }. `created` is true only for the run that owns the record (lowest id), so telemetry is written once.
+async function deliveryIgnoredRemember(env, o) {
+  await ensureDeliveryIgnoredTab(env);
+  const order = deliveryNormOrder(o.order);
+  const cur = await deliveryIgnoredRead(env);
+  const found = deliveryIgnoredFind(cur, order, o.keys);
+  if (found) { await deliveryIgnoredTouch(env, found, o.keys, o.recvIso); return { created: false, id: String(found.ID) }; }
+  const now = o.recvIso || new Date().toISOString();
+  const add = await addRow(env, DELIVERY_IGNORED_TAB, { Order_Number: String(o.order || ''), Store: o.store || '', Message_IDs: deliveryIgnoredKeys('', o.keys), Why: String(o.why || '').slice(0, 200), Subject: String(o.subject || '').slice(0, 200), First_Seen: now, Last_Seen: now, Count: '1' });
+  const aj = await add.clone().json();
+  if (add.status !== 200 || !aj || aj.success !== true || !aj.id) throw new Error('Delivery_Ignored row did not save: ' + JSON.stringify(aj).slice(0, 120));
+  invalidateTabCache(DELIVERY_IGNORED_TAB);
+  const after = await fetchTab(env, DELIVERY_IGNORED_TAB);
+  const mine = after.find(r => String(r.ID) === String(aj.id));
+  if (!mine) throw new Error('Delivery_Ignored row ' + aj.id + ' did not read back');
+  const lowest = deliveryIgnoredFind(after, order, o.keys);
+  return { created: !lowest || String(lowest.ID) === String(aj.id), id: String(aj.id) };
 }
 
 // Creates the install WO once per delivery. Returns {wo_id, created, error}. Never throws.
@@ -48504,13 +48649,14 @@ async function deliveryEmailIntake(env, body) {
   if (!msgId) return json({ success: false, error: 'message_id (or rfc_message_id / gmail_id) required' }, 400);
   let stage = 'config', cfg;
   const warnings = [];
+  let verdictInfo = { appliance_verdict: '', appliance_why: '' };   // set right after the parse; every response after that carries it (dry runs included)
   const R = (over) => json(Object.assign({
     success: true, kind: 'unknown', delivery_id: '', created: false, updated: false, duplicate: false, parked: false, reason: '', detail: '', status: '',
     order_number: '', item_type: '', make_model: '', expected_date: '', expected_window: '', delivery_address: '',
     property_matched: false, property_id: '', unit_id: '', tenant_id: '', wo_id: '', wo_created: false,
     brett_sms_sent: null, sms_status: '', tenant_sms: 'off', tenant_sms_detail: '',
     calendar: { action: 'none' }, calendar_status: 'none', calendar_event_id: '', telemetry_ok: true, needs_attention: false, warnings, dry_run: dry,
-  }, over), 200);
+  }, verdictInfo, over), 200);
   try {
     // Loud Config read (fetchConfig swallows errors and would silently fall back to defaults).
     try { cfg = configFromValues((await sheetsRequest(env, 'GET', '/values/Config')).values); }
@@ -48518,7 +48664,8 @@ async function deliveryEmailIntake(env, body) {
     const domain = deliverySenderDomain(from, cfg.Delivery_Sender_Domains);
     if (!domain) return json({ success: false, error: 'sender is not an allowed store domain (Config Delivery_Sender_Domains)' }, 400);
     const store = DELIVERY_STORE_NAMES[domain] || domain;
-    const p = deliveryParseEmail({ subject, body: body.body != null ? body.body : body.text, html: String(body.html || '').slice(0, 200000), received_at: recvIso });
+    const p = deliveryParseEmail({ subject, body: body.body != null ? body.body : body.text, html: String(body.html || '').slice(0, 200000), received_at: recvIso, store: domain });
+    verdictInfo = { appliance_verdict: p.appliance_verdict, appliance_why: p.appliance_why };
     const parsedFields = { kind: p.kind, wo_ref: p.wo_ref || '', order_number: p.order_number, item_type: p.item_type, make_model: p.make_model, expected_date: p.expected_date, expected_window: p.expected_window, delivery_address: p.address };
     if (p.kind === 'not_delivery') return R(Object.assign(parsedFields, { reason: p.reason }));   // promo / chatter: no record, no text, no write of any kind
 
@@ -48554,6 +48701,18 @@ async function deliveryEmailIntake(env, body) {
       return R(Object.assign(parsedFields, { duplicate: true, reason: 'already_processed', delivery_id: String(seenRow.ID), status: seenRow.Status || '', wo_id: wo.wo_id || '', wo_created: !!wo.created, property_id: seenRow.Property_ID || '', unit_id: seenRow.Unit_ID || '', tenant_id: seenRow.Tenant_ID || '', property_matched: !!seenRow.Property_ID, calendar: dupCal, calendar_status: dupCs.status, calendar_event_id: dupCs.event_id || '' }));
     }
 
+    // ── Dec 20 2026: ignored-order memory. An order already judged "not an appliance" (or removed by Brett while it was only a guess) stays quiet: no row, no text, no telemetry. ──
+    stage = 'ignored';
+    const ignoredRecs = await deliveryIgnoredRead(env);
+    const activeForOrder = !!order && dels.some(d => d.Active !== 'FALSE' && deliveryNormOrder(d.Order_Number) === order);
+    const prevIgnored = activeForOrder ? null : deliveryIgnoredFind(ignoredRecs, order, msgKeys);
+    const removedGuess = !activeForOrder && !!order && dels.some(d => d.Active === 'FALSE' && deliveryNormOrder(d.Order_Number) === order && (d.Last_Event === 'unsure_appliance' || String(d.Delivery_Notes || '').indexOf(DELIVERY_UNSURE_NOTE) >= 0));
+    if ((prevIgnored || removedGuess) && p.appliance_verdict !== 'appliance') {   // an email that now names a real appliance is NOT swallowed: the first call was wrong
+      if (!dry && prevIgnored) await deliveryIgnoredTouch(env, prevIgnored, msgKeys, recvIso);
+      return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: 'order previously ignored' }));
+    }
+    stage = 'read';
+
     // ── find the existing delivery: by order number, else (no order number) the single open delivery at this address ──
     const active = dels.filter(d => d.Active !== 'FALSE');
     let row = null, matchedBy = '';
@@ -48562,6 +48721,57 @@ async function deliveryEmailIntake(env, body) {
       const norm = a => qbNormAddress(String(a || '').replace(/,?\s*[A-Za-z]{2}\s*\d{5}(?:-\d{4})?\s*$/, ''));
       const open = active.filter(d => d.Order_Number && ['Delivered', 'Cancelled', 'Needs Review'].indexOf(d.Status) < 0 && norm(d.Delivery_Address) && norm(d.Delivery_Address) === norm(p.address));
       if (open.length === 1) { row = open[0]; matchedBy = 'address'; }
+    }
+
+    // ── Dec 20 2026: appliance-only. Brett's rules: not an appliance = ignored quietly; unsure = a Needs Review row, never a text; an appliance row works as before. ──
+    const verdict = p.appliance_verdict;
+    let promoted = false;
+    if (!row && verdict === 'not_appliance') {
+      if (dry) return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: p.appliance_why }));
+      stage = 'ignore';
+      const rem = await deliveryIgnoredRemember(env, { order: p.order_number, store, keys: msgKeys, why: p.appliance_why, subject, recvIso });
+      const tokI = rem.created ? await deliveryTelemetry(env, t0, true, 'ignored not_appliance: ' + p.appliance_why + ' | ' + subject.slice(0, 80)) : true;
+      return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: p.appliance_why, telemetry_ok: tokI }));
+    }
+    if (!row && verdict === 'unsure') {
+      const unsureNote = DELIVERY_UNSURE_NOTE + ' (' + p.appliance_why + '). Mark it Not appliance or set the item.';
+      if (dry) return R(Object.assign(parsedFields, { parked: true, reason: 'unsure_appliance', detail: unsureNote, calendar: { action: 'none' } }));
+      stage = 'unsure';
+      await ensureDeliveryTab(env);
+      const addU = await addRow(env, 'Deliveries', { Order_Number: p.order_number, Store: store, Item_Type: '', New_Make_Model: p.make_model, Delivery_Address: p.address, Expected_Date: p.expected_date, Expected_Window: p.expected_window,
+        Onsite_Contact: 'me', Onsite_Contact_Phone: adminPhone, Backup_Contact: adminName, Backup_Phone: adminPhone, Delivery_Notes: (unsureNote + '\nSubject: ' + subject.slice(0, 160) + ' | Excerpt: ' + p.excerpt).slice(0, 1500),
+        Status: 'Needs Review', Source: 'email-watcher', Message_ID: msgId, Seen_Message_IDs: msgKeys.join(','), Created_Date: new Date().toISOString(), Active: 'TRUE', Last_Event: 'unsure_appliance', Last_Event_At: recvIso,
+        Brett_SMS_Status: 'not texted: unsure if appliance' });
+      const ajU = await addU.clone().json();
+      if (addU.status !== 200 || !ajU || ajU.success !== true || !ajU.id) throw new Error('could not save the unsure Needs Review row: ' + JSON.stringify(ajU).slice(0, 120));
+      invalidateTabCache('Deliveries');
+      const allU = await fetchTab(env, 'Deliveries');
+      const mineU = allU.find(d => String(d.ID) === String(ajU.id));
+      if (!mineU || mineU.Message_ID !== msgId) throw new Error('unsure Needs Review row ' + ajU.id + ' did not read back');
+      const rivalsU = allU.filter(d => d.Active !== 'FALSE' && String(d.ID) !== String(ajU.id) && ((order && deliveryNormOrder(d.Order_Number) === order) || deliverySawMessage(d, msgKeys)));
+      const winU = rivalsU.sort((a, b) => deliveryRowNum(a) - deliveryRowNum(b))[0];
+      if (winU && deliveryRowNum(winU) < deliveryRowNum(mineU)) {   // same lowest-id-wins rule as the create path: two mailboxes never leave two rows
+        await updateRowVerified(env, 'Deliveries', String(ajU.id), { Active: 'FALSE', Delivery_Notes: 'Retired automatically: duplicate of delivery ' + winU.ID + ' created at the same moment (two mailboxes got the same email).' });
+        return R(Object.assign(parsedFields, { duplicate: true, reason: 'race_duplicate', delivery_id: String(winU.ID) }));
+      }
+      const tokU = await deliveryTelemetry(env, t0, true, 'unsure appliance parked ' + (order || '(no order)') + ' ' + p.appliance_why + '; not texted');
+      return R(Object.assign(parsedFields, { parked: true, created: true, reason: 'unsure_appliance', detail: unsureNote, delivery_id: String(ajU.id), status: 'Needs Review', brett_sms_sent: false, sms_status: 'not texted: unsure if appliance', telemetry_ok: tokU, calendar: { action: 'none' } }));
+    }
+    if (row && deliveryRowUnsure(row)) {
+      if (verdict === 'appliance') promoted = true;
+      else if (verdict === 'not_appliance' && p.appliance_why === 'product_named_not_appliance') {
+        if (dry) return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: 'would retire the unsure row: ' + p.appliance_why, delivery_id: String(row.ID) }));
+        stage = 'retire-unsure';
+        await updateRowVerified(env, 'Deliveries', String(row.ID), { Active: 'FALSE', Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, 'Retired: a later email names a product that is not an appliance (' + subject.slice(0, 100) + ')', recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) });
+        await deliveryIgnoredRemember(env, { order: p.order_number || row.Order_Number, store, keys: msgKeys, why: p.appliance_why, subject, recvIso });
+        const tokR = await deliveryTelemetry(env, t0, true, 'retired unsure delivery ' + row.ID + ' ' + (order || '') + ': ' + p.appliance_why);
+        return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: 'unsure row retired: ' + p.appliance_why, delivery_id: String(row.ID), updated: true, telemetry_ok: tokR }));
+      } else {   // still unsure: remember the email, change nothing else (no text, no WO, no calendar, no tenant notice)
+        if (dry) return R(Object.assign(parsedFields, { reason: 'unsure_appliance_pending', detail: 'still not sure this is an appliance', delivery_id: String(row.ID), status: row.Status || '' }));
+        stage = 'unsure-note';
+        await updateRowVerified(env, 'Deliveries', String(row.ID), { Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, 'Email (' + p.kind + ', ' + (mailboxStr || 'mailbox ?') + '): ' + subject.slice(0, 100) + ' (still not sure this is an appliance)', recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) });
+        return R(Object.assign(parsedFields, { reason: 'unsure_appliance_pending', detail: 'still not sure this is an appliance', delivery_id: String(row.ID), status: row.Status || '', updated: true }));
+      }
     }
 
     // ── unknown kind, or a clear kind with no way to tie it to an order: PARK + alert (never dropped) ──
@@ -48575,7 +48785,9 @@ async function deliveryEmailIntake(env, body) {
       let parkedId, status = 'Needs Review';
       if (row) {   // known order: keep its status, add the email to its notes, still tell Brett
         status = row.Status;
-        await updateRowVerified(env, 'Deliveries', row.ID, { Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, 'UNRECOGNISED EMAIL: ' + subject.slice(0, 120) + ' | ' + p.excerpt.slice(0, 200), recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) });
+        const parkUpd = { Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, (promoted ? 'Now an appliance (' + p.appliance_why + '). ' : '') + 'UNRECOGNISED EMAIL: ' + subject.slice(0, 120) + ' | ' + p.excerpt.slice(0, 200), recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) };
+        if (promoted) Object.assign(parkUpd, { Last_Event: p.kind, Last_Event_At: recvIso }, (!row.Item_Type && (p.appliance_item || p.item_type)) ? { Item_Type: p.appliance_item || p.item_type } : {});   // an unsure row that this email proves is an appliance stops being 'unsure' and works as an appliance row
+        await updateRowVerified(env, 'Deliveries', row.ID, parkUpd);
         parkedId = String(row.ID);
       } else {
         const add = await addRow(env, 'Deliveries', { Order_Number: p.order_number, Store: store, Item_Type: p.item_type, New_Make_Model: p.make_model, Delivery_Address: p.address, Expected_Date: p.expected_date, Expected_Window: p.expected_window,
@@ -48610,6 +48822,7 @@ async function deliveryEmailIntake(env, body) {
     const notes = [];
     if (p.missing.length) notes.push('MISSING from email: ' + p.missing.join(', '));
     if (p.notes.length) notes.push(p.notes.join('; '));
+    if (promoted) notes.push('Confirmed an appliance (' + p.appliance_why + '): no longer "not sure"');
     const placeNotes = [];
     if (!prior.Property_ID) {
       if (place.status === 'none' || place.status === 'no_address') placeNotes.push('NEEDS PROPERTY: ' + (p.address ? 'address as received "' + p.address + '" matches no property' : 'no delivery address in the email'));
@@ -48652,6 +48865,8 @@ async function deliveryEmailIntake(env, body) {
       else if (p.kind === 'approaching') alertEvent = (statusChanged || sig !== prior.Last_Event_Sig) ? 'approaching' : '';
       else if (['scheduled', 'window_set', 'reschedule'].indexOf(p.kind) >= 0) alertEvent = (dateChanged || winChanged || (p.kind === 'reschedule' && statusChanged)) ? p.kind : '';
       else if (p.kind === 'order_confirmation') alertEvent = (dateChanged || winChanged) ? 'scheduled' : '';
+      // An unsure row that this email proves is an appliance is a NEW appliance order as far as Brett's text is concerned.
+      if (promoted && !anomaly) alertEvent = ['order_confirmation', 'prep', 'scheduled', 'window_set', 'reschedule'].indexOf(p.kind) >= 0 ? 'new' : p.kind;
     }
 
     const fill = {};   // blanks on an existing row that this email can fill (never overwrites a value Brett or an earlier email set)
@@ -48863,6 +49078,81 @@ async function deliveryEmailIntake(env, body) {
   }
 }
 // ═══ DELIVERY-EMAIL-HANDLER-END ═══
+
+// POST /admin/delivery-retire-non-appliance { dry_run }  (Dec 20 2026, WORKER_SECRET only). Retires the junk the watcher filed before it knew what an appliance was
+// (store receipts, Walmart packages, faucet / light orders). DRY RUN unless dry_run === false. Idempotent. Never touches Delivered / Cancelled rows or any work order.
+// Response { retired, check, flag_wos, untouched_delivered, calendar_cancelled, queue_cancelled, errors, dry_run }.
+const DELIVERY_RETIRE_STATUSES = ['Needs Review', 'Ordered', 'Scheduled', 'Window-Set', 'En-Route', 'Approaching'];
+function deliveryRowVerdict(d) {
+  const notes = String(d.Delivery_Notes || '');
+  const sm = /Subject: (.+?) \|/.exec(notes) || /Email \([^)]*\): (.+)/.exec(notes);
+  const subject = sm ? sm[1].trim() : '';
+  const em = /Excerpt: ([\s\S]*)$/.exec(notes);
+  const itemType = String(d.Item_Type || '').trim(), mm = String(d.New_Make_Model || '').trim();
+  const flat = [subject, itemType, mm, em ? em[1] : ''].join(' ').replace(/\s+/g, ' ').trim();
+  const scan = deliveryParseItem(flat).scan;
+  const kind = String(d.Last_Event || '') && d.Last_Event !== 'unsure_appliance' ? String(d.Last_Event) : 'unknown';
+  let v = deliveryApplianceVerdict(subject, flat, scan, { order_number: d.Order_Number || '', kind, store: d.Store || '' });
+  // A row that names a make/model but no appliance word anywhere is a product that is not an appliance (the faucet and light orders).
+  if (v.verdict === 'unsure' && mm && !itemType) v = { verdict: 'not_appliance', why: 'product_named_not_appliance' };
+  return { verdict: v.verdict, why: v.why, subject, hint: deliveryParseItem(flat).appliance_item };
+}
+async function deliveryRetireTel(env, t0, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'delivery_retire_non_appliance', Skill_Or_Endpoint: '/admin/delivery-retire-non-appliance', Success: ok ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: String(notes).slice(0, 480) }); return true; }
+  catch (_) { return false; }
+}
+async function deliveryRetireNonAppliance(env, body) {
+  const t0 = Date.now();
+  body = body || {};
+  const dry = body.dry_run !== false;
+  const out = { retired: [], check: [], flag_wos: [], untouched_delivered: [], calendar_cancelled: 0, queue_cancelled: 0, errors: [], dry_run: dry };
+  let dels = [];
+  try { invalidateTabCache('Deliveries'); dels = await fetchTab(env, 'Deliveries'); } catch (e) { if (!isMissingTabError(e)) return json({ success: false, error: 'could not read Deliveries: ' + String((e && e.message) || e).slice(0, 160) }, 500); }
+  const brief = (d, extra) => Object.assign({ id: String(d.ID), order: d.Order_Number || '', store: d.Store || '', status: d.Status || '', item: d.Item_Type || '', model: d.New_Make_Model || '', address: d.Delivery_Address || '', wo_id: String(d.Linked_WO_IDs || '').split(',')[0].trim() }, extra || {});
+  const toRetire = [];
+  for (const d of dels.filter(x => x.Active !== 'FALSE')) {
+    if (DELIVERY_RETIRE_STATUSES.indexOf(d.Status || 'Ordered') < 0) { out.untouched_delivered.push(brief(d)); continue; }
+    const v = deliveryRowVerdict(d);
+    const walmart = /walmart/i.test(String(d.Store || ''));
+    if (walmart || v.verdict === 'not_appliance') { const why = walmart ? 'walmart' : v.why; toRetire.push({ d, why }); out.retired.push(brief(d, { why, subject: v.subject, appliance_hint: v.hint || '' })); }
+    else out.check.push(brief(d, { verdict: v.verdict, why: v.why, subject: v.subject }));
+  }
+  if (!toRetire.length) { if (!dry) out.telemetry_ok = await deliveryRetireTel(env, t0, true, 'nothing to retire; check=' + out.check.length); return json(Object.assign({ success: true }, out)); }
+
+  let queue = [], wos = [];
+  try { queue = await fetchTab(env, MSG_QUEUE_TAB); } catch (e) { if (!isMissingTabError(e)) out.errors.push('could not read Message_Queue: ' + String((e && e.message) || e).slice(0, 120)); }
+  try { wos = await fetchTab(env, 'Work_Orders'); } catch (e) { if (!isMissingTabError(e)) out.errors.push('could not read Work_Orders: ' + String((e && e.message) || e).slice(0, 120)); }
+  const woIds = {};
+  for (const { d } of toRetire) for (const w of String(d.Linked_WO_IDs || '').split(',').map(x => x.trim()).filter(Boolean)) woIds[w] = String(d.ID);
+  for (const w of wos) if (woIds[String(w.ID)] && String(w.Source || '') === 'email-watcher') out.flag_wos.push({ wo_id: String(w.ID), delivery_id: woIds[String(w.ID)], property_id: w.Property_ID || '', status: w.Status || '', description: String(w.Description || '').slice(0, 80) });
+  const noticeRowsFor = (d) => {
+    const ids = String(d.Linked_WO_IDs || '').split(',').map(x => x.trim()).filter(Boolean);
+    return queue.filter(r => r.Message_Type === 'delivery_tenant_notice' && String(r.Status || '').toLowerCase() === 'pending' && ids.length && ids.indexOf(String(r.WO_ID || '')) >= 0);
+  };
+  const cfg = dry ? null : await fetchConfig(env);
+  for (const { d, why } of toRetire) {
+    const hasCal = !!String(d.Calendar_Event_ID || '').trim();
+    const nq = noticeRowsFor(d);
+    if (dry) { if (hasCal) out.calendar_cancelled++; out.queue_cancelled += nq.length; continue; }
+    try {
+      const fields = { Active: 'FALSE', Delivery_Notes: deliveryNoteAppend(d.Delivery_Notes, 'Retired Dec 2026: not an appliance delivery (' + why + ')', new Date().toISOString()) };
+      if (hasCal) {
+        const cal = deliveryCalendarObject({ order: d.Order_Number, delivery_id: d.ID, item: d.Item_Type, kind: 'cancel', status: 'Cancelled' });
+        const cs = await deliveryCalSync(env, cfg, d.ID, d, cal, false);
+        if (cs.failed) out.errors.push('delivery ' + d.ID + ': calendar not cancelled: ' + cs.status);
+        else { out.calendar_cancelled++; if (!cs.status.startsWith('staged')) { fields.Calendar_Status = cs.status.slice(0, 200); fields.Calendar_Event_ID = ''; } }
+      }
+      for (const q of nq) {
+        const ok = await updateMessageQueueRow(env, q.ID, { Status: 'skipped', Gate_Snapshot: 'delivery retired: not an appliance delivery', Send_After: '' });
+        if (ok === false) out.errors.push('delivery ' + d.ID + ': queued tenant notice ' + q.ID + ' could not be cancelled'); else out.queue_cancelled++;
+      }
+      await updateRowVerified(env, 'Deliveries', String(d.ID), fields);
+      await deliveryIgnoredRemember(env, { order: d.Order_Number, store: d.Store, keys: [d.Message_ID].concat(String(d.Seen_Message_IDs || '').split(',')), why, subject: (deliveryRowVerdict(d).subject || '') , recvIso: new Date().toISOString() });
+    } catch (e) { out.errors.push('delivery ' + d.ID + ': ' + String((e && e.message) || e).slice(0, 160)); }
+  }
+  if (!dry) out.telemetry_ok = await deliveryRetireTel(env, t0, out.errors.length === 0, ('retired ' + toRetire.length + ', calendar ' + out.calendar_cancelled + ', queue ' + out.queue_cancelled + ', check ' + out.check.length + ', errors ' + out.errors.length).slice(0, 480));
+  return json(Object.assign({ success: out.errors.length === 0 }, out));
+}
 
 // Monday-anchored week key (YYYY-MM-DD of that week's Monday). Date-only + UTC
 // noon so a Baltimore evening never rolls into the next day's bucket.
