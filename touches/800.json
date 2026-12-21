@@ -3,7 +3,7 @@
  "head_ref": "feat/plate-reader-registry",
  "base_ref": "main",
  "base_sha": "2810883fb894233b85d0b763ce5015f14f436371",
- "head_sha": "7db09435eccfc01a8c8f066172692e02e446a8fe",
+ "head_sha": "b839f348239e179cf4329eaf52538b8306cdac24",
  "merge_base": "2810883fb894233b85d0b763ce5015f14f436371",
  "files": [
   {
@@ -234,8 +234,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58240,
-      58249
+      58243,
+      58252
      ]
     },
     {
@@ -243,8 +243,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58492,
-      58504
+      58497,
+      58509
      ]
     },
     {
@@ -252,8 +252,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58715,
-      58726
+      58720,
+      58731
      ]
     },
     {
@@ -261,8 +261,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58744,
-      58780
+      58749,
+      58785
      ]
     },
     {
@@ -279,8 +279,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58272,
-      58276
+      58275,
+      58279
      ]
     },
     {
@@ -288,8 +288,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58533,
-      58546
+      58538,
+      58551
      ]
     },
     {
@@ -297,8 +297,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58333,
-      58356
+      58338,
+      58361
      ]
     },
     {
@@ -307,7 +307,7 @@
      "old_lines": null,
      "new_lines": [
       58196,
-      58220
+      58223
      ]
     },
     {
@@ -315,8 +315,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58440,
-      58473
+      58445,
+      58478
      ]
     },
     {
@@ -324,8 +324,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58729,
-      58741
+      58734,
+      58746
      ]
     },
     {
@@ -333,8 +333,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58603,
-      58632
+      58608,
+      58637
      ]
     },
     {
@@ -342,8 +342,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58279,
-      58294
+      58282,
+      58297
      ]
     },
     {
@@ -351,8 +351,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58231,
-      58238
+      58234,
+      58241
      ]
     },
     {
@@ -369,8 +369,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58297,
-      58324
+      58300,
+      58329
      ]
     },
     {
@@ -423,8 +423,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58708,
-      58713
+      58713,
+      58718
      ]
     },
     {
@@ -432,8 +432,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58506,
-      58521
+      58511,
+      58526
      ]
     },
     {
@@ -459,8 +459,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58357,
-      58357
+      58362,
+      58362
      ]
     },
     {
@@ -468,8 +468,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58326,
-      58331
+      58331,
+      58336
      ]
     },
     {
@@ -486,8 +486,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58561,
-      58579
+      58566,
+      58584
      ]
     },
     {
@@ -495,8 +495,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58222,
-      58228
+      58225,
+      58231
      ]
     },
     {
@@ -504,8 +504,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58581,
-      58595
+      58586,
+      58600
      ]
     },
     {
@@ -513,8 +513,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58639,
-      58656
+      58644,
+      58661
      ]
     },
     {
@@ -522,8 +522,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58685,
-      58691
+      58690,
+      58696
      ]
     },
     {
@@ -531,8 +531,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58693,
-      58707
+      58698,
+      58712
      ]
     },
     {
@@ -540,8 +540,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58657,
-      58657
+      58662,
+      58662
      ]
     },
     {
@@ -549,8 +549,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58659,
-      58684
+      58664,
+      58689
      ]
     },
     {
@@ -558,8 +558,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58230,
-      58230
+      58233,
+      58233
      ]
     },
     {
@@ -567,8 +567,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58361,
-      58438
+      58366,
+      58443
      ]
     },
     {
@@ -576,8 +576,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58475,
-      58490
+      58480,
+      58495
      ]
     },
     {
@@ -585,8 +585,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58556,
-      58559
+      58561,
+      58564
      ]
     },
     {
@@ -594,8 +594,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58547,
-      58555
+      58552,
+      58560
      ]
     },
     {
@@ -603,8 +603,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58523,
-      58531
+      58528,
+      58536
      ]
     },
     {
@@ -612,8 +612,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58268,
-      58271
+      58271,
+      58274
      ]
     },
     {
@@ -621,8 +621,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58251,
-      58267
+      58254,
+      58270
      ]
     },
     {
@@ -630,8 +630,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58596,
-      58601
+      58601,
+      58606
      ]
     },
     {
@@ -651,8 +651,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      58633,
-      58637
+      58638,
+      58642
      ]
     },
     {
@@ -733,5 +733,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-21T15:49:43.727Z"
+ "built_at": "2026-12-21T15:55:40.416Z"
 }
