@@ -35944,7 +35944,7 @@ async function woSharedBill(env, body){
   bill.Vendor_Name = vendor.Name || `${vendor.First_Name||''} ${vendor.Last_Name||''}`.trim();
   bill.Status = 'submitted';
   bill.Active = 'TRUE';
-  if(!bill.Created_Date) bill.Created_Date = new Date().toISOString().split('T')[0];
+  bill.Created_Date = new Date().toISOString().split('T')[0];
   // Two-way: a Spanish vendor's free-text reaches Brett in English. Keep the original too so
   // nothing is lost, mirroring the status/note pattern ([ES] … / [EN] …).
   if (vendor.Language === 'es') {
