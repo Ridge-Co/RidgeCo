@@ -620,7 +620,7 @@ let firstDelivery;
   t('E: unknown email for a KNOWN order is appended to that row (no second row), status kept, Brett told', u.json.parked && dels().length === 1 && dels()[0].Status === 'Ordered' && /UNRECOGNISED EMAIL/.test(dels()[0].Delivery_Notes) && twilio.filter(x => x.to === ADMIN).length === 2 && twilio.length === n0 + 1, u.json);
   // a clear kind but nothing ties it to an order
   seed();
-  const nn = await send({ subject: 'Your delivery is on its way', body: 'Your driver is on the way.' });
+  const nn = await send({ subject: 'Your delivery is on its way', body: 'Your driver is on the way.\nWhirlpool refrigerator WRS325SDHZ' });   // Dec 20 2026: input gained an appliance line (appliance-only rule)
   t('E: a clear email with no order number and no open delivery to match is PARKED, not dropped', nn.json.parked === true && dels()[0].Status === 'Needs Review' && toAdmin().length === 1, nn.json);
   // no order number, but exactly one open delivery at that address: applied to it
   seed(); await send('confirm');
