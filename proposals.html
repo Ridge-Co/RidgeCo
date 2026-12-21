@@ -1064,6 +1064,12 @@ function bulkBar(){
   const n=BULK.size, bar=document.getElementById('bulkbar');
   bar.classList.toggle('on',n>0);
   document.getElementById('bulkN').textContent=n+' selected';
+  // v4: show the actions that fit the selection (the others still answer with a plain reason if tapped)
+  const s=selected(), only=function(act,on){ const b=bar.querySelector('[data-act="'+act+'"]'); if(b) b.style.display=on?'':'none'; };
+  only('bdone',s.rows.some(function(x){return stepsOf(x).length;})||s.cards.some(function(c){return c.steps.length;}));
+  only('byes',s.cards.length>0);
+  only('bmerge',s.rows.some(function(x){return x._stage==='pr_open';}));
+  ['bsafe','bgated','bpin','bdropask'].forEach(function(a){ only(a,s.rows.length>0); });
   if(!n) document.getElementById('bulkDrop').classList.remove('on');
 }
 function weekCount(){ const n=document.querySelectorAll('#sec-week input.wkbox:checked').length, g=document.getElementById('wkGo'); if(g){ g.disabled=!n; g.textContent=n?('Approve '+n+' selected'):'Approve selected'; } }
