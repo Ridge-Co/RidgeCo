@@ -48446,6 +48446,57 @@ async function deliveryEmailIntake(env, body) {
       if (open.length === 1) { row = open[0]; matchedBy = 'address'; }
     }
 
+    // ── Dec 20 2026: appliance-only. Brett's rules: not an appliance = ignored quietly; unsure = a Needs Review row, never a text; an appliance row works as before. ──
+    const verdict = p.appliance_verdict;
+    let promoted = false;
+    if (!row && verdict === 'not_appliance') {
+      if (dry) return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: p.appliance_why }));
+      stage = 'ignore';
+      const rem = await deliveryIgnoredRemember(env, { order: p.order_number, store, keys: msgKeys, why: p.appliance_why, subject, recvIso });
+      const tokI = rem.created ? await deliveryTelemetry(env, t0, true, 'ignored not_appliance: ' + p.appliance_why + ' | ' + subject.slice(0, 80)) : true;
+      return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: p.appliance_why, telemetry_ok: tokI }));
+    }
+    if (!row && verdict === 'unsure') {
+      const unsureNote = DELIVERY_UNSURE_NOTE + ' (' + p.appliance_why + '). Mark it Not appliance or set the item.';
+      if (dry) return R(Object.assign(parsedFields, { parked: true, reason: 'unsure_appliance', detail: unsureNote, calendar: { action: 'none' } }));
+      stage = 'unsure';
+      await ensureDeliveryTab(env);
+      const addU = await addRow(env, 'Deliveries', { Order_Number: p.order_number, Store: store, Item_Type: '', New_Make_Model: p.make_model, Delivery_Address: p.address, Expected_Date: p.expected_date, Expected_Window: p.expected_window,
+        Onsite_Contact: 'me', Onsite_Contact_Phone: adminPhone, Backup_Contact: adminName, Backup_Phone: adminPhone, Delivery_Notes: (unsureNote + '\nSubject: ' + subject.slice(0, 160) + ' | Excerpt: ' + p.excerpt).slice(0, 1500),
+        Status: 'Needs Review', Source: 'email-watcher', Message_ID: msgId, Seen_Message_IDs: msgKeys.join(','), Created_Date: new Date().toISOString(), Active: 'TRUE', Last_Event: 'unsure_appliance', Last_Event_At: recvIso,
+        Brett_SMS_Status: 'not texted: unsure if appliance' });
+      const ajU = await addU.clone().json();
+      if (addU.status !== 200 || !ajU || ajU.success !== true || !ajU.id) throw new Error('could not save the unsure Needs Review row: ' + JSON.stringify(ajU).slice(0, 120));
+      invalidateTabCache('Deliveries');
+      const allU = await fetchTab(env, 'Deliveries');
+      const mineU = allU.find(d => String(d.ID) === String(ajU.id));
+      if (!mineU || mineU.Message_ID !== msgId) throw new Error('unsure Needs Review row ' + ajU.id + ' did not read back');
+      const rivalsU = allU.filter(d => d.Active !== 'FALSE' && String(d.ID) !== String(ajU.id) && ((order && deliveryNormOrder(d.Order_Number) === order) || deliverySawMessage(d, msgKeys)));
+      const winU = rivalsU.sort((a, b) => deliveryRowNum(a) - deliveryRowNum(b))[0];
+      if (winU && deliveryRowNum(winU) < deliveryRowNum(mineU)) {   // same lowest-id-wins rule as the create path: two mailboxes never leave two rows
+        await updateRowVerified(env, 'Deliveries', String(ajU.id), { Active: 'FALSE', Delivery_Notes: 'Retired automatically: duplicate of delivery ' + winU.ID + ' created at the same moment (two mailboxes got the same email).' });
+        return R(Object.assign(parsedFields, { duplicate: true, reason: 'race_duplicate', delivery_id: String(winU.ID) }));
+      }
+      const tokU = await deliveryTelemetry(env, t0, true, 'unsure appliance parked ' + (order || '(no order)') + ' ' + p.appliance_why + '; not texted');
+      return R(Object.assign(parsedFields, { parked: true, created: true, reason: 'unsure_appliance', detail: unsureNote, delivery_id: String(ajU.id), status: 'Needs Review', brett_sms_sent: false, sms_status: 'not texted: unsure if appliance', telemetry_ok: tokU, calendar: { action: 'none' } }));
+    }
+    if (row && deliveryRowUnsure(row)) {
+      if (verdict === 'appliance') promoted = true;
+      else if (verdict === 'not_appliance' && p.appliance_why === 'product_named_not_appliance') {
+        if (dry) return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: 'would retire the unsure row: ' + p.appliance_why, delivery_id: String(row.ID) }));
+        stage = 'retire-unsure';
+        await updateRowVerified(env, 'Deliveries', String(row.ID), { Active: 'FALSE', Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, 'Retired: a later email names a product that is not an appliance (' + subject.slice(0, 100) + ')', recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) });
+        await deliveryIgnoredRemember(env, { order: p.order_number || row.Order_Number, store, keys: msgKeys, why: p.appliance_why, subject, recvIso });
+        const tokR = await deliveryTelemetry(env, t0, true, 'retired unsure delivery ' + row.ID + ' ' + (order || '') + ': ' + p.appliance_why);
+        return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: 'unsure row retired: ' + p.appliance_why, delivery_id: String(row.ID), updated: true, telemetry_ok: tokR }));
+      } else {   // still unsure: remember the email, change nothing else (no text, no WO, no calendar, no tenant notice)
+        if (dry) return R(Object.assign(parsedFields, { reason: 'unsure_appliance_pending', detail: 'still not sure this is an appliance', delivery_id: String(row.ID), status: row.Status || '' }));
+        stage = 'unsure-note';
+        await updateRowVerified(env, 'Deliveries', String(row.ID), { Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, 'Email (' + p.kind + ', ' + (mailboxStr || 'mailbox ?') + '): ' + subject.slice(0, 100) + ' (still not sure this is an appliance)', recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) });
+        return R(Object.assign(parsedFields, { reason: 'unsure_appliance_pending', detail: 'still not sure this is an appliance', delivery_id: String(row.ID), status: row.Status || '', updated: true }));
+      }
+    }
+
     // ── unknown kind, or a clear kind with no way to tie it to an order: PARK + alert (never dropped) ──
     const parkReason = p.kind === 'unknown' ? p.reason : ((!row && !order) ? 'no order number in the email and no single open delivery at that address' : '');
     if (parkReason) {
