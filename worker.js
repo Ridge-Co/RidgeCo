@@ -31645,7 +31645,7 @@ function diMirrorMerge(prev, incoming, log, nowIso, opts) {
       ID: id, Title: title.slice(0, 200), Status: st, Class: cls,
       Why: String(c.why || '').trim().slice(0, 1000), Recommend: String(c.recommend || '').trim().slice(0, 1000), Source: String(c.source || '').trim().slice(0, 300),
       Created: String(c.created || ''), Last_Asked: String(c.last_asked || ''), Asked_Count: String(parseInt(String(c.asked_count || '0'), 10) || 0),
-      Json_Answered_At: String(c.answered_at || ''), Steps: steps, Business: tag('business'), Impact_Area: tag('impact_area'),
+      Json_Answered_At: diLatestIso(c.answered_at, c.more_info_requested_at), Steps: steps, Business: tag('business'), Impact_Area: tag('impact_area'),
       Blocked: String(c.blocked || '').trim().slice(0, 300), Mirrored_At: nowIso, Echo_Misses: '',
     };
     const ans = lg.answers[id];
