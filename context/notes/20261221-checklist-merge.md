@@ -24,6 +24,11 @@ second can still race (the read-back catches the loser). `test/manual-verify-wo-
 Silent-failure check: forced a failed read, a write that did not stick, a failed read-back, a corrupt stored list and a missing list. Each returns an error or
 a warning and files a report; none answers a plain success.
 
+**Independent review (Dec 21): FAIL on the first version, ten findings, all fixed, each with a test.** The three that lost data: a new job with over 100 lines or one
+very long line stored an empty list; a tick made while a save was on its way was lost; with the same words twice on a list saved before ids existed, the tick landed on the
+wrong line. Also fixed: new page with an old Worker (Hub copy blanked after Mark all resolved; share link refused Complete), an old page contradicting what is saved
+(now told to reload, 409), a line without its note held back the others, an unreadable page copy, camelCase money keys, and unconfirmed saves now shown.
+
 ## Pre-build gate
 Shapes: `record` `list` `endpoint` `write` `role` `ui`. B1 Y, B5 Y (removed lines named in the audit row), B15 Y, B17 Y (two lines with the same words keep their own
 state), B18 Y (refusals are per line), B25 Y (session role only), B26 Y, B32 Y, C3 to C5 Y, C7 Y (money keys stripped and reported), C9 GATED, C11 Y (old lines

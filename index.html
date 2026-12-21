@@ -4517,9 +4517,11 @@ function markChecklistAllResolved(woId){
   items.forEach(function(it){ if(!it.done && !it.code) n++; });
   if(!n){ toast('Nothing to mark — every item is already resolved or has a reason','info'); return; }
   var btn=document.getElementById('cl-markall-btn'); if(btn){ btn.disabled=true; btn.textContent='Saving…'; }
-  api('POST','/wo/checklist',{wo_id:woId, mode:'resolve_open', checklist:JSON.stringify(items.map(function(it){ return (!it.done && !it.code) ? Object.assign({},it,{done:true,why:''}) : it; })), updated_by:'Admin', updated_by_role:'admin', note:'Mark all resolved ('+n+' items)'}).then(function(res){
+  var sentList=JSON.stringify(items.map(function(it){ return (!it.done && !it.code) ? Object.assign({},it,{done:true,why:''}) : it; }));   // used by a Worker that is not updated yet
+  api('POST','/wo/checklist',{wo_id:woId, mode:'resolve_open', checklist:sentList, updated_by:'Admin', updated_by_role:'admin', note:'Mark all resolved ('+n+' items)'}).then(function(res){
     if(!res || res.error || !res.success){ throw new Error((res&&res.error)||'Checklist was not saved'); }
-    w.Checklist=res.checklist||'';
+    w.Checklist=typeof res.checklist==='string'?res.checklist:sentList;
+    if((res.warnings||[]).length) toast(res.warnings.join(' '),'info',12000);
     toast(n+' checklist item'+(n===1?'':'s')+' marked resolved','success');
     openWODetail(woId);
   }).catch(function(e){ logError('Mark all resolved',e.message); toast('Error: '+e.message,'error'); if(btn){ btn.disabled=false; btn.textContent='Mark all resolved'; } });

@@ -582,24 +582,44 @@ function clRow(wo){
 function clTick(i,on){ var lb=document.getElementById('cl-lbl-'+i); if(lb) lb.classList.toggle('on',!!on); CL[i].done=on; if(on){ CL[i].code=''; CL[i].why=''; } var r=document.getElementById('cl-r-'+i); if(r) r.style.display=on?'none':'block'; }
 function clReason(i,v){ CL[i].code=v; }
 function clWhy(i,v){ CL[i].why=v; }
+function clNth(list,it){ return list.filter(function(x){ return x.t===it.t; }).indexOf(it); }   // which one it is among lines with the same words
+// Ticks and reasons entered while a save was on its way are put onto the list the server sent back, so they are never lost.
+// Returns true when there were any (they still have to be saved).
+function clCarryEdits(sent, screen, now) {
+  var any = false, nth = function(list, i) { var n = 0; for (var k = 0; k < i; k++) if (list[k].t === list[i].t) n++; return n; };
+  screen.forEach(function(it, i) {
+    var s = sent[i] || {};
+    if (!!it.done === !!s.done && (it.code || '') === (s.code || '') && (it.why || '') === (s.why || '')) return;
+    var k = nth(screen, i), hit = now.filter(function(x) { return it.id && x.id === it.id; })[0] || now.filter(function(x) { return x.t === it.t; })[k];
+    if (hit) { hit.done = !!it.done; hit.code = it.code || ''; hit.why = it.why || ''; any = true; }
+  });
+  return any;
+}
 function clChanges(){
   var base=[]; try{ base=JSON.parse(CL_BASE||'[]')||[]; }catch(e){ base=[]; }   // silent-ok: no base means every line is sent, which is safe
   return CL.filter(function(it,i){ var b=base[i]||{}; return !!it.done!==!!b.done || (it.code||'')!==(b.code||'') || (it.why||'')!==(b.why||''); })
-    .map(function(it){ return {id:it.id||'',t:it.t,done:!!it.done,code:it.code||'',why:it.why||''}; });
+    .map(function(it){ return {id:it.id||'',t:it.t,n:clNth(CL,it),done:!!it.done,code:it.code||'',why:it.why||''}; });
 }
 function clOneLang(m){ var p=String(m||'').split(' / '); return p.length===2 ? (LANG==='es'?p[1]:p[0]) : String(m||''); }
 function clSave(){
   var say=function(txt,ok){ var el=document.getElementById('cl-msg'); if(el){ el.textContent=txt; el.className='sheet-msg '+(ok?'ok':'bad'); } };
   var ch=clChanges();
-  if(ch.some(function(c){ return c.code==='other' && !c.why.trim(); })){ say(clT('Write a note when you pick "Other".'),false); return Promise.resolve(false); }
+  var isBare=function(c){ return c.code==='other' && !c.why.trim(); }, bare=ch.some(isBare), needNote=clT('Write a note when you pick "Other".');
+  ch=ch.filter(function(c){ return !isBare(c); });   // the rest still saves
+  if(bare && !ch.length){ say(needNote,false); return Promise.resolve(false); }
+  var sent=JSON.parse(JSON.stringify(CL));
   return post('/wo/shared/checklist',{st:VIEW,wo:WO,mode:'progress',changes:ch,checklist:CL,base_checklist:CL_BASE}).then(function(res){
     if(!(res&&res.success)){ say(clOneLang(res&&(res.error||res.message))||clT('Could not save the checklist. Try again.'),false); return false; }
+    if(typeof res.checklist!=='string'){ say(clT('Checklist saved ✓'),true); return true; }   // a Worker that is not updated yet only answers "saved"
     var refused=res.refused||[], now=CL;
     try{ now=JSON.parse(res.checklist||'[]')||[]; }catch(e){ now=CL; }   // silent-ok: the save worked; keep showing what is on screen
     if(now.map(function(i){return i.t;}).join('\n')!==CL.map(function(i){return i.t;}).join('\n')){ say(clT('Ridge Co changed this list. Reload the page to see it.'),false); return false; }
-    CL=now; CL_BASE=res.checklist||'';
+    var more=clCarryEdits(sent,CL,now);
+    CL=now; CL_BASE=res.checklist;
+    if(bare){ say(needNote,false); return false; }
+    if(more && !refused.length) return clSave();   // something was ticked while this save was on its way: save that too
     if(refused.length){ say(refused.map(function(r){ return r.t+': '+clOneLang(r.why); }).join(' '),false); return false; }
-    say(clT('Checklist saved ✓'),true);
+    say(clOneLang((res.warnings||[])[0])||clT('Checklist saved ✓'),true);
     return true;
   }).catch(function(){ say(clT('Could not save the checklist. Try again.'),false); return false; });
 }

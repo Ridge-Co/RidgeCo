@@ -15057,6 +15057,7 @@ const CHECKLIST_MSG = {
   code: 'That reason is not on the list. / Ese motivo no está en la lista.',
   other: 'Write a note when you pick "Other". / Escriba una nota cuando elija "Otro".',
   why: 'The note is too long (300 characters at most). / La nota es demasiado larga (máximo 300 caracteres).',
+  stale: 'This list changed since you opened the page. Reload the page and try again. Nothing was saved. / La lista cambió desde que abrió la página. Recargue la página e intente de nuevo. No se guardó nada.',
   added: 'Only Ridge Co can add items. / Solo Ridge Co puede agregar puntos.',
 };
 // Strict read: '' is an empty list, anything that is not a list is null (the caller must refuse, never overwrite it).
@@ -15082,11 +15083,18 @@ function checklistWithIds(lines) {
     return o;
   });
 }
+// Removes money keys (labor_cost, laborCost, Price) in place and returns their names.
+function checklistStripMoney(lines) {
+  const found = [];
+  (lines || []).forEach(l => Object.keys(l).forEach(k => { if (CHECKLIST_MONEY_KEY.test(k.replace(/([a-z])([A-Z])/g, '$1_$2'))) { found.push(k); delete l[k]; } }));
+  return found;
+}
 // A new work order's list, with ids from the start. A value that can't be read is stored as sent, exactly as before.
 function checklistForNew(raw) {
   const lines = checklistReadStrict(raw);
   if (!lines) return typeof raw === 'string' ? raw : JSON.stringify(raw);
-  return lines.length ? JSON.stringify(mergeChecklist({ current: [], incoming: lines, role: 'admin', mode: 'structure' }).lines) : '';
+  checklistStripMoney(lines);   // no length limits here: a long pasted list is kept whole, never dropped while the job is created
+  return lines.length ? JSON.stringify(checklistWithIds(lines)) : '';
 }
 function mergeChecklist({ current, base, incoming, changes, role, mode }) {
   const cur = checklistWithIds((current || []).map(l => Object.assign({}, l)));
@@ -15095,7 +15103,9 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
   const codes = CHECKLIST_REASONS.map(r => r.code);
   const finder = list => { const used = new Set(); return want => {
     let i = want.id ? list.findIndex((l, n) => !used.has(n) && String(l.id || '') === String(want.id)) : -1;
-    if (i < 0 && !(want.id && want.strictId)) i = list.findIndex((l, n) => !used.has(n) && l.t === want.t);
+    // Lines saved before ids existed are matched by their words; want.n says which one when the same words appear more than once.
+    if (i < 0 && Number.isInteger(want.n)) { const same = []; list.forEach((l, n) => { if (l.t === want.t) same.push(n); }); i = same[want.n] === undefined || used.has(same[want.n]) ? -1 : same[want.n]; }
+    else if (i < 0) i = list.findIndex((l, n) => !used.has(n) && l.t === want.t);
     if (i < 0) return null;
     used.add(i); return list[i];
   }; };
@@ -15109,7 +15119,7 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
     const find = finder(cur), findBase = finder((base || []).map(l => Object.assign({}, l)));
     (changes || []).forEach(c => {
       if (!c || typeof c !== 'object') return;
-      const want = { id: c.id ? String(c.id) : '', t: String(c.t || '').trim() };
+      const want = { id: c.id ? String(c.id) : '', t: String(c.t || '').trim(), n: c.n };
       const l = find(want), name = want.t || (l && l.t) || want.id;
       if (!l) { out.refused.push({ t: name, why: CHECKLIST_MSG.gone }); return; }
       const next = { done: c.done === true || String(c.done).toLowerCase() === 'true', code: String(c.code || '').trim().toLowerCase(), why: String(c.why || '').trim() };
@@ -15117,7 +15127,7 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
       if (next.code && !codes.includes(next.code)) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
       if (next.code === 'other' && !next.why) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
       if (next.why.length > CHECKLIST_MAX_WHY) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.why }); return; }
-      const b = findBase({ id: l.id, t: l.t });
+      const b = findBase({ id: l.id, t: l.t, n: cur.filter(x => x.t === l.t).indexOf(l) });
       if (b && stamp(b) !== stamp(l) && stamp(l) !== stamp(next)) out.conflicts.push({ id: l.id, t: l.t });
       Object.assign(l, next);
     });
@@ -15128,7 +15138,9 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
       const l = find({ id: inc.id, t: inc.t });
       if (!l) { out.refused.push({ t: inc.t, why: CHECKLIST_MSG.added }); return; }
       if (inc.done) { if (!l.done) Object.assign(l, { done: true, code: '', why: '' }); return; }
-      if (l.done || !inc.code || (inc.code === l.code && inc.why === l.why)) return;
+      if (!inc.code || (inc.code === l.code && inc.why === l.why)) return;
+      // It says something different from what is saved, and an old page can't tell us which is newer. Say so instead of guessing.
+      if (l.done || l.code) { out.error = CHECKLIST_MSG.stale; out.http = 409; return; }
       if (!codes.includes(inc.code)) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
       if (inc.code === 'other' && !inc.why) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
       l.code = inc.code; l.why = inc.why.slice(0, CHECKLIST_MAX_WHY);
@@ -15167,7 +15179,7 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
     if (lines.length > CHECKLIST_MAX_LINES && lines.length > cur.length) { out.error = 'A checklist can have at most ' + CHECKLIST_MAX_LINES + ' items (this one has ' + lines.length + '). Nothing was saved.'; return out; }
     out.lines = checklistWithIds(lines);
   }
-  out.lines.forEach(l => Object.keys(l).forEach(k => { if (CHECKLIST_MONEY_KEY.test(k)) { out.money_keys.push(k); delete l[k]; } }));
+  out.money_keys = checklistStripMoney(out.lines);
   return out;
 }
 
@@ -15193,8 +15205,9 @@ async function saveChecklist(env, body, role) {
   if (!incoming || (mode === 'progress' && !Array.isArray(body.changes))) return json({ error: 'The checklist that was sent can\'t be read. Nothing was saved. / No se puede leer la lista enviada. No se guardó nada.' }, 400);
   if (isVendor && !current.length) return json({ error: 'This work order has no checklist.' }, 400);
   const base = body.base_checklist === undefined ? null : checklistReadStrict(body.base_checklist);
+  if (mode === 'structure' && body.base_checklist !== undefined && !base) return json({ error: 'The page\'s copy of the checklist can\'t be read. Reload the page and try again. Nothing was saved.' }, 400);
   const m = mergeChecklist({ current, base, incoming, changes: body.changes, role: isVendor ? 'vendor' : 'admin', mode });
-  if (m.error) return json({ error: m.error }, isVendor ? 403 : 400);
+  if (m.error) return json({ error: m.error }, m.http || (isVendor ? 403 : 400));
   if (m.money_keys.length) await reportFailure(env, { system: 'hub', source: 'worker', where: 'checklist_money_key', ref: 'WO ' + woId, severity: 'P1', message: 'A checklist save on ' + woId + ' carried a money field (' + m.money_keys.join(', ') + '). It was removed before saving.' });
   const value = m.lines.length ? JSON.stringify(m.lines) : '';
   const result = { success: true, checklist: value, warnings: m.warnings, conflicts: m.conflicts, dropped_progress: m.dropped_progress, refused: m.refused };
