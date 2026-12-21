@@ -1271,10 +1271,11 @@ const _hubWorkerCore = {
         if (path === '/ops-queue-stage')          return await opsQueueStage(env, body, { actor: queueActorOf(env, request.headers.get('X-Auth-Token')) });
         if (path === '/decision-inbox/mirror')    return await diMirrorWrite(env, body);   // Build Queue v4: the hourly merge helper (HUB_PROD_WRITE_PATHS) or the admin secret
         if (path === '/decision-inbox/answer')    return await diAnswerWrite(env, body);   // Build Queue v4: the page only (admin secret)
+        if (path === '/ops-queue/sync')           return await opsQueueSync(env, body, { ignoreSuppliedPrs: !!env.OPS_QUEUE_TOKEN && request.headers.get('X-Auth-Token') === env.OPS_QUEUE_TOKEN, orphans: true });   // Build Queue v4: the page's sync also files orphan PRs (moved up a line to merge cleanly with #792; the old line below goes in the same PR)
         if (path === '/ops-queue/risk-check')     return await opsQueueRiskCheck(env, body);
         if (path === '/ops-queue/start-build')    return await opsQueueStartBuild(env, body);
         if (path === '/ops-queue/scout-submit')   return await opsQueueScoutSubmit(env, body);
-        if (path === '/ops-queue/sync')           return await opsQueueSync(env, body, { ignoreSuppliedPrs: !!env.OPS_QUEUE_TOKEN && request.headers.get('X-Auth-Token') === env.OPS_QUEUE_TOKEN, orphans: true });
+        if (path === '/ops-queue/sync')           return await opsQueueSync(env, body, { ignoreSuppliedPrs: !!env.OPS_QUEUE_TOKEN && request.headers.get('X-Auth-Token') === env.OPS_QUEUE_TOKEN });
         if (path === '/ops-review')               return await opsReviewRun(env, body);
         if (path === '/selftest')                 return await selftestRunEndpoint(env, body);
         if (path === '/invoice-review/approve')   return await approveInvoiceReview(env, body);
