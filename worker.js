@@ -35920,6 +35920,8 @@ async function selfTestAiEval(env, body) {
   }
 }
 
+// The bill fields the vendor share page (wo.html submitBill) sends, and the only ones /wo/shared/bill accepts. A new field on the page must be added here AND to test/shared-bill-scope.test.mjs.
+const WO_SHARED_BILL_FIELDS = ['Bill_Type','Flat_Rate','Hours','Invoice_Description','Labor_Total','Notes','Rate','Receipts_JSON','Receipts_Reimburse_Total','Receipts_Total','Total','Truck_Desc','Truck_Stock','Vendor_Invoice_Date','Vendor_Invoice_No'];
 // PUBLIC (view-token gated): submit a bill for THIS WO as the token's vendor. WO + vendor
 // are forced from the token; everything downstream (Review Bills, QB preview) is unchanged.
 async function woSharedBill(env, body){
