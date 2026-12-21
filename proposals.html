@@ -270,6 +270,13 @@
   <button type="button" class="btn ghost" data-act="bclear">Clear selection</button>
 </div>
 
+<div class="modal" id="mconfirm"><div class="box" role="dialog" aria-modal="true" aria-labelledby="mctitle">
+  <div class="row" style="justify-content:space-between;margin-top:0"><b id="mctitle">Merge these PRs?</b><button type="button" class="btn" data-act="closemerge">Cancel</button></div>
+  <div class="sub" style="margin:6px 0">Your tap below is your OK for every PR on this list. Each one is safety-checked again right before it merges, between 7 AM and 11 PM, in the order shown.</div>
+  <div id="mclist"></div>
+  <div class="row"><button type="button" class="btn go" data-act="domerge" id="mcgo">Merge</button></div>
+</div></div>
+
 <div class="modal" id="modal"><div class="box" role="dialog" aria-modal="true" aria-labelledby="mtitle">
   <div class="row" style="justify-content:space-between;margin-top:0"><b id="mtitle">Build brief</b><button type="button" class="btn" data-act="closemodal">Close</button></div>
   <div id="mmsg" class="sub" style="margin:6px 0"></div>
