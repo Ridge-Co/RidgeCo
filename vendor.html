@@ -2428,7 +2428,7 @@ function submitStatus(woId, idx) {
     if (data === null || data === undefined) return false;
     if (data.success) {
       showActionMsg(idx, '✓ Status updated to ' + status, 'success');
-      if (!listSaved) showActionMsg(idx, esc(t('The status was saved, but the checklist was not:')) + ' ' + checklistFailMsg(idx), 'warn');
+      if (!listSaved) showActionMsg(idx, ((window._clRefreshed || {})[idx] ? '✓ ' : esc(t('The status was saved, but the checklist was not:')) + ' ') + checklistFailMsg(idx), 'warn');
       // Update badge in card header
       var card = document.getElementById('card-' + idx);
       var badge = card.querySelector('.wo-header-right .badge:last-of-type');
@@ -2611,21 +2611,26 @@ function checklistBlockMsg(n, action) {
 function checklistChanges(idx) {
   var base = [];
   try { base = JSON.parse((window._checkBase || {})[idx] || '[]') || []; } catch (e) { base = []; }   // silent-ok: no base means every line is sent, which is safe
-  return (window._checklists[idx] || []).filter(function(it, i) {
+  return (window._checklists[idx] || []).map(function(it, i) { return { it: it, i: i }; }).filter(function(p) {
+    var it = p.it, i = p.i;
     var b = base[i] || {};
     return !!it.done !== !!b.done || (it.code || '') !== (b.code || '') || (it.why || '') !== (b.why || '');
-  }).map(function(it) { return { id: it.id || '', t: it.t, n: clNth(window._checklists[idx], it), done: !!it.done, code: it.code || '', why: it.why || '' }; });
+  }).map(function(p) { var it = p.it; return { i: p.i, id: it.id || '', t: it.t, n: clNth(window._checklists[idx], it), done: !!it.done, code: it.code || '', why: it.why || '' }; });
 }
 // Which one it is among lines with the same words (0 = first).
 function clNth(list, it) { return list.filter(function(x) { return x.t === it.t; }).indexOf(it); }
 // Ticks and reasons entered while a save was on its way are put onto the list the server sent back, so they are never lost.
 // Returns true when there were any (they still have to be saved).
-function clCarryEdits(sent, screen, now) {
+// Lines that were not sent (no note yet) or were refused also stay on screen: `held` lists their positions.
+function clCarryEdits(sent, screen, now, held) {
+  (held || []).forEach(function(i) { sent[i] = { why: '\u0000' }; });
   var any = false, nth = function(list, i) { var n = 0; for (var k = 0; k < i; k++) if (list[k].t === list[i].t) n++; return n; };
   screen.forEach(function(it, i) {
     var s = sent[i] || {};
     if (!!it.done === !!s.done && (it.code || '') === (s.code || '') && (it.why || '') === (s.why || '')) return;
-    var k = nth(screen, i), hit = now.filter(function(x) { return it.id && x.id === it.id; })[0] || now.filter(function(x) { return x.t === it.t; })[k];
+    // By words only when both lists have the same number of them; otherwise we can't tell which one it is.
+    var many = function(list) { return list.filter(function(x) { return x.t === it.t; }).length; }, same = many(screen) === many(now);
+    var k = nth(screen, i), hit = now.filter(function(x) { return it.id && x.id === it.id; })[0] || (same ? now.filter(function(x) { return x.t === it.t; })[k] : null);
     if (hit) { hit.done = !!it.done; hit.code = it.code || ''; hit.why = it.why || ''; any = true; }
   });
   return any;
@@ -2636,7 +2641,9 @@ function persistChecklist(idx) {
   if (!woId || !window._checklists[idx] || !window._checklists[idx].length) return Promise.resolve(true);
   var changes = checklistChanges(idx);
   var isBare = function(c) { return c.code === 'other' && !c.why.trim(); }, bare = changes.some(isBare), needNote = t('Write a note when you pick "Other".');
+  var held = changes.filter(isBare).map(function(c) { return c.i; });
   changes = changes.filter(function(c) { return !isBare(c); });   // the rest still saves
+  window._clRefreshed = window._clRefreshed || {}; window._clRefreshed[idx] = false;
   if (bare && !changes.length) { window._clMsg[idx] = needNote; return Promise.resolve(false); }
   var sent = JSON.parse(checklistState(idx));
   return api('/wo/checklist', { method: 'POST', headers: {'Content-Type':'application/json'},
@@ -2649,7 +2656,8 @@ function persistChecklist(idx) {
       if (typeof d.checklist === 'string') {
         var before = (window._checklists[idx] || []).map(function(it) { return it.t; }).join('\n'), now = [];
         try { now = JSON.parse(d.checklist || '[]') || []; } catch (e) { now = window._checklists[idx]; }   // silent-ok: the save worked; keep showing what is on screen
-        more = clCarryEdits(sent, window._checklists[idx] || [], now);
+        changes.forEach(function(c) { if (refused.some(function(r) { return r.id ? r.id === c.id : r.t === c.t; })) held.push(c.i); });
+        more = clCarryEdits(sent, window._checklists[idx] || [], now, held);
         var changedList = now.map(function(it) { return it.t; }).join('\n') !== before;
         wo.Checklist = d.checklist;
         if (changedList || refused.length) {
@@ -2661,7 +2669,7 @@ function persistChecklist(idx) {
         } else { window._checklists[idx] = now; window._checkBase[idx] = d.checklist; }
         if (!now.length) window._checklists[idx] = [];
         // New lines the vendor has not seen yet must be looked at before the job can be completed or billed.
-        if (changedList && now.some(function(it) { return !it.done && !it.code; })) return false;
+        if (changedList && now.some(function(it) { return !it.done && !it.code; })) { window._clRefreshed[idx] = !refused.length && !bare; if (bare) window._clMsg[idx] += ' ' + needNote; return false; }
       }
       if (bare) { window._clMsg[idx] = needNote; return false; }
       if (more && !refused.length) return persistChecklist(idx);   // something was ticked while this save was on its way: save that too

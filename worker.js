@@ -15059,7 +15059,8 @@ const CHECKLIST_MSG = {
   code: 'That reason is not on the list. / Ese motivo no está en la lista.',
   other: 'Write a note when you pick "Other". / Escriba una nota cuando elija "Otro".',
   why: 'The note is too long (300 characters at most). / La nota es demasiado larga (máximo 300 caracteres).',
-  stale: 'This list changed since you opened the page. Reload the page and try again. Nothing was saved. / La lista cambió desde que abrió la página. Recargue la página e intente de nuevo. No se guardó nada.',
+  stale: 'This list changed since you opened the page. An item you changed was already marked done, so it was left alone. The rest was saved. Reload the page to see it. / La lista cambió desde que abrió la página. Un punto que usted cambió ya estaba marcado como hecho, así que no se tocó. Lo demás se guardó. Recargue la página para verlo.',
+  moved: 'This list changed, so we could not tell which of two matching items you meant. Check the list and try again. / La lista cambió y no pudimos saber cuál de dos puntos iguales era. Revise la lista e intente de nuevo.',
   added: 'Only Ridge Co can add items. / Solo Ridge Co puede agregar puntos.',
 };
 // Strict read: '' is an empty list, anything that is not a list is null (the caller must refuse, never overwrite it).
@@ -15122,6 +15123,8 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
     (changes || []).forEach(c => {
       if (!c || typeof c !== 'object') return;
       const want = { id: c.id ? String(c.id) : '', t: String(c.t || '').trim(), n: c.n };
+      const howMany = list => list.filter(x => x.t === want.t).length;
+      if (!want.id && base && howMany(cur) !== howMany(base) && Math.max(howMany(cur), howMany(base)) > 1) { out.refused.push({ t: want.t, why: CHECKLIST_MSG.moved }); return; }
       const l = find(want), name = want.t || (l && l.t) || want.id;
       if (!l) { out.refused.push({ t: name, why: CHECKLIST_MSG.gone }); return; }
       const next = { done: c.done === true || String(c.done).toLowerCase() === 'true', code: String(c.code || '').trim().toLowerCase(), why: String(c.why || '').trim() };
@@ -15139,10 +15142,11 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
     (incoming || []).forEach(inc => {
       const l = find({ id: inc.id, t: inc.t });
       if (!l) { out.refused.push({ t: inc.t, why: CHECKLIST_MSG.added }); return; }
-      if (inc.done) { if (!l.done) Object.assign(l, { done: true, code: '', why: '' }); return; }
+      if (inc.done) { if (!l.done) { if (l.code) out.conflicts.push({ id: l.id, t: l.t }); Object.assign(l, { done: true, code: '', why: '' }); } return; }
       if (!inc.code || (inc.code === l.code && inc.why === l.why)) return;
-      // It says something different from what is saved, and an old page can't tell us which is newer. Say so instead of guessing.
-      if (l.done || l.code) { out.error = CHECKLIST_MSG.stale; out.http = 409; return; }
+      // A saved tick is never taken away by an old page: that line is left alone, the rest is saved, and the page is told to reload.
+      if (l.done) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.stale }); out.stale = true; return; }
+      if (l.code && l.code !== inc.code) out.conflicts.push({ id: l.id, t: l.t });
       if (!codes.includes(inc.code)) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
       if (inc.code === 'other' && !inc.why) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
       l.code = inc.code; l.why = inc.why.slice(0, CHECKLIST_MAX_WHY);
@@ -15209,11 +15213,12 @@ async function saveChecklist(env, body, role) {
   const base = body.base_checklist === undefined ? null : checklistReadStrict(body.base_checklist);
   if (mode === 'structure' && body.base_checklist !== undefined && !base) return json({ error: 'The page\'s copy of the checklist can\'t be read. Reload the page and try again. Nothing was saved.' }, 400);
   const m = mergeChecklist({ current, base, incoming, changes: body.changes, role: isVendor ? 'vendor' : 'admin', mode });
-  if (m.error) return json({ error: m.error }, m.http || (isVendor ? 403 : 400));
+  if (m.error) return json({ error: m.error }, isVendor ? 403 : 400);
   if (m.money_keys.length) await reportFailure(env, { system: 'hub', source: 'worker', where: 'checklist_money_key', ref: 'WO ' + woId, severity: 'P1', message: 'A checklist save on ' + woId + ' carried a money field (' + m.money_keys.join(', ') + '). It was removed before saving.' });
   const value = m.lines.length ? JSON.stringify(m.lines) : '';
   const result = { success: true, checklist: value, warnings: m.warnings, conflicts: m.conflicts, dropped_progress: m.dropped_progress, refused: m.refused };
-  if (value === String(wo.Checklist || '')) return json(result);
+  const answer = () => m.stale ? json({ error: CHECKLIST_MSG.stale, refused: m.refused }, 409) : json(result);
+  if (value === String(wo.Checklist || '')) return answer();
   await updateWOFields(env, body.wo_id, { Checklist: value });
   try {
     invalidateTabCache('Work_Orders');
@@ -15231,7 +15236,7 @@ async function saveChecklist(env, body, role) {
     const lost = m.dropped_progress.length ? 'Removed or reworded after the vendor worked on them: ' + m.dropped_progress.map(x => x.t).join('; ').slice(0, 400) : '';
     try { await logWOAudit(env, body.wo_id, body.updated_by, isVendor ? 'vendor' : 'admin', 'Checklist', count(current), count(m.lines), [body.note || '', lost].filter(Boolean).join(' | ')); } catch (e) { await softFail(env, 'saveChecklist:audit', e, { severity: 'P2', ref: woId, source: 'write' }); }
   }
-  return json(result);
+  return answer();
 }
 
 // RETIRED Oct 14 2026 (Ops_Build_Queue #100, collapse 3 invoice/QB paths into one).
