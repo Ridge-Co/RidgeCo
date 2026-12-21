@@ -24,28 +24,29 @@ const JPEG = id => Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF]), enc('|' + id 
 const idOfB64 = b64 => { const m = /\|([^|]+)\|/.exec(Buffer.from(b64, 'base64').toString('latin1')); return m ? m[1] : '?'; };
 
 function world(opts = {}) {
-  const h = { tabs: {}, tele: [], soft: [], ai: [], fetches: [], seq: 100, cfg: Object.assign({}, opts.cfg || {}), drive: {}, pre: {}, read: {}, aiPaused: false, testWO: true };
+  const h = { sub: 0, tabs: {}, tele: [], soft: [], ai: [], fetches: [], seq: 100, cfg: Object.assign({}, opts.cfg || {}), drive: {}, pre: {}, read: {}, aiPaused: false, testWO: true };
   const T = n => (h.tabs[n] = h.tabs[n] || { headers: [], rows: [] });
   const missing = tab => { const e = new Error('Sheets API error on GET /values/' + tab + ': Unable to parse range: ' + tab); return e; };
   const rowsOf = tab => { if (!h.tabs[tab]) throw missing(tab); const tb = h.tabs[tab]; return tb.rows.map(r => { const o = {}; tb.headers.forEach((k, i) => { o[k] = r[i] === undefined ? '' : r[i]; }); return o; }); };
   const colIdx = letters => { let n = 0; for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
   const sheetsRequest = async (env, method, path, body) => {
+    h.sub++;
     let m;
     if (method === 'GET' && (m = /^\/values\/([^:?]+)$/.exec(path))) { const tab = decodeURIComponent(m[1]); if (!h.tabs[tab]) throw missing(tab); return { values: [h.tabs[tab].headers.slice()].concat(h.tabs[tab].rows.map(r => r.slice())) }; }
     if (method === 'POST' && (m = /^\/values\/([^:?]+):append/.exec(path))) { const tb = T(decodeURIComponent(m[1])); for (const r of body.values) tb.rows.push(r.slice()); return {}; }
     if (method === 'POST' && path === '/values:batchUpdate') { for (const d of body.data) { const mm = /^([^!]+)!([A-Z]+)(\d+)$/.exec(d.range); const tb = T(mm[1]); const ri = +mm[3] - 2, ci = colIdx(mm[2]); while (tb.rows[ri].length <= ci) tb.rows[ri].push(''); tb.rows[ri][ci] = d.values[0][0]; } return {}; }
     throw new Error('unexpected sheetsRequest ' + method + ' ' + path);
   };
-  const fetchTab = async (env, tab) => rowsOf(tab);
+  const fetchTab = async (env, tab) => { h.sub++; return rowsOf(tab); };
   const fetchTabs = async (env, tabs) => tabs.map(rowsOf);
   const ensureTab = async (env, name, headers) => { if (!h.tabs[name]) h.tabs[name] = { headers: headers.slice(), rows: [] }; };
   const ensureColumns = async (env, tab, cols) => { if (!h.tabs[tab]) throw missing(tab); const tb = T(tab); for (const c of cols) if (!tb.headers.includes(c)) tb.headers.push(c); };
-  const addRow = async (env, tab, o) => { const id = String(++h.seq); const tb = T(tab); tb.rows.push(tb.headers.map(k => k === 'ID' ? id : k === 'Active' && o[k] === undefined ? 'TRUE' : (o[k] === undefined ? '' : String(o[k])))); return { ok: true, status: 200, json: async () => ({ success: true, id }) }; };
-  const updateRowVerified = async (env, tab, id, fields) => { const tb = T(tab); const ic = tb.headers.indexOf('ID'); const r = tb.rows.find(x => String(x[ic]) === String(id)); if (!r) throw new Error('nf ' + tab + ' ' + id); for (const [k, v] of Object.entries(fields)) { const ci = tb.headers.indexOf(k); if (ci < 0) throw new Error('no col ' + k); while (r.length <= ci) r.push(''); r[ci] = String(v); } return {}; };
+  const addRow = async (env, tab, o) => { h.sub += 2; const id = String(++h.seq); const tb = T(tab); tb.rows.push(tb.headers.map(k => k === 'ID' ? id : k === 'Active' && o[k] === undefined ? 'TRUE' : (o[k] === undefined ? '' : String(o[k])))); return { ok: true, status: 200, json: async () => ({ success: true, id }) }; };
+  const updateRowVerified = async (env, tab, id, fields) => { h.sub += 3; const tb = T(tab); const ic = tb.headers.indexOf('ID'); const r = tb.rows.find(x => String(x[ic]) === String(id)); if (!r) throw new Error('nf ' + tab + ' ' + id); for (const [k, v] of Object.entries(fields)) { const ci = tb.headers.indexOf(k); if (ci < 0) throw new Error('no col ' + k); while (r.length <= ci) r.push(''); r[ci] = String(v); } return {}; };
   const json = (data, status = 200) => ({ status, ok: status < 300, body: data, json: async () => data });
-  const logTelemetry = async (env, r) => { h.tele.push(r); };
+  const logTelemetry = async (env, r) => { h.sub++; h.tele.push(r); };
   const fetchImpl = async (url, init) => {
-    h.fetches.push(url);
+    h.fetches.push(url); h.sub++;
     let m;
     if ((m = /\/drive\/v3\/files\/([^?]+)\?fields=/.exec(url))) { const d = h.drive[decodeURIComponent(m[1])]; if (!d) return { ok: false, status: 404, json: async () => ({}) }; return { ok: true, status: 200, json: async () => ({ mimeType: d.mime, size: String(d.size || 1000), thumbnailLink: d.thumb === false ? undefined : 'https://lh3.googleusercontent.com/drive-storage/' + decodeURIComponent(m[1]) + '=s220' }) }; }
     if ((m = /\/drive\/v3\/files\/([^?]+)\?alt=media/.exec(url))) { const id = decodeURIComponent(m[1]); return { ok: true, status: 200, arrayBuffer: async () => JPEG(id) }; }
@@ -56,7 +57,7 @@ function world(opts = {}) {
     const fiContractorize = s => s;
     const invalidateTabCache = () => {};
     const WOStatus = { inSet: (k, st) => k === 'DONE_THROUGH_PAID' && ['Complete', 'Pending Invoice', 'Invoiced', 'Paid'].includes(st) };
-    const fetchConfig = async () => h.cfg;
+    const fetchConfig = async () => { h.sub++; return h.cfg; };
     const getAccessToken = async () => 'tok';
     const softFail = async (env, where, e) => { h.soft.push(where + ': ' + (e && e.message)); return { ok: false }; };
     const isTestWO = async (env, id) => h.testWO && /^TEST-/.test(String(id));
@@ -68,7 +69,7 @@ function world(opts = {}) {
     ${aiCreditGuardPrelude()}
     const routeAI = async (env, job) => {
       const id = job.media ? (${'' /* decode the photo id hidden in the fake JPEG */}(b64 => { const m = /\\|([^|]+)\\|/.exec(Buffer.from(b64, 'base64').toString('latin1')); return m ? m[1] : '?'; })(job.media.source.data)) : '?';
-      h.ai.push({ type: job.type, tier: job.tier, id, noEscalate: !!job.noEscalate, prompt: job.prompt });
+      h.sub++; h.ai.push({ type: job.type, tier: job.tier, id, noEscalate: !!job.noEscalate, prompt: job.prompt });
       if (job.type === 'plate_prefilter') { const a = h.pre[id]; if (a instanceof Error) throw a; return { result: JSON.stringify(a || { label: false, kind: 'unknown' }), model_used: 'gemini-test' }; }
       if (h.aiPaused) throw new AiCreditPausedError('credit out', { tier: 'REASON', job: job.type });
       const a = h.read[id]; if (a instanceof Error) throw a;
@@ -93,7 +94,7 @@ function world(opts = {}) {
     ${grab('fiNormalizeEquipment')}
     ${line('const FI_LABEL_SYSTEM')}
     ${assetBlock}
-    ${plateBlock}
+    ${plateBlock.replace("(typeof __sheetsFetchCount === 'number' ? __sheetsFetchCount : 0)", 'h.sub')}   // the fake counts every outbound call (Sheets, Drive, AI) in h.sub
     ${grab('updateWOFields', true)}
     return { plateReadRoute, plateDrain, plateEnqueueSafe, plateExpectedFromChecklist, plateDecide, plateJudge, plateResolveUnit, plateReview, plateReviewSave, plateReviewReplacement, plateAssetDeactivate, plateDecisions, plateBackfill, plateWoRoute, updateWOFields, schedRunPlateDrain, assetSave, ASSET_HEADERS, PLATE_READS_HEADERS };
   `);
@@ -262,7 +263,7 @@ async function runAll(w, ref, extra) { let r, n = 0; do { r = await body(await w
   t('cap 1: one paid read, the second deferred with a "continues tomorrow" message', reasonCalls(w).length === 1 && r.capped && /tomorrow/.test(r.message) && r.result.groups.pending.length === 2 && r.result.groups.pending.some(x => x.outcome === 'deferred'), r);
   t('nothing saved yet (no wrong-slot decision while the range plate waits)', assets(w).length === 0);
   w.h.cfg.plate_read_daily_cap = '5';
-  const d = await body(await w.plateDrain(w.env, {}));
+  let d; for (let i = 0; i < 5; i++) { d = await body(await w.plateDrain(w.env, {})); if (w.rowsOf('Plate_Read_Queue').find(q => q.WO_ID === 'TEST-WO-10').Status !== 'queued') break; }
   t('drain finishes it: dishwasher saved plain (range plate found), queue done', assets(w).length === 2 && !assets(w).some(a => a.Kind_Corrected_From) && w.rowsOf('Plate_Read_Queue').find(q => q.WO_ID === 'TEST-WO-10').Status === 'done', { a: assets(w), d });
 }
 // ── 13. enqueue: first Complete queues once; Invoiced never re-queues; plate_read_auto FALSE queues nothing ──
@@ -281,6 +282,16 @@ async function runAll(w, ref, extra) { let r, n = 0; do { r = await body(await w
   const w = world(); seed(w); delete w.h.tabs.Asset_Registry; addWO(w, 'TEST-WO-15', '10', '', [], 'In Progress');
   await w.updateWOFields(w.env, 'TEST-WO-15', { Status: 'Complete' });
   t('no registry tab yet (staging, Dec 21): Complete still queues and the registry tab is created', w.rowsOf('Plate_Read_Queue').some(q => q.WO_ID === 'TEST-WO-15') && !!w.h.tabs.Asset_Registry && w.h.soft.length === 0, w.h.soft);
+}
+{
+  // Cloudflare refuses a request past ~50 outbound calls (staging, Dec 21). 12 plate photos must finish over several calls, each under the limit.
+  const w = world(); seed(w);
+  addWO(w, 'TEST-WO-16', '10', '', []);
+  const kinds = ['refrigerator', 'dishwasher', 'washer', 'dryer', 'microwave', 'range', 'water_heater', 'furnace', 'boiler', 'central_ac', 'heat_pump', 'electrical_panel'];
+  kinds.forEach((k, i) => { addPhoto(w, 'TEST-WO-16', 'big' + i); w.h.pre['big' + i] = { label: true, kind: k }; w.h.read['big' + i] = plate(k, 'M' + i, 'S' + i); });
+  let calls = 0, worst = 0, r;
+  do { const before = w.h.sub; r = await body(await w.plateReadRoute(w.env, { wo_id: 'TEST-WO-16' })); worst = Math.max(worst, w.h.sub - before); calls++; } while (r.more && calls < 20);
+  t('12 plates: done over several calls, every call under 50 outbound calls, all 12 saved', !r.more && calls > 1 && worst < 50 && assets(w).length === 12, { calls, worst, n: assets(w).length });
 }
 // ── 14. drain: 3 failures -> failed and shown; empty queue is cheap; scheduler wrapper ──
 {
