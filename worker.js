@@ -23991,6 +23991,11 @@ async function mqDeliveryNoticeRetired(env, row) {
 const __mqInFlight = new Set();   // queue ids this isolate is sending right now: a second release of the same row (sweep + a manual release) stands down
 async function mqSendQueuedRow(env, row, deliverTo, extraFields) {
   const id = row.ID;
+  // Dec 20 2026: a held delivery notice for a delivery that was retired as not-an-appliance is skipped here, for every release path (sweep and manual).
+  if (await mqDeliveryNoticeRetired(env, row)) {
+    await updateMessageQueueRow(env, id, { Status: 'skipped', Gate_Snapshot: 'skipped at release: its delivery was retired (not an appliance delivery)', Send_After: '' });
+    return { sent: false, skipped: 'delivery_retired', outcome: smsSendOutcome({ error: 'not sent: its delivery was retired (not an appliance delivery)' }) };
+  }
   if (__mqInFlight.has(String(id))) return { sent: false, claim_failed: true, outcome: smsSendOutcome({ error: 'this row is already being sent by another release; not sent twice' }) };
   __mqInFlight.add(String(id));
   try { return await mqSendQueuedRowInner(env, row, deliverTo, extraFields); } finally { __mqInFlight.delete(String(id)); }
