@@ -29980,6 +29980,7 @@ function buildScoutQueueRow(it, now, reviewTs) {
     How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     // Queue v3 (C): a written brief or a plan waiting on Brett lands at review with its Kind and where the brief lives (shown nowhere yet). Never approved.
     ...(['brief', 'plan'].includes(String(it.kind || '').toLowerCase()) ? { Kind: String(it.kind).toLowerCase(), Plain_Impact: String(it.plain_impact || '').slice(0, 400), Brief_Path: String(it.brief_path || '').trim().slice(0, 300) } : {}),
+    ...((it.business || it.impact_area) ? queueTagFields(it) : {}),   // Build Queue v4
   };
 }
 
