@@ -1085,8 +1085,22 @@ document.addEventListener('click',function(ev){
 document.addEventListener('change',function(ev){
   const t=ev.target;
   if(t.classList&&t.classList.contains('bulk')){ const id=t.closest('[data-id]').getAttribute('data-id'); if(t.checked) BULK.add(id); else BULK.delete(id); bulkBar(); }
+  else if(t.classList&&t.classList.contains('stepbox')){   // v4: one step ticked or unticked, saved at once (never the whole list)
+    const id=t.closest('[data-id]').getAttribute('data-id'), i=+t.getAttribute('data-i'), on=t.checked;
+    t.disabled=true;
+    guarded('step'+id+'-'+i,null,async function(){
+      try{
+        if(id.indexOf('card:')===0) await postJSON('/decision-inbox/answer',{id:id.slice(5),step_index:i,done:on});
+        else await postJSON('/ops-queue-stage',{id:id,step_index:i,done:on});
+      }catch(e){ if(t.isConnected){ t.checked=!on; t.disabled=false; } throw e; }
+      await load();
+      toast('Step '+(i+1)+(on?' ticked.':' unticked.'),'ok');
+    });
+  }
   else if(t.classList&&t.classList.contains('wkbox')) weekCount();
 });
+// v4: collapsed groups are remembered on this device (store() says so in the console when this browser will not save)
+document.addEventListener('toggle',function(ev){ const d=ev.target; if(!(d&&d.classList&&d.classList.contains('fold')))return; const k=d.getAttribute('data-fold'); if(d.open) delete FOLDS[k]; else FOLDS[k]=0; store('prop_folds',JSON.stringify(FOLDS)); },true);
 // "Your change" saves when you leave the box; a failed save is shown with a retry.
 document.addEventListener('focusout',function(ev){
   const ta=ev.target; if(!(ta.classList&&ta.classList.contains('note')))return;
