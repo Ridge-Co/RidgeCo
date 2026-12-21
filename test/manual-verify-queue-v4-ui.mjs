@@ -493,7 +493,7 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
       const p0 = st.posts.length;
       await page.locator('#mcgo').click();
       await page.waitForFunction(() => /sent to merge/.test(document.getElementById('toast').textContent));
-      ok(JSON.stringify(st.posts.slice(p0)) === JSON.stringify([{ ids: ['210', '211'], merge_requested: true, merge_after: { '210': '', '211': '810' } }]), 'one tap sends both, in order, each with its own wait-for');
+      ok(JSON.stringify(st.posts.slice(p0)) === JSON.stringify([{ ids: ['210', '211'], merge_requested: true, merge_after: { '211': '810' } }]), 'one tap sends both, in order; only the chained one carries a wait-for (an order the helper stored is never cleared)');
     }
     await tab(page, 'needs');
     await shot(page, 'v4-' + w + '-needs', true);
