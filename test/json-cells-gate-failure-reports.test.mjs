@@ -30,7 +30,7 @@ ok(guardLines.length === 8, 'all 8 hubTestWriteAllowed reads carry a real silent
 console.log('Checklist parsing reports a corrupt checklist');
 has(/function parseChecklistItems\(raw, env, ref\) \{\n  let arr = raw;\n  if \(typeof raw === 'string'\) arr = parseJsonCell\(raw, \[\], \{ env, where: 'parseChecklistItems', ref: String\(ref \|\| ''\), severity: 'P1' \}\);\n  if \(!Array\.isArray\(arr\)\) return \[\];/, 'parseChecklistItems goes through parseJsonCell at P1 and still returns [] for anything that is not a list');
 has(/checklistUnresolvedItems\(wo && wo\.Checklist, env, wo && wo\.ID\)/, 'the checklist gate passes env and the WO id');
-has(/mergeVendorChecklist\(wo\.Checklist, body && body\.checklist, env, wo\.ID\)/, 'the share-link checklist save passes env and the WO id');
+has(/return await saveChecklist\(env, \{ wo_id: auth\.wo, mode: body\.mode,[^\n]*\}, 'vendor'\);/, 'the share-link checklist save goes through saveChecklist as a vendor (it reads and reports the stored list itself)');
 
 console.log('Runs of the real checklist helpers');
 const notes = [];

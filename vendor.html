@@ -2417,7 +2417,7 @@ function submitStatus(woId, idx) {
   // Save the checklist FIRST (the server re-checks it before accepting Complete), then post the status.
   showActionMsg(idx, 'Saving…', '');
   return persistChecklist(idx).then(function(saved) {   // returns true when the status saved, false when it did not (the new home list needs to know)
-    if (!saved && status === 'Complete') { showActionMsg(idx, esc(t('Could not save the checklist. Try again.')), 'error'); return null; }
+    if (!saved && status === 'Complete') { showActionMsg(idx, checklistFailMsg(idx), 'error'); return null; }
     return api('/status', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
@@ -2488,6 +2488,8 @@ var CL_REASONS = [
   ['estimate', 'Needs an estimate first'],
   ['access', "Couldn't access / blocked"],
   ['parts', 'Needs parts / materials'],
+  ['time', 'Ran out of time'],
+  ['other', 'Other (write a note)'],
 ];
 // Dec 18 2026: a helper whose job is closed for changes sees the checklist, ticks shown, nothing to change.
 function vendorChecklistReadOnly(wo, idx) {
@@ -2504,6 +2506,8 @@ function buildVendorChecklist(wo, idx) {
   try { items = JSON.parse(wo.Checklist || '[]') || []; } catch (e) { items = []; }
   if (!items.length) return '';
   window._checklists[idx] = items;
+  window._checkBase = window._checkBase || {};
+  window._checkBase[idx] = wo.Checklist || '';   // what this page loaded: only lines changed from it are sent (Dec 21 2026)
   var rows = items.map(function(it, i) {
     var reasonSel = '<select onchange="setChecklistReason(' + idx + ',' + i + ',this.value)" style="width:100%;margin-top:6px;font-size:12px;padding:6px;border:1px solid var(--border);border-radius:5px;background:var(--surface2);color:var(--text)">' +
       '<option value="">Why not done? (pick one)</option>' +
@@ -2517,7 +2521,7 @@ function buildVendorChecklist(wo, idx) {
       '<span id="cl-txt-' + idx + '-' + i + '" class="cltxt" style="' + (it.done ? 'text-decoration:line-through;color:var(--muted)' : 'color:var(--text)') + '">' + esc(it.t || '') + '</span>' +
       '</label>' + reasonWrap + '</div>';
   }).join('');
-  return '<div class="action-section"><div class="action-title">JOB CHECKLIST</div>' +
+  return '<div class="action-section" id="cl-sec-' + idx + '"><div class="action-title">JOB CHECKLIST</div>' +
     '<div style="font-size:11px;color:var(--muted);margin-bottom:6px">Check off each item as you finish. To complete the job, every item must be checked — or marked with a reason if you couldn\'t do it.</div>' +
     rows +
     '<button class="btn btn-sm" style="margin-top:10px" onclick="saveChecklistProgress(' + idx + ')">💾 Save checklist progress</button>' +
@@ -2595,25 +2599,62 @@ function checklistGate(idx, action) {
 function checklistBlockMsg(n, action) {
   var inv = action === 'invoice';
   if (LANG === 'es') {
-    return 'Todavía no puede ' + (inv ? 'enviar una factura' : 'marcar este trabajo como completo') + ': ' + n + ' elemento' + (n === 1 ? '' : 's') + ' de la lista de verificación ' + (n === 1 ? 'no está marcado' : 'no están marcados') + '. Marque cada uno como completado, o elija un motivo (no aplica, orden de trabajo aparte, necesita presupuesto, no pude acceder, necesita materiales) para los que no pudo hacer.';
+    return 'Todavía no puede ' + (inv ? 'enviar una factura' : 'marcar este trabajo como completo') + ': ' + n + ' elemento' + (n === 1 ? '' : 's') + ' de la lista de verificación ' + (n === 1 ? 'no está marcado' : 'no están marcados') + '. Marque cada uno como completado, o elija un motivo (no aplica, orden de trabajo aparte, necesita presupuesto, no pude acceder, necesita materiales, se acabó el tiempo, otro) para los que no pudo hacer.';
   }
-  return 'You can\'t ' + (inv ? 'submit an invoice' : 'mark this job complete') + ' yet: ' + n + ' checklist item' + (n === 1 ? ' is' : 's are') + ' not checked off. Check each one off as complete, or pick a reason (not applicable, separate work order, needs estimate, couldn\'t access, needs parts) for any you couldn\'t do.';
+  return 'You can\'t ' + (inv ? 'submit an invoice' : 'mark this job complete') + ' yet: ' + n + ' checklist item' + (n === 1 ? ' is' : 's are') + ' not checked off. Check each one off as complete, or pick a reason (not applicable, separate work order, needs estimate, couldn\'t access, needs parts, ran out of time, other) for any you couldn\'t do.';
 }
-// Saves the on-screen checklist and resolves true/false, so the server-side gate sees what the vendor just ticked.
+// Saves the lines the vendor changed and resolves true/false, so the server-side gate sees what was just ticked.
+// Dec 21 2026: only the changed lines are sent and the server merges them, so a page opened earlier can't wipe what Brett added since.
+// Resolves false when any line was refused. The reason is in window._clMsg[idx].
+function checklistChanges(idx) {
+  var base = [];
+  try { base = JSON.parse((window._checkBase || {})[idx] || '[]') || []; } catch (e) { base = []; }   // silent-ok: no base means every line is sent, which is safe
+  return (window._checklists[idx] || []).filter(function(it, i) {
+    var b = base[i] || {};
+    return !!it.done !== !!b.done || (it.code || '') !== (b.code || '') || (it.why || '') !== (b.why || '');
+  }).map(function(it) { return { id: it.id || '', t: it.t, done: !!it.done, code: it.code || '', why: it.why || '' }; });
+}
 function persistChecklist(idx) {
-  var woId = (window._wos && window._wos[idx]) ? window._wos[idx].ID : null;
+  var wo = window._wos && window._wos[idx], woId = wo ? wo.ID : null;
+  window._clMsg = window._clMsg || {}; window._clMsg[idx] = '';
   if (!woId || !window._checklists[idx] || !window._checklists[idx].length) return Promise.resolve(true);
+  var changes = checklistChanges(idx);
+  if (changes.some(function(c) { return c.code === 'other' && !c.why.trim(); })) { window._clMsg[idx] = t('Write a note when you pick "Other".'); return Promise.resolve(false); }
   return api('/wo/checklist', { method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ wo_id: woId, checklist: checklistState(idx), updated_by: session.vendor_name, updated_by_role: 'vendor' }) })
-    .then(function(d) { return !!(d && d.success); }).catch(function() { return false; });
+    body: JSON.stringify({ wo_id: woId, mode: 'progress', changes: changes, checklist: checklistState(idx), base_checklist: (window._checkBase || {})[idx] || '', updated_by: session.vendor_name, updated_by_role: 'vendor' }) })
+   // `checklist` (the full list) is for a Worker that is not updated yet: pages and Worker deploy minutes apart, and without it the old one would blank the list
+    .then(function(d) {
+      if (!d || !d.success) { window._clMsg[idx] = (d && d.error) || t('Could not save the checklist. Try again.'); return false; }
+      var refused = d.refused || [];
+      if (typeof d.checklist === 'string') {
+        var before = (window._checklists[idx] || []).map(function(it) { return it.t; }).join('\n'), now = [];
+        try { now = JSON.parse(d.checklist || '[]') || []; } catch (e) { now = window._checklists[idx]; }   // silent-ok: the save worked; keep showing what is on screen
+        var changedList = now.map(function(it) { return it.t; }).join('\n') !== before;
+        wo.Checklist = d.checklist;
+        if (changedList || refused.length) {
+          var sec = document.getElementById('cl-sec-' + idx);
+          if (sec) sec.outerHTML = buildVendorChecklist(wo, idx) || '<div id="cl-sec-' + idx + '"></div>';
+          window._clMsg[idx] = t('Ridge Co changed this list, so it was refreshed.');
+        } else { window._checklists[idx] = now; window._checkBase[idx] = d.checklist; }
+        if (!now.length) window._checklists[idx] = [];
+        // New lines the vendor has not seen yet must be looked at before the job can be completed or billed.
+        if (changedList && now.some(function(it) { return !it.done && !it.code; })) return false;
+      }
+      if (refused.length) { window._clMsg[idx] = refused.map(function(r) { return r.t + ': ' + clOneLang(r.why); }).join(' '); return false; }
+      return true;
+    }).catch(function() { window._clMsg[idx] = t('Could not save the checklist. Try again.'); return false; });
 }
+// Server messages come as "English / Español".
+function clOneLang(m) { var p = String(m || '').split(' / '); return p.length === 2 ? (LANG === 'es' ? p[1] : p[0]) : String(m || ''); }
+function checklistFailMsg(idx) { return esc(clOneLang((window._clMsg || {})[idx]) || t('Could not save the checklist. Try again.')); }
 function saveChecklistProgress(idx) {
-  var woId = (window._wos && window._wos[idx]) ? window._wos[idx].ID : null; if (!woId) return;
-  var el = document.getElementById('cl-msg-' + idx); if (el) { el.style.color = 'var(--muted)'; el.textContent = 'Saving…'; }
-  api('/wo/checklist', { method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ wo_id: woId, checklist: checklistState(idx), updated_by: session.vendor_name, updated_by_role: 'vendor' }) })
-  .then(function(d) { if (el) { el.style.color = (d && d.success) ? 'var(--accent2)' : 'var(--danger)'; el.textContent = (d && d.success) ? '✓ Saved' : 'Could not save'; } })
-  .catch(function() { if (el) { el.style.color = 'var(--danger)'; el.textContent = 'Connection error'; } });
+  var show = function(txt, color) { var el = document.getElementById('cl-msg-' + idx); if (el) { el.style.color = color; el.textContent = txt; } };
+  show(t('Saving…'), 'var(--muted)');
+  return persistChecklist(idx).then(function(ok) {
+    var msg = clOneLang((window._clMsg || {})[idx]);
+    show(ok ? (msg || t('✓ Saved')) : (msg || t('Could not save the checklist. Try again.')), ok ? 'var(--accent2)' : 'var(--danger)');   // looked up again: the section may have been redrawn
+    return ok;
+  });
 }
 
 // ── Photo Upload ─────────────────────────────────────────────
@@ -3868,7 +3909,7 @@ function openBillModal(woId, vendorName) {
     if (_open) { showActionMsg(_ci, checklistBlockMsg(_open, 'invoice'), 'error'); var _am = document.getElementById('action-msg-' + _ci); if (_am && _am.scrollIntoView) _am.scrollIntoView({block:'center'}); return; }
     if (window._checklists[_ci] && window._checklists[_ci].length) {
       persistChecklist(_ci).then(function(saved) {
-        if (!saved) { showActionMsg(_ci, esc(t('Could not save the checklist. Try again.')), 'error'); return; }
+        if (!saved) { showActionMsg(_ci, checklistFailMsg(_ci), 'error'); return; }
         _openBillModalGated(woId, vendorName);
       });
       return;
