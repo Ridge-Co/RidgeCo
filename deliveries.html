@@ -421,6 +421,7 @@ function dcard(d, showRelay){
   var order = d.order_number?(esc(d.store||'')+' #'+esc(d.order_number)):esc(d.store||'');
   var tgt=relayTarget(d);
   var relayBtn = (showRelay && tgt) ? '<button class="btn small go" style="min-height:40px" onclick="relay(this.closest(\'.dcard\').getAttribute(\'data-id\'))">✉ Relay to tenant</button>' : '';
+  var notAppBtn = d.unsure_appliance ? '<button class="btn small" style="min-height:40px" onclick="notAppliance(this.closest(\'.dcard\').getAttribute(\'data-id\'))">Not an appliance</button>' : '';
   var cls = d.status==='Needs Review' ? ' review' : (d.status==='Cancelled' ? ' cancelled' : '');
   if(rsvpState(d)==='no' && rsvpOpen(d)) cls += ' rsvp-declined';
   return '<div class="dcard'+cls+'" data-id="'+esc(d.id)+'">'
