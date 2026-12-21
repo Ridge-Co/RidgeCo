@@ -579,6 +579,8 @@ function flagsOf(x){
   if(x._stuck) f+='<div class="flag red">No change for '+h(x._hours)+' hours. '+(x._stage==='building'?'The build may have stopped. Retry it or pull it out.':(x._stage==='pr_open'?'This PR is waiting for your merge.':'This item has not moved.'))+'</div>';
   if(x._stage==='merged'&&x._kind!=='switch_on') f+='<div class="flag blue">Merged. Waiting for the Hub to deploy; it moves to Live by itself.</div>';
   if(x._back) f+='<div class="flag blue">'+h(x._back)+'</div>';
+  const ch=x._stage==='pr_open'&&!mergeRequested(x)?chainOf(x):null;
+  if(ch) f+='<div class="flag amber">Merge #'+h(ch.pr)+' first'+(ch.why?' ('+h(ch.why.replace(/^merge #\d+ first\s*/i,'').replace(/^\(|\)$/g,''))+')':'')+'. Select both and press Merge: they go in order.</div>';
   const ov=String(x.Overlap_Verdict||'').trim();
   if(ov) f+='<div class="flag '+(/^dropped/i.test(ov)?'amber':'blue')+'">'+h(ov)+'</div>';
   return f;
