@@ -31381,8 +31381,9 @@ async function opsQueueStage(env, body, opts) {
   for (const id of ids) {
     const ri = v.findIndex((x, i) => i > 0 && String(x[idc]) === id);
     const row = ri === -1 ? null : headers.reduce((o, hh, i) => { o[hh] = (v[ri][i] !== undefined) ? v[ri][i] : ''; return o; }, {});
-    const ctx = { admin: !!actor.admin, actor: actor.name, nowMs };
-    let plan = queueStagePlan(row, req, ctx);
+    const ctx = { admin: !!actor.admin, actor: actor.name, nowMs, stepTicks: tickRows ? tickRows.filter(t => String(t.Queue_ID) === id) : undefined };
+    const reqI = (maMap && maMap[id] !== undefined) ? Object.assign({}, req, { merge_after: maMap[id] }) : req;
+    let plan = queueStagePlan(row, reqI, ctx);
     if (!plan.ok && (plan.code === 'need_pr_check' || plan.code === 'need_pr_state')) {
       if (!prCache[plan.pr]) {
         try { const pr = await ghPublicJson('/pulls/' + plan.pr, env); const mg = !!(pr && (pr.merged === true || pr.merged_at)); prCache[plan.pr] = { merged: mg, at: (pr && pr.merged_at) || '', state: mg ? 'merged' : (pr && pr.state === 'open' ? 'open' : 'closed') }; }
