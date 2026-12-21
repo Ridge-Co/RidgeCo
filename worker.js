@@ -31594,6 +31594,10 @@ function diCardStuck(row, ans, nowMs) {
   if (waiting && (parseInt(String(row.Echo_Misses || '0'), 10) || 0) >= 2) return 'your answer has not reached the inbox after 2 runs';
   const at = Date.parse(String((ans && ans.At) || ''));
   if (waiting && Number.isFinite(at) && nowMs - at > 24 * 3600000) return 'answered over a day ago and not carried out yet';
+  if (st === 'answered' && !String(row.Steps || '').trim()) {   // answered in the inbox but nobody carried it out or wrote its steps (brief section 6, first guard)
+    const ja = Date.parse(String(row.Json_Answered_At || ''));
+    if (Number.isFinite(ja) && nowMs - ja > 3 * 86400000) return 'answered ' + Math.floor((nowMs - ja) / 86400000) + ' days ago; not carried out and no steps written';
+  }
   if (st !== 'open' || waiting) return '';
   const cr = Date.parse(String(row.Created || ''));
   if (Number.isFinite(cr) && nowMs - cr > 3 * 86400000) return 'open for ' + Math.floor((nowMs - cr) / 86400000) + ' days';
