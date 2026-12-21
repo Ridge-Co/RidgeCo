@@ -748,7 +748,10 @@ const _hubWorkerCore = {
         if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
         if (path === '/assets/outlook')         return await assetRoute(env, 'outlook', () => assetOutlook(env, url));   // #162 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/warranty-check')  return await assetRoute(env, 'warranty-check', () => assetWarrantyCheck(env, url));   // #249 admin only (not in ROLE_SCOPES), read-only
-        if (path === '/assets/recalls')         return await assetRoute(env, 'recalls', () => recallList(env, url));   // #257 admin only (not in ROLE_SCOPES)
+        if (path === '/assets/recalls')         return await assetRoute(env, 'recalls', () => recallList(env, url));
+        if (path === '/plates/wo')              return await assetRoute(env, 'plates-wo', () => plateWoRoute(env, url));   // Dec 21 2026 admin only (not in ROLE_SCOPES), read-only
+        if (path === '/plates/review')          return await assetRoute(env, 'plates-review', () => plateReview(env));   // admin only, read-only
+        if (path === '/plates/decisions')       return await assetRoute(env, 'plates-decisions', () => plateDecisions(env));   // admin / read-only token: yes-no items for the Decision Inbox   // #257 admin only (not in ROLE_SCOPES)
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
         if (path === '/qb/test')                return await qbTest(env);
         if (path === '/gmail/test')             return await gmailTest(env, url);
@@ -1390,7 +1393,15 @@ const _hubWorkerCore = {
         if (path === '/assets/read-nameplate')    return await assetRoute(env, 'read-nameplate', () => assetReadNameplate(env, body));   // #145 admin only, proposes, writes nothing
         if (path === '/assets/save')              return await assetRoute(env, 'save', () => assetSave(env, body));   // #145 admin only, writes one row + read-back
         if (path === '/assets/seed-from-deliveries') return await assetRoute(env, 'seed-from-deliveries', () => assetSeedFromDeliveries(env, body));   // #264 admin only: back-fill + retry; preview_only writes nothing
-        if (path === '/assets/recall/status')     return await assetRoute(env, 'recall-status', () => recallSetStatus(env, body));   // #257 admin only, read back
+        if (path === '/assets/recall/status')     return await assetRoute(env, 'recall-status', () => recallSetStatus(env, body));
+        if (path === '/plates/read')              return await assetRoute(env, 'plates-read', () => plateReadRoute(env, body, _viaHubTestToken));   // Dec 21 2026 admin only; staging token: TEST- WO only
+        if (path === '/plates/drain')             return await assetRoute(env, 'plates-drain', () => plateDrain(env, body, _viaHubTestToken));   // scheduler job plate_read_drain + by hand
+        if (path === '/plates/review/save')       return await assetRoute(env, 'plates-review-save', () => plateReviewSave(env, body));
+        if (path === '/plates/review/dismiss')    return await assetRoute(env, 'plates-review-dismiss', () => plateReviewDismiss(env, body));
+        if (path === '/plates/review/replacement') return await assetRoute(env, 'plates-review-replacement', () => plateReviewReplacement(env, body));
+        if (path === '/plates/missing/dismiss')   return await assetRoute(env, 'plates-missing-dismiss', () => plateMissingDismiss(env, body));
+        if (path === '/plates/asset/deactivate')  return await assetRoute(env, 'plates-asset-deactivate', () => plateAssetDeactivate(env, body));
+        if (path === '/plates/backfill')          return await assetRoute(env, 'plates-backfill', () => plateBackfill(env, body));   // #257 admin only, read back
         if (path === '/fi/transcribe/json')       return await fiRoute(env, 'transcribe-json', () => fiTranscribeJson(env, body));
         if (path === '/fi/issue-types/save')      return await fiRoute(env, 'issue-types-save', () => fiTypesSave(env, body));
         if (path === '/fi/issue-types/touch')     return await fiRoute(env, 'issue-types-touch', () => fiTypesTouch(env, body));
@@ -23460,6 +23471,7 @@ const PROPERTY_REF_REGISTRY = [
   // Dec 15 2026 (P0 tracked service items): the asset list, maintenance-plan enrollments, receipt "Always" rules and inspection bookings
   // (Hub_Property_ID, written when a booking is linked to a Hub property) all hold Properties IDs. Before this, any of them blocked a merge as unknown.
   { tab: 'Asset_Registry', col: 'Property_ID' }, { tab: 'PM_Enrollments', col: 'Property_ID' }, { tab: 'Receipt_Rules', col: 'Property_ID' }, { tab: 'Insp_Bookings', col: 'Hub_Property_ID' },
+  { tab: 'Plate_Reads', col: 'Property_ID' }, { tab: 'Plate_Missing', col: 'Property_ID' },   // Dec 21 2026 plate reader: copied from the job's property
   { tab: 'Asset_Recalls', col: 'Property_ID' },   // #257: copied from the asset's Asset_Registry row, so it is a Properties ID and moves with it
   // Recurring work order templates (and maintenance-plan visits, which write them): Targets is a JSON list [{p:<property id>, u:<unit id>}].
   // Found on staging Dec 15 2026: a merge left the template posting visits to the hidden property. mode 'targets' re-points p in place.
@@ -24337,6 +24349,7 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
   [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
+  [/^plate_read_drain/, 'P2'],             // Dec 21 2026: the plate reader's queue could not be worked (a job failed 3 times, or the run errored); Needs Attention, never a text
   [/^asset_recall_check/, 'P2'],           // Dec 11 2026 (#257): CPSC could not be reached for some brands; they are retried next run
   [/^crew_daily_summary/, 'P2'],          // Dec 17 2026: the 6 PM crew email failed; nothing is lost (items stay unsent and go out next run)
   [/^watch_pipeline/, 'P1'],                // Nov 29 2026 (#239): idea pipeline went quiet; shows on Needs Attention, never texts
@@ -25380,6 +25393,7 @@ const SCHED_JOBS = [
   // Queue v2 (Nov 16 2026): checks the PR behind every in-flight build and moves the row on (PR open -> merged -> live once /version shows a newer deploy).
   { name: 'queue_sync',         kind: 'interval', every_min: 14, run: (env) => schedRunQueueSync(env) },
   { name: 'activity_flush',     kind: 'interval', every_min: 14, run: (env) => schedRunActivityFlush(env) },   // queue #283: Activity Log buffer -> sheet (one batched append, read back before clearing)
+  { name: 'plate_read_drain',   kind: 'interval', every_min: 14, run: (env) => schedRunPlateDrain(env) },   // Dec 21 2026: plate photos -> registry. One budgeted slice (6 photos) per tick; at most Config plate_read_daily_cap (60) paid reads a day; exits after one read when the queue is empty
   { name: 'daily_digest',       kind: 'daily',    at: '07:00', run: (env) => schedRunDailyDigest(env) },
   { name: 'daily_receipts',     kind: 'daily',    at: '07:00', run: (env) => schedRunDailyReceipts(env) },
   { name: 'daily_receipts_post', kind: 'daily',   at: '00:00', run: (env) => schedRunDailyReceiptsPost(env) },
@@ -26581,6 +26595,7 @@ const SCHED_PF_WHAT = {
   review_mon: 'runs the Monday weekly review and delivers it',
   crew_daily_summary: 'emails Brett at 6 PM ET the day\'s crew-page changes (codes opened, PIN lockouts, admin changes) and work days 2 days out; sends nothing when there is nothing to report; never texts',
   asset_recall_check: 'compares the brand and model of every appliance in the registry with the U.S. CPSC recall list and puts any match on Needs Attention (Brett only; nothing is sent to owners or tenants)',
+  plate_read_drain: 'reads the plate photos of work orders that reached Complete (and published inspections) and files the appliance details in the equipment registry; at most the daily paid-read limit; unsure readings wait on Plates to review',
   review_wed: 'runs the Wednesday weekly review (logged only)',
   ar_report_mon: 'builds and delivers the Monday AR aging report',
   hub_impr_mon: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
@@ -28754,7 +28769,9 @@ async function routeAI(env, job) {
 
   // 2. Validate. Failure = escalate ONE bump, never past REASON→HARD, and never
   //    downward (a pinned REASON call that fails does NOT fall back to CHEAP).
-  if (!routeAIValid(attempt, job) && tier === 'CHEAP') {
+  // job.noEscalate (Dec 21 2026, plate pre-filter): a CHEAP job whose spend must stay CHEAP. A bad answer is returned to the caller (who treats it as a
+  // retry), never silently re-run on the paid tier.
+  if (!routeAIValid(attempt, job) && tier === 'CHEAP' && !job.noEscalate) {
     escalated = true;
     // Capture WHY the cheap attempt was rejected BEFORE it's overwritten below — otherwise
     // every escalation is silently unexplained in telemetry (greenlit #18: items_summarize
@@ -28861,6 +28878,9 @@ async function callGemini(env, model, job) {
   // per-call prompt and `system` goes in systemInstruction (also a stable prefix). No explicit
   // cachedContents API (that needs a created cache object + TTL management; not worth it at our volume).
   const parts = [{ text: (job.cachePrefix ? String(job.cachePrefix) + '\n\n' : '') + (job.prompt || '') }];
+  // Dec 21 2026 (plate pre-filter): an image block in the Anthropic shape is sent to Gemini as inline data. Every earlier media caller is REASON/pinned,
+  // so this changes nothing for them (they never reach Gemini).
+  if (job.media && job.media.source && job.media.source.type === 'base64') parts.unshift({ inline_data: { mime_type: job.media.source.media_type, data: job.media.source.data } });
   const body = { contents: [{ parts }] };
   if (job.system) body.systemInstruction = { parts: [{ text: String(job.system) }] };
   if (job.schema) body.generationConfig = { responseMimeType: 'application/json' };
@@ -39060,6 +39080,9 @@ async function intakeNoticeTestGuard(env, subject, text) {
 // gate as HUB_TEST_WRITE_PATHS). Deny-by-default: any path not explicitly handled here returns
 // false, even if a future edit adds it to HUB_TEST_WRITE_PATHS without also adding it here.
 async function hubTestWriteAllowed(env, path, body) {
+  // Dec 21 2026 (plate reader): the staging token may read plates only on a TEST- work order (the route re-checks), and drain only TEST- queue rows.
+  if (path === '/plates/read') { const _r = String((body && (body.ref || body.wo_id)) || ''); return /^FI:TEST-/.test(_r) || await isTestWO(env, _r); }
+  if (path === '/plates/drain') return true;   // plateDrain(viaTest) skips every queue row that is not a TEST- work order
   if (path === '/workflow-trial/start') return true; // Nov 18 2026 (queue #92): staging only (the handler refuses anywhere else); starts a receipt-scan trial run that touches only staging's own sheet
   if (path === '/admin/seed-test-fixtures') return true; // self-enforces TEST- names internally
   if (path === '/admin/ai-credit-simulate' || path === '/admin/ai-credit-resume') return true;   // Oct 16 2026: staging only; touches no customer record - only the AI pause flag (and resume makes one 1-token Claude call)
@@ -40054,6 +40077,9 @@ async function updateWOFields(env, woId, fields) {
   if(rowIndex===-1) return; const sheetRow=rowIndex+2, updates=[];
   for(const [field,value] of Object.entries(fields)){const ci=headers.indexOf(field);if(ci!==-1)updates.push({range:`Work_Orders!${col(ci)}${sheetRow}`,values:[[value]]});}
   if(updates.length) await sheetsRequest(env,'POST',`/values:batchUpdate`,{valueInputOption:'RAW',data:updates});
+  // Dec 21 2026 (plate reader): every path that moves a WO to Complete comes through here. The FIRST Complete queues the WO for plate reading (one queue
+  // row per WO, ever; Pending Invoice / Invoiced never queue). plateEnqueueSafe never throws and reports its own failure.
+  if(updates.length && fields.Status==='Complete' && typeof plateEnqueueSafe==='function') await plateEnqueueSafe(env, woId);   // typeof: test harnesses load this function alone
 }
 
 // ── QUICKBOOKS ONLINE (production) ───────────────────────────
@@ -55974,6 +56000,7 @@ async function fiPublish(env, body) {
   await fiWriteRow(env, 'FI_Inspections', headers, Object.assign({}, row.o, { Status: 'published', Published_At: now, Published_Rev: row.o.Rev, Updated_At: now }), row.rowNum);
   const c = await fiFindInspection(env, id);
   if (!c.row || c.row.o.Status !== 'published' || c.row.o.Published_Rev !== row.o.Rev) return fiErr(500, 'verify_failed', 'Publishing could not be verified.');
+  if (typeof plateEnqueueSafe === 'function') await plateEnqueueSafe(env, 'FI:' + id);   // (typeof: the FI test harnesses load this block alone) Dec 21 2026: equipment-card plates go to the registry (only when linked to a Hub property). Never throws; the report is unchanged.
   return json({ ok: true, status: 'published', published_at: now, report_token: row.o.Report_Token, report_url: `${FI_PAGE_BASE}/inspection-report.html?r=${row.o.Report_Token}` });
 }
 async function fiBrandSave(env, body) {
@@ -57590,7 +57617,10 @@ async function fiWoCreate(env, body) {
 // None of the three is in PUBLIC_PATHS, ROLE_SCOPES, HUB_PROD_WRITE_PATHS or HUB_TEST_WRITE_PATHS, so each needs the full WORKER_SECRET admin gate
 // (a tenant/owner/vendor session gets 403, the staging test token cannot write). No tenant/owner/vendor name, phone, email, PIN or code is read or stored here.
 const ASSET_TAB = 'Asset_Registry';
-const ASSET_HEADERS = ['ID', 'Property_ID', 'Unit_ID', 'Kind', 'Brand', 'Model', 'Serial', 'Year', 'Fuel', 'Capacity', 'Filter_Size', 'Tonnage', 'Amperage', 'Spaces', 'Name', 'Notes', 'Source', 'Photo_Drive_File_ID', 'Confirmed_By', 'Confirmed_At', 'Warranty_Start', 'Warranty_Months', 'Active', 'Created_At'];
+const ASSET_HEADERS = ['ID', 'Property_ID', 'Unit_ID', 'Kind', 'Brand', 'Model', 'Serial', 'Year', 'Fuel', 'Capacity', 'Filter_Size', 'Tonnage', 'Amperage', 'Spaces', 'Name', 'Notes', 'Source', 'Photo_Drive_File_ID', 'Confirmed_By', 'Confirmed_At', 'Warranty_Start', 'Warranty_Months', 'Active', 'Created_At',
+  // Dec 21 2026 (plate reader): appended by ensureColumns, never reordered. Source_WO_ID / Source_Inspection_ID link a row back to the job; Last_Seen_* are
+  // the only stamps the plate reader puts on an EXISTING row; Deactivated_* are written only by Brett's own tap (undo / "mark the old one replaced").
+  'Source_WO_ID', 'Read_Confidence', 'Kind_Corrected_From', 'Last_Seen_At', 'Last_Seen_WO_ID', 'Source_Inspection_ID', 'Deactivated_At', 'Deactivated_Reason'];
 const ASSET_CAP = { brand: 'Brand', model: 'Model', serial: 'Serial', year: 'Year', fuel: 'Fuel', capacity: 'Capacity', filter_size: 'Filter_Size', tonnage: 'Tonnage', amperage: 'Amperage', spaces: 'Spaces', name: 'Name', notes: 'Notes' };
 const ASSET_MAX_BYTES = 4.5 * 1024 * 1024;   // same cap as fiReadLabel
 const assetNormSerial = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -57648,17 +57678,25 @@ async function assetReadNameplate(env, body) {
   const parsed = fiExtractJson(ai.result);
   if (!parsed || typeof parsed !== 'object') { await assetTelemetry(env, '/assets/read-nameplate', false, 'ai_bad_output'); return fiErr(502, 'ai_bad_output', 'The AI answered in an unexpected format. Retry, or type the details by hand.'); }
   const eq = fiNormalizeEquipment(Object.assign({}, parsed, { kind: kind || parsed.kind }));
-  if (parsed.readable === false || !eq) { await assetTelemetry(env, '/assets/read-nameplate', true, 'not_readable'); return json({ ok: true, found: false, message: 'No readable label text was found in that photo.' }); }
+  // `read` (Dec 21 2026): the reader's own kind and filter size before normalizing, so the plate reader can judge a filter edge (no model/serial) and an
+  // un-listed kind. Additive: existing callers ignore it.
+  const read = { readable: parsed.readable !== false, kind: fiStr(parsed.kind, 40), filter_size: fiStr(parsed.filter_size, 60) };
+  if (parsed.readable === false || !eq) { await assetTelemetry(env, '/assets/read-nameplate', true, 'not_readable'); return json({ ok: true, found: false, read, message: 'No readable label text was found in that photo.' }); }
   let duplicate_of = null, duplicate_check = 'skipped';
   if (body.property_id) {
     try { duplicate_of = assetFindDuplicate(await assetRows(env), body.property_id, body.unit_id, eq); duplicate_check = 'done'; }
     catch (e) { duplicate_check = 'failed'; console.error('asset duplicate check failed:', e && e.message); }   // a warning only: the save re-checks
   }
   await assetTelemetry(env, '/assets/read-nameplate', true, 'found kind=' + eq.kind);
-  return json({ ok: true, found: true, equipment: eq, duplicate_of, duplicate_check, model_used: ai.model_used });
+  return json({ ok: true, found: true, equipment: eq, read, duplicate_of, duplicate_check, model_used: ai.model_used });
 }
-async function assetSave(env, body) {
+// internal (Dec 21 2026, plate reader only; never from an HTTP body): { source: 'wo_photo_ocr'|'inspection_ocr', confirmed_by, extra: {column: value} }.
+// extra may only set the plate-link columns below; the validation, duplicate check and read-back are the same for every caller.
+const ASSET_INTERNAL_SOURCES = ['wo_photo_ocr', 'inspection_ocr'];
+const ASSET_INTERNAL_EXTRA = ['Photo_Drive_File_ID', 'Source_WO_ID', 'Source_Inspection_ID', 'Read_Confidence', 'Kind_Corrected_From'];
+async function assetSave(env, body, internal) {
   body = body || {};
+  internal = internal && ASSET_INTERNAL_SOURCES.includes(internal.source) ? internal : null;
   const eq = fiNormalizeEquipment(body.equipment);   // never trust the shape the client sent
   if (!eq) return fiErr(400, 'empty', 'Nothing worth saving: fill in at least one detail (brand, model, serial...).');
   const wIn = assetWarrantyInput(body);   // #249: both or neither; validated BEFORE any write
@@ -57677,7 +57715,8 @@ async function assetSave(env, body) {
   const dup = assetFindDuplicate(await assetRows(env), propertyId, unitId, eq);
   if (dup && body.allow_duplicate !== true) return fiErr(409, 'duplicate', 'This looks like an asset already in the registry (' + dup.reason.replace(/_/g, ' ') + '). Nothing was saved. Send allow_duplicate:true to save it anyway.', { duplicate_of: dup });
   const now = new Date().toISOString();
-  const rec = { Property_ID: propertyId, Unit_ID: unitId, Kind: eq.kind, Source: body.source === 'manual' ? 'manual' : 'nameplate_ocr', Photo_Drive_File_ID: fiStr(body.photo_drive_file_id, 80), Confirmed_By: fiStr(body.confirmed_by, 60) || 'admin', Confirmed_At: now, Created_At: now };
+  const rec = { Property_ID: propertyId, Unit_ID: unitId, Kind: eq.kind, Source: internal ? internal.source : (body.source === 'manual' ? 'manual' : 'nameplate_ocr'), Photo_Drive_File_ID: fiStr(body.photo_drive_file_id, 80), Confirmed_By: internal ? (fiStr(internal.confirmed_by, 60) || 'auto-check') : (fiStr(body.confirmed_by, 60) || 'admin'), Confirmed_At: now, Created_At: now };
+  if (internal && internal.extra) for (const k of ASSET_INTERNAL_EXTRA) if (internal.extra[k] != null && internal.extra[k] !== '') rec[k] = fiStr(internal.extra[k], 200);
   for (const [k, colName] of Object.entries(ASSET_CAP)) if (eq[k]) rec[colName] = eq[k];
   if (wIn.start) { rec.Warranty_Start = wIn.start; rec.Warranty_Months = String(wIn.months); }
   const addResp = await addRow(env, ASSET_TAB, rec);
@@ -57686,7 +57725,7 @@ async function assetSave(env, body) {
   // Read it back by ID from a fresh read; only then say ok (FEATURE_LOG rules 6/19, "verify the write").
   invalidateTabCache(ASSET_TAB);
   const back = (await assetRows(env)).find(r => String(r.ID) === String(added.id));
-  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '') && (back.Warranty_Start || '') === (wIn.start || '') && (back.Warranty_Months || '') === (wIn.start ? String(wIn.months) : '');
+  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '') && (back.Warranty_Start || '') === (wIn.start || '') && (back.Warranty_Months || '') === (wIn.start ? String(wIn.months) : '') && (back.Source || '') === rec.Source && (!internal || ASSET_INTERNAL_EXTRA.every(k => rec[k] === undefined || (back[k] || '') === rec[k]));
   if (!same) { await assetTelemetry(env, '/assets/save', false, 'read_back_mismatch id=' + added.id); return fiErr(502, 'not_confirmed', 'The row was sent but could not be confirmed in the registry. Do not assume it saved: check the list, then retry if it is missing.', { id: added.id }); }
   await assetTelemetry(env, '/assets/save', true, 'saved id=' + added.id + ' kind=' + eq.kind);
   return json({ ok: true, id: added.id, row: back });
@@ -58046,6 +58085,678 @@ async function assetOutlook(env, url, now) {
     life: { config_key: ASSET_LIFE_CONFIG_KEY, raw: String(cfg[ASSET_LIFE_CONFIG_KEY] || ''), kinds, bad: life.bad } });
 }
 // ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
+
+// ═══ PLATE-BLOCK-START ═════════════════════════════════════════════════════════════════════════
+// PLATE PHOTOS -> READER -> EQUIPMENT REGISTRY, with a blind kind cross-check (brief: Project doc claude/plate-reader-to-registry-brief-dec21.md,
+// Dec 21 2026, GATED). Work order photos (and field-inspection equipment photos) are sorted by a CHEAP Gemini pre-filter; only photos it calls a readable
+// label go to the paid REASON reader (assetReadNameplate, called WITHOUT a kind so the kind comes from the plate). A reading is "confident" only when the
+// pre-filter and the reader each named the same kind on their own AND the reader returned a model or a serial (an HVAC filter: pre-filter said
+// hvac_filter AND the reader returned a filter size). Confident readings save through assetSave (validation, duplicate check, read-back); a plate filed in
+// the wrong checklist slot is saved under the kind it really is, marked Kind_Corrected_From, and the expected plate stays "missing". Anything less is held
+// for Brett on the "Plates to review" list (asset outlook page). Rules (FEATURE_LOG FL-20261221-plate-reader):
+//   - never deactivate or overwrite an existing registry row automatically (Last_Seen_* stamps and a BLANK Filter_Size are the only writes to old rows)
+//   - never guess a unit on a multi-unit property; at most Config plate_read_daily_cap (default 60) paid reads per Eastern day, button + scheduler together
+//   - no cost/price data in any row; every failure is on the WO result + Ops_Telemetry; the scheduler job plate_read_drain is a SCHED_JOBS entry (no cron)
+// Tabs (created by ensureTab, isolated): Plate_Read_Queue (one row per WO, or "FI:<inspection id>" in WO_ID), Plate_Reads (one row per photo), Plate_Missing.
+// Routes (admin only: none is in PUBLIC_PATHS / ROLE_SCOPES / HUB_PROD_WRITE_PATHS; the staging test token only reaches TEST- work orders):
+//   GET  /plates/wo?wo_id=          the result list for one WO (no AI)          POST /plates/read {wo_id | ref, file_ids?}  runs the pipeline (budgeted slice)
+//   GET  /plates/review              held / replacement / corrections / missing  POST /plates/drain                           the scheduler's route
+//   POST /plates/review/save {read_id, kind, unit_id, brand, model, serial, year, filter_size}   POST /plates/review/dismiss {read_id, note}
+//   POST /plates/review/replacement {read_id, answer:'yes'|'no'}   POST /plates/missing/dismiss {id}   POST /plates/asset/deactivate {asset_id, reason}
+//   POST /plates/backfill {mode:'preview'|'apply', days}   GET /plates/decisions (pending yes/no items for a session to put in the Decision Inbox)
+const PLATE_QUEUE_TAB = 'Plate_Read_Queue';
+const PLATE_QUEUE_HEADERS = ['ID', 'WO_ID', 'Queued_At', 'Status', 'Attempts', 'Last_Error', 'Done_At', 'Last_Run_At', 'Lease_Until', 'Summary'];
+const PLATE_READS_TAB = 'Plate_Reads';
+const PLATE_READS_HEADERS = ['ID', 'Ref', 'WO_ID', 'Inspection_ID', 'Property_ID', 'Unit_ID', 'Drive_File_ID', 'File_Name', 'Mime', 'Folder', 'Expect', 'Read_At', 'Day', 'Attempts', 'Pre_Label', 'Pre_Kind', 'Read_Kind', 'Paid', 'Outcome', 'Reason', 'Asset_ID', 'Kind_Corrected_From', 'Replaces_Asset_IDs', 'Detail', 'Review_Status', 'Review_Kind', 'Reviewed_At', 'Review_Note', 'Active'];
+const PLATE_MISSING_TAB = 'Plate_Missing';
+const PLATE_MISSING_HEADERS = ['ID', 'Property_ID', 'Unit_ID', 'Kinds', 'Label', 'Source_Ref', 'Created_At', 'Status', 'Closed_At', 'Closed_By_Asset_ID', 'Note', 'Active'];
+const PLATE_CAP_DEFAULT = 60;                 // Config plate_read_daily_cap (0 = no paid reads at all)
+const PLATE_MAX_ATTEMPTS = 3;                 // per photo and per queue row
+const PLATE_PHOTOS_PER_CALL = 6;              // about 4 outbound calls per photo: keeps one request well under ~50 (gate D3)
+const PLATE_BUDGET_MS = 45000;                // stop starting new photos after this long; the rest continue on the next call
+const PLATE_LEASE_MS = 3 * 60 * 1000;         // a run holds its WO this long so the button and the scheduler do not read the same photos twice
+const PLATE_EST_COST = { pre: 0.0005, read: 0.012 };   // US$ per photo, for the backfill estimate only (REASON read of a ~1600 px photo)
+const PLATE_FINAL = ['saved', 'corrected', 'already', 'held', 'not_plate', 'not_image', 'cant_read', 'failed', 'dismissed'];
+const PLATE_HVAC_KINDS = ['furnace', 'heat_pump', 'central_ac'];
+const PLATE_PRE_KINDS = () => Object.keys(FI_EQUIP_KINDS).concat(['hvac_filter', 'unknown']);
+const PLATE_PRE_SYSTEM = `You sort photos from home repair jobs. Decide whether the photo shows a manufacturer's data plate, rating label or model/serial sticker of a home appliance or system, the label of an electrical panel, or the printed size on the frame of an HVAC air filter, with text clear enough to read. Name the kind of equipment that label belongs to, judged ONLY from the label itself and what surrounds it in the photo, never from what the job was about. Output a single JSON object and nothing else.`;
+function platePrePrompt() {
+  return `Return JSON only: {"label":true,"kind":"${PLATE_PRE_KINDS().join('|')}"}\n"label" is false for anything else (fixtures, toilets, drains, pipes, rooms, receipts, boxes, a label too blurry to read). Use "hvac_filter" for a furnace or air-conditioner air filter showing its printed size. Use "unknown" when a label is readable but you cannot tell what it belongs to.`;
+}
+const plateNowIso = () => new Date().toISOString();
+const plateId = (p) => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function plateJsonCell(s, dflt) { if (!s) return dflt; try { const v = JSON.parse(s); return v == null ? dflt : v; } catch (e) { return dflt; } }   // silent-ok: a hand-edited Detail cell reads as empty; the row's Outcome/Reason columns still carry the real state
+function plateKindLabel(k) { if (k === 'hvac_filter') return 'HVAC filter'; return (FI_EQUIP_KINDS[k] && FI_EQUIP_KINDS[k].label) || (k ? String(k).replace(/_/g, ' ') : 'Equipment'); }
+// PURE. Normalizes a pre-filter kind the same way the reader's kind is normalized (fiNormalizeEquipment), keeping the two extra words.
+function plateNormKind(k) {
+  const s = String(k || '').toLowerCase().trim().replace(/[\s/&-]+/g, '_');
+  if (s === 'hvac_filter' || s === 'filter' || s === 'air_filter') return 'hvac_filter';
+  if (!s || s === 'unknown') return 'unknown';
+  const eq = fiNormalizeEquipment({ kind: s, brand: 'x' });
+  return eq ? eq.kind : 'other';
+}
+// PURE. Is this Attachments row (or FI photo) an image we should look at? true / false / null (unknown: ask Drive).
+function plateLooksImage(mime, name) {
+  const m = String(mime || '').toLowerCase().trim();
+  if (m) return /^image\//.test(m);
+  const n = String(name || '').toLowerCase();
+  if (/\.(jpe?g|png|webp|heic|heif|gif|bmp|tiff?)$/.test(n)) return true;
+  if (/\.(pdf|mp4|mov|m4v|avi|webm|docx?|xlsx?|txt|csv)$/.test(n)) return false;
+  return null;
+}
+// PURE. Expected plates from WO checklist lines. One expectation per line that asks for a label photo / record; reuses assetKindsForText for the kinds
+// (no second keyword map). A filter line ("record HVAC filter size") expects hvac_filter only. Lines that only describe work ("vacuum the coils") expect nothing.
+const PLATE_INTENT_RE = /\b(plaque|plate|nameplate|data\s*tag|label|model|serial|rating|photo|picture|pic)\b/;
+function plateExpectedFromChecklist(items) {
+  const out = [];
+  (items || []).forEach((it, i) => {
+    const t = String((it && it.t) || '').toLowerCase();
+    if (!t.trim()) return;
+    if (/\bfilters?\b/.test(t) && /\b(size|sizes|photo|picture|record)\b/.test(t) && !/\b(dishwasher|dryer|lint|range hood|vent hood|faucet|water)\b/.test(t)) { out.push({ key: 'L' + i, label: 'HVAC filter size', kinds: ['hvac_filter'], text: String(it.t).slice(0, 160) }); return; }
+    if (!PLATE_INTENT_RE.test(t)) return;
+    let kinds = assetKindsForText(t);
+    if (!kinds.length && /\bhvac\b/.test(t)) kinds = PLATE_HVAC_KINDS.concat(['boiler']);
+    if (!kinds.length) return;
+    out.push({ key: 'L' + i, label: plateKindLabel(kinds[0]) + ' plate', kinds, text: String(it.t).slice(0, 160) });
+  });
+  return out;
+}
+// PURE. Confidence. pre = {label, kind}; read = assetReadNameplate's answer ({found, equipment, read:{kind, filter_size}}).
+// -> { confident, kind, reason, filter } ; reason is a short code when not confident.
+function plateJudge(pre, read) {
+  const preKind = plateNormKind(pre && pre.kind);
+  const eq = (read && read.found && read.equipment) || null;
+  const raw = (read && read.read) || {};
+  if (preKind === 'hvac_filter') {
+    const fs = String(raw.filter_size || (eq && eq.filter_size) || '').trim();
+    if (fs) return { confident: true, kind: 'hvac_filter', filter: fs, reason: '' };
+    return { confident: false, kind: 'hvac_filter', reason: 'no_filter_size' };
+  }
+  if (!eq) return { confident: false, kind: plateNormKind(raw.kind), reason: 'unreadable' };
+  if (preKind === 'unknown') return { confident: false, kind: eq.kind, reason: 'kinds_disagree' };
+  if (eq.kind !== preKind) return { confident: false, kind: eq.kind, reason: 'kinds_disagree' };
+  if (!eq.model && !eq.serial) return { confident: false, kind: eq.kind, reason: 'no_model_serial' };
+  return { confident: true, kind: eq.kind, reason: '' };
+}
+// PURE. Decide every confident pending reading of one ref against its expectations. reads: [{id, kind, expect:[kinds]|null}] (expect = photo-bound
+// expectation, e.g. an inspection equipment card); expected: WO-level expectations [{key,label,kinds}]; doneKinds: kinds this ref already saved.
+// -> { decisions: Map(id -> {outcome:'saved'|'corrected', corrected_from}), missing: [expectation] }
+function plateDecide(reads, expected, doneKinds) {
+  const decisions = new Map();
+  const isFilter = k => k === 'hvac_filter';
+  const exps = (expected || []).map(e => Object.assign({}, e, { filled: (e.kinds || []).some(k => (doneKinds || []).includes(k)) }));
+  const later = [];
+  for (const r of reads) {
+    if (r.expect && r.expect.length) {   // photo-bound (inspection card): its own slot decides
+      if (r.expect.includes(r.kind)) decisions.set(r.id, { outcome: 'saved' });
+      else decisions.set(r.id, { outcome: 'corrected', corrected_from: r.expect.join('/') });
+      continue;
+    }
+    const hit = exps.find(e => !e.filled && e.kinds.includes(r.kind)) || exps.find(e => e.kinds.includes(r.kind));
+    if (hit) { hit.filled = true; decisions.set(r.id, { outcome: 'saved' }); } else later.push(r);
+  }
+  for (const r of later) {
+    const open = exps.filter(e => !e.filled && isFilter(r.kind) === e.kinds.every(isFilter));
+    if (open.length) decisions.set(r.id, { outcome: 'corrected', corrected_from: open.map(e => e.kinds.join('/')).join(', ') });
+    else decisions.set(r.id, { outcome: 'saved' });
+  }
+  // photo-bound slots that no photo filled are missing too
+  const bound = new Map();
+  for (const r of reads) if (r.expect && r.expect.length) { const k = r.expect.join('/'); if (!bound.has(k)) bound.set(k, { key: 'B:' + k, label: plateKindLabel(r.expect[0]) + ' plate', kinds: r.expect, filled: false }); if (r.expect.includes(r.kind)) bound.get(k).filled = true; }
+  for (const b of bound.values()) if (!b.filled && (doneKinds || []).some(k => b.kinds.includes(k))) b.filled = true;
+  return { decisions, missing: exps.filter(e => !e.filled).concat([...bound.values()].filter(b => !b.filled)) };
+}
+// PURE. Which unit does a reading belong to? -> { unit_id } | { held: 'which_unit' }. Never guesses on a multi-unit property.
+function plateResolveUnit(propertyId, unitId, units) {
+  if (unitId) return { unit_id: String(unitId) };
+  const mine = (units || []).filter(u => String(u.Property_ID) === String(propertyId) && u.Active !== 'FALSE');
+  if (mine.length === 1) return { unit_id: String(mine[0].ID) };
+  if (!mine.length) return { unit_id: '' };
+  return { held: 'which_unit' };
+}
+// ── Sheets helpers for the three isolated tabs: one read to find rows, one batch write, one read to verify (quota-light; D1/D2) ──
+async function plateRows(env, tab) { try { return await fetchTab(env, tab); } catch (e) { if (isMissingTabError(e)) return []; throw e; } }
+async function plateEnsure(env) {
+  await ensureTab(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS);   // house-ok: new isolated tab created by this feature (empty on first use)
+  await ensureTab(env, PLATE_READS_TAB, PLATE_READS_HEADERS);   // house-ok: new isolated tab created by this feature
+  await ensureTab(env, PLATE_MISSING_TAB, PLATE_MISSING_HEADERS);   // house-ok: new isolated tab created by this feature
+  await ensureColumns(env, ASSET_TAB, ASSET_HEADERS);           // the new registry columns (Source_WO_ID, Read_Confidence, ...): appended, never reordered
+}
+// Appends rows whose ID is already set (random, so two runs never collide) and confirms each ID is now in the tab. Throws on any miss.
+async function plateAppend(env, tab, headers, objs) {
+  if (!objs.length) return [];
+  const rows = objs.map(o => headers.map(h => (o[h] === undefined || o[h] === null) ? (h === 'Active' ? 'TRUE' : '') : String(o[h])));
+  await sheetsRequest(env, 'POST', `/values/${tab}:append?valueInputOption=RAW`, { values: rows });
+  invalidateTabCache(tab);
+  const back = await plateRows(env, tab), have = new Set(back.map(r => String(r.ID)));
+  const lost = objs.filter(o => !have.has(String(o.ID)));
+  if (lost.length) throw new Error(tab + ': ' + lost.length + ' new row(s) did not read back (' + lost.slice(0, 3).map(o => o.ID).join(', ') + ')');
+  return back;
+}
+// Updates several rows of one tab in ONE batchUpdate, then ONE read to verify every field landed. updates: [{id, fields}]. Throws naming what did not keep.
+async function plateUpdate(env, tab, updates) {
+  if (!updates.length) return;
+  const data = await sheetsRequest(env, 'GET', `/values/${tab}`);
+  const [headers, ...rows] = (data && data.values) || [[]];
+  const idc = idColIndex(headers || []), ranges = [];
+  for (const u of updates) {
+    const ri = rows.findIndex(r => String(r[idc]) === String(u.id));
+    if (ri < 0) throw new Error(tab + ' row ' + u.id + ' not found');
+    for (const [k, v] of Object.entries(u.fields)) { const ci = headers.indexOf(k); if (ci < 0) throw new Error(tab + ' has no column ' + k); ranges.push({ range: `${tab}!${col(ci)}${ri + 2}`, values: [[v == null ? '' : String(v)]] }); }
+  }
+  if (ranges.length) await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: ranges });
+  invalidateTabCache(tab);
+  const back = await plateRows(env, tab);
+  const bad = [];
+  for (const u of updates) { const b = back.find(r => String(r.ID) === String(u.id)); for (const [k, v] of Object.entries(u.fields)) if (!b || String(b[k] == null ? '' : b[k]) !== String(v == null ? '' : v)) bad.push(u.id + '.' + k); }
+  if (bad.length) throw new Error(tab + ' did not keep: ' + bad.slice(0, 6).join(', '));
+}
+async function plateTelemetry(env, endpoint, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'plate_read', Skill_Or_Endpoint: endpoint, Success: ok ? 'TRUE' : 'FALSE', Notes: String(notes || '').slice(0, 200) }); }
+  catch (e) { console.error('plate telemetry failed (best-effort):', e && e.message); }   // silent-ok: audit trail only; every caller also puts the failure in its own result
+}
+function plateCfg(cfg) {
+  const raw = String((cfg && cfg.plate_read_daily_cap) == null ? '' : cfg.plate_read_daily_cap).trim();
+  const n = /^\d{1,4}$/.test(raw) ? parseInt(raw, 10) : PLATE_CAP_DEFAULT;
+  return { cap: n, auto: String((cfg && cfg.plate_read_auto) || '').trim().toUpperCase() !== 'FALSE', cap_bad: raw !== '' && !/^\d{1,4}$/.test(raw) ? raw.slice(0, 20) : '' };
+}
+// ── Enqueue (the Worker's status-change path calls this when a WO is set to Complete; fiPublish for a published inspection) ──
+// NEVER throws and never blocks the status save. One row per WO, ever: a later Complete, Pending Invoice or Invoiced does not re-queue.
+async function plateEnqueueSafe(env, ref) {
+  ref = String(ref || '').trim();
+  if (!ref) return { status: 'skipped' };
+  try {
+    const c = plateCfg(await fetchConfig(env));
+    if (!c.auto) return { status: 'off' };
+    await plateEnsure(env);
+    const q = await plateRows(env, PLATE_QUEUE_TAB);
+    if (q.some(r => String(r.WO_ID) === ref)) return { status: 'exists' };
+    await plateAppend(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS, [{ ID: plateId('PQ'), WO_ID: ref, Queued_At: plateNowIso(), Status: 'queued', Attempts: '0' }]);
+    return { status: 'queued' };
+  } catch (e) {
+    await softFail(env, 'plateEnqueue', e, { severity: 'P2', ref, source: 'write', context: 'a completed job was not queued for plate reading; press "Read plates from this job" on it' });
+    return { status: 'failed', error: String((e && e.message) || e).slice(0, 160) };
+  }
+}
+// ── Photo bytes. JPEG/PNG/WebP under 4.5 MB: the original. HEIC/HEIF (iPhone), other image types or a large photo: Drive's own JPEG rendition
+// (files.get thumbnailLink, resized to 1600 px), fetched with the service-account token (brief option a). -> {ok, b64, mime, via} | {ok:false, kind, error}
+async function plateFetchImage(env, token, fileId) {
+  const auth = { headers: { Authorization: 'Bearer ' + token } };
+  const mr = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=mimeType,size,thumbnailLink&supportsAllDrives=true`, auth);
+  if (!mr.ok) return { ok: false, kind: 'retry', error: 'Drive could not find the photo (' + mr.status + ')' };
+  const m = await mr.json();
+  const mime = String(m.mimeType || '').toLowerCase();
+  if (!/^image\//.test(mime)) return { ok: false, kind: 'not_image', error: 'not a photo (' + (mime || 'unknown type') + ')' };
+  const size = Number(m.size || 0);
+  if (['image/jpeg', 'image/png', 'image/webp'].includes(mime) && size > 0 && size <= ASSET_MAX_BYTES) {
+    const dr = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, auth);
+    if (!dr.ok) return { ok: false, kind: 'retry', error: 'Drive did not send the photo (' + dr.status + ')' };
+    return { ok: true, b64: bytesToB64(await dr.arrayBuffer()), mime, via: 'original', drive_mime: mime };
+  }
+  if (!m.thumbnailLink) return { ok: false, kind: 'cant_read', error: 'Drive has no JPEG preview of this ' + (mime.replace('image/', '').toUpperCase() || 'photo') + ' yet', drive_mime: mime };
+  const tl = String(m.thumbnailLink).replace(/=s\d+[^/]*$/, '') + '=s1600';
+  let tr = await fetch(tl, auth);
+  if (!tr.ok) tr = await fetch(tl);   // a shared job photo's preview also opens without the token
+  if (!tr.ok) return { ok: false, kind: 'cant_read', error: "can't read this photo type yet (Drive preview " + tr.status + ')', drive_mime: mime };
+  const buf = new Uint8Array(await tr.arrayBuffer());
+  const out = buf[0] === 0xFF && buf[1] === 0xD8 ? 'image/jpeg' : buf[0] === 0x89 && buf[1] === 0x50 ? 'image/png' : (buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) ? 'image/webp' : '';
+  if (!out) return { ok: false, kind: 'cant_read', error: "can't read this photo type yet (Drive preview is not a JPEG)", drive_mime: mime };
+  if (buf.length > ASSET_MAX_BYTES) return { ok: false, kind: 'cant_read', error: 'the photo is too large even as a preview', drive_mime: mime };
+  return { ok: true, b64: bytesToB64(buf), mime: out, via: 'drive_preview', drive_mime: mime };
+}
+// CHEAP tier only (noEscalate: a bad Gemini answer is a retry, never a silent paid Sonnet call). -> {label, kind} ; throws on failure.
+async function platePrefilter(env, img) {
+  const ai = await routeAI(env, { type: 'plate_prefilter', tier: 'CHEAP', noEscalate: true, schema: true, system: PLATE_PRE_SYSTEM, prompt: platePrePrompt(), media: { type: 'image', source: { type: 'base64', media_type: img.mime, data: img.b64 } }, maxTokens: 80, source: 'plate-reader' });
+  const p = fiExtractJson(ai.result);
+  if (!p || typeof p !== 'object' || typeof p.label !== 'boolean') throw new Error('pre-filter answered in an unexpected format');
+  return { label: p.label, kind: plateNormKind(p.kind) };
+}
+// ── Context of one ref: a WO (its image Attachments + checklist) or an inspection "FI:<id>" (its equipment-card photos, each bound to its card's kind) ──
+async function plateContext(env, ref) {
+  if (/^FI:/.test(ref)) {
+    const id = ref.slice(3);
+    const { row } = await fiFindInspection(env, id);
+    if (!row) return { error: 'inspection ' + id + ' not found' };
+    let doc; try { doc = JSON.parse(fiJoinRow(row.o)); } catch (e) { return { error: 'inspection ' + id + ' could not be read' }; }
+    let propertyId = String(row.o.Property_ID || '').trim();
+    if (!propertyId) { const bk = (await plateRows(env, 'Insp_Bookings')).find(b => String(b.Inspection_ID) === id && String(b.Hub_Property_ID || '').trim()); if (bk) propertyId = String(bk.Hub_Property_ID).trim(); }
+    if (!propertyId) return { ref, kind: 'fi', unlinked: true, photos: [], expected: [] };
+    const fp = (await fiReadFresh(env, 'FI_Photos')).rows.map(x => x.o).filter(p => p.Inspection_ID === id && p.Active !== 'FALSE');
+    const photos = [];
+    for (const a of ((doc && doc.areas) || [])) for (const e of ((a && a.equipment) || [])) {
+      if (!e || e.not_owned === true) continue;
+      for (const pid of (e.photo_ids || [])) { const p = fp.find(x => x.ID === pid); if (p) photos.push({ file_id: p.Drive_File_ID, name: 'inspection photo ' + pid, mime: p.Mime || 'image/jpeg', folder: 'inspection', expect: FI_EQUIP_KINDS[e.kind] && e.kind !== 'other' ? [e.kind] : null }); }
+    }
+    return { ref, kind: 'fi', inspection_id: id, property_id: propertyId, unit_id: '', photos, expected: [], source: 'inspection_ocr' };
+  }
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), ref);
+  if (!wo) return { error: 'work order ' + ref + ' not found' };
+  const atts = (await fetchTab(env, 'Attachments')).filter(a => String(a.WO_ID) === String(wo.ID || ref) && a.Active !== 'FALSE' && a.Drive_File_ID);
+  const photos = atts.filter(a => plateLooksImage(a.Mime_Type, a.File_Name) !== false).map(a => ({ file_id: a.Drive_File_ID, name: a.File_Name || '', mime: a.Mime_Type || '', folder: a.File_Type || '' }));
+  const skipped = atts.filter(a => plateLooksImage(a.Mime_Type, a.File_Name) === false).map(a => ({ file_id: a.Drive_File_ID, name: a.File_Name || '', folder: a.File_Type || '' }));
+  return { ref: String(wo.ID || ref), kind: 'wo', wo, property_id: String(wo.Property_ID || ''), unit_id: String(wo.Unit_ID || ''), photos, skipped, expected: plateExpectedFromChecklist(parseChecklistItems(wo.Checklist, env, wo.ID)), source: 'wo_photo_ocr' };
+}
+function platePaidToday(reads, day) { return reads.filter(r => r.Day === day && r.Paid === 'TRUE').length; }
+// ── One ref, one budgeted slice. opts: { force: Set(file ids), cfg, budgetMs, maxPhotos, spend: {used, cap, day} } ──
+// Phase A reads photos (pre-filter, then the paid reader inside the daily cap). Phase B decides and saves ONLY once no photo of the ref is still pending,
+// so a wrong-slot correction is never decided while the right plate might still be waiting on the cap.
+async function plateRunRef(env, ref, opts) {
+  opts = opts || {};
+  const t0 = Date.now(), budget = opts.budgetMs || PLATE_BUDGET_MS, maxPhotos = opts.maxPhotos || PLATE_PHOTOS_PER_CALL, force = opts.force || new Set();
+  const out = { ref, photos_done: 0, more: false, paused: false, capped: false, errors: [], messages: [] };
+  const ctx = await plateContext(env, ref);
+  if (ctx.error) { out.errors.push(ctx.error); return out; }
+  if (ctx.unlinked) { out.messages.push('This inspection is not linked to a Hub property, so its plates were not filed.'); out.unlinked = true; return out; }
+  out.ref = ctx.ref; ref = ctx.ref;
+  const day = assetEasternToday(), spend = opts.spend;
+  let reads = (await plateRows(env, PLATE_READS_TAB)).filter(r => r.Ref === ref && r.Active !== 'FALSE');
+  const byFile = new Map(reads.map(r => [r.Drive_File_ID, r]));
+  const adds = [], upd = [];
+  // One row per photo: a new row is collected in `adds` (and later changes merge into it); an existing row collects ONE merged update.
+  const put = (photo, _unused, fields) => {
+    const cur = byFile.get(photo.file_id);
+    if (cur && cur.__new) { Object.assign(cur, fields); return; }
+    if (cur) { const u = upd.find(x => x.id === cur.ID); if (u) Object.assign(u.fields, fields); else upd.push({ id: cur.ID, fields: Object.assign({}, fields) }); Object.assign(cur, fields); return; }
+    const base = { Ref: ref, WO_ID: ctx.kind === 'wo' ? ref : '', Inspection_ID: ctx.inspection_id || '', Property_ID: ctx.property_id, Unit_ID: ctx.unit_id, Drive_File_ID: photo.file_id, File_Name: String(photo.name || '').slice(0, 120), Mime: photo.mime || '', Folder: photo.folder || '', Expect: (photo.expect || []).join('/') };
+    const row = Object.assign({ ID: plateId('PR'), Active: 'TRUE', __new: true }, base, fields); adds.push(row); byFile.set(photo.file_id, row); reads.push(row);
+  };
+  for (const s of (ctx.skipped || [])) if (!byFile.has(s.file_id)) put(s, null, { Outcome: 'not_image', Reason: 'not a photo', Read_At: plateNowIso(), Day: day, Attempts: '0' });
+  let token = null, n = 0;
+  for (const photo of ctx.photos) {
+    const prev = byFile.get(photo.file_id);
+    const forced = force.has(photo.file_id);
+    if (prev && !forced) {
+      if (PLATE_FINAL.includes(prev.Outcome) || prev.Outcome === 'read') continue;
+      if (prev.Outcome === 'retry' && Number(prev.Attempts || 0) >= PLATE_MAX_ATTEMPTS) continue;
+    }
+    if (out.paused) break;
+    if (n >= maxPhotos || Date.now() - t0 > budget) { out.more = true; break; }
+    n++;
+    const attempts = String(Number((prev && !forced && prev.Attempts) || 0) + 1);
+    const failNow = (code, msg) => { const last = Number(attempts) >= PLATE_MAX_ATTEMPTS; put(photo, prev, { Outcome: last ? 'failed' : 'retry', Reason: String(msg).slice(0, 200), Read_At: plateNowIso(), Day: day, Attempts: attempts }); out.errors.push((photo.name || photo.file_id) + ': ' + msg); };
+    try {
+      if (!token) token = await getAccessToken(env);
+      const img = await plateFetchImage(env, token, photo.file_id);
+      if (!img.ok) {
+        if (img.kind === 'not_image') { put(photo, prev, { Outcome: 'not_image', Reason: img.error, Read_At: plateNowIso(), Day: day, Attempts: attempts }); continue; }
+        if (img.kind === 'cant_read') { put(photo, prev, { Outcome: 'cant_read', Reason: img.error, Read_At: plateNowIso(), Day: day, Attempts: attempts }); await plateTelemetry(env, 'plate/heic', false, ref + ' ' + photo.file_id + ' ' + img.error); continue; }
+        failNow('drive', img.error); await plateTelemetry(env, 'plate/drive', false, ref + ' ' + photo.file_id + ' ' + img.error); continue;
+      }
+      let pre = (prev && ['pre_only', 'deferred', 'paused'].includes(prev.Outcome) && (prev.Pre_Label === 'TRUE' || prev.Pre_Label === 'FALSE') && !forced) ? { label: prev.Pre_Label === 'TRUE', kind: prev.Pre_Kind } : null;
+      if (!pre) {
+        try { pre = await platePrefilter(env, img); }
+        catch (e) { failNow('prefilter', 'the pre-filter failed: ' + String((e && e.message) || e).slice(0, 140)); await plateTelemetry(env, 'plate/prefilter', false, ref + ' ' + photo.file_id + ' ' + String((e && e.message) || e)); continue; }
+      }
+      const preFields = { Pre_Label: pre.label ? 'TRUE' : 'FALSE', Pre_Kind: pre.kind };
+      if (!pre.label && !forced) { put(photo, prev, Object.assign(preFields, { Outcome: 'not_plate', Reason: '', Read_At: plateNowIso(), Day: day, Attempts: attempts })); continue; }
+      if (opts.preOnly) { put(photo, prev, Object.assign(preFields, { Outcome: 'pre_only', Reason: '', Read_At: plateNowIso(), Day: day, Attempts: '0' })); continue; }
+      if (spend.used >= spend.cap) { out.capped = true; put(photo, prev, Object.assign(preFields, { Outcome: 'deferred', Reason: 'daily limit of ' + spend.cap + ' paid reads reached; continues tomorrow', Read_At: plateNowIso(), Day: day, Attempts: String(Number((prev && prev.Attempts) || 0)) })); continue; }
+      const rr = await assetReadNameplate(env, { mime: img.mime, image_base64: img.b64 });   // BLIND: no kind is sent, so the prompt carries no "This is a ..." hint
+      const rj = await fiWoReadJson(rr);
+      if (rj && rj.code === AI_CREDIT_CODE) { out.paused = true; put(photo, prev, Object.assign(preFields, { Outcome: 'paused', Reason: 'automatic label reading is paused (AI credit); nothing was saved', Read_At: plateNowIso(), Day: day, Attempts: String(Number((prev && prev.Attempts) || 0)) })); break; }
+      spend.used++;
+      if (!rj || rj.ok !== true) { put(photo, prev, Object.assign(preFields, { Paid: 'TRUE', Day: day })); failNow('read', 'the reader failed: ' + String((rj && (rj.message || rj.error)) || 'no answer').slice(0, 140)); continue; }
+      const j = plateJudge(pre, rj);
+      const detail = JSON.stringify({ pre: { kind: pre.kind }, read: { kind: (rj.equipment && rj.equipment.kind) || (rj.read && rj.read.kind) || '', filter_size: (rj.read && rj.read.filter_size) || '' }, equipment: rj.equipment || null, filter: j.filter || '', via: img.via, drive_mime: img.drive_mime, model_used: rj.model_used || '' }).slice(0, 4000);
+      const base = Object.assign(preFields, { Read_Kind: j.kind || '', Paid: 'TRUE', Detail: detail, Read_At: plateNowIso(), Day: day, Attempts: attempts });
+      if (!j.confident) put(photo, prev, Object.assign(base, { Outcome: 'held', Reason: j.reason, Review_Status: 'open', Review_Kind: 'held' }));
+      else put(photo, prev, Object.assign(base, { Outcome: 'read', Reason: '' }));
+    } catch (e) {
+      if (sheetsQuotaBusyError(e)) { out.errors.push('Google is busy; the rest continues on the next run'); out.more = true; break; }
+      failNow('error', String((e && e.message) || e).slice(0, 160));
+      await plateTelemetry(env, 'plate/photo', false, ref + ' ' + photo.file_id + ' ' + String((e && e.message) || e));
+    } finally { out.photos_done++; }
+  }
+  if (adds.length) await plateAppend(env, PLATE_READS_TAB, PLATE_READS_HEADERS, adds);
+  if (upd.length) await plateUpdate(env, PLATE_READS_TAB, upd);
+  // Phase B: only when nothing of this ref is still waiting (cap, AI pause, a retry, or a photo not reached yet).
+  const reached = new Set(reads.map(r => r.Drive_File_ID)), present = new Set(ctx.photos.map(p => p.file_id));
+  const pending = ctx.photos.some(p => !reached.has(p.file_id)) || reads.some(r => present.has(r.Drive_File_ID) && ['deferred', 'paused', 'pre_only'].includes(r.Outcome) || (r.Outcome === 'retry' && Number(r.Attempts || 0) < PLATE_MAX_ATTEMPTS));
+  out.pending = pending;
+  if (!pending && !opts.preOnly) await plateDecideRef(env, ctx, reads, out);
+  out.failed_count = reads.filter(r => r.Outcome === 'failed').length;
+  return out;
+}
+// Phase B for one ref: unit, filter, save through assetSave, replacement flag, missing plates. Writes the Plate_Reads outcomes in one batch.
+async function plateDecideRef(env, ctx, reads, out) {
+  const todo = reads.filter(r => r.Outcome === 'read');
+  const doneKinds = reads.filter(r => ['saved', 'corrected', 'already'].includes(r.Outcome)).map(r => r.Read_Kind);
+  const photoExpect = new Map(ctx.photos.map(p => [p.file_id, p.expect || null]));
+  const { decisions, missing } = plateDecide(todo.map(r => ({ id: r.ID, kind: r.Read_Kind, expect: photoExpect.get(r.Drive_File_ID) })), ctx.expected, doneKinds);
+  const units = await fetchTab(env, 'Units');
+  const upd = [];
+  const set = (r, fields) => { upd.push({ id: r.ID, fields }); Object.assign(r, fields); };
+  const savedAt = new Map();   // "prop|unit" -> kinds saved now (for Plate_Missing)
+  for (const r of todo) {
+    const d = decisions.get(r.ID) || { outcome: 'saved' };
+    const u = plateResolveUnit(ctx.property_id, ctx.unit_id, units);
+    if (u.held) { set(r, { Outcome: 'held', Reason: 'which_unit', Review_Status: 'open', Review_Kind: 'held', Kind_Corrected_From: d.corrected_from || '' }); continue; }
+    const det = plateJsonCell(r.Detail, {});
+    try {
+      const res = r.Read_Kind === 'hvac_filter' ? await plateApplyFilter(env, ctx, u.unit_id, det.filter) : await plateSaveAsset(env, ctx, u.unit_id, r, det, d);
+      const fields = { Outcome: res.outcome, Reason: res.reason || '', Asset_ID: res.asset_id || '', Kind_Corrected_From: res.outcome === 'corrected' ? (d.corrected_from || '') : '', Unit_ID: u.unit_id };
+      if (res.outcome === 'held') Object.assign(fields, { Review_Status: 'open', Review_Kind: 'held' });
+      if (res.replaces && res.replaces.length) Object.assign(fields, { Replaces_Asset_IDs: res.replaces.join(','), Review_Status: 'open', Review_Kind: 'replacement' });
+      set(r, fields);
+      if (['saved', 'corrected', 'already'].includes(res.outcome)) { const k = ctx.property_id + '|' + u.unit_id; (savedAt.get(k) || savedAt.set(k, []).get(k)).push(r.Read_Kind); }
+    } catch (e) {
+      const a = String(Number(r.Attempts || 0) + 1);
+      set(r, { Outcome: Number(a) >= PLATE_MAX_ATTEMPTS ? 'failed' : 'read', Reason: 'save failed: ' + String((e && e.message) || e).slice(0, 160), Attempts: a });
+      out.errors.push((r.File_Name || r.Drive_File_ID) + ': save failed: ' + String((e && e.message) || e).slice(0, 120));
+      await plateTelemetry(env, 'plate/save', false, ctx.ref + ' ' + r.Drive_File_ID + ' ' + String((e && e.message) || e));
+    }
+  }
+  if (upd.length) await plateUpdate(env, PLATE_READS_TAB, upd);
+  if (reads.some(r => r.Outcome === 'read')) { out.pending = true; return; }   // a save failed and will be retried: missing plates wait too
+  await plateMissingSync(env, ctx, missing, savedAt, units);
+}
+// One reading -> assetSave (internal). 409 duplicate = "already on file" + Last_Seen stamp on the existing row. -> {outcome, asset_id, reason, replaces}
+async function plateSaveAsset(env, ctx, unitId, r, det, d) {
+  const eq = det.equipment;
+  if (!eq) return { outcome: 'held', reason: 'unreadable' };
+  const existing = (await assetRows(env)).filter(a => a.Active !== 'FALSE' && String(a.Property_ID) === String(ctx.property_id) && String(a.Unit_ID || '') === String(unitId || '') && a.Kind === eq.kind);
+  const extra = { Photo_Drive_File_ID: r.Drive_File_ID, Read_Confidence: 'pre=' + (det.pre && det.pre.kind) + ' read=' + eq.kind + (eq.model ? ' model' : '') + (eq.serial ? ' serial' : ''), Kind_Corrected_From: d.outcome === 'corrected' ? (d.corrected_from || '') : '' };
+  if (ctx.kind === 'wo') extra.Source_WO_ID = ctx.ref; else extra.Source_Inspection_ID = ctx.inspection_id;
+  const sr = await assetSave(env, { equipment: eq, property_id: ctx.property_id, unit_id: unitId }, { source: ctx.source, confirmed_by: 'auto-check', extra });
+  const sj = await fiWoReadJson(sr);
+  if (sj && sj.error === 'duplicate' && sj.duplicate_of) {
+    await updateRowVerified(env, ASSET_TAB, sj.duplicate_of.id, { Last_Seen_At: plateNowIso(), Last_Seen_WO_ID: ctx.ref });
+    return { outcome: 'already', asset_id: String(sj.duplicate_of.id), reason: sj.duplicate_of.reason === 'same_brand_model' ? 'same model already on file (no serial to tell two apart)' : 'same serial already on file' };
+  }
+  if (!sj || sj.ok !== true) throw new Error((sj && (sj.message || sj.error)) || 'the registry did not accept the row');
+  const replaces = existing.filter(a => String(a.ID) !== String(sj.id)).map(a => String(a.ID));
+  return { outcome: d.outcome === 'corrected' ? 'corrected' : 'saved', asset_id: String(sj.id), replaces };
+}
+// A filter reading fills Filter_Size on the unit's ONE active HVAC row when that cell is blank. None, several, or a different size already there = held.
+async function plateApplyFilter(env, ctx, unitId, size) {
+  size = fiStr(size, 60).trim();
+  if (!size) return { outcome: 'held', reason: 'no_filter_size' };
+  const hv = (await assetRows(env)).filter(a => a.Active !== 'FALSE' && String(a.Property_ID) === String(ctx.property_id) && String(a.Unit_ID || '') === String(unitId || '') && PLATE_HVAC_KINDS.includes(a.Kind));
+  if (hv.length !== 1) return { outcome: 'held', reason: hv.length ? 'several_hvac_rows' : 'no_hvac_row' };
+  const row = hv[0], have = String(row.Filter_Size || '').trim();
+  const norm = s => String(s).toLowerCase().replace(/[^0-9x.]/g, '');
+  if (have && norm(have) !== norm(size)) return { outcome: 'held', reason: 'filter_size_differs', asset_id: String(row.ID) };
+  const fields = { Last_Seen_At: plateNowIso(), Last_Seen_WO_ID: ctx.ref };
+  if (!have) fields.Filter_Size = size;
+  await updateRowVerified(env, ASSET_TAB, row.ID, fields);
+  return { outcome: have ? 'already' : 'saved', asset_id: String(row.ID), reason: have ? 'filter size already on file' : 'filter size added to ' + plateKindLabel(row.Kind) };
+}
+// Missing expected plates persist per unit (Plate_Missing) until a later reading fills them or Brett dismisses them; open rows a new save covers are closed.
+async function plateMissingSync(env, ctx, missing, savedAt, units) {
+  const all = await plateRows(env, PLATE_MISSING_TAB), now = plateNowIso();
+  const u = plateResolveUnit(ctx.property_id, ctx.unit_id, units), unitId = u.held ? '' : u.unit_id;
+  const adds = [], upd = [];
+  for (const [k, kinds] of savedAt) {
+    const [pid, uid] = k.split('|');
+    for (const m of all) if (m.Status === 'open' && m.Active !== 'FALSE' && String(m.Property_ID) === pid && String(m.Unit_ID || '') === uid && String(m.Kinds || '').split('/').some(x => kinds.includes(x))) upd.push({ id: m.ID, fields: { Status: 'filled', Closed_At: now, Note: 'filled by ' + ctx.ref } });
+  }
+  for (const e of missing) {
+    const kinds = e.kinds.join('/');
+    if (all.some(m => m.Status === 'open' && m.Active !== 'FALSE' && String(m.Property_ID) === String(ctx.property_id) && String(m.Unit_ID || '') === String(unitId) && m.Kinds === kinds)) continue;
+    adds.push({ ID: plateId('PM'), Property_ID: ctx.property_id, Unit_ID: unitId, Kinds: kinds, Label: e.label, Source_Ref: ctx.ref, Created_At: now, Status: 'open', Note: u.held ? 'unit unknown (the job had no unit)' : '' });
+  }
+  if (adds.length) await plateAppend(env, PLATE_MISSING_TAB, PLATE_MISSING_HEADERS, adds);
+  if (upd.length) await plateUpdate(env, PLATE_MISSING_TAB, upd);
+}
+// Lease on the queue row (creates the row for a button run on a WO that never reached Complete, so a cap-deferred remainder still finishes by itself).
+async function plateTakeLease(env, ref) {
+  let q = (await plateRows(env, PLATE_QUEUE_TAB)).find(r => String(r.WO_ID) === ref);
+  const now = Date.now();
+  if (q && Date.parse(q.Lease_Until || '') > now) return { busy: true, row: q };
+  const lease = new Date(now + PLATE_LEASE_MS).toISOString();
+  if (!q) { const nid = plateId('PQ'); q = (await plateAppend(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS, [{ ID: nid, WO_ID: ref, Queued_At: plateNowIso(), Status: 'queued', Attempts: '0', Lease_Until: lease }])).find(r => String(r.ID) === nid); }
+  else await plateUpdate(env, PLATE_QUEUE_TAB, [{ id: q.ID, fields: { Lease_Until: lease } }]);
+  return { busy: false, row: q };
+}
+// After a run: the queue row is done ONLY when every photo has an outcome. Errors count an attempt (3 = failed, shown); the cap and an AI pause do not.
+async function plateCloseRun(env, qrow, res) {
+  const fields = { Lease_Until: '', Last_Run_At: plateNowIso() };
+  const s = plateSummaryLine(res);
+  fields.Summary = s.slice(0, 300);
+  const errs = res.errors || [];
+  if (res.unlinked) Object.assign(fields, { Status: 'done', Done_At: plateNowIso(), Last_Error: '' });
+  else if (!res.pending && !res.more && !errs.length) Object.assign(fields, res.failed_count ? { Status: 'failed', Done_At: plateNowIso(), Last_Error: res.failed_count + ' photo(s) could not be read after ' + PLATE_MAX_ATTEMPTS + ' tries (listed on the job)' } : { Status: 'done', Done_At: plateNowIso(), Last_Error: '' });
+  else if (errs.length && !res.more && !res.capped && !res.paused) {
+    const a = Number(qrow.Attempts || 0) + 1;
+    Object.assign(fields, { Attempts: String(a), Last_Error: errs.join(' | ').slice(0, 300), Status: a >= PLATE_MAX_ATTEMPTS ? 'failed' : 'queued' });
+  } else Object.assign(fields, { Status: 'queued', Last_Error: res.capped ? 'daily limit reached; continues tomorrow' : res.paused ? 'AI reading paused; continues when it is back' : (errs.join(' | ').slice(0, 300)) });
+  await plateUpdate(env, PLATE_QUEUE_TAB, [{ id: qrow.ID, fields }]);
+  return fields.Status;
+}
+function plateSummaryLine(res) {
+  const bits = [];
+  if (res.photos_done) bits.push(res.photos_done + ' photo(s) looked at');
+  if (res.capped) bits.push('daily limit reached');
+  if (res.paused) bits.push('AI paused');
+  if (res.more) bits.push('more to go');
+  if (res.errors && res.errors.length) bits.push(res.errors.length + ' problem(s)');
+  return bits.join(', ') || 'nothing new';
+}
+async function plateSpend(env, cfg) {
+  const c = plateCfg(cfg), day = assetEasternToday();
+  return { used: platePaidToday(await plateRows(env, PLATE_READS_TAB), day), cap: c.cap, day, cap_bad: c.cap_bad };
+}
+// POST /plates/read {wo_id | ref, file_ids?: [Drive ids to force through the reader, e.g. a photo the pre-filter dropped]}
+async function plateReadRoute(env, body, viaTest) {
+  body = body || {};
+  const ref = String(body.ref || body.wo_id || '').trim();
+  if (!ref) return fiErr(400, 'bad_request', 'wo_id is required.');
+  if (viaTest && !/^FI:TEST-/.test(ref) && !(await isTestWO(env, ref))) return fiErr(403, 'test_only', 'The staging test token may only read plates on a TEST- work order.');
+  await plateEnsure(env);
+  const cfg = await fetchConfig(env), spend = await plateSpend(env, cfg);
+  const lease = await plateTakeLease(env, ref);
+  if (lease.busy) return json({ ok: true, busy: true, message: 'Plates on this job are being read right now (started by the scheduler or another tap). Open it again in a minute.', result: await plateResult(env, ref) });
+  let res;
+  try { res = await plateRunRef(env, ref, { cfg, spend, force: new Set((Array.isArray(body.file_ids) ? body.file_ids : []).map(String)) }); }
+  catch (e) { await plateCloseRun(env, lease.row, { errors: [String((e && e.message) || e).slice(0, 200)], pending: true }); throw e; }
+  const qs = await plateCloseRun(env, lease.row, res);
+  await plateTelemetry(env, '/plates/read', !res.errors.length, ref + ' ' + plateSummaryLine(res) + ' paid_today=' + spend.used + '/' + spend.cap);
+  return json({ ok: true, ref: res.ref, more: res.more, paused: res.paused, capped: res.capped, queue_status: qs, errors: res.errors, messages: res.messages,
+    message: res.paused ? 'Automatic label reading is paused (AI credit). Nothing more was saved; it continues by itself when AI is back.' : res.capped ? 'Daily limit of ' + spend.cap + ' paid reads reached. The rest continues tomorrow by itself.' : res.more ? 'Part done; reading the next photos.' : '',
+    spend: { used: spend.used, cap: spend.cap }, result: await plateResult(env, res.ref) });
+}
+// GET /plates/wo?wo_id=  The result list, from the sheet only (no AI). Every photo is in exactly one group.
+async function plateResult(env, ref) {
+  const [reads, miss, q] = await Promise.all([plateRows(env, PLATE_READS_TAB), plateRows(env, PLATE_MISSING_TAB), plateRows(env, PLATE_QUEUE_TAB)]);
+  const mine = reads.filter(r => r.Ref === ref && r.Active !== 'FALSE');
+  const one = r => { const d = plateJsonCell(r.Detail, {}), eq = d.equipment || {}; return { read_id: r.ID, file_id: r.Drive_File_ID, name: r.File_Name, folder: r.Folder, outcome: r.Outcome, reason: r.Reason, kind: r.Read_Kind, kind_label: r.Read_Kind ? plateKindLabel(r.Read_Kind) : '', pre_kind: r.Pre_Kind, pre_kind_label: r.Pre_Kind ? plateKindLabel(r.Pre_Kind) : '', brand: eq.brand || '', model: eq.model || '', serial: eq.serial || '', filter: d.filter || '', asset_id: r.Asset_ID, corrected_from: r.Kind_Corrected_From, corrected_from_label: r.Kind_Corrected_From ? r.Kind_Corrected_From.split(/[\/, ]+/).filter(Boolean).map(plateKindLabel).join(' or ') : '', replaces: r.Replaces_Asset_IDs, review: r.Review_Status, via: d.via || '' }; };
+  const groups = { saved: [], corrected: [], already: [], held: [], not_plate: [], pending: [], failed: [] };
+  for (const r of mine) {
+    const o = r.Outcome;
+    if (o === 'saved') groups.saved.push(one(r)); else if (o === 'corrected') groups.corrected.push(one(r)); else if (o === 'already') groups.already.push(one(r));
+    else if (o === 'held' || o === 'cant_read' || o === 'dismissed') groups.held.push(one(r)); else if (o === 'not_plate' || o === 'not_image') groups.not_plate.push(one(r));
+    else if (o === 'failed') groups.failed.push(one(r)); else groups.pending.push(one(r));
+  }
+  const qr = q.find(r => String(r.WO_ID) === ref) || null;
+  const missing = miss.filter(m => m.Source_Ref === ref && m.Status === 'open' && m.Active !== 'FALSE').map(m => ({ id: m.ID, label: m.Label, kinds: m.Kinds }));
+  return { ref, total: mine.length, groups, missing, queue: qr ? { status: qr.Status, attempts: qr.Attempts, last_error: qr.Last_Error, summary: qr.Summary, last_run_at: qr.Last_Run_At, queued_at: qr.Queued_At } : null };
+}
+async function plateWoRoute(env, url) {
+  const ref = String(url.searchParams.get('wo_id') || url.searchParams.get('ref') || '').trim();
+  if (!ref) return fiErr(400, 'bad_request', 'wo_id is required.');
+  const cfg = await fetchConfig(env), spend = await plateSpend(env, cfg);
+  return json({ ok: true, result: await plateResult(env, ref), spend: { used: spend.used, cap: spend.cap } });
+}
+// POST /plates/drain  (scheduler job plate_read_drain, also callable by hand). One budgeted slice over the queue, oldest first.
+async function plateDrain(env, body, viaTest) {
+  body = body || {};
+  const t0 = Date.now();
+  const cfg = await fetchConfig(env), c = plateCfg(cfg);
+  if (!c.auto && body.force !== true) return json({ ok: true, skipped: 'off (Config plate_read_auto = FALSE)', processed: [] });
+  await plateEnsure(env);
+  const spend = await plateSpend(env, cfg);
+  const warnings = spend.cap_bad ? ['Config plate_read_daily_cap "' + spend.cap_bad + '" is not a number; using ' + PLATE_CAP_DEFAULT + '.'] : [];
+  const q = (await plateRows(env, PLATE_QUEUE_TAB)).filter(r => r.Status === 'queued' && r.Active !== 'FALSE').sort((a, b) => String(a.Queued_At).localeCompare(String(b.Queued_At)));
+  const processed = [], errors = [];
+  let photos = 0;
+  for (const row of q) {
+    if (Date.now() - t0 > PLATE_BUDGET_MS || photos >= PLATE_PHOTOS_PER_CALL) break;
+    if (viaTest && !/^FI:TEST-/.test(row.WO_ID) && !(await isTestWO(env, row.WO_ID))) continue;
+    if (Date.parse(row.Lease_Until || '') > Date.now()) continue;
+    const lease = await plateTakeLease(env, String(row.WO_ID));
+    if (lease.busy) continue;
+    let res;
+    try { res = await plateRunRef(env, String(row.WO_ID), { cfg, spend, maxPhotos: PLATE_PHOTOS_PER_CALL - photos, budgetMs: PLATE_BUDGET_MS - (Date.now() - t0) }); }
+    catch (e) { res = { ref: row.WO_ID, errors: [String((e && e.message) || e).slice(0, 200)], pending: true, photos_done: 0 }; if (sheetsQuotaBusyError(e)) { errors.push('Google busy'); } }
+    photos += res.photos_done || 0;
+    let st = '';
+    try { st = await plateCloseRun(env, lease.row, res); } catch (e) { errors.push(row.WO_ID + ': queue row not updated: ' + String((e && e.message) || e).slice(0, 120)); }
+    processed.push({ ref: row.WO_ID, status: st, summary: plateSummaryLine(res), errors: res.errors });
+    if (st === 'failed') errors.push(row.WO_ID + ' failed after ' + PLATE_MAX_ATTEMPTS + ' tries: ' + res.errors.join(' | ').slice(0, 160));
+    if (res.paused || res.capped) break;   // nothing more can be paid for in this slice
+  }
+  await plateTelemetry(env, '/plates/drain', !errors.length, 'queued=' + q.length + ' processed=' + processed.length + ' photos=' + photos + ' paid_today=' + spend.used + '/' + spend.cap);
+  return json({ ok: errors.length === 0, queued: q.length, processed, photos, spend: { used: spend.used, cap: spend.cap }, warnings, errors }, errors.length ? 500 : 200);
+}
+async function schedRunPlateDrain(env) {
+  const errors = [];
+  const r = await schedStep('plate_read_drain', () => plateDrain(env, {}), errors);
+  return { ok: !errors.length, errors, detail: r ? { queued: r.queued, processed: (r.processed || []).length, photos: r.photos, spend: r.spend } : null };
+}
+// ── Review screen (Hub, Replacement Outlook page): held items, replacement yes/no, auto-corrections (30 days), missing plates, recent auto-saves (undo) ──
+async function plateReview(env) {
+  await plateEnsure(env);
+  const [reads, miss, props, units, assets] = await Promise.all([plateRows(env, PLATE_READS_TAB), plateRows(env, PLATE_MISSING_TAB), fetchTab(env, 'Properties'), fetchTab(env, 'Units'), assetRows(env)]);
+  const pBy = new Map(props.map(p => [String(p.ID), p])), uBy = new Map(units.map(u => [String(u.ID), u])), aBy = new Map(assets.map(a => [String(a.ID), a]));
+  const place = (pid, uid) => { const p = pBy.get(String(pid)), u = uid ? uBy.get(String(uid)) : null; return (p ? (p.Address || 'Property ' + p.ID) : 'Property ' + pid) + (u ? ' · ' + (u.Unit_Label || 'Unit ' + u.ID) : ''); };
+  const unitsOf = pid => units.filter(u => String(u.Property_ID) === String(pid) && u.Active !== 'FALSE').map(u => ({ id: String(u.ID), label: u.Unit_Label || 'Unit ' + u.ID }));
+  const card = r => { const d = plateJsonCell(r.Detail, {}), eq = d.equipment || {}; return { read_id: r.ID, ref: r.Ref, file_id: r.Drive_File_ID, name: r.File_Name, place: place(r.Property_ID, r.Unit_ID), property_id: r.Property_ID, unit_id: r.Unit_ID, units: unitsOf(r.Property_ID), reason: r.Reason, pre_kind: r.Pre_Kind, kind: r.Read_Kind, kind_label: plateKindLabel(r.Read_Kind), corrected_from: r.Kind_Corrected_From, corrected_from_label: r.Kind_Corrected_From ? r.Kind_Corrected_From.split(/[\/, ]+/).filter(Boolean).map(plateKindLabel).join(' or ') : '', brand: eq.brand || '', model: eq.model || '', serial: eq.serial || '', year: eq.year || '', filter: d.filter || '', asset_id: r.Asset_ID, read_at: r.Read_At }; };
+  const live = reads.filter(r => r.Active !== 'FALSE');
+  const held = live.filter(r => r.Review_Status === 'open' && (r.Outcome === 'held' || r.Outcome === 'cant_read')).map(card);
+  const replacements = live.filter(r => r.Review_Status === 'open' && r.Review_Kind === 'replacement').map(r => Object.assign(card(r), { old: String(r.Replaces_Asset_IDs || '').split(',').filter(Boolean).map(id => { const a = aBy.get(id); return a ? { id, brand: a.Brand || '', model: a.Model || '', serial_last4: String(a.Serial || '').slice(-4), active: a.Active !== 'FALSE' } : { id, missing: true }; }) }));
+  const since = Date.now() - 30 * 86400000;
+  const corrections = live.filter(r => r.Outcome === 'corrected' && Date.parse(r.Read_At || '') >= since).map(card);
+  const autoSaved = assets.filter(a => a.Active !== 'FALSE' && (a.Source === 'wo_photo_ocr' || a.Source === 'inspection_ocr')).sort((a, b) => String(b.Created_At).localeCompare(String(a.Created_At))).slice(0, 100)
+    .map(a => ({ asset_id: String(a.ID), place: place(a.Property_ID, a.Unit_ID), kind_label: plateKindLabel(a.Kind), brand: a.Brand || '', model: a.Model || '', serial_last4: String(a.Serial || '').slice(-4), ref: a.Source_WO_ID || (a.Source_Inspection_ID ? 'FI:' + a.Source_Inspection_ID : ''), corrected_from: a.Kind_Corrected_From || '', photo: a.Photo_Drive_File_ID || '', created_at: a.Created_At }));
+  const missing = miss.filter(m => m.Status === 'open' && m.Active !== 'FALSE').map(m => ({ id: m.ID, place: place(m.Property_ID, m.Unit_ID), label: m.Label, ref: m.Source_Ref, note: m.Note, created_at: m.Created_At }));
+  const kinds = Object.keys(FI_EQUIP_KINDS).map(k => ({ kind: k, label: FI_EQUIP_KINDS[k].label })).concat([{ kind: 'hvac_filter', label: 'HVAC filter (size only)' }]);
+  return json({ ok: true, held, replacements, corrections, missing, auto_saved: autoSaved, kinds });
+}
+function plateReviewRow(reads, id) { const r = reads.find(x => String(x.ID) === String(id) && x.Active !== 'FALSE'); return r || null; }
+// POST /plates/review/save: Brett's fix of a held reading (kind / unit / fields), saved through assetSave with Confirmed_By admin.
+async function plateReviewSave(env, body) {
+  body = body || {};
+  const reads = await plateRows(env, PLATE_READS_TAB), r = plateReviewRow(reads, body.read_id);
+  if (!r) return fiErr(404, 'not_found', 'That reading was not found.');
+  const kind = String(body.kind || '').trim();
+  const ctx = { ref: r.Ref, kind: r.Inspection_ID ? 'fi' : 'wo', inspection_id: r.Inspection_ID, property_id: r.Property_ID, unit_id: String(body.unit_id == null ? r.Unit_ID : body.unit_id).trim(), source: r.Inspection_ID ? 'inspection_ocr' : 'wo_photo_ocr' };
+  const units = await fetchTab(env, 'Units'), u = plateResolveUnit(ctx.property_id, ctx.unit_id, units);
+  if (u.held) return fiErr(400, 'which_unit', 'Pick the unit first: this property has more than one.');
+  if (ctx.unit_id && !units.some(x => String(x.ID) === ctx.unit_id && String(x.Property_ID) === String(ctx.property_id))) return fiErr(400, 'unit_property_mismatch', 'That unit is not on this property. Nothing was saved.');
+  let res;
+  if (kind === 'hvac_filter') res = await plateApplyFilter(env, ctx, u.unit_id, body.filter_size);
+  else {
+    if (!FI_EQUIP_KINDS[kind]) return fiErr(400, 'bad_kind', 'Pick what the plate belongs to.');
+    const eq = fiNormalizeEquipment({ kind, brand: body.brand, model: body.model, serial: body.serial, year: body.year });
+    if (!eq) return fiErr(400, 'empty', 'Fill in at least a brand, model or serial.');
+    const sr = await assetSave(env, { equipment: eq, property_id: ctx.property_id, unit_id: u.unit_id }, { source: ctx.source, confirmed_by: 'admin', extra: Object.assign({ Photo_Drive_File_ID: r.Drive_File_ID, Read_Confidence: 'fixed by Brett', Kind_Corrected_From: '' }, ctx.kind === 'wo' ? { Source_WO_ID: ctx.ref } : { Source_Inspection_ID: ctx.inspection_id }) });
+    const sj = await fiWoReadJson(sr);
+    if (sj && sj.error === 'duplicate') res = { outcome: 'already', asset_id: String(sj.duplicate_of.id), reason: 'already on file' };
+    else if (!sj || sj.ok !== true) return fiErr(sr.status || 502, (sj && sj.error) || 'not_saved', (sj && sj.message) || 'Not saved.');
+    else res = { outcome: 'saved', asset_id: String(sj.id) };
+  }
+  if (res.outcome === 'held') return fiErr(409, res.reason, res.reason === 'no_hvac_row' ? 'This unit has no furnace, heat pump or A/C on file yet. Save that plate first, then the filter size.' : res.reason === 'several_hvac_rows' ? 'This unit has more than one HVAC system on file; the filter size cannot be placed automatically.' : res.reason === 'filter_size_differs' ? 'A different filter size is already on file for this unit; nothing was changed.' : 'Not saved: ' + res.reason);
+  await plateUpdate(env, PLATE_READS_TAB, [{ id: r.ID, fields: { Outcome: res.outcome, Asset_ID: res.asset_id || '', Read_Kind: kind, Unit_ID: u.unit_id, Review_Status: 'fixed', Reviewed_At: plateNowIso(), Reason: res.reason || r.Reason } }]);
+  await plateTelemetry(env, '/plates/review/save', true, r.ID + ' -> ' + res.outcome + ' asset=' + (res.asset_id || ''));
+  return json({ ok: true, outcome: res.outcome, asset_id: res.asset_id });
+}
+async function plateReviewDismiss(env, body) {
+  const reads = await plateRows(env, PLATE_READS_TAB), r = plateReviewRow(reads, body && body.read_id);
+  if (!r) return fiErr(404, 'not_found', 'That reading was not found.');
+  await plateUpdate(env, PLATE_READS_TAB, [{ id: r.ID, fields: { Review_Status: 'dismissed', Reviewed_At: plateNowIso(), Review_Note: fiStr(body.note, 200), Outcome: r.Outcome === 'held' ? 'dismissed' : r.Outcome } }]);
+  await plateTelemetry(env, '/plates/review/dismiss', true, r.ID);
+  return json({ ok: true });
+}
+// POST /plates/review/replacement {read_id, answer}. "yes" marks the OLD row(s) replaced (Active FALSE, reason kept, never deleted). Brett's explicit tap.
+async function plateReviewReplacement(env, body) {
+  body = body || {};
+  const reads = await plateRows(env, PLATE_READS_TAB), r = plateReviewRow(reads, body.read_id);
+  if (!r || r.Review_Kind !== 'replacement') return fiErr(404, 'not_found', 'That replacement question was not found.');
+  const answer = String(body.answer || '');
+  if (answer !== 'yes' && answer !== 'no') return fiErr(400, 'bad_answer', 'Answer yes or no.');
+  const done = [];
+  if (answer === 'yes') for (const id of String(r.Replaces_Asset_IDs || '').split(',').filter(Boolean)) {
+    await updateRowVerified(env, ASSET_TAB, id, { Active: 'FALSE', Deactivated_At: plateNowIso(), Deactivated_Reason: ('replaced by asset ' + r.Asset_ID + ' (plate photo ' + r.Ref + ')').slice(0, 200) });
+    done.push(id);
+  }
+  await plateUpdate(env, PLATE_READS_TAB, [{ id: r.ID, fields: { Review_Status: answer === 'yes' ? 'replaced' : 'kept_both', Reviewed_At: plateNowIso() } }]);
+  await plateTelemetry(env, '/plates/review/replacement', true, r.ID + ' ' + answer + ' old=' + done.join(','));
+  return json({ ok: true, answer, deactivated: done });
+}
+async function plateMissingDismiss(env, body) {
+  const m = (await plateRows(env, PLATE_MISSING_TAB)).find(x => String(x.ID) === String(body && body.id) && x.Status === 'open');
+  if (!m) return fiErr(404, 'not_found', 'That missing plate is not open.');
+  await plateUpdate(env, PLATE_MISSING_TAB, [{ id: m.ID, fields: { Status: 'dismissed', Closed_At: plateNowIso(), Note: fiStr(body.note, 200) || 'dismissed by Brett' } }]);
+  return json({ ok: true });
+}
+// POST /plates/asset/deactivate {asset_id, reason}: undo of an AUTO-saved row (Source wo_photo_ocr / inspection_ocr). Never deleted; telemetry is the audit trail.
+async function plateAssetDeactivate(env, body) {
+  body = body || {};
+  const reason = fiStr(body.reason, 200).trim();
+  if (!reason) return fiErr(400, 'reason_required', 'Say why (for example "wrong appliance").');
+  const a = (await assetRows(env)).find(x => String(x.ID) === String(body.asset_id));
+  if (!a) return fiErr(404, 'not_found', 'No registry row with that id.');
+  if (a.Source !== 'wo_photo_ocr' && a.Source !== 'inspection_ocr') return fiErr(400, 'not_auto', 'Only rows saved from plate photos can be undone here.');
+  if (a.Active === 'FALSE') return json({ ok: true, already: true });
+  await updateRowVerified(env, ASSET_TAB, a.ID, { Active: 'FALSE', Deactivated_At: plateNowIso(), Deactivated_Reason: 'undo by Brett: ' + reason });
+  await plateTelemetry(env, '/plates/asset/deactivate', true, 'asset ' + a.ID + ' deactivated: ' + reason);
+  return json({ ok: true });
+}
+// GET /plates/decisions  Yes/no items waiting on Brett, in Decision-Inbox words, for a SESSION to file (the Hub has no Decision Inbox write access,
+// same as idea_mint): replacements, a batch card for held plates, the weekly auto-correction digest (first 30 days after plate_read_started), drain failures.
+async function plateDecisions(env) {
+  const [reads, q] = await Promise.all([plateRows(env, PLATE_READS_TAB), plateRows(env, PLATE_QUEUE_TAB)]);
+  const live = reads.filter(r => r.Active !== 'FALSE');
+  const cards = [];
+  for (const r of live.filter(x => x.Review_Status === 'open' && x.Review_Kind === 'replacement')) cards.push({ key: 'plate-replace:' + r.ID, title: 'Possible replacement at ' + r.Ref, why: 'A new ' + plateKindLabel(r.Read_Kind) + ' plate (asset ' + r.Asset_ID + ') was saved where asset ' + r.Replaces_Asset_IDs + ' is still active. Mark the old one replaced? Yes / No (both are real, e.g. a second fridge).', answer_route: 'POST /plates/review/replacement {read_id:"' + r.ID + '", answer:"yes"|"no"}' });
+  const held = live.filter(x => x.Review_Status === 'open' && (x.Outcome === 'held' || x.Outcome === 'cant_read'));
+  if (held.length) cards.push({ key: 'plate-held:' + assetEasternToday(), title: held.length + ' plate photo' + (held.length === 1 ? '' : 's') + ' to review', why: 'Readings the system was not sure about (unclear plate, the two readers disagreed, or which unit). Fix or dismiss them on the Replacement Outlook page, "Plates to review".', refs: [...new Set(held.map(h => h.Ref))].slice(0, 20) });
+  const since = Date.now() - 7 * 86400000, corr = live.filter(x => x.Outcome === 'corrected' && Date.parse(x.Read_At || '') >= since);
+  if (corr.length) cards.push({ key: 'plate-corrections:' + assetEasternToday(), title: corr.length + ' wrong-slot plate' + (corr.length === 1 ? ' was' : 's were') + ' filed under another appliance this week', why: corr.map(c => c.Ref + ': ' + plateKindLabel(c.Read_Kind) + ' (expected ' + c.Kind_Corrected_From + ') https://drive.google.com/file/d/' + c.Drive_File_ID + '/view').join(' | ').slice(0, 1500), weekly_digest: true });
+  const failed = q.filter(r => r.Status === 'failed' && r.Active !== 'FALSE');
+  if (failed.length) cards.push({ key: 'plate-failed:' + assetEasternToday(), title: failed.length + ' job' + (failed.length === 1 ? '' : 's') + ' could not be read for plates', why: failed.map(f => f.WO_ID + ': ' + String(f.Last_Error || '').slice(0, 120)).join(' | ').slice(0, 1500) });
+  return json({ ok: true, cards });
+}
+// POST /plates/backfill {mode:'preview'|'apply', days:120}. Preview runs only the CHEAP pre-filter (budgeted, resumable: press again until done) and
+// returns photo count, plate-candidate count and the estimated paid cost. Apply needs confirm:true and only queues the jobs (the daily cap still governs spend).
+async function plateBackfill(env, body) {
+  body = body || {};
+  const days = Math.max(1, Math.min(365, parseInt(body.days, 10) || 120));
+  const mode = body.mode === 'apply' ? 'apply' : 'preview';
+  await plateEnsure(env);
+  const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  const wos = (await fetchTab(env, 'Work_Orders')).filter(w => WOStatus.inSet('DONE_THROUGH_PAID', w.Status) && String(w.Completed_Date || w.Created_Date || '').slice(0, 10) >= since);
+  const ids = new Set(wos.map(w => String(w.ID)));
+  const atts = (await fetchTab(env, 'Attachments')).filter(a => ids.has(String(a.WO_ID)) && a.Active !== 'FALSE' && a.Drive_File_ID && plateLooksImage(a.Mime_Type, a.File_Name) !== false);
+  let reads = await plateRows(env, PLATE_READS_TAB);
+  if (mode === 'apply') {
+    if (body.confirm !== true) return fiErr(400, 'confirm_required', 'Apply queues every job in the window for paid reads (inside the daily cap). Send confirm:true after Brett said yes.');
+    const q = await plateRows(env, PLATE_QUEUE_TAB), have = new Set(q.map(r => String(r.WO_ID)));
+    const order = wos.filter(w => !have.has(String(w.ID)) && atts.some(a => String(a.WO_ID) === String(w.ID))).sort((a, b) => (String(a.ID) === 'WO-1308' ? -1 : 0) - (String(b.ID) === 'WO-1308' ? -1 : 0) || String(a.Completed_Date).localeCompare(String(b.Completed_Date)));
+    const rows = order.map((w, i) => ({ ID: plateId('PQ'), WO_ID: String(w.ID), Queued_At: new Date(Date.now() + i).toISOString(), Status: 'queued', Attempts: '0' }));
+    if (rows.length) await plateAppend(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS, rows);
+    await plateTelemetry(env, '/plates/backfill', true, 'apply days=' + days + ' queued=' + rows.length);
+    return json({ ok: true, mode, queued: rows.length });
+  }
+  // preview: pre-filter the photos that have no pre-filter answer yet, inside the budget
+  const t0 = Date.now(), seen = new Set(reads.filter(r => r.Pre_Label !== '' && r.Pre_Label != null || PLATE_FINAL.includes(r.Outcome)).map(r => r.Drive_File_ID));
+  const byWo = new Map(); for (const a of atts) if (!seen.has(a.Drive_File_ID)) { if (!byWo.has(String(a.WO_ID))) byWo.set(String(a.WO_ID), 0); byWo.set(String(a.WO_ID), byWo.get(String(a.WO_ID)) + 1); }
+  let looked = 0; const errors = [];
+  for (const woId of byWo.keys()) {
+    if (Date.now() - t0 > PLATE_BUDGET_MS || looked >= PLATE_PHOTOS_PER_CALL * 2) break;
+    try { const r = await plateRunRef(env, woId, { preOnly: true, spend: { used: 0, cap: 0 }, maxPhotos: PLATE_PHOTOS_PER_CALL * 2 - looked, budgetMs: PLATE_BUDGET_MS - (Date.now() - t0) }); looked += r.photos_done; errors.push(...r.errors); }
+    catch (e) { errors.push(woId + ': ' + String((e && e.message) || e).slice(0, 120)); if (sheetsQuotaBusyError(e)) break; }
+  }
+  reads = await plateRows(env, PLATE_READS_TAB);
+  const fileSet = new Set(atts.map(a => a.Drive_File_ID)), mine = reads.filter(r => fileSet.has(r.Drive_File_ID));
+  const preDone = new Set(mine.filter(r => r.Pre_Label === 'TRUE' || r.Pre_Label === 'FALSE' || PLATE_FINAL.includes(r.Outcome)).map(r => r.Drive_File_ID));
+  const candidates = mine.filter(r => r.Pre_Label === 'TRUE' && !['saved', 'corrected', 'already', 'held', 'dismissed'].includes(r.Outcome)).length;
+  const remaining = atts.filter(a => !preDone.has(a.Drive_File_ID)).length;
+  const est = candidates * PLATE_EST_COST.read + remaining * (PLATE_EST_COST.pre + 0.25 * PLATE_EST_COST.read);
+  await plateTelemetry(env, '/plates/backfill', !errors.length, 'preview days=' + days + ' photos=' + atts.length + ' candidates=' + candidates + ' remaining=' + remaining);
+  return json({ ok: true, mode, days, jobs: byWo.size + 0, jobs_in_window: wos.length, photos: atts.length, prefiltered: preDone.size, remaining, candidates, est_cost_usd: Math.round(est * 100) / 100, est_note: remaining ? 'Still sorting photos: press Preview again. The estimate counts 1 in 4 unsorted photos as a plate.' : 'All photos sorted. Cost = candidates x about $' + PLATE_EST_COST.read + ' each, spread over days by the daily limit.', errors });
+}
+// ═══ PLATE-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
 
 // ═══ RECALL-BLOCK-START ════════════════════════════════════════════════════════════════════════
 // APPLIANCE RECALL CHECK, PHASE 1 of 3 (Ops_Build_Queue #257, Dec 11 2026). Once a week the scheduler job `asset_recall_check` compares the brand + model of
