@@ -27,7 +27,7 @@ function grabFn(sig) {
 const pa = src.indexOf('// ═══ DELIVERY-EMAIL-PURE-START'), pb = src.indexOf('// ═══ DELIVERY-EMAIL-PURE-END');
 t('pure block markers exist', pa > 0 && pb > pa);
 const P = new Function(grabFn('function nyOffsetMinutes(') + '\n' + grabFn('function etHour(') + '\n' + src.slice(pa, pb) +
-  '\nreturn { DEP, deliverySenderDomain, deliveryParseEmail, deliveryNextStatus, deliveryNoticeHoldUntil, deliveryCalendarObject, deliveryPlainSms, deliveryBrettText, deliveryParseWindow, deliveryParseDate, deliveryParseOrderNumber, deliveryEmailText, deliveryParseAddress, deliveryEtWallToUtc, deliveryWindowHuman, deliveryDateYY, deliveryStreet, deliveryLongDate, deliverySmsSegments, deliveryTenantText };')();
+  '\nreturn { DEP, deliveryApplianceVerdict, deliverySenderDomain, deliveryParseEmail, deliveryNextStatus, deliveryNoticeHoldUntil, deliveryCalendarObject, deliveryPlainSms, deliveryBrettText, deliveryParseWindow, deliveryParseDate, deliveryParseOrderNumber, deliveryEmailText, deliveryParseAddress, deliveryEtWallToUtc, deliveryWindowHuman, deliveryDateYY, deliveryStreet, deliveryLongDate, deliverySmsSegments, deliveryTenantText };')();
 
 // ── B. sender check ──
 {
