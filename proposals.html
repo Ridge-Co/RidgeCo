@@ -1121,7 +1121,7 @@ document.getElementById('fMine').addEventListener('click',function(){ F.mine=!F.
 document.getElementById('fStuck').addEventListener('click',function(){ F.stuck=!F.stuck; setTog('fStuck',F.stuck); render(); });
 document.getElementById('fClear').addEventListener('click',function(){ F.q='';F.stage='';F.risk='';F.tag='';F.mine=false;F.stuck=false;F.biz=''; document.getElementById('fBiz').value=''; document.getElementById('qsearch').value=''; document.getElementById('fStage').value=''; document.getElementById('fRisk').value=''; document.getElementById('fTag').value=''; setTog('fMine',false); setTog('fStuck',false); render(); });
 document.getElementById('refresh').addEventListener('click',function(){ const b=this; guarded('refresh',b,async function(){ SYNCED=false; await load(); }); });
-document.addEventListener('keydown',function(ev){ if(ev.key==='Escape') document.getElementById('modal').style.display='none'; });
+document.addEventListener('keydown',function(ev){ if(ev.key==='Escape'){ document.getElementById('modal').style.display='none'; document.getElementById('mconfirm').style.display='none'; } });
 
 // ── copyable build brief (includes Your change) ─────────────────────────────────────────────────
 function brief(x){
