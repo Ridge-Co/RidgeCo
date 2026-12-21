@@ -37,6 +37,7 @@ function makeWorld(opts) {
       if (method === 'POST' && path === ':batchUpdate') { for (const r of body.requests || []) if (r.addSheet) tabs.set(r.addSheet.properties.title, []); return {}; }
       if (method === 'GET' && (m = /^\/values\/([^!:?]+)$/.exec(path))) { if (!tabs.has(m[1])) throw new Error('Unable to parse range'); return { values: tabs.get(m[1]).map(r => r.slice()) }; }
       if (method === 'POST' && (m = /^\/values\/([^!:?]+):append/.exec(path))) { const first = tabs.get(m[1]).length + 1; for (const r of body.values) tabs.get(m[1]).push(r.slice()); return { updates: { updatedRange: m[1] + '!A' + first } }; }
+      if (method === 'POST' && path === '/values:batchUpdate') { for (const d of body.data) { const q = /^([^!]+)!([A-Z]+)(\d+)$/.exec(d.range), ci = q[2].split('').reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1; tabs.get(q[1])[+q[3] - 1][ci] = d.values[0][0]; } return {}; }
       throw new Error('fake sheets: unsupported ' + method + ' ' + path);
     },
     ensureColumns: async (env, tab, cols) => { if (!tabs.has(tab)) tabs.set(tab, []); const rows = tabs.get(tab); if (!rows.length) rows.push([]); for (const c of cols) if (!rows[0].includes(c)) { rows[0].push(c); for (let i = 1; i < rows.length; i++) rows[i].push(''); } },
@@ -69,7 +70,7 @@ function makeWorld(opts) {
   return W;
 }
 const names = ['crewSwitchOn', 'crewForgetStr', 'parseJsonCell', 'fetchConfig', 'fetchTab', 'fetchTabs', 'invalidateTabCache', 'json', 'sheetsRequest', 'ensureColumns', 'addRow', 'updateRow', 'setConfigKey', 'logTelemetry', 'getMessageTemplate', 'smsGatedSend', 'sendSMS', 'gmailSendEmail', 'gmailSendEmailWithAttachment', 'inspCalStaged', 'getCalendarAccessToken', 'inspStrReadIcs', 'inspStrReadGoogle', 'schedStep', 'schedErrText', 'isStaging', 'normalizePhone', 'inspRandToken', '_utf8B64url', 'BUILD_VERSION', 'PORTAL_BASE', 'CORS', 'fetch'];
-const exportsList = ['strBuildTasks', 'strReplyWindow', 'strReplyDeadlineMs', 'strInSendWindow', 'strBrettSmsOk', 'strNextCleaner', 'strDesiredCalendar', 'strPlanCalendar', 'strCalBody', 'strIcs', 'strExternalCover', 'strSettings', 'strDaysBetween', 'strFmtDate', 'strNextDate', 'strTick', 'strCleanerPage', 'strOfferRespond', 'strCleanerMark', 'strCleanerCancel', 'strCleanerIcs', 'strAdminState', 'strAdminCleanerSave', 'strAdminAssign', 'strAdminOfferNow', 'strAdminConfig', 'strAdminAlertAck', 'strAdminPreview', 'strRunDigest', 'strBackupLine', 'strBackupPicture', 'schedRunStrCleaning', 'schedRunStrDigest', 'STR_DEFAULT_TEXTS', 'STR_BLOCK_TITLE', 'inspStrCleaningKind', 'inspEtWallToMs', 'inspEtDate', 'inspAddDays', 'strSystemAlert', 'strAdminCancelDecision', 'strPreLookback', 'strIsHeld', 'strWhyGone', 'strAdminMoveDate', 'strChangePreview'];
+const exportsList = ['strBuildTasks', 'strReplyWindow', 'strReplyDeadlineMs', 'strInSendWindow', 'strBrettSmsOk', 'strNextCleaner', 'strDesiredCalendar', 'strPlanCalendar', 'strCalBody', 'strIcs', 'strExternalCover', 'strSettings', 'strDaysBetween', 'strFmtDate', 'strNextDate', 'strTick', 'strCleanerPage', 'strOfferRespond', 'strCleanerMark', 'strCleanerCancel', 'strCleanerIcs', 'strAdminState', 'strAdminCleanerSave', 'strAdminAssign', 'strAdminOfferNow', 'strAdminConfig', 'strAdminAlertAck', 'strAdminPreview', 'strRunDigest', 'strBackupLine', 'strBackupPicture', 'schedRunStrCleaning', 'schedRunStrDigest', 'STR_DEFAULT_TEXTS', 'STR_BLOCK_TITLE', 'inspStrCleaningKind', 'inspEtWallToMs', 'inspEtDate', 'inspAddDays', 'strSystemAlert', 'strAdminCancelDecision', 'strPreLookback', 'strIsHeld', 'strWhyGone', 'strAdminMoveDate', 'strChangePreview', 'strAdminCancelClean', 'strAdminRestoreClean', 'strAlertStep'];
 function build(W) {
   const F = new Function(...names, realFns + '\n' + realConsts + '\n' + block + '\nreturn {' + exportsList.join(',') + '};');
   return F(...names.map(n => W.stubs[n]));
@@ -436,7 +437,7 @@ function strHeldNote(r) { return /^CANCEL HELD/.test(String((r && r.Note) || '')
   const on = await resJson(E.strAdminOfferNow({}, { task_key: st.tasks.find(x => x.date === '2026-10-21').key, restart: true }));
   t('offer-now restarts the queue', on.ok, on);
   const pv = await resJson(E.strAdminPreview({}));
-  t('preview renders all 15 texts (6 original + 4 swap/bulk + 4 pending-cleaning + 1 restored) under 320 chars with no leftover {tokens}', pv.ok && pv.previews.length === 15 && pv.previews.every(p => p.length < 320 && !/\{/.test(p.text)), pv.previews);
+  t('preview renders all 16 texts (6 original + 4 swap/bulk + 4 pending-cleaning + 1 restored + 1 not needed) under 320 chars with no leftover {tokens}', pv.ok && pv.previews.length === 16 && pv.previews.every(p => p.length < 320 && !/\{/.test(p.text)), pv.previews);
   const sv = await resJson(E.strAdminCleanerSave({}, { name: 'TEST-Cleaner', phone: '3045550142', email: 'a@b.co', nickname: 'T' }));
   t('save cleaner creates vendor (Short-Term Rental Cleaner / Milam Ridge), cleaner, pool entry with a link', sv.ok && rowsOf(W, 'Vendors').some(v => v.Name === 'TEST-Cleaner' && v.Trade === 'Short-Term Rental Cleaner' && v.Service_Area === 'Milam Ridge') && rowsOf(W, 'STR_Cleaner_Pool').length === 4 && /cleaner\.html\?k=/.test(sv.cleaner.link) && sv.cleaner.priority === 4, sv);
   const dup = await resJson(E.strAdminCleanerSave({}, { name: 'TEST-Dup', phone: '304-555-0142' }));
@@ -586,6 +587,87 @@ function strHeldNote(r) { return /^CANCEL HELD/.test(String((r && r.Note) || '')
   setRow(W, 'STR_Turnovers', x => x.Task_Key === KEY, { Note: '', Status: 'cancelled' });
   m = await resJson(E.strAdminMoveDate({}, { task_key: KEY, new_date: '2026-12-17' }));
   t('move: a cancelled clean is not moved', !m.ok && m.error === 'cancelled', m);
+}
+{
+  // ── Dec 21 2026: cancel a clean outright (the real case: Kayla on Dec 23 pre-arrival, another stay now ends Dec 24 and Gina has that one) ──
+  const KEY = 'milam-ridge|prearrival|2026-12-24', G24 = 'milam-ridge|checkout|2026-12-24', PREV = { start: '2026-12-13', end: '2026-12-19', guest: 'Prev' }, NEXT = { start: '2026-12-24', end: '2026-12-27', guest: 'Bob' }, NEW = { start: '2026-12-21', end: '2026-12-24', guest: 'Chris' };
+  const fx = stays => JSON.stringify({ stays, cleaning: [] });
+  const setRow = (W, tab, pred, f) => { const [h, ...rows] = W.tabs.get(tab); const i = rows.findIndex(r => pred(Object.fromEntries(h.map((k, j) => [k, r[j] || ''])))); for (const [k, v] of Object.entries(f)) W.tabs.get(tab)[i + 1][h.indexOf(k)] = v; };
+  const row = (W, k) => rowsOf(W, 'STR_Turnovers').find(x => x.Task_Key === (k || KEY)), stateOf = E => resJson(E.strAdminState({}, {}));
+  const tick = async (E, n) => { for (let i = 0; i < (n || 1); i++) { clock += 15 * 60000; await E.strTick({}, {}); } };
+  const put = (W, k, c) => setRow(W, 'STR_Turnovers', x => x.Task_Key === k, { Status: 'covered', Assigned_Cleaner_ID: c, Assigned_Via: 'offer' });
+  const mk = async held => { const W = makeWorld(); seed(W, { STR_GUARD_FIXTURE: fx([PREV, NEXT]) }); const E = build(W); clock = at(E, '2026-12-18', '10:00'); await E.strTick({}, {}); put(W, KEY, '2');
+    if (held) { W.cfg.STR_GUARD_FIXTURE = fx([PREV, NEW, NEXT]); await tick(E); put(W, G24, '1'); await tick(E); clock += 4 * 3600000; await tick(E); clock = at(E, '2026-12-21', '16:35'); await E.strTick({}, {}); } W.sms.length = 0; W.brett.length = 0; return { W, E }; };
+  { const { W, E } = await mk(true);
+    t('cancel (setup): Dec 23 is held for an answer, Kayla still on it', row(W).Status === 'covered' && strHeldNote(row(W)) && row(W).Date === '2026-12-23', row(W));
+    let s = await stateOf(E), a = s.alerts.find(x => x.held);
+    t('messages: the held clean needs an answer, with the key its buttons use', a && a.bucket === 'now' && a.task_key === KEY && s.tasks.find(x => x.key === KEY).held === true, s.alerts);
+    await resJson(E.strAdminAlertAck({}, { id: a.id })); s = await stateOf(E); a = s.alerts.find(x => x.held);
+    t('messages: acknowledged but not fixed -> tucked away, not gone', a && a.bucket === 'acked', a);
+    clock = at(E, '2026-12-22', '09:00'); s = await stateOf(E); a = s.alerts.find(x => x.held);
+    t('messages: the day before, the acknowledged one comes back and says why', a.bucket === 'now' && /still not fixed/.test(a.why), a);
+    clock = at(E, '2026-12-21', '16:40'); W.sms.length = 0;
+    const before = JSON.stringify(rowsOf(W, 'STR_Turnovers'));
+    const p = await resJson(E.strAdminCancelClean({}, { task_key: KEY, preview: true }));
+    t('cancel preview: names Kayla, shows Gina still has Dec 24, writes and sends nothing', p.ok && p.preview.cleaner.first === 'Kayla' && p.preview.notes.some(n => /Dec 24, covered by Gina/.test(n)) && !p.preview.warnings.length && JSON.stringify(rowsOf(W, 'STR_Turnovers')) === before && !W.sms.length, p);
+    t('cancel preview: the text is true (not needed, never "booking was cancelled")', /Dec 23/.test(p.preview.cleaner.text) && /don't need/.test(p.preview.cleaner.text) && !/booking/i.test(p.preview.cleaner.text), p.preview.cleaner.text);
+    t('cancel: refused if the cleaner changed while he was looking', (await resJson(E.strAdminCancelClean({}, { task_key: KEY, expect_cleaner: '3' }))).error === 'changed' && row(W).Status === 'covered');
+    const c = await resJson(E.strAdminCancelClean({}, { task_key: KEY, notify: true, text: 'Edited words', expect_cleaner: '2' }));
+    t('cancel: Dec 23 is cancelled, Kayla gets exactly the edited text, Gina is untouched', c.ok && c.told.status === 'sent' && row(W).Status === 'cancelled' && W.sms.length === 1 && /^Kayla/.test(W.sms[0].to) && W.sms[0].text.endsWith('Edited words') && row(W, G24).Status === 'covered' && row(W, G24).Assigned_Cleaner_ID === '1', { c, sms: W.sms });
+    const again = await resJson(E.strAdminCancelClean({}, { task_key: KEY, notify: true, text: 'Edited words' }));
+    t('cancel: pressing twice changes nothing and texts nobody twice', again.already === true && W.sms.length === 1, again);
+    s = await stateOf(E);
+    t('cancel: off the board, listed as cancelled by you, and its message is closed', !s.tasks.some(x => x.key === KEY) && s.cancelled.length === 1 && s.cancelled[0].cleaner === 'Kayla' && !s.alerts.some(x => x.task_key === KEY && x.bucket !== 'done') && !s.cancel_holds.length, { al: s.alerts, c: s.cancelled });
+    const n = W.brett.length; await tick(E, 5);
+    t('cancel: later runs leave it cancelled and say nothing more', row(W).Status === 'cancelled' && W.sms.length === 1 && W.brett.length === n, { r: row(W), b: W.brett.slice(n) });
+    W.cfg.STR_GUARD_FIXTURE = fx([PREV, NEXT]); await tick(E, 1); // the Dec 24 checkout stay is cancelled: Dec 23 is wanted again
+    t('cancel: the bookings call for it again -> Brett is asked once, nobody is asked to clean, it stays cancelled', row(W).Status === 'cancelled' && W.brett.filter(b => /may be needed again/.test(b.text)).length === 1 && W.sms.length === 1, { r: row(W), b: W.brett.slice(n) });
+    await tick(E, 2);
+    t('cancel: ...and only once', W.brett.filter(b => /may be needed again/.test(b.text)).length === 1);
+    s = await stateOf(E); t('messages: that one stays at the top until he acts', s.alerts.some(x => /may be needed again/.test(x.message) && x.bucket === 'now'), s.alerts);
+    const r = await resJson(E.strAdminRestoreClean({}, { task_key: KEY })); s = await stateOf(E);
+    t('put back: on the board with no cleaner, everyone askable, message closed', r.ok && row(W).Status === 'open' && !row(W).Assigned_Cleaner_ID && s.tasks.some(x => x.key === KEY && !x.covered) && !s.cancelled.length && !s.alerts.some(x => /may be needed again/.test(x.message) && x.bucket !== 'done'), { r, row: row(W) });
+    await tick(E, 1); t('put back: the queue asks a cleaner again', W.sms.length === 2, W.sms);
+  }
+  { const { W, E } = await mk(false); // still wanted by the feed: the old code reopened any cancelled clean that the feed lists
+    const p = await resJson(E.strAdminCancelClean({}, { task_key: KEY, preview: true }));
+    t('cancel preview: says when no other clean covers that arrival', p.preview.warnings.some(w => /No other clean/.test(w)), p.preview);
+    const ck = await resJson(E.strAdminCancelClean({}, { task_key: 'milam-ridge|checkout|2026-12-19', preview: true }));
+    t('cancel preview: a pre-arrival clean still on the board counts as cover for a checkout', ck.preview.notes.some(w => /Dec 23, covered by Kayla/.test(w)), ck.preview);
+    const c = await resJson(E.strAdminCancelClean({}, { task_key: KEY, notify: false })); await tick(E, 20);
+    t('cancel: a clean the feed still lists STAYS cancelled, and quiet means quiet', c.ok && c.told.status === 'not_sent' && !c.errors.length && row(W).Status === 'cancelled' && !W.sms.some(m => /Dec 23/.test(m.text)), { c, r: row(W), sms: W.sms });
+    const ck2 = await resJson(E.strAdminCancelClean({}, { task_key: 'milam-ridge|checkout|2026-12-19', preview: true }));
+    t('cancel preview: warns loudly when the next guest would get an uncleaned house', ck2.already || ck2.error || ck2.preview.warnings.some(w => /uncleaned house/.test(w)), ck2);
+  }
+  { const { W, E } = await mk(false); clock = at(E, '2026-12-18', '22:00'); // outside texting hours: parked, never dropped
+    const c = await resJson(E.strAdminCancelClean({}, { task_key: KEY })); const ob = rowsOf(W, 'STR_Outbox').find(o => o.Kind === 'cancel');
+    t('cancel at 10 PM: cancelled now, text parked for 8 AM', c.told.status === 'held' && row(W).Status === 'cancelled' && ob && ob.Status === 'parked' && !W.sms.length, { c, ob });
+    clock = at(E, '2026-12-19', '08:10'); await E.strTick({}, {});
+    t('cancel at 10 PM: the parked text goes out in the morning', W.sms.filter(m => m.type === 'str_clean_not_needed').length === 1, W.sms);
+  }
+  { const { W, E } = await mk(false); W.failSms = true; // FORCED FAILURE
+    const c = await resJson(E.strAdminCancelClean({}, { task_key: KEY }));
+    t('forced: the text fails -> says cancelled but NOT told', c.ok && c.told.status === 'failed' && c.errors.some(e => /was NOT told/.test(e.error)) && row(W).Status === 'cancelled', c);
+  }
+  { const { W, E } = await mk(false); W.failUpdate = (tab, f) => tab === 'STR_Turnovers' && f.Status === 'cancelled'; // FORCED FAILURE
+    const c = await resJson(E.strAdminCancelClean({}, { task_key: KEY }));
+    t('forced: the cancel does not save -> not reported as done, Kayla not texted', !c.ok && row(W).Status === 'covered' && !W.sms.length, c);
+  }
+  { const { W, E } = await mk(false); // message sorting on made-up rows
+    const h = W.tabs.get('STR_Alerts')[0], add = o => W.tabs.get('STR_Alerts').push(h.map(k => o[k] || ''));
+    const C = 'milam-ridge|checkout|2026-12-27'; setRow(W, 'STR_Turnovers', x => x.Task_Key === C, { Status: 'open', Assigned_Cleaner_ID: '' });
+    const iso = d => new Date(at(E, d, '10:00')).toISOString(), base = { Severity: 'high', Send_Count: '1', Created_At: iso('2026-12-01') };
+    add({ ...base, ID: '901', Alert_Key: 'cancel|x', Kind: 'cancel', Task_Key: 'milam-ridge|checkout|2026-11-29', Message: 'old' });
+    add({ ...base, ID: '902', Alert_Key: 'cancel|y', Kind: 'cancel', Task_Key: KEY, Message: 'someone cancelled, Kayla covers it now' });
+    add({ ...base, ID: '903', Alert_Key: 'cancel|z', Kind: 'cancel', Task_Key: C, Message: 'still open', Acked_At: iso('2026-12-10') });
+    add({ ...base, ID: '904', Alert_Key: 'taskgone|q', Kind: 'event', Task_Key: 'milam-ridge|checkout|2026-12-30', Message: 'news' });
+    const by = async () => Object.fromEntries((await stateOf(E)).alerts.map(a => [a.id, a.bucket])); let b = await by();
+    t('messages: past = done, covered = done, seen but open = tucked away, unread news = top', b['901'] === 'done' && b['902'] === 'done' && b['903'] === 'acked' && b['904'] === 'now', b);
+    clock = at(E, '2026-12-24', '10:00'); b = await by(); t('messages: 3 days out the seen-but-open one is back at the top', b['903'] === 'now', b);
+    await E.strAdminAlertAck({}, { id: '903' }); b = await by(); t('messages: acknowledging again tucks it away again', b['903'] === 'acked', b);
+    clock = at(E, '2026-12-26', '10:00'); b = await by(); t('messages: and it is back the day before', b['903'] === 'now', b);
+    put(W, C, '1'); b = await by(); t('messages: once covered it is done', b['903'] === 'done', b);
+  }
 }
 Date.now = realNow;
 console.log(`\nstr-cleaning: ${pass} passed, ${fail} failed`);
