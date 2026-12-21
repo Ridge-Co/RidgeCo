@@ -23020,7 +23020,7 @@ async function doorWatchdogTest(env, url, body) {
 // Ops_Telemetry (ensureTab once per isolate + ensureColumns on every write, FL rule 37).
 const MSG_QUEUE_TAB = 'Message_Queue';
 // Error_Code / Error_Reason were added Oct 23 2026 (D-16 item 6), at the END; ensureColumns adds them to the live tab.
-const MSG_QUEUE_COLS = ['ID','WO_ID','Message_Type','Recipient_Type','Recipient_Name','Recipient_Phone','Property_ID','Property_Address','Message_Body','Status','Delivered_To','Gate_Snapshot','Created_Date','Sent_Date','Twilio_Message_SID','Active','Send_After','Original_Body','Translated_To','Skip_If_Seen','Error_Code','Error_Reason'];
+const MSG_QUEUE_COLS = ['ID','WO_ID','Message_Type','Recipient_Type','Recipient_Name','Recipient_Phone','Property_ID','Property_Address','Message_Body','Status','Delivered_To','Gate_Snapshot','Created_Date','Sent_Date','Twilio_Message_SID','Active','Send_After','Original_Body','Translated_To','Skip_If_Seen','Error_Code','Error_Reason','Channel'];
 const SMS_TOGGLE_TABS = ['Properties','Owners','Tenants','Vendors'];
 let _msgQueueTabReady = false, _smsTogglesReady = false;
 
@@ -23702,6 +23702,23 @@ async function pushNotify(env, opts) {
   } catch (e) { return { ok: false, sent: out.sent, failed: out.failed, devices: out.devices, error: String((e && e.message) || e).slice(0, 200) }; }
   return out;
 }
+// PUSH FIRST (queue #225, Phase 1 of 3, Dec 19 2026). Pure decision: should smsGatedSend try a free push before the paid text? Phase 1 = Brett's own
+// messages only (recipient type admin). Ships OFF: Config push_first_enabled must be TRUE. Every gate (switches, opt-out, quiet hours, duplicates) has
+// already run when this is asked, so a message a gate would hold is never pushed early. Texts stay texts for: test mode / redirects (nothing may go
+// anywhere but the test phone), PIN / login / access-code messages (a push shows on a lock screen), and any body that mentions a code or PIN.
+const PUSH_FIRST_NEVER_TYPES = ['tenant_welcome', 'pin', 'pin_reset', 'pin_change', 'login', 'login_code', 'portal_login', 'access_code', 'lockbox', 'door_code', 'otp'];
+const PUSH_FIRST_CODE_WORDS = /\b(pin|passcode|pass code|lockbox|lock box|door code|lock code|access code|login code|verification code|one[- ]time code|code)\b/i;
+function pushFirstDecide(cfg, opts, ctx) {
+  opts = opts || {}; ctx = ctx || {};
+  if (String((cfg && cfg.push_first_enabled) || '').trim().toUpperCase() !== 'TRUE') return { try: false, why: 'push first is switched off' };
+  const who = String((cfg && cfg.push_first_recipients) || 'admin').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+  if (ctx.kind !== 'admin' || who.indexOf('admin') < 0) return { try: false, why: 'recipient type ' + (ctx.kind || '(none)') + ' is not on the push-first list' };
+  if (ctx.testMode || ctx.redirect) return { try: false, why: 'test mode or a redirect is on, so the text goes as a text' };
+  const type = String(opts.message_type || '').toLowerCase();
+  if (PUSH_FIRST_NEVER_TYPES.indexOf(type) >= 0 || /(^|_)(pin|otp|passcode|lockbox)(_|$)/.test(type)) return { try: false, why: 'this message type always goes by text' };
+  if (PUSH_FIRST_CODE_WORDS.test(String(ctx.body || ''))) return { try: false, why: 'the message mentions a code or PIN, so it goes by text' };
+  return { try: true, why: '' };
+}
 // /push/* routes. A signed-in tenant/owner/vendor (or the admin) only ever sees and changes THEIR OWN devices: the identity comes from the session, never from the request.
 async function pushRoute(env, path, url, body, callerRole, callerSessionId) {
   try {
@@ -23935,6 +23952,33 @@ async function smsGatedSend(env, opts) {
     // TWILIO_TEST_MODE stays off, so one feature (the Milam Ridge cleaning scheduler) can be tested live without
     // redirecting every other Hub text. Only a valid, already-normalized phone is accepted; any other value
     // fails the send closed (nothing goes to the real recipient) - never silently falls through to the real phone.
+    // PUSH FIRST (queue #225 Phase 1, ships OFF). Order is fixed: every gate above has passed, THEN push, THEN text. The queue row is already "sending", so a failed
+    // save afterwards can never cause a second send. Push delivered to at least one device = no text. No device / error / no delivery = the text goes exactly as
+    // before, and the row says why. pushFirstDecide is only called when the switch is TRUE, so with it OFF this block changes nothing.
+    let _pfTried = false, _pfNote = '';
+    if (String(cfg.push_first_enabled || '').trim().toUpperCase() === 'TRUE') {
+      const _pf = pushFirstDecide(cfg, opts, { kind, testMode, redirect: _redirect || opts.redirectTo || '', body: messageBody });
+      if (_pf.try) {
+        _pfTried = true;
+        let _pr;
+        try { _pr = await pushNotify(env, { recipient_type: 'admin', recipient_id: 'brett', title: 'Ridge Co', body: messageBody, url: opts.wo_id ? '/?wo=' + encodeURIComponent(opts.wo_id) : '', tag: 'mq-' + id }); }
+        catch (e) { _pr = { ok: false, sent: 0, failed: 0, devices: [], error: String((e && e.message) || e).slice(0, 160) }; }
+        if (_pr && _pr.sent >= 1) {
+          const _pushSaved = await updateMessageQueueRow(env, id, { Status: 'sent', Sent_Date: new Date().toISOString(), Delivered_To: 'push (' + _pr.sent + ' device' + (_pr.sent === 1 ? '' : 's') + ')', Channel: 'push', Gate_Snapshot: gateSnapshot + ' - sent as a free push notification, no text' }, mqOpts);
+          if (opts.wo_id) {
+            try { await logMessageAudit(env, { woId: opts.wo_id, channel: 'push', recipientName, recipientType: kind, messageType: opts.message_type || '', messageBody, originalBody, translatedTo, outcome: 'sent', notes: 'sent as a push notification (free), no text' }); }
+            catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'message_audit', ref: opts.wo_id, severity: 'P2', message: 'could not write the WO audit row for a push (sent): ' + String((e && e.message) || e).slice(0, 160) }); }
+          }
+          return Object.assign({ queued_id: id, send_ok: sendOk, sent: true, channel: 'push', test_mode: false, gate_snapshot: gateSnapshot, delivered_to: 'push', recipient_phone: recipientPhone, message_body: messageBody, original_body: originalBody, translated_to: translatedTo },
+            _pushSaved === false ? { warning: 'The push WAS sent (no text went out) but its Message_Queue row could not be updated and may still say "sending" (see Needs Attention: message_queue_update).' } : {});
+        }
+        if (_pr && _pr.ok === false) {
+          _pfNote = 'push failed (' + String(_pr.error || 'unknown').slice(0, 120) + '), sent by text';
+          await reportFailure(env, { system: 'hub', source: 'worker', where: 'push_first_error', ref: 'Message_Queue ' + id, severity: 'P2', message: 'push-first could not try the push for Message_Queue row ' + id + ' (' + String(_pr.error || 'unknown').slice(0, 160) + '); the text was sent instead' });
+        } else if (_pr && _pr.failed > 0) _pfNote = 'push not delivered (' + _pr.failed + ' device' + (_pr.failed === 1 ? '' : 's') + ' refused it), sent by text';
+        else _pfNote = 'no push device switched on, sent by text';
+      }
+    }
     if (opts.redirectTo && !_redirect) {
       outcome = 'failed';
       await updateMessageQueueRow(env, id, { Status: 'failed', Gate_Snapshot: gateSnapshot + ', redirectTo is not a valid phone - NOT sent to the real recipient' }, mqOpts);
@@ -23956,6 +24000,7 @@ async function smsGatedSend(env, opts) {
     outcome = sent ? 'sent' : (_o.duplicate ? 'duplicate_suppressed' : (_o.demoBlocked ? 'demo_blocked' : 'failed'));
     const _fin = { Status: _o.status, Delivered_To: sent ? deliveredTo : '', Sent_Date: new Date().toISOString(), Twilio_Message_SID: _o.sid };
     if (!sent) { _fin.Error_Code = _o.errorCode; _fin.Error_Reason = _o.reason; }
+    if (_pfTried) { _fin.Channel = 'sms'; _fin.Gate_Snapshot = gateSnapshot + ' - ' + _pfNote; }   // queue #225: say why a push-first message went by text (only when push-first tried)
     const _sentSaved = await updateMessageQueueRow(env, id, _fin, mqOpts);
     // A permanent Twilio refusal is recorded ONCE as a calm P2 ledger row (the queue row says failed, with the code and the reason); it is never retried.
     if (!sent && _o.permanent && !_o.regionBlocked) await reportFailure(env, { system: 'hub', source: 'worker', where: 'sms_undeliverable', ref: 'Message_Queue ' + id, severity: 'P2', message: 'text not delivered, Twilio error ' + _o.errorCode + ' (Message_Queue row ' + id + ', number ending ' + String(recipientPhone).replace(/\D/g, '').slice(-4) + '): ' + _o.reason });
