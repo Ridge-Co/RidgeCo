@@ -116,6 +116,34 @@
   .tokbar{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0;width:min(100%,520px)}
   .tokbar input{width:100%;margin:6px 0}
 
+  /* Build Queue v4 (Dec 21 2026): "Clear these" cards, step checklists, Business > Impact groups. */
+  .steps{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
+  .stp{display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fbfcfd;font-size:15px;cursor:pointer}
+  .stp input{width:22px;height:22px;margin:1px 0 0;flex:none;accent-color:var(--green)}
+  .stp.done{background:var(--greenbg);border-color:#b5dcc4}
+  .stp.done .stxt{text-decoration:line-through;text-decoration-color:rgba(15,107,54,.5)}
+  .stp .chk{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+  .stp .reopen{display:block;font-size:13px;font-weight:700;color:var(--red);margin-top:2px}
+  .blk{font-size:15px;margin:6px 0 0;overflow-wrap:anywhere}
+  .item.dcard{border-left:5px solid var(--blue)}
+  .item.dcard.cls-c{border-left-color:var(--red)}
+  .confirmrow{display:none;margin-top:6px}.confirmrow.on{display:flex}
+  .moreinfo{display:none;margin-top:6px}.moreinfo.on{display:flex}
+  .moreinfo input{flex:1 1 200px;min-width:0}
+  details.fold{margin:0 0 8px}
+  details.fold>summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:44px;padding:6px 8px;border-radius:8px;list-style:none}
+  details.fold>summary::-webkit-details-marker{display:none}
+  details.fold>summary::before{content:'\25B8';font-size:15px;color:var(--muted);transition:transform .15s}
+  details.fold[open]>summary::before{transform:rotate(90deg)}
+  details.fold.biz>summary{background:var(--colbg);font-size:16px;font-weight:800}
+  details.fold.imp>summary{font-size:15px;font-weight:700;color:var(--muted)}
+  details.fold.imp{margin-left:clamp(4px,1.2vw,14px)}
+  details.fold>.list{margin-top:6px}
+  .mrow{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line);font-size:15px}
+  .mrow:last-child{border-bottom:none}
+  .mrow .n{font-weight:800;min-width:2.2em}
+  .mrow.locked{color:var(--muted)}
+  .mgroup select{min-height:44px}
   @media (max-width:699px){
     .chip.opt,.isub .ttl{display:none}
     .item.sel .chip.opt,.item.sel .isub .ttl{display:inline}
