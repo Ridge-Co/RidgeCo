@@ -1,0 +1,602 @@
+{
+ "pr": "813",
+ "head_ref": "fix/checklist-merge",
+ "base_ref": "main",
+ "base_sha": "215ab0c109fb9fb238413067370238c60b82235b",
+ "head_sha": "77dd2995933041c5c53ca22f07e50b311f075144",
+ "merge_base": "215ab0c109fb9fb238413067370238c60b82235b",
+ "files": [
+  {
+   "path": "context/notes/20261221-checklist-merge.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "checklistFromText",
+     "kind": "function",
+     "old_lines": [
+      4482,
+      4490
+     ],
+     "new_lines": [
+      4482,
+      4494
+     ]
+    },
+    {
+     "qualified": "hubChecklistHtml",
+     "kind": "function",
+     "old_lines": [
+      4492,
+      4507
+     ],
+     "new_lines": [
+      4496,
+      4511
+     ]
+    },
+    {
+     "qualified": "markChecklistAllResolved",
+     "kind": "function",
+     "old_lines": [
+      4508,
+      4523
+     ],
+     "new_lines": [
+      4512,
+      4526
+     ]
+    },
+    {
+     "qualified": "openEditWOModal",
+     "kind": "function",
+     "old_lines": [
+      6657,
+      6709
+     ],
+     "new_lines": [
+      6660,
+      6713
+     ]
+    },
+    {
+     "qualified": "submitEditWO",
+     "kind": "function",
+     "old_lines": [
+      6730,
+      6761
+     ],
+     "new_lines": [
+      6734,
+      6769
+     ]
+    },
+    {
+     "qualified": "toast",
+     "kind": "function",
+     "old_lines": [
+      7476,
+      7481
+     ],
+     "new_lines": [
+      7484,
+      7489
+     ]
+    }
+   ]
+  },
+  {
+   "path": "test/checklist-merge.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/invoice-work-done.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/json-cells-gate-failure-reports.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/manual-verify-checklist-merge-ui.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-home.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2-portal.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2-snapshot.json",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-write-scope.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/wo-checklist-entry.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "vendor-i18n.js",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 502,
+     "end": 506
+    }
+   ]
+  },
+  {
+   "path": "vendor.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "buildVendorChecklist",
+     "kind": "function",
+     "old_lines": [
+      2502,
+      2526
+     ],
+     "new_lines": [
+      2504,
+      2530
+     ]
+    },
+    {
+     "qualified": "checklistBlockMsg",
+     "kind": "function",
+     "old_lines": [
+      2595,
+      2601
+     ],
+     "new_lines": [
+      2599,
+      2605
+     ]
+    },
+    {
+     "qualified": "checklistChanges",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2609,
+      2616
+     ]
+    },
+    {
+     "qualified": "checklistFailMsg",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2649,
+      2649
+     ]
+    },
+    {
+     "qualified": "clOneLang",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2648,
+      2648
+     ]
+    },
+    {
+     "qualified": "openBillModal",
+     "kind": "function",
+     "old_lines": [
+      3860,
+      3878
+     ],
+     "new_lines": [
+      3901,
+      3919
+     ]
+    },
+    {
+     "qualified": "persistChecklist",
+     "kind": "function",
+     "old_lines": [
+      2603,
+      2609
+     ],
+     "new_lines": [
+      2617,
+      2646
+     ]
+    },
+    {
+     "qualified": "saveChecklistProgress",
+     "kind": "function",
+     "old_lines": [
+      2610,
+      2617
+     ],
+     "new_lines": [
+      2650,
+      2658
+     ]
+    },
+    {
+     "qualified": "submitStatus",
+     "kind": "function",
+     "old_lines": [
+      2403,
+      2456
+     ],
+     "new_lines": [
+      2403,
+      2456
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 2491,
+     "end": 2492
+    },
+    {
+     "side": "old",
+     "start": 2602,
+     "end": 2602
+    }
+   ]
+  },
+  {
+   "path": "wo.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "clBlockMsg",
+     "kind": "function",
+     "old_lines": [
+      561,
+      565
+     ],
+     "new_lines": [
+      562,
+      566
+     ]
+    },
+    {
+     "qualified": "clChanges",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      585,
+      589
+     ]
+    },
+    {
+     "qualified": "clLoad",
+     "kind": "function",
+     "old_lines": [
+      559,
+      559
+     ],
+     "new_lines": [
+      560,
+      560
+     ]
+    },
+    {
+     "qualified": "clOneLang",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      590,
+      590
+     ]
+    },
+    {
+     "qualified": "clSave",
+     "kind": "function",
+     "old_lines": [
+      584,
+      591
+     ],
+     "new_lines": [
+      591,
+      605
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 567,
+     "end": 567
+    }
+   ]
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1513
+     ],
+     "new_lines": [
+      222,
+      1513
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1022,
+       "end": 1022
+      },
+      {
+       "side": "new",
+       "start": 1022,
+       "end": 1022
+      }
+     ]
+    },
+    {
+     "qualified": "adminUpdateWO",
+     "kind": "function",
+     "old_lines": [
+      19696,
+      19734
+     ],
+     "new_lines": [
+      19870,
+      19909
+     ]
+    },
+    {
+     "qualified": "checklistForNew",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15086,
+      15090
+     ]
+    },
+    {
+     "qualified": "checklistGateMessage",
+     "kind": "function",
+     "old_lines": [
+      14762,
+      14768
+     ],
+     "new_lines": [
+      14765,
+      14771
+     ]
+    },
+    {
+     "qualified": "checklistNewId",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15070,
+      15072
+     ]
+    },
+    {
+     "qualified": "checklistReadStrict",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15063,
+      15069
+     ]
+    },
+    {
+     "qualified": "checklistWithIds",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15074,
+      15084
+     ]
+    },
+    {
+     "qualified": "createWorkOrder",
+     "kind": "function",
+     "old_lines": [
+      11498,
+      11686
+     ],
+     "new_lines": [
+      11499,
+      11687
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 11608,
+       "end": 11608
+      },
+      {
+       "side": "new",
+       "start": 11609,
+       "end": 11609
+      }
+     ]
+    },
+    {
+     "qualified": "mergeChecklist",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      15091,
+      15172
+     ]
+    },
+    {
+     "qualified": "mergeVendorChecklist",
+     "kind": "function",
+     "old_lines": [
+      36527,
+      36537
+     ],
+     "new_lines": [
+      36701,
+      36703
+     ]
+    },
+    {
+     "qualified": "parseChecklistItems",
+     "kind": "function",
+     "old_lines": [
+      44829,
+      44840
+     ],
+     "new_lines": [
+      44993,
+      45005
+     ]
+    },
+    {
+     "qualified": "saveChecklist",
+     "kind": "function",
+     "old_lines": [
+      15037,
+      15046
+     ],
+     "new_lines": [
+      15175,
+      15220
+     ]
+    },
+    {
+     "qualified": "vendorWriteScopeDenied",
+     "kind": "function",
+     "old_lines": [
+      4058,
+      4116
+     ],
+     "new_lines": [
+      4058,
+      4117
+     ]
+    },
+    {
+     "qualified": "woDupResetChecklist",
+     "kind": "function",
+     "old_lines": [
+      13903,
+      13911
+     ],
+     "new_lines": [
+      13904,
+      13914
+     ]
+    },
+    {
+     "qualified": "workDoneWarnings",
+     "kind": "function",
+     "old_lines": [
+      44879,
+      44886
+     ],
+     "new_lines": [
+      45044,
+      45051
+     ]
+    },
+    {
+     "qualified": "woSharedChecklist",
+     "kind": "function",
+     "old_lines": [
+      36540,
+      36551
+     ],
+     "new_lines": [
+      36706,
+      36715
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 36700,
+     "end": 36700
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 811,
+   "head_sha": "c9dbf1b4096baad52aab0f44eddb253136f193ea",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 810,
+   "head_sha": "b75f8348cea76395978a82fd8e15643341eafe76",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 809,
+   "head_sha": "e1d6e7acfc192718a2fad8a8ac0b86483ec26568",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 807,
+   "head_sha": "45331c21bd7ccfc14648a54f14b6aaf0017a2b5d",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-21T21:49:55.452Z"
+}
