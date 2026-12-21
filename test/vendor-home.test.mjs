@@ -130,7 +130,7 @@ test('submitStatus and acceptWO now answer true or false, and still show the sam
   assert.ok(/return persistChecklist\(idx\)/.test(ss));
   assert.equal((ss.match(/return true;/g) || []).length, 1);
   assert.ok((ss.match(/return false;/g) || []).length >= 5);
-  assert.ok(/'✓ Status updated to '/.test(ss) && /Could not save the checklist/.test(ss) && /Connection error\./.test(ss));
+  assert.ok(/'✓ Status updated to '/.test(ss) && /checklistFailMsg\(idx\)/.test(ss) && /function checklistFailMsg[^\n]*Could not save the checklist/.test(vendor) && /Connection error\./.test(ss));
   const aw = vendor.slice(vendor.indexOf('function acceptWO'), vendor.indexOf('function declineWO'));
   assert.ok(/return api\('\/status'/.test(aw) && /return true;/.test(aw) && /return false;/.test(aw));
 });

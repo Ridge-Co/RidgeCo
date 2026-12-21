@@ -1019,7 +1019,7 @@ const _hubWorkerCore = {
         if (path === '/assign')                   return await assignVendorWithDocCheck(env, body);
         if (path === '/status/preview')           return await woStatusPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would this status change send? (sends nothing)
         if (path === '/status')                   return await callWithFailureAlert(env, 'wo_status', '/status', () => updateStatus(env, body));
-        if (path === '/wo/checklist')             return await saveChecklist(env, body);
+        if (path === '/wo/checklist')             return await saveChecklist(env, body, callerRole);
         if (path === '/wo/tenant-update-manual')  return await tenantManualUpdate(env, body);
         if (path === '/message/send-custom')      return await sendCustomMessage(env, body);
         if (path === '/cron/sweep')                return await cronSweep(env);
@@ -4101,7 +4101,8 @@ async function vendorWriteScopeDenied(env, path, body, vendorId) {
     const _lk = helperWriteLockReason(_wwo, sid);
     if (_lk) return await vendorWriteDeny(env, path, sid, 403, HELPER_LOCKED_MSG, `helper write locked (${_lk}) wo=${woId.slice(0, 40)}`, { code: 'helper_locked', reason: _lk });
     if (path === '/wo/checklist') {
-      const _m = helperChecklistMerge(_wwo.Checklist, b.checklist);
+      // A 'progress' save lists only the lines the helper changed; saveChecklist itself refuses anything but ticks and reasons for a vendor.
+      const _m = b.mode === 'progress' ? { ok: true, value: undefined } : helperChecklistMerge(_wwo.Checklist, b.checklist);
       if (!_m.ok) return await vendorWriteDeny(env, path, sid, 403, 'You can tick checklist items, but not add, change or remove them. Nothing was saved. / Puede marcar los puntos de la lista, pero no agregarlos, cambiarlos ni quitarlos. No se guardó nada.', `helper checklist edit refused: ${_m.why} wo=${woId.slice(0, 40)}`, { code: 'helper_checklist_edit' });
       b.checklist = _m.value;
       b.updated_by = 'helper vendor ' + sid;
@@ -11607,7 +11608,7 @@ async function createWorkOrder(env, body) {
     if (existingNums.length > 0) nextWONum = Math.max(...existingNums) + 1;
   }
   let woId = `WO-${nextWONum}`; const now = new Date().toISOString();
-  const newRow = headers.map(h => ({ ID: woId, Property_ID: body.property_id||'', Unit_ID: body.unit_id||'', Tenant_ID: body.tenant_id||'', Vendor_ID: '', Type: body.type||'manual', Trade: body.trade||'', Description: body.description||'', Priority: body.priority||'normal', Status: 'New', Scheduled_Date: '', Scheduled_Window: '', Completed_Date: '', Invoice_ID: '', Owner_WO_Ref: body.owner_wo_ref||'', WO_Contact_Name: body.wo_contact_name||'', WO_Contact_Phone: body.wo_contact_phone||'', Tenant_Visible: body.tenant_visible !== false && body.tenant_visible !== 'FALSE' ? 'TRUE' : 'FALSE', Tenant_Notify_Created: body.tenant_notify_created !== false && body.tenant_notify_created !== 'FALSE' ? 'TRUE' : 'FALSE', Tenant_Notify_Updates: body.tenant_notify_updates !== false && body.tenant_notify_updates !== 'FALSE' ? 'TRUE' : 'FALSE', Vendor_SMS_Sent: 'FALSE', Tenant_SMS_Sent: 'FALSE', Owner_Notified: 'FALSE', Created_By: body.created_by||'admin', Created_Date: now, Notes: body.notes||'', Room: body.room||'', Vendor_Needs_Access: body.vendor_needs_access||'auto', Checklist: body.checklist||'',
+  const newRow = headers.map(h => ({ ID: woId, Property_ID: body.property_id||'', Unit_ID: body.unit_id||'', Tenant_ID: body.tenant_id||'', Vendor_ID: '', Type: body.type||'manual', Trade: body.trade||'', Description: body.description||'', Priority: body.priority||'normal', Status: 'New', Scheduled_Date: '', Scheduled_Window: '', Completed_Date: '', Invoice_ID: '', Owner_WO_Ref: body.owner_wo_ref||'', WO_Contact_Name: body.wo_contact_name||'', WO_Contact_Phone: body.wo_contact_phone||'', Tenant_Visible: body.tenant_visible !== false && body.tenant_visible !== 'FALSE' ? 'TRUE' : 'FALSE', Tenant_Notify_Created: body.tenant_notify_created !== false && body.tenant_notify_created !== 'FALSE' ? 'TRUE' : 'FALSE', Tenant_Notify_Updates: body.tenant_notify_updates !== false && body.tenant_notify_updates !== 'FALSE' ? 'TRUE' : 'FALSE', Vendor_SMS_Sent: 'FALSE', Tenant_SMS_Sent: 'FALSE', Owner_Notified: 'FALSE', Created_By: body.created_by||'admin', Created_Date: now, Notes: body.notes||'', Room: body.room||'', Vendor_Needs_Access: body.vendor_needs_access||'auto', Checklist: body.checklist ? checklistForNew(body.checklist) : '',
     // Self-Serve Work Orders ("One-Off Job", Sep 24 2026 build brief §4b) — blank/no-op for
     // every other caller (tenant submit.html, the Hub's New WO modal, etc.); only
     // workorderSelfServe ever sends these three, and only after ensureColumns has already
@@ -13909,6 +13910,8 @@ function woDupResetChecklist(raw) {
   try { arr = JSON.parse(s); } catch (e) { return { value: s, count: 0, ok: false, error: 'not valid JSON (' + String((e && e.message) || e) + ')' }; }
   if (!Array.isArray(arr)) return { value: s, count: 0, ok: false, error: 'not a list' };
   const out = arr.map(it => (it && typeof it === 'object') ? Object.assign({}, it, { done: false, code: '', why: '' }) : it);
+  // A copy never shares line ids, photo proof, answers or a waiting-list link with the original.
+  out.forEach(it => { if (it && typeof it === 'object') ['id', 'ph', 'ans', 'q_id', 'applied_id'].forEach(k => { delete it[k]; }); });
   return { value: JSON.stringify(out), count: out.length, ok: true };
 }
 
@@ -14764,9 +14767,9 @@ function checklistUnresolvedItems(raw, env, ref) { return parseChecklistItems(ra
 function checklistGateMessage(count, action, lang) {
   const n = Number(count) || 0;
   if (lang === 'es') {
-    return 'Todavía no puede ' + (action === 'invoice' ? 'enviar una factura' : 'marcar este trabajo como completo') + ': ' + n + ' elemento' + (n === 1 ? '' : 's') + ' de la lista de verificación ' + (n === 1 ? 'no está marcado' : 'no están marcados') + '. Marque cada uno como completado, o elija un motivo (no aplica, orden de trabajo aparte, necesita presupuesto, no pude acceder, necesita materiales) para los que no pudo hacer.';
+    return 'Todavía no puede ' + (action === 'invoice' ? 'enviar una factura' : 'marcar este trabajo como completo') + ': ' + n + ' elemento' + (n === 1 ? '' : 's') + ' de la lista de verificación ' + (n === 1 ? 'no está marcado' : 'no están marcados') + '. Marque cada uno como completado, o elija un motivo (no aplica, orden de trabajo aparte, necesita presupuesto, no pude acceder, necesita materiales, se acabó el tiempo, otro) para los que no pudo hacer.';
   }
-  return 'You can\'t ' + (action === 'invoice' ? 'submit an invoice' : 'mark this job complete') + ' yet: ' + n + ' checklist item' + (n === 1 ? ' is' : 's are') + ' not checked off. Check each one off as complete, or pick a reason (not applicable, separate work order, needs estimate, couldn\'t access, needs parts) for any you couldn\'t do.';
+  return 'You can\'t ' + (action === 'invoice' ? 'submit an invoice' : 'mark this job complete') + ' yet: ' + n + ' checklist item' + (n === 1 ? ' is' : 's are') + ' not checked off. Check each one off as complete, or pick a reason (not applicable, separate work order, needs estimate, couldn\'t access, needs parts, ran out of time, other) for any you couldn\'t do.';
 }
 
 // Returns null when the vendor may proceed, else a ready-to-send 409 Response.
@@ -15036,15 +15039,186 @@ async function updateStatus(env, body) {
 // marks not-done with a reason). Stored as JSON on Work_Orders.Checklist. Callable by the
 // Hub (admin secret) and the vendor portal (scoped). ensureColumns self-provisions the
 // column so the first write can't silently drop the field (FL rule 37).
-async function saveChecklist(env, body) {
-  if (!body.wo_id) return json({ error: 'Missing wo_id' }, 400);
-  await ensureColumns(env, 'Work_Orders', ['Checklist']);
-  const value = typeof body.checklist === 'string' ? body.checklist : JSON.stringify(body.checklist || []);
-  await updateWOFields(env, body.wo_id, { Checklist: value });
-  if (body.updated_by) {
-    try { await logWOAudit(env, body.wo_id, body.updated_by, body.updated_by_role || 'vendor', 'Checklist', '', 'updated', body.note || ''); } catch (e) { await softFail(env, 'saveChecklist:audit', e, { severity: 'P2', ref: String(body.wo_id), source: 'write' }); }
+// ── Checklist merge (Dec 21 2026, queue 451) ────────────────────────────────────────────────────
+// Work_Orders.Checklist is a JSON list of lines { id, t, done, code, why, d?, ...other keys kept as they are }.
+// Every save goes through mergeChecklist, so a page opened earlier can never wipe a line, a tick or a reason someone else added since:
+//   mode 'structure'     (admin)  the full list from the Hub, 3-way merged against what that page loaded (base) and what is saved now (current)
+//   mode 'resolve_open'  (admin)  tick every line that has no tick and no reason
+//   mode 'progress'      (vendor) only the lines the vendor changed: done / code / why. Never adds, removes, renames or reorders.
+//   no mode              an old cached page or share link that sends the whole list: forward changes only (tick, or set a reason)
+// Reason codes: vendor.html, wo.html and index.html hold copies (test/checklist-merge.test.mjs checks they match).
+const CHECKLIST_REASONS = [
+  { code: 'na', label: 'not applicable' }, { code: 'separate', label: 'separate work order' }, { code: 'estimate', label: 'needs estimate' },
+  { code: 'access', label: "couldn't access" }, { code: 'parts', label: 'needs parts' }, { code: 'time', label: 'ran out of time' }, { code: 'other', label: 'other' },
+];
+const CHECKLIST_MAX_LINES = 100, CHECKLIST_MAX_TEXT = 500, CHECKLIST_MAX_WHY = 300;
+// Whole words only, so "separate" is not read as "rate". Vendors receive this JSON: no money key may ever be stored on a line.
+const CHECKLIST_MONEY_KEY = /(^|_)(price|cost|amount|rate|markup)(_|$)/i;
+const CHECKLIST_MSG = {
+  gone: 'Ridge Co removed this item, so it was not changed. / Ridge Co quitó este punto, así que no se cambió.',
+  code: 'That reason is not on the list. / Ese motivo no está en la lista.',
+  other: 'Write a note when you pick "Other". / Escriba una nota cuando elija "Otro".',
+  why: 'The note is too long (300 characters at most). / La nota es demasiado larga (máximo 300 caracteres).',
+  added: 'Only Ridge Co can add items. / Solo Ridge Co puede agregar puntos.',
+};
+// Strict read: '' is an empty list, anything that is not a list is null (the caller must refuse, never overwrite it).
+function checklistReadStrict(raw) {
+  if (Array.isArray(raw)) return parseChecklistItems(raw);
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return [];
+  let a; try { a = JSON.parse(s); } catch (e) { return null; }   // silent-ok: null makes the caller refuse the save and report it
+  return Array.isArray(a) ? parseChecklistItems(a) : null;
+}
+function checklistNewId(used) {
+  for (;;) { const id = 'L' + (Math.random().toString(36).slice(2, 8) + '000000').slice(0, 6); if (!used.has(id)) { used.add(id); return id; } }
+}
+// Gives every line without an id (or with a repeated one) a new id, and drops an empty `d` so old lines keep their short shape.
+function checklistWithIds(lines) {
+  const used = new Set(), seen = new Set();
+  (lines || []).forEach(l => { if (l && l.id) used.add(String(l.id)); });
+  return (lines || []).map(l => {
+    const o = Object.assign({}, l);
+    if (!o.d) delete o.d;
+    if (!o.id || seen.has(String(o.id))) o.id = checklistNewId(used);
+    o.id = String(o.id); seen.add(o.id);
+    return o;
+  });
+}
+// A new work order's list, with ids from the start. A value that can't be read is stored as sent, exactly as before.
+function checklistForNew(raw) {
+  const lines = checklistReadStrict(raw);
+  if (!lines) return typeof raw === 'string' ? raw : JSON.stringify(raw);
+  return lines.length ? JSON.stringify(mergeChecklist({ current: [], incoming: lines, role: 'admin', mode: 'structure' }).lines) : '';
+}
+function mergeChecklist({ current, base, incoming, changes, role, mode }) {
+  const cur = checklistWithIds((current || []).map(l => Object.assign({}, l)));
+  const out = { lines: cur, warnings: [], conflicts: [], dropped_progress: [], refused: [], money_keys: [], error: '' };
+  const progressed = l => !!(l.done || l.code || (Array.isArray(l.ph) && l.ph.length));
+  const codes = CHECKLIST_REASONS.map(r => r.code);
+  const finder = list => { const used = new Set(); return want => {
+    let i = want.id ? list.findIndex((l, n) => !used.has(n) && String(l.id || '') === String(want.id)) : -1;
+    if (i < 0 && !(want.id && want.strictId)) i = list.findIndex((l, n) => !used.has(n) && l.t === want.t);
+    if (i < 0) return null;
+    used.add(i); return list[i];
+  }; };
+  const stamp = l => JSON.stringify([!!l.done, l.code || '', l.why || '']);
+
+  if (role === 'vendor' && (mode === 'structure' || mode === 'resolve_open')) { out.error = 'Only Ridge Co can change the list. / Solo Ridge Co puede cambiar la lista.'; return out; }
+
+  if (mode === 'resolve_open') {
+    cur.forEach(l => { if (!l.done && !l.code) { l.done = true; l.why = ''; } });
+  } else if (mode === 'progress') {
+    const find = finder(cur), findBase = finder((base || []).map(l => Object.assign({}, l)));
+    (changes || []).forEach(c => {
+      if (!c || typeof c !== 'object') return;
+      const want = { id: c.id ? String(c.id) : '', t: String(c.t || '').trim() };
+      const l = find(want), name = want.t || (l && l.t) || want.id;
+      if (!l) { out.refused.push({ t: name, why: CHECKLIST_MSG.gone }); return; }
+      const next = { done: c.done === true || String(c.done).toLowerCase() === 'true', code: String(c.code || '').trim().toLowerCase(), why: String(c.why || '').trim() };
+      if (next.done) { next.code = ''; next.why = ''; }
+      if (next.code && !codes.includes(next.code)) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
+      if (next.code === 'other' && !next.why) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
+      if (next.why.length > CHECKLIST_MAX_WHY) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.why }); return; }
+      const b = findBase({ id: l.id, t: l.t });
+      if (b && stamp(b) !== stamp(l) && stamp(l) !== stamp(next)) out.conflicts.push({ id: l.id, t: l.t });
+      Object.assign(l, next);
+    });
+  } else if (role === 'vendor') {
+    // An old page sends everything it has, so an unticked line there may just be out of date: only forward changes count.
+    const find = finder(cur);
+    (incoming || []).forEach(inc => {
+      const l = find({ id: inc.id, t: inc.t });
+      if (!l) { out.refused.push({ t: inc.t, why: CHECKLIST_MSG.added }); return; }
+      if (inc.done) { if (!l.done) Object.assign(l, { done: true, code: '', why: '' }); return; }
+      if (l.done || !inc.code || (inc.code === l.code && inc.why === l.why)) return;
+      if (!codes.includes(inc.code)) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
+      if (inc.code === 'other' && !inc.why) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
+      l.code = inc.code; l.why = inc.why.slice(0, CHECKLIST_MAX_WHY);
+    });
+  } else {
+    // Admin list. The vendor's ticks and reasons always come from what is saved now, never from the page's older copy.
+    const baseList = base || cur, inBase = finder(baseList), find = finder(cur), kept = new Set(), lines = [];
+    const tooLong = (incoming || []).find(l => (l.t.length > CHECKLIST_MAX_TEXT || String(l.d || '').length > CHECKLIST_MAX_TEXT) && !cur.some(c => c.t === l.t));
+    if (tooLong) { out.error = 'This checklist item is over ' + CHECKLIST_MAX_TEXT + ' characters: "' + tooLong.t.slice(0, 60) + '…". Shorten it and save again.'; return out; }
+    (incoming || []).forEach(inc => {
+      const wasOnPage = inBase({ id: inc.id, t: inc.t });
+      let l = find({ id: inc.id, t: inc.t });
+      if (l && l.t !== inc.t) l = null;               // a reworded line is a new line: its old tick was for different words
+      if (l) {
+        kept.add(l.id);
+        const own = { id: l.id, done: l.done, code: l.code, why: l.why };
+        if (l.ph !== undefined) own.ph = l.ph;
+        const m = Object.assign({}, l, inc, own);
+        if (!inc.d && l.d) m.d = l.d;
+        if (!mode && inc.done && !l.done && !l.code) m.done = true;   // an old Hub page's "Mark all resolved"
+        lines.push(m);
+      } else if (wasOnPage && wasOnPage.t === inc.t) {
+        out.warnings.push('"' + inc.t + '" was removed by someone else while you were editing, so it stays removed.');
+      } else {
+        const n = Object.assign({}, inc, { done: false, code: '', why: '' }); delete n.id; delete n.ph;
+        lines.push(n);
+      }
+    });
+    const wasThere = finder(baseList);
+    cur.forEach(l => {
+      const seen = wasThere({ id: l.id, t: l.t });
+      if (kept.has(l.id)) return;
+      if (seen) { if (progressed(l)) out.dropped_progress.push({ id: l.id, t: l.t, done: !!l.done, code: l.code || '' }); return; }
+      lines.push(l); out.warnings.push('"' + l.t + '" was added while you were editing, so it was kept.');
+    });
+    if (lines.length > CHECKLIST_MAX_LINES && lines.length > cur.length) { out.error = 'A checklist can have at most ' + CHECKLIST_MAX_LINES + ' items (this one has ' + lines.length + '). Nothing was saved.'; return out; }
+    out.lines = checklistWithIds(lines);
   }
-  return json({ success: true });
+  out.lines.forEach(l => Object.keys(l).forEach(k => { if (CHECKLIST_MONEY_KEY.test(k)) { out.money_keys.push(k); delete l[k]; } }));
+  return out;
+}
+
+// role: 'vendor' for a vendor session or a share link, anything else is the admin. It comes from the router, never from the body.
+async function saveChecklist(env, body, role) {
+  if (!body.wo_id) return json({ error: 'Missing wo_id' }, 400);
+  if (role && role !== 'vendor' && role !== 'admin') return json({ error: 'Forbidden' }, 403);
+  const isVendor = role === 'vendor', woId = String(body.wo_id);
+  const busy = 'Not saved. Please try again in a minute. / No se guardó. Intente de nuevo en un minuto.';
+  await ensureColumns(env, 'Work_Orders', ['Checklist']);
+  let wo;
+  try { invalidateTabCache('Work_Orders'); wo = findWO(await fetchTab(env, 'Work_Orders'), body.wo_id); }
+  catch (e) { await softFail(env, 'saveChecklist:read', e, { severity: 'P1', ref: woId, source: 'read', context: 'the checklist was not saved because the current list could not be read' }); return json({ error: busy }, 503); }
+  if (!wo) return json({ error: 'Work order not found. Nothing was saved. / No se encontró la orden de trabajo. No se guardó nada.' }, 404);
+  const current = checklistReadStrict(wo.Checklist);
+  if (!current) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'checklist_unreadable', ref: 'WO ' + woId, severity: 'P1', message: 'The saved checklist on ' + woId + ' cannot be read, so a new save was refused to protect it.' });
+    return json({ error: 'The saved checklist can\'t be read, so nothing was changed. Ridge Co has been told. / No se puede leer la lista guardada, así que no se cambió nada. Ridge Co ya fue avisado.' }, 409);
+  }
+  const mode = ['structure', 'resolve_open', 'progress'].includes(body.mode) ? body.mode : '';
+  // No list at all is a bad request, never "delete everything" (an empty list is sent as '' or []).
+  const incoming = mode === 'progress' || mode === 'resolve_open' ? [] : (body.checklist == null ? null : checklistReadStrict(body.checklist));
+  if (!incoming || (mode === 'progress' && !Array.isArray(body.changes))) return json({ error: 'The checklist that was sent can\'t be read. Nothing was saved. / No se puede leer la lista enviada. No se guardó nada.' }, 400);
+  if (isVendor && !current.length) return json({ error: 'This work order has no checklist.' }, 400);
+  const base = body.base_checklist === undefined ? null : checklistReadStrict(body.base_checklist);
+  const m = mergeChecklist({ current, base, incoming, changes: body.changes, role: isVendor ? 'vendor' : 'admin', mode });
+  if (m.error) return json({ error: m.error }, isVendor ? 403 : 400);
+  if (m.money_keys.length) await reportFailure(env, { system: 'hub', source: 'worker', where: 'checklist_money_key', ref: 'WO ' + woId, severity: 'P1', message: 'A checklist save on ' + woId + ' carried a money field (' + m.money_keys.join(', ') + '). It was removed before saving.' });
+  const value = m.lines.length ? JSON.stringify(m.lines) : '';
+  const result = { success: true, checklist: value, warnings: m.warnings, conflicts: m.conflicts, dropped_progress: m.dropped_progress, refused: m.refused };
+  if (value === String(wo.Checklist || '')) return json(result);
+  await updateWOFields(env, body.wo_id, { Checklist: value });
+  try {
+    invalidateTabCache('Work_Orders');
+    const back = findWO(await fetchTab(env, 'Work_Orders'), body.wo_id);
+    if (!back || String(back.Checklist || '') !== value) {
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'checklist_not_kept', ref: 'WO ' + woId, severity: 'P1', message: 'The checklist on ' + woId + ' did not read back the way it was saved.' });
+      return json({ error: busy }, 500);
+    }
+  } catch (e) {
+    await softFail(env, 'saveChecklist:confirm', e, { severity: 'P2', ref: woId, source: 'read', context: 'the checklist was written but could not be read back to confirm it' });
+    result.warnings.push('Saved, but not confirmed yet. / Guardado, pero todavía sin confirmar.');
+  }
+  if (body.updated_by) {
+    const count = l => l.length + ' items, ' + l.filter(x => x.done).length + ' done';
+    const lost = m.dropped_progress.length ? 'Removed or reworded after the vendor worked on them: ' + m.dropped_progress.map(x => x.t).join('; ').slice(0, 400) : '';
+    try { await logWOAudit(env, body.wo_id, body.updated_by, isVendor ? 'vendor' : 'admin', 'Checklist', count(current), count(m.lines), [body.note || '', lost].filter(Boolean).join(' | ')); } catch (e) { await softFail(env, 'saveChecklist:audit', e, { severity: 'P2', ref: woId, source: 'write' }); }
+  }
+  return json(result);
 }
 
 // RETIRED Oct 14 2026 (Ops_Build_Queue #100, collapse 3 invoice/QB paths into one).
@@ -19697,6 +19871,7 @@ async function ownerUpdateWO(env, body) {
 
 async function adminUpdateWO(env, body) {
   const adminName = body.admin_name||'Admin'; if (!body.wo_id||!body.fields) return json({ error: 'Missing wo_id or fields' }, 400);
+  if ('Checklist' in body.fields) return json({ error: 'Save the checklist with /wo/checklist. Nothing was saved.' }, 400);   // that route merges, so nothing a vendor ticked is lost
   const workorders = await fetchTab(env, 'Work_Orders'); const wo = workorders.find(w => w.ID === body.wo_id); if (!wo) return json({ error: 'WO not found' }, 404);
   // Managed_By (Sep 16 2026, TENANT_WO_SETTINGS_UI_AND_HARDENING_BUILD_BRIEF_v1.0 Part B):
   // adminUpdateWO takes arbitrary body.fields with no allow-list (unlike ownerUpdateWO's
@@ -36527,18 +36702,9 @@ async function woSharedReceipt(env, body){
   });
 }
 
-// A share-link vendor can only tick items / pick reasons on the checklist that already exists — never add,
-// rename or remove items, and never touch the generated-wording field. Matches items by text.
+// An old full-list save from a vendor page or share link: ticks and reasons only, never add, rename, remove or untick (see mergeChecklist).
 function mergeVendorChecklist(existingRaw, incomingRaw, env, ref) {
-  const existing = parseChecklistItems(existingRaw, env, ref), incoming = parseChecklistItems(incomingRaw, env, ref);
-  const byText = {}; incoming.forEach(it => { byText[it.t] = it; });
-  const valid = ['', 'na', 'separate', 'estimate', 'access', 'parts'];
-  return existing.map(it => {
-    const inc = byText[it.t];
-    if (!inc) return it;
-    const done = !!inc.done;
-    return Object.assign({}, it, { done, code: done ? '' : (valid.includes(inc.code) ? inc.code : ''), why: done ? '' : inc.why.slice(0, 300) });
-  });
+  return mergeChecklist({ current: parseChecklistItems(existingRaw, env, ref), incoming: parseChecklistItems(incomingRaw, env, ref), role: 'vendor' }).lines;
 }
 
 // PUBLIC (view-token gated): the share-link page's checklist save (the Worker also refuses Complete / a bill while any item is open).
@@ -36548,11 +36714,9 @@ async function woSharedChecklist(env, body){
   const wos = await fetchTab(env, 'Work_Orders');
   const wo = findWO(wos, auth.wo);
   if(!wo) return json({ error:'WO not found' }, 404);
-  const merged = mergeVendorChecklist(wo.Checklist, body && body.checklist, env, wo.ID);
-  if (!merged.length) return json({ error:'This work order has no checklist.' }, 400);
   const vendors = await fetchTab(env, 'Vendors');
   const vendor = vendors.find(v=>v.ID===auth.vid)||{};
-  return await saveChecklist(env, { wo_id: auth.wo, checklist: merged, updated_by: vendor.Name || vendor.First_Name || 'Vendor', updated_by_role: 'vendor' });
+  return await saveChecklist(env, { wo_id: auth.wo, mode: body.mode, changes: body.changes, checklist: body.checklist, base_checklist: body.base_checklist, updated_by: vendor.Name || vendor.First_Name || 'Vendor' }, 'vendor');
 }
 
 // PUBLIC (view-token gated): add a note to THIS WO as the token's vendor.
@@ -44838,7 +45002,8 @@ function parseChecklistItems(raw, env, ref) {
   let arr = raw;
   if (typeof raw === 'string') arr = parseJsonCell(raw, [], { env, where: 'parseChecklistItems', ref: String(ref || ''), severity: 'P1' });
   if (!Array.isArray(arr)) return [];
-  return arr.filter(it => it && String(it.t || '').trim()).map(it => ({
+  // Every other key on a line is kept as it is (Dec 21 2026): dropping them here lost data on the next save.
+  return arr.filter(it => it && String(it.t || '').trim()).map(it => Object.assign({}, it, {
     t: String(it.t).trim(),
     done: it.done === true || String(it.done).toLowerCase() === 'true',
     code: String(it.code || '').trim().toLowerCase(),
@@ -44887,7 +45052,7 @@ function workDoneBlock(wo, env) {
 function workDoneWarnings(wo, env) {
   const wd = workDoneFromChecklist(wo && wo.Checklist, env, wo && wo.ID);
   const out = [];
-  const label = { na: 'not applicable', separate: 'separate work order', estimate: 'needs estimate', access: "couldn't access", parts: 'needs parts' };
+  const label = Object.fromEntries(CHECKLIST_REASONS.map(r => [r.code, r.label]));
   if (wd.excluded.length) out.push('ℹ ' + wd.excluded.length + ' checklist item' + (wd.excluded.length === 1 ? ' is' : 's are') + ' left OFF the invoice because the vendor gave a reason: ' + wd.excluded.map(e => '"' + e.t + '" (' + (label[e.code] || e.code) + ')').join('; ') + '.');
   if (wd.withheld.length) out.push('⚠ ' + wd.withheld.length + ' checklist item' + (wd.withheld.length === 1 ? '' : 's') + ' left off the invoice because the wording looks like an access code or key detail: ' + wd.withheld.map(e => '"' + e.t + '"').join('; ') + '.');
   return out;

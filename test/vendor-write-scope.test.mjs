@@ -98,7 +98,7 @@ const tab = (name, headers, rows) => store.tabs.set(name, [headers, ...rows.map(
 const WOH = ['ID', 'Property_ID', 'Unit_ID', 'Vendor_ID', 'Tenant_ID', 'Status', 'Voided', 'Tenant_Visible', 'Tenant_Notify_Updates', 'Type', 'Created_Date', 'Trade', 'Description', 'Notes', 'Priority', 'Parent_WO_ID', 'Duplicated_From', 'Bid_Group_ID', 'Bid_Winner', 'Addon_Status',
   'Checklist', 'Scheduled_Date', 'Scheduled_Window', 'Completed_Date', 'Hold_Reason', 'Approval_Stage', 'Estimate_Revised', 'Drive_Folder_URL', 'Drive_Folder_ID', 'Max_Price', 'Vendor_Nudge_Clock', 'Managed_By', 'After_Photo_Skip', 'After_Photo_Skip_Reason', 'After_Photo_Skip_At'];
 tab('Work_Orders', WOH, [
-  { ID: 'WO-1', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Assigned', Created_Date: '2026-10-01', Trade: 'Plumbing', Description: 'mine', Tenant_Notify_Updates: 'FALSE' },
+  { ID: 'WO-1', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Assigned', Created_Date: '2026-10-01', Trade: 'Plumbing', Description: 'mine', Tenant_Notify_Updates: 'FALSE', Checklist: '[{"t":"TEST item","done":false,"code":"na","why":""}]' },
   { ID: 'WO-2', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V2', Status: 'Assigned', Created_Date: '2026-10-02', Trade: 'HVAC', Description: 'someone else\'s', Tenant_Notify_Updates: 'FALSE' },
   { ID: 'WO-3', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: '', Status: 'New', Created_Date: '2026-10-03', Trade: 'General', Description: 'nobody\'s yet', Tenant_Notify_Updates: 'FALSE' },
   { ID: 'WO-4', Property_ID: 'P1', Unit_ID: 'U1', Vendor_ID: 'V1', Status: 'Assigned', Voided: 'TRUE', Type: 'addon', Parent_WO_ID: 'WO-1', Addon_Status: 'Draft', Created_Date: '2026-10-04', Trade: 'Plumbing', Description: 'my additional-work draft' },
@@ -136,7 +136,7 @@ const isDenied = (r) => r.status === 403 && r.json && r.json.code === 'vendor_wr
 const BODIES = {
   '/estimate': (wo) => EST(wo),
   '/status': (wo) => ({ wo_id: wo, status: 'Accepted', notes: '', updated_by: 'Vee One', updated_by_role: 'vendor', lang: 'en' }),
-  '/wo/checklist': (wo) => ({ wo_id: wo, checklist: [{ text: 'TEST item', done: true }], updated_by: 'Vee One', updated_by_role: 'vendor' }),
+  '/wo/checklist': (wo) => ({ wo_id: wo, checklist: [{ t: 'TEST item', done: true }], updated_by: 'Vee One', updated_by_role: 'vendor' }),
   '/schedule': (wo) => ({ wo_id: wo, date: '2026-12-01', window: '8am-12pm', notify_tenant: false, updated_by: 'Vee One', updated_by_role: 'vendor' }),
   '/wo/en-route': (wo) => ({ wo_id: wo, dry_run: true, updated_by: 'Vee One', updated_by_role: 'vendor' }),
   '/time-entry/add': (wo) => ({ wo_id: wo, entered_by: 'Vee One', entered_by_id: 'V1', role: 'vendor', entry_type: 'Labor', duration_minutes_raw: '45', notes: 'TEST', billable: 'TRUE', hourly_rate: '50' }),
@@ -218,7 +218,7 @@ for (const [target, why] of [['WO-2', 'assigned to another vendor'], ['WO-3', 'a
   const eb = await call('POST', '/estimate', VEN1, EST('WO-5'));
   t('allowed: estimate on my own bid-group copy is saved', eb.status === 200 && eb.json.success === true && rowsOf('Estimates').some(x => x.WO_ID === 'WO-5'), eb);
   const c = await call('POST', '/wo/checklist', VEN1, BODIES['/wo/checklist']('WO-1'));
-  t('allowed: checklist on my own job is saved', c.status === 200 && c.json.success === true && /TEST item/.test(woRow('WO-1').Checklist), c);
+  t('allowed: checklist on my own job is saved', c.status === 200 && c.json.success === true && JSON.parse(woRow('WO-1').Checklist)[0].done === true, c);
   const s = await call('POST', '/schedule', VEN1, BODIES['/schedule']('WO-1'));
   t('allowed: schedule on my own job is saved', s.status === 200 && s.json.success === true && woRow('WO-1').Scheduled_Date === '2026-12-01', s);
   const te = await call('POST', '/time-entry/add', VEN1, Object.assign(BODIES['/time-entry/add']('WO-1'), { role: 'hub', entered_by_id: 'V2' }));
