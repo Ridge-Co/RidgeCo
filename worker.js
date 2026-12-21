@@ -31390,10 +31390,10 @@ async function opsQueueStage(env, body, opts) {
         catch (e) { prCache[plan.pr] = { merged: null, state: null, error: String((e && e.message) || e).slice(0, 200) }; }   // not swallowed: the plan turns this into a 503 with the reason
       }
       ctx.prMerged = prCache[plan.pr].merged; ctx.prMergedAt = prCache[plan.pr].at; ctx.prCheckError = prCache[plan.pr].error; ctx.prState = prCache[plan.pr].state;
-      plan = queueStagePlan(row, req, ctx);
+      plan = queueStagePlan(row, reqI, ctx);
     }
     if (!plan.ok) { results.push({ id, ok: false, status: plan.status, error: plan.error }); continue; }
-    if (plan.noop) { results.push({ id, ok: true, noop: true, stage: plan.to, risk_class: plan.risk, risk_reason: plan.risk_reason, warnings: plan.warnings }); continue; }
+    if (plan.noop) { results.push({ id, ok: true, noop: true, stage: plan.to, risk_class: plan.risk, risk_reason: plan.risk_reason, warnings: plan.warnings, steps: plan.steps || undefined }); continue; }
     const missing = Object.keys(plan.fields).filter(k => headers.indexOf(k) === -1);
     if (missing.length) { results.push({ id, ok: false, status: 500, error: 'the queue sheet is missing column(s) ' + missing.join(', ') + ', so nothing was saved for this row' }); continue; }
     for (const k of Object.keys(plan.fields)) updates.push({ range: `${OPS_QUEUE_TAB}!${col(headers.indexOf(k))}${ri + 1}`, values: [[plan.fields[k]]] });
