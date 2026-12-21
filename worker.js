@@ -47877,6 +47877,59 @@ async function deliveryTelemetry(env, t0, ok, notes) {
   catch (_) { return false; }
 }
 
+// ── Dec 20 2026: appliance-only deliveries. "Not an appliance" is remembered per order in Delivery_Ignored so follow-up emails and the second mailbox stay quiet. ──
+const DELIVERY_UNSURE_NOTE = 'CHECK: not sure this is an appliance';
+const DELIVERY_IGNORED_TAB = 'Delivery_Ignored';
+const DELIVERY_IGNORED_HEADERS = ['ID', 'Order_Number', 'Store', 'Message_IDs', 'Why', 'Subject', 'First_Seen', 'Last_Seen', 'Count'];
+// A row Brett's Hub made only as a guess ("not sure this is an appliance"): no item set, still carrying the mark.
+function deliveryRowUnsure(r) {
+  if (!r || String(r.Item_Type || '').trim()) return false;
+  if (String(r.Last_Event || '') === 'unsure_appliance') return true;
+  return !String(r.Last_Event || '') && r.Status === 'Needs Review' && String(r.Delivery_Notes || '').indexOf(DELIVERY_UNSURE_NOTE) >= 0;
+}
+async function ensureDeliveryIgnoredTab(env) {
+  const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
+  const titles = (meta.sheets || []).map(x => x.properties && x.properties.title).filter(Boolean);
+  if (!titles.includes(DELIVERY_IGNORED_TAB)) await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: DELIVERY_IGNORED_TAB } } }] });
+  await ensureColumns(env, DELIVERY_IGNORED_TAB, DELIVERY_IGNORED_HEADERS);
+}
+async function deliveryIgnoredRead(env) {
+  invalidateTabCache(DELIVERY_IGNORED_TAB);
+  try { return await fetchTab(env, DELIVERY_IGNORED_TAB); } catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+// The record for this order (when it has an order number) or for any of these message keys.
+function deliveryIgnoredFind(list, order, keys) {
+  const want = deliveryKeyList(keys).map(k => k.toLowerCase());
+  return (list || []).filter(r => (order && deliveryNormOrder(r.Order_Number) === order) || String(r.Message_IDs || '').split(',').map(x => x.trim().toLowerCase()).some(k => k && want.indexOf(k) >= 0))
+    .sort((a, b) => deliveryRowNum(a) - deliveryRowNum(b))[0] || null;
+}
+function deliveryIgnoredKeys(existing, keys) {
+  const list = String(existing || '').split(',').map(x => x.trim()).filter(Boolean);
+  for (const k of deliveryKeyList(keys)) if (list.map(x => x.toLowerCase()).indexOf(k.toLowerCase()) < 0) list.push(k);
+  return list.slice(-40).join(',');
+}
+async function deliveryIgnoredTouch(env, rec, keys, recvIso) {
+  await updateRowVerified(env, DELIVERY_IGNORED_TAB, String(rec.ID), { Message_IDs: deliveryIgnoredKeys(rec.Message_IDs, keys), Last_Seen: recvIso || new Date().toISOString(), Count: String((parseInt(rec.Count, 10) || 1) + 1) });
+}
+// One record per order (or per message when there is no order number). Returns { created, id }. `created` is true only for the run that owns the record (lowest id), so telemetry is written once.
+async function deliveryIgnoredRemember(env, o) {
+  await ensureDeliveryIgnoredTab(env);
+  const order = deliveryNormOrder(o.order);
+  const cur = await deliveryIgnoredRead(env);
+  const found = deliveryIgnoredFind(cur, order, o.keys);
+  if (found) { await deliveryIgnoredTouch(env, found, o.keys, o.recvIso); return { created: false, id: String(found.ID) }; }
+  const now = o.recvIso || new Date().toISOString();
+  const add = await addRow(env, DELIVERY_IGNORED_TAB, { Order_Number: String(o.order || ''), Store: o.store || '', Message_IDs: deliveryIgnoredKeys('', o.keys), Why: String(o.why || '').slice(0, 200), Subject: String(o.subject || '').slice(0, 200), First_Seen: now, Last_Seen: now, Count: '1' });
+  const aj = await add.clone().json();
+  if (add.status !== 200 || !aj || aj.success !== true || !aj.id) throw new Error('Delivery_Ignored row did not save: ' + JSON.stringify(aj).slice(0, 120));
+  invalidateTabCache(DELIVERY_IGNORED_TAB);
+  const after = await fetchTab(env, DELIVERY_IGNORED_TAB);
+  const mine = after.find(r => String(r.ID) === String(aj.id));
+  if (!mine) throw new Error('Delivery_Ignored row ' + aj.id + ' did not read back');
+  const lowest = deliveryIgnoredFind(after, order, o.keys);
+  return { created: !lowest || String(lowest.ID) === String(aj.id), id: String(aj.id) };
+}
+
 // Creates the install WO once per delivery. Returns {wo_id, created, error}. Never throws.
 const DELIVERY_WO_HEAL_AFTER_MS = 45000;
 async function deliveryEnsureWO(env, row, p, msgId, adminName) {
