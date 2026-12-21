@@ -55121,6 +55121,12 @@ function fiInspHeaderOut(o) {
   return { id: o.ID, property_id: o.Property_ID, address: o.Address, type: o.Inspection_Type, status: o.Status || 'draft', brand_id: o.Brand_ID, client_name: o.Client_Name, client_email: o.Client_Email, inspector: o.Inspector, date: o.Inspection_Date, rev: Number(o.Rev) || 0, issue_count: Number(o.Issue_Count) || 0, photo_count: Number(o.Photo_Count) || 0, published_at: o.Published_At || '', published_rev: Number(o.Published_Rev) || 0, updated_at: o.Updated_At, report_token: o.Report_Token, owner_name: o.Owner_Name || '' };
 }
 
+// PUBLIC /fi/report ONLY (queue #396, Dec 2026): the header the report pages read, as a named allow-list. A new column on FI_Inspections is NOT public until it is listed here.
+// Never use this for the admin list / single read (they keep fiInspHeaderOut, which includes client_email and report_token).
+function fiReportHeaderOut(o) {
+  return { address: o.Address, type: o.Inspection_Type, status: o.Status || 'draft', client_name: o.Client_Name, inspector: o.Inspector, date: o.Inspection_Date, issue_count: Number(o.Issue_Count) || 0, photo_count: Number(o.Photo_Count) || 0, published_at: o.Published_At || '', owner_name: o.Owner_Name || '' };
+}
+
 // ── Endpoints ───────────────────────────────────────────────────────────────────────────────
 // House number + first two street words + date: "1510 E Madison St, Baltimore" and "1510 E Madison Street Baltimore Md 21205" on the same day are the same visit.
 function fiDupKey(address, date) {
