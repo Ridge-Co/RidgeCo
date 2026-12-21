@@ -432,7 +432,11 @@ async function load(){
   let rev=null,q=null;
   try{ rev=await getJSON('/ops-review-log?limit=1'); }
   catch(e){ rev=null; report('review-log',e); toast('Could not load this week’s review. '+e.message,'',load); }
-  try{ q=await getJSON('/ops-queue?all=1'); }
+  try{
+    q=await getJSON('/ops-queue?view=page');                    // v4: every open row + 30 days of finished ones, no briefs, with steps
+    OLD_READ=(q.view!=='page');
+    if(OLD_READ) q=await getJSON('/ops-queue?all=1');           // a Hub without the v4 read answers the plain list; fall back to the old read
+  }
   catch(e){
     report('queue',e);
     document.getElementById('body').innerHTML='<div class="banner"><span>Could not load the queue. '+h(e.message)+'</span><button type="button" class="btn" data-act="reload">Try again</button>'+(/access code/.test(e.message)?'<button type="button" class="btn" data-act="forget">Reconnect</button>':'')+'</div>';
