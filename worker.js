@@ -48386,7 +48386,8 @@ async function deliveryEmailIntake(env, body) {
     const domain = deliverySenderDomain(from, cfg.Delivery_Sender_Domains);
     if (!domain) return json({ success: false, error: 'sender is not an allowed store domain (Config Delivery_Sender_Domains)' }, 400);
     const store = DELIVERY_STORE_NAMES[domain] || domain;
-    const p = deliveryParseEmail({ subject, body: body.body != null ? body.body : body.text, html: String(body.html || '').slice(0, 200000), received_at: recvIso });
+    const p = deliveryParseEmail({ subject, body: body.body != null ? body.body : body.text, html: String(body.html || '').slice(0, 200000), received_at: recvIso, store: domain });
+    verdictInfo = { appliance_verdict: p.appliance_verdict, appliance_why: p.appliance_why };
     const parsedFields = { kind: p.kind, wo_ref: p.wo_ref || '', order_number: p.order_number, item_type: p.item_type, make_model: p.make_model, expected_date: p.expected_date, expected_window: p.expected_window, delivery_address: p.address };
     if (p.kind === 'not_delivery') return R(Object.assign(parsedFields, { reason: p.reason }));   // promo / chatter: no record, no text, no write of any kind
 
