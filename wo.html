@@ -619,7 +619,7 @@ function clSave(){
     var refused=res.refused||[], now=CL;
     try{ now=JSON.parse(res.checklist||'[]')||[]; }catch(e){ now=CL; }   // silent-ok: the save worked; keep showing what is on screen
     if(now.map(function(i){return i.t;}).join('\n')!==CL.map(function(i){return i.t;}).join('\n')){ say(clT('Ridge Co changed this list. Reload the page to see it.'),false); return false; }
-    ch.forEach(function(c){ if(refused.some(function(r){ return r.id?r.id===c.id:r.t===c.t; })) held.push(c.i); });
+    ch.forEach(function(c){ if(refused.some(function(r){ return r.i===c.i; })) held.push(c.i); });
     var more=clCarryEdits(sent,CL,now,held);
     CL=now; CL_BASE=res.checklist;
     if(bare){ say(needNote,false); return false; }

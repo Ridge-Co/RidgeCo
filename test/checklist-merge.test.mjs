@@ -119,6 +119,11 @@ test('R6b that old page gets a 409 with a reload message, after the rest was sav
   const r = await w.save({ checklist: [L('A', { code: 'parts' }), L('B', { done: true })] }, 'vendor');
   assert.equal(r.status, 409); assert.match(r.body.error, /Reload.*Recargue/); assert.deepEqual(JSON.parse(w.cell).map(l => l.done), [true, true]);
 });
+test('every refusal names the page\'s own position, and a replaced answer goes into the job history', async () => {
+  const r = vend([L('A')], [{ i: 0, t: 'A', code: 'zzz' }, { i: 1, t: 'Z', done: true }]); assert.deepEqual(r.refused.map(x => x.i), [0, 1]);
+  const w = world({ checklist: JSON.stringify([L('A', { id: 'La', code: 'access', why: 'dog' })]) }); await w.save({ checklist: [L('A', { code: 'parts', why: 'old' })] }, 'vendor');
+  assert.match(w.audits[0][7], /Replaced a newer answer: A \(was access: dog\)/);
+});
 test('R3b one of two matching lines was removed: refused, never put on the survivor', () => {
   const r = vend([L('B')], [{ t: 'B', n: 0, done: true }], [L('B'), L('B')]); assert.equal(r.refused.length, 1); assert.equal(r.lines[0].done, false);
 });
