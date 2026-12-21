@@ -47263,10 +47263,12 @@ const DEP = {
   orderStore: [/\bH\d{4}-\d{6}\b/i, /\bW\d{9}\b/i, /\bCM\d{8}\b/i],
   orderLabel: /\border\s*(?:#|number|no\.?|num\.?)\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{5,19})\b/gi,
   // Item type -> the vocabulary deliveries.html's item dropdown already uses.
+  // Each entry: [regex, label, appliance]. `appliance: true` marks a regex that IS one of Brett's appliance words (Dec 20 2026 rule 1). The verdict decides by WHICH regex
+  // matched, never by the label (the label for a freezer used to be 'Other'). Range hood comes BEFORE range; deliveryParseItem hides "range hood" from the range regex.
   items: [
-    [/\bwater\s+heaters?\b/i, 'Water heater'], [/\bmicrowaves?\b/i, 'Microwave'], [/\bdishwashers?\b/i, 'Dishwasher'],
-    [/\b(?:refrigerators?|fridges?)\b/i, 'Refrigerator'], [/\bfreezers?\b/i, 'Other'], [/\b(?:ranges?|stoves?|ovens?|cooktops?)\b/i, 'Range'],
-    [/\bwashers?\b/i, 'Washer'], [/\bdryers?\b/i, 'Dryer'],
+    [/\bwater\s+heaters?\b/i, 'Water heater', true], [/\bmicrowaves?\b/i, 'Microwave', true], [/\bdishwashers?\b/i, 'Dishwasher', true],
+    [/\b(?:refrigerators?|fridges?)\b/i, 'Refrigerator', true], [/\bfreezers?\b/i, 'Freezer', true], [/\brange\s+hoods?\b/i, 'Range hood', true], [/\b(?:ranges?|stoves?|ovens?|cooktops?)\b/i, 'Range', true],
+    [/\bwashers?\b/i, 'Washer', true], [/\bdryers?\b/i, 'Dryer', true],
   ],
   // Text removed before the item scan so "price range" / "over-the-range microwave" do not read as a range.
   itemNoise: [/over[-\s]the[-\s]range/gi, /microwave\s+oven/gi, /\b(?:price|time|date|temperature|delivery)\s+range\b/gi, /\brange\s+of\b/gi, /\bwithin\s+range\b/gi],
