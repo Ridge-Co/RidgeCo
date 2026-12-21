@@ -963,6 +963,54 @@ const ACT={
   closemodal:function(){ document.getElementById('modal').style.display='none'; },
   copymodal:function(){ const t=document.getElementById('mtext'); t.focus(); t.select(); copyText(t.value); },
 };
+async function answerCard(el,c,answer,note,confirm){
+  guarded('card'+c.id,el,async function(){
+    const body={id:c.id,answer:answer}; if(note) body.note=note; if(confirm) body.confirm=true;
+    await postJSON('/decision-inbox/answer',body);
+    await load();
+    toast(c.id+': '+answer+' saved. Claude carries it out on the next hourly run.','ok');
+  });
+}
+function selected(){
+  const ids=Array.from(BULK);
+  return { cards:ids.filter(function(k){return k.indexOf('card:')===0;}).map(function(k){return CARDBYID[k];}).filter(Boolean),
+           rows:ids.filter(function(k){return k.indexOf('card:')!==0;}).map(function(k){return BYID[k];}).filter(Boolean) };
+}
+// Done on several at once: every queue item and decision card that has steps gets all of them ticked. Anything without steps is named, never skipped quietly.
+async function bulkDone(){
+  const s=selected(), noSteps=s.rows.filter(function(x){return !stepsOf(x).length;}).map(function(x){return '#'+x.ID;}).concat(s.cards.filter(function(c){return !c.steps.length;}).map(function(c){return c.id;}));
+  const rows=s.rows.filter(function(x){return stepsOf(x).length;}), cards=s.cards.filter(function(c){return c.steps.length;});
+  if(!rows.length&&!cards.length){ toast('Nothing selected has steps to tick'+(noSteps.length?' ('+noSteps.join(', ')+': steps are still being written)':'')+'. Decision cards without steps are answered with Yes, No or More info.'); return; }
+  let saved=0; const failed=[];
+  for(let i=0;i<rows.length;i+=BULK_MAX){
+    const d=await postJSON('/ops-queue-stage',{ids:rows.slice(i,i+BULK_MAX).map(function(x){return String(x.ID);}),step_index:'all',done:true});
+    (d.results||[]).forEach(function(r){ if(r.ok) saved++; else failed.push('#'+r.id+' ('+r.error+')'); });
+  }
+  if(cards.length){
+    const d=await postJSON('/decision-inbox/answer',{ids:cards.map(function(c){return c.id;}),step_index:'all',done:true});
+    (d.results||[]).forEach(function(r){ if(r.ok) saved++; else failed.push(r.id+' ('+r.error+')'); });
+  }
+  BULK.clear(); await load();
+  const tail=noSteps.length?' Not ticked (no steps yet): '+noSteps.join(', ')+'.':'';
+  if(failed.length) toast(saved+' done, '+failed.length+' did not save: '+failed.slice(0,4).join('; ')+'.'+tail,'',function(){ guarded('bulk',null,bulkDone); });
+  else toast(saved+' item'+(saved===1?'':'s')+' done. Claude checks the steps it can on the next run.'+tail,tail?'info':'ok');
+}
+// Answer Yes on several decision cards. Only open cards that are not money / login (class C); a mixed selection is refused with the reason.
+async function bulkYes(){
+  const s=selected();
+  if(s.rows.length){ toast('Answer Yes is for decision cards only. Unselect the queue items first: '+s.rows.slice(0,6).map(function(x){return '#'+x.ID;}).join(', ')+'.'); return; }
+  const cs=s.cards.filter(function(c){return c.class_c;});
+  if(cs.length){ toast('These are about money, QuickBooks, personal data or a login, so each one is answered on its own card: '+cs.map(function(c){return c.id;}).join(', ')+'. Unselect them and try again.'); return; }
+  const shut=s.cards.filter(function(c){return c.status!=='open';});
+  if(shut.length){ toast('Already answered and being carried out: '+shut.map(function(c){return c.id;}).join(', ')+'. Unselect them (tick their steps with Done instead).'); return; }
+  if(!s.cards.length){ toast('Select one or more decision cards first.'); return; }
+  const d=await postJSON('/decision-inbox/answer',{ids:s.cards.map(function(c){return c.id;}),answer:'yes'});
+  const failed=(d.results||[]).filter(function(r){return !r.ok;});
+  BULK.clear(); failed.forEach(function(r){ BULK.add('card:'+r.id); });
+  await load();
+  if(failed.length) toast((d.saved||0)+' answered Yes, '+failed.length+' did not save: '+failed.slice(0,4).map(function(r){return r.id+' ('+r.error+')';}).join('; ')+'. Those are still selected.','',function(){ guarded('bulk',null,bulkYes); });
+  else toast((d.saved||0)+' answered Yes. Claude carries them out on the next hourly run.','ok');
+}
 // One bulk request per 40 rows; every row's own result comes back, so a partly failed batch says exactly which rows failed and why.
 async function bulkWrite(ids,body,verb){
   if(!ids.length)return;
