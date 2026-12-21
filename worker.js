@@ -48424,6 +48424,18 @@ async function deliveryEmailIntake(env, body) {
       return R(Object.assign(parsedFields, { duplicate: true, reason: 'already_processed', delivery_id: String(seenRow.ID), status: seenRow.Status || '', wo_id: wo.wo_id || '', wo_created: !!wo.created, property_id: seenRow.Property_ID || '', unit_id: seenRow.Unit_ID || '', tenant_id: seenRow.Tenant_ID || '', property_matched: !!seenRow.Property_ID, calendar: dupCal, calendar_status: dupCs.status, calendar_event_id: dupCs.event_id || '' }));
     }
 
+    // ── Dec 20 2026: ignored-order memory. An order already judged "not an appliance" (or removed by Brett while it was only a guess) stays quiet: no row, no text, no telemetry. ──
+    stage = 'ignored';
+    const ignoredRecs = await deliveryIgnoredRead(env);
+    const activeForOrder = !!order && dels.some(d => d.Active !== 'FALSE' && deliveryNormOrder(d.Order_Number) === order);
+    const prevIgnored = activeForOrder ? null : deliveryIgnoredFind(ignoredRecs, order, msgKeys);
+    const removedGuess = !activeForOrder && !!order && dels.some(d => d.Active === 'FALSE' && deliveryNormOrder(d.Order_Number) === order && (d.Last_Event === 'unsure_appliance' || String(d.Delivery_Notes || '').indexOf(DELIVERY_UNSURE_NOTE) >= 0));
+    if ((prevIgnored || removedGuess) && p.appliance_verdict !== 'appliance') {   // an email that now names a real appliance is NOT swallowed: the first call was wrong
+      if (!dry && prevIgnored) await deliveryIgnoredTouch(env, prevIgnored, msgKeys, recvIso);
+      return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: 'order previously ignored' }));
+    }
+    stage = 'read';
+
     // ── find the existing delivery: by order number, else (no order number) the single open delivery at this address ──
     const active = dels.filter(d => d.Active !== 'FALSE');
     let row = null, matchedBy = '';
