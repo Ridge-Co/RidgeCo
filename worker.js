@@ -29995,7 +29995,17 @@ function buildPrQueueRow(it, now, reviewTs) {
     Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
     Approved_By: '', Filed_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
     Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '', How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    ...((it.business || it.impact_area) ? queueTagFields(it) : {}),   // Build Queue v4
   };
+}
+
+// PURE — Build Queue v4: { Business, Impact_Area } cells for a filed item (only values on the fixed lists; validation already refused the rest).
+function queueTagFields(it) {
+  const o = {};
+  const b = queueTagCanon('business', it && it.business), i = queueTagCanon('impact_area', it && it.impact_area);
+  if (b.ok && b.value) o.Business = b.value;
+  if (i.ok && i.value) o.Impact_Area = i.value;
+  return o;
 }
 
 // PURE — Queue v3 (C): is this PR already in the queue? Any row in any stage with the same PR_Number, or a "queue #N" in the PR's title / body that names an existing row.
