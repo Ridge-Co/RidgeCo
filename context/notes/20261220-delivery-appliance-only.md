@@ -1,4 +1,4 @@
-# Deliveries: appliance-only (ignore receipts, Walmart, non-appliance orders; quiet unsure; cleanup) - Dec 20 2026 - PR #TBD into main, head `fix/delivery-appliance-only-dec20` (cut from main tip 467a6bb), merged: no
+# Deliveries: appliance-only (ignore receipts, Walmart, non-appliance orders; quiet unsure; cleanup) - Dec 20 2026 - PR #799 into main, head `fix/delivery-appliance-only-dec20` (cut from main tip 467a6bb), merged: no
 
 ## CURRENT
 **Status: built and tested locally (GATED: changes who gets texted, cancels calendar events and queued tenant texts). PR open, NOT merged, nothing deployed, production untouched.**
