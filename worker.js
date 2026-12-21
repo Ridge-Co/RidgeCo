@@ -29381,6 +29381,9 @@ async function opsApprove(env, body) {
   const items = Array.isArray(body && body.items) ? body.items : [];
   if (!items.length) return json({ error: 'items required' }, 400);
   if (items.length > 20) return json({ error: 'too many at once (max 20)' }, 400);
+  for (const it of items) for (const tk of ['business', 'impact_area']) {   // Build Queue v4: the fixed group lists
+    if (it && it[tk] !== undefined && it[tk] !== null && it[tk] !== '') { const tc = queueTagCanon(tk, it[tk]); if (!tc.ok) return json({ error: tc.error }, 400); }
+  }
   await ensureTab(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
   await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
   const now = new Date().toISOString(); let queued = 0, promoted = 0, already = 0;
