@@ -31327,10 +31327,10 @@ function queueStagePlan(row, req, ctx) {
   }
   for (const k of Object.keys(fields)) if (String(row[k] == null ? '' : row[k]) === String(fields[k])) delete fields[k];   // never write a cell that already holds the value
   const noteTxt = r.note !== undefined ? r.note.trim().slice(0, 300) : '';
-  if (!Object.keys(fields).length && !noteTxt) return { ok: true, noop: true, from, to, risk, risk_reason: riskReason, fields: {}, warnings };
+  if (!Object.keys(fields).length && !noteTxt && !ticksOut.length) return { ok: true, noop: true, from, to, risk, risk_reason: riskReason, fields: {}, warnings, steps: stepInfo, ticks: [] };
   const line = [nowIso, actor, to !== from ? from + ' -> ' + to : to, notes.join('; '), noteTxt].filter(x => x !== '').join(' | ');
-  fields.Stage_Log = queueLogAppend(row.Stage_Log, line);
-  return { ok: true, from, to, risk, risk_reason: riskReason, fields, warnings, log: line };
+  if (Object.keys(fields).length || noteTxt) fields.Stage_Log = queueLogAppend(row.Stage_Log, line);   // v4: a tick alone writes no cell at all (the tick log is its record)
+  return { ok: true, from, to, risk, risk_reason: riskReason, fields, warnings, log: line, steps: stepInfo, ticks: ticksOut };
 }
 
 // Who is calling POST /ops-queue-stage. Identity comes from the credential, never from the request body.
