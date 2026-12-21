@@ -31586,6 +31586,14 @@ function diAnswerWaiting(mirrorRow, ans) {
   return !(Number.isFinite(ja) && Number.isFinite(pa) && ja >= pa);
 }
 
+// PURE — the later of two ISO times, or an empty string. A More info answer is echoed in the JSON as more_info_requested_at (the card stays
+// open), so the mirror counts it as recorded and does not hand it back every hour.
+function diLatestIso(a, b) {
+  const xs = [a, b].map(v => String(v || '')).filter(v => Number.isFinite(Date.parse(v)));
+  xs.sort((x, y) => Date.parse(y) - Date.parse(x));
+  return xs.length ? xs[0] : '';
+}
+
 // PURE — Stuck (Brett's Q7 + the brief's guards): a page answer the JSON has missed twice, answered on the page over 24h ago and still open,
 // open over 3 days, or asked 3+ times. Returns the plain reason, or ''.
 function diCardStuck(row, ans, nowMs) {
