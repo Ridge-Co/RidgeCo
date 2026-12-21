@@ -306,6 +306,14 @@ const NOLOG = { answers: {}, ticks: {} };
   m = L.diMirrorMerge([], [CARD({ id: 'D-41', status: 'answered', steps: [{ text: 'a', done: true }, { text: 'b' }] })], NOLOG, NOWISO);
   const v41 = L.diCardView(m.rows[0], L.diLogState([{ Card_ID: 'D-41', Kind: 'step', Step_Key: L.queueStepKey('b'), Done: 'TRUE', At: 'T', By: 'Brett' }]), NOW);
   ok(v41.steps[0].done && v41.steps[0].done_by === 'session' && v41.steps[1].done && v41.steps_all_done, 'a step the session did and a step Brett ticked both show done');
+  ok(!m.pending_steps.length, 'no page ticks = nothing to hand back');
+  const TK = [{ Card_ID: 'D-41', Kind: 'step', Step_Key: L.queueStepKey('b'), Done: 'TRUE', At: 'T2', By: 'Brett' }];
+  m = L.diMirrorMerge([], [CARD({ id: 'D-41', status: 'answered', steps: [{ text: 'a', done: true }, { text: 'b' }] })], L.diLogState(TK), NOWISO);
+  ok(m.pending_steps.length === 1 && m.pending_steps[0].id === 'D-41' && m.pending_steps[0].all_done && m.pending_steps[0].steps[1].done && m.pending_steps[0].steps[1].done_at === 'T2', 'a step Brett ticked on the page and the JSON lacks is handed back (pending_steps), with all_done');
+  m = L.diMirrorMerge([], [CARD({ id: 'D-41', status: 'answered', steps: [{ text: 'a', done: true }, { text: 'b', done: true }] })], L.diLogState(TK), NOWISO);
+  ok(!m.pending_steps.length, 'once the JSON shows the tick, nothing is handed back');
+  m = L.diMirrorMerge([], [CARD({ id: 'D-41', status: 'answered', steps: [{ text: 'a', done: true }, { text: 'b', done: true }] })], L.diLogState([{ Card_ID: 'D-41', Kind: 'step', Step_Key: L.queueStepKey('b'), Done: 'FALSE', Note: 'Not on yet', At: 'T3', By: 'verifier' }]), NOWISO);
+  ok(m.pending_steps.length === 1 && !m.pending_steps[0].steps[1].done && m.pending_steps[0].steps[1].note === 'Not on yet', 'a reopen on the page reaches the JSON too, with its note');
 }
 ok(L.diCardStuck({ Status: 'open', Created: new Date(NOW - 4 * 86400000).toISOString() }, null, NOW) === 'open for 4 days', 'open over 3 days = Stuck (Q7)');
 ok(L.diCardStuck({ Status: 'open', Created: new Date(NOW - 3600000).toISOString(), Asked_Count: '3' }, null, NOW) === 'asked 3 times', 'asked 3+ times = Stuck (Q7)');
@@ -362,7 +370,7 @@ ok(/over a day ago/.test(L.diCardStuck({ Status: 'open', Echo_Misses: '1' }, { A
     fns.diMirrorWrite({}, { cards: [CARD({ answered_at: new Date(NOW + 5000).toISOString(), status: 'answered' }), CARD({ id: 'D-55', class: 'C', title: 'Pay Cesar early?' }), CARD({ id: 'D-41', status: 'answered', steps: [{ text: 'Plug in the key' }, { text: 'Tap it' }] }), CARD({ id: 'D-61', title: 'New card' })] }),
     fns.diAnswerWrite({}, { id: 'D-61', answer: 'more info', note: 'which vendor?' })]);
   ok(ar.body.ok === false && ar.status === 404 || ar.body.ok === true, 'an answer racing the first mirror of its card is either saved or refused out loud');
-  ok(mr.body.ok && mr.body.pending_answers.length === 1 && mr.body.pending_answers[0].id === 'D-55' && mr.body.pending_answers[0].confirmed === true && mr.body.pending_answers[0].answer === 'no', 'the helper is handed only the answer the JSON lacks, with its confirm');
+  ok(mr.body.ok && Array.isArray(mr.body.pending_steps) && mr.body.pending_answers.length === 1 && mr.body.pending_answers[0].id === 'D-55' && mr.body.pending_answers[0].confirmed === true && mr.body.pending_answers[0].answer === 'no', 'the helper is handed only the answer the JSON lacks, with its confirm');
   r = await fns.diCardsRead({});
   const c41 = r.body.cards.find(c => c.id === 'D-41'), c60 = r.body.cards.find(c => c.id === 'D-60');
   ok(c41.steps[0].done === true && c41.steps[1].done === false, 'a page tick survives the next mirror');
