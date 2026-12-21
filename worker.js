@@ -33371,9 +33371,13 @@ async function arReportPayLink(env, body) {
   let inv;
   try {
     const r = await qbApi(env, `invoice/${encodeURIComponent(invoiceId)}?minorversion=73`, 'GET', null, token);
-    if (r && r.Fault) throw new Error('fault');
+    if (r && r.Fault) throw new Error('QuickBooks fault: ' + JSON.stringify(r.Fault).slice(0, 150));
     inv = r && r.Invoice;
-  } catch (e) { return json({ error: 'lookup_failed', message: 'Could not look up that invoice right now. Please try again shortly.' }, 502); }
+  } catch (e) {
+    // Queue #324: the customer's message is unchanged; Brett's failure log now says what QuickBooks answered.
+    await softFail(env, 'arReportPayLink:lookup', e, { severity: 'P1', ref: invoiceId, source: 'quickbooks', context: 'a customer tapped pay on the AR report and the invoice could not be looked up, so no payment link was sent' });
+    return json({ error: 'lookup_failed', message: 'Could not look up that invoice right now. Please try again shortly.' }, 502);
+  }
   if (!inv) return json({ error: 'not_found' }, 404);
   const customers = await qbListEntities(env, 'customer', token);
   const custById = {}; customers.forEach(c => { custById[c.id] = c; });
