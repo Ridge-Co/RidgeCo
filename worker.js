@@ -48588,6 +48588,8 @@ async function deliveryEmailIntake(env, body) {
       else if (p.kind === 'approaching') alertEvent = (statusChanged || sig !== prior.Last_Event_Sig) ? 'approaching' : '';
       else if (['scheduled', 'window_set', 'reschedule'].indexOf(p.kind) >= 0) alertEvent = (dateChanged || winChanged || (p.kind === 'reschedule' && statusChanged)) ? p.kind : '';
       else if (p.kind === 'order_confirmation') alertEvent = (dateChanged || winChanged) ? 'scheduled' : '';
+      // An unsure row that this email proves is an appliance is a NEW appliance order as far as Brett's text is concerned.
+      if (promoted && !anomaly) alertEvent = ['order_confirmation', 'prep', 'scheduled', 'window_set', 'reschedule'].indexOf(p.kind) >= 0 ? 'new' : p.kind;
     }
 
     const fill = {};   // blanks on an existing row that this email can fill (never overwrites a value Brett or an earlier email set)
