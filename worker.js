@@ -31365,6 +31365,13 @@ async function opsQueueStage(env, body, opts) {
   } else if (b0.id === undefined || b0.id === null || b0.id === '') return json({ ok: false, error: 'id required' }, 400);
   const ids = bulk ? Array.from(new Set(b0.ids.map(String))) : [String(b0.id)];
   const req = Object.assign({}, b0); delete req.ids;
+  // Build Queue v4 (Dec 21 2026): a bulk Merge tap sends each PR's own wait-for as a map { rowId: prNumber | '' }.
+  let maMap = null;
+  if (req.merge_after !== null && typeof req.merge_after === 'object' && !Array.isArray(req.merge_after)) {
+    if (!bulk) return json({ ok: false, error: 'merge_after is one PR number for one row; the { id: PR } map goes with ids:[...]' }, 400);
+    maMap = req.merge_after; delete req.merge_after;
+  }
+  const tickRows = (req.step_index !== undefined || req.steps !== undefined) ? await queueLogRead(env, QUEUE_TICKS_TAB) : null;   // v4: the ticks already on these rows
   await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
   const d = await sheetsRequest(env, 'GET', `/values/${OPS_QUEUE_TAB}`);
   const v = d.values || [];
