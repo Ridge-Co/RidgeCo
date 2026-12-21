@@ -58207,9 +58207,12 @@ function plateDecide(reads, expected, doneKinds) {
     const hit = exps.find(e => !e.filled && e.kinds.includes(r.kind)) || exps.find(e => e.kinds.includes(r.kind));
     if (hit) { hit.filled = true; decisions.set(r.id, { outcome: 'saved' }); } else later.push(r);
   }
+  // A wrong-slot correction is only claimed when it is unambiguous (seen on staging Dec 21: extra washer / dryer plates on a job whose checklist
+  // did not list them were all "corrected from range, furnace"): exactly ONE unfilled appliance slot and exactly ONE appliance plate that matched
+  // nothing. Otherwise every unmatched plate is saved as read (an extra plate) and the unfilled slots stay missing.
+  const openApp = exps.filter(e => !e.filled && !e.kinds.every(isFilter)), laterApp = later.filter(r => !isFilter(r.kind));
   for (const r of later) {
-    const open = exps.filter(e => !e.filled && isFilter(r.kind) === e.kinds.every(isFilter));
-    if (open.length) decisions.set(r.id, { outcome: 'corrected', corrected_from: open.map(e => e.kinds.join('/')).join(', ') });
+    if (!isFilter(r.kind) && openApp.length === 1 && laterApp.length === 1) decisions.set(r.id, { outcome: 'corrected', corrected_from: openApp[0].kinds.join('/') });
     else decisions.set(r.id, { outcome: 'saved' });
   }
   // photo-bound slots that no photo filled are missing too
@@ -58299,6 +58302,8 @@ async function plateFetchImage(env, token, fileId, budget) {
   const count = () => { if (budget) budget.extra++; };
   count();
   const mr = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=mimeType,size,thumbnailLink&supportsAllDrives=true`, auth);
+  // 404 / 403 will not fix itself (staging, Dec 21: a receipt the service account cannot open): shown as "cannot open", not retried 3 times.
+  if (mr.status === 404 || mr.status === 403) return { ok: false, kind: 'cant_read', error: 'Drive will not open this file for the Hub (' + mr.status + ')' };
   if (!mr.ok) return { ok: false, kind: 'retry', error: 'Drive could not find the photo (' + mr.status + ')' };
   const m = await mr.json();
   const mime = String(m.mimeType || '').toLowerCase();

@@ -226,6 +226,11 @@ async function runAll(w, ref, extra) { let r, n = 0; do { r = await body(await w
   t('HEIC read via the Drive preview (=s1600) as a JPEG and saved', assets(w).some(a => a.Kind === 'furnace') && w.h.fetches.some(u => /h1=s1600$/.test(u)) && !w.h.fetches.some(u => /h1\?alt=media/.test(u)), w.h.fetches);
   t('HEIC with no preview: held as "can\'t read this photo type yet", counted', r.result.groups.held.some(x => x.file_id === 'h2' && /photo type|preview/.test(x.reason)), r.result.groups.held);
 }
+{
+  const w = world(); seed(w); addWO(w, 'TEST-WO-17', '10', '', []); addPhoto(w, 'TEST-WO-17', 'gone'); delete w.h.drive.gone;
+  const r = await runAll(w, 'TEST-WO-17');
+  t('Drive 404 (a file the Hub cannot open): shown once as cannot open, not retried, queue done', r.result.groups.held.some(x => x.file_id === 'gone' && /will not open/.test(x.reason)) && w.rowsOf('Plate_Read_Queue').find(q => q.WO_ID === 'TEST-WO-17').Status === 'done', r.result);
+}
 // ── 10. filter size: fills the ONE HVAC row's blank Filter_Size; two HVAC rows -> held ──
 {
   const w = world(); seed(w);
@@ -331,6 +336,8 @@ async function runAll(w, ref, extra) { let r, n = 0; do { r = await body(await w
   t('judge: unknown pre-filter kind = not confident', w.plateJudge({ kind: 'unknown' }, { found: true, equipment: { kind: 'washer', model: 'X' } }).confident === false);
   const d = w.plateDecide([{ id: 'a', kind: 'dishwasher' }, { id: 'b', kind: 'hvac_filter' }], [{ key: 'L1', kinds: ['range'], label: 'Range plate' }], []);
   t('decide: a filter is never a "correction" for an appliance slot', d.decisions.get('a').outcome === 'corrected' && d.decisions.get('b').outcome === 'saved');
+  const d2 = w.plateDecide([{ id: 'w', kind: 'washer' }, { id: 'd', kind: 'dryer' }], [{ key: 'L1', kinds: ['range'] }, { key: 'L2', kinds: ['furnace'] }], []);
+  t('decide: two extra plates and two open slots = no guessed correction, both saved, both slots missing', d2.decisions.get('w').outcome === 'saved' && d2.decisions.get('d').outcome === 'saved' && d2.missing.length === 2);
   t('unit: multi-unit without unit -> held; single unit -> that unit; none -> property level', w.plateResolveUnit('11', '', [{ ID: '1', Property_ID: '11' }, { ID: '2', Property_ID: '11' }]).held === 'which_unit' && w.plateResolveUnit('9', '', [{ ID: '7', Property_ID: '9' }]).unit_id === '7' && w.plateResolveUnit('8', '', []).unit_id === '');
 }
 // ── 18. backfill: preview pre-filters only (no paid reads) and needs confirm to apply ──
