@@ -39,7 +39,7 @@ function world(opts = {}) {
   const fetchTab = async (env, tab) => rowsOf(tab);
   const fetchTabs = async (env, tabs) => tabs.map(rowsOf);
   const ensureTab = async (env, name, headers) => { if (!h.tabs[name]) h.tabs[name] = { headers: headers.slice(), rows: [] }; };
-  const ensureColumns = async (env, tab, cols) => { const tb = T(tab); for (const c of cols) if (!tb.headers.includes(c)) tb.headers.push(c); };
+  const ensureColumns = async (env, tab, cols) => { if (!h.tabs[tab]) throw missing(tab); const tb = T(tab); for (const c of cols) if (!tb.headers.includes(c)) tb.headers.push(c); };
   const addRow = async (env, tab, o) => { const id = String(++h.seq); const tb = T(tab); tb.rows.push(tb.headers.map(k => k === 'ID' ? id : k === 'Active' && o[k] === undefined ? 'TRUE' : (o[k] === undefined ? '' : String(o[k])))); return { ok: true, status: 200, json: async () => ({ success: true, id }) }; };
   const updateRowVerified = async (env, tab, id, fields) => { const tb = T(tab); const ic = tb.headers.indexOf('ID'); const r = tb.rows.find(x => String(x[ic]) === String(id)); if (!r) throw new Error('nf ' + tab + ' ' + id); for (const [k, v] of Object.entries(fields)) { const ci = tb.headers.indexOf(k); if (ci < 0) throw new Error('no col ' + k); while (r.length <= ci) r.push(''); r[ci] = String(v); } return {}; };
   const json = (data, status = 200) => ({ status, ok: status < 300, body: data, json: async () => data });
@@ -276,6 +276,11 @@ async function runAll(w, ref, extra) { let r, n = 0; do { r = await body(await w
   const w2 = world({ cfg: { plate_read_auto: 'FALSE' } }); seed(w2); addWO(w2, 'TEST-WO-12', '10', '', [], 'In Progress');
   await w2.updateWOFields(w2.env, 'TEST-WO-12', { Status: 'Complete' });
   t('switch off: nothing queued, status still saved', !w2.h.tabs.Plate_Read_Queue && w2.rowsOf('Work_Orders')[0].Status === 'Complete');
+}
+{
+  const w = world(); seed(w); delete w.h.tabs.Asset_Registry; addWO(w, 'TEST-WO-15', '10', '', [], 'In Progress');
+  await w.updateWOFields(w.env, 'TEST-WO-15', { Status: 'Complete' });
+  t('no registry tab yet (staging, Dec 21): Complete still queues and the registry tab is created', w.rowsOf('Plate_Read_Queue').some(q => q.WO_ID === 'TEST-WO-15') && !!w.h.tabs.Asset_Registry && w.h.soft.length === 0, w.h.soft);
 }
 // ── 14. drain: 3 failures -> failed and shown; empty queue is cheap; scheduler wrapper ──
 {
