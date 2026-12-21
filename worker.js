@@ -47381,10 +47381,64 @@ function deliveryParseJobRef(text) {
 function deliveryParseItem(flat) {
   let t = flat; const stop = DEP.itemStop.exec(t); if (stop) t = t.slice(0, stop.index);
   for (const re of DEP.itemNoise) t = t.replace(re, ' ');
+  // "range hood" must not also read as a range: the range regex scans a copy with the hood blanked out (same length, so positions still compare).
+  const noHood = t.replace(/\brange\s+hoods?\b/gi, m => ' '.repeat(m.length));
   let best = null; const found = [];
-  for (const [re, label] of DEP.items) { const m = re.exec(t); if (m) { found.push({ idx: m.index, label }); if (!best || m.index < best.idx) best = { idx: m.index, label }; } }
+  for (const [re, label, isAppliance] of DEP.items) { const m = re.exec(label === 'Range' ? noHood : t); if (m) { found.push({ idx: m.index, label, appliance: !!isAppliance }); if (!best || m.index < best.idx) best = { idx: m.index, label, appliance: !!isAppliance }; } }
   const others = [...new Set(found.filter(f => !best || f.label !== best.label).map(f => f.label))];
-  return { item_type: best ? best.label : '', also: others, scan: t };
+  return { item_type: best ? best.label : '', also: others, scan: t, appliance_item: best && best.appliance ? best.label : '' };
+}
+
+// Dec 20 2026 (Brett): the Deliveries page is for APPLIANCE deliveries only. Pure. Returns { verdict: 'appliance' | 'not_appliance' | 'unsure', why }.
+//   subject = the subject line, flat = subject + body (one line), scan = the product area (before the cross-sell block, noise removed), p = the parse so far
+//   (order_number, kind, store, appliance_item). Order of checks is the spec's (DELIVERY_APPLIANCE_ONLY_BUILD_BRIEF_v1.1 section A).
+function deliveryApplianceVerdict(subject, flat, scan, p) {
+  subject = String(subject || ''); flat = String(flat || ''); scan = String(scan || ''); p = p || {};
+  // 1. in-store receipt (subject only)
+  if (DEP.receiptSubject.some(re => re.test(subject))) return { verdict: 'not_appliance', why: 'in_store_receipt' };
+  // 3. an appliance word in the product area (which regex matched, not the label)
+  let best = null;
+  for (const [re, label, isAppliance] of DEP.items) {
+    if (!isAppliance) continue;
+    const m = re.exec(label === 'Range' ? scan.replace(/\brange\s+hoods?\b/gi, x => ' '.repeat(x.length)) : scan);
+    if (m && (!best || m.index < best.idx)) best = { idx: m.index, label };
+  }
+  let found = best ? { verdict: 'appliance', why: 'appliance_word:' + best.label } : null;
+  // 4. strong phrases
+  if (!found) { const sp = DEP.applianceStrong.find(re => re.test(flat)); if (sp) found = { verdict: 'appliance', why: 'appliance_phrase' }; else if (/\bappliance/i.test(subject) && /home\s*depot\s*pro/i.test(flat)) found = { verdict: 'appliance', why: 'appliance_phrase' }; }
+  // 5. appliance model number next to an appliance brand
+  if (!found) {
+    const brands = DEP.brands.map(b => ({ b, cs: DEP.caseSensitiveBrands.indexOf(b) >= 0 })).concat(DEP.verdictOnlyBrands.map(b => ({ b, cs: true })));
+    const prefixRe = new RegExp('^(?:' + DEP.applianceModelPrefixes.join('|') + ')');
+    const tokRe = /\b[A-Z][A-Z0-9-]{4,17}\b/g; let tm;
+    while (!found && (tm = tokRe.exec(scan))) {
+      const tok = tm[0];
+      if (!prefixRe.test(tok) || !/\d/.test(tok.slice(0, 6))) continue;
+      const near = scan.slice(Math.max(0, tm.index - 60), tm.index + tok.length + 60);
+      const hit = brands.find(x => new RegExp('(?:^|[^A-Za-z])' + x.b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z])', x.cs ? '' : 'i').test(near));
+      if (hit) found = { verdict: 'appliance', why: 'model_number:' + tok + ' (' + hit.b + ')' };
+    }
+  }
+  const walmart = /^walmart(\.com)?$/i.test(String(p.store || ''));
+  if (found) return found;
+  // 2. Walmart sender: not an appliance unless 3 / 4 / 5 said so (they did not)
+  if (walmart) return { verdict: 'not_appliance', why: 'walmart_not_appliance' };
+  // 5b. a product line is shown and nothing above found an appliance
+  let productLine = DEP.productLine.test(scan);
+  if (!productLine) {
+    const priceRe = /\$\s?\d/g; let pm;
+    while (!productLine && (pm = priceRe.exec(scan))) {
+      const pre = scan.slice(Math.max(0, pm.index - 30), pm.index);
+      if (/[A-Za-z]{3,}/.test(pre) && !/(?:sub-?total|total|tax|shipping|delivery|handling|fee|savings?|discount|tip|balance|paid|payment|charged?|due|credit|refund|cost|amount|price|coupon|rebate|free|off)\W*$/i.test(pre)) productLine = true;
+    }
+  }
+  if (productLine) return { verdict: 'not_appliance', why: 'product_named_not_appliance' };
+  // 6. a bare receipt (subject only)
+  if (/\breceipt\b/i.test(subject)) return { verdict: 'not_appliance', why: 'receipt' };
+  // 7. otherwise
+  const kind = String(p.kind || '');
+  if (String(p.order_number || '') || (kind && kind !== 'unknown' && kind !== 'not_delivery')) return { verdict: 'unsure', why: 'no_appliance_named' };
+  return { verdict: 'not_appliance', why: 'no_order_no_appliance' };
 }
 
 function deliveryParseMakeModel(scan, orderNo) {
