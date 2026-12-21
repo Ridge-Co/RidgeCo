@@ -48508,7 +48508,9 @@ async function deliveryEmailIntake(env, body) {
       let parkedId, status = 'Needs Review';
       if (row) {   // known order: keep its status, add the email to its notes, still tell Brett
         status = row.Status;
-        await updateRowVerified(env, 'Deliveries', row.ID, { Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, 'UNRECOGNISED EMAIL: ' + subject.slice(0, 120) + ' | ' + p.excerpt.slice(0, 200), recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) });
+        const parkUpd = { Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, (promoted ? 'Now an appliance (' + p.appliance_why + '). ' : '') + 'UNRECOGNISED EMAIL: ' + subject.slice(0, 120) + ' | ' + p.excerpt.slice(0, 200), recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) };
+        if (promoted) Object.assign(parkUpd, { Last_Event: p.kind, Last_Event_At: recvIso }, (!row.Item_Type && (p.appliance_item || p.item_type)) ? { Item_Type: p.appliance_item || p.item_type } : {});   // an unsure row that this email proves is an appliance stops being 'unsure' and works as an appliance row
+        await updateRowVerified(env, 'Deliveries', row.ID, parkUpd);
         parkedId = String(row.ID);
       } else {
         const add = await addRow(env, 'Deliveries', { Order_Number: p.order_number, Store: store, Item_Type: p.item_type, New_Make_Model: p.make_model, Delivery_Address: p.address, Expected_Date: p.expected_date, Expected_Window: p.expected_window,
