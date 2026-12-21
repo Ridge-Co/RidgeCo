@@ -31500,13 +31500,13 @@ function diCardStuck(row, ans, nowMs) {
 }
 
 // PURE — the helper's card set -> mirror rows. prev: the mirror rows already there (for Echo_Misses); log: diLogState of the answer log.
-// Returns { ok, rows, pending, skipped, warnings } or { ok:false, error }.
+// Returns { ok, rows, pending, pending_steps, skipped, warnings } or { ok:false, error }. pending_steps: cards whose page ticks the JSON lacks.
 function diMirrorMerge(prev, incoming, log, nowIso, opts) {
   if (!Array.isArray(incoming)) return { ok: false, error: 'cards must be a list' };
   if (incoming.length > DI_MAX_CARDS) return { ok: false, error: 'at most ' + DI_MAX_CARDS + ' cards (got ' + incoming.length + ')' };
   const lg = log || { answers: {}, ticks: {} };
   const before = new Map((prev || []).map(r => [String(r.ID || '').trim(), r]));
-  const rows = [], pending = [], skipped = [], warnings = [], seen = new Set();
+  const rows = [], pending = [], pendingSteps = [], skipped = [], warnings = [], seen = new Set();
   for (const c of incoming) {
     const id = String((c && c.id) || '').trim();
     if (!/^(TEST-)?D-\d{1,5}$/.test(id)) return { ok: false, error: 'every card needs an id like D-60 (got "' + id.slice(0, 20) + '")' };
