@@ -556,6 +556,7 @@ function pushButton(x){
   if(s==='pr_open'){
     if(!hasPr(x)) return '';
     if(mergeRequested(x)) return '<button type="button" class="btn" data-act="cancelmerge">Cancel merge</button>';
+    const ch=chainOf(x); if(ch) return '<button type="button" class="btn" disabled>Merge #'+h(ch.pr)+' first</button>';
     return '<button type="button" class="btn go" data-act="merge">Merge</button>';
   }
   if(s==='merged')return '<button type="button" class="btn primary" data-act="marklive">Mark live</button>';
