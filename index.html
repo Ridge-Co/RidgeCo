@@ -841,6 +841,7 @@ window.addEventListener('pageshow', function(e){
     <div id="asset-outlook-summary" style="color:var(--muted);font-size:13px;margin-bottom:8px"></div>
     <div id="asset-outlook-warnings"></div>
     <div id="asset-outlook-body"><div class="loading"><span class="spinner"></span>Loading...</div></div>
+    <div id="plate-review"></div>
     <details style="margin-top:16px;max-width:780px">
       <summary style="min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:17px;font-weight:600">Expected life numbers (yours to change)</summary>
       <div style="color:var(--muted);font-size:13px;margin-bottom:8px">These start as round numbers. Change them to match your rentals. The first number is when replacement could start, the second is when it should be done. Clear both boxes to go back to the starting value.</div>
@@ -2643,6 +2644,7 @@ function showPage(name, btn) {
   if (name === 'vendor-performance') { loadVendorPerformance(); }
   if (name === 'vendor-onboarding') { loadVendorOnboardingGaps(); }
   if (name === 'asset-outlook') { assetOutlookLoad(); }
+  if (name === 'asset-outlook' && window.plateReviewLoad) plateReviewLoad();   // Dec 21 2026: Plates to review
   if (name === 'messaging') { loadMessagingPage(); }
 }
 
@@ -13162,9 +13164,19 @@ function warrantyBannerHtml(stateName, data, woId) {
   return '<div role="status" style="background:#fdf2e2;border:1px solid var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:14px;color:#8a4b00;line-height:1.4">' +
     '<div style="font-weight:700">May be under warranty</div>' + lines + '<div style="margin-top:6px">Verify before a paid repair.</div></div>';
 }
+// Dec 21 2026 (plate reader): mounts the "Appliance plates" card (plate-reader.js) under the warranty notice. Kept out of openWODetail on purpose.
+function plateSlotMount(anchor, woId) {
+  try {
+    var ps = document.getElementById('plate-slot');
+    if (!ps) { ps = document.createElement('div'); ps.id = 'plate-slot'; anchor.parentNode.insertBefore(ps, anchor.nextSibling); }
+    if (window.plateSlotLoad) plateSlotLoad(woId);
+    else { ps.innerHTML = '<div role="alert" style="color:var(--danger);font-size:13px;margin-bottom:12px">The appliance plates card did not load (plate-reader.js). Reload the page.</div>'; hubReportFailure('plate_reader_script', 'plate-reader.js did not load'); }
+  } catch (eP) { hubReportFailure('plate_slot', String((eP && eP.message) || eP)); }
+}
 function loadWarrantyBanner(woId, isRetry) {
   var slot = document.getElementById('warranty-slot');
   if (!slot) return;
+  if (!isRetry) plateSlotMount(slot, woId);   // Dec 21 2026: the "Appliance plates" card sits right under the warranty notice
   slot.setAttribute('data-wo', String(woId));
   slot.innerHTML = warrantyBannerHtml('loading', {}, woId);
   var stale = function () { return slot.getAttribute('data-wo') !== String(woId) || !document.body.contains(slot); };   // another WO was opened meanwhile
@@ -20884,5 +20896,6 @@ function submitScheduleMoveOut() {
 })();
 </script>
 <script src="rc-draft.js" defer></script>
+<script src="plate-reader.js" defer></script>
 </body>
 </html>
