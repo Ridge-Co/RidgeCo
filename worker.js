@@ -24206,6 +24206,7 @@ async function processQuietHoursQueue(env) {
     const deliverTo = testMode ? testRecipient : row.Recipient_Phone;
     const _r = await mqSendQueuedRow(env, row, deliverTo, { Gate_Snapshot: gateSnapshot, Send_After: '' });
     const sent = _r.sent;
+    if (_r.skipped) { results.push({ id, sent: false, skipped: _r.skipped, gate_snapshot: gateSnapshot }); continue; }
     if (_r.claim_failed) { results.push({ id, sent: false, failed: false, claim_failed: true, error: _r.outcome.reason, gate_snapshot: gateSnapshot }); continue; }   // still pending: tried again next sweep
     if (row.Skip_If_Seen && String(row.Skip_If_Seen).startsWith('scope:')) await proposalStampSms(env, String(row.Skip_If_Seen).slice(6), sent ? 'sent' : 'failed');
     results.push({ id, sent, failed: !sent, gate_snapshot: gateSnapshot });
