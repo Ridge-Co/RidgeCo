@@ -547,7 +547,8 @@ function chipsOf(x){
 }
 function pushButton(x){
   const s=x._stage;
-  if(x._kind==='switch_on'&&s!=='done'&&s!=='live'&&s!=='dropped'&&s!=='snoozed') return '<button type="button" class="btn go" data-act="turnondone">Done</button>';
+  if(x._kind==='switch_on'&&s!=='done'&&s!=='live'&&s!=='dropped'&&s!=='snoozed') return (stepsOf(x).length&&!allDone(x))?'<button type="button" class="btn go" data-act="stepsdone">Done</button>':'';   // v4: no steps yet = no Done (Q2)
+  if(s==='blocked'&&onBrett(x)&&stepsOf(x).length&&!allDone(x)) return '<button type="button" class="btn go" data-act="stepsdone">Done</button>';
   if(s==='review')return '<button type="button" class="btn go" data-act="approve">Approve</button>';
   if(s==='approved')return '<button type="button" class="btn primary" data-act="buildnow">Build now</button>';
   if(s==='queued')return '<span class="flag amber" style="margin:0">Queued for the next build run</span>';
