@@ -298,7 +298,10 @@ const STAGE_LABEL={review:'Review',approved:'Approved',queued:'Queued',building:
 // What kind of item it is, in plain words. Kind is blank on old rows, which means "proposal" (see kindOf for the PR fallback).
 const KIND_LABEL={proposal:'Proposal',brief:'Approved brief (not built)',plan:'Plan waiting on your OK',pr:'Built — waiting to merge',switch_on:'Merged but not switched on',branch:'Branch without a PR'};
 const TABS=[['needs','Needs you'],['proposals','Proposals'],['progress','In progress'],['done','Done']];
-const NEED_GROUPS=[['merge','Merge','Built and waiting for you to merge.'],['turnon','Turn on','Merged, but still switched off or waiting on a step only you can do.'],['decide','Decide','Stuck, blocked on you, or a merge that did not go through.'],['approve','Approve','Proposals, briefs and plans waiting for your OK.']];
+// Build Queue v4 (Dec 21 2026): "Clear these" comes first: Decision Inbox cards plus every Turn on, blocked-on-you and plan item, with their steps.
+const NEED_GROUPS=[['clear','Clear these','Decisions and leftover steps only you can do. Tick several, then Done or Answer Yes.'],['merge','Merge','Built and waiting for you to merge.'],['decide','Decide','Stuck, or a merge that did not go through.'],['approve','Approve','Proposals and briefs waiting for your OK.']];
+const BUSINESSES=['RidgeCo Hub','RidgeCo Marketing & Sales','Timbercloth & Iron','Cabin','Your AI System','New Ventures'];
+const IMPACTS=['Safety & Fixes','Operations','Revenue','Saves You Time','Cost'];
 function report(where,e){ try{ if(typeof window.hubReportFailure==='function') window.hubReportFailure('proposals:'+where,String((e&&e.message)||e)); }catch(e2){ console.error('could not report',where,e2); } }
 function store(key,val){ try{ if(val===undefined) return localStorage.getItem(key)||''; localStorage.setItem(key,val); return val; }catch(e){ console.warn('This browser is not saving settings for this page ('+key+').'); return ''; } }
 let TOKEN=store(AUTH_KEY);
