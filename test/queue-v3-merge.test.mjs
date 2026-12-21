@@ -80,11 +80,11 @@ ok(p.ok || p.noop, 'clearing a tap that is not there is harmless');
   let ghCalls = 0;
   const helpers = { json: (o, s) => ({ status: s || 200, body: o }), isMissingTabError: () => false, OPS_QUEUE_TAB: 'Q', cleanPrNumber: L.cleanPrNumber, ghPublicJson: async () => { ghCalls++; return []; },
     sheetsRequest: async () => ({ values: [COLS, ...rows.map(r => COLS.map(c => r[c] || ''))] }) };
-  const pre = ['QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS'].map(grabConst).join('\n') + ['isSnoozed', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo'].map(grab).join('\n');
+  const pre = ['QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS'].map(grabConst).join('\n') + ['isSnoozed', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queuePhaseInfo', 'queueChainHints'].map(grab).join('\n');   // v4 (Dec 21 2026): chain hints
   const read = new Function(...Object.keys(helpers), pre + '\n' + grab('opsQueueRead') + '\nreturn opsQueueRead;')(...Object.values(helpers));
   const r = (await read({}, { searchParams: new URLSearchParams('merge_requested=1') })).body;
   ok(r.ok && r.count === 2 && r.queue.map(x => x.ID).join() === '71,70', 'only tapped rows, oldest tap first');
-  eq(Object.keys(r.queue[0]), ['ID', 'Title', 'Plain_Impact', 'Kind', 'Risk_Class', 'Risk_Reason', 'PR_Number', 'Merge_Requested_At', 'Merge_Result', 'PR_Verdict', 'stage', 'risk_checked'], 'the agreed small field list');
+  eq(Object.keys(r.queue[0]), ['ID', 'Title', 'Plain_Impact', 'Kind', 'Risk_Class', 'Risk_Reason', 'PR_Number', 'Merge_Requested_At', 'Merge_Result', 'PR_Verdict', 'stage', 'risk_checked', 'Merge_After', 'chain_after', 'chain_why'], 'the agreed small field list (Build Queue v4, Dec 21 2026: + Merge_After and the worked-out chain)');
   ok(JSON.stringify(r).length < 1500, 'payload stays small (' + JSON.stringify(r).length + ' bytes for 63 rows in the sheet)');
   ok(r.queue[0].stage === 'pr_open' && r.queue[0].risk_checked === false, 'stage and risk_checked are present');
   const none = (await read({}, { searchParams: new URLSearchParams('merge_requested=1') })); rows.splice(60, 2);

@@ -540,6 +540,7 @@ const _hubWorkerCore = {
             '/owner-by-pin',          // ownerByPin -> pinLookup: same PIN_Lockout write path as /tenant-by-pin
             '/vendor-by-pin',         // vendorByPin -> pinLookup: same PIN_Lockout write path as /tenant-by-pin
             '/owner-onboard/invites', // returns live single-use owner-onboarding invite links (tokens) — a read-only token must not be able to mint access
+            '/decision-inbox/cards',  // Build Queue v4 (Dec 21 2026): card text can name money, QuickBooks, people and logins; only Brett's page reads it
           ];
           const _prodRoOk = !!env.HUB_PROD_RO_TOKEN && _tok === env.HUB_PROD_RO_TOKEN && request.method === 'GET' && !HUB_PROD_RO_EXCLUDE_PATHS.includes(path);
           // Narrow WRITE-CAPABLE token for safe, allow-listed production writes (Sep 22 2026,
@@ -561,7 +562,7 @@ const _hubWorkerCore = {
           // Fully inert unless env.HUB_PROD_WRITE_TOKEN is set, so deploying this has zero effect
           // until the secret is set on both production maintenance-hub AND the gh-broker Worker
           // (Brett only — no session can set a Cloudflare secret).
-          const HUB_PROD_WRITE_PATHS = ['/admin/backfill-scope-wo-vendor', '/admin/ensure-receipts-payment-source', '/admin/gemini-context-update', '/admin/set-alert-flags', '/agent-write', '/admin/backfill-receipt-attachments', '/admin/backfill-approval-stage', '/portal-access/backfill', '/admin/fi-premier-repair', '/admin/fi-originals-bridge', '/admin/backfill-premier-wo', '/failure/update', '/ops-queue-stage', '/ops-queue/risk-check', '/receipt-recon/scan', '/tasks/agent/add', '/tasks/agent/update', '/tasks/agent/import-keep', '/tasks/agent/import-google-status'];
+          const HUB_PROD_WRITE_PATHS = ['/admin/backfill-scope-wo-vendor', '/admin/ensure-receipts-payment-source', '/admin/gemini-context-update', '/admin/set-alert-flags', '/agent-write', '/admin/backfill-receipt-attachments', '/admin/backfill-approval-stage', '/portal-access/backfill', '/admin/fi-premier-repair', '/admin/fi-originals-bridge', '/admin/backfill-premier-wo', '/failure/update', '/ops-queue-stage', '/ops-queue/risk-check', '/decision-inbox/mirror', '/receipt-recon/scan', '/tasks/agent/add', '/tasks/agent/update', '/tasks/agent/import-keep', '/tasks/agent/import-google-status'];
           const _prodWriteOk = !!env.HUB_PROD_WRITE_TOKEN && _tok === env.HUB_PROD_WRITE_TOKEN && request.method === 'POST' && HUB_PROD_WRITE_PATHS.includes(path);
           // Narrow QUICKBOOKS-QUERY-ONLY token (Sep 23 2026) — separate from HUB_PROD_WRITE_TOKEN
           // above on purpose: HUB_PROD_WRITE_TOKEN's own allow-list is explicitly barred from ever
@@ -785,6 +786,7 @@ const _hubWorkerCore = {
         if (path === '/vendor-onboarding-status') return await vendorOnboardingStatus(env, url);
         if (path === '/vendor-onboarding-gaps') return await vendorOnboardingGaps(env);
         if (path === '/ops-queue')              return await opsQueueRead(env, url);
+        if (path === '/decision-inbox/cards')   return await diCardsRead(env);   // Build Queue v4: admin only (excluded from the prod read-only token)
         if (path === '/owner-summary/list')     return await ownerSummaryList(env, url);   // queue #122: admin only
         if (path === '/receipt-queue')          return await listReceiptQueue(env, url);
         if (path === '/receipt-recon/queue')    return await listReceiptReconQueue(env, url);
@@ -1267,10 +1269,12 @@ const _hubWorkerCore = {
         if (path === '/ops-queue-prepare')        return await opsQueuePrepare(env, body);
         if (path === '/ops-queue-status')         return await opsQueueStatus(env, body);
         if (path === '/ops-queue-stage')          return await opsQueueStage(env, body, { actor: queueActorOf(env, request.headers.get('X-Auth-Token')) });
+        if (path === '/decision-inbox/mirror')    return await diMirrorWrite(env, body);   // Build Queue v4: the hourly merge helper (HUB_PROD_WRITE_PATHS) or the admin secret
+        if (path === '/decision-inbox/answer')    return await diAnswerWrite(env, body);   // Build Queue v4: the page only (admin secret)
         if (path === '/ops-queue/risk-check')     return await opsQueueRiskCheck(env, body);
         if (path === '/ops-queue/start-build')    return await opsQueueStartBuild(env, body);
         if (path === '/ops-queue/scout-submit')   return await opsQueueScoutSubmit(env, body);
-        if (path === '/ops-queue/sync')           return await opsQueueSync(env, body, { ignoreSuppliedPrs: !!env.OPS_QUEUE_TOKEN && request.headers.get('X-Auth-Token') === env.OPS_QUEUE_TOKEN });
+        if (path === '/ops-queue/sync')           return await opsQueueSync(env, body, { ignoreSuppliedPrs: !!env.OPS_QUEUE_TOKEN && request.headers.get('X-Auth-Token') === env.OPS_QUEUE_TOKEN, orphans: true });
         if (path === '/ops-review')               return await opsReviewRun(env, body);
         if (path === '/selftest')                 return await selftestRunEndpoint(env, body);
         if (path === '/invoice-review/approve')   return await approveInvoiceReview(env, body);
@@ -26672,7 +26676,7 @@ const SCHED_PF_WHAT = {
   council_drain_fri: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
   hub_impr_thu: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
   activity_flush: 'writes the Hub actions waiting in the Activity Log buffer (who, which action, which record, worked or not; never values) to the Activity_Log tab in one batch, reads them back, and only then clears the buffer',
-  queue_sync: 'checks the pull request behind every build in flight and moves the queue row on (PR open, merged, live once the Hub has deployed); files a Needs Attention row if a merge has no deploy after 30 minutes',
+  queue_sync: 'checks the pull request behind every build in flight and moves the queue row on (PR open, merged, live once the Hub has deployed); files a Needs Attention row if a merge has no deploy after 30 minutes; once an hour gives any open pull request with no queue row a row of its own',
   hub_impr_daily: 'checks which Hub Improvements items were built (queue item done / PR merged) so Google Tasks can be completed; reports anything stuck',
   str_cleaning: 'Milam Ridge cleaning scheduler: reads bookings, offers open turnovers to the cleaner queue, updates the cleaning calendar, alerts Brett (idle until STR_ENGINE_ENABLED is TRUE)',
   str_digest_mon: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
@@ -29346,7 +29350,10 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   'Filed_By',
   // How_Line (Dec 18 2026, Build Queue card line 2): one plain sentence, 200 characters at most: what gets built, how it works, and any blocker.
   // Blank = "How: not worked out yet" on the card. Never invented: a writer that cannot tell says "Not worked out yet: <what is missing>".
-  'How_Line'];
+  'How_Line',
+  // Build Queue v4 (Dec 21 2026), additive, no backfill needed: Steps = JSON list [{text, check, key}] written only by the steps writer (ticks live in
+  // Queue_Step_Ticks), Merge_After = the open PR this PR must wait for, Business / Impact_Area = Brett's groups (QUEUE_BUSINESSES / QUEUE_IMPACT_AREAS).
+  'Steps', 'Merge_After', 'Business', 'Impact_Area'];
 // The how-line is cut to 200 characters by every writer (the stage route refuses longer text instead). Writers inline the rule because the unit tests
 // lift single functions out of this file. A "Fix:" row from the Failures ledger says the cause is not known yet: its fixer (the row's First_Step) opens the
 // Needs Attention item, finds the cause and fixes it with a test, so nothing more can honestly be said when the row is filed.
@@ -29374,6 +29381,9 @@ async function opsApprove(env, body) {
   const items = Array.isArray(body && body.items) ? body.items : [];
   if (!items.length) return json({ error: 'items required' }, 400);
   if (items.length > 20) return json({ error: 'too many at once (max 20)' }, 400);
+  for (const it of items) for (const tk of ['business', 'impact_area']) {   // Build Queue v4: the fixed group lists
+    if (it && it[tk] !== undefined && it[tk] !== null && it[tk] !== '') { const tc = queueTagCanon(tk, it[tk]); if (!tc.ok) return json({ error: tc.error }, 400); }
+  }
   await ensureTab(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
   await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
   const now = new Date().toISOString(); let queued = 0, promoted = 0, already = 0;
@@ -29413,6 +29423,7 @@ async function opsApprove(env, body) {
       First_Step: String(it.action || it.first_step || '').slice(0, 500),
       Review_TS: String((body && body.review_ts) || ''), Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'),
       Risk_Class: riskClass, How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+      ...((it.business || it.impact_area) ? queueTagFields(it) : {}),
     });
     queued++;
   }
@@ -29430,6 +29441,7 @@ async function opsQueueRead(env, url) {
   // whether it is stuck (building over 24h, PR open over 72h) and the hours since its stage last changed. Nothing is written here.
   const _qNow = Date.now();
   rows.forEach(r => { const si = queueStuckInfo(r, _qNow); r.stage = si.stage; r.stuck = si.stuck; r.stage_hours = si.hours; r.risk_checked = false; });
+  const _allRows = rows;   // Build Queue v4: chain hints look at every open PR, even when the answer is filtered (queueChainHints, only on the two reads that use it)
   // Queue v3 (C): ?merge_requested=1 is the merge helper's hourly look: ONLY rows Brett has tapped Merge on, oldest tap first, a few fields each (small on purpose).
   const _mergeOnly = !!(url && url.searchParams && url.searchParams.get('merge_requested') === '1');
   if (_mergeOnly) rows = rows.filter(r => String(r.Merge_Requested_At || '').trim()).sort((a, b) => String(a.Merge_Requested_At).localeCompare(String(b.Merge_Requested_At)));
@@ -29448,7 +29460,9 @@ async function opsQueueRead(env, url) {
     _stamped.forEach(r => { const cur = heads[String(cleanPrNumber(r.PR_Number))]; r.risk_checked = !!cur && cur === String(r.Risk_Checked_Head).trim(); });
   }
   if (_mergeOnly) {
-    const queue = rows.map(r => ({ ID: r.ID, Title: r.Title, Plain_Impact: r.Plain_Impact || '', Kind: r.Kind || '', Risk_Class: r.Risk_Class || '', Risk_Reason: r.Risk_Reason || '', PR_Number: r.PR_Number || '', Merge_Requested_At: r.Merge_Requested_At, Merge_Result: r.Merge_Result || '', PR_Verdict: r.PR_Verdict || '', stage: r.stage, risk_checked: r.risk_checked }));
+    const _chain = queueChainHints(_allRows);
+    const queue = rows.map(r => ({ ID: r.ID, Title: r.Title, Plain_Impact: r.Plain_Impact || '', Kind: r.Kind || '', Risk_Class: r.Risk_Class || '', Risk_Reason: r.Risk_Reason || '', PR_Number: r.PR_Number || '', Merge_Requested_At: r.Merge_Requested_At, Merge_Result: r.Merge_Result || '', PR_Verdict: r.PR_Verdict || '', stage: r.stage, risk_checked: r.risk_checked,
+      Merge_After: r.Merge_After || '', chain_after: _chain[r.ID] ? _chain[r.ID].after : '', chain_why: _chain[r.ID] ? _chain[r.ID].why : '' }));   // v4: the helper follows chain_after, not tap time
     return json({ ok: true, merge_requested: true, count: queue.length, queue });
   }
   // Queue #64 Phase 0 (Dec 19 2026): the full read is 600 KB+ because every row carries its whole Build_Brief (up to 45,000 characters). A caller that only needs
@@ -29466,6 +29480,24 @@ async function opsQueueRead(env, url) {
     const byId = new Map(rows.map(r => [String(r.ID).trim(), r]));
     const got = want.filter(s => byId.has(s)).map(s => byId.get(s));
     return json({ ok: true, ids: true, count: got.length, truncated: false, missing_ids: want.filter(s => !byId.has(s)), queue: _slim(got) });
+  }
+  // Build Queue v4 (Dec 21 2026): ?view=page is the Build Queue page's read. Every row that is not finished, plus finished rows from the last 30 days,
+  // never a Build_Brief (Build_Brief_Chars instead), each open PR with its chain_after, each row's steps with their ticks. left_out = finished rows
+  // older than 30 days that were not sent (the page shows the count). The old ?all=1 read sent the newest 400 of everything, so queue #64 vanished.
+  if (_qs && _qs.get('view') === 'page') {
+    const pg = queuePageRows(rows, _qNow), _chain = queueChainHints(rows);
+    let ticks = [], ticksError = '';
+    try { ticks = await queueLogRead(env, QUEUE_TICKS_TAB); } catch (e) { ticksError = 'step ticks could not be read (' + String((e && e.message) || e).slice(0, 150) + '); ticked steps may show unticked'; }
+    const byRow = {};
+    for (const t of ticks) (byRow[String(t.Queue_ID)] = byRow[String(t.Queue_ID)] || []).push(t);
+    const q = pg.rows.map(r => {
+      const o = Object.assign({}, r); o.Build_Brief_Chars = String(r.Build_Brief || '').length; delete o.Build_Brief;
+      const h = _chain[r.ID]; o.chain_after = h ? h.after : ''; o.chain_why = h ? h.why : '';
+      const sp = queueStepsParse(r.Steps), ws = queueStepsWithTicks(sp.steps, byRow[String(r.ID)] || []);
+      o.steps = ws.steps; o.steps_all_done = ws.all_done; o.steps_error = sp.ok ? '' : sp.error;
+      return o;
+    });
+    return json({ ok: true, view: 'page', count: q.length, left_out: pg.left_out, truncated: false, ticks_error: ticksError, queue: q });
   }
   // ?all=1 → every row incl. done/dropped (capped 200), so proposals.html can flag a proposal
   // that's already been queued or built instead of re-offering it as fresh. Same read-only data
@@ -29912,6 +29944,9 @@ function validateScoutSubmitItems(items) {
     const k = String((it && it.kind) || '').toLowerCase();
     if (k && !['proposal', 'brief', 'plan', 'pr'].includes(k)) return { ok: false, error: 'kind must be proposal, brief, plan or pr' };
     if (k === 'pr' && !cleanPrNumber(it.pr_number)) return { ok: false, error: 'kind pr needs pr_number (a positive integer)' };
+    for (const tk of ['business', 'impact_area']) {   // Build Queue v4: blank is fine (Untagged); anything off the fixed list is refused with the list
+      if (it && it[tk] !== undefined && it[tk] !== null && it[tk] !== '') { const tc = queueTagCanon(tk, it[tk]); if (!tc.ok) return { ok: false, error: tc.error }; }
+    }
   }
   return { ok: true };
 }
@@ -29945,6 +29980,7 @@ function buildScoutQueueRow(it, now, reviewTs) {
     How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     // Queue v3 (C): a written brief or a plan waiting on Brett lands at review with its Kind and where the brief lives (shown nowhere yet). Never approved.
     ...(['brief', 'plan'].includes(String(it.kind || '').toLowerCase()) ? { Kind: String(it.kind).toLowerCase(), Plain_Impact: String(it.plain_impact || '').slice(0, 400), Brief_Path: String(it.brief_path || '').trim().slice(0, 300) } : {}),
+    ...((it.business || it.impact_area) ? queueTagFields(it) : {}),   // Build Queue v4
   };
 }
 
@@ -29959,7 +29995,17 @@ function buildPrQueueRow(it, now, reviewTs) {
     Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
     Approved_By: '', Filed_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
     Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '', How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    ...((it.business || it.impact_area) ? queueTagFields(it) : {}),   // Build Queue v4
   };
+}
+
+// PURE — Build Queue v4: { Business, Impact_Area } cells for a filed item (only values on the fixed lists; validation already refused the rest).
+function queueTagFields(it) {
+  const o = {};
+  const b = queueTagCanon('business', it && it.business), i = queueTagCanon('impact_area', it && it.impact_area);
+  if (b.ok && b.value) o.Business = b.value;
+  if (i.ok && i.value) o.Impact_Area = i.value;
+  return o;
 }
 
 // PURE — Queue v3 (C): is this PR already in the queue? Any row in any stage with the same PR_Number, or a "queue #N" in the PR's title / body that names an existing row.
@@ -30577,6 +30623,28 @@ async function opsQueueSync(env, body, opts) {
       if (/HTTP (403|429)/.test(_msg)) rateLimited.push({ id: r.ID, error: _msg }); else errors.push({ id: r.ID, error: _msg });
     }
   }
+  // Build Queue v4 (Dec 21 2026): an open PR into main that no queue row knows about gets a Kind=pr row (stage pr_open, not checked, never approved),
+  // so nothing waiting on Brett is invisible (#799 had no row). Only when the caller asks (opts.orphans: the page's sync and the scheduler tick, the
+  // tick at most once an hour). Uses the page's own GitHub list when it came with base branches; otherwise one Worker read. Never on a TEST- sync.
+  const filedOrphans = [];
+  const _orphanDue = !_pref && !!(opts && opts.orphans === true) && (!opts.tick || new Date(_nowMs).getUTCMinutes() < 15);
+  if (_orphanDue) {
+    try {
+      let openPrs = (supplied.length && supplied.every(p => p.base !== undefined)) ? supplied.filter(p => p.state === 'open') : null;
+      if (!openPrs) { ghTried++; openPrs = await ghPublicJson('/pulls?state=open&base=main&per_page=100', env); }
+      const orphans = queueOrphanPrItems(Array.isArray(openPrs) ? openPrs : [], rows).slice(0, 10);
+      const _oNow = new Date().toISOString();
+      for (const it of orphans) {
+        const res = await addRow(env, OPS_QUEUE_TAB, buildPrQueueRow(it, _oNow, _oNow));
+        if (res && typeof res.status === 'number' && res.status >= 400) throw new Error('the queue row for open PR #' + it.pr_number + ' could not be saved (HTTP ' + res.status + ')');
+        filedOrphans.push(Number(it.pr_number));
+        rows.push({ ID: 'orphan-' + it.pr_number, PR_Number: String(it.pr_number) });
+      }
+    } catch (e) {
+      const _m = String((e && e.message) || e);
+      if (/HTTP (403|429)/.test(_m)) rateLimited.push({ id: 'orphan_prs', error: _m }); else errors.push({ id: 'orphan_prs', error: 'filing open PRs that have no queue row: ' + _m });
+    }
+  }
   // Nov 19 2026: GitHub REJECTED the Hub's token (HTTP 401). ghPublicJson already carried on without it, so the pass worked; this files the ONE calm P2 that
   // says so and shows what the Worker holds (never the value). The row is capped at 400 characters by the ledger, so the diagnosis comes first and the fix last.
   if (_ghTok.pending) {
@@ -30596,7 +30664,7 @@ async function opsQueueSync(env, body, opts) {
         + ' GitHub said: ' + String((rateLimited[0] && rateLimited[0].error) || '').replace(/^GitHub \S+ → /, '').replace(/ \(GitHub rate-limits[^)]*\)/, '').slice(0, 110) });
     if (!rep || rep.ok !== true) errors.push({ id: '', error: 'could not file the GitHub-blocked failure row: ' + ((rep && rep.error) || (rep && rep.dropped ? 'rate-capped' : 'unknown')) });
   }
-  return json({ ok: errors.length === 0, checked: inflight.length, changed, errors, remaining: _more, stuck, deploy_missing: deployMissing, rate_limited: rateLimited });
+  return json({ ok: errors.length === 0, checked: inflight.length, changed, errors, remaining: _more, stuck, deploy_missing: deployMissing, rate_limited: rateLimited, filed_orphan_prs: filedOrphans });
 }
 
 // ══ QUEUE v2 (Nov 16 2026) ═══════════════════════════════════════════════════════════════════════════════════════
@@ -30620,7 +30688,8 @@ const QUEUE_BULK_MAX = 40;
 // Queue v3: kind / plain_impact / merge_result / pr_verdict / overlap_verdict can be written by the queue and broker tokens too (they report back what
 // they found); merge_requested is Brett's tap and nobody else's.
 const QUEUE_KINDS = ['proposal', 'brief', 'plan', 'pr', 'switch_on', 'branch'];
-const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how'];   // how (Dec 18 2026): any caller, like plain_impact
+const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how',
+  'business', 'impact_area', 'steps', 'step_index', 'done', 'step_note', 'merge_after'];   // how (Dec 18 2026) and the v4 fields (Dec 21 2026): any caller (filers tag, the steps writer writes, the verifier reopens)
 const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
 const QUEUE_BLOCKED_ON = ['brett', 'build', 'external'];
 // A token (build session) may only move rows that Brett already approved, and never into review / snoozed / dropped: those are his calls.
@@ -30848,9 +30917,201 @@ function queueResolveRisk(label, item) {
   return { risk: 'GATED', reason: '' };
 }
 
+// ══ BUILD QUEUE v4 (Dec 21 2026): "Clear these" ════════════════════════════════════════════════════════════════════
+// WHY (Brett, Dec 21): one place on the Build Queue where he clears every decision, leftover step and merge waiting on him, several at a
+// time, grouped by business. Brief: Project doc claude/build-queue-v4-clear-these-context-pack-dec21.md (approved Dec 21 10:44 ET).
+// WHAT (this Worker half): four additive columns on Ops_Build_Queue (Steps, Merge_After, Business, Impact_Area); step ticks as rows APPENDED
+// to Queue_Step_Ticks (an append never overwrites another append, so the page and the overnight verifier ticking the same item at the same
+// moment both survive; the Steps cell itself only holds the list and is written only by the steps writer); GET /ops-queue?view=page (every
+// active row + rows finished in the last 30 days, no briefs, left_out says what was not sent); the Decision Inbox mirror further down; and
+// orphan-PR filing in the sync. Every function marked PURE is pinned by test/queue-v4.test.mjs. The tag lists are fixed (Brett's Q6).
+const QUEUE_BUSINESSES = ['RidgeCo Hub', 'RidgeCo Marketing & Sales', 'Timbercloth & Iron', 'Cabin', 'Your AI System', 'New Ventures'];
+const QUEUE_IMPACT_AREAS = ['Safety & Fixes', 'Operations', 'Revenue', 'Saves You Time', 'Cost'];
+const QUEUE_STEPS_MAX = 20;
+const QUEUE_PAGE_DONE_DAYS = 30;
+const QUEUE_TICKS_TAB = 'Queue_Step_Ticks';
+const QUEUE_TICKS_COLS = ['Tick_Id', 'Queue_ID', 'Step_Key', 'Done', 'At', 'By', 'Note'];
+
+// PURE — canonical Business / Impact_Area value. Blank stays blank (the page shows it under "Untagged", never hidden). Case and "and"/"&" are
+// forgiven; anything else is refused with the list, so a filer finds out at once instead of a row landing in a group nobody opens.
+function queueTagCanon(which, value) {
+  const list = which === 'business' ? QUEUE_BUSINESSES : QUEUE_IMPACT_AREAS;
+  if (value === undefined || value === null) return { ok: true, value: '' };
+  if (typeof value !== 'string') return { ok: false, error: which + ' must be text' };
+  const v = value.replace(/\s+/g, ' ').trim();
+  if (!v) return { ok: true, value: '' };
+  const k = (s) => s.toLowerCase().replace(/\s+and\s+/g, ' & ');
+  const hit = list.find(x => k(x) === k(v));
+  return hit ? { ok: true, value: hit } : { ok: false, error: which + ' "' + v.slice(0, 40) + '" is not one of: ' + list.join(', ') };
+}
+
+// PURE — a short stable key for a step (FNV-1a of its words, case and spaces ignored), so a tick follows its step when the list is rewritten or reordered.
+function queueStepKey(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return ('0000000' + h.toString(16)).slice(-8);
+}
+
+// PURE — the Steps cell as a list. A cell that is not a JSON list is reported (ok:false), never silently treated as "no steps" by a writer.
+function queueStepsParse(cell) {
+  const s = String(cell == null ? '' : cell).trim();
+  if (!s) return { ok: true, steps: [] };
+  let a;
+  try { a = JSON.parse(s); } catch (e) { return { ok: false, steps: [], error: 'the Steps cell is not valid JSON' }; }
+  if (!Array.isArray(a)) return { ok: false, steps: [], error: 'the Steps cell is not a list' };
+  return { ok: true, steps: a.filter(x => x && typeof x === 'object' && typeof x.text === 'string').map(x => Object.assign({}, x, { key: x.key || queueStepKey(x.text) })) };
+}
+
+// PURE — a whole new step list from the overnight steps writer: [{ text, check }] (or plain strings) -> [{ text, check, key }]. Done state is never
+// in the list (it lives in the tick log), so a rewrite can neither undo nor fake a tick. check = how Claude verifies the step, or "you confirm"
+// when it cannot (the default, said honestly).
+function queueStepsNormalize(list) {
+  if (!Array.isArray(list)) return { ok: false, error: 'steps must be a list of { text, check }' };
+  if (list.length > QUEUE_STEPS_MAX) return { ok: false, error: 'at most ' + QUEUE_STEPS_MAX + ' steps (got ' + list.length + ')' };
+  const out = [], keys = {};
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    const text = typeof it === 'string' ? it : (it && typeof it === 'object' ? it.text : undefined);
+    if (typeof text !== 'string' || !text.trim()) return { ok: false, error: 'step ' + (i + 1) + ' needs text' };
+    const t = text.replace(/\s+/g, ' ').trim();
+    if (t.length > 300) return { ok: false, error: 'step ' + (i + 1) + ' is ' + t.length + ' characters; keep each step to 300 or fewer' };
+    const key = queueStepKey(t);
+    if (keys[key] !== undefined) return { ok: false, error: 'step ' + (i + 1) + ' repeats step ' + (keys[key] + 1) };
+    keys[key] = i;
+    const ck = String((it && typeof it === 'object' && it.check) || '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'you confirm';
+    out.push({ text: t, check: ck, key });
+  }
+  return { ok: true, steps: out };
+}
+
+// PURE — the steps with their ticks applied: the LAST tick per key wins (ticks in append order). A step with no tick keeps a done flag that
+// came with it (a carried-out decision card the session already marked). Returns { steps:[{text,check,key,done,done_at,done_by,note}], all_done }.
+function queueStepsWithTicks(steps, ticks) {
+  const last = {};
+  for (const t of ticks || []) if (t && t.Step_Key) last[String(t.Step_Key)] = t;
+  const out = (steps || []).map(s => {
+    const key = s.key || queueStepKey(s.text), t = last[key];
+    const done = t ? String(t.Done).toUpperCase() === 'TRUE' : s.done === true;
+    return { text: s.text, check: s.check || 'you confirm', key, done,
+      done_at: done ? String(t ? t.At || '' : s.done_at || '') : '', done_by: done ? String(t ? t.By || '' : s.done_by || '') : '', note: (!done && t) ? String(t.Note || '') : '' };
+  });
+  return { steps: out, all_done: out.length > 0 && out.every(s => s.done) };
+}
+
+// PURE — the ticks to append for one tick request on steps that already carry their state (queueStepsWithTicks). index = a step number or "all"
+// (done only). A reopen carries a one-line note ("Not on yet: the Config flag still reads FALSE") that the card shows under the step.
+// Returns { ok, ticks:[{ key, done, note }], all_done } or { ok:false, status, error }. Nothing to change = ticks [].
+function queueStepTick(steps, index, done, note) {
+  const s = steps || [];
+  if (!s.length) return { ok: false, status: 409, error: 'this item has no steps yet (they are being written), so there is nothing to tick' };
+  if (typeof done !== 'boolean') return { ok: false, status: 400, error: 'done must be true or false' };
+  if (index === 'all') { if (done !== true) return { ok: false, status: 400, error: 'step_index "all" can only mark steps done' }; }
+  else if (!Number.isInteger(index) || index < 0 || index >= s.length) return { ok: false, status: 400, error: 'step_index must be a whole number from 0 to ' + (s.length - 1) + ', or "all"' };
+  const nt = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const ticks = [];
+  for (const i of (index === 'all' ? s.map((_, j) => j) : [index])) {
+    const st = s[i];
+    if (done) { if (!st.done) ticks.push({ key: st.key, done: true, note: '' }); }
+    else if (st.done || (nt && st.note !== nt)) ticks.push({ key: st.key, done: false, note: nt });
+  }
+  const after = s.map(x => { const t = ticks.find(y => y.key === x.key); return t ? t.done : x.done; });
+  return { ok: true, ticks, all_done: after.every(Boolean) };
+}
+
+// PURE — sheet values (header row first) -> objects, every row kept.
+function queueValuesToObjects(v) {
+  if (!v || v.length < 2) return [];
+  const hs = v[0];
+  return v.slice(1).map(r => { const o = {}; hs.forEach((hh, i) => o[hh] = (r[i] !== undefined) ? r[i] : ''); return o; });
+}
+
+// PURE — "queue #64 Phase 1 of 4" -> { key:'64', n:1, m:4 }.
+function queuePhaseInfo(title) {
+  const m = /queue\s*#\s*(\d+)\s+phase\s+(\d+)\s+of\s+(\d+)/i.exec(String(title || ''));
+  return m ? { key: m[1], n: Number(m[2]), m: Number(m[3]) } : null;
+}
+
+// PURE — which open PR each open-PR row must wait for. A stored Merge_After wins while that PR is still open (set at tap time or by the merge
+// helper's trial merge); otherwise the nearest earlier open phase of the same queue item. A PR that already merged frees the next one.
+// rows need .stage (opsQueueRead works it out). Returns { rowId: { after: '790', why } }.
+function queueChainHints(rows) {
+  const open = (rows || []).filter(r => r && r.stage === 'pr_open' && cleanPrNumber(r.PR_Number));
+  const openPrs = new Set(open.map(r => cleanPrNumber(r.PR_Number)));
+  const out = {};
+  for (const r of open) {
+    const own = cleanPrNumber(r.PR_Number);
+    const stored = cleanPrNumber(r.Merge_After);
+    if (stored && stored !== own && openPrs.has(stored)) { out[r.ID] = { after: stored, why: 'merge #' + stored + ' first (found by a trial merge)' }; continue; }
+    const p = queuePhaseInfo(r.Title);
+    if (!p) continue;
+    const earlier = open.map(o => ({ o, q: queuePhaseInfo(o.Title) }))
+      .filter(x => x.q && x.q.key === p.key && x.q.n < p.n && cleanPrNumber(x.o.PR_Number) !== own)
+      .sort((a, b) => b.q.n - a.q.n)[0];
+    if (earlier) out[r.ID] = { after: cleanPrNumber(earlier.o.PR_Number), why: 'merge #' + cleanPrNumber(earlier.o.PR_Number) + ' first (Phase ' + earlier.q.n + ' of ' + p.m + ')' };
+  }
+  return out;
+}
+
+// PURE — GET /ops-queue?view=page: every row that is not finished, plus finished rows (done / live / merged / dropped) whose last change was in the
+// last 30 days, newest first. Replaces the page's "newest 400 of everything" read, which hid old open rows (queue #64 was past the cut).
+// Returns { rows, left_out } so the page can say how many finished rows it is not showing.
+function queuePageRows(rows, nowMs) {
+  const cut = nowMs - QUEUE_PAGE_DONE_DAYS * 86400000;
+  const keep = [];
+  let left = 0;
+  for (const r of rows || []) {
+    const finished = ['done', 'live', 'merged', 'dropped'].includes(r.stage);
+    if (!finished) { keep.push(r); continue; }
+    const t = [r.Stage_Updated, r.Build_Updated, r.Timestamp].map(x => Date.parse(String(x || ''))).find(x => Number.isFinite(x));
+    if (Number.isFinite(t) && t >= cut) keep.push(r); else left++;
+  }
+  return { rows: keep.reverse(), left_out: left };
+}
+
+// PURE — open PRs into main that no queue row knows about (by PR number, or a "queue #N" that names an existing row). Each becomes a Kind=pr row
+// through buildPrQueueRow, the same row the PR scout files. A staging-test-only PR (base staging, or its title / body says so) is never filed.
+function queueOrphanPrItems(openPrs, rows) {
+  const pool = (rows || []).slice();
+  const out = [];
+  for (const pr of openPrs || []) {
+    if (!pr || String(pr.state || 'open') !== 'open') continue;
+    const base = pr.base && typeof pr.base === 'object' ? String(pr.base.ref || '') : String(pr.base || '');
+    if (base !== 'main') continue;
+    const body = String(pr.body || '');
+    if (/staging[- ]test[- ]only/i.test(body) || /staging[- ]test[- ]only/i.test(String(pr.title || ''))) continue;
+    const it = { kind: 'pr', pr_number: pr.number, title: String(pr.title || ('PR #' + pr.number)).slice(0, 200), body: body.slice(0, 2000),
+      plain_impact: (body.split(/\r?\n/).map(l => l.replace(/^[#>*\-\s]+/, '').trim()).find(l => l.length > 12) || '').slice(0, 400),
+      how: 'Not worked out yet: this PR was opened outside the queue, read the PR to see how it works.' };
+    if (findQueuePrMatch(it, pool)) continue;
+    out.push(it);
+    pool.push({ ID: 'orphan-' + pr.number, PR_Number: String(pr.number) });
+  }
+  return out;
+}
+
+// Append-only log write (step ticks, decision answers): ensure the tab, append the rows in one call, read back and confirm every Tick_Id landed.
+// Appends never overwrite each other, which is the whole point. A row that did not land is an error the caller reports, never a quiet success.
+async function queueLogAppendRows(env, tab, cols, rows) {
+  await ensureTab(env, tab, cols);   // house-ok: new append-only log tab created by this feature, nothing else writes it
+  await ensureColumns(env, tab, cols);
+  await sheetsRequest(env, 'POST', `/values/${tab}:append?valueInputOption=RAW`, { values: rows.map(r => cols.map(c => r[c] == null ? '' : String(r[c]))) });
+  invalidateTabCache(tab);
+  const back = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${tab}`)).values || []);
+  const have = new Set(back.map(r => String(r.Tick_Id)));
+  const missing = rows.filter(r => !have.has(String(r.Tick_Id))).map(r => String(r.Tick_Id));
+  return { ok: !missing.length, missing, rows: back };
+}
+async function queueLogRead(env, tab) {
+  try { return queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${tab}`)).values || []); }
+  catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+function queueTickId(nowMs) { return String(nowMs) + '-' + Math.random().toString(36).slice(2, 10); }
+
 // PURE — decide what one POST /ops-queue-stage request does to one row. Returns { ok:true, from, to, risk, fields, warnings, log }
 // (fields = the exact cells to write), { ok:true, noop:true } when nothing would change, or { ok:false, status, error }.
-// ctx: { admin, actor, nowMs, prMerged (true | false | null = GitHub could not be read | undefined = not checked yet), prMergedAt, prCheckError }
+// ctx: { admin, actor, nowMs, prMerged (true | false | null = GitHub could not be read | undefined = not checked yet), prMergedAt, prCheckError,
+//        stepTicks (v4: this row's Queue_Step_Ticks rows, in append order) }. v4: a step tick comes back as `ticks` (rows to APPEND), never as a Steps cell.
 function queueStagePlan(row, req, ctx) {
   const c = ctx || {}, r = req || {};
   const nowMs = c.nowMs || Date.now(), nowIso = new Date(nowMs).toISOString(), actor = String(c.actor || 'unknown');
@@ -30911,6 +31172,42 @@ function queueStagePlan(row, req, ctx) {
     const hv = r.how.replace(/\s+/g, ' ').trim();
     if (hv.length > 200) return bad(400, 'how is ' + hv.length + ' characters; keep it to one sentence of 200 or fewer');
     if (String(row.How_Line || '') !== hv) { fields.How_Line = hv; notes.push(hv ? 'how set' : 'how cleared'); }
+  }
+  // Build Queue v4 (Dec 21 2026): tags, steps, merge order.
+  for (const [rk, colName] of [['business', 'Business'], ['impact_area', 'Impact_Area']]) {
+    if (r[rk] === undefined) continue;
+    const tc = queueTagCanon(rk, r[rk]);
+    if (!tc.ok) return bad(400, tc.error);
+    if (String(row[colName] || '') !== tc.value) { fields[colName] = tc.value; notes.push(rk + ' ' + (tc.value || 'cleared')); }
+  }
+  let stepInfo = null, ticksOut = [];
+  if (r.steps !== undefined || r.step_index !== undefined || r.done !== undefined || r.step_note !== undefined) {
+    if (r.steps !== undefined && (r.step_index !== undefined || r.done !== undefined || r.step_note !== undefined)) return bad(400, 'send steps (a whole new list) or step_index + done (one tick), not both');
+    const cur = queueStepsParse(row.Steps);
+    if (r.steps !== undefined) {
+      const nl = queueStepsNormalize(r.steps);   // a broken cell is replaced by the new list (that is the repair)
+      if (!nl.ok) return bad(400, nl.error);
+      const sv = nl.steps.length ? JSON.stringify(nl.steps) : '';
+      if (String(row.Steps || '') !== sv) { fields.Steps = sv; notes.push(nl.steps.length + ' steps written'); }
+      stepInfo = { all_done: queueStepsWithTicks(nl.steps, c.stepTicks || []).all_done, count: nl.steps.length };
+    } else {
+      if (r.step_index === undefined || r.done === undefined) return bad(400, 'step_index and done go together');
+      if (r.step_note !== undefined && typeof r.step_note !== 'string') return bad(400, 'step_note must be text');
+      if (!cur.ok) return bad(409, cur.error + ', so the tick was not saved; the overnight steps writer rewrites the list');
+      if (!c.admin && r.done === false && !String(r.step_note || '').trim()) return bad(400, 'reopening a step needs step_note: one line on what is not done yet');
+      const ws = queueStepsWithTicks(cur.steps, c.stepTicks || []);
+      const idx = r.step_index === 'all' ? 'all' : (Number.isInteger(r.step_index) ? r.step_index : (/^\d+$/.test(String(r.step_index)) ? Number(r.step_index) : NaN));
+      const tk = queueStepTick(ws.steps, idx, r.done, r.step_note);
+      if (!tk.ok) return bad(tk.status, tk.error);
+      ticksOut = tk.ticks.map(t => ({ Queue_ID: String(row.ID), Step_Key: t.key, Done: t.done ? 'TRUE' : 'FALSE', At: nowIso, By: actor, Note: t.note }));
+      stepInfo = { all_done: tk.all_done, count: ws.steps.length, index: idx, done: r.done };
+    }
+  }
+  if (r.merge_after !== undefined) {
+    const ma = (r.merge_after === '' || r.merge_after === null) ? '' : cleanPrNumber(r.merge_after);
+    if (ma === null) return bad(400, 'merge_after must be a PR number, or blank to clear');
+    if (ma && ma === pr) return bad(400, 'a PR cannot wait for itself (merge_after is this row\'s own PR)');
+    if (String(row.Merge_After || '') !== ma) { fields.Merge_After = ma; notes.push(ma ? 'merge after #' + ma : 'merge order cleared'); }
   }
   if (r.pr_verdict !== undefined) {
     let pv = r.pr_verdict;
@@ -31030,10 +31327,10 @@ function queueStagePlan(row, req, ctx) {
   }
   for (const k of Object.keys(fields)) if (String(row[k] == null ? '' : row[k]) === String(fields[k])) delete fields[k];   // never write a cell that already holds the value
   const noteTxt = r.note !== undefined ? r.note.trim().slice(0, 300) : '';
-  if (!Object.keys(fields).length && !noteTxt) return { ok: true, noop: true, from, to, risk, risk_reason: riskReason, fields: {}, warnings };
+  if (!Object.keys(fields).length && !noteTxt && !ticksOut.length) return { ok: true, noop: true, from, to, risk, risk_reason: riskReason, fields: {}, warnings, steps: stepInfo, ticks: [] };
   const line = [nowIso, actor, to !== from ? from + ' -> ' + to : to, notes.join('; '), noteTxt].filter(x => x !== '').join(' | ');
-  fields.Stage_Log = queueLogAppend(row.Stage_Log, line);
-  return { ok: true, from, to, risk, risk_reason: riskReason, fields, warnings, log: line };
+  if (Object.keys(fields).length || noteTxt) fields.Stage_Log = queueLogAppend(row.Stage_Log, line);   // v4: a tick alone writes no cell at all (the tick log is its record)
+  return { ok: true, from, to, risk, risk_reason: riskReason, fields, warnings, log: line, steps: stepInfo, ticks: ticksOut };
 }
 
 // Who is calling POST /ops-queue-stage. Identity comes from the credential, never from the request body.
@@ -31068,6 +31365,13 @@ async function opsQueueStage(env, body, opts) {
   } else if (b0.id === undefined || b0.id === null || b0.id === '') return json({ ok: false, error: 'id required' }, 400);
   const ids = bulk ? Array.from(new Set(b0.ids.map(String))) : [String(b0.id)];
   const req = Object.assign({}, b0); delete req.ids;
+  // Build Queue v4 (Dec 21 2026): a bulk Merge tap sends each PR's own wait-for as a map { rowId: prNumber | '' }.
+  let maMap = null;
+  if (req.merge_after !== null && typeof req.merge_after === 'object' && !Array.isArray(req.merge_after)) {
+    if (!bulk) return json({ ok: false, error: 'merge_after is one PR number for one row; the { id: PR } map goes with ids:[...]' }, 400);
+    maMap = req.merge_after; delete req.merge_after;
+  }
+  const tickRows = (req.step_index !== undefined || req.steps !== undefined) ? await queueLogRead(env, QUEUE_TICKS_TAB) : null;   // v4: the ticks already on these rows
   await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
   const d = await sheetsRequest(env, 'GET', `/values/${OPS_QUEUE_TAB}`);
   const v = d.values || [];
@@ -31077,31 +31381,39 @@ async function opsQueueStage(env, body, opts) {
   for (const id of ids) {
     const ri = v.findIndex((x, i) => i > 0 && String(x[idc]) === id);
     const row = ri === -1 ? null : headers.reduce((o, hh, i) => { o[hh] = (v[ri][i] !== undefined) ? v[ri][i] : ''; return o; }, {});
-    const ctx = { admin: !!actor.admin, actor: actor.name, nowMs };
-    let plan = queueStagePlan(row, req, ctx);
+    const ctx = { admin: !!actor.admin, actor: actor.name, nowMs, stepTicks: tickRows ? tickRows.filter(t => String(t.Queue_ID) === id) : undefined };
+    const reqI = (maMap && maMap[id] !== undefined) ? Object.assign({}, req, { merge_after: maMap[id] }) : req;
+    let plan = queueStagePlan(row, reqI, ctx);
     if (!plan.ok && (plan.code === 'need_pr_check' || plan.code === 'need_pr_state')) {
       if (!prCache[plan.pr]) {
         try { const pr = await ghPublicJson('/pulls/' + plan.pr, env); const mg = !!(pr && (pr.merged === true || pr.merged_at)); prCache[plan.pr] = { merged: mg, at: (pr && pr.merged_at) || '', state: mg ? 'merged' : (pr && pr.state === 'open' ? 'open' : 'closed') }; }
         catch (e) { prCache[plan.pr] = { merged: null, state: null, error: String((e && e.message) || e).slice(0, 200) }; }   // not swallowed: the plan turns this into a 503 with the reason
       }
       ctx.prMerged = prCache[plan.pr].merged; ctx.prMergedAt = prCache[plan.pr].at; ctx.prCheckError = prCache[plan.pr].error; ctx.prState = prCache[plan.pr].state;
-      plan = queueStagePlan(row, req, ctx);
+      plan = queueStagePlan(row, reqI, ctx);
     }
     if (!plan.ok) { results.push({ id, ok: false, status: plan.status, error: plan.error }); continue; }
-    if (plan.noop) { results.push({ id, ok: true, noop: true, stage: plan.to, risk_class: plan.risk, risk_reason: plan.risk_reason, warnings: plan.warnings }); continue; }
+    if (plan.noop) { results.push({ id, ok: true, noop: true, stage: plan.to, risk_class: plan.risk, risk_reason: plan.risk_reason, warnings: plan.warnings, steps: plan.steps || undefined }); continue; }
     const missing = Object.keys(plan.fields).filter(k => headers.indexOf(k) === -1);
     if (missing.length) { results.push({ id, ok: false, status: 500, error: 'the queue sheet is missing column(s) ' + missing.join(', ') + ', so nothing was saved for this row' }); continue; }
     for (const k of Object.keys(plan.fields)) updates.push({ range: `${OPS_QUEUE_TAB}!${col(headers.indexOf(k))}${ri + 1}`, values: [[plan.fields[k]]] });
     planned.push({ id, plan });
   }
+  // Build Queue v4 (Dec 21 2026): step ticks are APPENDED to Queue_Step_Ticks (an append never overwrites another, so two ticks at the same moment both
+  // survive) and read back; then the row cells are written and read back as before.
+  const tickAppend = [];
+  for (const p of planned) p.tids = (p.plan.ticks || []).map(t => { const tr = Object.assign({ Tick_Id: queueTickId(nowMs) }, t); tickAppend.push(tr); return tr.Tick_Id; });
+  const tickMissing = tickAppend.length ? (await queueLogAppendRows(env, QUEUE_TICKS_TAB, QUEUE_TICKS_COLS, tickAppend)).missing : [];
+  let back = null, verifyErr = '';
   if (updates.length) {
     await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: updates });
     invalidateTabCache(OPS_QUEUE_TAB);
-    let back = null, verifyErr = '';
     try { back = (await sheetsRequest(env, 'GET', `/values/${OPS_QUEUE_TAB}`)).values || []; }
     catch (e) { verifyErr = String((e && e.message) || e).slice(0, 200); }                 // not swallowed: reported per row as confirmed:false
-    for (const p of planned) {
-      const out = { id: p.id, ok: true, from: p.plan.from, stage: p.plan.to, risk_class: p.plan.risk, risk_reason: p.plan.risk_reason, warnings: p.plan.warnings.slice(), log: p.plan.log, confirmed: true };
+  }
+  for (const p of planned) {
+    const out = { id: p.id, ok: true, from: p.plan.from, stage: p.plan.to, risk_class: p.plan.risk, risk_reason: p.plan.risk_reason, warnings: p.plan.warnings.slice(), log: p.plan.log, confirmed: true, steps: p.plan.steps || undefined };
+    if (Object.keys(p.plan.fields).length) {
       if (!back) { out.confirmed = false; out.warnings.push('Saved, but the check read was refused (' + verifyErr + '). Refresh in a minute to confirm.'); }
       else {
         const h2 = back[0] || [], i2 = idColIndex(h2), r2 = back.find((x, i) => i > 0 && String(x[i2]) === p.id);
@@ -31112,10 +31424,259 @@ async function opsQueueStage(env, body, opts) {
           await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_stage_write_lost', ref: 'queue#' + p.id, severity: 'P1', message: 'Queue row #' + p.id + ' was written but did not read back the same (' + lost.join(', ') + ').' });
         }
       }
-      results.push(out);
     }
+    if ((p.tids || []).some(t => tickMissing.includes(t))) {
+      out.ok = false; out.status = 500; out.confirmed = false; out.error = (out.error ? out.error + '; ' : '') + 'the step tick did not stick, try again';
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_step_tick_lost', ref: 'queue#' + p.id, severity: 'P1', message: 'A step tick on queue row #' + p.id + ' was appended but did not read back.' });
+    }
+    results.push(out);
   }
   results.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+  if (!bulk) { const r0 = results[0]; return json(r0, r0.ok ? 200 : (r0.status || 500)); }
+  const failed = results.filter(x => !x.ok).length;
+  return json({ ok: failed === 0, bulk: true, saved: results.length - failed, failed, results });
+}
+
+// ══ DECISION INBOX MIRROR (Build Queue v4, Dec 21 2026) ══════════════════════════════════════════════════════════════
+// WHY: the Decision Inbox lives in brett332/data ops/decision-inbox.json (17+ readers and writers) and the Hub cannot read GitHub, so Brett could
+// only answer cards in a chat. The JSON STAYS the source of truth. Two tabs, one writer each, so nothing can overwrite anything:
+//   - Decision_Inbox_Mirror: written ONLY by POST /decision-inbox/mirror (the hourly merge-helper run; HUB_PROD_WRITE_TOKEN or the admin
+//     secret), a whole-set replace of the open and answered cards. Its answer lists every page answer the JSON has not recorded yet
+//     (pending_answers), so the helper applies them to the JSON with no read token at all. A page answer the JSON still lacks after 2 mirror
+//     runs (Echo_Misses >= 2, a helper-owned count) shows Stuck.
+//   - Decision_Answers: APPENDED to only by POST /decision-inbox/answer (the page, admin secret only): one row per answer or step tick; the
+//     latest row wins. A class C card (money, QuickBooks, personal data, logins) is answered one at a time with confirm:true; a bulk answer that
+//     includes one is refused whole, naming the cards.
+//   - GET /decision-inbox/cards (admin only; the prod read-only token is excluded, the queue tokens never had it) joins the two. Reading writes
+//     nothing, so showing a card never raises asked_count.
+const DI_MIRROR_TAB = 'Decision_Inbox_Mirror';
+const DI_MIRROR_COLS = ['ID', 'Title', 'Status', 'Class', 'Why', 'Recommend', 'Source', 'Created', 'Last_Asked', 'Asked_Count', 'Json_Answered_At', 'Steps',
+  'Business', 'Impact_Area', 'Blocked', 'Mirrored_At', 'Echo_Misses'];
+const DI_LOG_TAB = 'Decision_Answers';
+const DI_LOG_COLS = ['Tick_Id', 'Card_ID', 'Kind', 'Answer', 'Note', 'Confirmed', 'Step_Key', 'Done', 'At', 'By'];
+const DI_ANSWERS = ['yes', 'no', 'more info'];
+const DI_MAX_CARDS = 200;
+const DI_STALE_MS = 3 * 3600000;
+
+// PURE — the two status words the page knows. "answered" and "answered (being carried out)" are the same thing (the JSON used both).
+function diStatusNorm(s) {
+  const v = String(s || '').trim().toLowerCase();
+  return v.startsWith('answered') ? 'answered' : v;
+}
+
+// PURE — the answer log folded per card: { answers: { 'D-60': latest answer row }, ticks: { 'D-41': [step rows in order] } }.
+function diLogState(logRows) {
+  const answers = {}, ticks = {};
+  for (const r of logRows || []) {
+    const id = String(r.Card_ID || '').trim();
+    if (!id) continue;
+    if (r.Kind === 'answer') answers[id] = r;
+    else if (r.Kind === 'step') (ticks[id] = ticks[id] || []).push(r);
+  }
+  return { answers, ticks };
+}
+
+// PURE — is this page answer still waiting for the JSON? Yes while the card is open there and the JSON has not recorded an answer at or after it.
+function diAnswerWaiting(mirrorRow, ans) {
+  if (!ans) return false;
+  if (diStatusNorm(mirrorRow.Status) !== 'open') return false;
+  const ja = Date.parse(String(mirrorRow.Json_Answered_At || '')), pa = Date.parse(String(ans.At || ''));
+  return !(Number.isFinite(ja) && Number.isFinite(pa) && ja >= pa);
+}
+
+// PURE — Stuck (Brett's Q7 + the brief's guards): a page answer the JSON has missed twice, answered on the page over 24h ago and still open,
+// open over 3 days, or asked 3+ times. Returns the plain reason, or ''.
+function diCardStuck(row, ans, nowMs) {
+  const st = diStatusNorm(row.Status);
+  const waiting = diAnswerWaiting(row, ans);
+  if (waiting && (parseInt(String(row.Echo_Misses || '0'), 10) || 0) >= 2) return 'your answer has not reached the inbox after 2 runs';
+  const at = Date.parse(String((ans && ans.At) || ''));
+  if (waiting && Number.isFinite(at) && nowMs - at > 24 * 3600000) return 'answered over a day ago and not carried out yet';
+  if (st !== 'open' || waiting) return '';
+  const cr = Date.parse(String(row.Created || ''));
+  if (Number.isFinite(cr) && nowMs - cr > 3 * 86400000) return 'open for ' + Math.floor((nowMs - cr) / 86400000) + ' days';
+  if ((parseInt(String(row.Asked_Count || '0'), 10) || 0) >= 3) return 'asked ' + row.Asked_Count + ' times';
+  return '';
+}
+
+// PURE — the helper's card set -> mirror rows. prev: the mirror rows already there (for Echo_Misses); log: diLogState of the answer log.
+// Returns { ok, rows, pending, skipped, warnings } or { ok:false, error }.
+function diMirrorMerge(prev, incoming, log, nowIso, opts) {
+  if (!Array.isArray(incoming)) return { ok: false, error: 'cards must be a list' };
+  if (incoming.length > DI_MAX_CARDS) return { ok: false, error: 'at most ' + DI_MAX_CARDS + ' cards (got ' + incoming.length + ')' };
+  const lg = log || { answers: {}, ticks: {} };
+  const before = new Map((prev || []).map(r => [String(r.ID || '').trim(), r]));
+  const rows = [], pending = [], skipped = [], warnings = [], seen = new Set();
+  for (const c of incoming) {
+    const id = String((c && c.id) || '').trim();
+    if (!/^(TEST-)?D-\d{1,5}$/.test(id)) return { ok: false, error: 'every card needs an id like D-60 (got "' + id.slice(0, 20) + '")' };
+    if (seen.has(id)) return { ok: false, error: 'card ' + id + ' is in the list twice' };
+    seen.add(id);
+    const st = diStatusNorm(c.status);
+    if (!['open', 'answered'].includes(st)) { skipped.push(id); continue; }   // snoozed / done / dropped cards are not shown on the page
+    const title = String(c.title || '').replace(/\s+/g, ' ').trim();
+    if (!title) return { ok: false, error: 'card ' + id + ' has no title' };
+    const cls0 = String(c.class || '').trim().toUpperCase();
+    const cls = ['B', 'C', 'Q'].includes(cls0) ? cls0 : 'C';   // unknown class = the strictest one
+    if (cls !== cls0) warnings.push(id + ': class "' + cls0 + '" is not B, C or Q, so it is treated as C (one at a time, with a confirm)');
+    let steps = '';
+    if (Array.isArray(c.steps) && c.steps.length) {
+      const nl = queueStepsNormalize(c.steps);
+      if (!nl.ok) return { ok: false, error: 'card ' + id + ': ' + nl.error };
+      c.steps.forEach((s, i) => { if (s && s.done === true) Object.assign(nl.steps[i], { done: true, done_by: 'session', done_at: String(s.done_at || '') }); });   // a step the session already did
+      steps = JSON.stringify(nl.steps);
+    }
+    const tag = (k) => { const t = queueTagCanon(k, c[k]); if (!t.ok) { warnings.push(id + ': ' + t.error); return ''; } return t.value; };
+    const row = {
+      ID: id, Title: title.slice(0, 200), Status: st, Class: cls,
+      Why: String(c.why || '').trim().slice(0, 1000), Recommend: String(c.recommend || '').trim().slice(0, 1000), Source: String(c.source || '').trim().slice(0, 300),
+      Created: String(c.created || ''), Last_Asked: String(c.last_asked || ''), Asked_Count: String(parseInt(String(c.asked_count || '0'), 10) || 0),
+      Json_Answered_At: String(c.answered_at || ''), Steps: steps, Business: tag('business'), Impact_Area: tag('impact_area'),
+      Blocked: String(c.blocked || '').trim().slice(0, 300), Mirrored_At: nowIso, Echo_Misses: '',
+    };
+    const ans = lg.answers[id];
+    if (diAnswerWaiting(row, ans)) {
+      const was = parseInt(String((before.get(id) || {}).Echo_Misses || '0'), 10) || 0;
+      row.Echo_Misses = String(was + 1);
+      pending.push({ id, answer: ans.Answer, note: ans.Note || '', answered_at: ans.At, class: cls, confirmed: String(ans.Confirmed).toUpperCase() === 'TRUE', runs_missed: was + 1 });
+    }
+    rows.push(row);
+  }
+  if (!rows.length && !(opts && opts.allowEmpty)) return { ok: false, error: 'no open or answered cards were sent; send allow_empty:true if the inbox really has none (this guards against a bad run wiping the mirror)' };
+  return { ok: true, rows, pending, skipped, warnings };
+}
+
+// PURE — one card as the page shows it: the mirror row joined with the answer log.
+function diCardView(row, lg, nowMs) {
+  const id = String(row.ID).trim(), ans = lg.answers[id];
+  const sp = queueStepsParse(row.Steps), ws = queueStepsWithTicks(sp.steps, lg.ticks[id] || []);
+  const stuck = diCardStuck(row, ans, nowMs);
+  return { id, title: row.Title, status: diStatusNorm(row.Status), class: row.Class, class_c: String(row.Class).toUpperCase() === 'C', why: row.Why, recommend: row.Recommend,
+    source: row.Source, created: row.Created, last_asked: row.Last_Asked, asked_count: parseInt(row.Asked_Count || '0', 10) || 0,
+    steps: ws.steps, steps_all_done: ws.all_done, steps_error: sp.ok ? '' : sp.error, business: row.Business, impact_area: row.Impact_Area, blocked: row.Blocked,
+    answer: ans ? ans.Answer : '', answer_note: ans ? ans.Note : '', answered_at: ans ? ans.At : '', answer_waiting: diAnswerWaiting(row, ans), stuck: !!stuck, stuck_reason: stuck };
+}
+
+// PURE — what one POST /decision-inbox/answer request appends for one card. req: { answer, note?, confirm? } or { step_index, done }.
+// ctx: { bulk, nowIso, who, log }. Returns { ok, append:[log rows without Tick_Id], all_done? } or { ok:false, status, error }.
+function diAnswerPlan(row, req, ctx) {
+  const c = ctx || {}, r = req || {}, lg = c.log || { answers: {}, ticks: {} };
+  const bad = (status, error) => ({ ok: false, status, error });
+  if (!row) return bad(404, 'no card with that id on the page (the mirror runs hourly)');
+  const id = String(row.ID).trim(), st = diStatusNorm(row.Status);
+  const isStep = r.step_index !== undefined || r.done !== undefined;
+  if (isStep && r.answer !== undefined) return bad(400, 'send an answer or a step tick, not both');
+  if (isStep) {
+    if (r.step_index === undefined || r.done === undefined) return bad(400, 'step_index and done go together');
+    const sp = queueStepsParse(row.Steps);
+    if (!sp.ok) return bad(409, sp.error);
+    const ws = queueStepsWithTicks(sp.steps, lg.ticks[id] || []);
+    const idx = r.step_index === 'all' ? 'all' : (Number.isInteger(r.step_index) ? r.step_index : (/^\d+$/.test(String(r.step_index)) ? Number(r.step_index) : NaN));
+    const tk = queueStepTick(ws.steps, idx, r.done, '');
+    if (!tk.ok) return bad(tk.status, tk.error);
+    return { ok: true, append: tk.ticks.map(t => ({ Card_ID: id, Kind: 'step', Step_Key: t.key, Done: t.done ? 'TRUE' : 'FALSE', Note: t.note, At: c.nowIso, By: c.who || 'Brett' })), all_done: tk.all_done };
+  }
+  const a = String(r.answer || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (!DI_ANSWERS.includes(a)) return bad(400, 'answer must be yes, no or more info');
+  if (r.note !== undefined && typeof r.note !== 'string') return bad(400, 'note must be text');
+  if (st !== 'open') return bad(409, id + ' is already answered in the inbox and being carried out');
+  const isC = String(row.Class || '').toUpperCase() === 'C';
+  if (isC && c.bulk) return bad(409, id + ' is about money, QuickBooks, personal data or a login: answer it on its own card');
+  if (isC && r.confirm !== true) return bad(409, id + ' is about money, QuickBooks, personal data or a login: confirm the answer on the card (confirm:true)');
+  const note = String(r.note || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const prevAns = lg.answers[id];
+  if (prevAns && prevAns.Answer === a && String(prevAns.Note || '') === note && diAnswerWaiting(row, prevAns)) return { ok: true, append: [] };   // the same answer twice: nothing new
+  return { ok: true, append: [{ Card_ID: id, Kind: 'answer', Answer: a, Note: note, Confirmed: isC ? 'TRUE' : '', At: c.nowIso, By: c.who || 'Brett' }] };
+}
+
+// GET /decision-inbox/cards — admin only. Never writes.
+async function diCardsRead(env) {
+  let rows;
+  try { rows = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || []).filter(r => String(r.ID || '').trim()); }
+  catch (e) {
+    if (isMissingTabError(e)) return json({ ok: true, count: 0, cards: [], mirror_missing: true, stale_mirror: true, message: 'Decision cards have not been mirrored yet: the hourly merge helper fills this in.' });
+    throw e;
+  }
+  const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
+  const nowMs = Date.now();
+  const mirroredAt = rows.map(r => Date.parse(String(r.Mirrored_At || ''))).filter(Number.isFinite).reduce((m, x) => Math.max(m, x), 0);
+  const cards = rows.filter(r => ['open', 'answered'].includes(diStatusNorm(r.Status))).map(r => diCardView(r, lg, nowMs));
+  return json({ ok: true, count: cards.length, mirrored_at: mirroredAt ? new Date(mirroredAt).toISOString() : '', stale_mirror: !mirroredAt || nowMs - mirroredAt > DI_STALE_MS, cards });
+}
+
+// POST /decision-inbox/mirror { cards:[…], allow_empty? } — the hourly merge helper. Whole-set replace of the mirror tab, read back.
+async function diMirrorWrite(env, body) {
+  const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
+  const unknown = Object.keys(b).filter(k => !['cards', 'allow_empty'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') + '. Allowed: cards, allow_empty' }, 400);
+  await ensureTab(env, DI_MIRROR_TAB, DI_MIRROR_COLS);   // house-ok: new isolated tab created by this feature, only this route writes it
+  await ensureColumns(env, DI_MIRROR_TAB, DI_MIRROR_COLS);
+  invalidateTabCache(DI_MIRROR_TAB);
+  const v = (await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || [];
+  const headers = v[0] || DI_MIRROR_COLS;
+  const nowIso = new Date().toISOString();
+  const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
+  const m = diMirrorMerge(queueValuesToObjects(v), b.cards, lg, nowIso, { allowEmpty: b.allow_empty === true });
+  if (!m.ok) return json({ ok: false, error: m.error }, 400);
+  const out = [headers].concat(m.rows.map(r => headers.map(h => r[h] !== undefined ? String(r[h]) : '')));
+  const last = col(headers.length - 1);
+  await sheetsRequest(env, 'PUT', `/values/${DI_MIRROR_TAB}!A1:${last}${out.length}?valueInputOption=RAW`, { values: out });
+  if (v.length > out.length) await sheetsRequest(env, 'POST', `/values/${DI_MIRROR_TAB}!A${out.length + 1}:${last}${v.length + 5}:clear`, {});
+  invalidateTabCache(DI_MIRROR_TAB);
+  const back = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || []).filter(r => String(r.ID || '').trim());
+  const want = m.rows.map(r => r.ID).join(','), got = back.map(r => r.ID).join(',');
+  if (want !== got) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'decision_mirror_write_lost', ref: DI_MIRROR_TAB, severity: 'P1', message: 'The Decision Inbox mirror was written but did not read back the same cards (sent ' + m.rows.length + ', read ' + back.length + ').' });
+    return json({ ok: false, error: 'the mirror did not read back the same cards (sent ' + m.rows.length + ', read ' + back.length + ')' }, 500);
+  }
+  const nowMs = Date.now();
+  const stuck = back.map(r => ({ id: r.ID, why: diCardStuck(r, lg.answers[String(r.ID).trim()], nowMs) })).filter(x => x.why);
+  return json({ ok: true, mirrored: m.rows.length, skipped: m.skipped, warnings: m.warnings, pending_answers: m.pending, stuck });
+}
+
+// POST /decision-inbox/answer { id, answer, note?, confirm? } | { ids:[…], answer:'yes' } | { id, step_index, done } | { ids, step_index:'all', done:true }
+// — the page (admin secret only). Appends to Decision_Answers; never touches the mirror tab.
+async function diAnswerWrite(env, body) {
+  const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
+  const unknown = Object.keys(b).filter(k => !['id', 'ids', 'answer', 'note', 'confirm', 'step_index', 'done'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') }, 400);
+  const bulk = b.ids !== undefined;
+  if (bulk && b.id !== undefined) return json({ ok: false, error: 'send id or ids, not both' }, 400);
+  if (bulk && (!Array.isArray(b.ids) || !b.ids.length || b.ids.length > QUEUE_BULK_MAX)) return json({ ok: false, error: 'ids must be a list of 1 to ' + QUEUE_BULK_MAX + ' card ids' }, 400);
+  if (!bulk && !String(b.id || '').trim()) return json({ ok: false, error: 'id required' }, 400);
+  if (bulk && b.step_index !== undefined && b.step_index !== 'all') return json({ ok: false, error: 'a bulk tick can only mark every step done (step_index "all")' }, 400);
+  const ids = bulk ? Array.from(new Set(b.ids.map(x => String(x).trim()))) : [String(b.id).trim()];
+  const req = Object.assign({}, b); delete req.id; delete req.ids;
+  invalidateTabCache(DI_MIRROR_TAB);
+  let mrows;
+  try { mrows = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || []); }
+  catch (e) { if (isMissingTabError(e)) return json({ ok: false, error: 'the decision cards have not been mirrored yet' }, 404); throw e; }
+  const rowOf = (id) => mrows.find(r => String(r.ID || '').trim() === id) || null;
+  if (bulk && req.answer !== undefined) {
+    const cs = ids.map(rowOf).filter(r => r && String(r.Class).toUpperCase() === 'C').map(r => r.ID);
+    if (cs.length) return json({ ok: false, error: 'these cards are about money, QuickBooks, personal data or logins and are answered one at a time: ' + cs.join(', ') + '. Nothing was saved.', class_c: cs }, 409);
+  }
+  const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
+  const nowMs = Date.now(), nowIso = new Date(nowMs).toISOString();
+  const results = [], append = [], planned = [];
+  for (const id of ids) {
+    const p = diAnswerPlan(rowOf(id), req, { bulk, nowIso, who: 'Brett', log: lg });
+    if (!p.ok) { results.push({ id, ok: false, status: p.status, error: p.error }); continue; }
+    const rowsFor = p.append.map(x => Object.assign({ Tick_Id: queueTickId(nowMs) }, x));
+    append.push(...rowsFor);
+    planned.push({ id, p, tids: rowsFor.map(x => x.Tick_Id) });
+  }
+  if (append.length) {
+    const w = await queueLogAppendRows(env, DI_LOG_TAB, DI_LOG_COLS, append);
+    for (const x of planned) {
+      const lost = x.tids.filter(t => w.missing.includes(t));
+      if (lost.length) {
+        await reportFailure(env, { system: 'hub', source: 'worker', where: 'decision_answer_write_lost', ref: x.id, severity: 'P1', message: 'Decision card ' + x.id + ': an answer or tick was appended but did not read back.' });
+        results.push({ id: x.id, ok: false, status: 500, error: 'the save did not stick; try again' });
+      } else results.push({ id: x.id, ok: true, saved: x.tids.length, noop: !x.tids.length || undefined, all_steps_done: x.p.all_done });
+    }
+  } else for (const x of planned) results.push({ id: x.id, ok: true, noop: true, all_steps_done: x.p.all_done });
+  results.sort((a, z) => ids.indexOf(a.id) - ids.indexOf(z.id));
   if (!bulk) { const r0 = results[0]; return json(r0, r0.ok ? 200 : (r0.status || 500)); }
   const failed = results.filter(x => !x.ok).length;
   return json({ ok: failed === 0, bulk: true, saved: results.length - failed, failed, results });
@@ -31239,7 +31800,7 @@ async function queueDeployStep(env, r, nowMs, changed, deployMissing, errors) {
 // so it stays under the Worker's outbound-call limit. Costs one Sheets read when nothing is in flight.
 async function schedRunQueueSync(env) {
   const errors = [];
-  const r = await schedStep('queue_sync', () => opsQueueSync(env, {}, { ignoreSuppliedPrs: true, tick: true, max: 12 }), errors);
+  const r = await schedStep('queue_sync', () => opsQueueSync(env, {}, { ignoreSuppliedPrs: true, tick: true, max: 12, orphans: true }), errors);   // v4: also files open PRs with no row, once an hour
   return { ok: !errors.length, errors, detail: r ? { checked: r.checked, changed: (r.changed || []).length, remaining: r.remaining, stuck: (r.stuck || []).length, deploy_missing: (r.deploy_missing || []).length, rate_limited: (r.rate_limited || []).length } : null };
 }
 
@@ -39197,6 +39758,9 @@ async function hubTestWriteAllowed(env, path, body) {
     return _ids.every(x => { const _r = _qs.find(r => String(r.ID) === String(x)); return !!_r && String(_r.Title || '').startsWith('TEST-'); }) ? { ok: true } : { ok: false, debug: 'queue-guard: every target must be a TEST- row' };
   }
   if (path === '/ops-queue/risk-check') return true;
+  // Build Queue v4 (Dec 21 2026): the staging token may mirror only TEST- cards and answer only TEST- cards.
+  if (path === '/decision-inbox/mirror') { const _cs = (body && Array.isArray(body.cards)) ? body.cards : []; return _cs.length > 0 && _cs.every(cd => /^TEST-D-\d+$/.test(String((cd && cd.id) || ''))); }
+  if (path === '/decision-inbox/answer') { const _ids = (body && Array.isArray(body.ids)) ? body.ids : [body && body.id]; return _ids.length > 0 && _ids.every(x => /^TEST-D-\d+$/.test(String(x || ''))); }
   if (path === '/ops-queue/sync') return !!body && body.title_prefix === 'TEST-'; // staging token may only sync TEST- rows (opsQueueSync honours title_prefix)
   // Oct 14 2026 (owner tenant roster): preview writes nothing; apply may only run for a TEST- owner (it can only ever touch that owner's own properties' tenants).
   if (path === '/owner/tenant-roster/preview') return true;
