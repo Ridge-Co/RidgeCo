@@ -48372,6 +48372,7 @@ async function deliveryEmailIntake(env, body) {
   if (!msgId) return json({ success: false, error: 'message_id (or rfc_message_id / gmail_id) required' }, 400);
   let stage = 'config', cfg;
   const warnings = [];
+  let verdictInfo = { appliance_verdict: '', appliance_why: '' };   // set right after the parse; every response after that carries it (dry runs included)
   const R = (over) => json(Object.assign({
     success: true, kind: 'unknown', delivery_id: '', created: false, updated: false, duplicate: false, parked: false, reason: '', detail: '', status: '',
     order_number: '', item_type: '', make_model: '', expected_date: '', expected_window: '', delivery_address: '',
