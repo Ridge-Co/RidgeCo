@@ -31173,6 +31173,42 @@ function queueStagePlan(row, req, ctx) {
     if (hv.length > 200) return bad(400, 'how is ' + hv.length + ' characters; keep it to one sentence of 200 or fewer');
     if (String(row.How_Line || '') !== hv) { fields.How_Line = hv; notes.push(hv ? 'how set' : 'how cleared'); }
   }
+  // Build Queue v4 (Dec 21 2026): tags, steps, merge order.
+  for (const [rk, colName] of [['business', 'Business'], ['impact_area', 'Impact_Area']]) {
+    if (r[rk] === undefined) continue;
+    const tc = queueTagCanon(rk, r[rk]);
+    if (!tc.ok) return bad(400, tc.error);
+    if (String(row[colName] || '') !== tc.value) { fields[colName] = tc.value; notes.push(rk + ' ' + (tc.value || 'cleared')); }
+  }
+  let stepInfo = null, ticksOut = [];
+  if (r.steps !== undefined || r.step_index !== undefined || r.done !== undefined || r.step_note !== undefined) {
+    if (r.steps !== undefined && (r.step_index !== undefined || r.done !== undefined || r.step_note !== undefined)) return bad(400, 'send steps (a whole new list) or step_index + done (one tick), not both');
+    const cur = queueStepsParse(row.Steps);
+    if (r.steps !== undefined) {
+      const nl = queueStepsNormalize(r.steps);   // a broken cell is replaced by the new list (that is the repair)
+      if (!nl.ok) return bad(400, nl.error);
+      const sv = nl.steps.length ? JSON.stringify(nl.steps) : '';
+      if (String(row.Steps || '') !== sv) { fields.Steps = sv; notes.push(nl.steps.length + ' steps written'); }
+      stepInfo = { all_done: queueStepsWithTicks(nl.steps, c.stepTicks || []).all_done, count: nl.steps.length };
+    } else {
+      if (r.step_index === undefined || r.done === undefined) return bad(400, 'step_index and done go together');
+      if (r.step_note !== undefined && typeof r.step_note !== 'string') return bad(400, 'step_note must be text');
+      if (!cur.ok) return bad(409, cur.error + ', so the tick was not saved; the overnight steps writer rewrites the list');
+      if (!c.admin && r.done === false && !String(r.step_note || '').trim()) return bad(400, 'reopening a step needs step_note: one line on what is not done yet');
+      const ws = queueStepsWithTicks(cur.steps, c.stepTicks || []);
+      const idx = r.step_index === 'all' ? 'all' : (Number.isInteger(r.step_index) ? r.step_index : (/^\d+$/.test(String(r.step_index)) ? Number(r.step_index) : NaN));
+      const tk = queueStepTick(ws.steps, idx, r.done, r.step_note);
+      if (!tk.ok) return bad(tk.status, tk.error);
+      ticksOut = tk.ticks.map(t => ({ Queue_ID: String(row.ID), Step_Key: t.key, Done: t.done ? 'TRUE' : 'FALSE', At: nowIso, By: actor, Note: t.note }));
+      stepInfo = { all_done: tk.all_done, count: ws.steps.length, index: idx, done: r.done };
+    }
+  }
+  if (r.merge_after !== undefined) {
+    const ma = (r.merge_after === '' || r.merge_after === null) ? '' : cleanPrNumber(r.merge_after);
+    if (ma === null) return bad(400, 'merge_after must be a PR number, or blank to clear');
+    if (ma && ma === pr) return bad(400, 'a PR cannot wait for itself (merge_after is this row\'s own PR)');
+    if (String(row.Merge_After || '') !== ma) { fields.Merge_After = ma; notes.push(ma ? 'merge after #' + ma : 'merge order cleared'); }
+  }
   if (r.pr_verdict !== undefined) {
     let pv = r.pr_verdict;
     if (pv !== null && typeof pv === 'object') pv = JSON.stringify(pv);
