@@ -1,0 +1,536 @@
+{
+ "pr": "807",
+ "head_ref": "feat/build-queue-v4-worker",
+ "base_ref": "main",
+ "base_sha": "8ddabdab7119238241c297af1882142bfbed7853",
+ "head_sha": "4b164c0e7a08bd4edefeab3356b095ad102618cc",
+ "merge_base": "8ddabdab7119238241c297af1882142bfbed7853",
+ "files": [
+  {
+   "path": "context/notes/20261221-build-queue-v4-worker.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/queue-how-line.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/queue-v3-merge.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/queue-v4.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1512
+     ],
+     "new_lines": [
+      222,
+      1516
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 542,
+       "end": 542
+      },
+      {
+       "side": "new",
+       "start": 543,
+       "end": 543
+      },
+      {
+       "side": "old",
+       "start": 564,
+       "end": 564
+      },
+      {
+       "side": "new",
+       "start": 565,
+       "end": 565
+      },
+      {
+       "side": "old",
+       "start": 787,
+       "end": 787
+      },
+      {
+       "side": "new",
+       "start": 789,
+       "end": 789
+      },
+      {
+       "side": "old",
+       "start": 1269,
+       "end": 1269
+      },
+      {
+       "side": "new",
+       "start": 1272,
+       "end": 1273
+      },
+      {
+       "side": "old",
+       "start": 1273,
+       "end": 1273
+      },
+      {
+       "side": "new",
+       "start": 1277,
+       "end": 1277
+      }
+     ]
+    },
+    {
+     "qualified": "buildPrQueueRow",
+     "kind": "function",
+     "old_lines": [
+      29953,
+      29963
+     ],
+     "new_lines": [
+      29989,
+      30000
+     ]
+    },
+    {
+     "qualified": "buildScoutQueueRow",
+     "kind": "function",
+     "old_lines": [
+      29926,
+      29949
+     ],
+     "new_lines": [
+      29961,
+      29985
+     ]
+    },
+    {
+     "qualified": "diAnswerPlan",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31562,
+      31590
+     ]
+    },
+    {
+     "qualified": "diAnswerWaiting",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31480,
+      31485
+     ]
+    },
+    {
+     "qualified": "diAnswerWrite",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31639,
+      31683
+     ]
+    },
+    {
+     "qualified": "diCardsRead",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31593,
+      31605
+     ]
+    },
+    {
+     "qualified": "diCardStuck",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31489,
+      31500
+     ]
+    },
+    {
+     "qualified": "diCardView",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31550,
+      31558
+     ]
+    },
+    {
+     "qualified": "diLogState",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31468,
+      31477
+     ]
+    },
+    {
+     "qualified": "diMirrorMerge",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31504,
+      31547
+     ]
+    },
+    {
+     "qualified": "diMirrorWrite",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31608,
+      31635
+     ]
+    },
+    {
+     "qualified": "diStatusNorm",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31462,
+      31465
+     ]
+    },
+    {
+     "qualified": "hubTestWriteAllowed",
+     "kind": "function",
+     "old_lines": [
+      39164,
+      39899
+     ],
+     "new_lines": [
+      39725,
+      40463
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 39199,
+       "end": 39199
+      },
+      {
+       "side": "new",
+       "start": 39761,
+       "end": 39763
+      }
+     ]
+    },
+    {
+     "qualified": "opsApprove",
+     "kind": "function",
+     "old_lines": [
+      29373,
+      29420
+     ],
+     "new_lines": [
+      29380,
+      29431
+     ]
+    },
+    {
+     "qualified": "opsQueueRead",
+     "kind": "function",
+     "old_lines": [
+      29422,
+      29486
+     ],
+     "new_lines": [
+      29433,
+      29518
+     ]
+    },
+    {
+     "qualified": "opsQueueStage",
+     "kind": "function",
+     "old_lines": [
+      31054,
+      31122
+     ],
+     "new_lines": [
+      31351,
+      31438
+     ]
+    },
+    {
+     "qualified": "opsQueueSync",
+     "kind": "function",
+     "old_lines": [
+      30513,
+      30600
+     ],
+     "new_lines": [
+      30559,
+      30668
+     ]
+    },
+    {
+     "qualified": "queueChainHints",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31038,
+      31054
+     ]
+    },
+    {
+     "qualified": "queueLogAppendRows",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31095,
+      31104
+     ]
+    },
+    {
+     "qualified": "queueLogRead",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31105,
+      31108
+     ]
+    },
+    {
+     "qualified": "queueOrphanPrItems",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31074,
+      31091
+     ]
+    },
+    {
+     "qualified": "queuePageRows",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31059,
+      31070
+     ]
+    },
+    {
+     "qualified": "queuePhaseInfo",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31030,
+      31033
+     ]
+    },
+    {
+     "qualified": "queueStagePlan",
+     "kind": "function",
+     "old_lines": [
+      30854,
+      31037
+     ],
+     "new_lines": [
+      31115,
+      31334
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 30914,
+       "end": 30914
+      },
+      {
+       "side": "new",
+       "start": 31176,
+       "end": 31211
+      },
+      {
+       "side": "old",
+       "start": 31033,
+       "end": 31033
+      },
+      {
+       "side": "new",
+       "start": 31330,
+       "end": 31330
+      },
+      {
+       "side": "old",
+       "start": 31035,
+       "end": 31036
+      },
+      {
+       "side": "new",
+       "start": 31332,
+       "end": 31333
+      }
+     ]
+    },
+    {
+     "qualified": "queueStepKey",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      30949,
+      30954
+     ]
+    },
+    {
+     "qualified": "queueStepsNormalize",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      30969,
+      30986
+     ]
+    },
+    {
+     "qualified": "queueStepsParse",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      30957,
+      30964
+     ]
+    },
+    {
+     "qualified": "queueStepsWithTicks",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      30990,
+      31000
+     ]
+    },
+    {
+     "qualified": "queueStepTick",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31005,
+      31020
+     ]
+    },
+    {
+     "qualified": "queueTagCanon",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      30937,
+      30946
+     ]
+    },
+    {
+     "qualified": "queueTagFields",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      30003,
+      30009
+     ]
+    },
+    {
+     "qualified": "queueTickId",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31109,
+      31109
+     ]
+    },
+    {
+     "qualified": "queueValuesToObjects",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31023,
+      31027
+     ]
+    },
+    {
+     "qualified": "schedRunQueueSync",
+     "kind": "function",
+     "old_lines": [
+      31240,
+      31244
+     ],
+     "new_lines": [
+      31801,
+      31805
+     ]
+    },
+    {
+     "qualified": "validateScoutSubmitItems",
+     "kind": "function",
+     "old_lines": [
+      29908,
+      29917
+     ],
+     "new_lines": [
+      29940,
+      29952
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 26679,
+     "end": 26679
+    },
+    {
+     "side": "new",
+     "start": 29353,
+     "end": 29356
+    },
+    {
+     "side": "new",
+     "start": 30691,
+     "end": 30692
+    },
+    {
+     "side": "new",
+     "start": 31113,
+     "end": 31114
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 792,
+   "head_sha": "1c4fd7c9dd12ef3342adc57ea3f5fb7b6cdd52a0",
+   "conflicted_files": [
+    "worker.js"
+   ],
+   "conflicted_with_main": [],
+   "result": "conflict",
+   "caused_by_this_pr": [
+    "worker.js"
+   ]
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-21T18:12:09.423Z"
+}
