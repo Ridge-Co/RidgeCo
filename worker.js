@@ -29350,7 +29350,10 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   'Filed_By',
   // How_Line (Dec 18 2026, Build Queue card line 2): one plain sentence, 200 characters at most: what gets built, how it works, and any blocker.
   // Blank = "How: not worked out yet" on the card. Never invented: a writer that cannot tell says "Not worked out yet: <what is missing>".
-  'How_Line'];
+  'How_Line',
+  // Build Queue v4 (Dec 21 2026), additive, no backfill needed: Steps = JSON list [{text, check, key}] written only by the steps writer (ticks live in
+  // Queue_Step_Ticks), Merge_After = the open PR this PR must wait for, Business / Impact_Area = Brett's groups (QUEUE_BUSINESSES / QUEUE_IMPACT_AREAS).
+  'Steps', 'Merge_After', 'Business', 'Impact_Area'];
 // The how-line is cut to 200 characters by every writer (the stage route refuses longer text instead). Writers inline the rule because the unit tests
 // lift single functions out of this file. A "Fix:" row from the Failures ledger says the cause is not known yet: its fixer (the row's First_Step) opens the
 // Needs Attention item, finds the cause and fixes it with a test, so nothing more can honestly be said when the row is filed.
