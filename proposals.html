@@ -938,6 +938,11 @@ const ACT={
     guarded('bulk',el,async function(){ await bulkWrite(Array.from(BULK),{stage:'dropped',reason:why},'closed'); document.getElementById('bulkReason').value=''; document.getElementById('bulkDrop').classList.remove('on'); });
   },
   bclear:function(){ BULK.clear(); render(); },
+  bdone:function(el){ guarded('bulk',el,bulkDone); },
+  byes:function(el){ guarded('bulk',el,bulkYes); },
+  bmerge:function(){ openMergeConfirm(); },
+  closemerge:function(){ document.getElementById('mconfirm').style.display='none'; },
+  domerge:function(el){ guarded('bulk',el,doMerge); },
   // weekly review list
   pick:function(el){ const nmax=+el.getAttribute('data-v'); document.querySelectorAll('#sec-week input.wkbox').forEach(function(cb){ const i=+cb.getAttribute('data-i'); const it=(window.__reviewOpen||[])[i]; cb.checked=nmax>=99?true:(nmax===0?false:!!(it&&(it.rank||i+1)<=nmax)); }); weekCount(); },
   approveweek:function(el){
