@@ -31637,7 +31637,7 @@ async function diMirrorWrite(env, body) {
   }
   const nowMs = Date.now();
   const stuck = back.map(r => ({ id: r.ID, why: diCardStuck(r, lg.answers[String(r.ID).trim()], nowMs) })).filter(x => x.why);
-  return json({ ok: true, mirrored: m.rows.length, skipped: m.skipped, warnings: m.warnings, pending_answers: m.pending, stuck });
+  return json({ ok: true, mirrored: m.rows.length, skipped: m.skipped, warnings: m.warnings, pending_answers: m.pending, pending_steps: m.pending_steps, stuck });
 }
 
 // POST /decision-inbox/answer { id, answer, note?, confirm? } | { ids:[…], answer:'yes' } | { id, step_index, done } | { ids, step_index:'all', done:true }
