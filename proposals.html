@@ -804,9 +804,10 @@ function render(){
   }).join('');
 
   const shown=ROWS.filter(passes);
+  const shownCards=cardsNeed().filter(passesCard).sort(function(a,b){ return (b.stuck?1:0)-(a.stuck?1:0)||String(a.created||'').localeCompare(String(b.created||'')); });
   let main='';
   if(filtering()){
-    const list=sortRows(shown,'any');
+    const list=shownCards.concat(sortRows(shown,'any'));
     main=group('matches','Matching items','Every stage is searched while a filter is on. Clear the filters to go back to the tabs.',list.slice(0,SEARCH_CAP),'Nothing matches the filters.',list.length,list.length>SEARCH_CAP?'<div class="sub">Showing the first '+SEARCH_CAP+'. Narrow the search to see the rest.</div>':'');
   } else if(TAB==='needs'){
     const by={merge:[],turnon:[],decide:[],approve:[]};
