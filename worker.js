@@ -29460,7 +29460,9 @@ async function opsQueueRead(env, url) {
     _stamped.forEach(r => { const cur = heads[String(cleanPrNumber(r.PR_Number))]; r.risk_checked = !!cur && cur === String(r.Risk_Checked_Head).trim(); });
   }
   if (_mergeOnly) {
-    const queue = rows.map(r => ({ ID: r.ID, Title: r.Title, Plain_Impact: r.Plain_Impact || '', Kind: r.Kind || '', Risk_Class: r.Risk_Class || '', Risk_Reason: r.Risk_Reason || '', PR_Number: r.PR_Number || '', Merge_Requested_At: r.Merge_Requested_At, Merge_Result: r.Merge_Result || '', PR_Verdict: r.PR_Verdict || '', stage: r.stage, risk_checked: r.risk_checked }));
+    const _chain = queueChainHints(_allRows);
+    const queue = rows.map(r => ({ ID: r.ID, Title: r.Title, Plain_Impact: r.Plain_Impact || '', Kind: r.Kind || '', Risk_Class: r.Risk_Class || '', Risk_Reason: r.Risk_Reason || '', PR_Number: r.PR_Number || '', Merge_Requested_At: r.Merge_Requested_At, Merge_Result: r.Merge_Result || '', PR_Verdict: r.PR_Verdict || '', stage: r.stage, risk_checked: r.risk_checked,
+      Merge_After: r.Merge_After || '', chain_after: _chain[r.ID] ? _chain[r.ID].after : '', chain_why: _chain[r.ID] ? _chain[r.ID].why : '' }));   // v4: the helper follows chain_after, not tap time
     return json({ ok: true, merge_requested: true, count: queue.length, queue });
   }
   // Queue #64 Phase 0 (Dec 19 2026): the full read is 600 KB+ because every row carries its whole Build_Brief (up to 45,000 characters). A caller that only needs
