@@ -408,7 +408,7 @@ export class CrewStore {
       if (!t) this.fail('not_found', 'That task is not on the list any more. Pull down to refresh.', 404);
       if (!isRecurring(t)) this.fail('not_recurring', 'That task is part of the every-visit checklist: use Area done.', 400);
       if (!taskForPerson(t, a.role, p.id)) this.fail('not_for_you', 'That task is not on your list.', 403);
-      if (!(t.last_done && etDate(t.last_done) === today)) this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', now, first, now, t.id);
+      if (!(t.last_done && etDate(t.last_done) === etDate(now))) this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', now, first, now, t.id);
       return done();
     }
     return this.fail('bad_value', 'Unknown visit action.');

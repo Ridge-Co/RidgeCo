@@ -28,6 +28,8 @@ var VendorInvoice = (function () {
   // A visit type in the vendor language, in sentence case (the shared dictionary also holds an all-caps LABOR heading that would win otherwise).
   function typeLabel(x) { var o = String(T(x)); return (o === o.toUpperCase() && x !== String(x).toUpperCase()) ? o.charAt(0) + o.slice(1).toLowerCase() : o; }
   function esc(s) { var f = E('esc'); if (typeof f === 'function') return f(s); return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+  // Dec 20 2026: the Worker stores a Spanish vendor's text as "[ES] <their words>\n[EN] <English for the owner>". The vendor sees and edits only their words.
+  function ownText(s) { var t = String(s == null ? '' : s), m = t.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1].trim() : t; }
   function lang() { return E('LANG') === 'es' ? 'es' : 'en'; }
   function sess() { return E('session') || {}; }
   function vendorId() { return String(sess().vendor_id || ''); }
@@ -67,7 +69,7 @@ var VendorInvoice = (function () {
   function visitRows(entries) {
     return (entries || []).filter(function (e) { return !isOff(e); }).map(function (e) {
       return { id: String(e.ID), day: dayOf(e), minutes: parseFloat(e.Duration_Minutes) || 0, type: String(e.Entry_Type || 'Labor'),
-        what: String(e.Invoice_Description || ''), note: String(e.Notes || ''),
+        what: ownText(e.Invoice_Description), note: String(e.Notes || ''),
         billed: e.Billed_Bill_ID === null ? null : String(e.Billed_Bill_ID || e.Bill_ID || '') };
     }).sort(function (a, b) { return a.day < b.day ? -1 : a.day > b.day ? 1 : 0; });
   }
@@ -623,8 +625,8 @@ var VendorInvoice = (function () {
     var s = {
       step: 1, wo: wo, type: editing ? String(editing.Bill_Type || 'hourly').toLowerCase() : '', data: null, loadErr: '',
       pickedVisits: null, pickedReceipts: null, estDone: [], flat: '', reason: editing ? String(editing.Increase_Reason || '') : '',
-      skips: {}, skipOpen: '', photoTries: 0, photoCheckFailed: false, description: editing ? String(editing.Invoice_Description || '') : '', notes: editing ? String(editing.Notes || '') : '',
-      truckManual: { desc: editing ? String(editing.Truck_Desc || '') : '', amount: editing ? String(parseFloat(editing.Truck_Stock) > 0 ? r2(editing.Truck_Stock) : '') : '' },
+      skips: {}, skipOpen: '', photoTries: 0, photoCheckFailed: false, description: editing ? ownText(editing.Invoice_Description) : '', notes: editing ? String(editing.Notes || '') : '',
+      truckManual: { desc: editing ? ownText(editing.Truck_Desc) : '', amount: editing ? String(parseFloat(editing.Truck_Stock) > 0 ? r2(editing.Truck_Stock) : '') : '' },
       sending: false, result: null, serverMissing: null, msg: ''
     };
     if (editing) {

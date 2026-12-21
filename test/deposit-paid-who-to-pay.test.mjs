@@ -2,6 +2,7 @@
 // Extracts the REAL functions verbatim out of worker.js and runs them against in-memory fakes (same
 // convention as test/wo-deposit.test.mjs). QuickBooks / Sheets / SMS / telemetry boundaries are mocked.
 import fs from 'fs';
+import { JOB_LABEL_SRC } from './_job-label-src.mjs';
 const wsrc = fs.readFileSync('worker.js', 'utf8');
 const isrc = fs.readFileSync('index.html', 'utf8');
 function grab(src, sig) {
@@ -59,7 +60,7 @@ function makeWorld(opts = {}) {
     ESTIMATE_SMS_DEFAULT_SINCE: '2026-09-29T00:00:00.000Z',
   };
   const names = Object.keys(ctx);
-  const fn = new Function(...names, `const _depositTransitionInFlight = new Set();\n${src}\nreturn { processDepositPaidSweep, resolveScopeDepositInvoice, scopeDepositPaidTransition, classifyMissingDeposit };`);
+  const fn = new Function(...names, `const _depositTransitionInFlight = new Set();\n${JOB_LABEL_SRC}${src}\nreturn { processDepositPaidSweep, resolveScopeDepositInvoice, scopeDepositPaidTransition, classifyMissingDeposit };`);
   return { w, env, api: fn(...names.map(n => ctx[n])) };
 }
 
