@@ -33019,6 +33019,18 @@ async function arInvoices(env, url) {
 //   • Every actual send is logged to AR_Reminders. Admin-gated by the top auth gate.
 const AR_REMINDER_TAB  = 'AR_Reminders';
 const AR_REMINDER_COLS = ['ID','Timestamp','Invoice_ID','Doc','Customer','Amount','Email','Result','By'];
+// Queue #324 (Dec 2026): the ONE place an AR_Reminders row is written, for a send that worked AND one that did not (Result: 'sent' or 'failed: <reason>').
+// ensureColumns, never ensureTab (the tab exists from earlier sends). Never throws: a failed log write is a P1 failure row, and the caller's answer does not change.
+async function arReminderLog(env, row, req) {
+  try {
+    await ensureColumns(env, AR_REMINDER_TAB, AR_REMINDER_COLS);
+    await addRow(env, AR_REMINDER_TAB, Object.assign({ Timestamp: new Date().toISOString() }, row));
+    return { ok: true };
+  } catch (e) {
+    await softFail(env, 'arReminderLog', e, { req, severity: 'P1', ref: String((row && row.Invoice_ID) || ''), source: 'write', context: 'the AR_Reminders row (' + String((row && row.Result) || '').slice(0, 40) + ') was not saved, so the reminder history is incomplete' });
+    return { ok: false, error: String((e && e.message) || e).slice(0, 200) };
+  }
+}
 
 async function arRemind(env, body) {
   body = body || {};
