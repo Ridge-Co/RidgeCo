@@ -30688,7 +30688,8 @@ const QUEUE_BULK_MAX = 40;
 // Queue v3: kind / plain_impact / merge_result / pr_verdict / overlap_verdict can be written by the queue and broker tokens too (they report back what
 // they found); merge_requested is Brett's tap and nobody else's.
 const QUEUE_KINDS = ['proposal', 'brief', 'plan', 'pr', 'switch_on', 'branch'];
-const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how'];   // how (Dec 18 2026): any caller, like plain_impact
+const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how',
+  'business', 'impact_area', 'steps', 'step_index', 'done', 'step_note', 'merge_after'];   // how (Dec 18 2026) and the v4 fields (Dec 21 2026): any caller (filers tag, the steps writer writes, the verifier reopens)
 const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
 const QUEUE_BLOCKED_ON = ['brett', 'build', 'external'];
 // A token (build session) may only move rows that Brett already approved, and never into review / snoozed / dropped: those are his calls.
