@@ -48545,6 +48545,7 @@ async function deliveryEmailIntake(env, body) {
     const notes = [];
     if (p.missing.length) notes.push('MISSING from email: ' + p.missing.join(', '));
     if (p.notes.length) notes.push(p.notes.join('; '));
+    if (promoted) notes.push('Confirmed an appliance (' + p.appliance_why + '): no longer "not sure"');
     const placeNotes = [];
     if (!prior.Property_ID) {
       if (place.status === 'none' || place.status === 'no_address') placeNotes.push('NEEDS PROPERTY: ' + (p.address ? 'address as received "' + p.address + '" matches no property' : 'no delivery address in the email'));
