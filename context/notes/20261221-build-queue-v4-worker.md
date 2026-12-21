@@ -48,7 +48,10 @@ What this PR adds:
 
 Tests changed (flagged): `test/queue-how-line.test.mjs` asserted How_Line is the LAST queue column; now asserts it sits after Filed_By and before the v4
 columns. `test/queue-v3-merge.test.mjs`: the merge-helper read's field list gains `Merge_After, chain_after, chain_why` (the brief asked for Merge_After);
-its harness loads the two chain functions.
+its harness loads the two chain functions. `test/queue-v2.test.mjs`: its fake GitHub now answers the open-PR list (empty) and its harness loads the
+orphan helpers, because the scheduler tick runs the orphan pass in the first 15 minutes of each hour: CI failed only because it ran at 18:11 (local
+runs were after :15). `test/queue-v4.test.mjs` now pins that gate on a fake clock (:11 runs, :41 does not), so it can never again pass or fail by the
+minute of the run.
 
 NOT verified yet: staging run of the routes (twin PR below), the live mirror (needs PR C's helper prompt), real GitHub orphan filing (the page and tick
 paths run after merge).
