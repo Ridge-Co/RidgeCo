@@ -2,9 +2,9 @@
  "pr": "792",
  "head_ref": "feat/queue-255-gemini-import",
  "base_ref": "main",
- "base_sha": "8b3e345fb8334eb159de4a764ef003e161cb13f9",
- "head_sha": "5196fe8d3e4dea322727b90fde0b9dc7874cb59c",
- "merge_base": "8b3e345fb8334eb159de4a764ef003e161cb13f9",
+ "base_sha": "6291150b9073dd4941e0d02943b5f0753399ac6b",
+ "head_sha": "1c4fd7c9dd12ef3342adc57ea3f5fb7b6cdd52a0",
+ "merge_base": "6291150b9073dd4941e0d02943b5f0753399ac6b",
  "files": [
   {
    "path": "context/notes/20261219-queue-255-gemini-import.md",
@@ -28,23 +28,23 @@
      "kind": "method",
      "old_lines": [
       222,
-      1498
+      1512
      ],
      "new_lines": [
       222,
-      1499
+      1513
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 1267,
-       "end": 1267
+       "start": 1272,
+       "end": 1272
       },
       {
        "side": "new",
-       "start": 1268,
-       "end": 1268
+       "start": 1273,
+       "end": 1273
       }
      ]
     },
@@ -53,8 +53,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      29478,
-      29523
+      29961,
+      30006
      ]
     },
     {
@@ -62,8 +62,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      29470,
-      29476
+      29953,
+      29959
      ]
     },
     {
@@ -71,8 +71,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      29458,
-      29468
+      29941,
+      29951
      ]
     },
     {
@@ -80,32 +80,32 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      29434,
-      29456
+      29917,
+      29939
      ]
     },
     {
      "qualified": "schedAuthCheck",
      "kind": "function",
      "old_lines": [
-      25131,
-      25136
+      25329,
+      25334
      ],
      "new_lines": [
-      25132,
-      25137
+      25330,
+      25335
      ]
     },
     {
      "qualified": "schedTokenOk",
      "kind": "function",
      "old_lines": [
-      25108,
-      25119
+      25306,
+      25317
      ],
      "new_lines": [
-      25109,
-      25120
+      25307,
+      25318
      ]
     }
    ]
@@ -115,39 +115,7 @@
  "trial_merges": [
   {
    "number": 791,
-   "head_sha": "e3560c187d51a63f25638cf0d7d08121288a1840",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 790,
-   "head_sha": "a3e13ad3cc96aa121468271bdd93a449e41d538d",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 786,
-   "head_sha": "8c467fe08b62b87072705bd77c63a8e0183c5e31",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 782,
-   "head_sha": "22b970852802d96e288b569ef1280be8ba0898d4",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 781,
-   "head_sha": "8c305750b9d5bad95fecf292e8ce27a914065d4c",
+   "head_sha": "bbb0f9d847ea7aeb8d9123a2d7b25f66289240fd",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -155,5 +123,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-20T03:54:54.974Z"
+ "built_at": "2026-12-21T17:14:42.264Z"
 }
