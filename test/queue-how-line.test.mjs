@@ -32,7 +32,7 @@ const FNS = ['failTrim', 'isSnoozed', 'snoozeUntilFromDays', 'cleanPrNumber', 'p
 const L = new Function(CONSTS.map(grabConst).join('\n') + '\n' + FNS.map(grab).join('\n') + '\nreturn { ' + CONSTS.concat(FNS).join(', ') + ' };')();
 
 // column
-eq(L.OPS_QUEUE_COLS[L.OPS_QUEUE_COLS.length - 1], 'How_Line', 'How_Line is the last (additive) queue column');
+ok(L.OPS_QUEUE_COLS.indexOf('How_Line') > L.OPS_QUEUE_COLS.indexOf('Filed_By') && L.OPS_QUEUE_COLS.indexOf('How_Line') < L.OPS_QUEUE_COLS.indexOf('Steps'), 'How_Line is an additive column after Filed_By (Build Queue v4 columns come after it, Dec 21 2026)');
 ok(L.QUEUE_STAGE_FIELDS.includes('how') && !L.QUEUE_STAGE_ADMIN_FIELDS.includes('how'), 'the stage route takes how from any caller, like plain_impact');
 
 // stage route: round-trip, clear, refuse > 200 with a plain error
