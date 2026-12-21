@@ -33389,13 +33389,27 @@ async function arReportPayLink(env, body) {
   if (bal <= 0.005) return json({ ok: true, paid: true, message: 'This invoice is already paid — thank you!' });
   if (inv.InvoiceLink) return json({ ok: true, redirect: inv.InvoiceLink });
   const email = (inv.BillEmail && inv.BillEmail.Address) || auth.owner.Billing_Email || auth.owner.Email || '';
-  if (!email) return json({ error: 'no_email', message: 'No email on file for this invoice — please contact Ridge Co.' }, 400);
+  const custName = (inv.CustomerRef && inv.CustomerRef.name) || '';
+  if (!email) {
+    await softFail(env, 'arReportPayLink:noEmail', 'a customer tapped pay on the AR report but the invoice has no email on file', { severity: 'P2', ref: invoiceId, source: 'ar-report', context: 'customer ' + custName + ' wanted to pay and no payment link could be sent: no email on the invoice or the owner record' });
+    return json({ error: 'no_email', message: 'No email on file for this invoice — please contact Ridge Co.' }, 400);
+  }
+  const logRow = (result) => ({ Invoice_ID: invoiceId, Doc: inv.DocNumber || '', Customer: custName, Amount: bal.toFixed(2), Email: email, Result: result, By: 'ar-report-paylink' });
   try {
     const rr = await fetch(`${qbBase(env)}/${env.QB_REALM_ID}/invoice/${encodeURIComponent(invoiceId)}/send?minorversion=73`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json', 'Content-Type': 'application/octet-stream' } });
-    const sres = await rr.json().catch(() => null);
-    if (!rr.ok || !sres || sres.Fault || !sres.Invoice) throw new Error('send not confirmed');
+    const sres = await rr.json().catch(() => null);   // silent-ok: an unreadable answer is treated as "send not confirmed" on the next line
+    if (!rr.ok || !sres || sres.Fault || !sres.Invoice) throw new Error('send not confirmed (HTTP ' + rr.status + '): ' + JSON.stringify((sres && sres.Fault) || sres || '').slice(0, 150));
+    // Queue #324: positive proof, same check arRemind makes. A 200 that says NeedToSend is not a sent email.
+    const es = sres.Invoice.EmailStatus;
+    if (es && es !== 'EmailSent') throw new Error('QuickBooks did not send (EmailStatus=' + es + ')');
+    await arReminderLog(env, logRow('sent'));   // customer-started sends show in the reminder history too; a failed log write is its own P1 row and never changes the answer
     return json({ ok: true, sent_to_email: true, email });
-  } catch (e) { return json({ error: 'send_failed', message: 'Could not send a payment link right now — please contact Ridge Co directly.' }, 502); }
+  } catch (e) {
+    const reason = String((e && e.message) || e);
+    await softFail(env, 'arReportPayLink:send', e, { severity: 'P1', ref: invoiceId, source: 'quickbooks', context: 'customer ' + custName + ' tapped pay on the AR report and QuickBooks did not send the payment link: ' + reason.slice(0, 150) });
+    await arReminderLog(env, logRow('failed: ' + reason.slice(0, 120)));
+    return json({ error: 'send_failed', message: 'Could not send a payment link right now — please contact Ridge Co directly.' }, 502);
+  }
 }
 
 // Weekly cron entry point — fully automatic per Brett's decision, opted-in owners only, gated
