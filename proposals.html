@@ -1076,6 +1076,7 @@ function weekCount(){ const n=document.querySelectorAll('#sec-week input.wkbox:c
 
 document.addEventListener('click',function(ev){
   const modal=document.getElementById('modal'); if(ev.target===modal){ modal.style.display='none'; return; }
+  const mc=document.getElementById('mconfirm'); if(ev.target===mc){ mc.style.display='none'; return; }
   const el=ev.target.closest('[data-act]'); if(!el)return;
   const host=el.closest('[data-id]'); const id=host?host.getAttribute('data-id'):'';
   const box=el.closest('.detail')||el.closest('.item')||host;
