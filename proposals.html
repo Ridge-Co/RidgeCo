@@ -791,9 +791,9 @@ function render(){
   const row=(REV&&REV.rows&&REV.rows[0])||null;
   document.getElementById('asof').textContent=(row&&row.Timestamp)?('Last review '+String(row.Timestamp).slice(0,10)):'';
   // header counts
-  const waiting=ROWS.filter(function(x){var g=needsGroup(x);return g&&g!=='approve';}).length;
+  const waiting=ROWS.filter(function(x){var g=needsGroup(x);return g&&g!=='approve';}).length+cardsNeed().length;
   const blocked=ROWS.filter(function(x){return x._stage==='blocked';}).length;
-  const stuckN=ROWS.filter(function(x){return x._stuck;}).length;
+  const stuckN=ROWS.filter(function(x){return x._stuck;}).length+CARDS.filter(function(c){return c.stuck;}).length;
   const built=ROWS.filter(function(x){return (x._stage==='merged'||x._stage==='live'||x._stage==='done')&&recent(x,7);}).length;
   document.getElementById('counts').innerHTML='<span class="stat"><b>'+built+'</b> built this week</span><span class="stat'+(waiting?' warn':'')+'"><b>'+waiting+'</b> waiting on you</span><span class="stat'+(blocked?' warn':'')+'"><b>'+blocked+'</b> blocked</span><span class="stat'+(stuckN?' warn':'')+'"><b>'+stuckN+'</b> stuck</span>';
   // tabs
