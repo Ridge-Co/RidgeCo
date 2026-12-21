@@ -443,9 +443,14 @@ async function load(){
     return;
   }
   if(q&&q.truncated) toast('The queue list is cut off at 400 rows, so the oldest rows are not shown here.','info');
+  if(q&&q.ticks_error) toast(q.ticks_error,'info');
+  LEFT_OUT=(q&&q.left_out)||0;
+  try{ const c=await getJSON('/decision-inbox/cards'); CARDS_META=c; CARDS_ERR=''; CARDS=(c.cards||[]).map(prepCard).filter(function(x){return x._mine;}); }
+  catch(e){ CARDS=[]; CARDS_META=null; CARDS_ERR=String((e&&e.message)||e); report('cards',e); }
+  CARDBYID={}; CARDS.forEach(function(c){CARDBYID[c.ID]=c;});
   REV=rev; LASTQ=q;
   ROWS=((q&&q.queue)||[]).map(prep); BYID={}; ROWS.forEach(function(x){BYID[String(x.ID)]=x;});
-  Array.from(BULK).forEach(function(id){ if(!BYID[id]) BULK.delete(id); });
+  Array.from(BULK).forEach(function(id){ if(!BYID[id]&&!CARDBYID[id]) BULK.delete(id); });
   fillTags(); render(); maybeSync();
 }
 // Ask the Hub to check GitHub for every build in flight, once per page load. GitHub often refuses the Hub's shared address,
