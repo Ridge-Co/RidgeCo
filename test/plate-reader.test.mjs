@@ -243,6 +243,10 @@ async function runAll(w, ref, extra) { let r, n = 0; do { r = await body(await w
   w.h.tabs.Asset_Registry.rows.push(row({ ID: '6', Kind: 'central_ac', Brand: 'B', Model: 'A', Serial: 'S2' }));
   addWO(w, 'TEST-WO-8', '10', '', []); addPhoto(w, 'TEST-WO-8', 'fl2'); w.h.pre.fl2 = { label: true, kind: 'hvac_filter' }; w.h.read.fl2 = { readable: true, kind: 'other', filter_size: '20x20x1' };
   const r2 = await runAll(w, 'TEST-WO-8');
+  const w9 = world(); seed(w9); addWO(w9, 'TEST-WO-18', '10', '', [{ t: 'Check HVAC Filter and record Size. Photo of filter size.' }]); addPhoto(w9, 'TEST-WO-18', 'fl9');
+  w9.h.pre = { fl9: { label: true, kind: 'hvac_filter' } }; w9.h.read = { fl9: { readable: true, kind: 'other', filter_size: '16x20x1' } };
+  const r9 = await runAll(w9, 'TEST-WO-18');
+  t('filter read but held (no HVAC row): held, and NOT also listed as "no photo found"', r9.result.groups.held.some(x => x.reason === 'no_hvac_row') && r9.result.missing.length === 0, r9.result);
   t('two HVAC rows: filter held, nothing overwritten', r2.result.groups.held.some(x => x.reason === 'several_hvac_rows') && assets(w).find(a => a.ID === '5').Filter_Size === '16x25x1');
 }
 // ── 11. AI paused: visible message, nothing saved, telemetry row; queue stays queued (no attempt counted) ──
