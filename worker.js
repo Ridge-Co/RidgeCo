@@ -33067,12 +33067,13 @@ async function arRemind(env, body) {
       const es = sres.Invoice.EmailStatus;
       if (es && es !== 'EmailSent') throw new Error('QuickBooks did not send (EmailStatus=' + es + ')');
       items.push({ id, doc, customer: cust, balance: +bal.toFixed(2), email, willSend: true, sent: true });
-      try {
-        await ensureTab(env, AR_REMINDER_TAB, AR_REMINDER_COLS);
-        await ensureColumns(env, AR_REMINDER_TAB, AR_REMINDER_COLS);
-        await addRow(env, AR_REMINDER_TAB, { Timestamp: new Date().toISOString(), Invoice_ID: id, Doc: doc, Customer: cust, Amount: bal.toFixed(2), Email: email, Result: 'sent', By: String(body.by || 'command-center') });
-      } catch (e) { await softFail(env, 'arRemind:auditLog', e, { req: auditReq, severity: 'P1', ref: String(id), source: 'write', context: 'a payment reminder went out but the AR_Reminders log row was not saved, so the reminder history is incomplete' }); }   // the send already happened
-    } catch (e) { items.push({ id, doc, customer: cust, balance: +bal.toFixed(2), email, willSend: true, sent: false, reason: String((e && e.message) || e).slice(0, 150) }); }
+      await arReminderLog(env, { Invoice_ID: id, Doc: doc, Customer: cust, Amount: bal.toFixed(2), Email: email, Result: 'sent', By: String(body.by || 'command-center') }, auditReq);   // the send already happened; a failed log write is its own P1 row
+    } catch (e) {
+      const reason = String((e && e.message) || e).slice(0, 150);
+      items.push({ id, doc, customer: cust, balance: +bal.toFixed(2), email, willSend: true, sent: false, reason });
+      // Queue #324: a failed send is history too (before, only successes were logged).
+      await arReminderLog(env, { Invoice_ID: id, Doc: doc, Customer: cust, Amount: bal.toFixed(2), Email: email, Result: 'failed: ' + reason.slice(0, 120), By: String(body.by || 'command-center') }, auditReq);
+    }
   }
   return json({ ok: true, preview, count: items.length, to_send: items.filter(i => i.willSend).length, sent: items.filter(i => i.sent).length, skipped: items.filter(i => !i.willSend).length, items });
 }
