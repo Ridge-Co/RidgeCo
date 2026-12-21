@@ -471,7 +471,7 @@ async function maybeSync(){
     const d=await r.json();
     if(d.errors&&d.errors.length) toast('Could not check GitHub for '+d.errors.length+' build'+(d.errors.length>1?'s':'')+' ('+d.errors[0].error+'). Their stage below may be out of date.','',function(){SYNCED=false;maybeSync();});
     else if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
-    if(d.changed&&d.changed.length) load();
+    if((d.changed&&d.changed.length)||(d.filed_orphan_prs&&d.filed_orphan_prs.length)) load();
   }catch(e){
     report('sync',e);
     toast('Could not check GitHub for build progress. '+String((e&&e.message)||e)+' Stages below may be out of date.','',function(){SYNCED=false;maybeSync();});
