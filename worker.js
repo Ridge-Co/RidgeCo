@@ -29944,6 +29944,9 @@ function validateScoutSubmitItems(items) {
     const k = String((it && it.kind) || '').toLowerCase();
     if (k && !['proposal', 'brief', 'plan', 'pr'].includes(k)) return { ok: false, error: 'kind must be proposal, brief, plan or pr' };
     if (k === 'pr' && !cleanPrNumber(it.pr_number)) return { ok: false, error: 'kind pr needs pr_number (a positive integer)' };
+    for (const tk of ['business', 'impact_area']) {   // Build Queue v4: blank is fine (Untagged); anything off the fixed list is refused with the list
+      if (it && it[tk] !== undefined && it[tk] !== null && it[tk] !== '') { const tc = queueTagCanon(tk, it[tk]); if (!tc.ok) return { ok: false, error: tc.error }; }
+    }
   }
   return { ok: true };
 }
