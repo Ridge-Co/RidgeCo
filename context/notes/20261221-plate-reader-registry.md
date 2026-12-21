@@ -1,7 +1,7 @@
-# Plate photos -> reader -> equipment registry, with a blind kind cross-check — Dec 21 2026 — PR into main, head `feat/plate-reader-registry` (cut from main tip 467a6bb), merged: no
+# Plate photos -> reader -> equipment registry, with a blind kind cross-check — Dec 21 2026 — PR into main, head `feat/plate-reader-registry` (cut from main tip 467a6bb, rebased onto 2810883), merged: no
 
 ## CURRENT
-**Status: built, unit-tested (645/645 files green, new `test/plate-reader.test.mjs` 62 checks), GATED: Brett merges.** Brief: Project doc
+**Status: built, unit-tested (648/648 files green, new `test/plate-reader.test.mjs` 62 checks), GATED: Brett merges.** Brief: Project doc
 `claude/plate-reader-to-registry-brief-dec21.md`. Claim W-9.
 
 What it does:
