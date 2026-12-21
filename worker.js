@@ -39758,6 +39758,9 @@ async function hubTestWriteAllowed(env, path, body) {
     return _ids.every(x => { const _r = _qs.find(r => String(r.ID) === String(x)); return !!_r && String(_r.Title || '').startsWith('TEST-'); }) ? { ok: true } : { ok: false, debug: 'queue-guard: every target must be a TEST- row' };
   }
   if (path === '/ops-queue/risk-check') return true;
+  // Build Queue v4 (Dec 21 2026): the staging token may mirror only TEST- cards and answer only TEST- cards.
+  if (path === '/decision-inbox/mirror') { const _cs = (body && Array.isArray(body.cards)) ? body.cards : []; return _cs.length > 0 && _cs.every(cd => /^TEST-D-\d+$/.test(String((cd && cd.id) || ''))); }
+  if (path === '/decision-inbox/answer') { const _ids = (body && Array.isArray(body.ids)) ? body.ids : [body && body.id]; return _ids.length > 0 && _ids.every(x => /^TEST-D-\d+$/.test(String(x || ''))); }
   if (path === '/ops-queue/sync') return !!body && body.title_prefix === 'TEST-'; // staging token may only sync TEST- rows (opsQueueSync honours title_prefix)
   // Oct 14 2026 (owner tenant roster): preview writes nothing; apply may only run for a TEST- owner (it can only ever touch that owner's own properties' tenants).
   if (path === '/owner/tenant-roster/preview') return true;
