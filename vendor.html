@@ -2656,7 +2656,7 @@ function persistChecklist(idx) {
       if (typeof d.checklist === 'string') {
         var before = (window._checklists[idx] || []).map(function(it) { return it.t; }).join('\n'), now = [];
         try { now = JSON.parse(d.checklist || '[]') || []; } catch (e) { now = window._checklists[idx]; }   // silent-ok: the save worked; keep showing what is on screen
-        changes.forEach(function(c) { if (refused.some(function(r) { return r.id ? r.id === c.id : r.t === c.t; })) held.push(c.i); });
+        changes.forEach(function(c) { if (refused.some(function(r) { return r.i === c.i; })) held.push(c.i); });
         more = clCarryEdits(sent, window._checklists[idx] || [], now, held);
         var changedList = now.map(function(it) { return it.t; }).join('\n') !== before;
         wo.Checklist = d.checklist;

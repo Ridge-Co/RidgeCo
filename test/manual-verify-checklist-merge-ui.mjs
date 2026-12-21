@@ -53,9 +53,9 @@ for (const [w, h] of [[412, 915], [1366, 768]]) for (const lang of ['en', 'es'])
   ok(get()[0].done && get()[1].code === '' && /note|nota/i.test(await msg()), 'the other ticks still save, and the note is asked for', await msg());
   await page.locator('#zz input[type=text]').nth(1).fill('dog'); await page.locator(btn).click(); await page.waitForTimeout(250);
   ok(get()[1].code === 'other' && get()[1].why === 'dog' && await page.locator('#zz select').nth(1).inputValue() === 'other', 'then adding the note saves "Other" with it', get());
-  set([L('La', 'A'), L('Lb', 'B')]); await mount(); await page.locator('#zz select').nth(1).selectOption('parts'); await page.locator('#zz input[type=text]').nth(1).fill('n'.repeat(310)); await page.locator(btn).click(); await page.waitForTimeout(250);
+  for (const ids of [true, false]) { cell = JSON.stringify(ids ? [L('La', 'A'), L('Lb', 'B')] : [{ t: 'A' }, { t: 'B' }]); await mount(); await page.locator('#zz .clbox').first().check(); await page.locator('#zz select').nth(1).selectOption('parts'); await page.locator('#zz input[type=text]').nth(1).fill('n'.repeat(310)); await page.locator(btn).click(); await page.waitForTimeout(250);
   await page.locator('#zz input[type=text]').nth(1).fill('short'); await page.locator(btn).click(); await page.waitForTimeout(250);
-  ok(get()[1].code === 'parts' && get()[1].why === 'short', 'a refused note can be shortened and saved, reason kept', get());
+  ok(get()[1].code === 'parts' && get()[1].why === 'short', 'a refused note can be shortened and saved, reason kept' + (ids ? '' : ' (list without ids)'), get()); }
   // new page, Worker not updated yet
   oldWorker = true; set([L('La', 'A'), L('Lb', 'B')]); await mount(); await page.locator('#zz .clbox').first().check(); await page.locator(btn).click(); await page.waitForTimeout(250); oldWorker = false;
   ok(get().length === 2 && get()[0].done, 'new page with the old Worker: list intact, tick saved', get());
@@ -72,6 +72,10 @@ for (const [w, h] of [[412, 915], [1366, 768]]) for (const lang of ['en', 'es'])
   await page.locator('#zz input[type=text]').nth(1).fill('dog'); await page.locator('#zz button').click(); await page.waitForTimeout(250);
   ok(get()[0].done === false && get()[1].code === 'other' && get()[1].why === 'dog', 'share link: "Other", then the note, both saved', get());
   await page.locator('#zz .clbox').first().check();
+  await page.evaluate(() => { document.getElementById('zz').innerHTML = clRow({ Checklist: '[{"t":"A"},{"t":"B"}]' }); }); cell = '[{"t":"A"},{"t":"B"}]';
+  await page.locator('#zz .clbox').first().check(); await page.locator('#zz select').nth(1).selectOption('parts'); await page.locator('#zz input[type=text]').nth(1).fill('n'.repeat(310)); await page.locator('#zz button').click(); await page.waitForTimeout(250);
+  await page.locator('#zz input[type=text]').nth(1).fill('short'); await page.locator('#zz button').click(); await page.waitForTimeout(250);
+  ok(get()[0].done && get()[1].code === 'parts' && get()[1].why === 'short', 'share link: a refused note shortened and saved, reason kept (list without ids)', get());
   oldWorker = true; await page.locator('#zz .clbox').first().uncheck(); await page.locator('#zz button').click(); await page.waitForTimeout(250); oldWorker = false;
   ok(await page.locator('#cl-msg.ok').count() === 1 && get().length === 2, 'share link with the old Worker: saved, no false "reload"', await page.locator('#cl-msg').innerText());
   ok(!errs.length, 'no page errors', errs); await page.close();

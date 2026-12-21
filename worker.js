@@ -15110,6 +15110,7 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
     if (i < 0) return null;
     used.add(i); return list[i];
   }; };
+  const said = l => l.done ? 'done' : (l.code || 'open') + (l.why ? ': ' + l.why : '');
   const stamp = l => JSON.stringify([!!l.done, l.code || '', l.why || '']);
 
   if (role === 'vendor' && (mode === 'structure' || mode === 'resolve_open')) { out.error = 'Only Ridge Co can change the list. / Solo Ridge Co puede cambiar la lista.'; return out; }
@@ -15121,17 +15122,18 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
     (changes || []).forEach(c => {
       if (!c || typeof c !== 'object') return;
       const want = { id: c.id ? String(c.id) : '', t: String(c.t || '').trim(), n: c.n };
+      const at = Number.isInteger(c.i) ? c.i : undefined;   // the page's own position for this line, sent back so it knows exactly which one was refused
       const howMany = list => list.filter(x => x.t === want.t).length;
-      if (!want.id && base && howMany(cur) !== howMany(base) && Math.max(howMany(cur), howMany(base)) > 1) { out.refused.push({ t: want.t, why: CHECKLIST_MSG.moved }); return; }
+      if (!want.id && base && howMany(cur) !== howMany(base) && Math.max(howMany(cur), howMany(base)) > 1) { out.refused.push({ i: at, t: want.t, why: CHECKLIST_MSG.moved }); return; }
       const l = find(want), name = want.t || (l && l.t) || want.id;
-      if (!l) { out.refused.push({ t: name, why: CHECKLIST_MSG.gone }); return; }
+      if (!l) { out.refused.push({ i: at, t: name, why: CHECKLIST_MSG.gone }); return; }
       const next = { done: c.done === true || String(c.done).toLowerCase() === 'true', code: String(c.code || '').trim().toLowerCase(), why: String(c.why || '').trim() };
       if (next.done) { next.code = ''; next.why = ''; }
-      if (next.code && !codes.includes(next.code)) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
-      if (next.code === 'other' && !next.why) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
-      if (next.why.length > CHECKLIST_MAX_WHY) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.why }); return; }
+      if (next.code && !codes.includes(next.code)) { out.refused.push({ i: at, id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
+      if (next.code === 'other' && !next.why) { out.refused.push({ i: at, id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
+      if (next.why.length > CHECKLIST_MAX_WHY) { out.refused.push({ i: at, id: l.id, t: l.t, why: CHECKLIST_MSG.why }); return; }
       const b = findBase({ id: l.id, t: l.t, n: cur.filter(x => x.t === l.t).indexOf(l) });
-      if (b && stamp(b) !== stamp(l) && stamp(l) !== stamp(next)) out.conflicts.push({ id: l.id, t: l.t });
+      if (b && stamp(b) !== stamp(l) && stamp(l) !== stamp(next)) out.conflicts.push({ id: l.id, t: l.t, was: said(l) });
       Object.assign(l, next);
     });
   } else if (role === 'vendor') {
@@ -15140,11 +15142,11 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
     (incoming || []).forEach(inc => {
       const l = find({ id: inc.id, t: inc.t });
       if (!l) { out.refused.push({ t: inc.t, why: CHECKLIST_MSG.added }); return; }
-      if (inc.done) { if (!l.done) { if (l.code) out.conflicts.push({ id: l.id, t: l.t }); Object.assign(l, { done: true, code: '', why: '' }); } return; }
+      if (inc.done) { if (!l.done) { if (l.code) out.conflicts.push({ id: l.id, t: l.t, was: said(l) }); Object.assign(l, { done: true, code: '', why: '' }); } return; }
       if (!inc.code || (inc.code === l.code && inc.why === l.why)) return;
       // A saved tick is never taken away by an old page: that line is left alone, the rest is saved, and the page is told to reload.
       if (l.done) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.stale }); out.stale = true; return; }
-      if (l.code && l.code !== inc.code) out.conflicts.push({ id: l.id, t: l.t });
+      if (l.code && l.code !== inc.code) out.conflicts.push({ id: l.id, t: l.t, was: said(l) });
       if (!codes.includes(inc.code)) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
       if (inc.code === 'other' && !inc.why) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
       l.code = inc.code; l.why = inc.why.slice(0, CHECKLIST_MAX_WHY);
@@ -15232,7 +15234,7 @@ async function saveChecklist(env, body, role) {
   if (body.updated_by) {
     const count = l => l.length + ' items, ' + l.filter(x => x.done).length + ' done';
     const lost = m.dropped_progress.length ? 'Removed or reworded after the vendor worked on them: ' + m.dropped_progress.map(x => x.t).join('; ').slice(0, 400) : '';
-    try { await logWOAudit(env, body.wo_id, body.updated_by, isVendor ? 'vendor' : 'admin', 'Checklist', count(current), count(m.lines), [body.note || '', lost].filter(Boolean).join(' | ')); } catch (e) { await softFail(env, 'saveChecklist:audit', e, { severity: 'P2', ref: woId, source: 'write' }); }
+    try { await logWOAudit(env, body.wo_id, body.updated_by, isVendor ? 'vendor' : 'admin', 'Checklist', count(current), count(m.lines), [body.note || '', lost, m.conflicts.length ? 'Replaced a newer answer: ' + m.conflicts.map(x => x.t + ' (was ' + x.was + ')').join('; ').slice(0, 400) : ''].filter(Boolean).join(' | ')); } catch (e) { await softFail(env, 'saveChecklist:audit', e, { severity: 'P2', ref: woId, source: 'write' }); }
   }
   return answer();
 }
