@@ -47632,6 +47632,7 @@ function deliveryParseEmail(msg) {
   out.item_type = it.item_type;
   if (it.also.length) out.notes.push('also mentions: ' + it.also.join(', '));
   out.make_model = deliveryParseMakeModel(it.scan, out.order_number).make_model;
+  { const av = deliveryApplianceVerdict(subject, flat, it.scan, out); out.appliance_verdict = av.verdict; out.appliance_why = av.why; out.appliance_item = it.appliance_item || ''; }
   const ad = deliveryParseAddress(flat);
   out.address = ad.address; out.unit_raw = ad.unit_raw;
   // The Job / PO line names the work order and the unit. Some store emails leave the unit out of the address block (the Prep email), so the unit is taken from here too.
