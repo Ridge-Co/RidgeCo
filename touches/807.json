@@ -3,7 +3,7 @@
  "head_ref": "feat/build-queue-v4-worker",
  "base_ref": "main",
  "base_sha": "215ab0c109fb9fb238413067370238c60b82235b",
- "head_sha": "45331c21bd7ccfc14648a54f14b6aaf0017a2b5d",
+ "head_sha": "6d8fdaff6dc5cbfa9cae298066a5f8f510115f9e",
  "merge_base": "215ab0c109fb9fb238413067370238c60b82235b",
  "files": [
   {
@@ -130,8 +130,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31670,
-      31698
+      31682,
+      31710
      ]
     },
     {
@@ -148,8 +148,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31747,
-      31791
+      31759,
+      31803
      ]
     },
     {
@@ -157,8 +157,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31701,
-      31713
+      31713,
+      31725
      ]
     },
     {
@@ -166,8 +166,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31591,
-      31602
+      31599,
+      31614
      ]
     },
     {
@@ -175,8 +175,17 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31658,
-      31666
+      31670,
+      31678
+     ]
+    },
+    {
+     "qualified": "diLatestIso",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      31591,
+      31595
      ]
     },
     {
@@ -193,8 +202,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31606,
-      31655
+      31618,
+      31667
      ]
     },
     {
@@ -202,8 +211,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31716,
-      31743
+      31728,
+      31755
      ]
     },
     {
@@ -223,8 +232,8 @@
       40001
      ],
      "new_lines": [
-      39833,
-      40571
+      39845,
+      40583
      ],
      "large": true,
      "windows": [
@@ -235,8 +244,8 @@
       },
       {
        "side": "new",
-       "start": 39869,
-       "end": 39871
+       "start": 39881,
+       "end": 39883
       }
      ]
     },
@@ -476,8 +485,8 @@
       31346
      ],
      "new_lines": [
-      31909,
-      31913
+      31921,
+      31925
      ]
     },
     {
@@ -520,6 +529,30 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
+   "number": 813,
+   "head_sha": "77dd2995933041c5c53ca22f07e50b311f075144",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 811,
+   "head_sha": "c9dbf1b4096baad52aab0f44eddb253136f193ea",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 810,
+   "head_sha": "b75f8348cea76395978a82fd8e15643341eafe76",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
    "number": 809,
    "head_sha": "e1d6e7acfc192718a2fad8a8ac0b86483ec26568",
    "conflicted_files": [],
@@ -529,5 +562,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-21T21:42:14.476Z"
+ "built_at": "2026-12-21T21:58:24.555Z"
 }
