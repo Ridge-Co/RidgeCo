@@ -31800,7 +31800,7 @@ async function queueDeployStep(env, r, nowMs, changed, deployMissing, errors) {
 // so it stays under the Worker's outbound-call limit. Costs one Sheets read when nothing is in flight.
 async function schedRunQueueSync(env) {
   const errors = [];
-  const r = await schedStep('queue_sync', () => opsQueueSync(env, {}, { ignoreSuppliedPrs: true, tick: true, max: 12 }), errors);
+  const r = await schedStep('queue_sync', () => opsQueueSync(env, {}, { ignoreSuppliedPrs: true, tick: true, max: 12, orphans: true }), errors);   // v4: also files open PRs with no row, once an hour
   return { ok: !errors.length, errors, detail: r ? { checked: r.checked, changed: (r.changed || []).length, remaining: r.remaining, stuck: (r.stuck || []).length, deploy_missing: (r.deploy_missing || []).length, rate_limited: (r.rate_limited || []).length } : null };
 }
 
