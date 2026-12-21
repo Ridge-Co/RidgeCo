@@ -47274,7 +47274,17 @@ const DEP = {
   itemNoise: [/over[-\s]the[-\s]range/gi, /microwave\s+oven/gi, /\b(?:price|time|date|temperature|delivery)\s+range\b/gi, /\brange\s+of\b/gi, /\bwithin\s+range\b/gi],
   // Where the item scan stops (cross-sell blocks list other appliances).
   itemStop: /you\s+may\s+also\s+like|recommended\s+for\s+you|customers\s+also\s+(?:bought|viewed)|related\s+items|frequently\s+bought/i,
-  brands: ['Whirlpool', 'GE', 'Samsung', 'LG', 'Frigidaire', 'Maytag', 'Kenmore', 'Amana', 'Hotpoint', 'Bosch', 'Haier', 'Midea', 'Electrolux', 'KitchenAid', 'Insignia', 'Danby', 'Avanti', 'Magic Chef', 'Crosley', 'Speed Queen', 'Fisher & Paykel', 'Beko', 'Café', 'Cafe', 'Monogram', 'Signature Kitchen'],
+  brands: ['Whirlpool', 'GE', 'Samsung', 'LG', 'Frigidaire', 'Maytag', 'Kenmore', 'Amana', 'Hotpoint', 'Bosch', 'Haier', 'Midea', 'Electrolux', 'KitchenAid', 'Insignia', 'Danby', 'Avanti', 'Magic Chef', 'Crosley', 'Speed Queen', 'Fisher & Paykel', 'Beko', 'Café', 'Cafe', 'Monogram', 'Signature Kitchen', 'Rheem', 'A.O. Smith', 'AO Smith', 'Bradford White', 'Broan', 'Zephyr', 'Cosmo'],
+  // 'State' (State Water Heaters) is only a brand for the appliance verdict, matched case-sensitively there; it is NOT in `brands` because the make/model reader would treat the word 'State' in an address as a brand.
+  verdictOnlyBrands: ['State'],
+  // Appliance model-number prefixes (Dec 20 2026, rule 5). Tune here. A token counts only when it starts with one of these AND has a digit in its first 6 characters AND an appliance brand sits within 60 characters.
+  applianceModelPrefixes: ['J[BGSVNE]', 'JVM', 'JNM', 'JES', 'G[NTDUSF][EWTSD]', 'GSS', 'GFE', 'GDE', 'P[BFHVS]', 'PVD', 'PHP', 'W[DFRT]', 'WRS', 'WFE', 'WED', 'WTW', 'RF', 'NE', 'NX', 'WF', 'DV', 'DW', 'ME', 'LR', 'LF', 'LD', 'WM', 'DLE', 'DLG', 'FF', 'FG', 'FC', 'FR', 'M[DEHVF]'],
+  // Phrases that make an email an appliance email by themselves (rule 4).
+  applianceStrong: [/\bappliance\s+delivery\b/i, /\bappliance\s+order\b/i, /\bhaul[-\s]?away\b/i, /\bappliance\s+(?:recycl|removal|pick\s?up)/i],
+  // In-store receipts, matched on the SUBJECT only (rule 1) and the bare word receipt (rule 6).
+  receiptSubject: [/\b(?:purchase|sales|refund|return)\s+receipt\b/i, /\belectronic\s+receipt\b/i],
+  // A product line in the email body: a SKU / item / model label (rule 5b).
+  productLine: /\b(?:sku|item\s*(?:#|no\.?|number)|model\s*(?:#|no\.?|number))/i,
   caseSensitiveBrands: ['GE', 'LG'],
   modelLabel: /\bmodel\s*(?:#|number|no\.?)?\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{4,17})\b/i,
   modelToken: /\b([A-Z]{1,5}\d[A-Z0-9-]{3,16})\b/,
