@@ -107,11 +107,11 @@ function seed(w, o = {}) {
   const { h } = w;
   h.tabs.Properties = { headers: ['ID', 'Address'], rows: [['10', 'TEST-1 Main St'], ['11', 'TEST-2 Oak St (2 units)']] };
   h.tabs.Units = { headers: ['ID', 'Property_ID', 'Unit_Label', 'Active'], rows: [['30', '11', 'A', 'TRUE'], ['31', '11', 'B', 'TRUE']] };
-  h.tabs.Work_Orders = { headers: ['Vendor_Needs_Access', 'ID', 'Property_ID', 'Unit_ID', 'Status', 'Checklist'], rows: [] };
+  h.tabs.Work_Orders = { headers: ['Vendor_Needs_Access', 'ID', 'Property_ID', 'Unit_ID', 'Status', 'Checklist', 'Completed_Date'], rows: [] };
   h.tabs.Attachments = { headers: ['ID', 'WO_ID', 'File_Type', 'Drive_File_ID', 'File_Name', 'Mime_Type', 'Active'], rows: [] };
   h.tabs.Asset_Registry = { headers: w.ASSET_HEADERS.slice(), rows: [] };
 }
-function addWO(w, id, prop, unit, checklist, status = 'Complete') { w.h.tabs.Work_Orders.rows.push(['', id, prop, unit, status, JSON.stringify(checklist || [])]); }
+function addWO(w, id, prop, unit, checklist, status = 'Complete', done = '2026-12-22') { w.h.tabs.Work_Orders.rows.push(['', id, prop, unit, status, JSON.stringify(checklist || []), status === 'In Progress' ? '' : done]); }
 let attSeq = 1;
 function addPhoto(w, wo, fileId, o = {}) {
   w.h.tabs.Attachments.rows.push([String(attSeq++), wo, o.folder || 'after', fileId, o.name || fileId + '.jpg', o.mime === undefined ? 'image/jpeg' : o.mime, 'TRUE']);
@@ -271,22 +271,26 @@ async function runAll(w, ref, extra) { let r, n = 0; do { r = await body(await w
   let d; for (let i = 0; i < 5; i++) { d = await body(await w.plateDrain(w.env, {})); if (w.rowsOf('Plate_Read_Queue').find(q => q.WO_ID === 'TEST-WO-10').Status !== 'queued') break; }
   t('drain finishes it: dishwasher saved plain (range plate found), queue done', assets(w).length === 2 && !assets(w).some(a => a.Kind_Corrected_From) && w.rowsOf('Plate_Read_Queue').find(q => q.WO_ID === 'TEST-WO-10').Status === 'done', { a: assets(w), d });
 }
-// ── 13. enqueue: first Complete queues once; Invoiced never re-queues; plate_read_auto FALSE queues nothing ──
+// ── 13. enqueue: the drain queues every WO that reached Complete (or later) since plate_read_since, once; older jobs are left to the backfill ──
 {
-  const w = world(); seed(w);
-  addWO(w, 'TEST-WO-11', '10', '', [], 'In Progress');
-  await w.updateWOFields(w.env, 'TEST-WO-11', { Status: 'Complete' });
-  await w.updateWOFields(w.env, 'TEST-WO-11', { Status: 'Invoiced' });
-  await w.updateWOFields(w.env, 'TEST-WO-11', { Status: 'Complete' });
-  t('one queue row for the WO, status queued', w.rowsOf('Plate_Read_Queue').filter(q => q.WO_ID === 'TEST-WO-11').length === 1);
-  const w2 = world({ cfg: { plate_read_auto: 'FALSE' } }); seed(w2); addWO(w2, 'TEST-WO-12', '10', '', [], 'In Progress');
-  await w2.updateWOFields(w2.env, 'TEST-WO-12', { Status: 'Complete' });
-  t('switch off: nothing queued, status still saved', !w2.h.tabs.Plate_Read_Queue && w2.rowsOf('Work_Orders')[0].Status === 'Complete');
+  const w = world({ cfg: { plate_read_auto: 'FALSE' } }); seed(w);
+  addWO(w, 'TEST-WO-11', '10', '', [], 'Complete', '2026-12-22'); addWO(w, 'TEST-WO-12', '10', '', [], 'Invoiced', '2026-12-23'); addWO(w, 'TEST-WO-13', '10', '', [], 'Paid', '2026-11-01'); addWO(w, 'TEST-WO-14b', '10', '', [], 'In Progress');
+  const off = await body(await w.plateDrain(w.env, {}));
+  t('switch off: the drain does nothing', /off/.test(off.skipped || '') && !w.h.tabs.Plate_Read_Queue);
+  w.h.cfg.plate_read_auto = '';
+  const d1 = await body(await w.plateDrain(w.env, {}));
+  const qids = () => w.rowsOf('Plate_Read_Queue').map(q => q.WO_ID).sort();
+  t('drain queues the Complete and the Invoiced job (both since the start date), not the old Paid one or the open one', JSON.stringify(qids()) === JSON.stringify(['TEST-WO-11', 'TEST-WO-12']) && d1.newly_queued === 2, { q: qids(), d1 });
+  w.h.tabs.Work_Orders.rows.find(r => r[1] === 'TEST-WO-11')[4] = 'Invoiced';
+  await w.plateDrain(w.env, {});
+  t('a later status never re-queues (one row per WO, ever)', w.rowsOf('Plate_Read_Queue').filter(q => q.WO_ID === 'TEST-WO-11').length === 1);
+  const src0 = w.updateWOFields.toString();
+  t('the status save itself makes no plate call (no extra outbound calls on money paths)', !/plate/i.test(src0));
 }
 {
-  const w = world(); seed(w); delete w.h.tabs.Asset_Registry; addWO(w, 'TEST-WO-15', '10', '', [], 'In Progress');
-  await w.updateWOFields(w.env, 'TEST-WO-15', { Status: 'Complete' });
-  t('no registry tab yet (staging, Dec 21): Complete still queues and the registry tab is created', w.rowsOf('Plate_Read_Queue').some(q => q.WO_ID === 'TEST-WO-15') && !!w.h.tabs.Asset_Registry && w.h.soft.length === 0, w.h.soft);
+  const w = world(); seed(w); delete w.h.tabs.Asset_Registry; addWO(w, 'TEST-WO-15', '10', '', []);
+  await w.plateDrain(w.env, {});
+  t('no registry tab yet (staging, Dec 21): the drain still queues and the registry tab is created', w.rowsOf('Plate_Read_Queue').some(q => q.WO_ID === 'TEST-WO-15') && !!w.h.tabs.Asset_Registry && w.h.soft.length === 0, w.h.soft);
 }
 {
   // Cloudflare refuses a request past ~50 outbound calls (staging, Dec 21). 12 plate photos must finish over several calls, each under the limit.
@@ -354,7 +358,7 @@ async function runAll(w, ref, extra) { let r, n = 0; do { r = await body(await w
 }
 // ── 19. wiring / static checks ──
 {
-  t('updateWOFields queues plate reading on Complete', /fields\.Status==='Complete' && typeof plateEnqueueSafe==='function'\) await plateEnqueueSafe\(env, woId\)/.test(src));
+  t('drain sweeps completed jobs into the queue', /const newly = await plateSweepCompleted\(env, cfg\)/.test(src));
   t('fiPublish queues the inspection', /plateEnqueueSafe\(env, 'FI:' \+ id\)/.test(src));
   t('SCHED_JOBS has plate_read_drain (interval) and the Apps Script JOBS row exists; crons stay empty', /\{ name: 'plate_read_drain',\s+kind: 'interval'/.test(src) && /name: 'plate_read_drain',\s+run: 'hub'/.test(fs.readFileSync(new URL('../apps-script/hub-scheduler/HubScheduler.gs', import.meta.url), 'utf8')) && /crons\s*=\s*\[\]/.test(fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8')));
   t('routeAI honours noEscalate; Gemini gets the image', /tier === 'CHEAP' && !job\.noEscalate/.test(src) && /inline_data: \{ mime_type: job\.media\.source\.media_type/.test(src));

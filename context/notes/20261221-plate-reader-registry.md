@@ -1,7 +1,7 @@
 # Plate photos -> reader -> equipment registry, with a blind kind cross-check — Dec 21 2026 — PR into main, head `feat/plate-reader-registry` (cut from main tip 467a6bb, rebased onto 2810883), merged: no
 
 ## CURRENT
-**Status: built, unit-tested (648/648 files green, new `test/plate-reader.test.mjs` 62 checks), GATED: Brett merges.** Brief: Project doc
+**Status: built, unit-tested (648/648 files green after review fixes, new `test/plate-reader.test.mjs` 62 checks), GATED: Brett merges.** Brief: Project doc
 `claude/plate-reader-to-registry-brief-dec21.md`. Claim W-9.
 
 What it does:
@@ -9,9 +9,12 @@ What it does:
   on every image Attachment of the WO (before, after, receipts; any vendor) in budgeted slices (6 photos per call, the page keeps calling until done)
   and lists every photo in exactly one group: saved, saved under the right appliance (corrected), already on file, held for review, still missing,
   waiting (cap / AI pause / read but waiting for the rest), could not be read, not a plate (collapsed, thumbnails, **Read this one** per photo).
-- **Automatic:** `updateWOFields` (every path that sets a WO to Complete goes through it) calls `plateEnqueueSafe` on `Status: 'Complete'`; one
-  `Plate_Read_Queue` row per WO, ever (Pending Invoice / Invoiced / a second Complete never re-queue). `fiPublish` queues `FI:<inspection id>` the same way.
-  Scheduler job `plate_read_drain` (SCHED_JOBS interval 14 min + HubScheduler.gs row, no cron) works the queue; its run state is what `/cron/status`
+- **Automatic:** every `plate_read_drain` tick (SCHED_JOBS interval 14 min + HubScheduler.gs row, no cron) first queues each WO that is Complete or
+  later, finished on or after Config `plate_read_since` (default 2026-12-21), with no queue row yet: one `Plate_Read_Queue` row per WO, ever
+  (Pending Invoice / Invoiced never re-queue; older jobs are the backfill's). **Changed from the brief on purpose (review, Dec 21):** the brief said the
+  status-change path adds the row; a hook in `updateWOFields` added ~8-10 outbound calls to every Complete save, including the vendor-bill and invoice
+  paths that already sit near Cloudflare's per-request limit (staging hit that limit today). The sweep costs one cached Work_Orders read per tick and
+  queues within ~15 minutes. `fiPublish` still queues `FI:<inspection id>` inline (not a money path). The scheduler's run state is what `/cron/status`
   watches for overdue (the heartbeat). A queue row is done only when every photo has an outcome; errors count an attempt, 3 = `failed` (shown);
   the daily cap and an AI pause never count. Config `plate_read_auto = FALSE` turns the automatic part off (button still works).
 - **Spend cap:** Config `plate_read_daily_cap` (default 60) paid REASON reads per Eastern day, button + scheduler together, counted from `Plate_Reads`
@@ -90,6 +93,6 @@ None yet.
 4. **Never guess a unit** on a multi-unit property.
 5. **The pre-filter stays CHEAP** (`noEscalate`); paid reads stay inside `plate_read_daily_cap`.
 6. **A queue row is done only when every photo has an outcome**; decisions wait until nothing of the job is pending.
-7. **One queue row per WO, ever**; only `Status: 'Complete'` in `updateWOFields` queues.
+7. **One queue row per WO, ever**; the drain's sweep queues it (never the status save: no extra calls on money paths).
 8. No cron; no texts; no cost or price columns (the rows will feed the owner portal later, P5, which must decide whether serials and plate photos are shown).
 Tests: `test/plate-reader.test.mjs` (plus re-pinned counts in `test/scheduler.test.mjs`, `test/no-cron-anywhere.test.mjs`, `test/property-ref-registry.test.mjs`).

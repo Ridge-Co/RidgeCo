@@ -40077,9 +40077,6 @@ async function updateWOFields(env, woId, fields) {
   if(rowIndex===-1) return; const sheetRow=rowIndex+2, updates=[];
   for(const [field,value] of Object.entries(fields)){const ci=headers.indexOf(field);if(ci!==-1)updates.push({range:`Work_Orders!${col(ci)}${sheetRow}`,values:[[value]]});}
   if(updates.length) await sheetsRequest(env,'POST',`/values:batchUpdate`,{valueInputOption:'RAW',data:updates});
-  // Dec 21 2026 (plate reader): every path that moves a WO to Complete comes through here. The FIRST Complete queues the WO for plate reading (one queue
-  // row per WO, ever; Pending Invoice / Invoiced never queue). plateEnqueueSafe never throws and reports its own failure.
-  if(updates.length && fields.Status==='Complete' && typeof plateEnqueueSafe==='function') await plateEnqueueSafe(env, woId);   // typeof: test harnesses load this function alone
 }
 
 // ── QUICKBOOKS ONLINE (production) ───────────────────────────
@@ -58611,6 +58608,7 @@ async function plateDrain(env, body, viaTest) {
   const cfg = await fetchConfig(env), c = plateCfg(cfg);
   if (!c.auto && body.force !== true) return json({ ok: true, skipped: 'off (Config plate_read_auto = FALSE)', processed: [] });
   await plateEnsure(env);
+  const newly = await plateSweepCompleted(env, cfg);   // completed jobs not yet queued (see above)
   const spend = await plateSpend(env, cfg);
   const warnings = spend.cap_bad ? ['Config plate_read_daily_cap "' + spend.cap_bad + '" is not a number; using ' + PLATE_CAP_DEFAULT + '.'] : [];
   const q = (await plateRows(env, PLATE_QUEUE_TAB)).filter(r => r.Status === 'queued' && r.Active !== 'FALSE').sort((a, b) => String(a.Queued_At).localeCompare(String(b.Queued_At)));
@@ -58632,8 +58630,24 @@ async function plateDrain(env, body, viaTest) {
     if (st === 'failed') errors.push(row.WO_ID + ' failed after ' + PLATE_MAX_ATTEMPTS + ' tries: ' + res.errors.join(' | ').slice(0, 160));
     if (res.paused || res.capped) break;   // nothing more can be paid for in this slice
   }
-  await plateTelemetry(env, '/plates/drain', !errors.length, 'queued=' + q.length + ' processed=' + processed.length + ' photos=' + photos + ' paid_today=' + spend.used + '/' + spend.cap);
-  return json({ ok: errors.length === 0, queued: q.length, processed, photos, spend: { used: spend.used, cap: spend.cap }, warnings, errors }, errors.length ? 500 : 200);
+  await plateTelemetry(env, '/plates/drain', !errors.length, 'newly_queued=' + newly + ' queued=' + q.length + ' processed=' + processed.length + ' photos=' + photos + ' paid_today=' + spend.used + '/' + spend.cap);
+  return json({ ok: errors.length === 0, newly_queued: newly, queued: q.length, processed, photos, spend: { used: spend.used, cap: spend.cap }, warnings, errors }, errors.length ? 500 : 200);
+}
+// The scheduler's half of "the first time a WO reaches Complete it is queued": every drain tick queues each WO that is Complete or later, finished on or
+// after Config plate_read_since (default PLATE_SINCE_DEFAULT; older jobs are the backfill's), and has no queue row yet. One row per WO, ever.
+// Why here and not in the status save (decided Dec 21 2026 in review): a hook in updateWOFields added ~8-10 outbound calls to every Complete save,
+// including the vendor-bill and invoice paths that already sit near Cloudflare's per-request limit. Cost here: one cached Work_Orders read per tick.
+const PLATE_SINCE_DEFAULT = '2026-12-21';
+const PLATE_SWEEP_MAX = 25;
+async function plateSweepCompleted(env, cfg) {
+  const since = /^\d{4}-\d{2}-\d{2}$/.test(String((cfg && cfg.plate_read_since) || '').trim()) ? String(cfg.plate_read_since).trim() : PLATE_SINCE_DEFAULT;
+  const [wos, q] = await Promise.all([fetchTab(env, 'Work_Orders'), plateRows(env, PLATE_QUEUE_TAB)]);
+  const have = new Set(q.map(r => String(r.WO_ID)));
+  const fresh = wos.filter(w => w.ID && WOStatus.inSet('DONE_THROUGH_PAID', w.Status) && String(w.Completed_Date || '').slice(0, 10) >= since && !have.has(String(w.ID)))
+    .sort((a, b) => String(a.Completed_Date).localeCompare(String(b.Completed_Date))).slice(0, PLATE_SWEEP_MAX);
+  if (!fresh.length) return 0;
+  await plateAppend(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS, fresh.map((w, i) => ({ ID: plateId('PQ'), WO_ID: String(w.ID), Queued_At: new Date(Date.now() + i).toISOString(), Status: 'queued', Attempts: '0' })));
+  return fresh.length;
 }
 async function schedRunPlateDrain(env) {
   const errors = [];
