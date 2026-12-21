@@ -1341,6 +1341,7 @@ const _hubWorkerCore = {
         if (path === '/trash/mark-skipped')       return await trashMarkSkipped(env, body);
         if (path === '/trash/unmark-skipped')     return await trashUnmarkSkipped(env, body);
         if (path === '/delivery/add')             return await deliveryAdd(env, body);
+        if (path === '/admin/delivery-retire-non-appliance') return await deliveryRetireNonAppliance(env, body);   // Dec 20 2026: WORKER_SECRET only (NOT in HUB_PROD_WRITE_PATHS): it cancels calendar events and queued texts. Dry run unless dry_run === false.
         if (path === '/delivery/update')          return await deliveryUpdateSeeding(env, body);   // #264: same updateRow, plus a registry seed when Status becomes Delivered
         if (path === '/delivery/relay')           return await deliveryRelay(env, body);
         if (path === '/proposal/sign')            return await proposalSign(env, body);
