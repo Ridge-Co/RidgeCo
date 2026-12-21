@@ -29481,6 +29481,24 @@ async function opsQueueRead(env, url) {
     const got = want.filter(s => byId.has(s)).map(s => byId.get(s));
     return json({ ok: true, ids: true, count: got.length, truncated: false, missing_ids: want.filter(s => !byId.has(s)), queue: _slim(got) });
   }
+  // Build Queue v4 (Dec 21 2026): ?view=page is the Build Queue page's read. Every row that is not finished, plus finished rows from the last 30 days,
+  // never a Build_Brief (Build_Brief_Chars instead), each open PR with its chain_after, each row's steps with their ticks. left_out = finished rows
+  // older than 30 days that were not sent (the page shows the count). The old ?all=1 read sent the newest 400 of everything, so queue #64 vanished.
+  if (_qs && _qs.get('view') === 'page') {
+    const pg = queuePageRows(rows, _qNow), _chain = queueChainHints(rows);
+    let ticks = [], ticksError = '';
+    try { ticks = await queueLogRead(env, QUEUE_TICKS_TAB); } catch (e) { ticksError = 'step ticks could not be read (' + String((e && e.message) || e).slice(0, 150) + '); ticked steps may show unticked'; }
+    const byRow = {};
+    for (const t of ticks) (byRow[String(t.Queue_ID)] = byRow[String(t.Queue_ID)] || []).push(t);
+    const q = pg.rows.map(r => {
+      const o = Object.assign({}, r); o.Build_Brief_Chars = String(r.Build_Brief || '').length; delete o.Build_Brief;
+      const h = _chain[r.ID]; o.chain_after = h ? h.after : ''; o.chain_why = h ? h.why : '';
+      const sp = queueStepsParse(r.Steps), ws = queueStepsWithTicks(sp.steps, byRow[String(r.ID)] || []);
+      o.steps = ws.steps; o.steps_all_done = ws.all_done; o.steps_error = sp.ok ? '' : sp.error;
+      return o;
+    });
+    return json({ ok: true, view: 'page', count: q.length, left_out: pg.left_out, truncated: false, ticks_error: ticksError, queue: q });
+  }
   // ?all=1 → every row incl. done/dropped (capped 200), so proposals.html can flag a proposal
   // that's already been queued or built instead of re-offering it as fresh. Same read-only data
   // (titles/problems, no money/PII), so the narrow OPS_QUEUE_TOKEN may read it too.
