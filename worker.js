@@ -23975,6 +23975,19 @@ async function smsGatedSend(env, opts) {
 // (a durable marker written BEFORE the text goes out); if that mark cannot be saved the text is NOT sent (it stays pending and is retried next sweep, and
 // the failure is reported). Because of the mark, a failed save of "sent" afterwards leaves the row "sending", never "pending", so no later sweep can
 // send it a second time. Returns { sent, claim_failed, outcome } and never throws.
+// Dec 20 2026: a held "delivery_tenant_notice" must not go out once its delivery was retired as not an appliance. Matches the delivery by the work order on the queue row.
+// Fails OPEN (the text is sent) but never silently: a read problem is logged to telemetry.
+async function mqDeliveryNoticeRetired(env, row) {
+  if (!row || row.Message_Type !== 'delivery_tenant_notice' || !String(row.WO_ID || '').trim()) return false;
+  try {
+    let dels = [];
+    try { dels = await fetchTab(env, 'Deliveries'); } catch (e) { if (isMissingTabError(e)) return false; throw e; }
+    const mine = dels.filter(d => String(d.Linked_WO_IDs || '').split(',').map(x => x.trim()).indexOf(String(row.WO_ID).trim()) >= 0);
+    return mine.length > 0 && mine.every(d => d.Active === 'FALSE');
+  } catch (e) {
+    return await logTelemetry(env, { Source: 'worker', Job_Type: 'delivery_notice_retired_check_failed', Skill_Or_Endpoint: 'mqDeliveryNoticeRetired', Success: 'FALSE', Notes: 'row=' + row.ID + ' err=' + String((e && e.message) || e).slice(0, 200) + ' - sending anyway' }).then(() => false, () => false);   // fails open: the text is sent, and the problem is on the telemetry tab
+  }
+}
 const __mqInFlight = new Set();   // queue ids this isolate is sending right now: a second release of the same row (sweep + a manual release) stands down
 async function mqSendQueuedRow(env, row, deliverTo, extraFields) {
   const id = row.ID;
