@@ -798,7 +798,7 @@ function render(){
   document.getElementById('counts').innerHTML='<span class="stat"><b>'+built+'</b> built this week</span><span class="stat'+(waiting?' warn':'')+'"><b>'+waiting+'</b> waiting on you</span><span class="stat'+(blocked?' warn':'')+'"><b>'+blocked+'</b> blocked</span><span class="stat'+(stuckN?' warn':'')+'"><b>'+stuckN+'</b> stuck</span>'
     +(LEFT_OUT?'<span class="stat" title="Finished more than 30 days ago">'+LEFT_OUT+' older finished item'+(LEFT_OUT>1?'s':'')+' not shown</span>':'');
   // tabs
-  const cnt={needs:ROWS.filter(function(x){return inTab(x,'needs');}).length,proposals:ROWS.filter(function(x){return inTab(x,'proposals');}).length,progress:ROWS.filter(function(x){return inTab(x,'progress');}).length};
+  const cnt={needs:ROWS.filter(function(x){return inTab(x,'needs');}).length+cardsNeed().length,proposals:ROWS.filter(function(x){return inTab(x,'proposals');}).length,progress:ROWS.filter(function(x){return inTab(x,'progress');}).length};
   document.getElementById('tabs').innerHTML=TABS.map(function(t){
     return '<button type="button" role="tab" class="tab" id="tab-'+t[0]+'" data-act="tab" data-v="'+t[0]+'" aria-selected="'+(TAB===t[0]?'true':'false')+'">'+h(t[1])+(cnt[t[0]]!==undefined?'<span class="n">('+cnt[t[0]]+')</span>':'')+'</button>';
   }).join('');
