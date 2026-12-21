@@ -97,7 +97,7 @@ const seed = (w) => {
   t('publish ok with owner', p.status === 200 && p.body.ok, p.body);
   const rep = await w.fiReport(w.env, { headers: { get: () => '' } }, new URL('https://x/fi/report?r=' + p.body.report_token));
   t('public report shows owner company name', rep.body.ok && rep.body.doc.owner.name === 'Premier Property Management LLC', rep.body);
-  t('public report hides owner id, property id, unit id', !('id' in rep.body.doc.owner) && !('id' in rep.body.doc.property) && !('unit_id' in rep.body.doc.property) && rep.body.inspection.property_id === '', rep.body.doc);
+  t('public report hides owner id, property id, unit id', !('id' in rep.body.doc.owner) && !('id' in rep.body.doc.property) && !('unit_id' in rep.body.doc.property) && !('property_id' in rep.body.inspection), rep.body.doc);   // queue #396: the public header is an allow-list now, so property_id is absent (it used to be blanked)
   t('public report carries no Drive folder', !JSON.stringify(rep.body).includes('drive.google'), 1);
   const bad = await w.fiSave(w.env, { id: ID, base_rev: 99, force: true, doc: mkDoc({ owner: 'x' }) });
   t('malformed owner rejected', bad.status === 400, bad);

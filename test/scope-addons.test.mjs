@@ -4,6 +4,7 @@
 // (a declined add-on adds nothing to subtotal / vendor cost / trade vote / schedule), the proposal-text
 // "all options" doc, plus scope-proposal.html's checkbox/total logic and the Message Queue English view.
 import fs from 'fs';
+import { JOB_LABEL_SRC } from './_job-label-src.mjs';
 import assert from 'node:assert';
 globalThis.parseJsonCell = globalThis.parseJsonCell || ((c, fb) => { if (c === undefined || c === null || String(c).trim() === '') return fb; try { return JSON.parse(c); } catch (e) { return fb; } });   // fake of the worker helper (the report itself is covered by json-cells-money-failure-reports.test.mjs)
 const src = fs.readFileSync(new URL('../worker.js', import.meta.url), 'utf8');
@@ -74,7 +75,7 @@ const viewStubs = {
   scopeSigTab: async () => {}, fetchTab: async () => [], paymentMilestonesTab: async () => {}, json: (o) => o, proposalRecordHit: async () => {},
 };
 {
-  const view = new Function(...Object.keys(viewStubs), grab('scopeProposalView', true) + '\nreturn scopeProposalView;')(...Object.values(viewStubs));
+  const view = new Function(...Object.keys(viewStubs), JOB_LABEL_SRC + grab('scopeProposalView', true) + '\nreturn scopeProposalView;')(...Object.values(viewStubs));
   const out = await view({}, { searchParams: { get: () => 't' } });
   ok(out.items[1].optional === true && out.items[0].optional === undefined, 'customer payload flags the add-on');
   ok(out.subtotal === base, 'customer base total excludes the add-on');
@@ -99,7 +100,7 @@ async function sign(selections, schedule) {
     updateRow: async () => {}, setApprovalStage: async () => {}, estimateSmsContext: async () => ({}), sendTemplatedSms: async () => {}, vendorFirstName: () => 'V',
     json: (o) => o,
   };
-  const fn = new Function(...Object.keys(stubs), grab('scopeProposalSign', true) + '\nreturn scopeProposalSign;')(...Object.values(stubs));
+  const fn = new Function(...Object.keys(stubs), JOB_LABEL_SRC + grab('scopeProposalSign', true) + '\nreturn scopeProposalSign;')(...Object.values(stubs));
   const out = await fn({}, { t: 'x', signer_name: 'Jane Owner', signature_png: 'data:image/png;base64,' + 'A'.repeat(200), selections }, '1.1.1.1', 'ua');
   return { out, signedRow, mil };
 }

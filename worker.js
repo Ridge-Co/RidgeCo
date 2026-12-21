@@ -1003,7 +1003,7 @@ const _hubWorkerCore = {
         if (path === '/workorder/notes')          return await appendWONotes(env, body);
         if (path === '/wo-tenant/add')            return await addTenantToWO(env, body);
         if (path === '/wo-tenant/remove')         return await removeTenantFromWO(env, body);
-        if (path === '/time-entry/add')           return await addTimeEntry(env, body);
+        if (path === '/time-entry/add')           return await addTimeEntry(env, await invoiceTextEnglishOnWrite(env, path, body));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
         if (path === '/time-entry/delete')        return await updateRow(env, 'Time_Entries', body.id, { Active: 'FALSE' });
         if (path === '/time-entry/use-notes')     return await useTimeEntryNotes(env, body);
         if (path === '/receipt/add')              return await addReceipt(env, body);
@@ -1113,6 +1113,7 @@ const _hubWorkerCore = {
         if (path === '/wo/triage-preview')        return await woTriagePreview(env, body);   // queue #142, admin only, writes nothing
         if (path === '/invoice/draft-summary')    return await invoiceDraftSummary(env, body);      // queue #266, admin only (in no ROLE_SCOPES list), writes nothing
         if (path === '/invoice/draft-summary/use') return await invoiceDraftSummaryUse(env, body);  // queue #266, admin only, saves Invoice_Description after a tap
+        if (path === '/invoice-text/english')     return await invoiceTextEnglishForWO(env, body);   // Dec 20 2026, admin only (in no ROLE_SCOPES list): vendor Spanish on an unsent job -> [ES]/[EN]
         if (path === '/wo/bid-group/unlink')      return await woBidGroupUnlink(env, body);
         if (path === '/wo/bid-group/cancel')      return await woBidGroupCancel(env, body);
         if (path === '/turnover/start')           return await startTurnoverManual(env, body);
@@ -1127,6 +1128,7 @@ const _hubWorkerCore = {
         if (path === '/portal-access/backfill')    return await portalBackfillApply(env);
         if (path === '/regenerate-pin')           return await regeneratePIN(env, body);
         if (path === '/message-template/update')  return await updateMessageTemplate(env, body);
+        if (path === '/message-templates/job-label-migrate') return await jobLabelTemplateMigrate(env, body);
         if (path === '/property/notice')          return await sendPropertyNotice(env, body);
         if (path === '/admin/fix-pins')           return await adminFixPins(env, body);
         if (path === '/admin/fix-stale-tenants')  return await adminFixStaleTenants(env, body);
@@ -1178,8 +1180,8 @@ const _hubWorkerCore = {
         if (path === '/log-attachment')           return await logAttachment(env, body);
         if (path === '/upload/intent')            return await uploadIntentRoute(env, body, callerRole, callerSessionId);   // Dec 2 2026: background photo uploads, Phase 1
         if (path === '/upload/attach')            return await uploadAttachRoute(env, body, callerRole, callerSessionId);
-        if (path === '/vendor-bill/add')          return await addVendorBill(env, body);
-        if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, body);     // vendor invoice v2: edit a sent invoice in place
+        if (path === '/vendor-bill/add')          return await addVendorBill(env, await invoiceTextEnglishOnWrite(env, path, body));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
+        if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, await invoiceTextEnglishOnWrite(env, path, body));     // vendor invoice v2: edit a sent invoice in place
         if (path === '/vendor-bill/withdraw')     return await invoiceV2Withdraw(env, body);    // vendor invoice v2: withdraw a declined invoice
         if (path === '/vendor-bill/review')       return await invoiceV2Review(env, body);      // ADMIN-ONLY (in no ROLE_SCOPES list): approve / decline a waiting invoice
         if (path === '/vendor-loan/add')          return await vendorLoanAdd(env, body);
@@ -7332,6 +7334,12 @@ async function scopeUpdate(env, body) {
     fields.Materials_Pricing_JSON = JSON.stringify(mp.value);
   }
   if (body.title !== undefined) fields.Title = body.title;
+  if (body.job_label !== undefined) {   // Dec 18 2026: the label the owner sees. Blank = use the suggestion at send time.
+    const jl = String(body.job_label || '').replace(/\s+/g, ' ').trim();
+    if (jl) { const why = scopeJobLabelProblem(jl); if (why) return json({ error: why, code: 'job_label' }, 400); }
+    await ensureColumns(env, 'Scopes', ['Job_Label']);
+    fields.Job_Label = jl;
+  }
   if (body.notes !== undefined) fields.Notes = body.notes;
   if (body.room !== undefined) fields.Room = body.room;
   if (body.raw_input !== undefined) fields.Raw_Input = body.raw_input;
@@ -8255,7 +8263,7 @@ async function scopeProposalLinkRevoke(env, body) {
 }
 
 const PROPOSAL_SEND_LOG_TAB = 'Proposal_Send_Log';
-const PROPOSAL_SEND_LOG_COLS = ['ID', 'Timestamp', 'Scope_ID', 'Owner_ID', 'Owner_Name', 'Email', 'Address', 'Link', 'Result', 'SMS_Result'];
+const PROPOSAL_SEND_LOG_COLS = ['ID', 'Timestamp', 'Scope_ID', 'Owner_ID', 'Owner_Name', 'Email', 'Address', 'Link', 'Result', 'SMS_Result', 'Job_Label'];
 
 // ── Proposal read status + owner heads-up text (Hub Improvements, Oct 14 2026; FEATURE_LOG rule 209) ──
 // Two read signals, both written onto the Scopes row:
@@ -8331,7 +8339,7 @@ async function proposalStampSms(env, scopeId, status) {
 // Quiet window 8pm-8am ET (not the global 7pm-9am); `override` (Brett's per-send choice) sends right now. When held, the
 // Message_Queue row carries Skip_If_Seen so the release sweep drops it if the owner has already opened the proposal.
 // Returns { status, ... } - every outcome (including blocked / failed / no phone) is reported, none swallowed.
-async function proposalOwnerSms(env, { scopeId, prop, owner, addr, ownerName, override }) {
+async function proposalOwnerSms(env, { scopeId, prop, owner, addr, ownerName, override, jobLabel }) {
   let out;
   try {
     const cfg = await fetchConfig(env);
@@ -8339,7 +8347,7 @@ async function proposalOwnerSms(env, { scopeId, prop, owner, addr, ownerName, ov
     if (!owner || !normalizePhone(owner.Phone)) out = { status: 'no_phone', note: 'Owner has no phone on file - email sent, no text.' };
     else {
       const r = await sendTemplatedSms(env, { type: 'owner_proposal_ready', kind: 'owner', owner, property: prop,
-        tokens: { FirstName: first, Address: addr, AssistantName: cfg.ASSISTANT_NAME || 'Riley' },
+        tokens: { FirstName: first, Address: addr, AssistantName: cfg.ASSISTANT_NAME || 'Riley', Job: jobLabel || 'Repair' },
         bypassQuietHours: !!override, quietWindow: SCOPE_SMS_QUIET_WINDOW, skip_if_seen: 'scope:' + scopeId });
       if (r && r.error) out = { status: 'failed', note: String(r.error).slice(0, 200) };
       else if (r && r.held_for_quiet_hours) out = { status: 'held', send_after: r.send_after, note: 'Held for quiet hours; sends at 8:00am ET unless the owner opens the estimate first.' };
@@ -8380,6 +8388,10 @@ async function scopeProposalSend(env, body) {
   const id = body && body.scope_id; if (!id) return json({ error: 'scope_id required' }, 400);
   const s = await scopeFind(env, id); if (!s) return json({ error: 'Scope not found' }, 404);
   if (!(s.Proposal_Text || '').trim()) return json({ error: 'Generate the proposal first (Generate proposal), then send.' }, 400);
+  // Job label (Dec 18 2026): checked here on every send, whatever the page sent. A label that fails is refused and NOTHING is sent.
+  // body.job_label (what the field holds now) wins over the stored one; blank = the suggestion from the items / work order.
+  let labelPart = String((body.job_label !== undefined ? body.job_label : s.Job_Label) || '').replace(/\s+/g, ' ').trim();
+  if (labelPart) { const why = scopeJobLabelProblem(labelPart); if (why) return json({ error: why + ' Nothing was sent.', code: 'job_label' }, 400); }
   // Double-send guard (Oct 14 2026): a double tap / retry within PROPOSAL_RESEND_GUARD_MS of the last send is refused
   // BEFORE any email or text goes out (409, nothing sent). A deliberate resend after that still works.
   const lastSent = Date.parse(s.Sent_Date || '');
@@ -8394,20 +8406,30 @@ async function scopeProposalSend(env, body) {
 
   const addr = qbPropertyDisplayName(prop) || ('Property ' + s.Property_ID);
   const ownerName = qbOwnerDisplayName(owner) || 'there';
+  if (!labelPart) {
+    let wo = null;
+    const itemsHaveTrade = /"trade"\s*:\s*"[^"\s]/.test(String(s.Proposal_Items_JSON || s.Line_Items || ''));   // the work order is read only when no item names a trade
+    try { if (s.WO_ID && !itemsHaveTrade) wo = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID) || null; }
+    catch (e) { await softFail(env, 'scopeProposalSend:jobLabelWO', e, { severity: 'P2', ref: String(id), source: 'read', context: 'the work order trade could not be read for the job label; the label falls back to the items or "Repair"' }); }
+    labelPart = scopeJobLabel(s.Proposal_Items_JSON || s.Line_Items || [], wo);
+    const why = scopeJobLabelProblem(labelPart);
+    if (why) labelPart = 'Repair';   // a trade typed into an item that breaks the rules never reaches the owner
+  }
+  const jobLabel = scopeJobLabelWithWo(labelPart, s.WO_ID);
 
   const token = await scopeProposalLinkToken(env, id);
   if (!token) return json({ error: 'Could not create the proposal link.' }, 500);
   const url = `${PORTAL_BASE}/scope-proposal.html?t=${encodeURIComponent(token)}`;
   const pixelUrl = `${String(env.WORKER_BASE_URL || 'https://maintenance-hub.brett-2f8.workers.dev').replace(/\/+$/, '')}/scope-proposal/px?t=${encodeURIComponent(token)}`;
-  const html = buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl });
-  const subject = `Ridge Co — your estimate for ${addr}`;
+  const html = buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl, jobLabel });
+  const subject = `Ridge Co — your ${jobLabel} estimate for ${addr}`;
 
   try {
     await gmailSendEmail(env, { to: email, subject, html, recipientType: 'owner' });
   } catch (e) {
     try {
       await ensureTab(env, PROPOSAL_SEND_LOG_TAB, PROPOSAL_SEND_LOG_COLS);
-      await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'FAILED: ' + String((e && e.message) || e).slice(0, 200) });
+      await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'FAILED: ' + String((e && e.message) || e).slice(0, 200), Job_Label: jobLabel });
     } catch (_) { /* silent-ok: the failed send is returned to the page as a 500; this audit row is best effort */ }
     await softFail(env, 'scopeProposalSend:email', e, { severity: 'P0', ref: String(id), source: 'send', context: 'estimate email to the owner did not go out' });
     return json({ error: 'Send failed: ' + e.message }, 500);
@@ -8415,11 +8437,11 @@ async function scopeProposalSend(env, body) {
 
   const warnings = [];
   try {
-    await ensureColumns(env, 'Scopes', ['Sent_Date', 'Sent_To', 'Send_Count']);
+    await ensureColumns(env, 'Scopes', ['Sent_Date', 'Sent_To', 'Send_Count', 'Job_Label', 'Job_Label_Sent']);
     const nextCount = String((parseInt(s.Send_Count || '0', 10) || 0) + 1);
     // A resend puts the card back to "waiting" (queue #138): the owner's earlier decline/question is cleared; the history stays in Ops_Telemetry.
     const _clearResp = String(s.Owner_Response || '') ? { Owner_Response: '', Owner_Response_At: '', Owner_Response_By: '', Owner_Response_Text: '', Owner_Response_Alerted: '' } : {};
-    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount, ..._clearResp });
+    await updateRow(env, 'Scopes', id, { Sent_Date: new Date().toISOString(), Sent_To: email, Send_Count: nextCount, Job_Label: labelPart, Job_Label_Sent: labelPart, ..._clearResp });   // Job_Label_Sent = what the owner saw; the page, texts and later invoices use it
   } catch (e) {
     // the email already went out, so this is not reported as a send failure; but without Sent_Date the double-send guard cannot see it, so the page is told.
     warnings.push('The estimate email went out, but the "sent" date could not be saved on the Scope. Check before sending it again.');
@@ -8430,16 +8452,16 @@ async function scopeProposalSend(env, body) {
   // Email already went; the text is held/skipped/blocked on its own rules and its outcome is always reported.
   let sms;
   if ((parseInt(s.Send_Count || '0', 10) || 0) === 0 || body.sms_again === true) {
-    sms = await proposalOwnerSms(env, { scopeId: String(id), prop, owner, addr, ownerName, override: body.override_quiet_hours === true });
+    sms = await proposalOwnerSms(env, { scopeId: String(id), prop, owner, addr, ownerName, override: body.override_quiet_hours === true, jobLabel });
   } else sms = { status: 'not_attempted', note: 'Resend: the owner was already texted on the first send.' };
 
   try {
     await ensureTab(env, PROPOSAL_SEND_LOG_TAB, PROPOSAL_SEND_LOG_COLS);
     await ensureColumns(env, PROPOSAL_SEND_LOG_TAB, PROPOSAL_SEND_LOG_COLS);
-    await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'sent', SMS_Result: sms.status + (sms.note ? ' - ' + sms.note : '') });
+    await addRow(env, PROPOSAL_SEND_LOG_TAB, { Timestamp: new Date().toISOString(), Scope_ID: String(id), Owner_ID: owner.ID, Owner_Name: ownerName, Email: email, Address: addr, Link: url, Result: 'sent', SMS_Result: sms.status + (sms.note ? ' - ' + sms.note : ''), Job_Label: jobLabel });
   } catch (e) { await softFail(env, 'scopeProposalSend:sendLog', e, { severity: 'P2', ref: String(id), source: 'write', context: 'the send happened; its Proposal_Send_Log row was not saved' }); }   // the send already happened, so the response still says success
 
-  return json({ success: true, sent_to: email, sent_at: new Date().toISOString(), url, sms, warnings });
+  return json({ success: true, sent_to: email, sent_at: new Date().toISOString(), url, sms, warnings, job_label: jobLabel, job_label_part: labelPart });
 }
 
 // PUBLIC (link-token gated): the customer-safe payload scope-proposal.html renders. Serves the
@@ -8528,7 +8550,13 @@ async function scopeProposalView(env, url, ua, ctx) {
       signed = { signer_name: row.Signer_Name, signed_date: row.Signed_Date, subtotal: +row.Subtotal || subtotal, deposit: +row.Deposit_Amount || deposit, selections: sel, schedule: signedSchedule };
     }
   } catch (_) {}
-  return json({ ok: true, address: addr || ('Property ' + s.Property_ID), title: s.Title || '', status: s.Status || '', items, subtotal, deposit, schedule, proposal_text: s.Proposal_Text || '', signed, photos });
+  // Dec 18 2026 (Brett): the page shows the job label, never the internal Scope title (it can hold vendor or access notes).
+  let woForLabel = null;
+  if (!String(s.Job_Label || '').trim() && s.WO_ID && !rawItems.some(it => String((it && it.trade) || '').trim())) {
+    try { woForLabel = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID) || null; }
+    catch (e) { await softFail(env, 'scopeProposalView:jobLabelWO', e, { severity: 'P2', ref: String(s.ID || ''), source: 'read', context: 'the proposal page title fell back to "Repair" because the work order could not be read' }); }
+  }
+  return json({ ok: true, address: addr || ('Property ' + s.Property_ID), title: scopeJobLabelFull(s, woForLabel), status: s.Status || '', items, subtotal, deposit, schedule, proposal_text: s.Proposal_Text || '', signed, photos });
 }
 
 // ── Scope proposal e-sign (Aug 19 2026) ─────────────────────────────────────
@@ -8846,7 +8874,7 @@ async function scopeProposalSign(env, body, ip, ua) {
   // Texts (rule 201): Brett + the vendor learn the owner signed and the deposit is pending. Best-effort.
   try {
     const c = await estimateSmsContext(env, s.WO_ID || '', s.Vendor_ID);
-    const job = s.WO_ID ? ('work order ' + s.WO_ID) : ('proposal #' + s.ID);
+    const job = scopeJobToken(s);   // Dec 18 2026: "Electrical work order WO-1253" / "Electrical proposal #7"
     await sendTemplatedSms(env, { type: 'admin_proposal_signed', kind: 'admin', wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { Signer: signer, Job: job, Address: c.address } });
     if (c.vendor && c.vendor.Phone) await sendTemplatedSms(env, { type: 'vendor_proposal_signed', kind: 'vendor', vendor: c.vendor, wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { FirstName: vendorFirstName(c.vendor), Job: job } });
   } catch (e) { await softFail(env, 'scopeProposalSign:texts', e, { severity: 'P0', ref: String(s.ID || ''), source: 'sms', context: 'the proposal was signed but the admin or vendor text was not sent' }); }
@@ -9286,12 +9314,12 @@ async function scopeProposalBillMilestones(env, body) {
   }
 
   const labelList = picked.map(m => m.Label).join(' + ');
-  const safeTitle = scopeSafeTitle(s);
+  const invHead = scopeInvoiceHead(tradeName, s);   // Dec 18 2026: the job label when the proposal was sent with one, else "<trade> — <safe title>"
   // Nov 2 2026 (invoice 1774): only the FINAL round lists the work completed; deposits/interim invoices stay as they are.
   const _pickedIdsWd = new Set(picked.map(m => m.ID));
   const isFinalRound = !sigMilestones.some(m => !_pickedIdsWd.has(m.ID) && (m.Status || 'pending') === 'pending');
   const workDone = isFinalRound ? await scopeWorkDoneForInvoice(env, s) : { block: '', warnings: [] };
-  const invoiceDesc = (tradeName + ' — ' + safeTitle + ' — ' + labelList + ' (' + addr + ')' + (workDone.block ? '\n' + workDone.block : '')).slice(0, 4000);
+  const invoiceDesc = (invHead + ' — ' + labelList + ' (' + addr + ')' + (workDone.block ? '\n' + workDone.block : '')).slice(0, 4000);
   const warnings = [];
   workDone.warnings.forEach(w => warnings.push(w));
   if (!owner) warnings.push('Owner not resolved from the property — the invoice would create/land on a fallback QB customer.');
@@ -9365,7 +9393,7 @@ async function scopeProposalBillMilestones(env, body) {
     }
     const invoicePayload = {
       Line: picked.map((m, mi) => ({ DetailType: 'SalesItemLineDetail', Amount: +(+m.Customer_Amount || 0).toFixed(2),
-        Description: (tradeName + ' — ' + safeTitle + ' — ' + m.Label + ' (' + addr + ')' + ((workDone.block && mi === picked.length - 1) ? '\n' + workDone.block : '')).slice(0, 4000),
+        Description: (invHead + ' — ' + m.Label + ' (' + addr + ')' + ((workDone.block && mi === picked.length - 1) ? '\n' + workDone.block : '')).slice(0, 4000),
         SalesItemLineDetail: { ItemRef: { value: trade.item }, Qty: 1, UnitPrice: +(+m.Customer_Amount || 0).toFixed(2) } })),
       CustomerRef: { value: customerId }, TxnDate: txnDate,
       CustomerMemo: { value: ('Scope proposal ' + row.Scope_ID + ' — ' + labelList + ' — accepted ' + (row.Signed_Date || '') + ' by ' + row.Signer_Name).slice(0, 1000) },
@@ -9501,7 +9529,7 @@ async function scopeProposalBook(env, body) {
   if (ratio !== 0.5) warnings.push('Deposit is ' + Math.round(ratio * 100) + '% of the signed subtotal (not the usual 50%) — the vendor bill is prorated to match.');
   warnings.push('Invoice is the DEPOSIT only ($' + deposit.toFixed(2) + ' of $' + subtotal.toFixed(2) + '); the vendor bill is the same ' + Math.round(ratio * 100) + '% of the vendor cost ($' + vendorBillAmount.toFixed(2) + ' of $' + vendorCostTotal.toFixed(2) + ').');
 
-  const invoiceDesc = (tradeName + ' — ' + scopeSafeTitle(s) + ' — deposit (' + addr + ')').slice(0, 4000);
+  const invoiceDesc = (scopeInvoiceHead(tradeName, s) + ' — deposit (' + addr + ')').slice(0, 4000);
   // Instant-pay fee (Oct 19 2026) — its own visible negative line, only for instant-pay vendors.
   const cfgAll = await fetchConfig(env);
   const feeCfg = instantFeeConfig(cfgAll);
@@ -9707,7 +9735,7 @@ async function scopeProposalBookFinal(env, body) {
 
   const workDoneFB = await scopeWorkDoneForInvoice(env, s);
   workDoneFB.warnings.forEach(w => warnings.push(w));
-  const invoiceDesc = (tradeName + ' — ' + scopeSafeTitle(s) + ' — final balance (' + addr + ')' + (workDoneFB.block ? '\n' + workDoneFB.block : '')).slice(0, 4000);
+  const invoiceDesc = (scopeInvoiceHead(tradeName, s) + ' — final balance (' + addr + ')' + (workDoneFB.block ? '\n' + workDoneFB.block : '')).slice(0, 4000);
   const cfgAll = await fetchConfig(env);
   const feeCfg = instantFeeConfig(cfgAll);
   feeCfg.warnings.forEach(w => warnings.push(w));
@@ -17802,7 +17830,8 @@ async function notifyVendorTemplated(env, type, woId, vendorIdHint, extraTokens,
   const c = await estimateSmsContext(env, woId, vendorIdHint);
   if (!c.vendor || !c.vendor.Phone) return { sent: false, reason: 'no vendor phone' };
   return sendTemplatedSms(env, { type, kind: 'vendor', vendor: c.vendor, wo_id: woId, property: c.property,
-    tokens: Object.assign({ FirstName: vendorFirstName(c.vendor), WO: woId, Job: job || ('work order ' + woId) }, extraTokens || {}) });
+    tokens: Object.assign({ FirstName: vendorFirstName(c.vendor), WO: woId, Job: job || ('work order ' + woId),
+      TradeNote: (c.wo && scopeTradeTidy(c.wo.Trade)) ? ' (' + scopeTradeTidy(c.wo.Trade) + ')' : '' }, extraTokens || {}) });   // Dec 18 2026: " (Electrical)" after the WO, blank when the WO has no trade
 }
 // PURE — which estimates are "awaiting Brett's decision" for the daily reminder. Latest active
 // version per WO; Pending (or blank) counts; 'Needs Info' pauses and resumes NEEDS_INFO_RESUME_DAYS
@@ -17949,7 +17978,7 @@ async function scopeDepositPaidTransition(env, scopeId, sinceISO) {
     let c;
     try { c = await estimateSmsContext(env, scope.WO_ID || '', scope.Vendor_ID); }
     catch (e) { await logAndCollectError(env, errs, 'deposit_paid_text_context', 'scopeDepositPaidTransition', ref + ' approved but texts not sent', e); return { changed: true, texted: false, text_errors: errs }; }
-    const job = scope.WO_ID ? ('work order ' + scope.WO_ID) : ('proposal #' + scope.ID);
+    const job = scopeJobToken(scope);   // Dec 18 2026: "Electrical work order WO-1253" / "Electrical proposal #7"
     const smsOk = r => !!r && !r.error && (r.sent === true || r.held_for_quiet_hours === true);
     const why = r => String((r && (r.error || r.reason)) || (r && r.gate_snapshot ? 'blocked by the SMS gate' : 'not sent'));
     const send = async (label, o) => {
@@ -19379,7 +19408,8 @@ function plausiblyNonEnglish(text) {
   const s = String(text || '');
   if (!s.trim()) return false;
   if (/[áéíóúñüÁÉÍÓÚÑÜ¿¡]/.test(s)) return true;
-  const stop = new Set(['el','la','los','las','de','del','para','con','por','una','un','y','se','que','en','es','hay','muy','pero','como','hacer','trabajo','materiales','instalacion','reparacion','cambiar','pintura','mano','obra','bano','cocina','puerta','ventana','tuberia','agua','luz','piso','pared','techo','lavabo','inodoro','llave','arreglar','limpieza','servicio','cotizacion','incluye','pintar','reemplazar','colocar','poner','quitar','tubo','fuga','falta']);
+  const stop = new Set(['el','la','los','las','de','del','para','con','por','una','un','y','se','que','en','es','hay','muy','pero','como','hacer','trabajo','materiales','instalacion','reparacion','cambiar','pintura','mano','obra','bano','cocina','puerta','ventana','tuberia','agua','luz','piso','pared','techo','lavabo','inodoro','llave','arreglar','limpieza','servicio','cotizacion','incluye','pintar','reemplazar','colocar','poner','quitar','tubo','fuga','falta',
+    'cambio','cambie','cabio','chequeo','chekeo','filtro','filtros','desague','desagues','desugue','aiga','tapado','entapiado','destape','instale','repare','arregle']);   // Dec 20 2026: WO-1308 vendor wording
   const words = s.toLowerCase().match(/[a-z]+/g) || [];
   let hits = 0; for (const w of words) if (stop.has(w)) hits++;
   return hits >= 2 || (words.length <= 3 && hits >= 1);
@@ -19394,6 +19424,96 @@ function englishOnly(text) {
   return s.replace(/^\[ES\]\s*/, '');
 }
 
+// ── Vendor invoice text in English (Dec 20 2026, Brett: "spanish from vendor invoice input is going to produce spanish on the
+// final invoice as evidenced by WO 1308 Oscar Padilla") ─────────────────────────────────────────────────────────────────
+// The customer-facing "what I did" text (bill Invoice_Description / Truck_Desc, time entry Invoice_Description) is stored as
+// "[ES] <vendor's words>\n[EN] <English>": on save (invoiceTextEnglishOnWrite), when Brett opens the job's invoice builder
+// (/invoice-text/english) and on the invoice preview/send (invoiceInputsEnglish persist). Brett reads English with the original
+// beside it (renderVendorText), every invoice builder reads the English half (englishOnly / enOnly), the vendor's v2 portal shows
+// their own words (ownText), and duplicate guards compare the vendor's words (findRecentDuplicate). English text costs nothing:
+// only text that looks Spanish is sent to the model. A translation miss never blocks the vendor; it is reported (P2) and retried.
+
+// The vendor's own words: the [ES] half of tagged text, else the text with a stray leading "[ES]" removed.
+function vendorOriginalText(text) {
+  const s = String(text == null ? '' : text);
+  const m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/);
+  return m ? m[1].trim() : s.replace(/^\s*\[ES\]\s*/, '');
+}
+function tagSpanishEnglish(orig, en) { return '[ES] ' + String(orig).trim() + '\n[EN] ' + String(en).trim(); }
+
+// Spanish -> English for invoice text. A result that is blank, the same text back, or still Spanish counts as a miss (ok stays
+// true for the rest) and is never cached. Temperature 0 + a small per-isolate cache so a double tap stores the same English.
+async function englishForInvoiceTexts(env, texts) {
+  const cache = englishForInvoiceTexts._cache || (englishForInvoiceTexts._cache = new Map());
+  const out = texts.map(t => cache.get(String(t).trim()));
+  const missed = [];
+  const need = texts.map((t, i) => out[i] === undefined ? i : -1).filter(i => i >= 0);
+  if (!need.length) return { ok: true, out, missed };
+  const r = await translateBatchToEnglish(env, need.map(i => texts[i]));
+  if (!r.ok) { need.forEach(i => { out[i] = ''; missed.push(i); }); return { ok: false, out, missed, error: r.error }; }   // cached English still stands
+  need.forEach((i, k) => {
+    const src = String(texts[i]).trim(), en = String(r.out[k] || '').trim();
+    // Still Spanish = 2+ Spanish words in a 4+ word answer; accents and short lines alone never count ("Fixed Y-trap", "José's unit").
+    const stillEs = (en.match(/[A-Za-z]+/g) || []).length > 3 && plausiblyNonEnglish(en.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[¿¡]/g, ''));
+    if (!en || en.toLowerCase() === src.toLowerCase() || stillEs) { out[i] = ''; missed.push(i); return; }
+    out[i] = en;
+    if (cache.size > 300) cache.clear();
+    cache.set(src, en);
+  });
+  return { ok: true, out, missed };
+}
+
+async function invoiceTextEnglishOnWrite(env, path, body) {
+  const fields = { '/time-entry/add': ['invoice_description'], '/vendor-bill/add': ['Invoice_Description', 'Truck_Desc'], '/vendor-bill/replace': ['Invoice_Description', 'Truck_Desc'] }[path];
+  if (!fields || !body || typeof body !== 'object') return body;
+  const slots = [];
+  for (const f of fields) {
+    if (typeof body[f] !== 'string') continue;
+    const orig = vendorOriginalText(body[f]).trim();   // an edit of tagged text starts again from the vendor's own words
+    body[f] = orig;
+    if (orig && plausiblyNonEnglish(orig)) slots.push({ f, orig });
+  }
+  if (!slots.length) return body;
+  let r;
+  try { r = await englishForInvoiceTexts(env, slots.map(s => s.orig)); }
+  catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+  slots.forEach((s, i) => { if (r.out[i]) body[s.f] = tagSpanishEnglish(s.orig, r.out[i]); });
+  if (r.missed && r.missed.length) await softFail(env, 'invoiceTextEnglishOnWrite:' + path, new Error(String(r.error || 'no usable English came back')), { severity: 'P2', source: 'ai', context: r.missed.length + ' vendor invoice text(s) saved in Spanish; the invoice builder and the invoice preview translate them again and warn if they still cannot' });
+  return body;
+}
+
+// POST /invoice-text/english { wo_id } (admin only). The Hub's invoice builder calls this when it opens a job: every live vendor
+// bill and active time entry on the job whose invoice text is still plain Spanish is saved as [ES]/[EN]. Rows on a bill that is
+// already in QuickBooks are left alone (that invoice is out; /qb/repair-invoice is the deliberate way to change it).
+async function invoiceTextEnglishForWO(env, body) {
+  const woId = String((body && body.wo_id) || '').trim();
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  const [bills, entries, irs] = await fetchTabs(env, ['Vendor_Bills', 'Time_Entries', 'Invoice_Review']);
+  const sent = new Set(irs.filter(r => r && r.Active !== 'FALSE' && String(r.WO_ID) === woId && String(r.QB_Invoice_ID || '').trim()).map(r => String(r.Bill_ID || '')));
+  const slots = [];
+  const consider = (tab, row, key) => {
+    const raw = String(row[key] || '');
+    if (!raw.trim() || /\[EN\]/.test(raw)) return;
+    const orig = vendorOriginalText(raw).trim();
+    if (orig && plausiblyNonEnglish(orig)) slots.push({ tab, id: String(row.ID), key, orig });
+  };
+  bills.filter(b => b && b.Active !== 'FALSE' && String(b.WO_ID) === woId && !sent.has(String(b.ID))).forEach(b => { consider('Vendor_Bills', b, 'Invoice_Description'); consider('Vendor_Bills', b, 'Truck_Desc'); });
+  entries.filter(e => e && e.Active !== 'FALSE' && String(e.WO_ID) === woId && !sent.has(String(e.Bill_ID || e.Billed_Bill_ID || '')) ).forEach(e => consider('Time_Entries', e, 'Invoice_Description'));
+  if (!slots.length) return json({ ok: true, translated: 0, failed: 0 });
+  let r;
+  try { r = await englishForInvoiceTexts(env, slots.map(s => s.orig)); }
+  catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+  const saved = [], errors = [];
+  await Promise.all(slots.map(async (s, i) => {
+    if (!r.out[i]) return;
+    try { await updateRowVerified(env, s.tab, s.id, { [s.key]: tagSpanishEnglish(s.orig, r.out[i]) }); saved.push({ tab: s.tab, id: s.id, key: s.key }); }
+    catch (e) { errors.push(s.tab + ' ' + s.id + ': ' + String((e && e.message) || e).slice(0, 120)); }
+  }));
+  const failed = slots.length - saved.length;
+  if (failed) await softFail(env, 'invoiceTextEnglishForWO', new Error((errors.join(' | ') || String(r.error || 'no usable English came back')).slice(0, 400)), { severity: 'P2', ref: woId, source: 'ai', context: failed + ' vendor invoice text(s) on ' + woId + ' are still Spanish; the invoice preview tries again and warns' });
+  return json({ ok: failed === 0, translated: saved.length, failed, saved, error: failed ? 'Some of the vendor\'s Spanish could not be translated right now (' + failed + '). The invoice preview will try again.' : undefined });
+}
+
 // Direct-Anthropic translation. Batch of short strings → same-length array; ok:false on any miss.
 async function translateBatchToEnglish(env, strings) {
   const arr = (strings || []).map(s => String(s == null ? '' : s));
@@ -19404,7 +19524,7 @@ async function translateBatchToEnglish(env, strings) {
   try {
     const ctrl = new AbortController(); timer = setTimeout(() => ctrl.abort(), 20000);
     const prompt = 'Below is a JSON array of short texts a property-maintenance contractor wrote for an estimate. Translate every item that is in Spanish (or any non-English language) into natural, plain English; return items that are already English EXACTLY unchanged. Keep dollar amounts, numbers, addresses, names and units exactly as written. Return ONLY a JSON array of strings, same length and same order, no commentary.\n\n' + JSON.stringify(idx.map(i => arr[i]));
-    const { data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 1500, messages: [{ role: 'user', content: prompt }] }, { signal: ctrl.signal, source: 'translateBatchToEnglish' });
+    const { data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 1500, temperature: 0, messages: [{ role: 'user', content: prompt }] }, { signal: ctrl.signal, source: 'translateBatchToEnglish' });
     const txt = (data && data.content && data.content[0] && data.content[0].text) || '';
     const m = txt.match(/\[[\s\S]*\]/);
     const parsed = m ? JSON.parse(m[0]) : null;
@@ -22929,7 +23049,8 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'property_notice', Channel: 'sms', Subject: '', Body:
     "{AssistantName} with Ridge Co, for {Owner}: update about {Address}. [describe the issue here] (Replies are not read.)" },
   // Estimate / proposal notifications (Sep 28 2026, FEATURE_LOG rule 201). Editable in Message_Templates.
-  // Vendor texts deliberately contain NO dollar amounts. {Job} is "work order WO-1234" or "proposal #7".
+  // Vendor texts deliberately contain NO dollar amounts. {Job} is "work order WO-1234" or "proposal #7"; since Dec 18 2026 it leads with the
+  // job label's trades ("Electrical work order WO-1234", "Electrical proposal #7"). {TradeNote} = " (Electrical)" or blank.
   { Message_Type: 'admin_estimate_new', Channel: 'sms', Subject: '', Body:
     "{Kind} on {WO} at {Location} from {Vendor}: ${Amount}. Approve, decline, ask for more info, or push to proposal: {HubUrl}" },
   { Message_Type: 'admin_estimate_reminder', Channel: 'sms', Subject: '', Body:
@@ -22939,11 +23060,11 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'admin_deposit_paid', Channel: 'sms', Subject: '', Body:
     "Deposit paid for {Job} at {Location}. Proposal is now Approved." },
   { Message_Type: 'vendor_estimate_approved', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. You're clear to proceed." },
+    "Hi {FirstName}, your estimate for work order {WO}{TradeNote} at {Location} has been approved. You're clear to proceed." },
   { Message_Type: 'vendor_estimate_approved_deposit', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received." },
+    "Hi {FirstName}, your estimate for work order {WO}{TradeNote} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received." },
   { Message_Type: 'vendor_estimate_declined', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO} at {Location}. Thank you for sending it." },
+    "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO}{TradeNote} at {Location}. Thank you for sending it." },
   // Vendor invoice v2 (Dec 1 2026): ONE text per decision on a waiting invoice. Plain characters, no amounts. Sent in the vendor's language by the one gated sender.
   // Helper vendors (Dec 18 2026): the ONE text when Brett adds a helper. Goes to the helper only, in their language (the one gated sender). No amounts.
   { Message_Type: 'vendor_helper_added', Channel: 'sms', Subject: '', Body:
@@ -22953,7 +23074,7 @@ const DEFAULT_MESSAGE_TEMPLATES = [
   { Message_Type: 'vendor_bill_review_declined', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, Ridge Co did not approve your invoice for work order {WO} at {Location}. Open your portal to read the note." },
   { Message_Type: 'vendor_estimate_needs_info', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, Ridge Co needs a bit more information on your estimate for work order {WO} at {Location}. Please check your vendor portal or call us." },
+    "Hi {FirstName}, Ridge Co needs a bit more information on your estimate for work order {WO}{TradeNote} at {Location}. Please check your vendor portal or call us." },
   { Message_Type: 'vendor_proposal_signed', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, the owner has signed the proposal for {Job} at {Location}. Pending deposit payment - we'll text you when it's paid." },
   { Message_Type: 'vendor_deposit_paid', Channel: 'sms', Subject: '', Body:
@@ -22965,7 +23086,7 @@ const DEFAULT_MESSAGE_TEMPLATES = [
     "Hi {FirstName}, Ridge Co has sent your payment of ${Amount} for: {Jobs}. It should reach you shortly. Details in your vendor portal. Thank you!" },
   // Owner heads-up when a proposal is emailed (Oct 14 2026, FEATURE_LOG rule 209). No link on purpose: it points at the email.
   { Message_Type: 'owner_proposal_ready', Channel: 'sms', Subject: '', Body:
-    "Hi {FirstName}, it's {AssistantName} with Ridge Co. Your estimate for {Address} is ready and was just emailed to you - please check your inbox (and spam folder) to review it. Questions? Just reply to that email." },
+    "Hi {FirstName}, it's {AssistantName} with Ridge Co. Your {Job} estimate for {Address} is ready and was just emailed to you - please check your inbox (and spam folder) to review it. Questions? Just reply to that email." },
   // Milam Ridge cleaning scheduler (Oct 14 2026). Cleaner texts; editable in Message_Templates.
   { Message_Type: 'str_offer', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, it's {AssistantName} with Ridge Co. Can you clean {Property} for the {DateShort} turnover? Checkout is 11 AM{NextLine}. Tap to take it or pass: {Link}" },
@@ -23028,6 +23149,48 @@ async function ensureMessageTemplates(env) {
     await refreshUneditedTemplates(env, rows);
     _msgTemplatesToppedUp = true;
   }
+}
+// ── Job label template migration (Dec 18 2026) ──
+// DEFAULT_MESSAGE_TEMPLATES only seeds MISSING rows, so the live Message_Templates rows keep the old wording. These are the defaults as they were
+// before the job label; a live row whose Body still equals one of them EXACTLY is moved to the new default. A row Brett edited is left alone and
+// reported with a suggested wording (the caller turns that into a Decision Inbox card). Running it twice changes nothing the second time.
+const JOB_LABEL_OLD_TEMPLATE_BODIES = {
+  "vendor_estimate_approved": "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. You're clear to proceed.",
+  "vendor_estimate_approved_deposit": "Hi {FirstName}, your estimate for work order {WO} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received.",
+  "vendor_estimate_declined": "Hi {FirstName}, Ridge Co won't be moving forward with your estimate for work order {WO} at {Location}. Thank you for sending it.",
+  "vendor_estimate_needs_info": "Hi {FirstName}, Ridge Co needs a bit more information on your estimate for work order {WO} at {Location}. Please check your vendor portal or call us.",
+  "owner_proposal_ready": "Hi {FirstName}, it's {AssistantName} with Ridge Co. Your estimate for {Address} is ready and was just emailed to you - please check your inbox (and spam folder) to review it. Questions? Just reply to that email."
+};
+// PURE. rows = live Message_Templates rows. Returns { update:[{id,type,from,to}], edited:[{id,type,current,suggested}], unchanged:[type] , missing:[type] }.
+function jobLabelTemplatePlan(rows) {
+  const out = { update: [], edited: [], unchanged: [], missing: [] };
+  for (const type of Object.keys(JOB_LABEL_OLD_TEMPLATE_BODIES)) {
+    const def = DEFAULT_MESSAGE_TEMPLATES.find(t => t.Message_Type === type && t.Channel === 'sms');
+    const row = (rows || []).find(r => r.Message_Type === type && r.Channel === 'sms' && r.Active !== 'FALSE');
+    if (!row) { out.missing.push(type); continue; }
+    const body = String(row.Body || '');
+    if (body === def.Body) { out.unchanged.push(type); continue; }
+    if (body === JOB_LABEL_OLD_TEMPLATE_BODIES[type]) { out.update.push({ id: row.ID, type, from: body, to: def.Body }); continue; }
+    if (/\{Job\}|\{TradeNote\}/.test(body)) { out.unchanged.push(type); continue; }   // Brett already added the label his own way
+    const suggested = type === 'owner_proposal_ready'
+      ? (/Your estimate for \{Address\}/.test(body) ? body.replace('Your estimate for {Address}', 'Your {Job} estimate for {Address}') : def.Body)
+      : (/work order \{WO\}/.test(body) ? body.replace('work order {WO}', 'work order {WO}{TradeNote}') : def.Body);
+    out.edited.push({ id: row.ID, type, current: body, suggested });
+  }
+  return out;
+}
+// POST /message-templates/job-label-migrate {apply?:true}  admin only. Without apply it only reports the plan. With apply it moves the rows that still
+// hold the old default (each write read back), and returns the edited rows with a suggested wording for a Decision Inbox card.
+async function jobLabelTemplateMigrate(env, body) {
+  await ensureMessageTemplates(env);
+  const plan = jobLabelTemplatePlan(await fetchTab(env, MSG_TEMPLATES_TAB));
+  if (!(body && body.apply === true)) return json({ ok: true, applied: false, plan });
+  const done = [], failed = [];
+  for (const u of plan.update) {
+    try { await updateRowVerified(env, MSG_TEMPLATES_TAB, u.id, { Body: u.to, Updated_Date: new Date().toISOString() }); done.push(u.type); }
+    catch (e) { failed.push({ type: u.type, error: String((e && e.message) || e).slice(0, 200) }); await softFail(env, 'jobLabelTemplateMigrate', e, { severity: 'P2', ref: u.type, source: 'write', context: 'the message template kept its old wording without the job label' }); }
+  }
+  return json({ ok: failed.length === 0, applied: true, updated: done, failed, edited: plan.edited, unchanged: plan.unchanged, missing: plan.missing }, failed.length ? 500 : 200);
 }
 // Oct 19 2026: when a default's wording improves (property + unit in the texts), rows that still carry the OLD
 // default must follow — otherwise only brand-new sheets ever get the better wording. ONLY rows whose
@@ -24870,6 +25033,7 @@ function failQueueItem(r) {
     impact: r.Severity === 'P0' ? 'Urgent: money, texts or scheduled jobs affected.' : 'Important: data integrity or a failing path.',
     tag: 'failure', lens: 'Inward',
     first_step: 'Open Needs Attention, use "Copy for Claude" on this item, find the cause, fix it, add a test that forces this exact failure, and mark it fixed with the PR.',
+    how: failTrim('Not worked out yet: the cause is unknown until Needs Attention ' + r.ID + ' (' + (r.System || 'Hub') + ') is read; the fixer finds it, fixes it and adds a test that forces this failure.', 200),
   };
 }
 // IO. Adds the queue rows (status "proposed", Brett still decides), then stamps the ledger Notes so it is never queued twice.
@@ -25236,6 +25400,11 @@ const SCHED_JOBS = [
   { name: 'idea_mint_mon',      kind: 'weekly',   dow: 1, at: '06:45', retry: false, run: (env) => schedRunIdeaMint(env) },   // queue #242 (Dec 4 2026): five proposed rows every Monday; retry:false so a retry can never double-file
   { name: 'crew_daily_summary', kind: 'daily',    at: '18:00', run: (env) => schedRunCrewDailySummary(env) },   // Crew Pages Phase 0 (Dec 17 2026): one 6 PM email to Brett with the day's crew changes + work-day heads-ups; nothing sent when there is nothing; never a text
   { name: 'asset_recall_check', kind: 'weekly', dow: 2, at: '07:45', retry: false, run: (env) => schedRunAssetRecallCheck(env) },   // queue #257 (Dec 11 2026): registry brand + model vs the CPSC recall list; matches go to Needs Attention, nothing is sent to anyone. retry:false: a CPSC outage is reported and retried next week, a partial run resumes on later ticks
+  { name: 'council_drain_mon', kind: 'weekly',   dow: 1, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_tue', kind: 'weekly',   dow: 2, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_wed', kind: 'weekly',   dow: 3, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_thu', kind: 'weekly',   dow: 4, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_fri', kind: 'weekly',   dow: 5, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
 ];
 
 async function schedRunIdeaMint(env) {
@@ -25735,6 +25904,246 @@ async function schedRunHubImprovements(env, pull) {
   return { ok: !errors.length, errors, detail };
 }
 
+// Queue #241 (Dec 20 2026): the Mon-Fri council drain. councilDrainRun (below, with its pure helpers) never throws for an expected failure; an unexpected throw is caught here and returned, never swallowed.
+async function schedRunCouncilDrain(env) {
+  let r;
+  try { r = await councilDrainRun(env, Date.now()); }
+  catch (e) { r = { ok: false, errors: [{ step: 'council_drain', error: String((e && e.message) || e).slice(0, 300) }] }; }
+  return { ok: !!r.ok, errors: r.errors || [], detail: r };
+}
+
+// ── Council drain (queue #241, Dec 20 2026) ───────────────────────────────────────────────────────────────────────
+// WHY: every video digest and Repo Radar shortlist in the private data repo (brett332/data) used to wait for someone to remember to run
+// the Scout, so ideas sat for weeks. This Hub Scheduler job (Mon-Fri 06:00 ET, Brett's Dec 20 note; NO cron) reads the files that are
+// older than 48 hours and have no Watch_Council_Log row, and for each one either files its ADOPT-TEST items as PROPOSED queue rows or
+// logs "no_action". Brett judges on the Build Queue page; nothing is greenlit, built or installed here, and there is no AI call.
+// The "council" is Gemini's own verdict inside the digest (ADOPT-TEST / WATCH / SKIP); this job never re-judges it.
+// The data repo is only READ (GITHUB_READ_TOKEN, same as the idea-pipeline health check). Progress lives in the isolated sheet tab
+// Watch_Council_Log, so the Hub never needs write access to the private repo.
+// Rows are filed through opsQueueScoutSubmit (insert-only, near-duplicates skipped). A log row is written ONLY after the submit answer
+// was read back and every item is accounted for (queued or duplicate), so a failed submit is retried on the next run, never lost.
+// Failures are loud: the job returns {ok:false, errors}, a GitHub refusal files one Failure ledger entry (P1 when the repo is unreadable,
+// P2 for files that would not parse), and /cron/status shows the job overdue.
+const COUNCIL_TAB = 'Watch_Council_Log';
+const COUNCIL_COLS = ['ID', 'Source', 'Key', 'Seen_At', 'Result', 'Queue_ID', 'Note'];
+const COUNCIL_DIRS = [{ source: 'digest', dir: 'video-digests' }, { source: 'radar', dir: 'radar/shortlist' }];
+const COUNCIL_MIN_AGE_MS = 48 * 3600000;          // a file must be this old before the drain touches it
+const COUNCIL_RADAR_MAX_AGE_MS = 30 * 86400000;   // older shortlists are logged "no_action" without being read (their repos are stale)
+const COUNCIL_MAX_NEW = 2;                        // new proposed rows per run: Mon-Fri means about 10 a week, the Proposals page flooded in October
+const COUNCIL_MAX_FILES = 20;                     // files read per run
+const COUNCIL_RADAR_PER_FILE = 2;                 // best radar items filed per shortlist file
+const COUNCIL_RADAR_MIN_FIT = 8;
+
+// Pure. "2026-12-18_abc.md" / "2026-12-19.json" -> ms at the END of that UTC day (so "older than 48 h" is conservative), else null.
+function councilFileEnd(name) {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(name || ''));
+  if (!m) return null;
+  const t = Date.parse(m[1] + 'T00:00:00Z');
+  return isFinite(t) ? t + 86400000 : null;
+}
+// Pure. listing: [{path,name,type,source}], seen: Set of already-logged Keys. -> { read, stale, undated }.
+// read = oldest-first files to open (max maxFiles); stale = old radar files to log without reading; undated = names with no date (logged "unparsed").
+function councilPlanFiles(listing, seen, nowMs, maxFiles) {
+  const read = [], stale = [], undated = [];
+  for (const f of Array.isArray(listing) ? listing : []) {
+    if (!f || f.type !== 'file' || !f.path || seen.has(f.path)) continue;
+    const name = String(f.name || '');
+    if (f.source === 'digest' && (!/\.md$/i.test(name) || /^readme\.md$/i.test(name))) continue;
+    if (f.source === 'radar' && (!/\.json$/i.test(name) || /^latest\./i.test(name))) continue;
+    const end = councilFileEnd(name);
+    if (end === null) { undated.push(f); continue; }
+    if (nowMs - end < COUNCIL_MIN_AGE_MS) continue;
+    if (f.source === 'radar' && nowMs - end > COUNCIL_RADAR_MAX_AGE_MS) { stale.push(f); continue; }
+    read.push({ f, end });
+  }
+  read.sort((a, b) => a.end - b.end || String(a.f.path).localeCompare(String(b.f.path)));
+  return { read: read.slice(0, maxFiles).map(x => x.f), stale, undated };
+}
+// Pure. Digest markdown -> { ok, title, video, items:[{name, venture, use, effort, question}], reason }.
+// ADOPT-TEST rows come from the "## Fit for Brett" table; "## Council hand-off" adds the council question (and any item the table lacks).
+function councilParseDigest(text) {
+  const t = String(text == null ? '' : text);
+  const fm = /^---\s*\n([\s\S]*?)\n---/.exec(t);
+  if (!fm) return { ok: false, reason: 'no front matter' };
+  const meta = {};
+  for (const line of fm[1].split('\n')) { const m = /^([A-Za-z_]+):\s*(.*)$/.exec(line); if (m) meta[m[1]] = m[2].replace(/^"(.*)"$/, '$1').trim(); }
+  if (!meta.title) return { ok: false, reason: 'front matter has no title' };
+  const section = (head) => {
+    const m = new RegExp('^##\\s+' + head + '[^\\n]*\\n([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))', 'mi').exec(t);
+    return m ? m[1] : null;
+  };
+  const fit = section('Fit for Brett'), hand = section('Council hand-off');
+  if (fit === null && hand === null) return { ok: false, reason: 'no "Fit for Brett" or "Council hand-off" section' };
+  const clean = (s) => String(s == null ? '' : s).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  const byName = new Map();
+  if (fit) {
+    const rows = fit.split('\n').filter(l => /^\s*\|/.test(l)).map(l => l.trim().replace(/^\||\|$/g, '').split('|').map(clean));
+    const hi = rows.findIndex(r => r.some(c => /^verdict$/i.test(c)));
+    if (hi >= 0) {
+      const H = rows[hi], col = (re) => H.findIndex(c => re.test(c));
+      const iV = col(/^verdict$/i), iN = 0, iVen = col(/venture/i), iUse = col(/use case|use/i), iEff = col(/effort/i);
+      for (const r of rows.slice(hi + 1)) {
+        if (r.every(c => /^:?-+:?$/.test(c))) continue;
+        if (!/ADOPT-TEST/i.test(r[iV] || '')) continue;
+        const name = clean(r[iN]);
+        if (name) byName.set(name.toLowerCase(), { name, venture: iVen >= 0 ? clean(r[iVen]) : '', use: iUse >= 0 ? clean(r[iUse]) : '', effort: iEff >= 0 ? clean(r[iEff]).toUpperCase().slice(0, 1) : '', question: '' });
+      }
+    }
+  }
+  if (hand && !/^\s*[-*]?\s*(none|n\/a)\b/i.test(hand.trim())) {
+    for (const line of hand.split('\n')) {
+      const m = /^\s*[-*]\s+\*\*(.+?)\*\*\s*(.*)$/.exec(line);
+      if (!m) continue;
+      const name = clean(m[1]).replace(/:\s*$/, ''), q = clean(m[2]).replace(/^:\s*/, '').replace(/^\*?Council question:\*?\s*/i, '').replace(/\*/g, '').trim();
+      if (!name || /^none/i.test(name)) continue;
+      const k = name.toLowerCase();
+      if (byName.has(k)) byName.get(k).question = q; else byName.set(k, { name, venture: '', use: '', effort: '', question: q });
+    }
+  }
+  return { ok: true, title: meta.title, video: meta.video || '', items: Array.from(byName.values()) };
+}
+// Pure. Radar shortlist JSON text -> { ok, items (best first, at most COUNCIL_RADAR_PER_FILE), extra, reason }.
+function councilParseShortlist(text) {
+  let j;
+  try { j = JSON.parse(String(text)); } catch (e) { return { ok: false, reason: 'not valid JSON' }; }
+  if (!j || !Array.isArray(j.items)) return { ok: false, reason: 'no items list' };
+  const q = j.items.filter(it => it && it.repo && Number(it.fit) >= COUNCIL_RADAR_MIN_FIT && /^(ADOPT|PLUG IN)$/i.test(String(it.verdict || '').trim()));
+  q.sort((a, b) => (Number(b.fit) - Number(a.fit)) || (Number(b.health || 0) - Number(a.health || 0)) || String(a.repo).localeCompare(String(b.repo)));
+  return { ok: true, items: q.slice(0, COUNCIL_RADAR_PER_FILE), extra: Math.max(0, q.length - COUNCIL_RADAR_PER_FILE) };
+}
+// Pure. One candidate -> the item shape opsQueueScoutSubmit takes. Always a PROPOSAL (tag ADOPT, never COPY); the source_task_id lets us read the new queue id back.
+function councilBuildItem(source, key, n, it, ctx) {
+  const sid = ('council:' + key + '#' + n).slice(0, 80);
+  if (source === 'digest') {
+    const q = it.question ? ' Council question: ' + it.question : '';
+    return {
+      title: ('Council: try ' + it.name).slice(0, 200), rank: '3', effort: /^[SML]$/.test(it.effort) ? it.effort : 'M', tag: 'ADOPT', lens: 'Watch pipeline',
+      problem: ('From the video "' + ctx.title + '"' + (ctx.video ? ' (' + ctx.video + ')' : '') + '. ' + (it.use ? it.use + '.' : '') + q).slice(0, 600),
+      impact: ('Gemini rated it ADOPT-TEST' + (it.venture ? ' for ' + it.venture : '') + '. Judge it here; nothing was installed or built.').slice(0, 300),
+      action: 'Decide: greenlight a small trial, snooze, or drop. Source digest: ' + key,
+      how: 'Not worked out yet: Gemini flagged it from a video digest; Brett decides whether it is worth a trial.',
+      requires_spend: false, source_task_id: sid,
+    };
+  }
+  const lic = String(it.license_class || '').toLowerCase();
+  const licNote = lic && lic !== 'permissive' ? ' LICENSE CHECK: ' + String(it.license || 'unknown') + ' (' + lic + '); never copy code from it.' : '';
+  return {
+    title: ('Radar: adopt ' + it.repo + (it.need_id ? ' for ' + it.need_id : '')).slice(0, 200), rank: '3', effort: /^[SML]$/.test(String(it.effort || '')) ? it.effort : 'M', tag: 'ADOPT', lens: 'Watch pipeline',
+    problem: (String(it.reason || it.need || '') + licNote + ' ' + (it.url || '')).trim().slice(0, 600),
+    impact: ('Repo Radar fit ' + it.fit + '/10, ' + (it.stars != null ? it.stars + ' stars, ' : '') + 'license ' + (it.license || 'unknown') + '. Judge it here; nothing was installed.').slice(0, 300),
+    action: 'Decide: greenlight a small trial, snooze, or drop. Source shortlist: ' + key,
+    how: 'Not worked out yet: the radar found this repo for a standing need; Brett decides whether it is worth a trial.',
+    requires_spend: false, source_task_id: sid,
+  };
+}
+// IO. One drain pass. Returns { ok, errors, filed, no_action, duplicates, unparsed, left, files_read }. Never throws for an expected failure.
+async function councilDrainRun(env, nowMs) {
+  const errors = [], out = { ok: true, errors, filed: 0, no_action: 0, duplicates: 0, unparsed: 0, left: 0, files_read: 0 };
+  const fail = (step, error, sev) => { out.ok = false; errors.push({ step, error: String(error).slice(0, 300) }); return sev; };
+  const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';
+  const unreadable = async (why) => {
+    fail('github', why);
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'council_drain', ref: 'council_drain', severity: 'P1', message: 'Council drain: the Hub cannot read ' + WATCH_REPO + ' (' + String(why).slice(0, 160) + '). Fix: give the Worker secret GITHUB_READ_TOKEN read access to that repo (never paste a token into chat).' }); }
+    catch (e) { errors.push({ step: 'report_failure', error: String((e && e.message) || e).slice(0, 200) }); }
+    return out;
+  };
+  if (!tok) return unreadable('no GITHUB_READ_TOKEN is set on the Worker');
+  if (/[^\x21-\x7e]/.test(tok)) return unreadable('GITHUB_READ_TOKEN has a space or odd character in it');
+  const hdr = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github.raw+json', 'Authorization': 'Bearer ' + tok };
+  const base = 'https://api.github.com/repos/' + WATCH_REPO + '/contents/';
+  const get = async (path) => {
+    let r;
+    try { r = await fetch(base + path, { headers: hdr }); } catch (e) { throw new Error('network error: ' + String((e && e.message) || e).slice(0, 100)); }
+    if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status + ' for ' + path);
+    return await r.text();
+  };
+  // 1. what is already logged
+  await ensureTab(env, COUNCIL_TAB, COUNCIL_COLS);
+  const logData = await sheetsRequest(env, 'GET', `/values/${COUNCIL_TAB}`);
+  const lv = (logData && logData.values) || [];
+  const keyCol = lv.length ? lv[0].indexOf('Key') : -1;
+  if (keyCol < 0) { fail('log', COUNCIL_TAB + ' has no Key column'); return out; }
+  const seen = new Set(lv.slice(1).map(r => String(r[keyCol] || '')));
+  // 2. list both folders
+  const listing = [];
+  for (const d of COUNCIL_DIRS) {
+    let arr;
+    try { arr = JSON.parse(await get(d.dir)); } catch (e) { return unreadable(String((e && e.message) || e)); }
+    if (!Array.isArray(arr)) return unreadable('listing of ' + d.dir + ' was not a list');
+    for (const f of arr) listing.push({ path: f.path, name: f.name, type: f.type, source: d.source });
+  }
+  const plan = councilPlanFiles(listing, seen, nowMs, COUNCIL_MAX_FILES);
+  const logRows = [], items = [], itemFiles = [];   // itemFiles: per item, the log row that owns it
+  const stamp = new Date(nowMs).toISOString();
+  const addLog = (source, key, result, queueId, note) => { const r = { Source: source, Key: key, Seen_At: stamp, Result: result, Queue_ID: queueId || '', Note: String(note || '').slice(0, 300) }; logRows.push(r); return r; };
+  for (const f of plan.stale) { addLog(f.source, f.path, 'no_action', '', 'older than 30 days; not read'); out.no_action++; }
+  const bad = [];
+  for (const f of plan.undated) { addLog(f.source, f.path, 'unparsed', '', 'no date in the file name'); out.unparsed++; bad.push(f.path + ': no date in the file name'); }
+  // 3. read and parse, oldest first. A file is taken whole when nothing was queued yet this run, otherwise only if it still fits under the cap.
+  for (let i = 0; i < plan.read.length; i++) {
+    const f = plan.read[i];
+    let text;
+    try { text = await get(f.path); } catch (e) { fail('read', String((e && e.message) || e)); out.left += plan.read.length - i; break; }
+    out.files_read++;
+    const p = f.source === 'digest' ? councilParseDigest(text) : councilParseShortlist(text);
+    if (!p.ok) { addLog(f.source, f.path, 'unparsed', '', p.reason); out.unparsed++; bad.push(f.path + ': ' + p.reason); continue; }
+    if (!p.items.length) { addLog(f.source, f.path, 'no_action', '', f.source === 'digest' ? 'no ADOPT-TEST item' : 'no ADOPT / PLUG IN item with fit ' + COUNCIL_RADAR_MIN_FIT + '+'); out.no_action++; continue; }
+    if (items.length && items.length + p.items.length > COUNCIL_MAX_NEW) { out.left += plan.read.length - i; break; }
+    const row = addLog(f.source, f.path, 'filed', '', '');
+    row._n = p.items.length; row._extra = p.extra || 0;
+    p.items.forEach((it, n) => { items.push(councilBuildItem(f.source, f.path, n + 1, it, p)); itemFiles.push(row); });
+  }
+  // 4. file the proposals, and read the answer back before anything is logged for them
+  if (items.length) {
+    let body, status;
+    try {
+      const res = await opsQueueScoutSubmit(env, { items, round: 'council-drain-' + stamp.slice(0, 10), review_ts: stamp, summary: 'Council drain: ' + items.length + ' ADOPT-TEST item(s) from video digests and radar shortlists' });
+      status = res && res.status; body = await res.json();
+    } catch (e) { body = { error: String((e && e.message) || e) }; }
+    if ((status && status >= 400) || !body || body.error || body.ok === false) {
+      fail('submit', 'the queue refused the council items: ' + String((body && (body.error || JSON.stringify(body))) || 'no answer').slice(0, 200));
+      for (const r of new Set(itemFiles)) logRows.splice(logRows.indexOf(r), 1);   // not logged -> retried on the next run
+      out.left += new Set(itemFiles).size;
+    } else {
+      const q = new Map((body.queued_items || []).map(x => [String(x.source_task_id), String(x.queue_id)]));
+      const dup = new Map((body.skipped_duplicates || []).map(x => [String(x.source_task_id || ''), String(x.duplicate_of)]));
+      const per = new Map();
+      items.forEach((it, i) => {
+        const r = itemFiles[i], e = per.get(r) || { queued: [], dups: [], lost: 0 };
+        if (q.has(it.source_task_id)) e.queued.push(q.get(it.source_task_id)); else if (dup.has(it.source_task_id)) e.dups.push(dup.get(it.source_task_id)); else e.lost++;
+        per.set(r, e);
+      });
+      for (const [r, e] of per) {
+        if (e.lost) {   // an item the queue neither filed nor called a duplicate is NOT confirmed: do not log the file, retry it
+          fail('submit', e.lost + ' item(s) of ' + r.Key + ' were not confirmed by the queue');
+          logRows.splice(logRows.indexOf(r), 1); out.left++;
+          continue;
+        }
+        out.filed += e.queued.length; out.duplicates += e.dups.length;
+        r.Result = e.queued.length ? 'filed' : 'duplicate';
+        r.Queue_ID = e.queued.map(x => '#' + x).join(',');
+        r.Note = (e.queued.length + ' filed' + (e.dups.length ? ', ' + e.dups.length + ' duplicate of ' + e.dups.map(x => '#' + x).join(',') : '') + (r._extra ? '; ' + r._extra + ' more qualifying item(s) not filed' : '')).slice(0, 300);
+      }
+    }
+  }
+  // 5. write the log, then read it back
+  const final = logRows.map((r, i) => { const o = { ID: 'CL-' + nowMs.toString(36) + '-' + (i + 1) }; for (const c of COUNCIL_COLS) if (c !== 'ID') o[c] = r[c]; return o; });
+  if (final.length) {
+    try {
+      await sheetsRequest(env, 'POST', `/values/${COUNCIL_TAB}:append?valueInputOption=RAW`, { values: final.map(o => COUNCIL_COLS.map(c => o[c] == null ? '' : o[c])) });
+      const back = await sheetsRequest(env, 'GET', `/values/${COUNCIL_TAB}`);
+      const bk = new Set(((back && back.values) || []).slice(1).map(r => String(r[keyCol] || '')));
+      const missing = final.filter(o => !bk.has(o.Key));
+      if (missing.length) fail('log_verify', missing.length + ' log row(s) did not read back from ' + COUNCIL_TAB + ' (first: ' + missing[0].Key + ')');
+    } catch (e) { fail('log_write', String((e && e.message) || e)); }
+  }
+  // 6. files that would not parse are a P2 ledger entry (one per run), never silent
+  if (bad.length) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'council_drain', ref: 'council_drain_unparsed', severity: 'P2', message: 'Council drain: ' + bad.length + ' file(s) could not be parsed and were logged "unparsed": ' + bad.slice(0, 3).join(' | ') }); }
+    catch (e) { errors.push({ step: 'report_failure', error: String((e && e.message) || e).slice(0, 200) }); out.ok = false; }
+  }
+  return out;
+}
 // ── SMS delivery check (Oct 13 2026) ─────────────────────────────────────────────────────────────────────────────
 // WHY: the notifications number (+1 410 888 0328) is registered under an A2P campaign that was declared "no embedded
 // links", yet vendor texts carry links. Carriers can filter or silently drop such texts. Brett asked for a DAILY check
@@ -26175,6 +26584,11 @@ const SCHED_PF_WHAT = {
   review_wed: 'runs the Wednesday weekly review (logged only)',
   ar_report_mon: 'builds and delivers the Monday AR aging report',
   hub_impr_mon: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
+  council_drain_mon: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
+  council_drain_tue: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
+  council_drain_wed: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
+  council_drain_thu: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
+  council_drain_fri: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
   hub_impr_thu: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
   activity_flush: 'writes the Hub actions waiting in the Activity Log buffer (who, which action, which record, worked or not; never values) to the Activity_Log tab in one batch, reads them back, and only then clears the buffer',
   queue_sync: 'checks the pull request behind every build in flight and moves the queue row on (PR open, merged, live once the Hub has deployed); files a Needs Attention row if a merge has no deploy after 30 minutes',
@@ -28843,7 +29257,13 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   // Queue v3 (C): Brief_Path = where a brief written outside the queue lives ("project: claude/x.md" or "repo: context/X.md"), stored for dedupe and shown nowhere yet.
   'Brief_Path',
   // Filed_By = who put the row in the queue without Brett approving it ('pr-scout' for PR rows), so a token can never push such a row into the build lane.
-  'Filed_By'];
+  'Filed_By',
+  // How_Line (Dec 18 2026, Build Queue card line 2): one plain sentence, 200 characters at most: what gets built, how it works, and any blocker.
+  // Blank = "How: not worked out yet" on the card. Never invented: a writer that cannot tell says "Not worked out yet: <what is missing>".
+  'How_Line'];
+// The how-line is cut to 200 characters by every writer (the stage route refuses longer text instead). Writers inline the rule because the unit tests
+// lift single functions out of this file. A "Fix:" row from the Failures ledger says the cause is not known yet: its fixer (the row's First_Step) opens the
+// Needs Attention item, finds the cause and fixes it with a test, so nothing more can honestly be said when the row is filed.
 // 'proposed' (Sep 20 2026, Optimizer Scout & Reuse-Radar): a SYSTEM-generated backlog candidate
 // awaiting Brett's own review — distinct from 'greenlit', which means Brett has explicitly
 // approved it to build. The ONLY status opsQueueScoutSubmit can ever write (see
@@ -28887,7 +29307,8 @@ async function opsApprove(env, body) {
       const _st = String(_m.row.Status || '').toLowerCase();
       if (_st === 'proposed' || _st === 'held') {
         const _rc = queueResolveRisk(it.risk_class || it.riskClass, it).risk;   // Queue v3: blank / AUTO / SAFE = SAFE; GATED stays GATED
-        await updateRow(env, OPS_QUEUE_TAB, _m.row.ID, { Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'), Risk_Class: _rc, Snooze_Until: '', Build_Updated: now });
+        await updateRow(env, OPS_QUEUE_TAB, _m.row.ID, Object.assign({ Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'), Risk_Class: _rc, Snooze_Until: '', Build_Updated: now },
+          (String(it.how || '').trim() && !String(_m.row.How_Line || '').trim()) ? { How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200) } : {}));   // fills a blank how-line, never replaces one
         _m.row.Status = 'greenlit'; promoted++;
       } else already++;
       continue;
@@ -28905,7 +29326,7 @@ async function opsApprove(env, body) {
       Impact: String(it.impact || '').slice(0, 300), Effort: String(it.effort || ''), Tag: String(it.tag || ''),
       First_Step: String(it.action || it.first_step || '').slice(0, 500),
       Review_TS: String((body && body.review_ts) || ''), Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'),
-      Risk_Class: riskClass,
+      Risk_Class: riskClass, How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     });
     queued++;
   }
@@ -29053,7 +29474,7 @@ async function opsQueueUpdate(env, body) {
 // judge() itself already refuses outright if ever handed anything but riskClass 'SAFE' (see its
 // own structural backstop) — so this can never be the accidental path to a GATED change.
 const AGENT_WRITE_FIELD_POLICY = {
-  Ops_Build_Queue: { Status: 'SAFE', Drop_Reason: 'SAFE', Superseded_By: 'SAFE' },
+  Ops_Build_Queue: { Status: 'SAFE', Drop_Reason: 'SAFE', Superseded_By: 'SAFE', How_Line: 'SAFE' },   // How_Line (Dec 18 2026): a close-out may carry the how-line; it is still one line of 200 characters
 };
 // Even within a SAFE-classified field, Status is further restricted: this endpoint can only
 // ever CLOSE an item out (done|dropped), never move it into greenlit/prepared/building/held or
@@ -29082,6 +29503,9 @@ async function agentWrite(env, body) {
     if ((fields.Drop_Reason !== undefined || fields.Superseded_By !== undefined) && String(fields.Status || '').toLowerCase() !== 'dropped') {
       return json({ error: 'Drop_Reason/Superseded_By can only be written alongside Status: dropped' }, 403);
     }
+    if (fields.How_Line !== undefined && (typeof fields.How_Line !== 'string' || fields.How_Line.replace(/\s+/g, ' ').trim().length > 200)) {
+      return json({ error: 'How_Line must be text of 200 characters or fewer' }, 400);
+    }
   }
   if (!reason) return json({ error: 'reason required — judge() needs a factual basis to verify this write' }, 400);
 
@@ -29098,6 +29522,7 @@ async function agentWrite(env, body) {
   }
 
   const writeFields = Object.assign({}, fields);
+  if (typeof writeFields.How_Line === 'string') writeFields.How_Line = writeFields.How_Line.replace(/\s+/g, ' ').trim();   // one line, like every other how-line writer
   const targetTab = tab === 'Ops_Build_Queue' ? OPS_QUEUE_TAB : tab;
   if (tab === 'Ops_Build_Queue') {
     await ensureTab(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
@@ -29431,6 +29856,7 @@ function buildScoutQueueRow(it, now, reviewTs) {
     Requires_Spend: it.requires_spend ? 'TRUE' : 'FALSE',
     Spend_Note: String(it.spend_note || '').slice(0, 300),
     Workaround: String(it.workaround || '').slice(0, 300),
+    How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     // Queue v3 (C): a written brief or a plan waiting on Brett lands at review with its Kind and where the brief lives (shown nowhere yet). Never approved.
     ...(['brief', 'plan'].includes(String(it.kind || '').toLowerCase()) ? { Kind: String(it.kind).toLowerCase(), Plain_Impact: String(it.plain_impact || '').slice(0, 400), Brief_Path: String(it.brief_path || '').trim().slice(0, 300) } : {}),
   };
@@ -29446,7 +29872,7 @@ function buildPrQueueRow(it, now, reviewTs) {
     Impact: imp.slice(0, 300), Plain_Impact: imp, Effort: String(it.effort || ''), Tag: String(it.tag || ''), First_Step: '', Review_TS: reviewTs,
     Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
     Approved_By: '', Filed_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
-    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '',
+    Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '', How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
   };
 }
 
@@ -29507,6 +29933,13 @@ async function opsQueueScoutSubmit(env, body) {
   let queued = 0;
   const skipped_duplicates = [], flagged_overlaps = [], recheck_errors = [], queued_items = [];
   let rechecked = 0;
+  // Dec 18 2026: every new row should say how it would be built (card line 2). A row without one is still filed; the answer warns, it never rejects.
+  const warnings = [];
+  const howWarn = (it) => {
+    const h = String((it && it.how) || '').trim(), t = String((it && it.title) || '').slice(0, 80);
+    if (!h) warnings.push('no how line on "' + t + '": send how, one sentence on what gets built and how (or "Not worked out yet: <what is missing>")');
+    else if (h.replace(/\s+/g, ' ').length > 200) warnings.push('how line on "' + t + '" was cut to 200 characters');
+  };
   // Oct 13 2026: the old loop inserted blindly, so every Optimizer round re-proposed ideas that were
   // already queued, dropped or built. Now: read the WHOLE queue (all statuses) first; skip a
   // near-verbatim copy of ANY row (reported back in skipped_duplicates — never silent); insert a
@@ -29525,6 +29958,7 @@ async function opsQueueScoutSubmit(env, body) {
       const hitPr = findQueuePrMatch(it, pool);
       if (hitPr) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: hitPr.row.ID, status: hitPr.row.Status, pr_number: cleanPrNumber(it.pr_number), why: hitPr.why }); continue; }
       const prRow = buildPrQueueRow(it, now, reviewTs);
+      howWarn(it);
       const prRes = await addRow(env, OPS_QUEUE_TAB, prRow);
       if (prRes && typeof prRes.status === 'number' && prRes.status >= 400) throw new Error('queue row for PR #' + prRow.PR_Number + ' could not be saved (HTTP ' + prRes.status + ')');
       pool.push({ ID: 'new-' + queued, Title: prRow.Title, Problem: prRow.Problem, Status: 'done', PR_Number: prRow.PR_Number });
@@ -29536,6 +29970,7 @@ async function opsQueueScoutSubmit(env, body) {
     const same = findQueueMatch(it, pool, 'same');
     if (same) { skipped_duplicates.push({ title: String((it && it.title) || '').slice(0, 120), duplicate_of: same.row.ID, status: same.row.Status, source_task_id: (it && it.source_task_id) ? String(it.source_task_id) : undefined }); continue; }
     const rowObj = buildScoutQueueRow(it, now, reviewTs);
+    howWarn(it);
     // Oct 14 2026: an item pulled from Brett's Google Tasks list (hub-improvements sweep) carries its task id so the
     // queue row and the ledger can always be re-linked; still Status 'proposed' (buildScoutQueueRow hardcodes it).
     if (it && it.source_task_id) { rowObj.Source_Task_ID = String(it.source_task_id).slice(0, 80); rowObj.Approved_By = 'hub-improvements-sweep'; }
@@ -29588,7 +30023,7 @@ async function opsQueueScoutSubmit(env, body) {
       Trigger: String((body && body.trigger) || 'scout_reuse_radar').slice(0, 60), Delivered: 'no',
     });
   } catch (_) { /* history write is best-effort; the queue insert above already succeeded */ }
-  return json({ ok: true, queued, queued_items, skipped_duplicates, flagged_overlaps, rechecked, recheck_errors, shipped_check: shipped.ok ? 'ok' : ('unavailable: ' + shipped.error) });
+  return json({ ok: true, queued, queued_items, skipped_duplicates, flagged_overlaps, rechecked, recheck_errors, warnings, shipped_check: shipped.ok ? 'ok' : ('unavailable: ' + shipped.error) });
 }
 
 // ── Weekly idea mint (queue #242, Dec 4 2026) ─────────────────────────────────────────────────────────────────────────
@@ -29633,6 +30068,7 @@ function ideaMintFixCandidates(ledger, nowMs, max) {
     problem: 'Seen ' + x.count + ' time(s), last ' + x.r.Last_Seen + (x.reopens ? '; reopened ' + x.reopens + 'x' : '') + '. System ' + x.r.System + '. Severity ' + x.r.Severity + '. Needs Attention ID ' + x.r.ID + '.',
     impact: 'Important: a failing path that keeps coming back.',
     tag: 'fix', lens: "fixing what's broken", effort: 'S',
+    how: failTrim('Not worked out yet: the cause is unknown until Needs Attention ' + x.r.ID + ' (' + (x.r.System || 'Hub') + ') is read; the fixer finds it, fixes it and adds a test that forces this failure.', 200),
     first_step: failTrim('Needs Attention item ' + x.r.ID + ' (' + x.r.Where + ': ' + x.r.Message + '): "Copy for Claude", find the cause, fix it with a test.', 300),   // specifics, not the shared boilerplate, so five different fixes never look like copies of each other
     ledger_id: String(x.r.ID),
   }));
@@ -29654,6 +30090,7 @@ function ideaMintAdoptCandidates(items, queueRows, max) {
       problem: failTrim((i.reason || '') + ' [' + (i.license || 'license unknown') + '; health ' + (i.health == null ? '?' : i.health) + ', fit ' + (i.fit == null ? '?' : i.fit) + (i.hosting ? '; ' + i.hosting : '') + ']' + ((i.flags || []).length ? ' Flags: ' + i.flags.join('; ') + '.' : '') + (i.risk ? ' Risk: ' + i.risk : '') + ' ' + (i.url || ''), 590),
       impact: 'Reuse a maintained tool instead of building one.',
       tag: 'adopt', lens: 'adopting more repos', effort: (/^[SML]$/.test(String(i.effort || '')) ? i.effort : 'S'),
+      how: failTrim('Not worked out yet: how ' + i.repo + ' plugs into the Hub is decided after vetting it (license, what it runs) and one trial on a real task.', 200),
       first_step: failTrim('Vet ' + i.repo + ' (license, what it runs), then trial it on one real task: ' + (i.reason || '').slice(0, 120), 300),
     });
     if (out.length >= (max || 8)) break;
@@ -29695,7 +30132,9 @@ function ideaMintParseBuildOn(text) {
   if (!j || typeof j !== 'object') return null;
   const title = String(j.title || '').trim(), step = String(j.first_step || '').trim(), why = String(j.why || '').trim();
   if (title.length < 12 || step.length < 12 || why.length < 12) return null;
-  return { title: failTrim('Build on: ' + title.replace(/^build on:\s*/i, ''), 190), problem: failTrim(why, 590), impact: 'Extends something that just shipped.', tag: 'build-on', lens: 'building on what shipped', effort: 'S', first_step: failTrim(step, 490) };
+  const how = String(j.how || '').trim();
+  return { title: failTrim('Build on: ' + title.replace(/^build on:\s*/i, ''), 190), problem: failTrim(why, 590), impact: 'Extends something that just shipped.', tag: 'build-on', lens: 'building on what shipped', effort: 'S', first_step: failTrim(step, 490),
+    how: how.length >= 12 ? failTrim(how, 200) : 'Not worked out yet: the idea did not say how it would be built.' };
 }
 
 // IO. Reads ledger, queue, radar (private data repo) and merged PR titles, asks the model for the build-on idea, files the five rows. Never throws on a
@@ -29729,7 +30168,7 @@ async function ideaMintRun(env, opts) {
   else {
     try {
       const themes = ideaMintFixCandidates(ledger, nowMs, 5).map(c => c.title).join('; ');
-      const prompt = 'You propose ONE small, safe extension of something the Ridge Co Hub (property-maintenance coordination) shipped this week. PRs merged this week: ' + prTitles.join(' | ') + '. Open failure themes: ' + (themes || 'none') + '. Answer ONLY JSON: {"title":"<=12 words","why":"one or two sentences, plain words","first_step":"one concrete first step"}. No money, texting, login or customer-facing wording changes.';
+      const prompt = 'You propose ONE small, safe extension of something the Ridge Co Hub (property-maintenance coordination) shipped this week. PRs merged this week: ' + prTitles.join(' | ') + '. Open failure themes: ' + (themes || 'none') + '. Answer ONLY JSON: {"title":"<=12 words","why":"one or two sentences, plain words","first_step":"one concrete first step","how":"one sentence, at most 200 characters: what gets built and how it works, naming any blocker; if you cannot tell, write Not worked out yet: and what is missing"}. No money, texting, login or customer-facing wording changes.';
       const a = await routeAI(env, { type: 'idea_mint_buildon', tier: 'REASON', prompt, maxTokens: 400, schema: true, source: 'ideaMintRun' });
       buildOn = ideaMintParseBuildOn(a && a.result); if (!buildOn) buildOnWhy = 'AI answer failed validation';
     } catch (e) { buildOnWhy = aiCreditIsPausedError(e) ? 'AI paused' : 'AI call failed'; if (!aiCreditIsPausedError(e)) errors.push({ step: 'buildon_ai', error: String((e && e.message) || e).slice(0, 200) }); }
@@ -29737,7 +30176,7 @@ async function ideaMintRun(env, opts) {
   if (errors.some(x => x.step === 'radar_read' || x.step === 'ledger_read' || x.step === 'merged_prs_read')) { res.ok = false; res.skipped = 'a read failed, so nothing was filed (see errors)'; return res; }
   const plan = ideaMintPlan({ ledger, radar, buildOn, buildOnWhy }, queue, nowMs);
   if (!plan.ok) { res.skipped = plan.skip; await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': ' + plan.skip, [], errors, true); return res; }
-  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step })) });
+  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step, how: p.how })) });
   let body = null;
   try { body = await out.json(); } catch (e) { errors.push({ step: 'submit_parse', error: 'the queue answer could not be read: ' + String((e && e.message) || e).slice(0, 120) }); }
   if (!body || body.ok !== true || body.queued !== 5) { res.ok = false; errors.push({ step: 'submit', error: 'expected 5 rows filed, got ' + JSON.stringify(body && { queued: body.queued, error: body.error, dup: (body.skipped_duplicates || []).length }) }); await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': FAILED to file five rows', [], errors); return res; }
@@ -30095,7 +30534,7 @@ const QUEUE_BULK_MAX = 40;
 // Queue v3: kind / plain_impact / merge_result / pr_verdict / overlap_verdict can be written by the queue and broker tokens too (they report back what
 // they found); merge_requested is Brett's tap and nobody else's.
 const QUEUE_KINDS = ['proposal', 'brief', 'plan', 'pr', 'switch_on', 'branch'];
-const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict'];
+const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how'];   // how (Dec 18 2026): any caller, like plain_impact
 const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
 const QUEUE_BLOCKED_ON = ['brett', 'build', 'external'];
 // A token (build session) may only move rows that Brett already approved, and never into review / snoozed / dropped: those are his calls.
@@ -30380,6 +30819,12 @@ function queueStagePlan(row, req, ctx) {
     if (typeof r[rk] !== 'string') return bad(400, rk + ' must be text');
     const tv = r[rk].trim().slice(0, (!c.admin && rk === 'merge_result') ? 300 : max);   // the merge helper's plain-words result: 300 characters at most
     if (String(row[col] || '') !== tv) { fields[col] = tv; notes.push(rk + (tv ? ' set' : ' cleared')); }
+  }
+  if (r.how !== undefined) {   // Dec 18 2026: the card's line 2. Refused (not cut) when too long, so the writer knows to shorten it.
+    if (typeof r.how !== 'string') return bad(400, 'how must be text');
+    const hv = r.how.replace(/\s+/g, ' ').trim();
+    if (hv.length > 200) return bad(400, 'how is ' + hv.length + ' characters; keep it to one sentence of 200 or fewer');
+    if (String(row.How_Line || '') !== hv) { fields.How_Line = hv; notes.push(hv ? 'how set' : 'how cleared'); }
   }
   if (r.pr_verdict !== undefined) {
     let pv = r.pr_verdict;
@@ -33104,11 +33549,13 @@ function buildArReportEmailHtml(group, link) {
 }
 
 // House-style mirror of buildArReportEmailHtml, for scopeProposalSend (B-210 follow-on).
-function buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl }) {
+function buildScopeProposalEmailHtml({ ownerName, addr, url, pixelUrl, jobLabel }) {
+  // jobLabel (Dec 18 2026) passed scopeJobLabelProblem (plain characters only), but it is escaped anyway.
+  const jl = String(jobLabel || '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   return `<div style="font-family:-apple-system,Helvetica,Arial,sans-serif;max-width:520px;margin:0 auto;color:#1b1f24;">
-    <h2 style="color:#1d4ed8;">Ridge Co — Estimate for ${addr}</h2>
+    <h2 style="color:#1d4ed8;">Ridge Co — ${jl ? jl + ' estimate' : 'Estimate'} for ${addr}</h2>
     <p>Hi ${ownerName || 'there'},</p>
-    <p>Your estimate for the work at <strong>${addr}</strong> is ready to review. Tap below to see the full breakdown and sign off whenever you're ready to move forward.</p>
+    <p>Your ${jl ? '<strong>' + jl + '</strong> ' : ''}estimate for the work at <strong>${addr}</strong> is ready to review. Tap below to see the full breakdown and sign off whenever you're ready to move forward.</p>
     <p style="text-align:center;margin:24px 0;"><a href="${url}" style="background:#1d4ed8;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">View &amp; Sign Estimate</a></p>
     <p style="color:#66707c;font-size:12px;">Questions about anything in the estimate? Just reply to this email. — Ridge Co</p>
     ${pixelUrl ? `<img src="${pixelUrl}" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px;">` : ''}
@@ -35831,6 +36278,8 @@ async function selfTestAiEval(env, body) {
   }
 }
 
+// The bill fields the vendor share page (wo.html submitBill) sends, and the only ones /wo/shared/bill accepts. A new field on the page must be added here AND to test/shared-bill-scope.test.mjs.
+const WO_SHARED_BILL_FIELDS = ['Bill_Type','Flat_Rate','Hours','Invoice_Description','Labor_Total','Notes','Rate','Receipts_JSON','Receipts_Reimburse_Total','Receipts_Total','Total','Truck_Desc','Truck_Stock','Vendor_Invoice_Date','Vendor_Invoice_No'];
 // PUBLIC (view-token gated): submit a bill for THIS WO as the token's vendor. WO + vendor
 // are forced from the token; everything downstream (Review Bills, QB preview) is unchanged.
 async function woSharedBill(env, body){
@@ -35838,13 +36287,22 @@ async function woSharedBill(env, body){
   if(!auth) return json({ error:'Unauthorized' }, 401);
   const vendors = await fetchTab(env, 'Vendors');
   const vendor = vendors.find(v=>v.ID===auth.vid)||{};
-  const bill = Object.assign({}, body.bill||{});
-  bill.WO_ID = auth.wo; delete bill.wo_id;
+  // Queue #392 (Dec 2026): copy ONLY the fields wo.html sends. A share-link vendor used to be able to send Entered_By:'hub' (skips the checklist and max-price gates in addVendorBill)
+  // or Status / ID / QB_* / invoice_v2 and have them saved. Everything else the server sets itself, below. Dropped names are logged (names only, never values).
+  const bill = {}, dropped = [];
+  const srcBill = (body && body.bill && typeof body.bill === 'object' && !Array.isArray(body.bill)) ? body.bill : {};
+  for (const k of Object.keys(srcBill)) {
+    const v = srcBill[k];
+    if (WO_SHARED_BILL_FIELDS.includes(k) && (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) bill[k] = v;
+    else dropped.push(String(k).slice(0, 40));
+  }
+  if (dropped.length) await softFail(env, 'woSharedBill:droppedFields', 'share-link bill sent fields that are not accepted (dropped): ' + dropped.slice(0, 20).join(', '), { severity: 'P2', ref: String(auth.wo || ''), source: 'public-route', context: 'a vendor share-link bill carried fields the share page does not send; they were ignored and the bill went through the normal checks' });
+  bill.WO_ID = auth.wo;
   bill.Vendor_ID = auth.vid||'';
   bill.Vendor_Name = vendor.Name || `${vendor.First_Name||''} ${vendor.Last_Name||''}`.trim();
   bill.Status = 'submitted';
   bill.Active = 'TRUE';
-  if(!bill.Created_Date) bill.Created_Date = new Date().toISOString().split('T')[0];
+  bill.Created_Date = new Date().toISOString().split('T')[0];
   // Two-way: a Spanish vendor's free-text reaches Brett in English. Keep the original too so
   // nothing is lost, mirroring the status/note pattern ([ES] … / [EN] …).
   if (vendor.Language === 'es') {
@@ -38415,7 +38873,9 @@ async function findRecentDuplicate(env, tab, signature, windowSeconds, match) {
     for (let i = rows.length - 1; i >= 0; i--) {   // newest first — duplicates are recent
       const r = rows[i];
       if (!r || r.Active === 'FALSE') continue;
-      if (!keys.every(k => String(r[k] === undefined || r[k] === null ? '' : r[k]) === String(signature[k] === undefined || signature[k] === null ? '' : signature[k]))) continue;
+      // Dec 20 2026: vendor text is stored as "[ES] <words>\n[EN] <English>" (model output), so a field is compared on the vendor's own words.
+      const _own = v => { const s = String(v === undefined || v === null ? '' : v), m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1].trim() : s; };
+      if (!keys.every(k => _own(r[k]) === _own(signature[k]))) continue;
       if (typeof match === 'function' && !match(r)) continue;   // optional extra predicate (Sep 28 2026: estimates compare Line_Items minus desc_en)
       const ts = Date.parse(r.Created_Date || '');
       // An undateable row must NOT count as a duplicate. Getting this backwards meant any
@@ -39261,6 +39721,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return true;
   }
   if (path === '/invoice-review/approve') return !!_b.wo_id && await isTestWO(env, _b.wo_id);
+  if (path === '/invoice-text/english') return !!_b.wo_id && await isTestWO(env, _b.wo_id);   // Dec 20 2026: staging translates only a TEST- work order's rows
   if (path === '/invoice-review/unapprove') {
     if (!_b.id) return false;
     const _ir2 = (await fetchTab(env, 'Invoice_Review')).find(r => String(r.ID) === String(_b.id));
@@ -40033,7 +40494,7 @@ async function qbRepairInvoice(env, body) {
 // still add up to the invoice total, and is read back afterwards. A paid invoice is previewed but only
 // rewritten when the caller passes allow_paid (the total and balance are checked unchanged afterwards).
 function scopeRepairNewDescription(kind, ctx, line, lineIndex, milestone, isFinalLine) {
-  const base = ctx.tradeName + ' — ' + ctx.safeTitle + ' — ';
+  const base = (ctx.head || (ctx.tradeName + ' — ' + ctx.safeTitle)) + ' — ';   // ctx.head = scopeInvoiceHead (Dec 18 2026); same head as a new invoice
   let d;
   if (kind === 'deposit') d = base + 'deposit (' + ctx.addr + ')';
   else if (kind === 'final_balance') d = base + 'final balance (' + ctx.addr + ')';
@@ -40108,7 +40569,7 @@ async function qbScopeRepairPlans(env, opts) {
       const parties = partiesCache[c.sig.ID] || (partiesCache[c.sig.ID] = await scopeSigResolveParties(env, s, c.sig));
       let wd = woCache[s.ID];
       if (!wd) { wd = woCache[s.ID] = await scopeWorkDoneForInvoice(env, s); }
-      const ctx = { tradeName: parties.tradeName, addr: parties.addr, safeTitle: scopeSafeTitle(s), block: wd.block, allMilestones: allMilestones.filter(m => m.Signature_ID === String(c.sig.ID) && live(m)) };
+      const ctx = { tradeName: parties.tradeName, addr: parties.addr, safeTitle: scopeSafeTitle(s), head: scopeInvoiceHead(parties.tradeName, s), block: wd.block, allMilestones: allMilestones.filter(m => m.Signature_ID === String(c.sig.ID) && live(m)) };
       const plan = scopeRepairPlanLines(c.kind, ctx, existing, c.group);
       const bal = Number(existing.Balance), tot = Number(existing.TotalAmt || 0);
       plans.push({ invoice_id: id, doc_number: existing.DocNumber || '', kind: c.kind, scope_id: s.ID, wo_id: s.WO_ID || '', signature_id: c.sig.ID,
@@ -44241,6 +44702,98 @@ function scopeSafeTitle(s) {
   return (s && s.WO_ID) ? ('WO ' + s.WO_ID) : 'scope of work';
 }
 
+// ── Job label (Dec 18 2026, Brett): one property can have several open proposals (500 S Streeper St: Electrical and Drywall/Painting), and every
+// message about them read the same. The job label names the job in everything the owner, Brett and the vendor read: "Electrical (WO-1253)".
+// Built from the trades on the proposal's items, editable in Scope Creator before Send, checked on the server on every send (never trust the page),
+// stored in Scopes.Job_Label as the TRADE PART only (40 characters at most); the " (WO-1253)" suffix is added on use when the scope has a work order.
+const SCOPE_JOB_LABEL_MAX = 40;
+const SCOPE_JOB_LABEL_ACRONYMS = ['HVAC', 'GFCI', 'AC', 'TV'];
+// PURE. "drywall" -> "Drywall", "hvac" -> "HVAC", "pest control" -> "Pest Control".
+function scopeTradeTidy(t) {
+  return String(t || '').replace(/\s+/g, ' ').trim().split(' ').map(w => {
+    if (!w) return w;
+    const up = w.toUpperCase();
+    if (SCOPE_JOB_LABEL_ACRONYMS.includes(up)) return up;
+    if (/^(and|of|the)$/i.test(w)) return w.toLowerCase();
+    return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  }).join(' ');
+}
+// PURE. Joins trades: 1 "A", 2 "A & B", 3 "A, B & C", 4+ "A, B & more"; cut to 40 by dropping to "A & more", then by words.
+function scopeJobLabelJoin(trades) {
+  const t = trades || [];
+  let out = !t.length ? '' : t.length === 1 ? t[0] : t.length === 2 ? t[0] + ' & ' + t[1] : t.length === 3 ? t[0] + ', ' + t[1] + ' & ' + t[2] : t[0] + ', ' + t[1] + ' & more';
+  if (out.length > SCOPE_JOB_LABEL_MAX && t.length > 1) out = t[0] + ' & more';
+  if (out.length > SCOPE_JOB_LABEL_MAX) out = out.slice(0, SCOPE_JOB_LABEL_MAX).replace(/\s+\S*$/, '').trim() || out.slice(0, SCOPE_JOB_LABEL_MAX);
+  return out;
+}
+// PURE. The suggested label (trade part only) from the proposal's items in item order: unique trades ("Drywall/Painting" on one item counts as two),
+// tidied. No trades -> the linked work order's Trade -> "Repair". items: Proposal_Items_JSON / Line_Items (array or JSON text). wo: the WO row or null.
+function scopeJobLabel(items, wo) {
+  let arr = items;
+  if (typeof arr === 'string') { try { arr = JSON.parse(arr || '[]'); } catch (e) { arr = []; } }   // silent-ok: unreadable items just mean no trades, so the work order trade or "Repair" is used
+  const seen = new Set(), trades = [];
+  for (const it of (Array.isArray(arr) ? arr : [])) {
+    for (const part of String((it && it.trade) || '').split(/\s*(?:\/|&|,|\+|\band\b)\s*/i)) {
+      const tidy = scopeTradeTidy(part);
+      if (!tidy || seen.has(tidy.toLowerCase())) continue;
+      seen.add(tidy.toLowerCase()); trades.push(tidy);
+    }
+  }
+  if (trades.length) return scopeJobLabelJoin(trades);
+  const woTrade = scopeTradeTidy(wo && wo.Trade);
+  return woTrade ? scopeJobLabelJoin([woTrade]) : 'Repair';
+}
+// PURE. Why a label may not go to a customer ('' = fine). Never-leak-cost rule: no $, no number next to a money word, none of cost / markup /
+// margin / vendor / profit; no access codes (looksLikeAccessDetail); plain characters only (it is put into an email and a text).
+function scopeJobLabelProblem(label) {
+  const l = String(label == null ? '' : label).replace(/\s+/g, ' ').trim();
+  if (!l) return 'The job label is empty.';
+  if (l.length > SCOPE_JOB_LABEL_MAX) return 'The job label is ' + l.length + ' characters; keep it to ' + SCOPE_JOB_LABEL_MAX + ' or fewer (the work order number is added for you).';
+  if (/\$/.test(l) || /\d[\d,.]*\s*(?:k\b|dollars?|bucks|usd)|\b(?:usd|dollars?)\s*\d/i.test(l)) return 'The job label cannot hold a price or a dollar amount. Name the job instead, for example "Electrical".';
+  const word = l.match(/\b(?:costs?|mark[\s-]?ups?|marked[\s-]?up|margins?|vendors?'?s?|profits?)\b/i);
+  if (word) return 'The job label cannot say "' + word[0] + '": the owner never sees cost, markup, margin, vendor or profit words. Name the job instead.';
+  if (looksLikeAccessDetail(l)) return 'The job label looks like it holds an access code or key detail. Name the job instead, for example "Drywall & Painting".';
+  if (!/^[A-Za-z0-9 &\/,.'()\-]+$/.test(l)) return 'The job label can only use letters, numbers, spaces and & / , . \' ( ) -.';
+  return '';
+}
+// PURE. "WO-1253" -> " (WO-1253)" appended once; a label that already names the work order is left alone.
+function scopeJobLabelWithWo(label, woId) {
+  const l = String(label || '').trim(), w = String(woId || '').trim();
+  if (!w) return l;
+  const ref = /^WO[-\s]?/i.test(w) ? w.toUpperCase().replace(/^WO[-\s]?/, 'WO-') : 'WO-' + w;
+  return l.toUpperCase().indexOf(ref) >= 0 ? l : (l + ' (' + ref + ')');
+}
+// PURE. The trade part to use for a scope: the label the owner was SENT (Job_Label_Sent), else the stored draft (Job_Label), when it passes the check;
+// else the suggestion from its items (and WO, when given). A suggestion that fails the check (an odd trade typed on an item) becomes "Repair".
+// Job_Label_Sent wins so the page, Brett's texts and later invoices match the email even if the field is edited after sending.
+function scopeJobLabelPart(s, wo) {
+  for (const k of ['Job_Label_Sent', 'Job_Label']) {
+    const v = String((s && s[k]) || '').replace(/\s+/g, ' ').trim();
+    if (v && !scopeJobLabelProblem(v)) return v;
+  }
+  const sug = scopeJobLabel((s && (s.Proposal_Items_JSON || s.Line_Items)) || [], wo || null);
+  return scopeJobLabelProblem(sug) ? 'Repair' : sug;
+}
+// PURE. What the owner reads: "Electrical (WO-1253)".
+function scopeJobLabelFull(s, wo) { return scopeJobLabelWithWo(scopeJobLabelPart(s, wo), s && s.WO_ID); }
+// PURE. {Job} for Brett's and the vendor's texts: "Electrical work order WO-1253" / "Electrical proposal #7" (no WO suffix: the WO is already named).
+function scopeJobToken(s) {
+  const part = scopeJobLabelPart(s, null);
+  const base = (s && s.WO_ID) ? ('work order ' + s.WO_ID) : ('proposal #' + ((s && s.ID) || ''));
+  return (part && part !== 'Repair' ? part + ' ' : '') + base;
+}
+// PURE. The head of a proposal invoice line. Only a label the owner was SENT (Job_Label_Sent, stamped by scopeProposalSend) is used; a scope sent
+// before labels keeps "<trade> — <title>", so the invoice repair tool never rewrites a label onto an invoice whose proposal never carried one, and
+// editing the field after sending never changes invoice wording. That old title is now also checked: a title with cost / markup / margin / vendor /
+// profit words or a price (the never-leak-cost rule) is replaced by the work order reference, as scopeSafeTitle already does for access codes.
+function scopeInvoiceHead(tradeName, s) {
+  const sent = String((s && s.Job_Label_Sent) || '').replace(/\s+/g, ' ').trim();
+  if (sent && !scopeJobLabelProblem(sent)) return scopeJobLabelWithWo(sent, s.WO_ID);
+  let title = scopeSafeTitle(s);
+  if (/\$|\b(?:costs?|mark[\s-]?ups?|marked[\s-]?up|margins?|vendors?'?s?|profits?|quoted?)\b/i.test(title)) title = (s && s.WO_ID) ? ('WO ' + s.WO_ID) : 'scope of work';
+  return tradeName + ' — ' + title;
+}
+
 // Work-completed block for the FINAL scope-proposal invoice, from the linked work order's checklist.
 // Never throws: a read failure or empty checklist becomes a preview warning, not a silent gap.
 async function scopeWorkDoneForInvoice(env, s) {
@@ -44263,8 +44816,15 @@ function buildLaborDescription(billRow, timeEntries, wo, env) {
   const parts = [];
   const billDesc = englishOnly((billRow && billRow.Invoice_Description) || '').trim();   // customer-facing = English (Sep 28 2026): [ES]/[EN] tags resolve to the EN half
   if (billDesc) parts.push(billDesc);
+  // Dec 20 2026 (WO-1308): a v2 invoice's description is the vendor's visit texts, one per line (vendor-invoice.js descriptionFrom), so
+  // printing each visit again repeated every sentence on the owner's invoice. A visit whose OWN words (the [ES] half, or the Spanish
+  // kept in memory by invoiceInputsEnglish as _orig_*) are one whole line of the bill's own words is not printed twice.
+  const _own = (row, key) => { const k = '_orig_' + key; if (row && row[k]) return row[k]; const s = String((row && row[key]) || ''), m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1] : s; };
+  const _norm = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const _billLines = new Set(String(_own(billRow, 'Invoice_Description')).split(/\r?\n/).map(_norm).filter(Boolean));
   (Array.isArray(timeEntries) ? timeEntries : [])
     .filter(e => e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId && laborEntryText(e))
+    .filter(e => !(billDesc && _billLines.has(_norm(_own(e, 'Invoice_Description')))))
     .sort((a, b) => new Date(a.Start_DateTime || a.Created_Date || 0) - new Date(b.Start_DateTime || b.Created_Date || 0))
     .forEach(e => parts.push(laborEntryText(e)));
   // Nov 2 2026: the checklist (what was actually done) follows anything the vendor typed, and replaces
@@ -44390,20 +44950,63 @@ async function invoiceDraftSummaryUse(env, body) {
 // time entry is not translated at write time) is replaced by its English translation, in memory
 // only — nothing is written back. [ES]/[EN]-tagged text is resolved by englishOnly() inside the
 // builders themselves. Fails open: a translation miss leaves the original.
-async function invoiceInputsEnglish(env, billRow, timeEntries) {
+// Dec 20 2026 (WO-1308): opts.persist (the single and combined send/preview paths only, never the drift sweep or repair) also SAVES
+// the English onto the bill and its own time entries as "[ES] … [EN] …" when they held plain Spanish. opts.receipts (Brett's own
+// Receipts rows on the invoice) come back translated as `receipts`, and receipt descriptions inside the bill are translated too
+// (both in memory only). Each translated copy keeps the Spanish as _orig_<field> so buildLaborDescription can match visits.
+// `missed` counts text that still looks Spanish after this; the caller shows it as a warning before anything is sent.
+async function invoiceInputsEnglish(env, billRow, timeEntries, opts) {
+  opts = opts || {};
   const bill = Object.assign({}, billRow || {});
   const entries = (Array.isArray(timeEntries) ? timeEntries : []).map(e => Object.assign({}, e));
+  const receiptsOwn = (Array.isArray(opts.receipts) ? opts.receipts : []).map(r => Object.assign({}, r));
+  const billId = String(bill.ID || '').trim();
   const slots = [];
-  const consider = (obj, key) => { const t = englishOnly(obj[key] || ''); if (t.trim() && plausiblyNonEnglish(t)) slots.push({ obj, key, text: t }); };
-  consider(bill, 'Invoice_Description'); consider(bill, 'Truck_Desc');
-  entries.forEach(e => { if (e && e.Active !== 'FALSE') consider(e, 'Invoice_Description'); });
-  if (slots.length) {
-    try {
-      const r = await translateBatchToEnglish(env, slots.map(s => s.text));
-      if (r.ok) slots.forEach((s, i) => { if (r.out[i] && r.out[i].trim()) s.obj[s.key] = r.out[i]; });
-    } catch (_) {}
+  const consider = (obj, key, tab) => {
+    const raw = String(obj[key] || ''), t = englishOnly(raw);
+    if (!t.trim() || !plausiblyNonEnglish(t)) return;
+    slots.push({ obj, key, text: t.trim(), tab: /\[EN\]/.test(raw) ? '' : tab, orig: vendorOriginalText(raw).trim() });
+  };
+  consider(bill, 'Invoice_Description', 'Vendor_Bills'); consider(bill, 'Truck_Desc', 'Vendor_Bills');
+  // Only text that can reach THIS invoice: the bill's own entries, or (no bill) entries not on any bill.
+  entries.forEach(e => { if (e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId) consider(e, 'Invoice_Description', billId ? 'Time_Entries' : ''); });
+  receiptsOwn.forEach(rc => consider(rc, 'Description', ''));
+  let inBill = null;
+  if (String(bill.Receipts_JSON || '').trim()) {
+    try { inBill = JSON.parse(bill.Receipts_JSON); } catch (_) { inBill = null; }   // silent-ok: buildInvoiceLines parses it again and reports an unreadable cell (P1)
+    if (Array.isArray(inBill)) inBill.forEach(rc => { if (rc && typeof rc.desc === 'string') consider(rc, 'desc', ''); });
   }
-  return { billRow: bill, timeEntries: entries };
+  let missed = 0, persisted = 0, error = '';
+  const persistErrors = [];
+  if (slots.length) {
+    let r;
+    try { r = await englishForInvoiceTexts(env, slots.map(s => s.text)); }
+    catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+    if (r.error) error = String(r.error);
+    const writes = [];
+    slots.forEach((s, i) => {
+      const en = r.out[i];
+      if (!en) { missed++; return; }
+      s.obj['_orig_' + s.key] = s.orig;
+      s.obj[s.key] = en;
+      if (opts.persist && s.tab && String(s.obj.ID || '').trim()) writes.push((async () => {
+        try { await updateRowVerified(env, s.tab, s.obj.ID, { [s.key]: tagSpanishEnglish(s.orig, en) }); persisted++; }
+        catch (e) { persistErrors.push(s.tab + ' ' + s.obj.ID + ': ' + String((e && e.message) || e).slice(0, 120)); }
+      })());
+    });
+    await Promise.all(writes);
+    if (Array.isArray(inBill)) bill.Receipts_JSON = JSON.stringify(inBill);
+  }
+  if (persistErrors.length) await softFail(env, 'invoiceInputsEnglish:persist', new Error(persistErrors.join(' | ').slice(0, 400)), { severity: 'P2', source: 'sheets', context: 'the English was used on this invoice but could not be saved onto the row, so the Hub still shows the Spanish' });
+  return { billRow: bill, timeEntries: entries, receipts: receiptsOwn, missed, persisted, error };
+}
+
+// Preview / send warnings for vendor Spanish (single and combined send paths). Nothing is ever sent with Spanish silently: a miss is
+// a ⚠ line in the preview Brett reads before he creates the invoice.
+function invoiceEnglishWarnings(inEn, warnings, label) {
+  const p = label ? label + ': ' : '';
+  if (inEn && inEn.missed) warnings.push('⚠ ' + p + inEn.missed + ' piece' + (inEn.missed === 1 ? '' : 's') + ' of the vendor\'s text still read' + (inEn.missed === 1 ? 's' : '') + ' as Spanish and could not be translated right now' + (inEn.error ? ' (' + String(inEn.error).slice(0, 80) + ')' : '') + '. Preview again in a minute, or type the English on the bill, before creating the invoice.');
+  if (inEn && inEn.persisted) warnings.push('🌐 ' + p + 'The vendor\'s Spanish was translated to English for this invoice (' + inEn.persisted + ' text' + (inEn.persisted === 1 ? '' : 's') + '); the Spanish original is kept on the bill and time entries.');
 }
 
 // Oct 23 2026 (Brett: "split these billable hours into line items. That way it makes more sense"):
@@ -44800,7 +45403,7 @@ async function qbSendStandaloneInvoice(env, body, ctx) {
   }).filter(Boolean);
   if (!invLines.length && custTotal > 0) {
     invLines.push({ DetailType: 'SalesItemLineDetail', Amount: custTotal,
-      Description: (billRow.Invoice_Description || (ir.Vendor_Name + ' — standalone bill')).slice(0, 4000),
+      Description: (englishOnly(billRow.Invoice_Description || '') || (ir.Vendor_Name + ' — standalone bill')).slice(0, 4000),
       SalesItemLineDetail: { ItemRef: itemRef, Qty: 1, UnitPrice: custTotal } });
   }
 
@@ -45655,8 +46258,9 @@ async function qbSendInvoice(env, body) {
       } catch (e) { warnings.push('Could not read the Receipts tab — materials you bought are not itemised on this invoice.'); }
     }
 
-    const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries);
-    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries, env);
+    const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries, { persist: true, receipts: ownReceipts });   // Dec 20 2026 (WO-1308): English for the owner, saved for Brett
+    invoiceEnglishWarnings(_inEn, warnings);
+    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, _inEn.receipts, _inEn.timeEntries, env);
     if (inv.laborAmt < 0) warnings.push('Materials exceed the customer total — labor line is negative; check the bill.');
     // Nov 2 2026: checklist items left off (vendor reason code) or withheld (looked like an access code) are flagged here.
     workDoneWarnings(wo, env).forEach(w => warnings.push(w));
@@ -46243,14 +46847,15 @@ async function qbSendCombinedInvoice(env, ctx) {
         } catch (e) { warnings.push('Could not read the Receipts tab for bill ' + (r.Bill_ID || r.ID) + '.'); }
       }
 
-      const _inEn = await invoiceInputsEnglish(env, billRow, timeEntries);
+      const _inEn = await invoiceInputsEnglish(env, billRow, timeEntries, { persist: true, receipts: ownReceipts });   // Dec 20 2026 (WO-1308)
+      invoiceEnglishWarnings(_inEn, warnings, 'Bill ' + (r.Bill_ID || r.ID));
       // Additional work (Sep 30 2026): a row on an add-on CHILD WO is labelled "Additional work — … — WO <parent>"
       // and carries the parent's WO number. Any other row takes the original path unchanged.
       const _rowWo = ctx.woList ? findWO(ctx.woList, r.WO_ID) : null;
       const _isAddon = !!(_rowWo && String(_rowWo.Type || '') === 'addon' && String(_rowWo.Parent_WO_ID || '').trim() && String(r.WO_ID) !== String(woId));
       const inv = _isAddon
-        ? buildInvoiceLines(Object.assign({}, r, { WO_ID: _rowWo.Parent_WO_ID }), _inEn.billRow, trade, tradeName, _rowWo, null, ownReceipts, _inEn.timeEntries, env)
-        : buildInvoiceLines(r, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries, env);
+        ? buildInvoiceLines(Object.assign({}, r, { WO_ID: _rowWo.Parent_WO_ID }), _inEn.billRow, trade, tradeName, _rowWo, null, _inEn.receipts, _inEn.timeEntries, env)
+        : buildInvoiceLines(r, _inEn.billRow, trade, tradeName, wo, null, _inEn.receipts, _inEn.timeEntries, env);
       if (_isAddon) inv.lines.forEach(l => { l.Description = ('Additional work — ' + l.Description).slice(0, 4000); });
       if (inv.laborAmt < 0) warnings.push(`Bill ${r.Bill_ID || r.ID}: materials exceed its customer total — labor line is negative, check the bill.`);
 
@@ -54940,6 +55545,12 @@ function fiInspHeaderOut(o) {
   return { id: o.ID, property_id: o.Property_ID, address: o.Address, type: o.Inspection_Type, status: o.Status || 'draft', brand_id: o.Brand_ID, client_name: o.Client_Name, client_email: o.Client_Email, inspector: o.Inspector, date: o.Inspection_Date, rev: Number(o.Rev) || 0, issue_count: Number(o.Issue_Count) || 0, photo_count: Number(o.Photo_Count) || 0, published_at: o.Published_At || '', published_rev: Number(o.Published_Rev) || 0, updated_at: o.Updated_At, report_token: o.Report_Token, owner_name: o.Owner_Name || '' };
 }
 
+// PUBLIC /fi/report ONLY (queue #396, Dec 2026): the header the report pages read, as a named allow-list. A new column on FI_Inspections is NOT public until it is listed here.
+// Never use this for the admin list / single read (they keep fiInspHeaderOut, which includes client_email and report_token).
+function fiReportHeaderOut(o) {
+  return { address: o.Address, type: o.Inspection_Type, status: o.Status || 'draft', client_name: o.Client_Name, inspector: o.Inspector, date: o.Inspection_Date, issue_count: Number(o.Issue_Count) || 0, photo_count: Number(o.Photo_Count) || 0, published_at: o.Published_At || '', owner_name: o.Owner_Name || '' };
+}
+
 // ── Endpoints ───────────────────────────────────────────────────────────────────────────────
 // House number + first two street words + date: "1510 E Madison St, Baltimore" and "1510 E Madison Street Baltimore Md 21205" on the same day are the same visit.
 function fiDupKey(address, date) {
@@ -55324,7 +55935,7 @@ async function fiReport(env, request, url) {
   delete doc.booking;   // the requester's phone/email and booking notes are internal - never on the public report
   for (const a of (doc.areas || [])) { delete a.pending_text; delete a.dictation; }
   fiScrubDocForReport(doc);
-  return json({ ok: true, preview: !published, inspection: Object.assign(fiInspHeaderOut(insp.o), { property_id: '' }), doc, brand: br.brand, brand_fallback: br.fallback, wo_number: woNumber, wo_lookup_failed: woLookupFailed, photo_ids: photoIds, photo_full: photoFull, rollup: fiTradeRollup(doc) });
+  return json({ ok: true, preview: !published, inspection: fiReportHeaderOut(insp.o), doc, brand: br.brand, brand_fallback: br.fallback, wo_number: woNumber, wo_lookup_failed: woLookupFailed, photo_ids: photoIds, photo_full: photoFull, rollup: fiTradeRollup(doc) });
 }
 async function fiStructure(env, body) {
   body = body || {};
@@ -59797,7 +60408,7 @@ class CrewStore {
       if (!t) this.fail('not_found', 'That task is not on the list any more. Pull down to refresh.', 404);
       if (!isRecurring(t)) this.fail('not_recurring', 'That task is part of the every-visit checklist: use Area done.', 400);
       if (!taskForPerson(t, a.role, p.id)) this.fail('not_for_you', 'That task is not on your list.', 403);
-      if (!(t.last_done && etDate(t.last_done) === today)) this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', now, first, now, t.id);
+      if (!(t.last_done && etDate(t.last_done) === etDate(now))) this.run('UPDATE tasks SET last_done = ?, last_done_by = ?, updated = ? WHERE id = ?', now, first, now, t.id);
       return done();
     }
     return this.fail('bad_value', 'Unknown visit action.');

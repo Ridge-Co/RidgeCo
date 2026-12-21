@@ -1056,7 +1056,7 @@ window.addEventListener('pageshow', function(e){
       <summary><span class="dl-h">Wishlist</span><span class="dl-sub">Ideas and improvements, each with a live status</span><span id="dl-wishlist-count" class="dl-count"></span></summary>
       <div class="dl-body">
         <p class="dl-note">Mark items ✓ Done or ✗ N-A as they get built or stop mattering, so this list always reflects reality. "Clear Done / N-A" archives the finished ones and leaves everything still open.</p>
-        <div class="dl-row" style="align-items:stretch">
+        <div class="dl-row" style="align-items:stretch" data-draft-form="Wishlist idea">
           <textarea id="wishlist-input" class="dl-field" placeholder="Type an idea or improvement..." rows="2" style="flex:1 1 260px;width:auto;min-height:64px"></textarea>
           <button type="button" class="btn" style="min-height:44px" onclick="addWishlistItem()">Add</button>
         </div>
@@ -7636,7 +7636,7 @@ function loadWishlist(){
 }
 function addWishlistItem(){
   var input=document.getElementById('wishlist-input'); var val=input.value.trim(); if(!val)return;
-  api('POST','/wishlist/add',{text:val}).then(function(){input.value='';loadWishlist();toast('Added','success');}).catch(function(e){toast('Error: '+e.message,'error');});
+  api('POST','/wishlist/add',{text:val}).then(function(){input.value='';if(window.rcDraftClear)window.rcDraftClear('wishlist-input');loadWishlist();toast('Added','success');}).catch(function(e){toast('Error: '+e.message,'error');});
 }
 function setWishlistStatus(id,status){
   api('POST','/wishlist/status',{id:id,status:status}).then(function(res){
@@ -11097,6 +11097,20 @@ function invPickBill(k, billId) {
   loadVendorBillForInvoice(k);   // resets the time picks when the bill actually changes
 }
 
+// Dec 20 2026 (Brett, WO-1308 Oscar Padilla): once per job per page load, ask the Worker to save any vendor Spanish on this job's
+// unsent bills and time entries as [ES]/[EN] (English costs nothing). When something was translated the bill and time sections
+// reload so Brett reads English (original underneath) and the memo box composes English. A miss is said out loud; the invoice
+// preview tries again and warns. Asked once per job per page load (a miss does not re-ask on every refresh).
+var _invEnDone = {};
+function invEnsureEnglish(k, woId) {
+  if (!woId || _invEnDone[woId]) return;
+  _invEnDone[woId] = true;
+  api('POST', '/invoice-text/english', { wo_id: woId }).then(function(r) {
+    if (r && r.translated > 0) { loadVendorBillForInvoice(k); loadInvoiceTime(k); }
+    if (!r || r.error || r.failed) { toast('Vendor text on ' + woId + ' is still in Spanish: ' + ((r && r.error) || 'the translation did not answer') + ' The invoice preview will try again.', 'error'); }
+  }).catch(function(e) { toast('Could not translate the vendor\'s Spanish on ' + woId + ' (' + String((e && e.message) || e).slice(0, 80) + '). The invoice preview will try again.', 'error'); });
+}
+
 function loadVendorBillForInvoice(k) {
   var woId = _invWO[k] || k;
   var el = document.getElementById('inv-vendor-breakdown-' + k);
@@ -11106,6 +11120,7 @@ function loadVendorBillForInvoice(k) {
       el.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read the vendor bills for this job: ' + esc((bills && bills.error) || 'unexpected answer') + ' <button type="button" class="btn small" onclick="loadVendorBillForInvoice(\'' + esc(k) + '\')">Retry</button></div>';
       return;
     }
+    invEnsureEnglish(k, woId);   // Dec 20 2026 (WO-1308): vendor Spanish on this job is saved in English before Brett prices it
     // Whatever the answer, it's now known — the time section stays quiet until it is.
     _invBillLoaded[woId] = true;
     setTimeout(function() { hubTimeRenderNextStep(woId); }, 0);
@@ -11356,8 +11371,15 @@ function invComposeMemo(billId, timeEntries, billObj, wo) {
     var d = (isHub ? (e.Start_DateTime || '') : (e.Start_DateTime || e.Created_Date || '')).split('T')[0];
     return d ? (d + ' — ' + inv) : inv;
   }
+  // Dec 20 2026 (WO-1308): mirrors worker.js buildLaborDescription — a visit whose own words ([ES] half) are a whole line of the
+  // bill's own words is already in the bill's description, so it is not repeated.
+  var ownW = function(s) { var t = String(s == null ? '' : s), m = t.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1] : t; };
+  var normT = function(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); };
+  var billLines = {};
+  String(ownW(billObj && billObj.Invoice_Description)).split(/\r?\n/).forEach(function(l) { if (normT(l)) billLines[normT(l)] = 1; });
   safeArray(timeEntries).filter(function(e) {
-    return e && e.Active !== 'FALSE' && String(e.Billed_Bill_ID || '') === billIdStr && entryText(e);
+    return e && e.Active !== 'FALSE' && String(e.Billed_Bill_ID || '') === billIdStr && entryText(e)
+      && !(billDesc && billLines[normT(ownW(e.Invoice_Description))]);
   }).sort(function(a, b) {
     return new Date(a.Start_DateTime || a.Created_Date || 0) - new Date(b.Start_DateTime || b.Created_Date || 0);
   }).forEach(function(e) { parts.push(entryText(e)); });
@@ -12809,7 +12831,7 @@ function renderHubTimeSection(woId, entries, holder) {
     var type  = esc(e.Entry_Type || '');
     var dur   = minToStr(e.Duration_Minutes);
     var note  = esc(e.Notes || '');
-    var invDesc = esc(e.Invoice_Description || '');
+    var invDesc = renderVendorText(e.Invoice_Description || '');   // Dec 20 2026: vendor Spanish shows as English with the original under it
     // "BILLABLE" only ever meant "allowed to be charged", never "will be". Once the hours
     // are inside a bill they say so, because that is the answer to "did logging this do
     // anything" — and until then, saying BILLABLE alone is what made it look like it had.
@@ -20692,69 +20714,7 @@ function submitScheduleMoveOut() {
   function noteEdit(e){ var t = e && e.target; if (t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT') && t.type!=='search') lastEdit = Date.now(); }
   document.addEventListener('input', noteEdit, true);
   document.addEventListener('change', noteEdit, true);
-  // Dec 2 2026 draft autosave: anything typed into a field with an id is copied to this device a moment after you type it. If the page
-  // reloads (an update, a phone dropping the tab) a "Recovered unsaved entries" bar offers to put it all back. Drafts expire after 30 minutes
-  // and never include PINs, passwords, card or bank fields.
-  var DKEY = 'rc_draft:' + location.pathname, DMAX = 30*60*1000, dTouched = {}, dTimer = null;
-  function dSkip(t){
-    var ty = (t.type||'').toLowerCase();
-    if (!t.id || ty==='password' || ty==='file' || ty==='hidden' || ty==='search' || ty==='submit' || ty==='button') return true;
-    return /pin|pass|card|cvc|cvv|ssn|routing|account/i.test(t.id + ' ' + (t.name||''));
-  }
-  function dNote(e){
-    var t = e && e.target;
-    if (!t || !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || dSkip(t)) return;
-    dTouched[t.id] = (t.type==='checkbox'||t.type==='radio') ? (t.checked ? '1' : '0') : t.value;
-    clearTimeout(dTimer); dTimer = setTimeout(dSave, 700);
-  }
-  function dSave(){
-    try {
-      var n = 0; Object.keys(dTouched).forEach(function(k){ if (dTouched[k] && dTouched[k] !== '0') n++; });
-      if (n) localStorage.setItem(DKEY, JSON.stringify({t: Date.now(), f: dTouched}));
-      else localStorage.removeItem(DKEY);
-    } catch (e) {} // silent-ok: storage blocked or full, so the draft is just not kept
-  }
-  document.addEventListener('input', dNote, true);
-  document.addEventListener('change', dNote, true);
-  window.addEventListener('pagehide', dSave);
-  function dApply(id, v){
-    var el = document.getElementById(id);
-    if (!el || el.__rcRestored) return !!el;
-    if ((el.type==='checkbox'||el.type==='radio')) { el.checked = (v==='1'); el.dispatchEvent(new Event('change', {bubbles:true})); }
-    else { el.value = v; el.dispatchEvent(new Event('input', {bubbles:true})); if (el.tagName==='SELECT') el.dispatchEvent(new Event('change', {bubbles:true})); }
-    el.__rcRestored = true;
-    return true;
-  }
-  function dOffer(){
-    var d = null;
-    try { d = JSON.parse(localStorage.getItem(DKEY) || 'null'); } catch (e) { d = null; } // silent-ok: unreadable draft is treated as no draft
-    if (!d || !d.f || Date.now() - d.t > DMAX) { try { localStorage.removeItem(DKEY); } catch (e) {} return; } // silent-ok: storage blocked, nothing to clean
-    var ids = Object.keys(d.f).filter(function(k){ return d.f[k] && d.f[k] !== '0'; });
-    if (!ids.length) return;
-    var b = document.createElement('div');
-    b.id = 'rc-draft-bar';
-    b.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99998;background:#92400e;color:#fff;padding:10px 14px;font:600 14px system-ui,-apple-system,sans-serif;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;box-shadow:0 2px 10px rgba(0,0,0,.25)';
-    var msg = document.createElement('span');
-    msg.textContent = 'Recovered ' + ids.length + ' unsaved ' + (ids.length === 1 ? 'entry' : 'entries') + ' from before the refresh.';
-    function btn(label, fn){ var x = document.createElement('button'); x.textContent = label; x.style.cssText = 'background:#fff;color:#92400e;border:0;border-radius:6px;padding:7px 14px;font:700 14px system-ui;cursor:pointer'; x.onclick = fn; return x; }
-    b.appendChild(msg);
-    b.appendChild(btn('Restore', function(){
-      var left = ids.filter(function(k){ return !dApply(k, d.f[k]); });
-      if (left.length) {
-        // Entries inside a form that is not open yet are filled in the moment it opens (for 5 minutes).
-        var mo = new MutationObserver(function(){ left = left.filter(function(k){ return !dApply(k, d.f[k]); }); if (!left.length) mo.disconnect(); });
-        mo.observe(document.body, {childList:true, subtree:true});
-        setTimeout(function(){ mo.disconnect(); }, 5*60*1000);
-        msg.textContent = 'Restored. ' + left.length + ' more will fill in when you open that form.';
-      } else { msg.textContent = 'Restored.'; }
-      b.removeChild(b.querySelectorAll('button')[0]);
-      setTimeout(function(){ if (b.parentNode) b.parentNode.removeChild(b); }, left.length ? 8000 : 2500);
-    }));
-    b.appendChild(btn('Discard', function(){ try { localStorage.removeItem(DKEY); } catch (e) {} if (b.parentNode) b.parentNode.removeChild(b); })); // silent-ok: storage blocked, nothing to discard
-    document.body.appendChild(b);
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(dOffer, 1500); });
-  else setTimeout(dOffer, 1500);
+  // Draft autosave and the "Recovered unsaved entries" bar live in rc-draft.js (shared by 9 pages since Dec 18 2026).
   function dirty(){
     var el = document.activeElement;
     if (el && (el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT') && el.value) return true;
@@ -20923,5 +20883,6 @@ function submitScheduleMoveOut() {
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') setCount(); });
 })();
 </script>
+<script src="rc-draft.js" defer></script>
 </body>
 </html>
