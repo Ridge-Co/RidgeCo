@@ -58112,7 +58112,19 @@ const PLATE_MISSING_TAB = 'Plate_Missing';
 const PLATE_MISSING_HEADERS = ['ID', 'Property_ID', 'Unit_ID', 'Kinds', 'Label', 'Source_Ref', 'Created_At', 'Status', 'Closed_At', 'Closed_By_Asset_ID', 'Note', 'Active'];
 const PLATE_CAP_DEFAULT = 60;                 // Config plate_read_daily_cap (0 = no paid reads at all)
 const PLATE_MAX_ATTEMPTS = 3;                 // per photo and per queue row
-const PLATE_PHOTOS_PER_CALL = 6;              // about 4 outbound calls per photo: keeps one request well under ~50 (gate D3)
+const PLATE_PHOTOS_PER_CALL = 6;              // upper bound; the real limit is the subrequest budget below
+// Cloudflare refuses a request past ~50 outbound calls (found on staging Dec 21: 6 photos + saves hit it). Each request counts what it spends
+// (Sheets calls via __sheetsFetchCount, plus Drive and AI calls counted here) and stops starting photos / saves before the limit; the rest continue
+// on the next call (the Hub page keeps calling; the scheduler on its next tick).
+const PLATE_SUBREQ_LIMIT = 44, PLATE_PHOTO_COST = 10, PLATE_SAVE_COST = 9, PLATE_TAIL = 14;
+function plateBudget() {
+  const sheets = () => (typeof __sheetsFetchCount === 'number' ? __sheetsFetchCount : 0);
+  const b = { start: sheets(), extra: 0 };
+  b.used = () => sheets() - b.start + b.extra;
+  b.fits = cost => b.used() + cost + PLATE_TAIL <= PLATE_SUBREQ_LIMIT;
+  return b;
+}
+let __plateEnsured = false;   // the tabs exist for the life of this Worker instance once checked (ensureTab / ensureColumns each read a whole tab)
 const PLATE_BUDGET_MS = 45000;                // stop starting new photos after this long; the rest continue on the next call
 const PLATE_LEASE_MS = 3 * 60 * 1000;         // a run holds its WO this long so the button and the scheduler do not read the same photos twice
 const PLATE_EST_COST = { pre: 0.0005, read: 0.012 };   // US$ per photo, for the backfill estimate only (REASON read of a ~1600 px photo)
@@ -58217,10 +58229,12 @@ function plateResolveUnit(propertyId, unitId, units) {
 // ── Sheets helpers for the three isolated tabs: one read to find rows, one batch write, one read to verify (quota-light; D1/D2) ──
 async function plateRows(env, tab) { try { return await fetchTab(env, tab); } catch (e) { if (isMissingTabError(e)) return []; throw e; } }
 async function plateEnsure(env) {
+  if (__plateEnsured) return;
   await ensureTab(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS);   // house-ok: new isolated tab created by this feature (empty on first use)
   await ensureTab(env, PLATE_READS_TAB, PLATE_READS_HEADERS);   // house-ok: new isolated tab created by this feature
   await ensureTab(env, PLATE_MISSING_TAB, PLATE_MISSING_HEADERS);   // house-ok: new isolated tab created by this feature
-  await assetEnsureTab(env);   // the registry itself may not exist yet (staging, Dec 21 2026); then the new columns (Source_WO_ID, ...) are appended, never reordered
+  await assetEnsureTab(env);
+  __plateEnsured = true;   // the registry itself may not exist yet (staging, Dec 21 2026); then the new columns (Source_WO_ID, ...) are appended, never reordered
 }
 // Appends rows whose ID is already set (random, so two runs never collide) and confirms each ID is now in the tab. Throws on any miss.
 async function plateAppend(env, tab, headers, objs) {
@@ -58280,8 +58294,10 @@ async function plateEnqueueSafe(env, ref) {
 }
 // ── Photo bytes. JPEG/PNG/WebP under 4.5 MB: the original. HEIC/HEIF (iPhone), other image types or a large photo: Drive's own JPEG rendition
 // (files.get thumbnailLink, resized to 1600 px), fetched with the service-account token (brief option a). -> {ok, b64, mime, via} | {ok:false, kind, error}
-async function plateFetchImage(env, token, fileId) {
+async function plateFetchImage(env, token, fileId, budget) {
   const auth = { headers: { Authorization: 'Bearer ' + token } };
+  const count = () => { if (budget) budget.extra++; };
+  count();
   const mr = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=mimeType,size,thumbnailLink&supportsAllDrives=true`, auth);
   if (!mr.ok) return { ok: false, kind: 'retry', error: 'Drive could not find the photo (' + mr.status + ')' };
   const m = await mr.json();
@@ -58289,14 +58305,16 @@ async function plateFetchImage(env, token, fileId) {
   if (!/^image\//.test(mime)) return { ok: false, kind: 'not_image', error: 'not a photo (' + (mime || 'unknown type') + ')' };
   const size = Number(m.size || 0);
   if (['image/jpeg', 'image/png', 'image/webp'].includes(mime) && size > 0 && size <= ASSET_MAX_BYTES) {
+    count();
     const dr = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, auth);
     if (!dr.ok) return { ok: false, kind: 'retry', error: 'Drive did not send the photo (' + dr.status + ')' };
     return { ok: true, b64: bytesToB64(await dr.arrayBuffer()), mime, via: 'original', drive_mime: mime };
   }
   if (!m.thumbnailLink) return { ok: false, kind: 'cant_read', error: 'Drive has no JPEG preview of this ' + (mime.replace('image/', '').toUpperCase() || 'photo') + ' yet', drive_mime: mime };
   const tl = String(m.thumbnailLink).replace(/=s\d+[^/]*$/, '') + '=s1600';
+  count();
   let tr = await fetch(tl, auth);
-  if (!tr.ok) tr = await fetch(tl);   // a shared job photo's preview also opens without the token
+  if (!tr.ok) { count(); tr = await fetch(tl); }   // a shared job photo's preview also opens without the token
   if (!tr.ok) return { ok: false, kind: 'cant_read', error: "can't read this photo type yet (Drive preview " + tr.status + ')', drive_mime: mime };
   const buf = new Uint8Array(await tr.arrayBuffer());
   const out = buf[0] === 0xFF && buf[1] === 0xD8 ? 'image/jpeg' : buf[0] === 0x89 && buf[1] === 0x50 ? 'image/png' : (buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) ? 'image/webp' : '';
@@ -58342,8 +58360,8 @@ function platePaidToday(reads, day) { return reads.filter(r => r.Day === day && 
 // so a wrong-slot correction is never decided while the right plate might still be waiting on the cap.
 async function plateRunRef(env, ref, opts) {
   opts = opts || {};
-  const t0 = Date.now(), budget = opts.budgetMs || PLATE_BUDGET_MS, maxPhotos = opts.maxPhotos || PLATE_PHOTOS_PER_CALL, force = opts.force || new Set();
-  const out = { ref, photos_done: 0, more: false, paused: false, capped: false, errors: [], messages: [] };
+  const t0 = Date.now(), budget = opts.budgetMs || PLATE_BUDGET_MS, maxPhotos = opts.maxPhotos || PLATE_PHOTOS_PER_CALL, force = opts.force || new Set(), sub = opts.sub || plateBudget();
+  const out = { ref, photos_done: 0, more: false, paused: false, capped: false, errors: [], messages: [], sub };
   const ctx = await plateContext(env, ref);
   if (ctx.error) { out.errors.push(ctx.error); return out; }
   if (ctx.unlinked) { out.messages.push('This inspection is not linked to a Hub property, so its plates were not filed.'); out.unlinked = true; return out; }
@@ -58370,13 +58388,13 @@ async function plateRunRef(env, ref, opts) {
       if (prev.Outcome === 'retry' && Number(prev.Attempts || 0) >= PLATE_MAX_ATTEMPTS) continue;
     }
     if (out.paused) break;
-    if (n >= maxPhotos || Date.now() - t0 > budget) { out.more = true; break; }
+    if (n >= maxPhotos || Date.now() - t0 > budget || !sub.fits(PLATE_PHOTO_COST)) { out.more = true; break; }
     n++;
     const attempts = String(Number((prev && !forced && prev.Attempts) || 0) + 1);
     const failNow = (code, msg) => { const last = Number(attempts) >= PLATE_MAX_ATTEMPTS; put(photo, prev, { Outcome: last ? 'failed' : 'retry', Reason: String(msg).slice(0, 200), Read_At: plateNowIso(), Day: day, Attempts: attempts }); out.errors.push((photo.name || photo.file_id) + ': ' + msg); };
     try {
-      if (!token) token = await getAccessToken(env);
-      const img = await plateFetchImage(env, token, photo.file_id);
+      if (!token) { sub.extra++; token = await getAccessToken(env); }
+      const img = await plateFetchImage(env, token, photo.file_id, sub);
       if (!img.ok) {
         if (img.kind === 'not_image') { put(photo, prev, { Outcome: 'not_image', Reason: img.error, Read_At: plateNowIso(), Day: day, Attempts: attempts }); continue; }
         if (img.kind === 'cant_read') { put(photo, prev, { Outcome: 'cant_read', Reason: img.error, Read_At: plateNowIso(), Day: day, Attempts: attempts }); await plateTelemetry(env, 'plate/heic', false, ref + ' ' + photo.file_id + ' ' + img.error); continue; }
@@ -58384,13 +58402,14 @@ async function plateRunRef(env, ref, opts) {
       }
       let pre = (prev && ['pre_only', 'deferred', 'paused'].includes(prev.Outcome) && (prev.Pre_Label === 'TRUE' || prev.Pre_Label === 'FALSE') && !forced) ? { label: prev.Pre_Label === 'TRUE', kind: prev.Pre_Kind } : null;
       if (!pre) {
-        try { pre = await platePrefilter(env, img); }
+        try { sub.extra++; pre = await platePrefilter(env, img); }
         catch (e) { failNow('prefilter', 'the pre-filter failed: ' + String((e && e.message) || e).slice(0, 140)); await plateTelemetry(env, 'plate/prefilter', false, ref + ' ' + photo.file_id + ' ' + String((e && e.message) || e)); continue; }
       }
       const preFields = { Pre_Label: pre.label ? 'TRUE' : 'FALSE', Pre_Kind: pre.kind };
       if (!pre.label && !forced) { put(photo, prev, Object.assign(preFields, { Outcome: 'not_plate', Reason: '', Read_At: plateNowIso(), Day: day, Attempts: attempts })); continue; }
       if (opts.preOnly) { put(photo, prev, Object.assign(preFields, { Outcome: 'pre_only', Reason: '', Read_At: plateNowIso(), Day: day, Attempts: '0' })); continue; }
       if (spend.used >= spend.cap) { out.capped = true; put(photo, prev, Object.assign(preFields, { Outcome: 'deferred', Reason: 'daily limit of ' + spend.cap + ' paid reads reached; continues tomorrow', Read_At: plateNowIso(), Day: day, Attempts: String(Number((prev && prev.Attempts) || 0)) })); continue; }
+      sub.extra += 2;   // the reader, plus a possible fallback model
       const rr = await assetReadNameplate(env, { mime: img.mime, image_base64: img.b64 });   // BLIND: no kind is sent, so the prompt carries no "This is a ..." hint
       const rj = await fiWoReadJson(rr);
       if (rj && rj.code === AI_CREDIT_CODE) { out.paused = true; put(photo, prev, Object.assign(preFields, { Outcome: 'paused', Reason: 'automatic label reading is paused (AI credit); nothing was saved', Read_At: plateNowIso(), Day: day, Attempts: String(Number((prev && prev.Attempts) || 0)) })); break; }
@@ -58427,7 +58446,9 @@ async function plateDecideRef(env, ctx, reads, out) {
   const upd = [];
   const set = (r, fields) => { upd.push({ id: r.ID, fields }); Object.assign(r, fields); };
   const savedAt = new Map();   // "prop|unit" -> kinds saved now (for Plate_Missing)
+  const sub = out.sub || plateBudget();
   for (const r of todo) {
+    if (upd.length && !sub.fits(PLATE_SAVE_COST)) { out.more = true; break; }   // the rest are filed on the next call (decisions are re-made the same way)
     const d = decisions.get(r.ID) || { outcome: 'saved' };
     const u = plateResolveUnit(ctx.property_id, ctx.unit_id, units);
     if (u.held) { set(r, { Outcome: 'held', Reason: 'which_unit', Review_Status: 'open', Review_Kind: 'held', Kind_Corrected_From: d.corrected_from || '' }); continue; }
@@ -58541,13 +58562,14 @@ async function plateReadRoute(env, body, viaTest) {
   body = body || {};
   const ref = String(body.ref || body.wo_id || '').trim();
   if (!ref) return fiErr(400, 'bad_request', 'wo_id is required.');
+  const sub = plateBudget();   // counts from the very start of the request
   if (viaTest && !/^FI:TEST-/.test(ref) && !(await isTestWO(env, ref))) return fiErr(403, 'test_only', 'The staging test token may only read plates on a TEST- work order.');
   await plateEnsure(env);
   const cfg = await fetchConfig(env), spend = await plateSpend(env, cfg);
   const lease = await plateTakeLease(env, ref);
   if (lease.busy) return json({ ok: true, busy: true, message: 'Plates on this job are being read right now (started by the scheduler or another tap). Open it again in a minute.', result: await plateResult(env, ref) });
   let res;
-  try { res = await plateRunRef(env, ref, { cfg, spend, force: new Set((Array.isArray(body.file_ids) ? body.file_ids : []).map(String)) }); }
+  try { res = await plateRunRef(env, ref, { cfg, spend, sub, force: new Set((Array.isArray(body.file_ids) ? body.file_ids : []).map(String)) }); }
   catch (e) { await plateCloseRun(env, lease.row, { errors: [String((e && e.message) || e).slice(0, 200)], pending: true }); throw e; }
   const qs = await plateCloseRun(env, lease.row, res);
   await plateTelemetry(env, '/plates/read', !res.errors.length, ref + ' ' + plateSummaryLine(res) + ' paid_today=' + spend.used + '/' + spend.cap);
@@ -58580,7 +58602,7 @@ async function plateWoRoute(env, url) {
 // POST /plates/drain  (scheduler job plate_read_drain, also callable by hand). One budgeted slice over the queue, oldest first.
 async function plateDrain(env, body, viaTest) {
   body = body || {};
-  const t0 = Date.now();
+  const t0 = Date.now(), sub = plateBudget();
   const cfg = await fetchConfig(env), c = plateCfg(cfg);
   if (!c.auto && body.force !== true) return json({ ok: true, skipped: 'off (Config plate_read_auto = FALSE)', processed: [] });
   await plateEnsure(env);
@@ -58590,13 +58612,13 @@ async function plateDrain(env, body, viaTest) {
   const processed = [], errors = [];
   let photos = 0;
   for (const row of q) {
-    if (Date.now() - t0 > PLATE_BUDGET_MS || photos >= PLATE_PHOTOS_PER_CALL) break;
+    if (Date.now() - t0 > PLATE_BUDGET_MS || photos >= PLATE_PHOTOS_PER_CALL || !sub.fits(PLATE_PHOTO_COST)) break;
     if (viaTest && !/^FI:TEST-/.test(row.WO_ID) && !(await isTestWO(env, row.WO_ID))) continue;
     if (Date.parse(row.Lease_Until || '') > Date.now()) continue;
     const lease = await plateTakeLease(env, String(row.WO_ID));
     if (lease.busy) continue;
     let res;
-    try { res = await plateRunRef(env, String(row.WO_ID), { cfg, spend, maxPhotos: PLATE_PHOTOS_PER_CALL - photos, budgetMs: PLATE_BUDGET_MS - (Date.now() - t0) }); }
+    try { res = await plateRunRef(env, String(row.WO_ID), { cfg, spend, sub, maxPhotos: PLATE_PHOTOS_PER_CALL - photos, budgetMs: PLATE_BUDGET_MS - (Date.now() - t0) }); }
     catch (e) { res = { ref: row.WO_ID, errors: [String((e && e.message) || e).slice(0, 200)], pending: true, photos_done: 0 }; if (sheetsQuotaBusyError(e)) { errors.push('Google busy'); } }
     photos += res.photos_done || 0;
     let st = '';
@@ -58741,10 +58763,10 @@ async function plateBackfill(env, body) {
   // preview: pre-filter the photos that have no pre-filter answer yet, inside the budget
   const t0 = Date.now(), seen = new Set(reads.filter(r => r.Pre_Label !== '' && r.Pre_Label != null || PLATE_FINAL.includes(r.Outcome)).map(r => r.Drive_File_ID));
   const byWo = new Map(); for (const a of atts) if (!seen.has(a.Drive_File_ID)) { if (!byWo.has(String(a.WO_ID))) byWo.set(String(a.WO_ID), 0); byWo.set(String(a.WO_ID), byWo.get(String(a.WO_ID)) + 1); }
-  let looked = 0; const errors = [];
+  let looked = 0; const errors = [], sub = plateBudget();
   for (const woId of byWo.keys()) {
-    if (Date.now() - t0 > PLATE_BUDGET_MS || looked >= PLATE_PHOTOS_PER_CALL * 2) break;
-    try { const r = await plateRunRef(env, woId, { preOnly: true, spend: { used: 0, cap: 0 }, maxPhotos: PLATE_PHOTOS_PER_CALL * 2 - looked, budgetMs: PLATE_BUDGET_MS - (Date.now() - t0) }); looked += r.photos_done; errors.push(...r.errors); }
+    if (Date.now() - t0 > PLATE_BUDGET_MS || looked >= PLATE_PHOTOS_PER_CALL * 2 || !sub.fits(PLATE_PHOTO_COST)) break;
+    try { const r = await plateRunRef(env, woId, { preOnly: true, sub, spend: { used: 0, cap: 0 }, maxPhotos: PLATE_PHOTOS_PER_CALL * 2 - looked, budgetMs: PLATE_BUDGET_MS - (Date.now() - t0) }); looked += r.photos_done; errors.push(...r.errors); }
     catch (e) { errors.push(woId + ': ' + String((e && e.message) || e).slice(0, 120)); if (sheetsQuotaBusyError(e)) break; }
   }
   reads = await plateRows(env, PLATE_READS_TAB);
