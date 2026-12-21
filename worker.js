@@ -48802,6 +48802,81 @@ async function deliveryEmailIntake(env, body) {
 }
 // ═══ DELIVERY-EMAIL-HANDLER-END ═══
 
+// POST /admin/delivery-retire-non-appliance { dry_run }  (Dec 20 2026, WORKER_SECRET only). Retires the junk the watcher filed before it knew what an appliance was
+// (store receipts, Walmart packages, faucet / light orders). DRY RUN unless dry_run === false. Idempotent. Never touches Delivered / Cancelled rows or any work order.
+// Response { retired, check, flag_wos, untouched_delivered, calendar_cancelled, queue_cancelled, errors, dry_run }.
+const DELIVERY_RETIRE_STATUSES = ['Needs Review', 'Ordered', 'Scheduled', 'Window-Set', 'En-Route', 'Approaching'];
+function deliveryRowVerdict(d) {
+  const notes = String(d.Delivery_Notes || '');
+  const sm = /Subject: (.+?) \|/.exec(notes) || /Email \([^)]*\): (.+)/.exec(notes);
+  const subject = sm ? sm[1].trim() : '';
+  const em = /Excerpt: ([\s\S]*)$/.exec(notes);
+  const itemType = String(d.Item_Type || '').trim(), mm = String(d.New_Make_Model || '').trim();
+  const flat = [subject, itemType, mm, em ? em[1] : ''].join(' ').replace(/\s+/g, ' ').trim();
+  const scan = deliveryParseItem(flat).scan;
+  const kind = String(d.Last_Event || '') && d.Last_Event !== 'unsure_appliance' ? String(d.Last_Event) : 'unknown';
+  let v = deliveryApplianceVerdict(subject, flat, scan, { order_number: d.Order_Number || '', kind, store: d.Store || '' });
+  // A row that names a make/model but no appliance word anywhere is a product that is not an appliance (the faucet and light orders).
+  if (v.verdict === 'unsure' && mm && !itemType) v = { verdict: 'not_appliance', why: 'product_named_not_appliance' };
+  return { verdict: v.verdict, why: v.why, subject, hint: deliveryParseItem(flat).appliance_item };
+}
+async function deliveryRetireTel(env, t0, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'delivery_retire_non_appliance', Skill_Or_Endpoint: '/admin/delivery-retire-non-appliance', Success: ok ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: String(notes).slice(0, 480) }); return true; }
+  catch (_) { return false; }
+}
+async function deliveryRetireNonAppliance(env, body) {
+  const t0 = Date.now();
+  body = body || {};
+  const dry = body.dry_run !== false;
+  const out = { retired: [], check: [], flag_wos: [], untouched_delivered: [], calendar_cancelled: 0, queue_cancelled: 0, errors: [], dry_run: dry };
+  let dels = [];
+  try { invalidateTabCache('Deliveries'); dels = await fetchTab(env, 'Deliveries'); } catch (e) { if (!isMissingTabError(e)) return json({ success: false, error: 'could not read Deliveries: ' + String((e && e.message) || e).slice(0, 160) }, 500); }
+  const brief = (d, extra) => Object.assign({ id: String(d.ID), order: d.Order_Number || '', store: d.Store || '', status: d.Status || '', item: d.Item_Type || '', model: d.New_Make_Model || '', address: d.Delivery_Address || '', wo_id: String(d.Linked_WO_IDs || '').split(',')[0].trim() }, extra || {});
+  const toRetire = [];
+  for (const d of dels.filter(x => x.Active !== 'FALSE')) {
+    if (DELIVERY_RETIRE_STATUSES.indexOf(d.Status || 'Ordered') < 0) { out.untouched_delivered.push(brief(d)); continue; }
+    const v = deliveryRowVerdict(d);
+    const walmart = /walmart/i.test(String(d.Store || ''));
+    if (walmart || v.verdict === 'not_appliance') { const why = walmart ? 'walmart' : v.why; toRetire.push({ d, why }); out.retired.push(brief(d, { why, subject: v.subject, appliance_hint: v.hint || '' })); }
+    else out.check.push(brief(d, { verdict: v.verdict, why: v.why, subject: v.subject }));
+  }
+  if (!toRetire.length) { if (!dry) out.telemetry_ok = await deliveryRetireTel(env, t0, true, 'nothing to retire; check=' + out.check.length); return json(Object.assign({ success: true }, out)); }
+
+  let queue = [], wos = [];
+  try { queue = await fetchTab(env, MSG_QUEUE_TAB); } catch (e) { if (!isMissingTabError(e)) out.errors.push('could not read Message_Queue: ' + String((e && e.message) || e).slice(0, 120)); }
+  try { wos = await fetchTab(env, 'Work_Orders'); } catch (e) { if (!isMissingTabError(e)) out.errors.push('could not read Work_Orders: ' + String((e && e.message) || e).slice(0, 120)); }
+  const woIds = {};
+  for (const { d } of toRetire) for (const w of String(d.Linked_WO_IDs || '').split(',').map(x => x.trim()).filter(Boolean)) woIds[w] = String(d.ID);
+  for (const w of wos) if (woIds[String(w.ID)] && String(w.Source || '') === 'email-watcher') out.flag_wos.push({ wo_id: String(w.ID), delivery_id: woIds[String(w.ID)], property_id: w.Property_ID || '', status: w.Status || '', description: String(w.Description || '').slice(0, 80) });
+  const noticeRowsFor = (d) => {
+    const ids = String(d.Linked_WO_IDs || '').split(',').map(x => x.trim()).filter(Boolean);
+    return queue.filter(r => r.Message_Type === 'delivery_tenant_notice' && String(r.Status || '').toLowerCase() === 'pending' && ids.length && ids.indexOf(String(r.WO_ID || '')) >= 0);
+  };
+  const cfg = dry ? null : await fetchConfig(env);
+  for (const { d, why } of toRetire) {
+    const hasCal = !!String(d.Calendar_Event_ID || '').trim();
+    const nq = noticeRowsFor(d);
+    if (dry) { if (hasCal) out.calendar_cancelled++; out.queue_cancelled += nq.length; continue; }
+    try {
+      const fields = { Active: 'FALSE', Delivery_Notes: deliveryNoteAppend(d.Delivery_Notes, 'Retired Dec 2026: not an appliance delivery (' + why + ')', new Date().toISOString()) };
+      if (hasCal) {
+        const cal = deliveryCalendarObject({ order: d.Order_Number, delivery_id: d.ID, item: d.Item_Type, kind: 'cancel', status: 'Cancelled' });
+        const cs = await deliveryCalSync(env, cfg, d.ID, d, cal, false);
+        if (cs.failed) out.errors.push('delivery ' + d.ID + ': calendar not cancelled: ' + cs.status);
+        else { out.calendar_cancelled++; if (!cs.status.startsWith('staged')) { fields.Calendar_Status = cs.status.slice(0, 200); fields.Calendar_Event_ID = ''; } }
+      }
+      for (const q of nq) {
+        const ok = await updateMessageQueueRow(env, q.ID, { Status: 'skipped', Gate_Snapshot: 'delivery retired: not an appliance delivery', Send_After: '' });
+        if (ok === false) out.errors.push('delivery ' + d.ID + ': queued tenant notice ' + q.ID + ' could not be cancelled'); else out.queue_cancelled++;
+      }
+      await updateRowVerified(env, 'Deliveries', String(d.ID), fields);
+      await deliveryIgnoredRemember(env, { order: d.Order_Number, store: d.Store, keys: [d.Message_ID].concat(String(d.Seen_Message_IDs || '').split(',')), why, subject: (deliveryRowVerdict(d).subject || '') , recvIso: new Date().toISOString() });
+    } catch (e) { out.errors.push('delivery ' + d.ID + ': ' + String((e && e.message) || e).slice(0, 160)); }
+  }
+  if (!dry) out.telemetry_ok = await deliveryRetireTel(env, t0, out.errors.length === 0, ('retired ' + toRetire.length + ', calendar ' + out.calendar_cancelled + ', queue ' + out.queue_cancelled + ', check ' + out.check.length + ', errors ' + out.errors.length).slice(0, 480));
+  return json(Object.assign({ success: out.errors.length === 0 }, out));
+}
+
 // Monday-anchored week key (YYYY-MM-DD of that week's Monday). Date-only + UTC
 // noon so a Baltimore evening never rolls into the next day's bucket.
 function trashWeekKey(dateStr) {
