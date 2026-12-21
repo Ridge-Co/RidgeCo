@@ -666,6 +666,81 @@ function howLine(x){
   if(s==='live'||s==='done'||s==='dropped') return '';
   return '<span class="how none">How: not worked out yet</span>';
 }
+// ── Build Queue v4 (Dec 21 2026): steps, decision cards, groups ─────────────────────────────────────────────────
+function bizOf(x){ const b=String((x._card?x.business:x.Business)||'').trim(); return BUSINESSES.indexOf(b)>=0?b:'Untagged'; }
+function impOf(x){ const i=String((x._card?x.impact_area:x.Impact_Area)||'').trim(); return IMPACTS.indexOf(i)>=0?i:'Untagged'; }
+function stepsOf(x){ return Array.isArray(x.steps)?x.steps:[]; }
+function allDone(x){ const s=stepsOf(x); return s.length>0&&s.every(function(t){return t.done===true;}); }
+// A decision card is on the page while it needs Brett: open (answered here or not), or answered with steps still to tick.
+function prepCard(c){
+  c._card=true; c.ID='card:'+c.id; c.steps=Array.isArray(c.steps)?c.steps:[];
+  c._mine=c.status==='open'||(c.steps.length>0&&!c.steps_all_done);
+  return c;
+}
+function stepsHtml(x){
+  const st=stepsOf(x);
+  if(!st.length) return '<div class="flag amber">Steps being written. They show here after the overnight run, so there is nothing to tick yet.</div>';
+  return '<ol class="steps" aria-label="Steps">'+st.map(function(s,i){
+    const how=(s.check&&String(s.check).toLowerCase()!=='you confirm')?'Claude checks: '+s.check:'You confirm this one';
+    return '<li><label class="stp'+(s.done?' done':'')+'"><input type="checkbox" class="stepbox" data-i="'+i+'"'+(s.done?' checked':'')+' aria-label="Step '+(i+1)+' done">'
+      +'<span><span class="stxt">'+h(s.text)+'</span><span class="chk">'+h(how)+(s.done&&s.done_by?' · ticked by '+h(s.done_by):'')+'</span>'
+      +(s.note?'<span class="reopen">Reopened: '+h(s.note)+'</span>':'')+'</span></label></li>';
+  }).join('')+'</ol>';
+}
+function stepsDoneLine(x){ return allDone(x)?'<div class="flag green">All steps ticked. Claude checks the ones it can on the next run and reopens any that are not really done.</div>':''; }
+function cardItem(c){
+  const isC=c.class_c, waiting=c.answer_waiting, open=c.status==='open';
+  let a='<article class="item dcard'+(isC?' cls-c':'')+'" data-id="'+h(c.ID)+'">'
+    +'<label class="pick"><input type="checkbox" class="bulk"'+(BULK.has(c.ID)?' checked':'')+' aria-label="Select decision '+h(c.id)+'"></label>'
+    +'<div class="imain"><div class="ctitle"><span class="impact">'+h(c.title||'(no title)')+'</span>'+(c.why?'<span class="how">'+h(c.why)+'</span>':'')+'<span class="isub">'+h(c.id)+' · Decision</span></div>'
+    +'<div class="chips">'+chip('kind',open?'Decision':'Answered, steps left')+(isC?chip('gated','Money or login: one at a time'):'')+(c.stuck?chip('stuck','Stuck: '+c.stuck_reason):'')+(c.asked_count?chip('opt','Asked '+c.asked_count+' time'+(c.asked_count>1?'s':'')):'')+'</div>';
+  if(c.blocked) a+='<p class="blk"><b>Blocked by:</b> '+h(c.blocked)+'</p>';
+  if(waiting) a+='<div class="flag blue">You said '+h(c.answer)+(c.answer_note?' ('+h(c.answer_note)+')':'')+'. Claude carries it out on the next hourly run. You can still change it below.</div>';
+  if(!open||c.steps.length) a+=stepsHtml(c)+stepsDoneLine(c);
+  if(open){
+    a+='<div class="row"><button type="button" class="btn go" data-act="cyes">Yes</button><button type="button" class="btn" data-act="cno">No</button><button type="button" class="btn" data-act="cmore">More info</button></div>'
+      +(isC?'<div class="row confirmrow"><span class="sub">This card is about money, QuickBooks, personal data or a login.</span><button type="button" class="btn go" data-act="cconfirm">Confirm Yes</button><button type="button" class="btn" data-act="cconfirmno">Confirm No</button></div>':'')
+      +'<div class="row moreinfo"><input type="text" class="minfo" maxlength="400" placeholder="What do you want to know?" aria-label="What more information you need"><button type="button" class="btn" data-act="cmoresend">Send</button></div>';
+  } else if(c.steps.length&&!c.steps_all_done) a+='<div class="row"><button type="button" class="btn go" data-act="cdone">Done</button><span class="sub">Ticks every step.</span></div>';
+  let dd='';
+  if(c.recommend) dd+='<span class="lbl">Claude recommends</span><p>'+h(c.recommend)+'</p>';
+  if(c.source) dd+='<span class="lbl">Raised by</span><p>'+h(c.source)+'</p>';
+  if(c.created) dd+='<span class="lbl">Opened</span><p>'+h(String(c.created).slice(0,10))+'</p>';
+  dd+='<span class="lbl">Group</span><p>'+h(bizOf(c))+' · '+h(impOf(c))+'. Decision cards take their group from the inbox; ask Claude to move one.</p>';
+  if(c.steps_error) dd+='<div class="flag red">'+h(c.steps_error)+'</div>';
+  a+='<details class="dd"><summary>Details</summary>'+dd+'</details></div></article>';
+  return a;
+}
+// Collapsible Business > Impact groups on every list. Collapsed groups are remembered on this device; a collapsed header still shows its count and stuck count.
+let FOLDS={}; try{ FOLDS=JSON.parse(store('prop_folds')||'{}')||{}; }catch(e){ FOLDS={}; }
+function foldOpen(k){ return FOLDS[k]!==0; }
+function isStuck(x){ return x._card?!!x.stuck:!!x._stuck; }
+function fold(k,label,list,cls,inner){
+  const st=list.filter(isStuck).length;
+  return '<details class="fold '+cls+'" data-fold="'+h(k)+'"'+(foldOpen(k)?' open':'')+'><summary><span>'+h(label)+'</span><span class="count">'+list.length+'</span>'+(st?chip('stuck',st+' stuck'):'')+'</summary>'
+    +'<div class="list">'+inner+'</div></details>';
+}
+function one(x){ return x._card?cardItem(x):item(x); }
+function grouped(key,list){
+  const byB={};
+  list.forEach(function(x){ const b=bizOf(x); (byB[b]=byB[b]||[]).push(x); });
+  return BUSINESSES.concat(['Untagged']).filter(function(b){return byB[b];}).map(function(b){
+    const bl=byB[b], byI={};
+    bl.forEach(function(x){ const i=impOf(x); (byI[i]=byI[i]||[]).push(x); });
+    const ks=IMPACTS.concat(['Untagged']).filter(function(i){return byI[i];});
+    const inner=(ks.length===1&&ks[0]==='Untagged')?bl.map(one).join('')   // no impact tags at all: no second "Untagged" heading
+      :ks.map(function(i){ return fold(key+'|'+b+'|'+i,i,byI[i],'imp',byI[i].map(one).join('')); }).join('');
+    return fold(key+'|'+b,b,bl,'biz',inner);
+  }).join('');
+}
+function cardsNeed(){ return CARDS.filter(function(c){return c._mine;}); }
+// Merge chains: the Hub works out which open PR waits for which (chain_after). The later one is locked until the first merges or is picked with it.
+function chainOf(x){ const a=String(x.chain_after||'').trim(); if(!a) return null; const first=ROWS.find(function(r){return r._stage==='pr_open'&&String(r.PR_Number||'').trim()===a;}); return first?{pr:a,row:first,why:String(x.chain_why||'')}:null; }
+function moneyPr(x){ return !isSafe(x)||unchecked(x)||/money|quickbooks|invoice|payment|bill|login|sign-in|text/i.test(riskReason(x)); }
+function moveGroup(x){
+  const sel=function(cls,list,cur,lab){ return '<label class="sub">'+lab+' <select class="'+cls+'"><option value="">Untagged</option>'+list.map(function(v){return '<option'+(v===cur?' selected':'')+'>'+h(v)+'</option>';}).join('')+'</select></label>'; };
+  return '<span class="lbl">Move to group</span><div class="row mgroup">'+sel('mbiz',BUSINESSES,String(x.Business||'').trim(),'Business')+sel('mimp',IMPACTS,String(x.Impact_Area||'').trim(),'Impact')+'<button type="button" class="btn" data-act="movegroup">Save group</button></div>';
+}
 function item(x){
   const open=SEL===String(x.ID), pinned=String(x.Pinned||'').toUpperCase()==='TRUE';
   const btn=pushButton(x), pi=plainImpact(x), title=String(x.Title||'').trim()||'(no title)';
