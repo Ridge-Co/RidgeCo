@@ -431,7 +431,7 @@ function dcard(d, showRelay){
     + '<div class="dline">'+contact+wo+(order?(' · '+order):'')+'</div>'
     + driverNote(d)
     + (d.notes?('<div class="dline notes">📝 '+esc(d.notes)+'</div>'):'')
-    + '<div class="actions">'+relayBtn+'<button class="btn small" style="min-height:40px" onclick="openEdit(this.closest(\'.dcard\').getAttribute(\'data-id\'))">Edit</button></div>'
+    + '<div class="actions">'+relayBtn+notAppBtn+'<button class="btn small" style="min-height:40px" onclick="openEdit(this.closest(\'.dcard\').getAttribute(\'data-id\'))">Edit</button></div>'
     + '</div>';
 }
 
