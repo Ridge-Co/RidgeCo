@@ -492,9 +492,18 @@ function passes(x){
   if(F.tag&&String(x.Tag||'').trim()!==F.tag)return false;
   if(F.mine){ const g=needsGroup(x); if(!g||g==='approve')return false; }
   if(F.stuck&&!x._stuck)return false;
+  if(F.biz&&bizOf(x)!==F.biz)return false;
   return true;
 }
-function filtering(){return !!(F.q||F.stage||F.risk||F.tag||F.mine||F.stuck);}
+// Decision cards: always waiting on you (Q2); Stuck per Q7 (worked out by the Hub); stage / risk / tag filters are queue-only, so they hide cards.
+function passesCard(c){
+  if(F.q){ const q=F.q.toLowerCase().replace(/^#/,''); if(String(c.id).toLowerCase()!==q&&String(c.title||'').toLowerCase().indexOf(q)<0) return false; }
+  if(F.stage||F.risk||F.tag) return false;
+  if(F.stuck&&!c.stuck) return false;
+  if(F.biz&&bizOf(c)!==F.biz) return false;
+  return true;
+}
+function filtering(){return !!(F.q||F.stage||F.risk||F.tag||F.mine||F.stuck||F.biz);}
 function sortRows(list,g){
   return list.slice().sort(function(a,b){
     const pa=String(a.Pinned||'').toUpperCase()==='TRUE'?0:1, pb=String(b.Pinned||'').toUpperCase()==='TRUE'?0:1;
