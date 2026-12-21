@@ -641,6 +641,7 @@ function detail(x,inline){
       +'<button type="button" class="btn danger" data-act="dropask">Close</button></div>'
       +'<div class="row dropbox"><input type="text" class="reason" maxlength="300" placeholder="Why is it closed?" aria-label="Reason for closing"><button type="button" class="btn danger" data-act="drop">Confirm close</button></div>';
   }
+  if(s!=='live'&&s!=='done'&&s!=='dropped') d+=moveGroup(x);
   // Details: everything technical, folded away so the plain "What changes" line stays on top.
   let dd='';
   if(howText(x)) dd+='<span class="lbl">What gets built and how</span><p>'+h(howText(x))+'</p>';
