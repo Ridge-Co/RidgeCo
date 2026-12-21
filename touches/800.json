@@ -1,0 +1,728 @@
+{
+ "pr": "800",
+ "head_ref": "feat/plate-reader-registry",
+ "base_ref": "main",
+ "base_sha": "2810883fb894233b85d0b763ce5015f14f436371",
+ "head_sha": "49f97df07e033c85c4c745695a1db2cc0842f196",
+ "merge_base": "2810883fb894233b85d0b763ce5015f14f436371",
+ "files": [
+  {
+   "path": "apps-script/hub-scheduler/HubScheduler.gs",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 105,
+     "end": 105
+    }
+   ]
+  },
+  {
+   "path": "context/notes/20261221-plate-reader-registry.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "loadWarrantyBanner",
+     "kind": "function",
+     "old_lines": [
+      13165,
+      13180
+     ],
+     "new_lines": [
+      13176,
+      13192
+     ]
+    },
+    {
+     "qualified": "plateSlotMount",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      13168,
+      13175
+     ]
+    },
+    {
+     "qualified": "showPage",
+     "kind": "function",
+     "old_lines": [
+      2627,
+      2647
+     ],
+     "new_lines": [
+      2628,
+      2649
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 844,
+     "end": 844
+    },
+    {
+     "side": "new",
+     "start": 20899,
+     "end": 20899
+    }
+   ]
+  },
+  {
+   "path": "plate-reader.js",
+   "status": "A",
+   "level": "file",
+   "note": "file added"
+  },
+  {
+   "path": "test/no-cron-anywhere.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/plate-reader.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/property-ref-registry.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/scheduler.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1500
+     ],
+     "new_lines": [
+      222,
+      1511
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 751,
+       "end": 751
+      },
+      {
+       "side": "new",
+       "start": 751,
+       "end": 754
+      },
+      {
+       "side": "old",
+       "start": 1393,
+       "end": 1393
+      },
+      {
+       "side": "new",
+       "start": 1396,
+       "end": 1404
+      }
+     ]
+    },
+    {
+     "qualified": "assetReadNameplate",
+     "kind": "function",
+     "old_lines": [
+      57631,
+      57659
+     ],
+     "new_lines": [
+      57661,
+      57692
+     ]
+    },
+    {
+     "qualified": "assetSave",
+     "kind": "function",
+     "old_lines": [
+      57660,
+      57693
+     ],
+     "new_lines": [
+      57697,
+      57732
+     ]
+    },
+    {
+     "qualified": "callGemini",
+     "kind": "function",
+     "old_lines": [
+      28856,
+      28877
+     ],
+     "new_lines": [
+      28873,
+      28897
+     ]
+    },
+    {
+     "qualified": "fiPublish",
+     "kind": "function",
+     "old_lines": [
+      55952,
+      55978
+     ],
+     "new_lines": [
+      55978,
+      56005
+     ]
+    },
+    {
+     "qualified": "hubTestWriteAllowed",
+     "kind": "function",
+     "old_lines": [
+      39062,
+      39794
+     ],
+     "new_lines": [
+      39082,
+      39817
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 39062,
+       "end": 39062
+      },
+      {
+       "side": "new",
+       "start": 39083,
+       "end": 39085
+      }
+     ]
+    },
+    {
+     "qualified": "PLATE_PRE_KINDS",
+     "kind": "arrow",
+     "old_lines": null,
+     "new_lines": [
+      58121,
+      58121
+     ]
+    },
+    {
+     "qualified": "plateAppend",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58226,
+      58235
+     ]
+    },
+    {
+     "qualified": "plateApplyFilter",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58471,
+      58483
+     ]
+    },
+    {
+     "qualified": "plateAssetDeactivate",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58693,
+      58704
+     ]
+    },
+    {
+     "qualified": "plateBackfill",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58722,
+      58758
+     ]
+    },
+    {
+     "qualified": "plateCfg",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58258,
+      58262
+     ]
+    },
+    {
+     "qualified": "plateCloseRun",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58512,
+      58525
+     ]
+    },
+    {
+     "qualified": "plateContext",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58315,
+      58338
+     ]
+    },
+    {
+     "qualified": "plateDecide",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58184,
+      58208
+     ]
+    },
+    {
+     "qualified": "plateDecideRef",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58421,
+      58452
+     ]
+    },
+    {
+     "qualified": "plateDecisions",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58707,
+      58719
+     ]
+    },
+    {
+     "qualified": "plateDrain",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58581,
+      58610
+     ]
+    },
+    {
+     "qualified": "plateEnqueueSafe",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58265,
+      58280
+     ]
+    },
+    {
+     "qualified": "plateEnsure",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58219,
+      58224
+     ]
+    },
+    {
+     "qualified": "plateExpectedFromChecklist",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58150,
+      58163
+     ]
+    },
+    {
+     "qualified": "plateFetchImage",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58283,
+      58306
+     ]
+    },
+    {
+     "qualified": "plateId",
+     "kind": "arrow",
+     "old_lines": null,
+     "new_lines": [
+      58127,
+      58127
+     ]
+    },
+    {
+     "qualified": "plateJsonCell",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58128,
+      58128
+     ]
+    },
+    {
+     "qualified": "plateJudge",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58166,
+      58180
+     ]
+    },
+    {
+     "qualified": "plateKindLabel",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58129,
+      58129
+     ]
+    },
+    {
+     "qualified": "plateLooksImage",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58139,
+      58146
+     ]
+    },
+    {
+     "qualified": "plateMissingDismiss",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58686,
+      58691
+     ]
+    },
+    {
+     "qualified": "plateMissingSync",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58485,
+      58500
+     ]
+    },
+    {
+     "qualified": "plateNormKind",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58131,
+      58137
+     ]
+    },
+    {
+     "qualified": "plateNowIso",
+     "kind": "arrow",
+     "old_lines": null,
+     "new_lines": [
+      58126,
+      58126
+     ]
+    },
+    {
+     "qualified": "platePaidToday",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58339,
+      58339
+     ]
+    },
+    {
+     "qualified": "platePrefilter",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58308,
+      58313
+     ]
+    },
+    {
+     "qualified": "platePrePrompt",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58123,
+      58125
+     ]
+    },
+    {
+     "qualified": "plateReadRoute",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58540,
+      58557
+     ]
+    },
+    {
+     "qualified": "plateResolveUnit",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58210,
+      58216
+     ]
+    },
+    {
+     "qualified": "plateResult",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58559,
+      58573
+     ]
+    },
+    {
+     "qualified": "plateReview",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58617,
+      58634
+     ]
+    },
+    {
+     "qualified": "plateReviewDismiss",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58663,
+      58669
+     ]
+    },
+    {
+     "qualified": "plateReviewReplacement",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58671,
+      58685
+     ]
+    },
+    {
+     "qualified": "plateReviewRow",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58635,
+      58635
+     ]
+    },
+    {
+     "qualified": "plateReviewSave",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58637,
+      58662
+     ]
+    },
+    {
+     "qualified": "plateRows",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58218,
+      58218
+     ]
+    },
+    {
+     "qualified": "plateRunRef",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58343,
+      58419
+     ]
+    },
+    {
+     "qualified": "plateSaveAsset",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58454,
+      58469
+     ]
+    },
+    {
+     "qualified": "plateSpend",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58535,
+      58538
+     ]
+    },
+    {
+     "qualified": "plateSummaryLine",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58526,
+      58534
+     ]
+    },
+    {
+     "qualified": "plateTakeLease",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58502,
+      58510
+     ]
+    },
+    {
+     "qualified": "plateTelemetry",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58254,
+      58257
+     ]
+    },
+    {
+     "qualified": "plateUpdate",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58237,
+      58253
+     ]
+    },
+    {
+     "qualified": "plateWoRoute",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58574,
+      58579
+     ]
+    },
+    {
+     "qualified": "routeAI",
+     "kind": "function",
+     "old_lines": [
+      28741,
+      28822
+     ],
+     "new_lines": [
+      28756,
+      28839
+     ]
+    },
+    {
+     "qualified": "schedRunPlateDrain",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      58611,
+      58615
+     ]
+    },
+    {
+     "qualified": "updateWOFields",
+     "kind": "function",
+     "old_lines": [
+      40051,
+      40057
+     ],
+     "new_lines": [
+      40074,
+      40083
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 23474,
+     "end": 23474
+    },
+    {
+     "side": "new",
+     "start": 24352,
+     "end": 24352
+    },
+    {
+     "side": "new",
+     "start": 25396,
+     "end": 25396
+    },
+    {
+     "side": "new",
+     "start": 26598,
+     "end": 26598
+    },
+    {
+     "side": "new",
+     "start": 57620,
+     "end": 57623
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 799,
+   "head_sha": "206a0f928fd17b7cf2fbf9adc11ccf5d30a8f534",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 792,
+   "head_sha": "5196fe8d3e4dea322727b90fde0b9dc7874cb59c",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 791,
+   "head_sha": "e3560c187d51a63f25638cf0d7d08121288a1840",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 790,
+   "head_sha": "a3e13ad3cc96aa121468271bdd93a449e41d538d",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-21T15:41:13.939Z"
+}
