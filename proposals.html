@@ -889,6 +889,20 @@ const ACT={
   merge:function(el,id){ guarded('merge'+id,el,function(){ return setStage(id,{merge_requested:true},'Merge requested. It goes through once the merge helper runs.'); }); },
   cancelmerge:function(el,id){ guarded('merge'+id,el,function(){ return setStage(id,{merge_requested:false},'Merge request cancelled.'); }); },
   turnondone:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'done',note:'turned on by Brett'},'Marked as turned on.'); }); },
+  // v4: Done on an item ticks every step that is left (item-level Done = all steps done); the overnight check confirms or reopens with a note.
+  stepsdone:function(el,id){ guarded('steps'+id,el,function(){ return setStage(id,{step_index:'all',done:true},'Every step ticked. Claude checks the ones it can on the next run.'); }); },
+  movegroup:function(el,id,box){
+    const b=((box&&box.querySelector('select.mbiz'))||{}).value||'', i=((box&&box.querySelector('select.mimp'))||{}).value||'';
+    guarded('group'+id,el,function(){ return setStage(id,{business:b,impact_area:i},'Moved to '+(b||'Untagged')+' · '+(i||'Untagged')+'.'); });
+  },
+  // decision cards (the Hub keeps the answer; the hourly helper carries it into the inbox)
+  cyes:function(el,id,box){ const c=CARDBYID[id]; if(!c)return; if(c.class_c){ const r=box.querySelector('.confirmrow'); if(r) r.classList.add('on'); return; } answerCard(el,c,'yes',''); },
+  cno:function(el,id,box){ const c=CARDBYID[id]; if(!c)return; if(c.class_c){ const r=box.querySelector('.confirmrow'); if(r) r.classList.add('on'); return; } answerCard(el,c,'no',''); },
+  cconfirm:function(el,id){ const c=CARDBYID[id]; if(c) answerCard(el,c,'yes','',true); },
+  cconfirmno:function(el,id){ const c=CARDBYID[id]; if(c) answerCard(el,c,'no','',true); },
+  cmore:function(el,id,box){ const r=box&&box.querySelector('.moreinfo'); if(!r)return; r.classList.toggle('on'); if(r.classList.contains('on')) r.querySelector('input').focus(); },
+  cmoresend:function(el,id,box){ const c=CARDBYID[id]; if(!c)return; const t=String(((box&&box.querySelector('input.minfo'))||{}).value||'').trim(); answerCard(el,c,'more info',t,c.class_c); },
+  cdone:function(el,id){ const c=CARDBYID[id]; if(!c)return; guarded('card'+c.id,el,async function(){ await postJSON('/decision-inbox/answer',{id:c.id,step_index:'all',done:true}); await load(); toast('Every step ticked on '+c.id+'.','ok'); }); },
   showbrief:function(el,id){ const x=BYID[id]; if(x) openModal('Build brief: '+(x.Title||''),String(x.Build_Brief||''),'The saved build brief for this item.'); },
   tab:function(el){ TAB=el.getAttribute('data-v'); store('prop_tab',TAB); render(); },
   gotab:function(el){ TAB=el.getAttribute('data-v'); store('prop_tab',TAB); render(); window.scrollTo(0,0); },
