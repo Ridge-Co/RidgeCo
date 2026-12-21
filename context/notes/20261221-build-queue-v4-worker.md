@@ -55,6 +55,13 @@ orphan helpers, because the scheduler tick runs the orphan pass in the first 15 
 runs were after :15). `test/queue-v4.test.mjs` now pins that gate on a fake clock (:11 runs, :41 does not), so it can never again pass or fail by the
 minute of the run.
 
+Independent review (Dec 21, fresh reviewer; verdict FAIL on two items, both fixed here): (1) a More info tap was handed back to the helper every hour and
+went Stuck, because the JSON keeps the card open; the mirror now counts `more_info_requested_at` as the echo (`diLatestIso`), with tests; (2) whole-file
+inbox writes in the helper / Prepare prompts could drop another writer's card; both prompts now use commit_patch per card only (prompt change, not code).
+Also from the review: a card answered in the inbox 3+ days ago with no steps and not done now shows Stuck (brief section 6, first guard). Known and
+accepted: queue tokens and the read-only token are refused on the card routes with 401 (the Hub's normal token cascade), not the 403 the brief wrote,
+and the auth tests check the route tables in the source rather than sending requests; bulk step ticks (not answers) are allowed on class C cards, by design.
+
 NOT verified yet: staging run of the routes (twin PR below), the live mirror (needs PR C's helper prompt), real GitHub orphan filing (the page and tick
 paths run after merge).
 

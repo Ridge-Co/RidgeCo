@@ -31,7 +31,7 @@ const CONSTS = ['OPS_QUEUE_COLS', 'QUEUE_STAGES', 'QUEUE_SHIPPED_STAGES', 'QUEUE
 const FNS = ['isSnoozed', 'snoozeUntilFromDays', 'cleanPrNumber', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queueLogAppend', 'queueResolveRisk', 'queueStagePlan',
   'validateScoutSubmitItems', 'buildScoutQueueRow', 'buildPrQueueRow', 'findQueuePrMatch', 'queueTagFields',
   'queueTagCanon', 'queueStepKey', 'queueStepsParse', 'queueStepsNormalize', 'queueStepsWithTicks', 'queueStepTick', 'queueValuesToObjects', 'queuePhaseInfo', 'queueChainHints',
-  'queuePageRows', 'queueOrphanPrItems', 'queueTickId', 'diStatusNorm', 'diLogState', 'diAnswerWaiting', 'diCardStuck', 'diMirrorMerge', 'diCardView', 'diAnswerPlan', 'col', 'idColIndex'];
+  'queuePageRows', 'queueOrphanPrItems', 'queueTickId', 'diStatusNorm', 'diLatestIso', 'diLogState', 'diAnswerWaiting', 'diCardStuck', 'diMirrorMerge', 'diCardView', 'diAnswerPlan', 'col', 'idColIndex'];
 const PURE = CONSTS.map(grabConst).join('\n') + '\n' + FNS.map(grab).join('\n') + '\n';
 const L = new Function(PURE + 'return { ' + CONSTS.concat(FNS).join(', ') + ' };')();
 const NOW = Date.parse('2026-12-21T16:00:00Z'), NOWISO = new Date(NOW).toISOString();
@@ -316,6 +316,20 @@ const NOLOG = { answers: {}, ticks: {} };
   ok(m.pending_steps.length === 1 && !m.pending_steps[0].steps[1].done && m.pending_steps[0].steps[1].note === 'Not on yet', 'a reopen on the page reaches the JSON too, with its note');
 }
 ok(L.diCardStuck({ Status: 'open', Created: new Date(NOW - 4 * 86400000).toISOString() }, null, NOW) === 'open for 4 days', 'open over 3 days = Stuck (Q7)');
+{
+  const MI = { Card_ID: 'D-60', Kind: 'answer', Answer: 'more info', Note: 'which PR?', At: NOWISO, By: 'Brett' };
+  let m = L.diMirrorMerge([], [CARD()], L.diLogState([MI]), NOWISO);
+  ok(m.pending.length === 1 && m.pending[0].answer === 'more info', 'a More info tap is handed to the helper once');
+  m = L.diMirrorMerge([{ ID: 'D-60', Echo_Misses: '1' }], [CARD({ more_info_requested_at: NOWISO })], L.diLogState([MI]), NOWISO);
+  ok(!m.pending.length && m.rows[0].Echo_Misses === '' && !L.diCardStuck(m.rows[0], L.diLogState([MI]).answers['D-60'], NOW), 'once the JSON records more_info_requested_at, More info is not handed back again and never goes Stuck (no hourly loop)');
+  const later = new Date(NOW + 60000).toISOString();
+  m = L.diMirrorMerge([], [CARD({ more_info_requested_at: NOWISO })], L.diLogState([MI, Object.assign({}, MI, { Answer: 'yes', Note: '', At: later })]), NOWISO);
+  ok(m.pending.length === 1 && m.pending[0].answer === 'yes', 'a Yes after the More info is handed back');
+  ok(L.diLatestIso('', 'x') === '' && L.diLatestIso('2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z') === '2026-02-01T00:00:00Z', 'diLatestIso picks the later time');
+  const old = new Date(NOW - 5 * 86400000).toISOString();
+  ok(L.diCardStuck({ Status: 'answered', Json_Answered_At: old, Steps: '' }, null, NOW) === 'answered 5 days ago; not carried out and no steps written', 'answered in the inbox 3+ days ago with no steps and still not done = Stuck');
+  ok(!L.diCardStuck({ Status: 'answered', Json_Answered_At: old, Steps: '[{"text":"a"}]' }, null, NOW), '...but not when its steps are written (Brett has things to do)');
+}
 ok(L.diCardStuck({ Status: 'open', Created: new Date(NOW - 3600000).toISOString(), Asked_Count: '3' }, null, NOW) === 'asked 3 times', 'asked 3+ times = Stuck (Q7)');
 ok(L.diCardStuck({ Status: 'open', Created: new Date(NOW - 3600000).toISOString(), Asked_Count: '2' }, null, NOW) === '', 'otherwise not stuck');
 ok(/over a day ago/.test(L.diCardStuck({ Status: 'open', Echo_Misses: '1' }, { At: new Date(NOW - 30 * 3600000).toISOString() }, NOW)), 'answered on the page over 24h ago and still open = Stuck');
