@@ -22,7 +22,7 @@ function grabFn(sig) {
 const pa = src.indexOf('// ═══ DELIVERY-EMAIL-PURE-START'), pb = src.indexOf('// ═══ DELIVERY-EMAIL-PURE-END');
 t('pure block markers exist', pa > 0 && pb > pa);
 const P = new Function(grabFn('function nyOffsetMinutes(') + '\n' + grabFn('function etHour(') + '\n' + src.slice(pa, pb) +
-  '\nreturn { DEP, deliveryParseEmail, deliveryParseJobRef, deliveryParseMakeModel, deliveryNextStatus, deliveryTenantText };')();
+  '\nreturn { DEP, deliveryApplianceVerdict, deliveryParseEmail, deliveryParseJobRef, deliveryParseMakeModel, deliveryNextStatus, deliveryTenantText };')();
 
 // ════════════════════════════════ PART 2: the real worker over fake Sheets + Twilio ════════════════════════════════
 const tick = (ms) => new Promise(r => setTimeout(r, ms));

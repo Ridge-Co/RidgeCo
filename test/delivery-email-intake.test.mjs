@@ -27,7 +27,7 @@ function grabFn(sig) {
 const pa = src.indexOf('// ═══ DELIVERY-EMAIL-PURE-START'), pb = src.indexOf('// ═══ DELIVERY-EMAIL-PURE-END');
 t('pure block markers exist', pa > 0 && pb > pa);
 const P = new Function(grabFn('function nyOffsetMinutes(') + '\n' + grabFn('function etHour(') + '\n' + src.slice(pa, pb) +
-  '\nreturn { DEP, deliverySenderDomain, deliveryParseEmail, deliveryNextStatus, deliveryNoticeHoldUntil, deliveryCalendarObject, deliveryPlainSms, deliveryBrettText, deliveryParseWindow, deliveryParseDate, deliveryParseOrderNumber, deliveryEmailText, deliveryParseAddress, deliveryEtWallToUtc, deliveryWindowHuman, deliveryDateYY, deliveryStreet, deliveryLongDate, deliverySmsSegments, deliveryTenantText };')();
+  '\nreturn { DEP, deliveryApplianceVerdict, deliverySenderDomain, deliveryParseEmail, deliveryNextStatus, deliveryNoticeHoldUntil, deliveryCalendarObject, deliveryPlainSms, deliveryBrettText, deliveryParseWindow, deliveryParseDate, deliveryParseOrderNumber, deliveryEmailText, deliveryParseAddress, deliveryEtWallToUtc, deliveryWindowHuman, deliveryDateYY, deliveryStreet, deliveryLongDate, deliverySmsSegments, deliveryTenantText };')();
 
 // ── B. sender check ──
 {
@@ -65,6 +65,9 @@ const FX = {
   promoWithOrderWord: { subject: 'Order now: our biggest sale of the year', body: 'Appliance blowout. 20% off ranges. Delivery included. To unsubscribe click here.' },
   unknown: { subject: 'Important information about your Home Depot order H3456-789012', body: 'Please contact us regarding your order and your delivery options. Thank you for shopping with us.' },
 };
+// Dec 20 2026 (appliance-only): an email that is the FIRST one for its order must name an appliance, or the watcher (rightly) does not file it. Follow-up fixtures that
+// are used as first emails get one appliance line so they keep testing what they were written for (dates, windows, status). The item-less case is tested in delivery-appliance-gate.test.mjs.
+for (const k of ['window', 'window2', 'enroute', 'approaching', 'approaching1', 'delivered', 'reschedule', 'cancel', 'unknown']) FX[k].body += '\nWhirlpool refrigerator WRS325SDHZ';
 const parse = (k, over) => P.deliveryParseEmail(Object.assign({ received_at: RECV }, FX[k], over || {}));
 {
   let r = parse('confirm');
@@ -617,7 +620,7 @@ let firstDelivery;
   t('E: unknown email for a KNOWN order is appended to that row (no second row), status kept, Brett told', u.json.parked && dels().length === 1 && dels()[0].Status === 'Ordered' && /UNRECOGNISED EMAIL/.test(dels()[0].Delivery_Notes) && twilio.filter(x => x.to === ADMIN).length === 2 && twilio.length === n0 + 1, u.json);
   // a clear kind but nothing ties it to an order
   seed();
-  const nn = await send({ subject: 'Your delivery is on its way', body: 'Your driver is on the way.' });
+  const nn = await send({ subject: 'Your delivery is on its way', body: 'Your driver is on the way.\nWhirlpool refrigerator WRS325SDHZ' });   // Dec 20 2026: input gained an appliance line (appliance-only rule)
   t('E: a clear email with no order number and no open delivery to match is PARKED, not dropped', nn.json.parked === true && dels()[0].Status === 'Needs Review' && toAdmin().length === 1, nn.json);
   // no order number, but exactly one open delivery at that address: applied to it
   seed(); await send('confirm');

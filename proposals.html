@@ -69,6 +69,10 @@
   .impact{display:block;font-size:17px;font-weight:700;line-height:1.35}
   .lead{display:block;font-size:13px;font-weight:700;color:var(--muted)}
   .isub{display:block;font-size:13px;font-weight:400;color:var(--muted);margin-top:2px}
+  /* Dec 18 2026: line 2 of a card = what gets built and how (How_Line). Muted, two lines at most; the full sentence is in Details. */
+  .how{display:-webkit-box;-webkit-line-clamp:2;line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;font-weight:400;line-height:1.4;color:var(--muted);margin-top:3px}
+  .how.none{color:var(--amber);font-weight:600}
+  .q .how,.wk .how{margin:2px 0 4px}
   .chips{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 0}
   .chip{font-size:13px;font-weight:700;padding:2px 8px;border-radius:8px;background:var(--greybg);color:var(--grey);max-width:100%;overflow-wrap:anywhere}
   .chip.safe,.chip.s-live,.chip.s-done,.chip.s-merged{background:var(--greenbg);color:var(--green)}
@@ -538,6 +542,7 @@ function detail(x,inline){
   if(!inline){
     d+='<h2><span class="sub">#'+h(x.ID)+'</span> '+h(x.Title||'')+'</h2>'
       +'<p class="what"><b>'+(s==='pr_open'?'What changes when you merge:':'What changes:')+'</b> '+h(plainImpact(x)||'Not written yet. Open Details for the problem and first step.')+'</p>'
+      +'<p class="what"><b>How:</b> '+h(howText(x)||'Not worked out yet.')+'</p>'
       +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x);
   }
   if(s==='pr_open') d+=mergeBlock(x,inline);
@@ -570,6 +575,7 @@ function detail(x,inline){
   }
   // Details: everything technical, folded away so the plain "What changes" line stays on top.
   let dd='';
+  if(howText(x)) dd+='<span class="lbl">What gets built and how</span><p>'+h(howText(x))+'</p>';
   if(x.Problem) dd+='<span class="lbl">Problem</span><p>'+h(x.Problem)+'</p>';
   if(x.First_Step) dd+='<span class="lbl">First step</span><p>'+h(x.First_Step)+'</p>';
   if(String(x.Plain_Impact||'').trim()&&x.Impact&&String(x.Impact).trim()!==String(x.Plain_Impact).trim()) dd+='<span class="lbl">Technical impact</span><p>'+h(x.Impact)+'</p>';
@@ -583,13 +589,21 @@ function detail(x,inline){
   if(String(x.Stage_Log||'').trim()) d+='<details><summary>History</summary><pre class="log">'+h(x.Stage_Log)+'</pre></details>';
   return d+'</div>';
 }
+// Dec 18 2026: the "what gets built and how" line. Blank on an open row = amber "How: not worked out yet"; blank on a finished or closed row = nothing.
+function howText(x){return String((x&&(x.How_Line!==undefined?x.How_Line:x.how))||'').replace(/\s+/g,' ').trim();}
+function howLine(x){
+  const t=howText(x), s=x&&x._stage;
+  if(t) return '<span class="how">'+h(t)+'</span>';
+  if(s==='live'||s==='done'||s==='dropped') return '';
+  return '<span class="how none">How: not worked out yet</span>';
+}
 function item(x){
   const open=SEL===String(x.ID), pinned=String(x.Pinned||'').toUpperCase()==='TRUE';
   const btn=pushButton(x), pi=plainImpact(x), title=String(x.Title||'').trim()||'(no title)';
   const lead=(x._stage==='pr_open')?'<span class="lead">What changes when you merge:</span>':'';
   return '<article class="item'+(open?' sel':'')+(pinned?' pinned':'')+'" data-id="'+h(x.ID)+'">'
     +'<label class="pick"><input type="checkbox" class="bulk"'+(BULK.has(String(x.ID))?' checked':'')+' aria-label="Select item '+h(x.ID)+'"></label>'
-    +'<div class="imain"><button type="button" class="ctitle" data-act="open" aria-expanded="'+(open?'true':'false')+'"><span class="impact">'+lead+h(pi||title)+'</span>'
+    +'<div class="imain"><button type="button" class="ctitle" data-act="open" aria-expanded="'+(open?'true':'false')+'"><span class="impact">'+lead+h(pi||title)+'</span>'+howLine(x)
     +'<span class="isub">#'+h(x.ID)+(pi?'<span class="ttl"> · '+h(title)+'</span>':'')+'</span></button>'
     +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x)+'</div>'
     +(btn?'<div class="iact">'+btn+'</div>':'')
@@ -615,7 +629,7 @@ function weekPanel(row){
   open.forEach(function(it,i){
     const ef=effortParts(it.effort);
     html+='<label class="wk"><input type="checkbox" class="wkbox" data-i="'+i+'"><span><b>#'+h(it.rank||i+1)+' '+h(it.title||'')+'</b><span class="chips">'+(it.tag?chip('',it.tag):'')+(ef.l?chip('','Effort '+ef.l,'Effort: '+EFFORT_WORD[ef.l]):'')+'</span>'
-      +(it.impact?'<span style="display:block;font-size:15px"><b>What changes:</b> '+h(it.impact)+'</span>':'')
+      +(it.impact?'<span style="display:block;font-size:15px"><b>What changes:</b> '+h(it.impact)+'</span>':'')+howLine(it)
       +(it.problem?'<span class="sub" style="display:block">'+h(it.problem)+'</span>':'')+(it.action?'<span class="sub" style="display:block">'+h(it.action)+'</span>':'')+(ef.rest?'<span class="sub" style="display:block">Effort: '+h(ef.rest)+'</span>':'')+'</span></label>';
   });
   if(open.length) html+='<div class="row"><button type="button" class="btn go" id="wkGo" data-act="approveweek" disabled>Approve selected</button><span class="sub">They are approved as Safe. Flip one to Gated on its card if you disagree.</span></div>';
@@ -672,7 +686,7 @@ function render(){
     if(!sn.length) main+='<div class="sub">Nothing is snoozed.</div>';
     sn.forEach(function(x){
       const dl=Math.ceil((ms(x.Snooze_Until)-Date.now())/86400000);
-      main+='<div class="q" data-id="'+h(x.ID)+'"><b>#'+h(x.ID)+' '+h(plainImpact(x)||x.Title||'')+'</b><div class="sub">'+(x._wait?'The snooze is up. Waiting for the Optimizer to re-check it against recent builds.':(dl>0?'Comes back in '+dl+' day'+(dl>1?'s':'')+'.':'Due today.'))+'</div><div class="row"><button type="button" class="btn" data-act="wake">Bring back now</button></div></div>';
+      main+='<div class="q" data-id="'+h(x.ID)+'"><b>#'+h(x.ID)+' '+h(plainImpact(x)||x.Title||'')+'</b>'+howLine(x)+'<div class="sub">'+(x._wait?'The snooze is up. Waiting for the Optimizer to re-check it against recent builds.':(dl>0?'Comes back in '+dl+' day'+(dl>1?'s':'')+'.':'Due today.'))+'</div><div class="row"><button type="button" class="btn" data-act="wake">Bring back now</button></div></div>';
     });
     main+='</details>';
   }
@@ -854,69 +868,7 @@ load();
   function noteEdit(e){ var t = e && e.target; if (t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT') && t.type!=='search') lastEdit = Date.now(); }
   document.addEventListener('input', noteEdit, true);
   document.addEventListener('change', noteEdit, true);
-  // Dec 2 2026 draft autosave: anything typed into a field with an id is copied to this device a moment after you type it. If the page
-  // reloads (an update, a phone dropping the tab) a "Recovered unsaved entries" bar offers to put it all back. Drafts expire after 30 minutes
-  // and never include PINs, passwords, card or bank fields.
-  var DKEY = 'rc_draft:' + location.pathname, DMAX = 30*60*1000, dTouched = {}, dTimer = null, dFail = false;
-  function dSkip(t){
-    var ty = (t.type||'').toLowerCase();
-    if (!t.id || ty==='password' || ty==='file' || ty==='hidden' || ty==='search' || ty==='submit' || ty==='button') return true;
-    return /pin|pass|card|cvc|cvv|ssn|routing|account/i.test(t.id + ' ' + (t.name||''));
-  }
-  function dNote(e){
-    var t = e && e.target;
-    if (!t || !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || dSkip(t)) return;
-    dTouched[t.id] = (t.type==='checkbox'||t.type==='radio') ? (t.checked ? '1' : '0') : t.value;
-    clearTimeout(dTimer); dTimer = setTimeout(dSave, 700);
-  }
-  function dSave(){
-    try {
-      var n = 0; Object.keys(dTouched).forEach(function(k){ if (dTouched[k] && dTouched[k] !== '0') n++; });
-      if (n) localStorage.setItem(DKEY, JSON.stringify({t: Date.now(), f: dTouched}));
-      else localStorage.removeItem(DKEY);
-    } catch (e) { dFail = true; } // silent-ok: storage blocked or full, so the draft is just not kept
-  }
-  document.addEventListener('input', dNote, true);
-  document.addEventListener('change', dNote, true);
-  window.addEventListener('pagehide', dSave);
-  function dApply(id, v){
-    var el = document.getElementById(id);
-    if (!el || el.__rcRestored) return !!el;
-    if ((el.type==='checkbox'||el.type==='radio')) { el.checked = (v==='1'); el.dispatchEvent(new Event('change', {bubbles:true})); }
-    else { el.value = v; el.dispatchEvent(new Event('input', {bubbles:true})); if (el.tagName==='SELECT') el.dispatchEvent(new Event('change', {bubbles:true})); }
-    el.__rcRestored = true;
-    return true;
-  }
-  function dOffer(){
-    var d = null;
-    try { d = JSON.parse(localStorage.getItem(DKEY) || 'null'); } catch (e) { d = null; } // silent-ok: unreadable draft is treated as no draft
-    if (!d || !d.f || Date.now() - d.t > DMAX) { try { localStorage.removeItem(DKEY); } catch (e) { dFail = true; } return; } // silent-ok: storage blocked, nothing to clean
-    var ids = Object.keys(d.f).filter(function(k){ return d.f[k] && d.f[k] !== '0'; });
-    if (!ids.length) return;
-    var b = document.createElement('div');
-    b.id = 'rc-draft-bar';
-    b.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:99998;background:#92400e;color:#fff;padding:10px 14px;font:600 14px system-ui,-apple-system,sans-serif;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;box-shadow:0 2px 10px rgba(0,0,0,.25)';
-    var msg = document.createElement('span');
-    msg.textContent = 'Recovered ' + ids.length + ' unsaved ' + (ids.length === 1 ? 'entry' : 'entries') + ' from before the refresh.';
-    function btn(label, fn){ var x = document.createElement('button'); x.textContent = label; x.style.cssText = 'background:#fff;color:#92400e;border:0;border-radius:6px;padding:7px 14px;font:700 14px system-ui;cursor:pointer'; x.onclick = fn; return x; }
-    b.appendChild(msg);
-    b.appendChild(btn('Restore', function(){
-      var left = ids.filter(function(k){ return !dApply(k, d.f[k]); });
-      if (left.length) {
-        // Entries inside a form that is not open yet are filled in the moment it opens (for 5 minutes).
-        var mo = new MutationObserver(function(){ left = left.filter(function(k){ return !dApply(k, d.f[k]); }); if (!left.length) mo.disconnect(); });
-        mo.observe(document.body, {childList:true, subtree:true});
-        setTimeout(function(){ mo.disconnect(); }, 5*60*1000);
-        msg.textContent = 'Restored. ' + left.length + ' more will fill in when you open that form.';
-      } else { msg.textContent = 'Restored.'; }
-      b.removeChild(b.querySelectorAll('button')[0]);
-      setTimeout(function(){ if (b.parentNode) b.parentNode.removeChild(b); }, left.length ? 8000 : 2500);
-    }));
-    b.appendChild(btn('Discard', function(){ try { localStorage.removeItem(DKEY); } catch (e) { dFail = true; } if (b.parentNode) b.parentNode.removeChild(b); })); // silent-ok: storage blocked, nothing to discard
-    document.body.appendChild(b);
-  }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function(){ setTimeout(dOffer, 1500); });
-  else setTimeout(dOffer, 1500);
+  // Draft autosave and the "Recovered unsaved entries" bar live in rc-draft.js (shared by 9 pages since Dec 18 2026).
   function dirty(){
     var el = document.activeElement;
     if (el && (el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT') && el.value) return true;
@@ -950,5 +902,6 @@ load();
   setInterval(check, 60000);
 })();
 </script>
+<script src="rc-draft.js" defer></script>
 </body>
 </html>

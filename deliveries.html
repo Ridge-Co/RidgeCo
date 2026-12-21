@@ -152,6 +152,8 @@
   </header>
   <main>
     <button class="btn primary" style="width:100%;margin-bottom:12px" onclick="openAdd()">+ New delivery</button>
+    <button class="btn" style="width:100%;margin-bottom:12px" id="cleanup-btn" onclick="cleanupPreview()">Clean up non-appliance rows</button>
+    <div id="cleanup" class="hide" style="border:1px solid var(--border,#ddd);border-radius:10px;padding:12px;margin-bottom:12px"></div>
     <div id="lists"><p class="muted">Loading…</p></div>
   </main>
 </div>
@@ -179,7 +181,7 @@
     </div>
     <div class="grid2">
       <div><label class="fld">Item type</label>
-        <select id="df-item"><option value="">—</option><option>Refrigerator</option><option>Range</option><option>Washer</option><option>Dryer</option><option>Dishwasher</option><option>Water heater</option><option>Microwave</option><option>Materials</option><option>Other</option></select>
+        <select id="df-item"><option value="">—</option><option>Refrigerator</option><option>Freezer</option><option>Range</option><option>Range hood</option><option>Washer</option><option>Dryer</option><option>Dishwasher</option><option>Water heater</option><option>Microwave</option><option>Materials</option><option>Other</option></select>
       </div>
       <div><label class="fld">Make / model</label><input id="df-model" placeholder="GE GTS18FBMWW"></div>
     </div>
@@ -419,6 +421,7 @@ function dcard(d, showRelay){
   var order = d.order_number?(esc(d.store||'')+' #'+esc(d.order_number)):esc(d.store||'');
   var tgt=relayTarget(d);
   var relayBtn = (showRelay && tgt) ? '<button class="btn small go" style="min-height:40px" onclick="relay(this.closest(\'.dcard\').getAttribute(\'data-id\'))">✉ Relay to tenant</button>' : '';
+  var notAppBtn = d.unsure_appliance ? '<button class="btn small" style="min-height:40px" onclick="notAppliance(this.closest(\'.dcard\').getAttribute(\'data-id\'))">Not an appliance</button>' : '';
   var cls = d.status==='Needs Review' ? ' review' : (d.status==='Cancelled' ? ' cancelled' : '');
   if(rsvpState(d)==='no' && rsvpOpen(d)) cls += ' rsvp-declined';
   return '<div class="dcard'+cls+'" data-id="'+esc(d.id)+'">'
@@ -428,7 +431,7 @@ function dcard(d, showRelay){
     + '<div class="dline">'+contact+wo+(order?(' · '+order):'')+'</div>'
     + driverNote(d)
     + (d.notes?('<div class="dline notes">📝 '+esc(d.notes)+'</div>'):'')
-    + '<div class="actions">'+relayBtn+'<button class="btn small" style="min-height:40px" onclick="openEdit(this.closest(\'.dcard\').getAttribute(\'data-id\'))">Edit</button></div>'
+    + '<div class="actions">'+relayBtn+notAppBtn+'<button class="btn small" style="min-height:40px" onclick="openEdit(this.closest(\'.dcard\').getAttribute(\'data-id\'))">Edit</button></div>'
     + '</div>';
 }
 
@@ -608,6 +611,43 @@ function saveD(btn){
       else toast((r&&r.error)||'Could not add');
     }).catch(function(e){ btn.disabled=false; btn.textContent='Save'; toast('Error: '+e.message); });
   }
+}
+// Dec 20 2026: the watcher only files APPLIANCE deliveries. A row it was not sure about says so; one tap here retires it (same as Remove).
+function notAppliance(id){
+  if(!id) return;
+  api('POST','/delivery/update',{ id:id, fields:{ Active:'FALSE' } }).then(function(r){
+    if(r&&r.success){ toast('Removed: not an appliance'); load(); } else toast((r&&r.error)||'Could not remove');
+  }).catch(function(e){ toast('Error: '+e.message); });
+}
+// One-tap cleanup of the junk filed before the appliance-only rule: dry-run preview first, then Confirm.
+function cleanupRows(list, withWhy){
+  if(!list || !list.length) return '<p class="muted">None.</p>';
+  return '<ul style="margin:4px 0 8px 18px;padding:0">'+list.map(function(x){
+    return '<li style="margin:2px 0">'+esc([x.store, x.order?('#'+x.order):'', x.subject||x.item||x.model||'', x.address].filter(Boolean).join(' · '))+(withWhy?(' <span class="muted">('+esc(x.why||'')+(x.appliance_hint?'; mentions '+esc(x.appliance_hint):'')+')</span>'):'')+'</li>';
+  }).join('')+'</ul>';
+}
+function cleanupPreview(){
+  var box=document.getElementById('cleanup'); box.classList.remove('hide'); box.innerHTML='<p class="muted">Checking…</p>';
+  api('POST','/admin/delivery-retire-non-appliance',{ dry_run:true }).then(function(r){
+    if(!r || r.error || !Array.isArray(r.retired)) throw new Error((r&&r.error)||'unexpected response');
+    var h='<b>Preview only. Nothing has changed yet.</b>'
+      +'<p style="margin:8px 0 2px"><b>Would retire ('+r.retired.length+')</b>: not appliance deliveries. Calendar events cancelled: '+r.calendar_cancelled+'. Held tenant texts cancelled: '+r.queue_cancelled+'.</p>'+cleanupRows(r.retired,true)
+      +'<p style="margin:8px 0 2px"><b>Kept, please check ('+r.check.length+')</b>: may be real appliances.</p>'+cleanupRows(r.check,true)
+      +'<p style="margin:8px 0 2px"><b>Left alone ('+r.untouched_delivered.length+')</b>: Delivered / Cancelled.</p>';
+    if(r.flag_wos && r.flag_wos.length) h+='<p style="margin:8px 0 2px"><b>Work orders the watcher made for these ('+r.flag_wos.length+')</b>, not changed: '+esc(r.flag_wos.map(function(w){return w.wo_id;}).join(', '))+'</p>';
+    h+='<div class="actions" style="margin-top:10px"><button class="btn ghost" onclick="document.getElementById(\'cleanup\').classList.add(\'hide\')">Cancel</button>'
+      +(r.retired.length?'<button class="btn primary" style="flex:2" onclick="cleanupConfirm(this)">Confirm: retire '+r.retired.length+' rows</button>':'')+'</div>';
+    box.innerHTML=h;
+  }).catch(function(e){ box.innerHTML='<p style="color:#8a2a1f">Could not preview ('+esc(e&&e.message||'error')+').</p>'; });
+}
+function cleanupConfirm(btn){
+  btn.disabled=true; btn.textContent='Retiring…';
+  api('POST','/admin/delivery-retire-non-appliance',{ dry_run:false }).then(function(r){
+    var box=document.getElementById('cleanup');
+    box.innerHTML='<b>Done.</b> Retired '+((r&&r.retired&&r.retired.length)||0)+' rows; '+((r&&r.calendar_cancelled)||0)+' calendar events cancelled; '+((r&&r.queue_cancelled)||0)+' held texts cancelled.'
+      +((r&&r.errors&&r.errors.length)?'<p style="color:#8a2a1f">Problems: '+esc(r.errors.join(' | '))+'</p>':'');
+    load();
+  }).catch(function(e){ btn.disabled=false; btn.textContent='Try again'; toast('Error: '+e.message); });
 }
 function removeD(){
   var id=document.getElementById('df-id').value; if(!id) return;
