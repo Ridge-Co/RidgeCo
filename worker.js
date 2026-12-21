@@ -36012,6 +36012,8 @@ async function selfTestAiEval(env, body) {
   }
 }
 
+// The bill fields the vendor share page (wo.html submitBill) sends, and the only ones /wo/shared/bill accepts. A new field on the page must be added here AND to test/shared-bill-scope.test.mjs.
+const WO_SHARED_BILL_FIELDS = ['Bill_Type','Flat_Rate','Hours','Invoice_Description','Labor_Total','Notes','Rate','Receipts_JSON','Receipts_Reimburse_Total','Receipts_Total','Total','Truck_Desc','Truck_Stock','Vendor_Invoice_Date','Vendor_Invoice_No'];
 // PUBLIC (view-token gated): submit a bill for THIS WO as the token's vendor. WO + vendor
 // are forced from the token; everything downstream (Review Bills, QB preview) is unchanged.
 async function woSharedBill(env, body){
@@ -36019,13 +36021,22 @@ async function woSharedBill(env, body){
   if(!auth) return json({ error:'Unauthorized' }, 401);
   const vendors = await fetchTab(env, 'Vendors');
   const vendor = vendors.find(v=>v.ID===auth.vid)||{};
-  const bill = Object.assign({}, body.bill||{});
-  bill.WO_ID = auth.wo; delete bill.wo_id;
+  // Queue #392 (Dec 2026): copy ONLY the fields wo.html sends. A share-link vendor used to be able to send Entered_By:'hub' (skips the checklist and max-price gates in addVendorBill)
+  // or Status / ID / QB_* / invoice_v2 and have them saved. Everything else the server sets itself, below. Dropped names are logged (names only, never values).
+  const bill = {}, dropped = [];
+  const srcBill = (body && body.bill && typeof body.bill === 'object' && !Array.isArray(body.bill)) ? body.bill : {};
+  for (const k of Object.keys(srcBill)) {
+    const v = srcBill[k];
+    if (WO_SHARED_BILL_FIELDS.includes(k) && (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) bill[k] = v;
+    else dropped.push(String(k).slice(0, 40));
+  }
+  if (dropped.length) await softFail(env, 'woSharedBill:droppedFields', 'share-link bill sent fields that are not accepted (dropped): ' + dropped.slice(0, 20).join(', '), { severity: 'P2', ref: String(auth.wo || ''), source: 'public-route', context: 'a vendor share-link bill carried fields the share page does not send; they were ignored and the bill went through the normal checks' });
+  bill.WO_ID = auth.wo;
   bill.Vendor_ID = auth.vid||'';
   bill.Vendor_Name = vendor.Name || `${vendor.First_Name||''} ${vendor.Last_Name||''}`.trim();
   bill.Status = 'submitted';
   bill.Active = 'TRUE';
-  if(!bill.Created_Date) bill.Created_Date = new Date().toISOString().split('T')[0];
+  bill.Created_Date = new Date().toISOString().split('T')[0];
   // Two-way: a Spanish vendor's free-text reaches Brett in English. Keep the original too so
   // nothing is lost, mirroring the status/note pattern ([ES] … / [EN] …).
   if (vendor.Language === 'es') {

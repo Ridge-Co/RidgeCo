@@ -1,0 +1,20 @@
+# Queue #392: share-link bill route accepts only the fields its page sends — 2026-12-20 — PR into main (number on the PR), head `fix/queue-392-shared-bill-scope` (cut from main tip 891c14f), merged: no
+## CURRENT
+`POST /wo/shared/bill` (the public vendor share-link bill) used to copy the whole `bill` object from the request body. A vendor with a share link could send `Entered_By:'hub'`, which skips the unresolved-checklist gate and the max-price gate in `addVendorBill` (and lets `invoiceV2Add` treat it as a Hub entry), or send `Status`, `ID`, `QB_*` or `invoice_v2` and have them saved. Now `woSharedBill` copies ONLY the 15 fields `wo.html` `submitBill()` builds (`WO_SHARED_BILL_FIELDS`), and only when the value is text, number, true/false or null. The server still sets `WO_ID`, `Vendor_ID`, `Vendor_Name`, `Status`, `Active` and now always `Created_Date`. Dropped field names go to the failure ledger as one P2 (`woSharedBill:droppedFields`, names only, never values).
+Verified: new `test/shared-bill-scope.test.mjs` (36 checks; drives the real router over a fake Sheet with a signed share token): Entered_By hub over the max price is refused 409 `over_max`; with an open checklist item 409 `checklist_incomplete`; smuggled Status / ID / QB_Bill_ID / Active / Vendor_ID / Vendor_Name / Created_Date / WO_ID / time_entry_ids do not reach the saved row; a normal bill saves field for field; the allow-list equals the field set `wo.html` builds (read from the page); admin bill entry keeps `Entered_By hub`. Mutation check (allow-list test forced true) makes 10 checks fail. Full suite on the branch head.
+NOT verified: a staging run against a TEST- work order (see the PR body for whether it was run); the Spanish translation block was not touched and has no AI in the test harness (original text is kept).
+Branch policy checklist: PR base `main`; head cut from main tip 891c14f; no staging-only twin opened; no temp or nudge commits; BUILD_VERSION not edited.
+## Pre-build gate
+Shapes: `endpoint` `write`. Nobody was available to ask (scheduled run), so every item took its default.
+Items that are N (known gaps):
+- Dropped field refuses the bill: N. Ignore and log P2 (brief Question 2): refusing would block a real vendor if the page gains a field later; the gates now always run.
+- Share page v2 invoices: N. `wo.html` does not send `invoice_v2`, so v2 vendors on the share page keep today's stale-page refusal (brief Question 3, out of scope).
+- Staging smoke with a TEST- work order: see PR body.
+Defaults taken: `Created_Date` from the vendor is not accepted (server sets today); the field list is the one `wo.html` builds today. The brief's draft also listed `Receipt`; the live page does not send it and `addVendorBill` never reads it, so it is NOT in the list (page-verified, not copied). The brief suggested `softNote`; the route uses an awaited `softFail` (P2) because `softNote` without a request object is fire-and-forget and can be cut off when a Worker returns.
+Also noticed, not changed (outside this ask): the share page sends no `lang`, so the checklist/max-price refusal on the share link follows the vendor's saved language only (it already does: `vendorWantsSpanish`).
+Standing parameters: C2 no cron; C3 silent-failure line in the PR; C17 no ensureColumns/ensureTab change; no money math changed; no QuickBooks call; no send; nothing about cost or profit shown to a vendor; Spanish refusal text unchanged.
+Companion actions included: log of dropped names; test that the page and the allow-list cannot drift; helper-vendor path untouched (`helperBillContext` still reads the job row, not the body).
+## Late requests
+None yet.
+## FEATURE_LOG
+**[FL-20261220-q392-shared-bill-scope]** `/wo/shared/bill` copies only `WO_SHARED_BILL_FIELDS`. Regression rules: (1) never `Object.assign` a request body into a bill on a public route; (2) a new field on the share page's bill is added to `WO_SHARED_BILL_FIELDS` and to `test/shared-bill-scope.test.mjs` on purpose (the test reads `wo.html` and fails if they differ); (3) `Entered_By` is never accepted from a share link. Test: `test/shared-bill-scope.test.mjs`.
