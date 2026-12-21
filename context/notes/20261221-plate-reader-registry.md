@@ -26,7 +26,8 @@ What it does:
 - **Cross-check:** expected kinds from checklist lines that ask for a label photo/record (`PLATE_INTENT_RE`), kinds from the existing
   `assetKindsForText` (no second map); a filter line expects `hvac_filter`; "hvac" alone expects any HVAC kind. Matches save; a confident plate that
   matches no slot while a slot is unfilled is saved under its real kind with `Kind_Corrected_From = <expected>` and the slot stays missing; no slots =
-  save as read. Decisions wait until no photo of the job is pending, so a correction is never decided while the right plate is waiting on the cap.
+  save as read. A correction is claimed only when it is unambiguous (exactly one unfilled appliance slot and exactly one unmatched appliance plate);
+  otherwise extra plates save as read and the slots stay missing. Decisions wait until no photo of the job is pending, so a correction is never decided while the right plate is waiting on the cap.
   Inspection photos are bound to their own equipment card (the card is the slot).
 - **Save:** through `assetSave` (new internal 3rd arg, never from HTTP: source `wo_photo_ocr` / `inspection_ocr`, `Confirmed_By auto-check`, only the
   link columns). 409 duplicate = "already on file" + `Last_Seen_At/Last_Seen_WO_ID` on the existing row. Same unit+kind, different serial = new row +
@@ -48,8 +49,10 @@ What it does:
   read-only token) returns the cards in inbox words: each replacement, one batch card for held plates, a weekly auto-correction digest, failed jobs.
   A session (or a scheduled task, if Brett wants one) files them.
 
-**NOT verified yet:** staging (see PR for the staging-twin result), the live HEIC preview through the service account, and the live WO-1308 run
-(after merge). Known accepted limit: two identical appliances with no readable serial at one unit merge into one row ("same model already on file").
+**Staging (twins #801-#804):** WO-1308's real photos attached to a TEST job (WO-1218 on staging). HEIC read through Drive's preview: YES (fridge, washer,
+dryer, filter plates all read from .heic). Fixes found on staging: missing registry tab, Cloudflare subrequest limit (now a per-request budget,
+~2 photos per call), receipt Drive 404 (now final "cannot open"), over-eager corrections (now only when unambiguous). **NOT verified:** the live
+WO-1308 run (after merge). Known accepted limit: two identical appliances with no readable serial at one unit merge into one row ("same model already on file").
 Re-reading a photo on the same day counts once toward the cap.
 
 **After merge (Claude):** paste the HubScheduler.gs row; run WO-1308 live and report saved / corrected / held / missing; run the backfill preview and
