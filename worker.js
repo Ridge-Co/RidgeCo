@@ -31424,8 +31424,12 @@ async function opsQueueStage(env, body, opts) {
           await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_stage_write_lost', ref: 'queue#' + p.id, severity: 'P1', message: 'Queue row #' + p.id + ' was written but did not read back the same (' + lost.join(', ') + ').' });
         }
       }
-      results.push(out);
     }
+    if ((p.tids || []).some(t => tickMissing.includes(t))) {
+      out.ok = false; out.status = 500; out.confirmed = false; out.error = (out.error ? out.error + '; ' : '') + 'the step tick did not stick, try again';
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_step_tick_lost', ref: 'queue#' + p.id, severity: 'P1', message: 'A step tick on queue row #' + p.id + ' was appended but did not read back.' });
+    }
+    results.push(out);
   }
   results.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   if (!bulk) { const r0 = results[0]; return json(r0, r0.ok ? 200 : (r0.status || 500)); }
