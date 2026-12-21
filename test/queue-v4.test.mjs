@@ -266,6 +266,16 @@ ok(true, 'three ticks on one item at the same moment (page, verifier, page) all 
   r = await sync2({}, {}, { orphans: true });
   ok(r.rate_limited.some(x => x.id === 'orphan_prs'), 'a GitHub refusal is reported (rate_limited), never silent');
   ok(/orphans: true \}\), errors\)/.test(src) && /ignoreSuppliedPrs: true, tick: true, max: 12, orphans: true/.test(src), 'the 15-minute scheduler tick has orphan filing on (hourly inside the function)');
+  // the tick's hourly gate, on a fake clock (the wall clock made this pass or fail by the minute of the run: CI at 18:11, Dec 21 2026)
+  let FAKE = Date.parse('2026-12-21T18:11:00Z');
+  class FakeDate extends Date { constructor(...a) { super(...(a.length ? a : [FAKE])); } static now() { return FAKE; } }
+  H.Date = FakeDate; H.ghPublicJson = async (path) => { st.gh.push(path); return [{ number: 820, state: 'open', base: { ref: 'main' }, title: 'Tick test', body: 'A PR opened outside the queue for the tick.' }]; };
+  const sync3 = new Function(...Object.keys(H), PURE + grab('opsQueueSync') + '\nreturn opsQueueSync;')(...Object.values(H));
+  r = await sync3({}, {}, { ignoreSuppliedPrs: true, tick: true, max: 12, orphans: true });
+  ok(r.filed_orphan_prs.join() === '820', 'tick at :11 (first quarter of the hour): the orphan pass runs');
+  FAKE = Date.parse('2026-12-21T18:41:00Z'); st.added.length = 0;
+  r = await sync3({}, {}, { ignoreSuppliedPrs: true, tick: true, max: 12, orphans: true });
+  ok(r.filed_orphan_prs.length === 0 && st.added.length === 0, 'tick at :41: no orphan pass (once an hour, not every 15 minutes)');
 }
 
 // ── 7. Decision Inbox mirror ──
