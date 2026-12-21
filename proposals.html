@@ -1025,7 +1025,7 @@ function openMergeConfirm(){
   const order=[]; const placed=new Set();
   let guard=0; while(order.length<go.length&&guard++<100){ go.forEach(function(x){ if(placed.has(x.ID)) return; const ch=chainOf(x); if(!ch||placed.has(ch.row.ID)||!go.some(function(y){return y.ID===ch.row.ID;})){ order.push(x); placed.add(x.ID); } }); }
   MERGE_PLAN={ ids:order.map(function(x){return String(x.ID);}), after:{} };
-  order.forEach(function(x){ const ch=chainOf(x); MERGE_PLAN.after[String(x.ID)]=ch&&prs.has(ch.pr)?ch.pr:''; });
+  order.forEach(function(x){ const ch=chainOf(x); if(ch&&prs.has(ch.pr)) MERGE_PLAN.after[String(x.ID)]=ch.pr; });   // only rows this tap chains: never clear an order the helper recorded
   let html=order.map(function(x,i){ const ch=chainOf(x);
     return '<div class="mrow"><span class="n">'+(i+1)+'.</span><span><b>PR #'+h(x.PR_Number)+'</b> '+h(plainImpact(x)||x.Title||'')
       +(moneyPr(x)?'<span class="chips">'+chip('gated',unchecked(x)?'Not safety-checked yet':'Gated'+(riskReason(x)?': '+riskReason(x):''))+'</span>':'')
