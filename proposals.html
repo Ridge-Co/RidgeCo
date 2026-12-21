@@ -795,7 +795,8 @@ function render(){
   const blocked=ROWS.filter(function(x){return x._stage==='blocked';}).length;
   const stuckN=ROWS.filter(function(x){return x._stuck;}).length+CARDS.filter(function(c){return c.stuck;}).length;
   const built=ROWS.filter(function(x){return (x._stage==='merged'||x._stage==='live'||x._stage==='done')&&recent(x,7);}).length;
-  document.getElementById('counts').innerHTML='<span class="stat"><b>'+built+'</b> built this week</span><span class="stat'+(waiting?' warn':'')+'"><b>'+waiting+'</b> waiting on you</span><span class="stat'+(blocked?' warn':'')+'"><b>'+blocked+'</b> blocked</span><span class="stat'+(stuckN?' warn':'')+'"><b>'+stuckN+'</b> stuck</span>';
+  document.getElementById('counts').innerHTML='<span class="stat"><b>'+built+'</b> built this week</span><span class="stat'+(waiting?' warn':'')+'"><b>'+waiting+'</b> waiting on you</span><span class="stat'+(blocked?' warn':'')+'"><b>'+blocked+'</b> blocked</span><span class="stat'+(stuckN?' warn':'')+'"><b>'+stuckN+'</b> stuck</span>'
+    +(LEFT_OUT?'<span class="stat" title="Finished more than 30 days ago">'+LEFT_OUT+' older finished item'+(LEFT_OUT>1?'s':'')+' not shown</span>':'');
   // tabs
   const cnt={needs:ROWS.filter(function(x){return inTab(x,'needs');}).length,proposals:ROWS.filter(function(x){return inTab(x,'proposals');}).length,progress:ROWS.filter(function(x){return inTab(x,'progress');}).length};
   document.getElementById('tabs').innerHTML=TABS.map(function(t){
