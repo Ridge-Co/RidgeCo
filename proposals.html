@@ -457,8 +457,7 @@ async function load(){
 // so the PR list is looked up from this browser and handed over; if that lookup fails the Hub tries by itself.
 async function maybeSync(){
   if(SYNCED)return;
-  const need=ROWS.some(function(x){return x._stage==='building'||x._stage==='pr_open'||x._stage==='merged'||(x._stage==='blocked'&&x.PR_Number);});
-  if(!need)return; SYNCED=true;
+  SYNCED=true;   // v4: every load, so an open PR with no queue row gets one (the Hub files it from this list)
   let prs=[];
   try{
     const ac=new AbortController(); const tm=setTimeout(function(){ac.abort();},6000);
