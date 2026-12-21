@@ -58822,7 +58822,10 @@ async function plateDecideRef(env, ctx, reads, out) {
   }
   if (upd.length) await plateUpdate(env, PLATE_READS_TAB, upd);
   if (reads.some(r => r.Outcome === 'read')) { out.pending = true; return; }   // a save failed and will be retried: missing plates wait too
-  await plateMissingSync(env, ctx, missing, savedAt, units);
+  // A slot whose photo was found but held (live WO-1308, Dec 21: the filter size was read, held because no furnace is on file) is not "no photo
+  // found": it is on the held list instead.
+  const heldKinds = reads.filter(r => r.Outcome === 'held').flatMap(r => [r.Read_Kind, r.Pre_Kind]).filter(Boolean);
+  await plateMissingSync(env, ctx, missing.filter(e => !e.kinds.some(k => heldKinds.includes(k))), savedAt, units);
 }
 // One reading -> assetSave (internal). 409 duplicate = "already on file" + Last_Seen stamp on the existing row. -> {outcome, asset_id, reason, replaces}
 async function plateSaveAsset(env, ctx, unitId, r, det, d) {
