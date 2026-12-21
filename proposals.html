@@ -397,12 +397,12 @@ function groupOf(x){
 function needsGroup(x){
   const s=x._stage;
   if(s==='dropped'||s==='live'||s==='done'||s==='snoozed'||x._group==='snoozedlist') return '';
-  if(x._kind==='switch_on') return 'turnon';
+  if(x._kind==='switch_on') return 'clear';
   if(s==='pr_open') return (String(x.Merge_Result||'').trim()||staleMerge(x))?'decide':'merge';
   if(String(x.Merge_Result||'').trim()) return 'decide';
-  if(s==='blocked'&&onBrett(x)) return 'decide';
+  if(s==='blocked'&&onBrett(x)) return 'clear';
   if(x._stuck) return 'decide';
-  if(s==='review') return 'approve';
+  if(s==='review') return x._kind==='plan'?'clear':'approve';
   return '';
 }
 const PROGRESS_STAGES=['approved','queued','building','pr_open','merged'];
