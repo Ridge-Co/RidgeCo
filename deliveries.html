@@ -152,6 +152,8 @@
   </header>
   <main>
     <button class="btn primary" style="width:100%;margin-bottom:12px" onclick="openAdd()">+ New delivery</button>
+    <button class="btn" style="width:100%;margin-bottom:12px" id="cleanup-btn" onclick="cleanupPreview()">Clean up non-appliance rows</button>
+    <div id="cleanup" class="hide" style="border:1px solid var(--border,#ddd);border-radius:10px;padding:12px;margin-bottom:12px"></div>
     <div id="lists"><p class="muted">Loading…</p></div>
   </main>
 </div>
