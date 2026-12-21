@@ -1100,7 +1100,8 @@ document.addEventListener('change',function(ev){
   else if(t.classList&&t.classList.contains('wkbox')) weekCount();
 });
 // v4: collapsed groups are remembered on this device (store() says so in the console when this browser will not save)
-document.addEventListener('toggle',function(ev){ const d=ev.target; if(!(d&&d.classList&&d.classList.contains('fold')))return; const k=d.getAttribute('data-fold'); if(d.open) delete FOLDS[k]; else FOLDS[k]=0; store('prop_folds',JSON.stringify(FOLDS)); },true);
+// A re-render replaces every group, and the browser can still fire "toggle" late on a replaced one, so only groups still on the page count.
+document.addEventListener('toggle',function(ev){ const d=ev.target; if(!(d&&d.classList&&d.classList.contains('fold'))||!d.isConnected)return; const k=d.getAttribute('data-fold'); if(d.open===foldOpen(k))return; if(d.open) delete FOLDS[k]; else FOLDS[k]=0; store('prop_folds',JSON.stringify(FOLDS)); },true);
 // "Your change" saves when you leave the box; a failed save is shown with a retry.
 document.addEventListener('focusout',function(ev){
   const ta=ev.target; if(!(ta.classList&&ta.classList.contains('note')))return;
