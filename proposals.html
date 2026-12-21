@@ -610,7 +610,11 @@ function detail(x,inline){
       +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x);
   }
   if(s==='pr_open') d+=mergeBlock(x,inline);
-  if(switchOn) d+='<span class="lbl">Turn on</span><p>'+h(String(x.Blocked_Reason||x.Held_Note||'').trim()||'No steps were written for this one. Open Details.')+'</p><div class="row">'+pushButton(x)+'<span class="sub">Tap Done once it is on.</span></div>';
+  if(switchOn){
+    d+='<span class="lbl">Turn on</span>'+(inline?'':stepsHtml(x));
+    if(allDone(x)) d+='<div class="row"><button type="button" class="btn" data-act="turnondone">Mark finished now</button><span class="sub">Only if you do not want to wait for Claude to check it.</span></div>';
+    else if(stepsOf(x).length) d+='<div class="row">'+pushButton(x)+'<span class="sub">Done ticks every step that is left.</span></div>';
+  }
   if(s!=='live'&&s!=='done'&&s!=='merged'&&s!=='dropped') d+='<label class="lbl">Your change (optional). It travels with the item into the build.<textarea class="note" rows="2" maxlength="1000">'+h(x.Brett_Note||'')+'</textarea></label>';
   else if(x.Brett_Note) d+='<span class="lbl">Your change</span><p>'+h(x.Brett_Note)+'</p>';
   if(s==='review'){
