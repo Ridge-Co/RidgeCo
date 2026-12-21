@@ -58220,7 +58220,7 @@ async function plateEnsure(env) {
   await ensureTab(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS);   // house-ok: new isolated tab created by this feature (empty on first use)
   await ensureTab(env, PLATE_READS_TAB, PLATE_READS_HEADERS);   // house-ok: new isolated tab created by this feature
   await ensureTab(env, PLATE_MISSING_TAB, PLATE_MISSING_HEADERS);   // house-ok: new isolated tab created by this feature
-  await ensureColumns(env, ASSET_TAB, ASSET_HEADERS);           // the new registry columns (Source_WO_ID, Read_Confidence, ...): appended, never reordered
+  await assetEnsureTab(env);   // the registry itself may not exist yet (staging, Dec 21 2026); then the new columns (Source_WO_ID, ...) are appended, never reordered
 }
 // Appends rows whose ID is already set (random, so two runs never collide) and confirms each ID is now in the tab. Throws on any miss.
 async function plateAppend(env, tab, headers, objs) {
