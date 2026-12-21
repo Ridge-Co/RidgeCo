@@ -30917,9 +30917,201 @@ function queueResolveRisk(label, item) {
   return { risk: 'GATED', reason: '' };
 }
 
+// ══ BUILD QUEUE v4 (Dec 21 2026): "Clear these" ════════════════════════════════════════════════════════════════════
+// WHY (Brett, Dec 21): one place on the Build Queue where he clears every decision, leftover step and merge waiting on him, several at a
+// time, grouped by business. Brief: Project doc claude/build-queue-v4-clear-these-context-pack-dec21.md (approved Dec 21 10:44 ET).
+// WHAT (this Worker half): four additive columns on Ops_Build_Queue (Steps, Merge_After, Business, Impact_Area); step ticks as rows APPENDED
+// to Queue_Step_Ticks (an append never overwrites another append, so the page and the overnight verifier ticking the same item at the same
+// moment both survive; the Steps cell itself only holds the list and is written only by the steps writer); GET /ops-queue?view=page (every
+// active row + rows finished in the last 30 days, no briefs, left_out says what was not sent); the Decision Inbox mirror further down; and
+// orphan-PR filing in the sync. Every function marked PURE is pinned by test/queue-v4.test.mjs. The tag lists are fixed (Brett's Q6).
+const QUEUE_BUSINESSES = ['RidgeCo Hub', 'RidgeCo Marketing & Sales', 'Timbercloth & Iron', 'Cabin', 'Your AI System', 'New Ventures'];
+const QUEUE_IMPACT_AREAS = ['Safety & Fixes', 'Operations', 'Revenue', 'Saves You Time', 'Cost'];
+const QUEUE_STEPS_MAX = 20;
+const QUEUE_PAGE_DONE_DAYS = 30;
+const QUEUE_TICKS_TAB = 'Queue_Step_Ticks';
+const QUEUE_TICKS_COLS = ['Tick_Id', 'Queue_ID', 'Step_Key', 'Done', 'At', 'By', 'Note'];
+
+// PURE — canonical Business / Impact_Area value. Blank stays blank (the page shows it under "Untagged", never hidden). Case and "and"/"&" are
+// forgiven; anything else is refused with the list, so a filer finds out at once instead of a row landing in a group nobody opens.
+function queueTagCanon(which, value) {
+  const list = which === 'business' ? QUEUE_BUSINESSES : QUEUE_IMPACT_AREAS;
+  if (value === undefined || value === null) return { ok: true, value: '' };
+  if (typeof value !== 'string') return { ok: false, error: which + ' must be text' };
+  const v = value.replace(/\s+/g, ' ').trim();
+  if (!v) return { ok: true, value: '' };
+  const k = (s) => s.toLowerCase().replace(/\s+and\s+/g, ' & ');
+  const hit = list.find(x => k(x) === k(v));
+  return hit ? { ok: true, value: hit } : { ok: false, error: which + ' "' + v.slice(0, 40) + '" is not one of: ' + list.join(', ') };
+}
+
+// PURE — a short stable key for a step (FNV-1a of its words, case and spaces ignored), so a tick follows its step when the list is rewritten or reordered.
+function queueStepKey(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return ('0000000' + h.toString(16)).slice(-8);
+}
+
+// PURE — the Steps cell as a list. A cell that is not a JSON list is reported (ok:false), never silently treated as "no steps" by a writer.
+function queueStepsParse(cell) {
+  const s = String(cell == null ? '' : cell).trim();
+  if (!s) return { ok: true, steps: [] };
+  let a;
+  try { a = JSON.parse(s); } catch (e) { return { ok: false, steps: [], error: 'the Steps cell is not valid JSON' }; }
+  if (!Array.isArray(a)) return { ok: false, steps: [], error: 'the Steps cell is not a list' };
+  return { ok: true, steps: a.filter(x => x && typeof x === 'object' && typeof x.text === 'string').map(x => Object.assign({}, x, { key: x.key || queueStepKey(x.text) })) };
+}
+
+// PURE — a whole new step list from the overnight steps writer: [{ text, check }] (or plain strings) -> [{ text, check, key }]. Done state is never
+// in the list (it lives in the tick log), so a rewrite can neither undo nor fake a tick. check = how Claude verifies the step, or "you confirm"
+// when it cannot (the default, said honestly).
+function queueStepsNormalize(list) {
+  if (!Array.isArray(list)) return { ok: false, error: 'steps must be a list of { text, check }' };
+  if (list.length > QUEUE_STEPS_MAX) return { ok: false, error: 'at most ' + QUEUE_STEPS_MAX + ' steps (got ' + list.length + ')' };
+  const out = [], keys = {};
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    const text = typeof it === 'string' ? it : (it && typeof it === 'object' ? it.text : undefined);
+    if (typeof text !== 'string' || !text.trim()) return { ok: false, error: 'step ' + (i + 1) + ' needs text' };
+    const t = text.replace(/\s+/g, ' ').trim();
+    if (t.length > 300) return { ok: false, error: 'step ' + (i + 1) + ' is ' + t.length + ' characters; keep each step to 300 or fewer' };
+    const key = queueStepKey(t);
+    if (keys[key] !== undefined) return { ok: false, error: 'step ' + (i + 1) + ' repeats step ' + (keys[key] + 1) };
+    keys[key] = i;
+    const ck = String((it && typeof it === 'object' && it.check) || '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'you confirm';
+    out.push({ text: t, check: ck, key });
+  }
+  return { ok: true, steps: out };
+}
+
+// PURE — the steps with their ticks applied: the LAST tick per key wins (ticks in append order). A step with no tick keeps a done flag that
+// came with it (a carried-out decision card the session already marked). Returns { steps:[{text,check,key,done,done_at,done_by,note}], all_done }.
+function queueStepsWithTicks(steps, ticks) {
+  const last = {};
+  for (const t of ticks || []) if (t && t.Step_Key) last[String(t.Step_Key)] = t;
+  const out = (steps || []).map(s => {
+    const key = s.key || queueStepKey(s.text), t = last[key];
+    const done = t ? String(t.Done).toUpperCase() === 'TRUE' : s.done === true;
+    return { text: s.text, check: s.check || 'you confirm', key, done,
+      done_at: done ? String(t ? t.At || '' : s.done_at || '') : '', done_by: done ? String(t ? t.By || '' : s.done_by || '') : '', note: (!done && t) ? String(t.Note || '') : '' };
+  });
+  return { steps: out, all_done: out.length > 0 && out.every(s => s.done) };
+}
+
+// PURE — the ticks to append for one tick request on steps that already carry their state (queueStepsWithTicks). index = a step number or "all"
+// (done only). A reopen carries a one-line note ("Not on yet: the Config flag still reads FALSE") that the card shows under the step.
+// Returns { ok, ticks:[{ key, done, note }], all_done } or { ok:false, status, error }. Nothing to change = ticks [].
+function queueStepTick(steps, index, done, note) {
+  const s = steps || [];
+  if (!s.length) return { ok: false, status: 409, error: 'this item has no steps yet (they are being written), so there is nothing to tick' };
+  if (typeof done !== 'boolean') return { ok: false, status: 400, error: 'done must be true or false' };
+  if (index === 'all') { if (done !== true) return { ok: false, status: 400, error: 'step_index "all" can only mark steps done' }; }
+  else if (!Number.isInteger(index) || index < 0 || index >= s.length) return { ok: false, status: 400, error: 'step_index must be a whole number from 0 to ' + (s.length - 1) + ', or "all"' };
+  const nt = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const ticks = [];
+  for (const i of (index === 'all' ? s.map((_, j) => j) : [index])) {
+    const st = s[i];
+    if (done) { if (!st.done) ticks.push({ key: st.key, done: true, note: '' }); }
+    else if (st.done || (nt && st.note !== nt)) ticks.push({ key: st.key, done: false, note: nt });
+  }
+  const after = s.map(x => { const t = ticks.find(y => y.key === x.key); return t ? t.done : x.done; });
+  return { ok: true, ticks, all_done: after.every(Boolean) };
+}
+
+// PURE — sheet values (header row first) -> objects, every row kept.
+function queueValuesToObjects(v) {
+  if (!v || v.length < 2) return [];
+  const hs = v[0];
+  return v.slice(1).map(r => { const o = {}; hs.forEach((hh, i) => o[hh] = (r[i] !== undefined) ? r[i] : ''); return o; });
+}
+
+// PURE — "queue #64 Phase 1 of 4" -> { key:'64', n:1, m:4 }.
+function queuePhaseInfo(title) {
+  const m = /queue\s*#\s*(\d+)\s+phase\s+(\d+)\s+of\s+(\d+)/i.exec(String(title || ''));
+  return m ? { key: m[1], n: Number(m[2]), m: Number(m[3]) } : null;
+}
+
+// PURE — which open PR each open-PR row must wait for. A stored Merge_After wins while that PR is still open (set at tap time or by the merge
+// helper's trial merge); otherwise the nearest earlier open phase of the same queue item. A PR that already merged frees the next one.
+// rows need .stage (opsQueueRead works it out). Returns { rowId: { after: '790', why } }.
+function queueChainHints(rows) {
+  const open = (rows || []).filter(r => r && r.stage === 'pr_open' && cleanPrNumber(r.PR_Number));
+  const openPrs = new Set(open.map(r => cleanPrNumber(r.PR_Number)));
+  const out = {};
+  for (const r of open) {
+    const own = cleanPrNumber(r.PR_Number);
+    const stored = cleanPrNumber(r.Merge_After);
+    if (stored && stored !== own && openPrs.has(stored)) { out[r.ID] = { after: stored, why: 'merge #' + stored + ' first (found by a trial merge)' }; continue; }
+    const p = queuePhaseInfo(r.Title);
+    if (!p) continue;
+    const earlier = open.map(o => ({ o, q: queuePhaseInfo(o.Title) }))
+      .filter(x => x.q && x.q.key === p.key && x.q.n < p.n && cleanPrNumber(x.o.PR_Number) !== own)
+      .sort((a, b) => b.q.n - a.q.n)[0];
+    if (earlier) out[r.ID] = { after: cleanPrNumber(earlier.o.PR_Number), why: 'merge #' + cleanPrNumber(earlier.o.PR_Number) + ' first (Phase ' + earlier.q.n + ' of ' + p.m + ')' };
+  }
+  return out;
+}
+
+// PURE — GET /ops-queue?view=page: every row that is not finished, plus finished rows (done / live / merged / dropped) whose last change was in the
+// last 30 days, newest first. Replaces the page's "newest 400 of everything" read, which hid old open rows (queue #64 was past the cut).
+// Returns { rows, left_out } so the page can say how many finished rows it is not showing.
+function queuePageRows(rows, nowMs) {
+  const cut = nowMs - QUEUE_PAGE_DONE_DAYS * 86400000;
+  const keep = [];
+  let left = 0;
+  for (const r of rows || []) {
+    const finished = ['done', 'live', 'merged', 'dropped'].includes(r.stage);
+    if (!finished) { keep.push(r); continue; }
+    const t = [r.Stage_Updated, r.Build_Updated, r.Timestamp].map(x => Date.parse(String(x || ''))).find(x => Number.isFinite(x));
+    if (Number.isFinite(t) && t >= cut) keep.push(r); else left++;
+  }
+  return { rows: keep.reverse(), left_out: left };
+}
+
+// PURE — open PRs into main that no queue row knows about (by PR number, or a "queue #N" that names an existing row). Each becomes a Kind=pr row
+// through buildPrQueueRow, the same row the PR scout files. A staging-test-only PR (base staging, or its title / body says so) is never filed.
+function queueOrphanPrItems(openPrs, rows) {
+  const pool = (rows || []).slice();
+  const out = [];
+  for (const pr of openPrs || []) {
+    if (!pr || String(pr.state || 'open') !== 'open') continue;
+    const base = pr.base && typeof pr.base === 'object' ? String(pr.base.ref || '') : String(pr.base || '');
+    if (base !== 'main') continue;
+    const body = String(pr.body || '');
+    if (/staging[- ]test[- ]only/i.test(body) || /staging[- ]test[- ]only/i.test(String(pr.title || ''))) continue;
+    const it = { kind: 'pr', pr_number: pr.number, title: String(pr.title || ('PR #' + pr.number)).slice(0, 200), body: body.slice(0, 2000),
+      plain_impact: (body.split(/\r?\n/).map(l => l.replace(/^[#>*\-\s]+/, '').trim()).find(l => l.length > 12) || '').slice(0, 400),
+      how: 'Not worked out yet: this PR was opened outside the queue, read the PR to see how it works.' };
+    if (findQueuePrMatch(it, pool)) continue;
+    out.push(it);
+    pool.push({ ID: 'orphan-' + pr.number, PR_Number: String(pr.number) });
+  }
+  return out;
+}
+
+// Append-only log write (step ticks, decision answers): ensure the tab, append the rows in one call, read back and confirm every Tick_Id landed.
+// Appends never overwrite each other, which is the whole point. A row that did not land is an error the caller reports, never a quiet success.
+async function queueLogAppendRows(env, tab, cols, rows) {
+  await ensureTab(env, tab, cols);   // house-ok: new append-only log tab created by this feature, nothing else writes it
+  await ensureColumns(env, tab, cols);
+  await sheetsRequest(env, 'POST', `/values/${tab}:append?valueInputOption=RAW`, { values: rows.map(r => cols.map(c => r[c] == null ? '' : String(r[c]))) });
+  invalidateTabCache(tab);
+  const back = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${tab}`)).values || []);
+  const have = new Set(back.map(r => String(r.Tick_Id)));
+  const missing = rows.filter(r => !have.has(String(r.Tick_Id))).map(r => String(r.Tick_Id));
+  return { ok: !missing.length, missing, rows: back };
+}
+async function queueLogRead(env, tab) {
+  try { return queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${tab}`)).values || []); }
+  catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+function queueTickId(nowMs) { return String(nowMs) + '-' + Math.random().toString(36).slice(2, 10); }
+
 // PURE — decide what one POST /ops-queue-stage request does to one row. Returns { ok:true, from, to, risk, fields, warnings, log }
 // (fields = the exact cells to write), { ok:true, noop:true } when nothing would change, or { ok:false, status, error }.
-// ctx: { admin, actor, nowMs, prMerged (true | false | null = GitHub could not be read | undefined = not checked yet), prMergedAt, prCheckError }
+// ctx: { admin, actor, nowMs, prMerged (true | false | null = GitHub could not be read | undefined = not checked yet), prMergedAt, prCheckError,
+//        stepTicks (v4: this row's Queue_Step_Ticks rows, in append order) }. v4: a step tick comes back as `ticks` (rows to APPEND), never as a Steps cell.
 function queueStagePlan(row, req, ctx) {
   const c = ctx || {}, r = req || {};
   const nowMs = c.nowMs || Date.now(), nowIso = new Date(nowMs).toISOString(), actor = String(c.actor || 'unknown');
