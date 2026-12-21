@@ -1,0 +1,395 @@
+{
+ "pr": "811",
+ "head_ref": "feat/str-cancel-clean-dec21",
+ "base_ref": "main",
+ "base_sha": "215ab0c109fb9fb238413067370238c60b82235b",
+ "head_sha": "c9dbf1b4096baad52aab0f44eddb253136f193ea",
+ "merge_base": "215ab0c109fb9fb238413067370238c60b82235b",
+ "files": [
+  {
+   "path": "context/notes/20261221-str-cancel-clean.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "str-cleaning.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "alertCard",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      401,
+      412
+     ]
+    },
+    {
+     "qualified": "alertLines",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      400,
+      400
+     ]
+    },
+    {
+     "qualified": "document.addEventListener('click')",
+     "kind": "callback",
+     "old_lines": [
+      1211,
+      1261
+     ],
+     "new_lines": [
+      1289,
+      1342
+     ]
+    },
+    {
+     "qualified": "openCancelClean",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      739,
+      773
+     ]
+    },
+    {
+     "qualified": "openKeepClean",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      774,
+      778
+     ]
+    },
+    {
+     "qualified": "openRestoreClean",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      779,
+      783
+     ]
+    },
+    {
+     "qualified": "renderAlerts",
+     "kind": "function",
+     "old_lines": [
+      390,
+      405
+     ],
+     "new_lines": [
+      413,
+      426
+     ]
+    },
+    {
+     "qualified": "renderCancelled",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      481,
+      485
+     ]
+    },
+    {
+     "qualified": "renderPending",
+     "kind": "function",
+     "old_lines": [
+      1015,
+      1022
+     ],
+     "new_lines": [
+      1092,
+      1100
+     ]
+    },
+    {
+     "qualified": "renderTurnovers",
+     "kind": "function",
+     "old_lines": [
+      457,
+      467
+     ],
+     "new_lines": [
+      486,
+      497
+     ]
+    },
+    {
+     "qualified": "turnoverCard",
+     "kind": "function",
+     "old_lines": [
+      436,
+      456
+     ],
+     "new_lines": [
+      457,
+      480
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 183,
+     "end": 186
+    },
+    {
+     "side": "new",
+     "start": 188,
+     "end": 188
+    },
+    {
+     "side": "new",
+     "start": 205,
+     "end": 205
+    },
+    {
+     "side": "new",
+     "start": 212,
+     "end": 212
+    },
+    {
+     "side": "new",
+     "start": 252,
+     "end": 256
+    },
+    {
+     "side": "new",
+     "start": 429,
+     "end": 429
+    },
+    {
+     "side": "new",
+     "start": 1091,
+     "end": 1091
+    }
+   ]
+  },
+  {
+   "path": "test/str-cleaning.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1513
+     ],
+     "new_lines": [
+      222,
+      1515
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1462,
+       "end": 1462
+      },
+      {
+       "side": "new",
+       "start": 1463,
+       "end": 1464
+      }
+     ]
+    },
+    {
+     "qualified": "hubTestWriteAllowed",
+     "kind": "function",
+     "old_lines": [
+      39266,
+      40001
+     ],
+     "new_lines": [
+      39271,
+      40009
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 39503,
+       "end": 39503
+      },
+      {
+       "side": "new",
+       "start": 39509,
+       "end": 39511
+      }
+     ]
+    },
+    {
+     "qualified": "strAdminCancelClean",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      51594,
+      51626
+     ]
+    },
+    {
+     "qualified": "strAdminRestoreClean",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      51641,
+      51655
+     ]
+    },
+    {
+     "qualified": "strAdminState",
+     "kind": "function",
+     "old_lines": [
+      52568,
+      52584
+     ],
+     "new_lines": [
+      52717,
+      52733
+     ]
+    },
+    {
+     "qualified": "strAlertBucket",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      51663,
+      51688
+     ]
+    },
+    {
+     "qualified": "strAlertsOut",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      51689,
+      51694
+     ]
+    },
+    {
+     "qualified": "strAlertStep",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      51662,
+      51662
+     ]
+    },
+    {
+     "qualified": "strBrettCancelled",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      51562,
+      51562
+     ]
+    },
+    {
+     "qualified": "strCancelCleanPlan",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      51576,
+      51592
+     ]
+    },
+    {
+     "qualified": "strCancelledCheck",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      51564,
+      51574
+     ]
+    },
+    {
+     "qualified": "strOutboxDrain",
+     "kind": "function",
+     "old_lines": [
+      53433,
+      53455
+     ],
+     "new_lines": [
+      53582,
+      53604
+     ]
+    },
+    {
+     "qualified": "strTellNotNeeded",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      51628,
+      51639
+     ]
+    },
+    {
+     "qualified": "strTick",
+     "kind": "function",
+     "old_lines": [
+      52293,
+      52392
+     ],
+     "new_lines": [
+      52439,
+      52541
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 23118,
+     "end": 23120
+    },
+    {
+     "side": "new",
+     "start": 51876,
+     "end": 51876
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 810,
+   "head_sha": "b75f8348cea76395978a82fd8e15643341eafe76",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 809,
+   "head_sha": "e1d6e7acfc192718a2fad8a8ac0b86483ec26568",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 807,
+   "head_sha": "45331c21bd7ccfc14648a54f14b6aaf0017a2b5d",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-21T21:48:27.721Z"
+}
