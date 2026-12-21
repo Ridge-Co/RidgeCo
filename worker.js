@@ -1275,6 +1275,7 @@ const _hubWorkerCore = {
         if (path === '/ops-queue/risk-check')     return await opsQueueRiskCheck(env, body);
         if (path === '/ops-queue/start-build')    return await opsQueueStartBuild(env, body);
         if (path === '/ops-queue/scout-submit')   return await opsQueueScoutSubmit(env, body);
+        if (path === '/ops-queue/gemini-import')  return await geminiScoutImport(env, body);   // queue #255: admin secret or the Scheduler_Token; files proposed rows only
         if (path === '/ops-queue/sync')           return await opsQueueSync(env, body, { ignoreSuppliedPrs: !!env.OPS_QUEUE_TOKEN && request.headers.get('X-Auth-Token') === env.OPS_QUEUE_TOKEN });
         if (path === '/ops-review')               return await opsReviewRun(env, body);
         if (path === '/selftest')                 return await selftestRunEndpoint(env, body);
@@ -25358,7 +25359,7 @@ function schedTokenOk(secret, tok, method, path) {
   const s = secret.trim();
   if (s.length < SCHED_TOKEN_MIN_LEN) return false;
   if (typeof tok !== 'string' || !tok) return false;
-  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status');
+  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255: the one route added
   if (!routeOk) return false;
   if (tok.length !== s.length) return false;
   let diff = 0;
@@ -25377,7 +25378,7 @@ function schedFindRow(rows, key) { return rows.findIndex(r => String((r && r[0])
 function schedCell(rows, key) { const i = schedFindRow(rows, key); return i < 0 ? '' : String((rows[i] && rows[i][1]) || ''); }
 // The auth gate's lookup. Returns { ok } or { ok:false, error } (a Config read failure must not look like a bad token).
 async function schedAuthCheck(env, tok, method, path) {
-  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status');
+  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255
   if (!routeOk || typeof tok !== 'string' || !tok) return { ok: false };
   try { return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) }; }
   catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 300) }; }
@@ -29983,6 +29984,107 @@ function buildScoutQueueRow(it, now, reviewTs) {
     ...(['brief', 'plan'].includes(String(it.kind || '').toLowerCase()) ? { Kind: String(it.kind).toLowerCase(), Plain_Impact: String(it.plain_impact || '').slice(0, 400), Brief_Path: String(it.brief_path || '').trim().slice(0, 300) } : {}),
     ...((it.business || it.impact_area) ? queueTagFields(it) : {}),   // Build Queue v4
   };
+}
+
+// ── Gemini Scout import (queue #255, Phase 1 of 2, Dec 19 2026) ───────────────────────────────────────────────────────────────────────────────
+// The daily Gemini Scout email carries a JSON block. An Apps Script reader (Phase 2, not built yet) posts it here; this route validates it with plain code
+// (NO AI call), files the ideas as PROPOSED rows through opsQueueScoutSubmit (its duplicate / overlap / already-built checks apply), caps new rows at 5 per
+// New York day, and is idempotent per email message id. Nothing it files can be approved: buildScoutQueueRow hardcodes Status proposed.
+const GEMINI_SCOUT_TRACKS = ['fees', 'replace', 'other', 'business'];
+const GEMINI_SCOUT_FITS = ['ADOPT', 'PLUG IN', 'PRIOR ART ONLY', 'SKIP', 'N/A'];
+const GEMINI_SCOUT_MAX_ITEMS = 8, GEMINI_SCOUT_DAILY_CAP = 5, GEMINI_SCOUT_STATE_KEY = 'gemini_scout_last_import', GEMINI_SCOUT_KEEP_IDS = 30;
+const GEMINI_SCOUT_RESTRICTED = /\b(a?gpl|lgpl|bsl|busl|sspl|elastic|commons clause|source[- ]available|proprietary|non-?commercial)\b/i;
+// PURE. Check the parsed block. Returns { ok:false, error } for a block that is not usable at all (loud 400), else { ok:true, items, refused, skipped_fit }:
+// items = those fit to file; refused = [{title, why}] named back to the caller (never dropped quietly); skipped_fit = Gemini's own SKIP verdicts.
+function geminiScoutValidate(raw) {
+  if (!Array.isArray(raw)) return { ok: false, error: 'items must be a list' };
+  if (!raw.length) return { ok: false, error: 'the email had a Scout block with no items' };
+  if (raw.length > GEMINI_SCOUT_MAX_ITEMS) return { ok: false, error: 'too many items (' + raw.length + '; at most ' + GEMINI_SCOUT_MAX_ITEMS + '), nothing was filed' };
+  const items = [], refused = [], skipped_fit = [];
+  for (const r of raw) {
+    const it = (r && typeof r === 'object' && !Array.isArray(r)) ? r : null;
+    const title = it && typeof it.title === 'string' ? it.title.trim().replace(/\s+/g, ' ').slice(0, 200) : '';
+    if (!it || !title) { refused.push({ title: title || '(no title)', why: 'no title' }); continue; }
+    const track = String(it.track || '').trim().toLowerCase();
+    if (GEMINI_SCOUT_TRACKS.indexOf(track) < 0) { refused.push({ title, why: 'unknown track "' + track.slice(0, 20) + '"' }); continue; }
+    const fit = String(it.fit || 'n/a').trim().toUpperCase().replace(/\s+/g, ' ');
+    if (GEMINI_SCOUT_FITS.indexOf(fit) < 0) { refused.push({ title, why: 'unknown fit "' + fit.slice(0, 20) + '"' }); continue; }
+    if (fit === 'SKIP') { skipped_fit.push({ title, why: 'Gemini marked it SKIP' }); continue; }
+    const license = String(it.license == null ? '' : it.license).trim().slice(0, 80);
+    if (track !== 'business' && fit !== 'N/A' && !license) { refused.push({ title, why: 'a repo item with no license' }); continue; }
+    const urls = (Array.isArray(it.source_urls) ? it.source_urls : []).filter(u => typeof u === 'string' && /^https?:\/\//i.test(u.trim())).map(u => u.trim().slice(0, 200)).slice(0, 4);
+    items.push({ title, status: String(it.status || '').toUpperCase() === 'UPDATED' ? 'UPDATED' : 'NEW', track, fit, license, last_commit: String(it.last_commit || '').trim().slice(0, 40),
+      problem: String(it.problem || '').trim(), impact: String(it.impact || '').trim(), effort: String(it.effort || '').trim().toLowerCase(), action: String(it.action || '').trim(), source_urls: urls,
+      requires_spend: it.requires_spend === true || String(it.requires_spend).toUpperCase() === 'TRUE', spend_note: String(it.spend_note || '').trim(), workaround: String(it.workaround || '').trim() });
+  }
+  return { ok: true, items, refused, skipped_fit };
+}
+// PURE. One validated item -> the item opsQueueScoutSubmit takes. Tag is ADOPT (repo) or idea (business), never COPY; a restricted license is written into the Problem text.
+function geminiScoutToQueueItem(it) {
+  const restricted = it.license && GEMINI_SCOUT_RESTRICTED.test(it.license);
+  const bits = [];
+  if (it.license) bits.push('License: ' + it.license + (restricted ? ' (RESTRICTED: plug in or prior art only, never copy code)' : ''));
+  if (it.last_commit) bits.push('last commit ' + it.last_commit);
+  if (it.fit && it.fit !== 'N/A') bits.push('Gemini fit: ' + it.fit);
+  const problem = ((it.status === 'UPDATED' ? 'UPDATED: ' : '') + it.problem + (bits.length ? ' [' + bits.join('; ') + ']' : '')).slice(0, 600);
+  const eff = { low: 'S', medium: 'M', high: 'L' }[it.effort] || '';
+  return { title: it.title, problem, impact: it.impact, effort: eff, tag: it.track === 'business' ? 'idea' : 'ADOPT', lens: 'Gemini Scout', requires_spend: it.requires_spend,
+    spend_note: it.spend_note, workaround: it.workaround, action: (it.action + (it.source_urls.length ? ' Sources: ' + it.source_urls.join(' ') : '')).trim() };
+}
+// PURE. The stored state is { date, filed, ids:[message ids], last:{...} }. Invalid JSON is an ERROR, never "empty" (an empty reading would lift the daily cap and re-import).
+function geminiScoutParseState(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return { state: { date: '', filed: 0, ids: [], last: null } };
+  let st; try { st = JSON.parse(s); } catch (e) { return { error: GEMINI_SCOUT_STATE_KEY + ' in Config is not valid JSON (' + String(e.message).slice(0, 80) + '). Fix or delete that Config row.' }; }
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return { error: GEMINI_SCOUT_STATE_KEY + ' in Config is not a JSON object. Fix or delete that Config row.' };
+  return { state: { date: String(st.date || ''), filed: Number(st.filed) || 0, ids: Array.isArray(st.ids) ? st.ids.map(String) : [], last: st.last || null } };
+}
+// POST /ops-queue/gemini-import { message_id, subject, date?, items } or { message_id, subject, error }. Admin secret or the Scheduler_Token.
+async function geminiScoutImport(env, body) {
+  body = body || {};
+  const mid = String(body.message_id == null ? '' : body.message_id).trim().slice(0, 200);
+  const subject = String(body.subject || '').trim().slice(0, 160);
+  if (!mid) return json({ ok: false, error: 'message_id required' }, 400);
+  let rows, parsed;
+  try { rows = await schedReadConfigRows(env, true); parsed = geminiScoutParseState(schedCell(rows, GEMINI_SCOUT_STATE_KEY)); }
+  catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: 'Gemini Scout import could not read Config: ' + String((e && e.message) || e).slice(0, 200) }); return json({ ok: false, error: 'could not read Config; nothing was filed' }, 503); }
+  if (parsed.error) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: parsed.error }); return json({ ok: false, error: parsed.error }, 409); }
+  const state = parsed.state, today = etDateString(new Date());
+  // The reader could not use the email (no block, bad JSON): record it by name so Brett sees which email, file nothing.
+  if (body.error) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: 'Gemini Scout email "' + (subject || mid) + '" could not be read: ' + String(body.error).slice(0, 300) });
+    return json({ ok: true, failure_recorded: true, message_id: mid, queued: 0 });
+  }
+  if (state.ids.indexOf(mid) >= 0) return json(Object.assign({ ok: true, repeat: true, message_id: mid, queued: 0 }, state.last ? { stored_result: state.last } : {}));   // same email again: nothing filed
+  const v = geminiScoutValidate(body.items);
+  if (!v.ok) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: 'Gemini Scout email "' + (subject || mid) + '" was not filed: ' + v.error }); return json({ ok: false, error: v.error }, 400); }
+  const filedToday = state.date === today ? state.filed : 0;
+  const room = Math.max(0, GEMINI_SCOUT_DAILY_CAP - filedToday);
+  const toFile = v.items.slice(0, room), over_cap = v.items.slice(room).map(i => ({ title: i.title, why: 'daily cap of ' + GEMINI_SCOUT_DAILY_CAP + ' new rows reached' }));
+  let result = { queued: 0, skipped_duplicates: [], flagged_overlaps: [] };
+  if (toFile.length) {
+    const res = await opsQueueScoutSubmit(env, { items: toFile.map(geminiScoutToQueueItem), review_ts: new Date().toISOString() });
+    let out = null; try { out = await res.clone().json(); } catch (e) { out = null; }
+    if (!res || res.status >= 400 || !out) {
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: 'Gemini Scout email "' + (subject || mid) + '": filing the rows failed (' + ((out && out.error) || ('HTTP ' + (res && res.status))) + '); nothing was marked as imported' });
+      return json({ ok: false, error: 'filing the rows failed: ' + String((out && out.error) || ('HTTP ' + (res && res.status))).slice(0, 200) }, 502);
+    }
+    result = { queued: Number(out.queued) || 0, skipped_duplicates: out.skipped_duplicates || [], flagged_overlaps: out.flagged_overlaps || [] };
+  }
+  result.refused = v.refused; result.skipped_fit = v.skipped_fit; result.over_cap = over_cap;
+  const next = { date: today, filed: filedToday + result.queued, ids: state.ids.concat([mid]).slice(-GEMINI_SCOUT_KEEP_IDS), last: Object.assign({ message_id: mid, subject, at: new Date().toISOString() }, result) };
+  // The state write is verified by reading it back: a save that did not land would let the same email file its rows twice.
+  let saved = false, saveErr = '';
+  try {
+    const w = await setConfigKey(env, { key: GEMINI_SCOUT_STATE_KEY, value: JSON.stringify(next) });
+    if (w && w.status >= 400) saveErr = 'HTTP ' + w.status;
+    else { const back = geminiScoutParseState(schedCell(await schedReadConfigRows(env, true), GEMINI_SCOUT_STATE_KEY)); saved = !!back.state && back.state.ids.indexOf(mid) >= 0; if (!saved) saveErr = 'the saved value did not read back'; }
+  } catch (e) { saveErr = String((e && e.message) || e).slice(0, 160); }
+  if (!saved) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P1', message: 'Gemini Scout email "' + (subject || mid) + '" was filed (' + result.queued + ' rows) but its record could not be saved (' + saveErr + '); the same email may file again, the duplicate check will skip most of it' });
+    return json(Object.assign({ ok: false, error: 'rows were filed but the import record could not be saved: ' + saveErr }, result), 500);
+  }
+  return json(Object.assign({ ok: true, repeat: false, message_id: mid }, result));
 }
 
 // PURE — Queue v3 (C): the row for an open PR that has no queue row yet. Hardcoded like buildScoutQueueRow: stage pr_open (Status done + Build_State pr_open, the
