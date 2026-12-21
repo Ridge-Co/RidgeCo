@@ -24134,6 +24134,7 @@ async function releaseMessageQueue(env, body) {
     if (!sendOk) { await updateMessageQueueRow(env, id, { Gate_Snapshot: gateSnapshot }); results.push({ id, sent: false, gate_snapshot: gateSnapshot }); continue; }
     const deliverTo = testMode ? testRecipient : row.Recipient_Phone;
     const _r = await mqSendQueuedRow(env, row, deliverTo, { Gate_Snapshot: gateSnapshot });
+    if (_r.skipped) { results.push({ id, sent: false, skipped: _r.skipped, gate_snapshot: gateSnapshot }); continue; }
     results.push(Object.assign({ id, sent: _r.sent, gate_snapshot: gateSnapshot }, _r.claim_failed ? { error: _r.outcome.reason } : {}, !_r.sent && _r.outcome.errorCode ? { error_code: _r.outcome.errorCode, error_reason: _r.outcome.reason } : {}));
   }
   return json({ ok: true, results });
