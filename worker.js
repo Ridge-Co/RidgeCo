@@ -48378,7 +48378,7 @@ async function deliveryEmailIntake(env, body) {
     property_matched: false, property_id: '', unit_id: '', tenant_id: '', wo_id: '', wo_created: false,
     brett_sms_sent: null, sms_status: '', tenant_sms: 'off', tenant_sms_detail: '',
     calendar: { action: 'none' }, calendar_status: 'none', calendar_event_id: '', telemetry_ok: true, needs_attention: false, warnings, dry_run: dry,
-  }, over), 200);
+  }, verdictInfo, over), 200);
   try {
     // Loud Config read (fetchConfig swallows errors and would silently fall back to defaults).
     try { cfg = configFromValues((await sheetsRequest(env, 'GET', '/values/Config')).values); }
