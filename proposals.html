@@ -749,15 +749,21 @@ function item(x){
     +'<label class="pick"><input type="checkbox" class="bulk"'+(BULK.has(String(x.ID))?' checked':'')+' aria-label="Select item '+h(x.ID)+'"></label>'
     +'<div class="imain"><button type="button" class="ctitle" data-act="open" aria-expanded="'+(open?'true':'false')+'"><span class="impact">'+lead+h(pi||title)+'</span>'+howLine(x)
     +'<span class="isub">#'+h(x.ID)+(pi?'<span class="ttl"> · '+h(title)+'</span>':'')+'</span></button>'
-    +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x)+'</div>'
+    +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x)+clearExtras(x)+'</div>'
     +(btn?'<div class="iact">'+btn+'</div>':'')
     +(open?detail(x,true):'')
     +'</article>';
 }
-function group(key,title,sub,list,emptyMsg,total,tail){
+// v4: on the card itself for Clear these items: what is blocked, the steps with tick boxes, and (Details stay collapsed) nothing else.
+function clearExtras(x){
+  if(needsGroup(x)!=='clear'||x._kind==='plan') return '';
+  const why=String(x.Blocked_Reason||x.Held_Note||'').trim();
+  return (why?'<p class="blk"><b>'+(x._stage==='blocked'?'Blocked by:':'What is left:')+'</b> '+h(why)+'</p>':'')+stepsHtml(x)+stepsDoneLine(x);
+}
+function group(key,title,sub,list,emptyMsg,total,tail,head){
   return '<section class="grp" data-g="'+key+'" aria-label="'+h(title)+'"><div class="colhead"><h2>'+h(title)+'</h2><span class="count">'+(total===undefined?list.length:total)+'</span></div>'
-    +(sub?'<p class="gsub">'+h(sub)+'</p>':'')
-    +'<div class="list">'+(list.length?list.map(item).join(''):'<div class="empty">'+h(emptyMsg||'Nothing here.')+'</div>')+'</div>'+(tail||'')+'</section>';
+    +(sub?'<p class="gsub">'+h(sub)+'</p>':'')+(head||'')
+    +(list.length?grouped(key,list):'<div class="list"><div class="empty">'+h(emptyMsg||'Nothing here.')+'</div></div>')+(tail||'')+'</section>';
 }
 function weekPanel(row){
   let html='';
