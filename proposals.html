@@ -810,10 +810,19 @@ function render(){
     const list=shownCards.concat(sortRows(shown,'any'));
     main=group('matches','Matching items','Every stage is searched while a filter is on. Clear the filters to go back to the tabs.',list.slice(0,SEARCH_CAP),'Nothing matches the filters.',list.length,list.length>SEARCH_CAP?'<div class="sub">Showing the first '+SEARCH_CAP+'. Narrow the search to see the rest.</div>':'');
   } else if(TAB==='needs'){
-    const by={merge:[],turnon:[],decide:[],approve:[]};
+    const by={clear:[],merge:[],decide:[],approve:[]};
     shown.forEach(function(x){ const g=needsGroup(x); if(g) by[g].push(x); });
     NEED_GROUPS.forEach(function(g){
-      let list=sortRows(by[g[0]],g[0]), tail='';
+      let list=sortRows(by[g[0]],g[0]), tail='', head='';
+      if(g[0]==='clear'){
+        list=shownCards.concat(list);
+        if(CARDS_ERR) head='<div class="banner"><span>Decision cards could not be loaded: '+h(CARDS_ERR)+'</span><button type="button" class="btn" data-act="reload">Try again</button></div>';
+        else if(CARDS_META&&CARDS_META.mirror_missing) head='<div class="banner info"><span>Decision cards are not on this page yet: the hourly merge helper copies them here.</span></div>';
+        else if(CARDS_META&&CARDS_META.stale_mirror) head='<div class="banner info"><span>Decision cards were last copied here '+h(String(CARDS_META.mirrored_at||'').replace('T',' ').slice(0,16))+' UTC, over 3 hours ago, so one may already be answered.</span></div>';
+        if(!list.length&&!head) return;
+        main+=group('clear',g[1],g[2],list,'Nothing to clear.',list.length,'',head);
+        return;
+      }
       if(g[0]==='approve'&&list.length>APPROVE_PEEK){ tail='<div class="row"><button type="button" class="btn" data-act="gotab" data-v="proposals">See all '+list.length+' in Proposals</button></div>'; list=list.slice(0,APPROVE_PEEK); }
       if(by[g[0]].length) main+=group(g[0],g[1],g[2],list,'',by[g[0]].length,tail);
     });
