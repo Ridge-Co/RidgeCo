@@ -1160,6 +1160,7 @@ load();
     if (el && (el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT') && el.value) return true;
     if (Date.now() - lastEdit < 20*60*1000) return true;
     if (document.getElementById('modal') && document.getElementById('modal').style.display==='block') return true;
+    if (document.getElementById('mconfirm') && document.getElementById('mconfirm').style.display==='block') return true;
     if (BULK.size) return true;
     return false;
   }
