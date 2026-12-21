@@ -30623,6 +30623,28 @@ async function opsQueueSync(env, body, opts) {
       if (/HTTP (403|429)/.test(_msg)) rateLimited.push({ id: r.ID, error: _msg }); else errors.push({ id: r.ID, error: _msg });
     }
   }
+  // Build Queue v4 (Dec 21 2026): an open PR into main that no queue row knows about gets a Kind=pr row (stage pr_open, not checked, never approved),
+  // so nothing waiting on Brett is invisible (#799 had no row). Only when the caller asks (opts.orphans: the page's sync and the scheduler tick, the
+  // tick at most once an hour). Uses the page's own GitHub list when it came with base branches; otherwise one Worker read. Never on a TEST- sync.
+  const filedOrphans = [];
+  const _orphanDue = !_pref && !!(opts && opts.orphans === true) && (!opts.tick || new Date(_nowMs).getUTCMinutes() < 15);
+  if (_orphanDue) {
+    try {
+      let openPrs = (supplied.length && supplied.every(p => p.base !== undefined)) ? supplied.filter(p => p.state === 'open') : null;
+      if (!openPrs) { ghTried++; openPrs = await ghPublicJson('/pulls?state=open&base=main&per_page=100', env); }
+      const orphans = queueOrphanPrItems(Array.isArray(openPrs) ? openPrs : [], rows).slice(0, 10);
+      const _oNow = new Date().toISOString();
+      for (const it of orphans) {
+        const res = await addRow(env, OPS_QUEUE_TAB, buildPrQueueRow(it, _oNow, _oNow));
+        if (res && typeof res.status === 'number' && res.status >= 400) throw new Error('the queue row for open PR #' + it.pr_number + ' could not be saved (HTTP ' + res.status + ')');
+        filedOrphans.push(Number(it.pr_number));
+        rows.push({ ID: 'orphan-' + it.pr_number, PR_Number: String(it.pr_number) });
+      }
+    } catch (e) {
+      const _m = String((e && e.message) || e);
+      if (/HTTP (403|429)/.test(_m)) rateLimited.push({ id: 'orphan_prs', error: _m }); else errors.push({ id: 'orphan_prs', error: 'filing open PRs that have no queue row: ' + _m });
+    }
+  }
   // Nov 19 2026: GitHub REJECTED the Hub's token (HTTP 401). ghPublicJson already carried on without it, so the pass worked; this files the ONE calm P2 that
   // says so and shows what the Worker holds (never the value). The row is capped at 400 characters by the ledger, so the diagnosis comes first and the fix last.
   if (_ghTok.pending) {
