@@ -31,6 +31,9 @@ wrong line. Also fixed: new page with an old Worker (Hub copy blanked after Mark
 Re-check of the fixes found one more loss (choosing "Other", being asked for a note, then adding it dropped the reason) and four smaller ones; all fixed and tested as
 two-step flows. An old cached page that would take away a saved tick now gets a "reload" message; everything else it sent is saved.
 
+Final independent check: PASS at 977035b. After it, one line was added (an old page replacing a saved note is now recorded too), covered by a unit test.
+Staging: tested on TEST jobs WO-1221 and WO-1222 (deploys 21:50, 22:14 and 22:21 UTC): older Hub page kept the vendor's line, matching items, "Other" without a note, bad page copy.
+
 ## Pre-build gate
 Shapes: `record` `list` `endpoint` `write` `role` `ui`. B1 Y, B5 Y (removed lines named in the audit row), B15 Y, B17 Y (two lines with the same words keep their own
 state), B18 Y (refusals are per line), B25 Y (session role only), B26 Y, B32 Y, C3 to C5 Y, C7 Y (money keys stripped and reported), C9 GATED, C11 Y (old lines

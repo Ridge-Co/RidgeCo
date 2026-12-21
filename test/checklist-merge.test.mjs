@@ -111,6 +111,7 @@ test('R6 an old page never takes a saved tick away, but can still change its own
   const r = old([L('A', { done: true }), L('B')], [L('A', { code: 'parts' }), L('B', { done: true })]);
   assert.equal(r.stale, true); assert.equal(r.refused.length, 1); assert.deepEqual(r.lines.map(l => l.done), [true, true], 'the rest is saved');
   const n = old([L('A', { code: 'parts' })], [L('A', { code: 'parts', why: 'valve' })]); assert.equal(n.lines[0].why, 'valve'); assert.ok(!n.stale && !n.conflicts.length);
+  assert.equal(old([L('A', { code: 'parts', why: 'new' })], [L('A', { code: 'parts', why: 'old' })]).conflicts[0].was, 'parts: new');
   const c = old([L('A', { code: 'parts' })], [L('A', { code: 'access' })]); assert.equal(c.lines[0].code, 'access'); assert.equal(c.conflicts.length, 1);
   assert.equal(old([L('A', { code: 'parts' })], [L('A', { done: true })]).conflicts.length, 1);
 });

@@ -15146,7 +15146,7 @@ function mergeChecklist({ current, base, incoming, changes, role, mode }) {
       if (!inc.code || (inc.code === l.code && inc.why === l.why)) return;
       // A saved tick is never taken away by an old page: that line is left alone, the rest is saved, and the page is told to reload.
       if (l.done) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.stale }); out.stale = true; return; }
-      if (l.code && l.code !== inc.code) out.conflicts.push({ id: l.id, t: l.t, was: said(l) });
+      if (l.code && (l.code !== inc.code || l.why)) out.conflicts.push({ id: l.id, t: l.t, was: said(l) });
       if (!codes.includes(inc.code)) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
       if (inc.code === 'other' && !inc.why) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
       l.code = inc.code; l.why = inc.why.slice(0, CHECKLIST_MAX_WHY);
