@@ -3,7 +3,7 @@
  "head_ref": "feat/build-queue-v4-worker",
  "base_ref": "main",
  "base_sha": "8ddabdab7119238241c297af1882142bfbed7853",
- "head_sha": "0f5a9bb833198d66fa3279c4e795d66fe97b2bfb",
+ "head_sha": "7256f56117685bf568055110f7744a750ec75a6f",
  "merge_base": "8ddabdab7119238241c297af1882142bfbed7853",
  "files": [
   {
@@ -135,8 +135,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31562,
-      31590
+      31568,
+      31596
      ]
     },
     {
@@ -153,8 +153,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31639,
-      31683
+      31645,
+      31689
      ]
     },
     {
@@ -162,8 +162,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31593,
-      31605
+      31599,
+      31611
      ]
     },
     {
@@ -180,8 +180,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31550,
-      31558
+      31556,
+      31564
      ]
     },
     {
@@ -199,7 +199,7 @@
      "old_lines": null,
      "new_lines": [
       31504,
-      31547
+      31553
      ]
     },
     {
@@ -207,8 +207,8 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      31608,
-      31635
+      31614,
+      31641
      ]
     },
     {
@@ -228,8 +228,8 @@
       39899
      ],
      "new_lines": [
-      39725,
-      40463
+      39731,
+      40469
      ],
      "large": true,
      "windows": [
@@ -240,8 +240,8 @@
       },
       {
        "side": "new",
-       "start": 39761,
-       "end": 39763
+       "start": 39767,
+       "end": 39769
       }
      ]
     },
@@ -481,8 +481,8 @@
       31244
      ],
      "new_lines": [
-      31801,
-      31805
+      31807,
+      31811
      ]
     },
     {
@@ -546,5 +546,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-21T18:36:24.293Z"
+ "built_at": "2026-12-21T18:41:27.324Z"
 }
