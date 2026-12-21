@@ -95,6 +95,25 @@ test('conflict: the last writer wins on that line and it is listed', () => {
   assert.equal(r.lines[0].code, 'access'); assert.equal(r.conflicts.length, 1);
 });
 
+// Independent review, Dec 21 2026: each of these failed on the first version.
+test('R1 a new job keeps a long list or a long line whole', () => {
+  assert.equal(JSON.parse(H.checklistForNew(JSON.stringify(Array.from({ length: 130 }, (_, i) => ({ t: 'i' + i }))))).length, 130);
+  const r = JSON.parse(H.checklistForNew([{ t: 'ok' }, { t: 'x'.repeat(700), laborCost: 4 }])); assert.equal(r.length, 2); assert.equal(r[1].t.length, 700); assert.equal(r[1].laborCost, undefined);
+});
+test('R3 same words twice, no ids yet: the tick or reason lands on the right one', () => {
+  const cur = [L('Replace bulb', { done: true }), L('Replace bulb')];
+  assert.deepEqual(vend(cur, [{ id: '', t: 'Replace bulb', n: 1, done: true }], cur).lines.map(l => l.done), [true, true]);
+  assert.deepEqual(vend([L('B'), L('B')], [{ t: 'B', n: 1, code: 'parts' }]).lines.map(l => l.code), ['', 'parts']);
+  assert.equal(vend([L('B')], [{ t: 'B', n: 1, done: true }]).refused.length, 1, 'the second one was removed: refused, never put on the first');
+});
+test('R6 an old page that contradicts what is saved is told to reload; nothing is saved', () => {
+  const old = (c, i) => H.mergeChecklist({ current: P(c), incoming: P(i), role: 'vendor' });
+  for (const r of [old([L('A', { done: true })], [L('A', { code: 'parts' })]), old([L('A', { code: 'access', why: 'new' })], [L('A', { code: 'parts', why: 'old' })])]) { assert.equal(r.http, 409); assert.match(r.error, /Reload.*Recargue/); }
+});
+test('R9 money keys written as laborCost or unitPrice are stripped too', () => {
+  assert.deepEqual(admin([], [], [L('A', { laborCost: 1, unitPrice: 2, separate: 3 })]).money_keys.sort(), ['laborCost', 'unitPrice']);
+});
+
 // ── saveChecklist over stubbed Sheets ──
 function world({ checklist, failRead, failConfirm, keep = true, missing }) {
   const w = { cell: checklist, reports: [], soft: [], audits: [], writes: 0, reads: 0 };
@@ -126,6 +145,9 @@ test('17 forced failures: never a success, always reported', async () => {
   w = world({ checklist: one }); r = await w.save({ mode: 'structure', checklist: '{nope' }); assert.equal(r.status, 400); assert.equal(w.writes, 0);
   w = world({ checklist: one, failConfirm: true }); r = await w.save({ mode: 'resolve_open' }); assert.equal(r.status, 200); assert.match(r.body.warnings[0], /not confirmed/); assert.equal(w.soft.length, 1);
 });
+test('R8 an unreadable page copy is refused, not treated as "nothing changed since"', async () => {
+  const w = world({ checklist: one }), r = await w.save({ mode: 'structure', checklist: '[]', base_checklist: '{bad' }); assert.equal(r.status, 400); assert.equal(w.cell, one);
+});
 test('save: a missing list is refused, never read as "delete everything"', async () => {
   const w = world({ checklist: one }), r = await w.save({ mode: 'structure' }); assert.equal(r.status, 400); assert.equal(w.cell, one);
 });
@@ -141,7 +163,7 @@ test('reason lists match in the Worker, both vendor pages and the Hub', () => {
 test('pages always send the full list too, so a Worker that is not updated yet never blanks it', () => {
   assert.match(vendor, /mode: 'progress', changes: changes, checklist: checklistState\(idx\)/);
   assert.match(wo, /mode:'progress',changes:ch,checklist:CL,/);
-  assert.match(hub, /mode:'resolve_open', checklist:JSON\.stringify\(/); assert.match(hub, /mode:'structure', checklist:checklistVal, base_checklist:_ewoBase/);
+  assert.match(hub, /mode:'resolve_open', checklist:sentList/); assert.match(hub, /w\.Checklist=typeof res\.checklist==='string'\?res\.checklist:sentList/); assert.match(wo, /typeof res\.checklist!=='string'/); assert.match(hub, /mode:'structure', checklist:checklistVal, base_checklist:_ewoBase/);
 });
 test('Hub checklistFromText keeps every key, and duplicate lines keep their own state', () => {
   const f = new Function(grab(hub, 'function checklistFromText(') + 'return checklistFromText;')();

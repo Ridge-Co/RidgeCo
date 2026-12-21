@@ -500,6 +500,7 @@ var ES_EXTRA = {
 "Needs an estimate first": "Necesita un estimado primero",
 "Couldn't access / blocked": "No pude entrar / bloqueado",
 "Ran out of time": "Se acabó el tiempo",
+"The status was saved, but the checklist was not:": "El estado se guardó, pero la lista no:",
 "Could not save the checklist. Try again.": "No se pudo guardar la lista. Intente de nuevo.",
 "Other (write a note)": "Otro (escriba una nota)",
 "Write a note when you pick \"Other\".": "Escriba una nota cuando elija \"Otro\".",
