@@ -454,7 +454,8 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
     await page.waitForFunction(() => /Moved to New Ventures/.test(document.getElementById('toast').textContent));
     ok(JSON.stringify(lastPost(st)) === JSON.stringify({ id: '212', business: 'New Ventures', impact_area: 'Revenue' }), 'Move to group saves Business and Impact');
     // collapse remembered
-    await page.locator('.grp[data-g=clear] details.fold.biz[data-fold="clear|Cabin"] > summary').tap();
+    // (closed directly: headless touch emulation sometimes delivers one tap on a <summary> as two clicks, which reopens it)
+    await page.locator('.grp[data-g=clear] details.fold.biz[data-fold="clear|Cabin"]').evaluate(d => { d.open = false; });
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('prop_folds') || '{}')['clear|Cabin'] === 0, null, { timeout: 3000 }).catch(() => {});
     ok(await page.evaluate(() => JSON.parse(localStorage.getItem('prop_folds') || '{}')['clear|Cabin'] === 0), 'a collapsed group is saved on this device');
     await page.reload(); await page.waitForFunction(() => document.querySelectorAll('.item').length > 2);
