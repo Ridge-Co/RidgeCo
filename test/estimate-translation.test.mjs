@@ -31,8 +31,8 @@ globalThis.fetch = async (url, init) => {
   return { json: async () => ({ content: [{ text: JSON.stringify(arr.map(t => DICT[t] || t)) }] }) };
 };
 const H = new Function(
-  aiCreditGuardPrelude() + ['plausiblyNonEnglish', 'englishOnly', 'translateBatchToEnglish', 'estimateEnglishFields', 'estimateLinesEnglish', 'vendorWantsSpanish', 'estimateLineItemsCanonical', 'findRecentDuplicate', 'scopeItemsFromEstimate', 'isTrueish', 'laborEntryText', 'looksLikeAccessDetail', 'sanitizeCustomerText', 'parseChecklistItems', 'clPastTense', 'checklistItemPastTense', 'workDoneFromChecklist', 'workDoneBlock', 'hubVisitLaborLines', 'buildLaborDescription', 'buildInvoiceLines', 'invoiceInputsEnglish'].map(grab).join('\n') +
-  '\nreturn { plausiblyNonEnglish, englishOnly, translateBatchToEnglish, estimateEnglishFields, estimateLinesEnglish, vendorWantsSpanish, estimateLineItemsCanonical, findRecentDuplicate, scopeItemsFromEstimate, buildLaborDescription, buildInvoiceLines, invoiceInputsEnglish };'
+  aiCreditGuardPrelude() + ['plausiblyNonEnglish', 'englishOnly', 'translateBatchToEnglish', 'estimateEnglishFields', 'estimateLinesEnglish', 'vendorWantsSpanish', 'estimateLineItemsCanonical', 'findRecentDuplicate', 'scopeItemsFromEstimate', 'isTrueish', 'laborEntryText', 'looksLikeAccessDetail', 'sanitizeCustomerText', 'parseChecklistItems', 'clPastTense', 'checklistItemPastTense', 'workDoneFromChecklist', 'workDoneBlock', 'hubVisitLaborLines', 'buildLaborDescription', 'buildInvoiceLines', 'englishForInvoiceTexts', 'tagSpanishEnglish', 'vendorOriginalText', 'invoiceInputsEnglish'].map(grab).join('\n') +
+  '\nreturn { plausiblyNonEnglish, englishOnly, translateBatchToEnglish, estimateEnglishFields, estimateLinesEnglish, vendorWantsSpanish, estimateLineItemsCanonical, findRecentDuplicate, scopeItemsFromEstimate, buildLaborDescription, buildInvoiceLines, invoiceInputsEnglish, englishForInvoiceTexts };'
 )();
 const env = { ANTHROPIC_API_KEY: 'k' };
 let curFetchTab = async () => []; globalThis.fetchTab = (e, t) => curFetchTab(e, t);   // findRecentDuplicate reads the global
@@ -226,7 +226,7 @@ const EST = { ID: '77', WO_ID: '1222', Version: '2', Line_Items: JSON.stringify(
   ok(en.billRow.Invoice_Description === 'Paint the living room' && en.timeEntries[0].Invoice_Description === 'Replace the sink' && en.timeEntries[1].Invoice_Description === 'Replaced outlet', 'invoiceInputsEnglish: Spanish free text becomes English, English untouched');
   ok(bill.Invoice_Description === 'Pintar la sala' && ents[0].Invoice_Description === 'Cambiar el lavabo', 'originals in the Sheet rows are never mutated (in-memory only)');
   ok(calls.length === 1, 'one batched call for the whole invoice');
-  mode = 'throw';
+  mode = 'throw'; H.englishForInvoiceTexts._cache = null;   // Dec 20 2026: the per-isolate cache would otherwise answer from the run above
   const fail = await H.invoiceInputsEnglish(env, bill, ents);
   ok(fail.billRow.Invoice_Description === 'Pintar la sala', 'failure fails open to the original');
   const callSites = src.match(/await invoiceInputsEnglish\(env,/g) || [];
