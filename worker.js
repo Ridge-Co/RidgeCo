@@ -29441,6 +29441,7 @@ async function opsQueueRead(env, url) {
   // whether it is stuck (building over 24h, PR open over 72h) and the hours since its stage last changed. Nothing is written here.
   const _qNow = Date.now();
   rows.forEach(r => { const si = queueStuckInfo(r, _qNow); r.stage = si.stage; r.stuck = si.stuck; r.stage_hours = si.hours; r.risk_checked = false; });
+  const _allRows = rows;   // Build Queue v4: chain hints look at every open PR, even when the answer is filtered (queueChainHints, only on the two reads that use it)
   // Queue v3 (C): ?merge_requested=1 is the merge helper's hourly look: ONLY rows Brett has tapped Merge on, oldest tap first, a few fields each (small on purpose).
   const _mergeOnly = !!(url && url.searchParams && url.searchParams.get('merge_requested') === '1');
   if (_mergeOnly) rows = rows.filter(r => String(r.Merge_Requested_At || '').trim()).sort((a, b) => String(a.Merge_Requested_At).localeCompare(String(b.Merge_Requested_At)));
