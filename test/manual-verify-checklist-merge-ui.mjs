@@ -51,6 +51,11 @@ for (const [w, h] of [[412, 915], [1366, 768]]) for (const lang of ['en', 'es'])
   // review R7: one line missing its note does not hold back the others
   set([L('La', 'A'), L('Lb', 'B')]); await mount(); await page.locator('#zz .clbox').first().check(); await page.locator('#zz select').nth(1).selectOption('other'); await page.locator(btn).click(); await page.waitForTimeout(250);
   ok(get()[0].done && get()[1].code === '' && /note|nota/i.test(await msg()), 'the other ticks still save, and the note is asked for', await msg());
+  await page.locator('#zz input[type=text]').nth(1).fill('dog'); await page.locator(btn).click(); await page.waitForTimeout(250);
+  ok(get()[1].code === 'other' && get()[1].why === 'dog' && await page.locator('#zz select').nth(1).inputValue() === 'other', 'then adding the note saves "Other" with it', get());
+  set([L('La', 'A'), L('Lb', 'B')]); await mount(); await page.locator('#zz select').nth(1).selectOption('parts'); await page.locator('#zz input[type=text]').nth(1).fill('n'.repeat(310)); await page.locator(btn).click(); await page.waitForTimeout(250);
+  await page.locator('#zz input[type=text]').nth(1).fill('short'); await page.locator(btn).click(); await page.waitForTimeout(250);
+  ok(get()[1].code === 'parts' && get()[1].why === 'short', 'a refused note can be shortened and saved, reason kept', get());
   // new page, Worker not updated yet
   oldWorker = true; set([L('La', 'A'), L('Lb', 'B')]); await mount(); await page.locator('#zz .clbox').first().check(); await page.locator(btn).click(); await page.waitForTimeout(250); oldWorker = false;
   ok(get().length === 2 && get()[0].done, 'new page with the old Worker: list intact, tick saved', get());
@@ -63,6 +68,10 @@ for (const [w, h] of [[412, 915], [1366, 768]]) for (const lang of ['en', 'es'])
   ok(get()[0].done && get()[1].inv === false && await page.locator('#cl-msg.ok').count() === 1, 'share link: tick saved, other keys kept', await page.locator('#cl-msg').innerText());
   slow = 400; await page.locator('#zz button').click(); await page.waitForTimeout(60); await page.locator('#zz .clbox').nth(1).check(); await page.waitForTimeout(1300); slow = 0;
   ok(get()[1].done === true, 'share link: a tick made during a save is saved too', get());
+  await page.locator('#zz .clbox').nth(1).uncheck(); await page.locator('#zz select').nth(1).selectOption('other'); await page.locator('#zz .clbox').first().uncheck(); await page.locator('#zz button').click(); await page.waitForTimeout(250);
+  await page.locator('#zz input[type=text]').nth(1).fill('dog'); await page.locator('#zz button').click(); await page.waitForTimeout(250);
+  ok(get()[0].done === false && get()[1].code === 'other' && get()[1].why === 'dog', 'share link: "Other", then the note, both saved', get());
+  await page.locator('#zz .clbox').first().check();
   oldWorker = true; await page.locator('#zz .clbox').first().uncheck(); await page.locator('#zz button').click(); await page.waitForTimeout(250); oldWorker = false;
   ok(await page.locator('#cl-msg.ok').count() === 1 && get().length === 2, 'share link with the old Worker: saved, no false "reload"', await page.locator('#cl-msg').innerText());
   ok(!errs.length, 'no page errors', errs); await page.close();

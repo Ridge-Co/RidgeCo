@@ -106,9 +106,21 @@ test('R3 same words twice, no ids yet: the tick or reason lands on the right one
   assert.deepEqual(vend([L('B'), L('B')], [{ t: 'B', n: 1, code: 'parts' }]).lines.map(l => l.code), ['', 'parts']);
   assert.equal(vend([L('B')], [{ t: 'B', n: 1, done: true }]).refused.length, 1, 'the second one was removed: refused, never put on the first');
 });
-test('R6 an old page that contradicts what is saved is told to reload; nothing is saved', () => {
+test('R6 an old page never takes a saved tick away, but can still change its own reason or note', () => {
   const old = (c, i) => H.mergeChecklist({ current: P(c), incoming: P(i), role: 'vendor' });
-  for (const r of [old([L('A', { done: true })], [L('A', { code: 'parts' })]), old([L('A', { code: 'access', why: 'new' })], [L('A', { code: 'parts', why: 'old' })])]) { assert.equal(r.http, 409); assert.match(r.error, /Reload.*Recargue/); }
+  const r = old([L('A', { done: true }), L('B')], [L('A', { code: 'parts' }), L('B', { done: true })]);
+  assert.equal(r.stale, true); assert.equal(r.refused.length, 1); assert.deepEqual(r.lines.map(l => l.done), [true, true], 'the rest is saved');
+  const n = old([L('A', { code: 'parts' })], [L('A', { code: 'parts', why: 'valve' })]); assert.equal(n.lines[0].why, 'valve'); assert.ok(!n.stale && !n.conflicts.length);
+  const c = old([L('A', { code: 'parts' })], [L('A', { code: 'access' })]); assert.equal(c.lines[0].code, 'access'); assert.equal(c.conflicts.length, 1);
+  assert.equal(old([L('A', { code: 'parts' })], [L('A', { done: true })]).conflicts.length, 1);
+});
+test('R6b that old page gets a 409 with a reload message, after the rest was saved', async () => {
+  const w = world({ checklist: JSON.stringify([L('A', { id: 'La', done: true }), L('B', { id: 'Lb' })]) });
+  const r = await w.save({ checklist: [L('A', { code: 'parts' }), L('B', { done: true })] }, 'vendor');
+  assert.equal(r.status, 409); assert.match(r.body.error, /Reload.*Recargue/); assert.deepEqual(JSON.parse(w.cell).map(l => l.done), [true, true]);
+});
+test('R3b one of two matching lines was removed: refused, never put on the survivor', () => {
+  const r = vend([L('B')], [{ t: 'B', n: 0, done: true }], [L('B'), L('B')]); assert.equal(r.refused.length, 1); assert.equal(r.lines[0].done, false);
 });
 test('R9 money keys written as laborCost or unitPrice are stripped too', () => {
   assert.deepEqual(admin([], [], [L('A', { laborCost: 1, unitPrice: 2, separate: 3 })]).money_keys.sort(), ['laborCost', 'unitPrice']);
