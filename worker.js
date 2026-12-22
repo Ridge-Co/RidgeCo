@@ -29179,7 +29179,8 @@ function computeTelemetryMetrics(rows) {
     m.success_rate  = m._sk ? +(m._st / m._sk).toFixed(3) : null;
     m.avg_latency_ms = m._ln ? Math.round(m._ls / m._ln) : null;
     m.cost_total = +m._cost.toFixed(6);
-    delete m._sk; delete m._st; delete m._ls; delete m._ln; delete m._cost;
+    if (m.fail > 0) { m.by_what = m._bw; m.recent_failures = m._rf; }
+    delete m._sk; delete m._st; delete m._ls; delete m._ln; delete m._cost; delete m._rf; delete m._bw;
   }
   return {
     total: rows.length, bySource, byJob,
