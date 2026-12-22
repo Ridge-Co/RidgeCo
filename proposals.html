@@ -116,6 +116,34 @@
   .tokbar{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0;width:min(100%,520px)}
   .tokbar input{width:100%;margin:6px 0}
 
+  /* Build Queue v4 (Dec 21 2026): "Clear these" cards, step checklists, Business > Impact groups. */
+  .steps{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
+  .stp{display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fbfcfd;font-size:15px;cursor:pointer}
+  .stp input{width:22px;height:22px;margin:1px 0 0;flex:none;accent-color:var(--green)}
+  .stp.done{background:var(--greenbg);border-color:#b5dcc4}
+  .stp.done .stxt{text-decoration:line-through;text-decoration-color:rgba(15,107,54,.5)}
+  .stp .chk{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+  .stp .reopen{display:block;font-size:13px;font-weight:700;color:var(--red);margin-top:2px}
+  .blk{font-size:15px;margin:6px 0 0;overflow-wrap:anywhere}
+  .item.dcard{border-left:5px solid var(--blue)}
+  .item.dcard.cls-c{border-left-color:var(--red)}
+  .confirmrow{display:none;margin-top:6px}.confirmrow.on{display:flex}
+  .moreinfo{display:none;margin-top:6px}.moreinfo.on{display:flex}
+  .moreinfo input{flex:1 1 200px;min-width:0}
+  details.fold{margin:0 0 8px}
+  details.fold>summary{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:44px;padding:6px 8px;border-radius:8px;list-style:none}
+  details.fold>summary::-webkit-details-marker{display:none}
+  details.fold>summary::before{content:'\25B8';font-size:15px;color:var(--muted);transition:transform .15s}
+  details.fold[open]>summary::before{transform:rotate(90deg)}
+  details.fold.biz>summary{background:var(--colbg);font-size:16px;font-weight:800}
+  details.fold.imp>summary{font-size:15px;font-weight:700;color:var(--muted)}
+  details.fold.imp{margin-left:clamp(4px,1.2vw,14px)}
+  details.fold>.list{margin-top:6px}
+  .mrow{display:flex;gap:10px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--line);font-size:15px}
+  .mrow:last-child{border-bottom:none}
+  .mrow .n{font-weight:800;min-width:2.2em}
+  .mrow.locked{color:var(--muted)}
+  .mgroup select{min-height:44px}
   @media (max-width:699px){
     .chip.opt,.isub .ttl{display:none}
     .item.sel .chip.opt,.item.sel .isub .ttl{display:inline}
@@ -218,6 +246,7 @@
         <option value="done">Done</option><option value="blocked">Blocked</option><option value="snoozed">Snoozed</option><option value="dropped">Dropped</option></select></label>
       <label>Risk <select id="fRisk"><option value="">Any</option><option value="SAFE">Safe</option><option value="GATED">Gated</option></select></label>
       <label>Tag <select id="fTag"><option value="">Any</option></select></label>
+      <label>Business <select id="fBiz"><option value="">Any</option><option>RidgeCo Hub</option><option>RidgeCo Marketing &amp; Sales</option><option>Timbercloth &amp; Iron</option><option>Cabin</option><option>Your AI System</option><option>New Ventures</option><option value="Untagged">Untagged</option></select></label>
       <button type="button" class="btn tog" id="fMine" aria-pressed="false">Waiting on me</button>
       <button type="button" class="btn tog" id="fStuck" aria-pressed="false">Stuck</button>
       <button type="button" class="btn ghost" id="fClear">Clear filters</button>
@@ -230,6 +259,9 @@
 
 <div class="bulkbar" id="bulkbar" role="region" aria-label="Actions for the selected items">
   <b id="bulkN"></b>
+  <button type="button" class="btn go" data-act="bdone">Done</button>
+  <button type="button" class="btn go" data-act="byes">Answer Yes</button>
+  <button type="button" class="btn primary" data-act="bmerge">Merge</button>
   <button type="button" class="btn" data-act="bsafe">Set safe</button>
   <button type="button" class="btn" data-act="bgated">Set gated</button>
   <button type="button" class="btn" data-act="bpin">Pin to top</button>
@@ -237,6 +269,13 @@
   <span class="dropbox" id="bulkDrop"><input type="text" id="bulkReason" maxlength="300" placeholder="Why are these closed?" aria-label="Reason for closing the selected items"><button type="button" class="btn danger" data-act="bdrop">Confirm close</button></span>
   <button type="button" class="btn ghost" data-act="bclear">Clear selection</button>
 </div>
+
+<div class="modal" id="mconfirm"><div class="box" role="dialog" aria-modal="true" aria-labelledby="mctitle">
+  <div class="row" style="justify-content:space-between;margin-top:0"><b id="mctitle">Merge these PRs?</b><button type="button" class="btn" data-act="closemerge">Cancel</button></div>
+  <div class="sub" style="margin:6px 0">Your tap below is your OK for every PR on this list. Each one is safety-checked again right before it merges, between 7 AM and 11 PM, in the order shown.</div>
+  <div id="mclist"></div>
+  <div class="row"><button type="button" class="btn go" data-act="domerge" id="mcgo">Merge</button></div>
+</div></div>
 
 <div class="modal" id="modal"><div class="box" role="dialog" aria-modal="true" aria-labelledby="mtitle">
   <div class="row" style="justify-content:space-between;margin-top:0"><b id="mtitle">Build brief</b><button type="button" class="btn" data-act="closemodal">Close</button></div>
@@ -259,13 +298,17 @@ const STAGE_LABEL={review:'Review',approved:'Approved',queued:'Queued',building:
 // What kind of item it is, in plain words. Kind is blank on old rows, which means "proposal" (see kindOf for the PR fallback).
 const KIND_LABEL={proposal:'Proposal',brief:'Approved brief (not built)',plan:'Plan waiting on your OK',pr:'Built — waiting to merge',switch_on:'Merged but not switched on',branch:'Branch without a PR'};
 const TABS=[['needs','Needs you'],['proposals','Proposals'],['progress','In progress'],['done','Done']];
-const NEED_GROUPS=[['merge','Merge','Built and waiting for you to merge.'],['turnon','Turn on','Merged, but still switched off or waiting on a step only you can do.'],['decide','Decide','Stuck, blocked on you, or a merge that did not go through.'],['approve','Approve','Proposals, briefs and plans waiting for your OK.']];
+// Build Queue v4 (Dec 21 2026): "Clear these" comes first: Decision Inbox cards plus every Turn on, blocked-on-you and plan item, with their steps.
+const NEED_GROUPS=[['clear','Clear these','Decisions and leftover steps only you can do. Tick several, then Done or Answer Yes.'],['merge','Merge','Built and waiting for you to merge.'],['decide','Decide','Stuck, or a merge that did not go through.'],['approve','Approve','Proposals and briefs waiting for your OK.']];
+const BUSINESSES=['RidgeCo Hub','RidgeCo Marketing & Sales','Timbercloth & Iron','Cabin','Your AI System','New Ventures'];
+const IMPACTS=['Safety & Fixes','Operations','Revenue','Saves You Time','Cost'];
 function report(where,e){ try{ if(typeof window.hubReportFailure==='function') window.hubReportFailure('proposals:'+where,String((e&&e.message)||e)); }catch(e2){ console.error('could not report',where,e2); } }
 function store(key,val){ try{ if(val===undefined) return localStorage.getItem(key)||''; localStorage.setItem(key,val); return val; }catch(e){ console.warn('This browser is not saving settings for this page ('+key+').'); return ''; } }
 let TOKEN=store(AUTH_KEY);
 let ROWS=[], BYID={}, REV=null, SEL='', SHOW_ALL_REVIEW=false, SHOW_ALL_DONE=false, SYNCED=false, LASTQ=null;
+let CARDS=[], CARDBYID={}, CARDS_ERR='', CARDS_META=null, LEFT_OUT=0, OLD_READ=false;
 let TAB=store('prop_tab'); if(!TABS.some(function(t){return t[0]===TAB;})) TAB='needs';
-const BULK=new Set(), F={q:'',stage:'',risk:'',tag:'',mine:false,stuck:false};
+const BULK=new Set(), F={q:'',stage:'',risk:'',tag:'',mine:false,stuck:false,biz:''};
 
 function h(s){return (s==null?'':(''+s)).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function ms(v){const t=Date.parse(String(v||''));return Number.isFinite(t)?t:NaN;}
@@ -354,12 +397,12 @@ function groupOf(x){
 function needsGroup(x){
   const s=x._stage;
   if(s==='dropped'||s==='live'||s==='done'||s==='snoozed'||x._group==='snoozedlist') return '';
-  if(x._kind==='switch_on') return 'turnon';
+  if(x._kind==='switch_on') return 'clear';
   if(s==='pr_open') return (String(x.Merge_Result||'').trim()||staleMerge(x))?'decide':'merge';
   if(String(x.Merge_Result||'').trim()) return 'decide';
-  if(s==='blocked'&&onBrett(x)) return 'decide';
+  if(s==='blocked'&&onBrett(x)) return 'clear';
   if(x._stuck) return 'decide';
-  if(s==='review') return 'approve';
+  if(s==='review') return x._kind==='plan'?'clear':'approve';
   return '';
 }
 const PROGRESS_STAGES=['approved','queued','building','pr_open','merged'];
@@ -389,30 +432,38 @@ async function load(){
   let rev=null,q=null;
   try{ rev=await getJSON('/ops-review-log?limit=1'); }
   catch(e){ rev=null; report('review-log',e); toast('Could not load this week’s review. '+e.message,'',load); }
-  try{ q=await getJSON('/ops-queue?all=1'); }
+  try{
+    q=await getJSON('/ops-queue?view=page');                    // v4: every open row + 30 days of finished ones, no briefs, with steps
+    OLD_READ=(q.view!=='page');
+    if(OLD_READ) q=await getJSON('/ops-queue?all=1');           // a Hub without the v4 read answers the plain list; fall back to the old read
+  }
   catch(e){
     report('queue',e);
     document.getElementById('body').innerHTML='<div class="banner"><span>Could not load the queue. '+h(e.message)+'</span><button type="button" class="btn" data-act="reload">Try again</button>'+(/access code/.test(e.message)?'<button type="button" class="btn" data-act="forget">Reconnect</button>':'')+'</div>';
     return;
   }
   if(q&&q.truncated) toast('The queue list is cut off at 400 rows, so the oldest rows are not shown here.','info');
+  if(q&&q.ticks_error) toast(q.ticks_error,'info');
+  LEFT_OUT=(q&&q.left_out)||0;
+  try{ const c=await getJSON('/decision-inbox/cards'); CARDS_META=c; CARDS_ERR=''; CARDS=(c.cards||[]).map(prepCard).filter(function(x){return x._mine;}); }
+  catch(e){ CARDS=[]; CARDS_META=null; CARDS_ERR=String((e&&e.message)||e); report('cards',e); }
+  CARDBYID={}; CARDS.forEach(function(c){CARDBYID[c.ID]=c;});
   REV=rev; LASTQ=q;
   ROWS=((q&&q.queue)||[]).map(prep); BYID={}; ROWS.forEach(function(x){BYID[String(x.ID)]=x;});
-  Array.from(BULK).forEach(function(id){ if(!BYID[id]) BULK.delete(id); });
+  Array.from(BULK).forEach(function(id){ if(!BYID[id]&&!CARDBYID[id]) BULK.delete(id); });
   fillTags(); render(); maybeSync();
 }
 // Ask the Hub to check GitHub for every build in flight, once per page load. GitHub often refuses the Hub's shared address,
 // so the PR list is looked up from this browser and handed over; if that lookup fails the Hub tries by itself.
 async function maybeSync(){
   if(SYNCED)return;
-  const need=ROWS.some(function(x){return x._stage==='building'||x._stage==='pr_open'||x._stage==='merged'||(x._stage==='blocked'&&x.PR_Number);});
-  if(!need)return; SYNCED=true;
+  SYNCED=true;   // v4: every load, so an open PR with no queue row gets one (the Hub files it from this list)
   let prs=[];
   try{
     const ac=new AbortController(); const tm=setTimeout(function(){ac.abort();},6000);
     const g=await fetch('https://api.github.com/repos/Ridge-Co/RidgeCo/pulls?state=all&sort=updated&direction=desc&per_page=100',{headers:{'Accept':'application/vnd.github+json'},signal:ac.signal});
     clearTimeout(tm);
-    if(g.ok) prs=(await g.json()).map(function(p){return {number:p.number,state:p.state,merged_at:p.merged_at,title:p.title,body:(String(p.body||'').match(/(?:ops[ -]?queue\s+(?:item\s+)?#?|\bqueue\s+(?:item\s+|row\s+)?#)\d+/ig)||[]).join(' ')};});
+    if(g.ok) prs=(await g.json()).map(function(p){return {number:p.number,state:p.state,merged_at:p.merged_at,base:(p.base&&p.base.ref)||'',title:p.title,body:(String(p.body||'').match(/(?:ops[ -]?queue\s+(?:item\s+)?#?|\bqueue\s+(?:item\s+|row\s+)?#)\d+/ig)||[]).join(' ')};});
   }catch(e){ prs=[]; console.warn('GitHub could not be read from this browser; the Hub will check by itself.',e); }
   try{
     const body={prs:prs}; if(STAGING) body.title_prefix='TEST-';
@@ -420,7 +471,7 @@ async function maybeSync(){
     const d=await r.json();
     if(d.errors&&d.errors.length) toast('Could not check GitHub for '+d.errors.length+' build'+(d.errors.length>1?'s':'')+' ('+d.errors[0].error+'). Their stage below may be out of date.','',function(){SYNCED=false;maybeSync();});
     else if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
-    if(d.changed&&d.changed.length) load();
+    if((d.changed&&d.changed.length)||(d.filed_orphan_prs&&d.filed_orphan_prs.length)) load();
   }catch(e){
     report('sync',e);
     toast('Could not check GitHub for build progress. '+String((e&&e.message)||e)+' Stages below may be out of date.','',function(){SYNCED=false;maybeSync();});
@@ -441,9 +492,18 @@ function passes(x){
   if(F.tag&&String(x.Tag||'').trim()!==F.tag)return false;
   if(F.mine){ const g=needsGroup(x); if(!g||g==='approve')return false; }
   if(F.stuck&&!x._stuck)return false;
+  if(F.biz&&bizOf(x)!==F.biz)return false;
   return true;
 }
-function filtering(){return !!(F.q||F.stage||F.risk||F.tag||F.mine||F.stuck);}
+// Decision cards: always waiting on you (Q2); Stuck per Q7 (worked out by the Hub); stage / risk / tag filters are queue-only, so they hide cards.
+function passesCard(c){
+  if(F.q){ const q=F.q.toLowerCase().replace(/^#/,''); if(String(c.id).toLowerCase()!==q&&String(c.title||'').toLowerCase().indexOf(q)<0) return false; }
+  if(F.stage||F.risk||F.tag) return false;
+  if(F.stuck&&!c.stuck) return false;
+  if(F.biz&&bizOf(c)!==F.biz) return false;
+  return true;
+}
+function filtering(){return !!(F.q||F.stage||F.risk||F.tag||F.mine||F.stuck||F.biz);}
 function sortRows(list,g){
   return list.slice().sort(function(a,b){
     const pa=String(a.Pinned||'').toUpperCase()==='TRUE'?0:1, pb=String(b.Pinned||'').toUpperCase()==='TRUE'?0:1;
@@ -487,7 +547,8 @@ function chipsOf(x){
 }
 function pushButton(x){
   const s=x._stage;
-  if(x._kind==='switch_on'&&s!=='done'&&s!=='live'&&s!=='dropped'&&s!=='snoozed') return '<button type="button" class="btn go" data-act="turnondone">Done</button>';
+  if(x._kind==='switch_on'&&s!=='done'&&s!=='live'&&s!=='dropped'&&s!=='snoozed') return (stepsOf(x).length&&!allDone(x))?'<button type="button" class="btn go" data-act="stepsdone">Done</button>':'';   // v4: no steps yet = no Done (Q2)
+  if(s==='blocked'&&onBrett(x)&&stepsOf(x).length&&!allDone(x)) return '<button type="button" class="btn go" data-act="stepsdone">Done</button>';
   if(s==='review')return '<button type="button" class="btn go" data-act="approve">Approve</button>';
   if(s==='approved')return '<button type="button" class="btn primary" data-act="buildnow">Build now</button>';
   if(s==='queued')return '<span class="flag amber" style="margin:0">Queued for the next build run</span>';
@@ -495,6 +556,7 @@ function pushButton(x){
   if(s==='pr_open'){
     if(!hasPr(x)) return '';
     if(mergeRequested(x)) return '<button type="button" class="btn" data-act="cancelmerge">Cancel merge</button>';
+    const ch=chainOf(x); if(ch) return '<button type="button" class="btn" disabled>Merge #'+h(ch.pr)+' first</button>';
     return '<button type="button" class="btn go" data-act="merge">Merge</button>';
   }
   if(s==='merged')return '<button type="button" class="btn primary" data-act="marklive">Mark live</button>';
@@ -517,6 +579,8 @@ function flagsOf(x){
   if(x._stuck) f+='<div class="flag red">No change for '+h(x._hours)+' hours. '+(x._stage==='building'?'The build may have stopped. Retry it or pull it out.':(x._stage==='pr_open'?'This PR is waiting for your merge.':'This item has not moved.'))+'</div>';
   if(x._stage==='merged'&&x._kind!=='switch_on') f+='<div class="flag blue">Merged. Waiting for the Hub to deploy; it moves to Live by itself.</div>';
   if(x._back) f+='<div class="flag blue">'+h(x._back)+'</div>';
+  const ch=x._stage==='pr_open'&&!mergeRequested(x)?chainOf(x):null;
+  if(ch) f+='<div class="flag amber">Merge #'+h(ch.pr)+' first'+(ch.why?' ('+h(ch.why.replace(/^merge #\d+ first\s*/i,'').replace(/^\(|\)$/g,''))+')':'')+'. Select both and press Merge: they go in order.</div>';
   const ov=String(x.Overlap_Verdict||'').trim();
   if(ov) f+='<div class="flag '+(/^dropped/i.test(ov)?'amber':'blue')+'">'+h(ov)+'</div>';
   return f;
@@ -546,7 +610,11 @@ function detail(x,inline){
       +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x);
   }
   if(s==='pr_open') d+=mergeBlock(x,inline);
-  if(switchOn) d+='<span class="lbl">Turn on</span><p>'+h(String(x.Blocked_Reason||x.Held_Note||'').trim()||'No steps were written for this one. Open Details.')+'</p><div class="row">'+pushButton(x)+'<span class="sub">Tap Done once it is on.</span></div>';
+  if(switchOn){
+    d+='<span class="lbl">Turn on</span>'+(inline?'':stepsHtml(x));
+    if(allDone(x)) d+='<div class="row"><button type="button" class="btn" data-act="turnondone">Mark finished now</button><span class="sub">Only if you do not want to wait for Claude to check it.</span></div>';
+    else if(stepsOf(x).length) d+='<div class="row">'+pushButton(x)+'<span class="sub">Done ticks every step that is left.</span></div>';
+  }
   if(s!=='live'&&s!=='done'&&s!=='merged'&&s!=='dropped') d+='<label class="lbl">Your change (optional). It travels with the item into the build.<textarea class="note" rows="2" maxlength="1000">'+h(x.Brett_Note||'')+'</textarea></label>';
   else if(x.Brett_Note) d+='<span class="lbl">Your change</span><p>'+h(x.Brett_Note)+'</p>';
   if(s==='review'){
@@ -573,6 +641,7 @@ function detail(x,inline){
       +'<button type="button" class="btn danger" data-act="dropask">Close</button></div>'
       +'<div class="row dropbox"><input type="text" class="reason" maxlength="300" placeholder="Why is it closed?" aria-label="Reason for closing"><button type="button" class="btn danger" data-act="drop">Confirm close</button></div>';
   }
+  if(s!=='live'&&s!=='done'&&s!=='dropped') d+=moveGroup(x);
   // Details: everything technical, folded away so the plain "What changes" line stays on top.
   let dd='';
   if(howText(x)) dd+='<span class="lbl">What gets built and how</span><p>'+h(howText(x))+'</p>';
@@ -597,6 +666,81 @@ function howLine(x){
   if(s==='live'||s==='done'||s==='dropped') return '';
   return '<span class="how none">How: not worked out yet</span>';
 }
+// ── Build Queue v4 (Dec 21 2026): steps, decision cards, groups ─────────────────────────────────────────────────
+function bizOf(x){ const b=String((x._card?x.business:x.Business)||'').trim(); return BUSINESSES.indexOf(b)>=0?b:'Untagged'; }
+function impOf(x){ const i=String((x._card?x.impact_area:x.Impact_Area)||'').trim(); return IMPACTS.indexOf(i)>=0?i:'Untagged'; }
+function stepsOf(x){ return Array.isArray(x.steps)?x.steps:[]; }
+function allDone(x){ const s=stepsOf(x); return s.length>0&&s.every(function(t){return t.done===true;}); }
+// A decision card is on the page while it needs Brett: open (answered here or not), or answered with steps still to tick.
+function prepCard(c){
+  c._card=true; c.ID='card:'+c.id; c.steps=Array.isArray(c.steps)?c.steps:[];
+  c._mine=c.status==='open'||(c.steps.length>0&&!c.steps_all_done);
+  return c;
+}
+function stepsHtml(x){
+  const st=stepsOf(x);
+  if(!st.length) return '<div class="flag amber">Steps being written. They show here after the overnight run, so there is nothing to tick yet.</div>';
+  return '<ol class="steps" aria-label="Steps">'+st.map(function(s,i){
+    const how=(s.check&&String(s.check).toLowerCase()!=='you confirm')?'Claude checks: '+s.check:'You confirm this one';
+    return '<li><label class="stp'+(s.done?' done':'')+'"><input type="checkbox" class="stepbox" data-i="'+i+'"'+(s.done?' checked':'')+' aria-label="Step '+(i+1)+' done">'
+      +'<span><span class="stxt">'+h(s.text)+'</span><span class="chk">'+h(how)+(s.done&&s.done_by?' · ticked by '+h(s.done_by):'')+'</span>'
+      +(s.note?'<span class="reopen">Reopened: '+h(s.note)+'</span>':'')+'</span></label></li>';
+  }).join('')+'</ol>';
+}
+function stepsDoneLine(x){ return allDone(x)?'<div class="flag green">All steps ticked. Claude checks the ones it can on the next run and reopens any that are not really done.</div>':''; }
+function cardItem(c){
+  const isC=c.class_c, waiting=c.answer_waiting, open=c.status==='open';
+  let a='<article class="item dcard'+(isC?' cls-c':'')+'" data-id="'+h(c.ID)+'">'
+    +'<label class="pick"><input type="checkbox" class="bulk"'+(BULK.has(c.ID)?' checked':'')+' aria-label="Select decision '+h(c.id)+'"></label>'
+    +'<div class="imain"><div class="ctitle"><span class="impact">'+h(c.title||'(no title)')+'</span>'+(c.why?'<span class="how">'+h(c.why)+'</span>':'')+'<span class="isub">'+h(c.id)+' · Decision</span></div>'
+    +'<div class="chips">'+chip('kind',open?'Decision':'Answered, steps left')+(isC?chip('gated','Money or login: one at a time'):'')+(c.stuck?chip('stuck','Stuck: '+c.stuck_reason):'')+(c.asked_count?chip('opt','Asked '+c.asked_count+' time'+(c.asked_count>1?'s':'')):'')+'</div>';
+  if(c.blocked) a+='<p class="blk"><b>Blocked by:</b> '+h(c.blocked)+'</p>';
+  if(waiting) a+='<div class="flag blue">You said '+h(c.answer)+(c.answer_note?' ('+h(c.answer_note)+')':'')+'. Claude carries it out on the next hourly run. You can still change it below.</div>';
+  if(!open||c.steps.length) a+=stepsHtml(c)+stepsDoneLine(c);
+  if(open){
+    a+='<div class="row"><button type="button" class="btn go" data-act="cyes">Yes</button><button type="button" class="btn" data-act="cno">No</button><button type="button" class="btn" data-act="cmore">More info</button></div>'
+      +(isC?'<div class="row confirmrow"><span class="sub">This card is about money, QuickBooks, personal data or a login.</span><button type="button" class="btn go" data-act="cconfirm">Confirm Yes</button><button type="button" class="btn" data-act="cconfirmno">Confirm No</button></div>':'')
+      +'<div class="row moreinfo"><input type="text" class="minfo" maxlength="400" placeholder="What do you want to know?" aria-label="What more information you need"><button type="button" class="btn" data-act="cmoresend">Send</button></div>';
+  } else if(c.steps.length&&!c.steps_all_done) a+='<div class="row"><button type="button" class="btn go" data-act="cdone">Done</button><span class="sub">Ticks every step.</span></div>';
+  let dd='';
+  if(c.recommend) dd+='<span class="lbl">Claude recommends</span><p>'+h(c.recommend)+'</p>';
+  if(c.source) dd+='<span class="lbl">Raised by</span><p>'+h(c.source)+'</p>';
+  if(c.created) dd+='<span class="lbl">Opened</span><p>'+h(String(c.created).slice(0,10))+'</p>';
+  dd+='<span class="lbl">Group</span><p>'+h(bizOf(c))+' · '+h(impOf(c))+'. Decision cards take their group from the inbox; ask Claude to move one.</p>';
+  if(c.steps_error) dd+='<div class="flag red">'+h(c.steps_error)+'</div>';
+  a+='<details class="dd"><summary>Details</summary>'+dd+'</details></div></article>';
+  return a;
+}
+// Collapsible Business > Impact groups on every list. Collapsed groups are remembered on this device; a collapsed header still shows its count and stuck count.
+let FOLDS={}; try{ FOLDS=JSON.parse(store('prop_folds')||'{}')||{}; }catch(e){ FOLDS={}; }
+function foldOpen(k){ return FOLDS[k]!==0; }
+function isStuck(x){ return x._card?!!x.stuck:!!x._stuck; }
+function fold(k,label,list,cls,inner){
+  const st=list.filter(isStuck).length;
+  return '<details class="fold '+cls+'" data-fold="'+h(k)+'"'+(foldOpen(k)?' open':'')+'><summary><span>'+h(label)+'</span><span class="count">'+list.length+'</span>'+(st?chip('stuck',st+' stuck'):'')+'</summary>'
+    +'<div class="list">'+inner+'</div></details>';
+}
+function one(x){ return x._card?cardItem(x):item(x); }
+function grouped(key,list){
+  const byB={};
+  list.forEach(function(x){ const b=bizOf(x); (byB[b]=byB[b]||[]).push(x); });
+  return BUSINESSES.concat(['Untagged']).filter(function(b){return byB[b];}).map(function(b){
+    const bl=byB[b], byI={};
+    bl.forEach(function(x){ const i=impOf(x); (byI[i]=byI[i]||[]).push(x); });
+    const ks=IMPACTS.concat(['Untagged']).filter(function(i){return byI[i];});
+    const inner=(ks.length===1&&ks[0]==='Untagged')?bl.map(one).join('')   // no impact tags at all: no second "Untagged" heading
+      :ks.map(function(i){ return fold(key+'|'+b+'|'+i,i,byI[i],'imp',byI[i].map(one).join('')); }).join('');
+    return fold(key+'|'+b,b,bl,'biz',inner);
+  }).join('');
+}
+function cardsNeed(){ return CARDS.filter(function(c){return c._mine;}); }
+// Merge chains: the Hub works out which open PR waits for which (chain_after). The later one is locked until the first merges or is picked with it.
+function chainOf(x){ const a=String(x.chain_after||'').trim(); if(!a) return null; const first=ROWS.find(function(r){return r._stage==='pr_open'&&String(r.PR_Number||'').trim()===a;}); return first?{pr:a,row:first,why:String(x.chain_why||'')}:null; }
+function moneyPr(x){ return !isSafe(x)||unchecked(x)||/money|quickbooks|invoice|payment|bill|login|sign-in|text/i.test(riskReason(x)); }
+function moveGroup(x){
+  const sel=function(cls,list,cur,lab){ return '<label class="sub">'+lab+' <select class="'+cls+'"><option value="">Untagged</option>'+list.map(function(v){return '<option'+(v===cur?' selected':'')+'>'+h(v)+'</option>';}).join('')+'</select></label>'; };
+  return '<span class="lbl">Move to group</span><div class="row mgroup">'+sel('mbiz',BUSINESSES,String(x.Business||'').trim(),'Business')+sel('mimp',IMPACTS,String(x.Impact_Area||'').trim(),'Impact')+'<button type="button" class="btn" data-act="movegroup">Save group</button></div>';
+}
 function item(x){
   const open=SEL===String(x.ID), pinned=String(x.Pinned||'').toUpperCase()==='TRUE';
   const btn=pushButton(x), pi=plainImpact(x), title=String(x.Title||'').trim()||'(no title)';
@@ -605,15 +749,21 @@ function item(x){
     +'<label class="pick"><input type="checkbox" class="bulk"'+(BULK.has(String(x.ID))?' checked':'')+' aria-label="Select item '+h(x.ID)+'"></label>'
     +'<div class="imain"><button type="button" class="ctitle" data-act="open" aria-expanded="'+(open?'true':'false')+'"><span class="impact">'+lead+h(pi||title)+'</span>'+howLine(x)
     +'<span class="isub">#'+h(x.ID)+(pi?'<span class="ttl"> · '+h(title)+'</span>':'')+'</span></button>'
-    +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x)+'</div>'
+    +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x)+clearExtras(x)+'</div>'
     +(btn?'<div class="iact">'+btn+'</div>':'')
     +(open?detail(x,true):'')
     +'</article>';
 }
-function group(key,title,sub,list,emptyMsg,total,tail){
+// v4: on the card itself for Clear these items: what is blocked, the steps with tick boxes, and (Details stay collapsed) nothing else.
+function clearExtras(x){
+  if(needsGroup(x)!=='clear'||x._kind==='plan') return '';
+  const why=String(x.Blocked_Reason||x.Held_Note||'').trim();
+  return (why?'<p class="blk"><b>'+(x._stage==='blocked'?'Blocked by:':'What is left:')+'</b> '+h(why)+'</p>':'')+stepsHtml(x)+stepsDoneLine(x);
+}
+function group(key,title,sub,list,emptyMsg,total,tail,head){
   return '<section class="grp" data-g="'+key+'" aria-label="'+h(title)+'"><div class="colhead"><h2>'+h(title)+'</h2><span class="count">'+(total===undefined?list.length:total)+'</span></div>'
-    +(sub?'<p class="gsub">'+h(sub)+'</p>':'')
-    +'<div class="list">'+(list.length?list.map(item).join(''):'<div class="empty">'+h(emptyMsg||'Nothing here.')+'</div>')+'</div>'+(tail||'')+'</section>';
+    +(sub?'<p class="gsub">'+h(sub)+'</p>':'')+(head||'')
+    +(list.length?grouped(key,list):'<div class="list"><div class="empty">'+h(emptyMsg||'Nothing here.')+'</div></div>')+(tail||'')+'</section>';
 }
 function weekPanel(row){
   let html='';
@@ -641,27 +791,38 @@ function render(){
   const row=(REV&&REV.rows&&REV.rows[0])||null;
   document.getElementById('asof').textContent=(row&&row.Timestamp)?('Last review '+String(row.Timestamp).slice(0,10)):'';
   // header counts
-  const waiting=ROWS.filter(function(x){var g=needsGroup(x);return g&&g!=='approve';}).length;
+  const waiting=ROWS.filter(function(x){var g=needsGroup(x);return g&&g!=='approve';}).length+cardsNeed().length;
   const blocked=ROWS.filter(function(x){return x._stage==='blocked';}).length;
-  const stuckN=ROWS.filter(function(x){return x._stuck;}).length;
+  const stuckN=ROWS.filter(function(x){return x._stuck;}).length+CARDS.filter(function(c){return c.stuck;}).length;
   const built=ROWS.filter(function(x){return (x._stage==='merged'||x._stage==='live'||x._stage==='done')&&recent(x,7);}).length;
-  document.getElementById('counts').innerHTML='<span class="stat"><b>'+built+'</b> built this week</span><span class="stat'+(waiting?' warn':'')+'"><b>'+waiting+'</b> waiting on you</span><span class="stat'+(blocked?' warn':'')+'"><b>'+blocked+'</b> blocked</span><span class="stat'+(stuckN?' warn':'')+'"><b>'+stuckN+'</b> stuck</span>';
+  document.getElementById('counts').innerHTML='<span class="stat"><b>'+built+'</b> built this week</span><span class="stat'+(waiting?' warn':'')+'"><b>'+waiting+'</b> waiting on you</span><span class="stat'+(blocked?' warn':'')+'"><b>'+blocked+'</b> blocked</span><span class="stat'+(stuckN?' warn':'')+'"><b>'+stuckN+'</b> stuck</span>'
+    +(LEFT_OUT?'<span class="stat" title="Finished more than 30 days ago">'+LEFT_OUT+' older finished item'+(LEFT_OUT>1?'s':'')+' not shown</span>':'');
   // tabs
-  const cnt={needs:ROWS.filter(function(x){return inTab(x,'needs');}).length,proposals:ROWS.filter(function(x){return inTab(x,'proposals');}).length,progress:ROWS.filter(function(x){return inTab(x,'progress');}).length};
+  const cnt={needs:ROWS.filter(function(x){return inTab(x,'needs');}).length+cardsNeed().length,proposals:ROWS.filter(function(x){return inTab(x,'proposals');}).length,progress:ROWS.filter(function(x){return inTab(x,'progress');}).length};
   document.getElementById('tabs').innerHTML=TABS.map(function(t){
     return '<button type="button" role="tab" class="tab" id="tab-'+t[0]+'" data-act="tab" data-v="'+t[0]+'" aria-selected="'+(TAB===t[0]?'true':'false')+'">'+h(t[1])+(cnt[t[0]]!==undefined?'<span class="n">('+cnt[t[0]]+')</span>':'')+'</button>';
   }).join('');
 
   const shown=ROWS.filter(passes);
+  const shownCards=cardsNeed().filter(passesCard).sort(function(a,b){ return (b.stuck?1:0)-(a.stuck?1:0)||String(a.created||'').localeCompare(String(b.created||'')); });
   let main='';
   if(filtering()){
-    const list=sortRows(shown,'any');
+    const list=shownCards.concat(sortRows(shown,'any'));
     main=group('matches','Matching items','Every stage is searched while a filter is on. Clear the filters to go back to the tabs.',list.slice(0,SEARCH_CAP),'Nothing matches the filters.',list.length,list.length>SEARCH_CAP?'<div class="sub">Showing the first '+SEARCH_CAP+'. Narrow the search to see the rest.</div>':'');
   } else if(TAB==='needs'){
-    const by={merge:[],turnon:[],decide:[],approve:[]};
+    const by={clear:[],merge:[],decide:[],approve:[]};
     shown.forEach(function(x){ const g=needsGroup(x); if(g) by[g].push(x); });
     NEED_GROUPS.forEach(function(g){
-      let list=sortRows(by[g[0]],g[0]), tail='';
+      let list=sortRows(by[g[0]],g[0]), tail='', head='';
+      if(g[0]==='clear'){
+        list=shownCards.concat(list);
+        if(CARDS_ERR) head='<div class="banner"><span>Decision cards could not be loaded: '+h(CARDS_ERR)+'</span><button type="button" class="btn" data-act="reload">Try again</button></div>';
+        else if(CARDS_META&&CARDS_META.mirror_missing) head='<div class="banner info"><span>Decision cards are not on this page yet: the hourly merge helper copies them here.</span></div>';
+        else if(CARDS_META&&CARDS_META.stale_mirror) head='<div class="banner info"><span>Decision cards were last copied here '+h(String(CARDS_META.mirrored_at||'').replace('T',' ').slice(0,16))+' UTC, over 3 hours ago, so one may already be answered.</span></div>';
+        if(!list.length&&!head) return;
+        main+=group('clear',g[1],g[2],list,'Nothing to clear.',list.length,'',head);
+        return;
+      }
       if(g[0]==='approve'&&list.length>APPROVE_PEEK){ tail='<div class="row"><button type="button" class="btn" data-act="gotab" data-v="proposals">See all '+list.length+' in Proposals</button></div>'; list=list.slice(0,APPROVE_PEEK); }
       if(by[g[0]].length) main+=group(g[0],g[1],g[2],list,'',by[g[0]].length,tail);
     });
@@ -728,6 +889,20 @@ const ACT={
   merge:function(el,id){ guarded('merge'+id,el,function(){ return setStage(id,{merge_requested:true},'Merge requested. It goes through once the merge helper runs.'); }); },
   cancelmerge:function(el,id){ guarded('merge'+id,el,function(){ return setStage(id,{merge_requested:false},'Merge request cancelled.'); }); },
   turnondone:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'done',note:'turned on by Brett'},'Marked as turned on.'); }); },
+  // v4: Done on an item ticks every step that is left (item-level Done = all steps done); the overnight check confirms or reopens with a note.
+  stepsdone:function(el,id){ guarded('steps'+id,el,function(){ return setStage(id,{step_index:'all',done:true},'Every step ticked. Claude checks the ones it can on the next run.'); }); },
+  movegroup:function(el,id,box){
+    const b=((box&&box.querySelector('select.mbiz'))||{}).value||'', i=((box&&box.querySelector('select.mimp'))||{}).value||'';
+    guarded('group'+id,el,function(){ return setStage(id,{business:b,impact_area:i},'Moved to '+(b||'Untagged')+' · '+(i||'Untagged')+'.'); });
+  },
+  // decision cards (the Hub keeps the answer; the hourly helper carries it into the inbox)
+  cyes:function(el,id,box){ const c=CARDBYID[id]; if(!c)return; if(c.class_c){ const r=box.querySelector('.confirmrow'); if(r) r.classList.add('on'); return; } answerCard(el,c,'yes',''); },
+  cno:function(el,id,box){ const c=CARDBYID[id]; if(!c)return; if(c.class_c){ const r=box.querySelector('.confirmrow'); if(r) r.classList.add('on'); return; } answerCard(el,c,'no',''); },
+  cconfirm:function(el,id){ const c=CARDBYID[id]; if(c) answerCard(el,c,'yes','',true); },
+  cconfirmno:function(el,id){ const c=CARDBYID[id]; if(c) answerCard(el,c,'no','',true); },
+  cmore:function(el,id,box){ const r=box&&box.querySelector('.moreinfo'); if(!r)return; r.classList.toggle('on'); if(r.classList.contains('on')) r.querySelector('input').focus(); },
+  cmoresend:function(el,id,box){ const c=CARDBYID[id]; if(!c)return; const t=String(((box&&box.querySelector('input.minfo'))||{}).value||'').trim(); answerCard(el,c,'more info',t,c.class_c); },
+  cdone:function(el,id){ const c=CARDBYID[id]; if(!c)return; guarded('card'+c.id,el,async function(){ await postJSON('/decision-inbox/answer',{id:c.id,step_index:'all',done:true}); await load(); toast('Every step ticked on '+c.id+'.','ok'); }); },
   showbrief:function(el,id){ const x=BYID[id]; if(x) openModal('Build brief: '+(x.Title||''),String(x.Build_Brief||''),'The saved build brief for this item.'); },
   tab:function(el){ TAB=el.getAttribute('data-v'); store('prop_tab',TAB); render(); },
   gotab:function(el){ TAB=el.getAttribute('data-v'); store('prop_tab',TAB); render(); window.scrollTo(0,0); },
@@ -763,6 +938,11 @@ const ACT={
     guarded('bulk',el,async function(){ await bulkWrite(Array.from(BULK),{stage:'dropped',reason:why},'closed'); document.getElementById('bulkReason').value=''; document.getElementById('bulkDrop').classList.remove('on'); });
   },
   bclear:function(){ BULK.clear(); render(); },
+  bdone:function(el){ guarded('bulk',el,bulkDone); },
+  byes:function(el){ guarded('bulk',el,bulkYes); },
+  bmerge:function(){ openMergeConfirm(); },
+  closemerge:function(){ document.getElementById('mconfirm').style.display='none'; },
+  domerge:function(el){ guarded('bulk',el,doMerge); },
   // weekly review list
   pick:function(el){ const nmax=+el.getAttribute('data-v'); document.querySelectorAll('#sec-week input.wkbox').forEach(function(cb){ const i=+cb.getAttribute('data-i'); const it=(window.__reviewOpen||[])[i]; cb.checked=nmax>=99?true:(nmax===0?false:!!(it&&(it.rank||i+1)<=nmax)); }); weekCount(); },
   approveweek:function(el){
@@ -783,8 +963,92 @@ const ACT={
   closemodal:function(){ document.getElementById('modal').style.display='none'; },
   copymodal:function(){ const t=document.getElementById('mtext'); t.focus(); t.select(); copyText(t.value); },
 };
+async function answerCard(el,c,answer,note,confirm){
+  guarded('card'+c.id,el,async function(){
+    const body={id:c.id,answer:answer}; if(note) body.note=note; if(confirm) body.confirm=true;
+    await postJSON('/decision-inbox/answer',body);
+    await load();
+    toast(c.id+': '+answer+' saved. Claude carries it out on the next hourly run.','ok');
+  });
+}
+function selected(){
+  const ids=Array.from(BULK);
+  return { cards:ids.filter(function(k){return k.indexOf('card:')===0;}).map(function(k){return CARDBYID[k];}).filter(Boolean),
+           rows:ids.filter(function(k){return k.indexOf('card:')!==0;}).map(function(k){return BYID[k];}).filter(Boolean) };
+}
+// Done on several at once: every queue item and decision card that has steps gets all of them ticked. Anything without steps is named, never skipped quietly.
+async function bulkDone(){
+  const s=selected(), noSteps=s.rows.filter(function(x){return !stepsOf(x).length;}).map(function(x){return '#'+x.ID;}).concat(s.cards.filter(function(c){return !c.steps.length;}).map(function(c){return c.id;}));
+  const rows=s.rows.filter(function(x){return stepsOf(x).length;}), cards=s.cards.filter(function(c){return c.steps.length;});
+  if(!rows.length&&!cards.length){ toast('Nothing selected has steps to tick'+(noSteps.length?' ('+noSteps.join(', ')+': steps are still being written)':'')+'. Decision cards without steps are answered with Yes, No or More info.'); return; }
+  let saved=0; const failed=[];
+  for(let i=0;i<rows.length;i+=BULK_MAX){
+    const d=await postJSON('/ops-queue-stage',{ids:rows.slice(i,i+BULK_MAX).map(function(x){return String(x.ID);}),step_index:'all',done:true});
+    (d.results||[]).forEach(function(r){ if(r.ok) saved++; else failed.push('#'+r.id+' ('+r.error+')'); });
+  }
+  if(cards.length){
+    const d=await postJSON('/decision-inbox/answer',{ids:cards.map(function(c){return c.id;}),step_index:'all',done:true});
+    (d.results||[]).forEach(function(r){ if(r.ok) saved++; else failed.push(r.id+' ('+r.error+')'); });
+  }
+  BULK.clear(); await load();
+  const tail=noSteps.length?' Not ticked (no steps yet): '+noSteps.join(', ')+'.':'';
+  if(failed.length) toast(saved+' done, '+failed.length+' did not save: '+failed.slice(0,4).join('; ')+'.'+tail,'',function(){ guarded('bulk',null,bulkDone); });
+  else toast(saved+' item'+(saved===1?'':'s')+' done. Claude checks the steps it can on the next run.'+tail,tail?'info':'ok');
+}
+// Answer Yes on several decision cards. Only open cards that are not money / login (class C); a mixed selection is refused with the reason.
+async function bulkYes(){
+  const s=selected();
+  if(s.rows.length){ toast('Answer Yes is for decision cards only. Unselect the queue items first: '+s.rows.slice(0,6).map(function(x){return '#'+x.ID;}).join(', ')+'.'); return; }
+  const cs=s.cards.filter(function(c){return c.class_c;});
+  if(cs.length){ toast('These are about money, QuickBooks, personal data or a login, so each one is answered on its own card: '+cs.map(function(c){return c.id;}).join(', ')+'. Unselect them and try again.'); return; }
+  const shut=s.cards.filter(function(c){return c.status!=='open';});
+  if(shut.length){ toast('Already answered and being carried out: '+shut.map(function(c){return c.id;}).join(', ')+'. Unselect them (tick their steps with Done instead).'); return; }
+  if(!s.cards.length){ toast('Select one or more decision cards first.'); return; }
+  const d=await postJSON('/decision-inbox/answer',{ids:s.cards.map(function(c){return c.id;}),answer:'yes'});
+  const failed=(d.results||[]).filter(function(r){return !r.ok;});
+  BULK.clear(); failed.forEach(function(r){ BULK.add('card:'+r.id); });
+  await load();
+  if(failed.length) toast((d.saved||0)+' answered Yes, '+failed.length+' did not save: '+failed.slice(0,4).map(function(r){return r.id+' ('+r.error+')';}).join('; ')+'. Those are still selected.','',function(){ guarded('bulk',null,bulkYes); });
+  else toast((d.saved||0)+' answered Yes. Claude carries them out on the next hourly run.','ok');
+}
+// Bulk Merge: one confirm screen lists every PR, flags money ones and shows the order. The tap on it is Brett's OK for each PR.
+let MERGE_PLAN=null;
+function openMergeConfirm(){
+  const s=selected();
+  const bad=s.rows.filter(function(x){return x._stage!=='pr_open'||!hasPr(x);}).map(function(x){return '#'+x.ID;}).concat(s.cards.map(function(c){return c.id;}));
+  if(bad.length){ toast('Merge works on built PRs only. Unselect: '+bad.slice(0,8).join(', ')+'.'); return; }
+  if(!s.rows.length){ toast('Select one or more built PRs first.'); return; }
+  const prs=new Set(s.rows.map(function(x){return String(x.PR_Number).trim();}));
+  const go=[], locked=[];
+  s.rows.forEach(function(x){ const ch=chainOf(x); if(ch&&!prs.has(ch.pr)) locked.push({x:x,ch:ch}); else go.push(x); });
+  // order: a PR that waits for another comes after it
+  const order=[]; const placed=new Set();
+  let guard=0; while(order.length<go.length&&guard++<100){ go.forEach(function(x){ if(placed.has(x.ID)) return; const ch=chainOf(x); if(!ch||placed.has(ch.row.ID)||!go.some(function(y){return y.ID===ch.row.ID;})){ order.push(x); placed.add(x.ID); } }); }
+  MERGE_PLAN={ ids:order.map(function(x){return String(x.ID);}), after:{} };
+  order.forEach(function(x){ const ch=chainOf(x); if(ch&&prs.has(ch.pr)) MERGE_PLAN.after[String(x.ID)]=ch.pr; });   // only rows this tap chains: never clear an order the helper recorded
+  let html=order.map(function(x,i){ const ch=chainOf(x);
+    return '<div class="mrow"><span class="n">'+(i+1)+'.</span><span><b>PR #'+h(x.PR_Number)+'</b> '+h(plainImpact(x)||x.Title||'')
+      +(moneyPr(x)?'<span class="chips">'+chip('gated',unchecked(x)?'Not safety-checked yet':'Gated'+(riskReason(x)?': '+riskReason(x):''))+'</span>':'')
+      +(ch&&prs.has(ch.pr)?'<span class="sub" style="display:block">Waits for #'+h(ch.pr)+' to merge first, then is brought up to date.</span>':'')+'</span></div>'; }).join('');
+  if(locked.length) html+='<div class="flag amber">Not sent: '+locked.map(function(l){return 'PR #'+h(l.x.PR_Number)+' (merge #'+h(l.ch.pr)+' first; select it too)';}).join(', ')+'.</div>';
+  const money=order.filter(moneyPr).length;
+  if(money) html='<div class="flag red">'+money+' of these '+(money>1?'are':'is')+' gated (money, QuickBooks, logins or texts) or not safety-checked yet. Your tap is your OK for each one.</div>'+html;
+  document.getElementById('mclist').innerHTML=html;
+  const b=document.getElementById('mcgo'); b.disabled=!order.length; b.textContent=order.length?('Merge '+order.length+' PR'+(order.length>1?'s':'')+' in this order'):'Nothing to merge';
+  document.getElementById('mconfirm').style.display='block';
+}
+async function doMerge(){
+  if(!MERGE_PLAN||!MERGE_PLAN.ids.length) return;
+  const plan=MERGE_PLAN; MERGE_PLAN=null;
+  document.getElementById('mconfirm').style.display='none';
+  await bulkWrite(plan.ids,{merge_requested:true,merge_after:plan.after},'sent to merge');
+}
 // One bulk request per 40 rows; every row's own result comes back, so a partly failed batch says exactly which rows failed and why.
+// v4: decision cards in the selection are left out (these actions are for queue items) and the answer says so.
 async function bulkWrite(ids,body,verb){
+  const cardsLeft=ids.filter(function(k){return k.indexOf('card:')===0;}).length;
+  ids=ids.filter(function(k){return k.indexOf('card:')!==0;});
+  if(cardsLeft) toast(cardsLeft+' decision card'+(cardsLeft>1?'s were':' was')+' left as '+(cardsLeft>1?'they were':'it was')+': '+verb+' is for queue items.','info');
   if(!ids.length)return;
   let saved=0; const failed=[];
   for(let i=0;i<ids.length;i+=BULK_MAX){
@@ -800,12 +1064,19 @@ function bulkBar(){
   const n=BULK.size, bar=document.getElementById('bulkbar');
   bar.classList.toggle('on',n>0);
   document.getElementById('bulkN').textContent=n+' selected';
+  // v4: show the actions that fit the selection (the others still answer with a plain reason if tapped)
+  const s=selected(), only=function(act,on){ const b=bar.querySelector('[data-act="'+act+'"]'); if(b) b.style.display=on?'':'none'; };
+  only('bdone',s.rows.some(function(x){return stepsOf(x).length;})||s.cards.some(function(c){return c.steps.length;}));
+  only('byes',s.cards.length>0);
+  only('bmerge',s.rows.some(function(x){return x._stage==='pr_open';}));
+  ['bsafe','bgated','bpin','bdropask'].forEach(function(a){ only(a,s.rows.length>0); });
   if(!n) document.getElementById('bulkDrop').classList.remove('on');
 }
 function weekCount(){ const n=document.querySelectorAll('#sec-week input.wkbox:checked').length, g=document.getElementById('wkGo'); if(g){ g.disabled=!n; g.textContent=n?('Approve '+n+' selected'):'Approve selected'; } }
 
 document.addEventListener('click',function(ev){
   const modal=document.getElementById('modal'); if(ev.target===modal){ modal.style.display='none'; return; }
+  const mc=document.getElementById('mconfirm'); if(ev.target===mc){ mc.style.display='none'; return; }
   const el=ev.target.closest('[data-act]'); if(!el)return;
   const host=el.closest('[data-id]'); const id=host?host.getAttribute('data-id'):'';
   const box=el.closest('.detail')||el.closest('.item')||host;
@@ -814,8 +1085,23 @@ document.addEventListener('click',function(ev){
 document.addEventListener('change',function(ev){
   const t=ev.target;
   if(t.classList&&t.classList.contains('bulk')){ const id=t.closest('[data-id]').getAttribute('data-id'); if(t.checked) BULK.add(id); else BULK.delete(id); bulkBar(); }
+  else if(t.classList&&t.classList.contains('stepbox')){   // v4: one step ticked or unticked, saved at once (never the whole list)
+    const id=t.closest('[data-id]').getAttribute('data-id'), i=+t.getAttribute('data-i'), on=t.checked;
+    t.disabled=true;
+    guarded('step'+id+'-'+i,null,async function(){
+      try{
+        if(id.indexOf('card:')===0) await postJSON('/decision-inbox/answer',{id:id.slice(5),step_index:i,done:on});
+        else await postJSON('/ops-queue-stage',{id:id,step_index:i,done:on});
+      }catch(e){ if(t.isConnected){ t.checked=!on; t.disabled=false; } throw e; }
+      await load();
+      toast('Step '+(i+1)+(on?' ticked.':' unticked.'),'ok');
+    });
+  }
   else if(t.classList&&t.classList.contains('wkbox')) weekCount();
 });
+// v4: collapsed groups are remembered on this device (store() says so in the console when this browser will not save)
+// A re-render replaces every group, and the browser can still fire "toggle" late on a replaced one, so only groups still on the page count.
+document.addEventListener('toggle',function(ev){ const d=ev.target; if(!(d&&d.classList&&d.classList.contains('fold'))||!d.isConnected)return; const k=d.getAttribute('data-fold'); if(d.open===foldOpen(k))return; if(d.open) delete FOLDS[k]; else FOLDS[k]=0; store('prop_folds',JSON.stringify(FOLDS)); },true);
 // "Your change" saves when you leave the box; a failed save is shown with a retry.
 document.addEventListener('focusout',function(ev){
   const ta=ev.target; if(!(ta.classList&&ta.classList.contains('note')))return;
@@ -831,11 +1117,12 @@ document.getElementById('qsearch').addEventListener('input',function(){ F.q=this
 document.getElementById('fStage').addEventListener('change',function(){ F.stage=this.value; render(); });
 document.getElementById('fRisk').addEventListener('change',function(){ F.risk=this.value; render(); });
 document.getElementById('fTag').addEventListener('change',function(){ F.tag=this.value; render(); });
+document.getElementById('fBiz').addEventListener('change',function(){ F.biz=this.value; render(); });
 document.getElementById('fMine').addEventListener('click',function(){ F.mine=!F.mine; setTog('fMine',F.mine); render(); });
 document.getElementById('fStuck').addEventListener('click',function(){ F.stuck=!F.stuck; setTog('fStuck',F.stuck); render(); });
-document.getElementById('fClear').addEventListener('click',function(){ F.q='';F.stage='';F.risk='';F.tag='';F.mine=false;F.stuck=false; document.getElementById('qsearch').value=''; document.getElementById('fStage').value=''; document.getElementById('fRisk').value=''; document.getElementById('fTag').value=''; setTog('fMine',false); setTog('fStuck',false); render(); });
+document.getElementById('fClear').addEventListener('click',function(){ F.q='';F.stage='';F.risk='';F.tag='';F.mine=false;F.stuck=false;F.biz=''; document.getElementById('fBiz').value=''; document.getElementById('qsearch').value=''; document.getElementById('fStage').value=''; document.getElementById('fRisk').value=''; document.getElementById('fTag').value=''; setTog('fMine',false); setTog('fStuck',false); render(); });
 document.getElementById('refresh').addEventListener('click',function(){ const b=this; guarded('refresh',b,async function(){ SYNCED=false; await load(); }); });
-document.addEventListener('keydown',function(ev){ if(ev.key==='Escape') document.getElementById('modal').style.display='none'; });
+document.addEventListener('keydown',function(ev){ if(ev.key==='Escape'){ document.getElementById('modal').style.display='none'; document.getElementById('mconfirm').style.display='none'; } });
 
 // ── copyable build brief (includes Your change) ─────────────────────────────────────────────────
 function brief(x){
@@ -874,6 +1161,7 @@ load();
     if (el && (el.tagName==='INPUT'||el.tagName==='TEXTAREA'||el.tagName==='SELECT') && el.value) return true;
     if (Date.now() - lastEdit < 20*60*1000) return true;
     if (document.getElementById('modal') && document.getElementById('modal').style.display==='block') return true;
+    if (document.getElementById('mconfirm') && document.getElementById('mconfirm').style.display==='block') return true;
     if (BULK.size) return true;
     return false;
   }

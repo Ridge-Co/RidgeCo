@@ -34,8 +34,9 @@ const CONSTS = ['_ghTok', 'OPS_QUEUE_COLS', 'QUEUE_STAGES', 'QUEUE_SHIPPED_STAGE
 const FNS = ['isSnoozed', 'snoozeUntilFromDays', 'cleanPrNumber', 'prStateToBuildState', 'matchPrToItem', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo',
   'queueLogAppend', 'queueRiskGuard', 'queueRiskGuardText', 'queueRowText', 'queueResolveRisk', 'queueStagePlan', 'queueActorOf', 'opsQueueStage',
   'opsQueueRiskCheck', 'queueSyncStageFields', 'queueDeployVerdict', 'queueDeployStep', 'opsQueueSync', 'updateQueueRowOrThrow', 'opsQueueRead',
-  'schedRunQueueSync', 'idColIndex', 'col'];
-const S = { rows: [], gets: 0, posts: 0, failVerify: false, loseWrite: false, ensureTab: 0, ensureCols: 0, fails: [], gh: {}, ghCalls: [], version: { stamped: false, deployed_at: null, version_id: null } };
+  'schedRunQueueSync', 'idColIndex', 'col',
+  'queueOrphanPrItems', 'findQueuePrMatch', 'buildPrQueueRow'];   // Build Queue v4 (Dec 21 2026): the scheduler tick files open PRs with no row in the first 15 minutes of each hour
+const S = { rows: [], gets: 0, posts: 0, failVerify: false, loseWrite: false, ensureTab: 0, ensureCols: 0, fails: [], gh: { '/pulls?state=open&base=main&per_page=100': [] }, ghCalls: [], version: { stamped: false, deployed_at: null, version_id: null } };
 const json = (o, s) => ({ status: s || 200, body: o });
 let COLS = null, colOf = null;
 const helpers = {
@@ -83,7 +84,7 @@ const NOW = Date.now();
 const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
 const H = 3600000;
 const row = (o) => Object.assign({ ID: '1', Timestamp: iso(40 * 24 * H), Title: 'TEST-Show the vendor trade on the job card', Problem: 'Vendors cannot see the trade', First_Step: 'Add the trade under the title', Status: 'proposed', Risk_Class: '' }, o);
-const reset = (rows) => { S.rows = rows.map(r => Object.assign({}, r)); S.gets = 0; S.posts = 0; S.failVerify = false; S.loseWrite = false; S.ensureTab = 0; S.ensureCols = 0; S.fails = []; S.gh = {}; S.ghCalls = []; S.version = { stamped: false, deployed_at: null, version_id: null }; };
+const reset = (rows) => { S.rows = rows.map(r => Object.assign({}, r)); S.gets = 0; S.posts = 0; S.failVerify = false; S.loseWrite = false; S.ensureTab = 0; S.ensureCols = 0; S.fails = []; S.gh = { '/pulls?state=open&base=main&per_page=100': [] }; S.ghCalls = []; S.version = { stamped: false, deployed_at: null, version_id: null }; };
 const ADMIN = { admin: true, actor: 'Brett', nowMs: NOW };
 const TOKEN = { admin: false, actor: 'build session', nowMs: NOW };
 const plan = (r, req, ctx) => L.queueStagePlan(r, req, Object.assign({}, ctx || ADMIN));
