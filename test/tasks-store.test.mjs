@@ -267,5 +267,36 @@ const push = (s, session, mutations, headers) => call(s, 'POST', '/tasks/push', 
   const pulled = (await call(s4, 'GET', '/tasks/pull?since=0', { session })).j;
   t('pull carries tag colour', JSON.stringify(pulled).includes('"color"'));
 }
+// queue #302: the 60-minute alarm says whether the Google bridge stopped running or runs but fails (minutes and counts only)
+{
+  const mkOn = () => { const s = mk(); s.init(); s.setMode('on'); return s; };
+  const MIN = 60000;
+  { // (a) bridge stopped: last_run as old as last_good_run
+    const s = mkOn(); s.bset('last_good_run', Date.now() - 61 * MIN); s.bset('last_run', Date.now() - 61 * MIN);
+    const w = s.watch();
+    t('stopped bridge: alarm with bridge_ran_min_ago >= 60', w.alarm === true && w.bridge_ran_min_ago >= 60 && w.bridge_errors === 0);
+    t('stopped bridge: the throttle still holds (second call no alarm)', s.watch().alarm === false);
+  }
+  { // (a2) never reported
+    const s = mkOn(); s.bset('last_good_run', Date.now() - 90 * MIN); const w = s.watch();
+    t('bridge that never reported: bridge_ran_min_ago is null', w.alarm === true && w.bridge_ran_min_ago === null);
+  }
+  { // (b) runs but fails; error text and task titles must never reach the answer
+    const s = mkOn(); s.bset('last_good_run', Date.now() - 61 * MIN); s.bset('last_run', Date.now() - 2 * MIN);
+    s.bset('last_errors', JSON.stringify(['SECRET-TITLE could not be saved', 'SECRET-TITLE again']));
+    const w = s.watch();
+    t('runs-but-fails bridge: recent last_run and 2 errors counted', w.alarm === true && w.bridge_ran_min_ago <= 3 && w.bridge_errors === 2);
+    t('no task, list or error text in the watch answer', !JSON.stringify(w).includes('SECRET-TITLE') && typeof w.pending_to_google === 'number');
+  }
+  { // (c) malformed stored errors never throw
+    const s = mkOn(); s.bset('last_good_run', Date.now() - 61 * MIN); s.bset('last_run', Date.now() - 5 * MIN); s.bset('last_errors', '{not json');
+    let w, threw = false; try { w = s.watch(); } catch (e) { threw = true; }
+    t('malformed last_errors: no throw, alarm still raised, flagged unreadable', !threw && w.alarm === true && w.bridge_errors === 0 && w.bridge_errors_unreadable === true);
+  }
+  { // bridge off: nothing changes
+    const s = mk(); s.init(); t('mode off: no alarm and no bridge fields', JSON.stringify(s.watch()) === JSON.stringify({ alarm: false, mode: 'off' }));
+  }
+}
+
 console.log(`tasks-store: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
