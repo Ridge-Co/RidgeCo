@@ -180,8 +180,12 @@
     <div id="flash"></div>
     <div id="loaderr"></div>
     <div id="alerts"></div>
+    <details class="sec hide" id="sec-acked">
+      <summary>Seen, still open <span class="meta" id="m-acked"></span></summary>
+      <div class="body"><p class="say" style="margin:0 0 10px">You acknowledged these but they are not fixed yet. Each one moves back to the top 3 days before its date, and again the day before.</p><div id="acked-list"></div></div>
+    </details>
 
-    <details class="sec" id="sec-pend" open>
+    <details class="sec" id="sec-pend">
       <summary>Pending (not booked) <span class="meta" id="m-pend"></span></summary>
       <div class="body">
         <p class="say" style="margin:0 0 10px">For a date that might book but is NOT booked yet. Cleaners are asked one at a time, in queue order. A yes is only a tentative hold, never an assignment. When the booking really shows up, the Hub turns the hold into a normal booked clean by itself.</p>
@@ -198,13 +202,14 @@
           <button class="btn sm" id="sel-toggle" data-act="seltoggle">Select dates…</button>
           <button class="btn sm" data-act="rangeassign">Assign a date range…</button>
         </div>
-        <p class="say" style="margin:0 0 10px">Select dates: tick several turnovers, then swap the cleaner, or mark someone out or available as backup for all of them at once. Assign a date range: give one cleaner every turnover between two dates. Both show you exactly what will happen, and the exact texts, and nothing is done until you press Send.</p>
+        <p class="say" style="margin:0 0 10px">Both show you the exact texts before anything is sent.</p>
         <div id="selhelp" class="msg info selhelp hide"><b>Tick the dates you want to change, then use the buttons at the bottom.</b><ul>
           <li><b>Swap cleaner:</b> the cleaner you pick takes the ticked dates. Whoever had them is told they are off the hook and becomes backup. The cleaning calendar is fixed too.</li>
           <li><b>Assign a range:</b> one cleaner gets every turnover between two dates you choose.</li>
           <li><b>Mark out / backup:</b> sets a cleaner as Out or Available-as-backup for the ticked dates, or clears it.</li></ul></div>
         <div class="seg"><button data-act="filter" data-v="all" class="sel">Everything</button><button data-act="filter" data-v="open">Needs a cleaner</button></div>
         <div id="turn-list"><p class="muted">Loading…</p></div>
+        <div id="cancelled-list"></div>
       </div>
     </details>
 
@@ -242,6 +247,11 @@
           <div class="out" id="out-digest"></div>
         </div>
       </div>
+    </details>
+
+    <details class="sec hide" id="sec-done">
+      <summary>Past and fixed messages <span class="meta" id="m-done"></span></summary>
+      <div class="body"><div id="done-list" class="loglist"></div></div>
     </details>
 
     <details class="sec" id="sec-log">
@@ -387,25 +397,36 @@ function renderTop(){
     else { c.className = 'cover ok'; c.textContent = 'Next 14 days: all covered'; }
   }
 }
+function alertLines(a){ return String(a.message||'').split('\n').filter(function(x){ return x.trim() && !/^(Board: |Assign someone here: |Keep it or cancel it on the cleaning board)/.test(x); }); } // those lines only point at this very page
+function alertCard(a){
+  var urgent = a.severity === 'urgent' && !(a.bucket === 'acked'), meta = 'Sent ' + plural(a.sent||0, 'time', 'times') + (a.last_sent ? ', last ' + fmtET(a.last_sent) : '');
+  var tone = a.bucket === 'acked' ? 'info' : (a.kind === 'pending' ? 'warn' : 'err');
+  var h = '<div class="msg ' + tone + ' alert ' + (urgent?'urgent':'') + '" role="' + (a.bucket === 'acked' ? 'note' : 'alert') + '"><b>' + (urgent ? 'URGENT: ' : '') + esc(ALERT_KIND[a.kind] || human(a.kind)) + '</b><div class="lines">' + alertLines(a).map(function(l){ return '<div>' + esc(l) + '</div>'; }).join('') + '</div>'
+    + (a.why ? '<div class="say">' + esc(a.why) + '</div>' : '') + '<div class="say">' + esc(meta) + '</div>';
+  var b = '';
+  if(a.held && a.task_key) b += '<button class="btn sm danger" data-act="cancelclean" data-key="' + esc(a.task_key) + '">Cancel this clean…</button><button class="btn sm" data-act="keepclean" data-key="' + esc(a.task_key) + '">Keep the clean</button>';
+  if(a.bucket !== 'acked') b += '<button class="btn sm" data-act="ack" data-id="' + esc(a.id) + '">Acknowledge</button>';
+  if(b) h += '<div class="t-actions">' + b + '</div>';
+  if(a.bucket !== 'acked') h += '<p class="say">Acknowledge stops the repeat texts and tucks this away. It does not fix it.</p>';
+  return h + '</div>';
+}
 function renderAlerts(){
   var h = '', st = S.settings || {};
   if(S.feed_ok === false) h += '<div class="msg err" role="alert"><b>Can\'t read your bookings feed. Coverage is NOT being checked.</b>' + esc(S.feed_error || 'No reason was given.') + '</div>';
   if(S.settings && st.engine === false) h += '<div class="msg warn"><b>The scheduler is switched OFF.</b>Nothing is being asked, assigned or alerted until you turn it on under Switches. You can still preview.</div>';
-  var alerts = (S.alerts||[]).slice().sort(function(a,b){ return (b.severity==='urgent') - (a.severity==='urgent'); });
-  alerts.forEach(function(a){
-    var lines = String(a.message||'').split('\n').filter(function(x){ return x.trim(); });
-    var meta = 'Sent ' + plural(a.sent||0, 'time', 'times') + (a.last_sent ? ', last ' + fmtET(a.last_sent) : '');
-    var urgent = a.severity === 'urgent';
-    h += '<div class="msg ' + (a.kind === 'pending' ? 'warn' : 'err') + ' alert ' + (urgent?'urgent':'') + '" role="alert"><b>' + (urgent ? 'URGENT: ' : '') + esc(ALERT_KIND[a.kind] || human(a.kind)) + '</b><div class="lines">' + lines.map(function(l){ return '<div>' + esc(l) + '</div>'; }).join('') + '</div><div class="say">' + esc(meta) + '</div>';
-    if(a.acked) h += '<div class="say"><b style="display:inline">Acknowledged.</b> The repeat texts for this alert have stopped.</div>';
-    else h += '<button class="btn sm" style="margin-top:10px" data-act="ack" data-id="' + esc(a.id) + '">Acknowledge (stop repeating)</button><p class="say">Stops the repeat texts for this alert. It does not cover the turnover.</p>';
-    h += '</div>';
-  });
+  /* The Hub sorts every message: now (needs you), acked (seen, still true), done (fixed, past or read). No bucket = an older Hub: show it, never hide it. */
+  var all = S.alerts || [], bucket = function(a){ return a.bucket || 'now'; };
+  var now = all.filter(function(a){ return bucket(a) === 'now'; }).sort(function(a,b){ return (b.severity==='urgent') - (a.severity==='urgent'); });
+  var seen = all.filter(function(a){ return bucket(a) === 'acked'; }), old = all.filter(function(a){ return bucket(a) === 'done'; });
+  h += now.map(alertCard).join('');
+  $('sec-acked').classList.toggle('hide', !seen.length); $('m-acked').textContent = seen.length ? String(seen.length) : ''; $('acked-list').innerHTML = seen.map(alertCard).join('');
+  $('sec-done').classList.toggle('hide', !old.length); $('m-done').textContent = old.length ? String(old.length) : '';
+  $('done-list').innerHTML = old.map(function(a){ return '<div class="li"><b>' + esc(alertLines(a)[0] || human(a.kind)) + '</b><div class="muted">' + esc(a.why || '') + (a.created ? ' Raised ' + esc(fmtET(a.created)) + '.' : '') + '</div></div>'; }).join('');
   $('alerts').innerHTML = h;
 }
 
 /* ---------- turnovers ---------- */
-var ALERT_KIND = { uncovered:'Turnover not covered', cancel:'A cleaner cancelled', mark:'Availability change', event:'Event', pending:'Pending date (not booked yet)', calendar:'Cleaning calendar blocked' };
+var ALERT_KIND = { uncovered:'Turnover not covered', cancel:'A cleaner cancelled', mark:'Availability change', event:'Schedule check', promote:'Handed to the next cleaner', pending:'Pending date (not booked yet)', calendar:'Cleaning calendar blocked' };
 var OFFER_WORDS = { queued:'text being sent', pending:'waiting for a reply', accepted:'said yes', declined:'said no', expired:'no reply', superseded:'replaced by a newer ask', failed:'text did not go through', cancelled:'cancelled' };
 function statusPill(t){
   var pend = (t.offers||[]).filter(function(o){ return o.status === 'pending' || o.status === 'queued'; })[0];
@@ -448,13 +469,22 @@ function turnoverCard(t){
   } else {
     acts = '<button class="btn sm primary" data-act="assign" data-key="' + k + '">Assign…</button><button class="btn sm" data-act="offer" data-key="' + k + '">Ask next cleaner now</button><button class="btn sm" data-act="restart" data-key="' + k + '">Restart the queue</button><button class="btn sm" data-act="move" data-key="' + k + '">Move date…</button>';
   }
+  var cancelBtn = '<button class="btn sm" data-act="cancelclean" data-key="' + k + '">Cancel this clean…</button>';
+  if(t.held) acts = '<p class="say" style="flex:1 0 100%;color:var(--warn)"><b>This clean may not be needed.</b> Cancel it or keep it. Until you choose, ' + esc(t.assigned_name || 'the cleaner') + ' is still coming.</p><button class="btn sm danger" data-act="cancelclean" data-key="' + k + '">Cancel this clean…</button><button class="btn sm" data-act="keepclean" data-key="' + k + '">Keep the clean</button>';
+  else if(t.status !== 'new') acts = acts.indexOf('<p class="say"') < 0 ? acts + cancelBtn : acts.replace('<p class="say"', cancelBtn + '<p class="say"');
   var sel = (selecting && t.status !== 'cancelled') ? '<label class="selrow"><input type="checkbox" data-act="sel" data-key="' + k + '"' + (picked[t.key] ? ' checked' : '') + '> Select this date</label>' : '';
   return '<div class="tcard' + (urgent ? ' urgent' : '') + (selecting && picked[t.key] ? ' picked' : '') + '">' + sel + '<div class="t-head"><div><b class="t-date">' + esc(t.label || fmtDay(t.date)) + '</b> <span class="chip">' + kind + '</span></div>' + statusPill(t) + '</div>'
     + '<div class="muted" style="margin-top:4px">' + esc(daysText(t.days_out)) + ' · ' + esc(next) + esc(guests) + '</div>'
-    + (t.note ? '<div class="muted" style="margin-top:4px">Note: ' + esc(t.note) + '</div>' : '')
+    + (t.note ? '<div class="muted" style="margin-top:4px">Note: ' + esc(String(t.note).replace(/^CANCEL HELD - waiting for Brett: /, '')) + '</div>' : '')
     + offersHtml(t) + backupsHtml(t) + '<div class="t-actions">' + acts + '</div></div>';
 }
+function renderCancelled(){
+  var l = S.cancelled || [];
+  $('cancelled-list').innerHTML = l.length ? '<div class="muted" style="margin:14px 0 4px">Cancelled by you</div><div class="loglist">' + l.map(function(c){
+    return '<div class="li" style="display:flex;align-items:center;justify-content:space-between;gap:10px"><span><b>' + esc(c.label) + '</b> ' + (c.kind === 'prearrival' ? 'pre-arrival' : 'checkout') + (c.cleaner ? ' <span class="muted">(was ' + esc(c.cleaner) + ')</span>' : '') + '</span><button class="btn sm" data-act="restoreclean" data-key="' + esc(c.key) + '">Put back</button></div>'; }).join('') + '</div>' : '';
+}
 function renderTurnovers(){
+  renderCancelled();
   Object.keys(picked).forEach(function(k){ var t = findTask(k); if(!t || t.status === 'cancelled') delete picked[k]; });
   var list = (S.tasks||[]).filter(function(t){ return t.status !== 'cancelled'; }).sort(function(a,b){ return String(a.date).localeCompare(String(b.date)) || String(a.kind).localeCompare(String(b.kind)); });
   var open = list.filter(function(t){ return !t.covered; });
@@ -704,6 +734,52 @@ function openUnassign(key){
       return { tone: w.length ? 'warn' : 'ok', head: 'Turnover reopened.', extra: w.length ? '<div class="msg warn" style="margin-top:10px" role="alert"><b>Read this</b>' + listHtml(w) + '</div>' : '' };
     }); }
   });
+}
+/* cancel a clean outright: look first (nothing is written), then one red button */
+function openCancelClean(key){
+  var t = findTask(key); if(!t){ flash('That clean is no longer on the board. Refresh and check.'); return; }
+  openSheet('<h2 id="sh-title">Cancel the ' + esc(t.label) + ' clean?</h2><p class="muted" style="margin-top:8px">Checking who is affected…</p><div class="btnrow"><button class="btn ghost" id="sh-cancel">Go back</button></div>');
+  var gone = false; $('sh-cancel').onclick = function(){ gone = true; closeSheet(); };
+  api('POST', '/str/admin/cancel-clean', { task_key: key, preview: true }).then(function(r){
+    if(gone || !$('sheet').classList.contains('open')) return;
+    if(r.already){ openAction({ title: 'Already cancelled', say: r.message, go: null, run: null }); loadState(); return; }
+    var pv = r.preview, c = pv.cleaner, body = '';
+    (pv.warnings||[]).forEach(function(w){ body += '<div class="msg warn" style="margin-top:10px">' + esc(w) + '</div>'; });
+    if((pv.notes||[]).length) body += '<div class="msg info" style="margin-top:10px">' + pv.notes.map(function(n){ return '<div>' + esc(n) + '</div>'; }).join('') + '</div>';
+    if(c && c.can_text) body += '<div class="rcpt"><label class="tog"><input type="checkbox" id="cc-notify" checked>Text ' + esc(c.first) + ' that she is off the hook</label><div id="cc-txt"><label class="fld" for="cc-body" style="margin-top:2px">What she will get (you can edit it)</label><textarea id="cc-body" maxlength="800">' + esc(c.text) + '</textarea>' + (c.language_note ? '<p class="say">' + esc(c.language_note) + '</p>' : '') + (c.in_window ? '' : '<p class="say">It is outside 8 AM - 9 PM, so this text goes out at 8 AM.</p>') + '</div></div>';
+    else if(c) body += '<div class="msg warn" style="margin-top:10px"><b>Cannot text ' + esc(c.first) + '.</b>' + esc(c.why_not) + ' Tell her yourself.</div>';
+    sheetShell('Cancel the ' + pv.label + ' ' + pv.kind_word + '?', 'It comes off the board completely and nobody else is asked. The cleaning calendar follows within about 15 minutes. You can put it back later.', body, '<div class="btnrow"><button class="btn ghost" id="sh-cancel">Go back</button><button class="btn danger" id="sh-go">Cancel this clean</button></div>');
+    $('sh-cancel').onclick = closeSheet;
+    var nf = $('cc-notify'); if(nf) nf.onchange = function(){ $('cc-txt').classList.toggle('hide', !nf.checked); };
+    $('sh-go').onclick = function(){
+      var notify = !!(nf && nf.checked), txt = nf ? $('cc-body').value : '';
+      if(notify && !txt.trim()){ chShowErr('The text is empty. Type something or untick the text.'); return; }
+      var go = $('sh-go'), back = $('sh-cancel'); sheetBusy = true; go.disabled = true; back.disabled = true; go.textContent = 'Working…'; $('sh-err').classList.add('hide');
+      var req = { task_key: key, notify: notify, expect_cleaner: c ? c.id : '' }; if(notify) req.text = txt;
+      api('POST', '/str/admin/cancel-clean', req, { allowFail: true }).then(function(x){
+        sheetBusy = false; var told = x.told || {}, bad = (x.errors||[]).length;
+        $('sheet-box').innerHTML = '<h2 id="sh-title">' + (x.already ? 'Already cancelled' : esc(pv.label) + ' is cancelled') + '</h2><div class="msg ' + (bad ? 'warn' : 'ok') + '" style="margin-top:10px" role="status">' + esc(x.already ? x.message : (told.detail || '')) + '</div>' + problemsHtml(x.errors, x.warnings) + '<div class="btnrow"><button class="btn primary" id="sh-done">Done</button></div>';
+        $('sh-done').onclick = closeSheet; $('sh-done').focus(); loadState();
+      }, function(e){
+        sheetBusy = false; if(e.code === 'unauthorized'){ authFailed(); return; }
+        go.disabled = false; back.disabled = false; go.textContent = 'Try again';
+        chShowErr('<b>Could not confirm it.</b>' + esc(errText(e)) + '<br>Pressing Try again is safe: a clean that is already cancelled is not cancelled or texted twice.');
+      });
+    };
+  }, function(e){
+    if(gone) return; if(e.code === 'unauthorized'){ authFailed(); return; }
+    openAction({ title: 'Could not check', say: errText(e) + ' Nothing was changed.', go: null, run: null });
+  });
+}
+function openKeepClean(key){
+  var t = findTask(key); if(!t){ flash('That clean is no longer on the board. Refresh and check.'); return; }
+  openAction({ title: 'Keep the ' + t.label + ' clean?', say: (t.assigned_name || 'The cleaner') + ' stays on it and the question goes away. Nobody is texted.', go: 'Yes, keep it',
+    run: function(){ return api('POST', '/str/admin/cancel-decision', { task_key: key, action: 'keep' }).then(function(r){ return { tone: 'ok', head: r.already ? r.message : 'Kept. ' + (t.assigned_name || 'The cleaner') + ' is still on it.', extra: problemsHtml(r.errors, r.warnings) }; }); } });
+}
+function openRestoreClean(key){
+  var c = (S.cancelled||[]).filter(function(x){ return x.key === key; })[0]; if(!c) return;
+  openAction({ title: 'Put the ' + c.label + ' clean back?', say: 'It goes back on the board with no cleaner, and the scheduler starts asking from the top of the queue. To pick someone yourself, use Assign on it right after.', go: 'Yes, put it back',
+    run: function(){ return api('POST', '/str/admin/restore-clean', { task_key: key }).then(function(r){ return { tone: 'ok', head: r.already ? r.message : 'Back on the board, with no cleaner yet.', extra: problemsHtml(r.errors, r.warnings) }; }); } });
 }
 function openMove(key){
   var t = findTask(key); if(!t) return;
@@ -1012,8 +1088,10 @@ function pendCard(p){
   }
   return h + '</div>';
 }
+var pendInit = false;
 function renderPending(){
   var list = S.pending || [], act = list.filter(function(p){ return p.active; });
+  if(!pendInit){ pendInit = true; $('sec-pend').open = act.length > 0; } // nothing pending = folded, so the dates are the first thing on the page
   $('m-pend').textContent = act.length ? plural(act.length, 'open inquiry', 'open inquiries') : '';
   if(!list.length){ $('pend-list').innerHTML = '<p class="muted">No pending dates. Use "Ask about a date" when a possible booking comes in.</p>'; return; }
   var open = list.filter(function(p){ return p.active; }), shut = list.filter(function(p){ return !p.active; });
@@ -1225,6 +1303,9 @@ document.addEventListener('click', function(ev){
   else if(a === 'offer') openOffer(key, false);
   else if(a === 'restart') openOffer(key, true);
   else if(a === 'move') openMove(key);
+  else if(a === 'cancelclean') openCancelClean(key);
+  else if(a === 'keepclean') openKeepClean(key);
+  else if(a === 'restoreclean') openRestoreClean(key);
   else if(a === 'copylink') copyLink(el);
   else if(a === 'swap') openChange('swap', [key]);
   else if(a === 'rangeassign' || a === 'bulk-range') openChange('range', []);

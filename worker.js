@@ -1464,6 +1464,8 @@ const _hubWorkerCore = {
         if (path === '/str/admin/pending/send-now') return await strAdminPendingSendNow(env, body);
         if (path === '/str/admin/offer-now')       return await strAdminOfferNow(env, body);
         if (path === '/str/admin/alert/ack')       return await strAdminAlertAck(env, body);
+        if (path === '/str/admin/cancel-clean')    return await strAdminCancelClean(env, body);
+        if (path === '/str/admin/restore-clean')   return await strAdminRestoreClean(env, body);
         if (path === '/str/admin/cancel-decision') return await strAdminCancelDecision(env, body);
         if (path === '/str/admin/move-date')       return await strAdminMoveDate(env, body);
         if (path === '/str/admin/run')             return await strAdminRun(env, body);
@@ -23128,6 +23130,9 @@ const DEFAULT_MESSAGE_TEMPLATES = [
     "Hi {FirstName}, it's {AssistantName} with Ridge Co. {TodayLine} {NextLine2} Your schedule and details: {Link}" },
   { Message_Type: 'str_task_cancelled', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, it's {AssistantName} with Ridge Co. The {DateShort} booking at {Property} was cancelled, so there is no turnover clean that day. Thank you - your schedule: {Link}" },
+  // Dec 21 2026: Brett cancelled a clean himself (the booking is still on, so "booking was cancelled" would be wrong).
+  { Message_Type: 'str_clean_not_needed', Channel: 'sms', Subject: '', Body:
+    "Hi {FirstName}, we don't need the {DateShort} clean at {Property} after all, so you're off the schedule for that day. Thank you! Your schedule: {Link}" },
   // Oct 20 2026: admin swap / bulk change texts (Brett edits them in the preview before anything is sent).
   { Message_Type: 'str_assigned_multi', Channel: 'sms', Subject: '', Body:
     "{FirstName}, you're set for these turnovers at {Property}: {DateList}. Checkout is 11 AM. Details and calendar invite: {Link}" },
@@ -40107,6 +40112,9 @@ async function hubTestWriteAllowed(env, path, body) {
   if (path === '/str/admin/pending/create') return String((body && body.note) || '').startsWith('TEST-');
   if (path === '/str/admin/pending/cancel' || path === '/str/admin/pending/convert' || path === '/str/admin/pending/send-now') { const _p = (await fetchTab(env, 'STR_Turnovers')).find(x => x.Task_Key === String((body && body.task_key) || '')); return !!_p && String(_p.Pending || '').toUpperCase() === 'TRUE' && String(_p.Pending_Note || '').startsWith('TEST-'); }
   if (path === '/str/admin/change/apply') { const _c = (await fetchTab(env, 'STR_Cleaners')).find(x => String(x.ID) === String(body && body.cleaner_id)); return !!_c && String(_c.Name || '').startsWith('TEST-'); }
+  // Cancel / put back a clean (Dec 21 2026): a preview writes nothing; a real one may only touch a turnover a TEST- cleaner is (or was) on.
+  if (path === '/str/admin/cancel-clean' && body && body.preview === true) return true;
+  if (path === '/str/admin/cancel-clean' || path === '/str/admin/restore-clean') { const _t = (await fetchTab(env, 'STR_Turnovers')).find(x => x.Task_Key === String((body && body.task_key) || '')), _c = _t && (await fetchTab(env, 'STR_Cleaners')).find(x => String(x.ID) === String(_t.Assigned_Cleaner_ID)); return !!_c && String(_c.Name || '').startsWith('TEST-'); }
   if (path === '/str/admin/config' || path === '/str/admin/calendar-check' || path === '/str/admin/offer-now' || path === '/str/admin/alert/ack' || path === '/str/admin/run') return true; // staging only; config keys are allow-listed in the handler
   if (path === '/str/admin/digest-run') return !!(body && body.dry);
   if (path === '/insp/str-guard/run') return true; // staging: reads fixture/calendars, alerts are stubbed; writes only the STR_GUARD_NOTIFIED Config key
@@ -52153,6 +52161,143 @@ async function strAdminCancelDecision(env, body) {
     return json({ ok: true, action: body.action, warnings: ctx.warnings, errors: ctx.errors });
   } catch (e) { return await strHandleErr(env, e, 'cancel decision'); }
 }
+// ── Brett cancels a clean outright, and can put it back (Dec 21 2026) ────────────────────────────────────────────────────────────────
+// Until now the board could swap, move or unassign a clean but never remove one (the Dec 23 pre-arrival clean was no longer needed because another
+// stay now ends Dec 24, and Gina had that one). A clean Brett cancels STAYS cancelled: the tick does not reopen it just because the feed still lists it.
+// If the bookings behind it change afterwards he is asked, never silently ignored (strCancelledCheck).
+function strBrettCancelled(r) { return !!r && r.Status === 'cancelled' && /^cancelled by Brett/.test(String(r.Note || '')); }
+// Tick, a clean Brett cancelled that the feed lists: say so once when something that could make it needed again has changed. Changes nothing itself.
+async function strCancelledCheck(ctx, r, b) {
+  const why = [];
+  if ((parseInt(r.Missing_Count, 10) || 0) >= 2) why.push('the bookings calendar did not call for it before and now does');
+  if (b.next && (!r.Next_Arrival || b.next < r.Next_Arrival)) why.push(`a guest now arrives ${strFmtDate(b.next)}${r.Next_Arrival ? ' instead of ' + strFmtDate(r.Next_Arrival) : ''}`);
+  if (r.Guests && b.guests && r.Guests !== b.guests) why.push('the booking before it is now a different guest');
+  if (!why.length) return;
+  await strLog(ctx, r.Task_Key, '', 'cancelled_clean_check', why.join('; '));
+  await strRaiseAlert(ctx, { key: `backon|${r.Task_Key}|${ctx.now}`, kind: 'event', severity: 'high', taskKey: r.Task_Key,
+    message: [`CHECK THIS: you cancelled the ${strFmtDate(r.Date)} clean, but it may be needed again - ${why.join('; ')}.`, 'It is still cancelled and nobody was asked. If you want it, tap "Put back" under Cancelled by you on the cleaning board.'].join('\n'),
+    sms: `You cancelled the ${strFmtDate(r.Date)} clean, but it may be needed again: ${why.join('; ')}. Still cancelled - put it back on the cleaning board if you want it. ${PORTAL_BASE}/str-cleaning.html` });
+}
+// What cancelling this clean means: who is on it, what else still cleans the house before the next guest, and the exact text.
+async function strCancelCleanPlan(ctx, r, foreign) {
+  const st = ctx.st, who = r.Status === 'covered' ? st.cmap[r.Assigned_Cleaner_ID] : null, task = strRowToTask(r), kindWord = r.Kind === 'prearrival' ? 'pre-arrival clean' : 'checkout clean', next = r.Next_Arrival || '';
+  const notes = [], warnings = [], others = strComputeViews(ctx, foreign).filter(v => v.key !== r.Task_Key && v.date >= r.Date && next && v.date <= next);
+  if (others.length) for (const v of others) (v.coveredAny ? notes : warnings).push(`${v.coveredAny ? 'Still on the board' : 'The other clean before that guest has NO cleaner yet'}: ${strFmtDate(v.date)}${v.coveredAny ? ', covered by ' + (v.assignedName || 'a cleaner') : ''}. Next guest arrives ${strFmtDate(next)}.`);
+  else if (next) warnings.push(r.Kind === 'prearrival' ? `No other clean is on the board between ${strFmtDate(r.Date)} and the ${strFmtDate(next)} arrival, so the house stays as the last clean left it.` : `NOBODY else is cleaning between this checkout and the ${strFmtDate(next)} arrival. The next guest would walk into an uncleaned house.`);
+  else if (r.Kind === 'checkout') warnings.push('No other clean is on the board after this checkout.');
+  const byHand = foreign ? strExternalCover(task, foreign) : [];
+  if (byHand.length) warnings.push(`The cleaning calendar has an entry typed by hand (${byHand.join(', ')}). The Hub cannot remove it or text them: delete it in Google Calendar and tell them yourself.`);
+  const asked = st.offers.filter(o => o.Task_Key === r.Task_Key && STR_OFFER_ACTIVE.includes(o.Status)).map(o => strFirst(st.cmap[o.Cleaner_ID])).filter(Boolean);
+  if (asked.length) notes.push(`${asked.join(', ')} was asked and has not answered. The question closes; the link will say there is nothing to clean that day.`);
+  let person = null;
+  if (who) {
+    const mode = strSendMode(ctx.cfg, ctx.S), reach = strReach(who), whyNot = reach ? `${strFirst(who)} ${reach}.` : (mode === 'off' ? 'Texts to cleaners are switched OFF.' : (mode === 'twilio_off' ? 'Twilio is switched off globally.' : ''));
+    person = { id: String(who.ID), name: who.Name, first: strFirst(who), can_text: !whyNot, why_not: whyNot, text: await strRenderText(ctx, 'str_clean_not_needed', strTokens(ctx, who, task)), in_window: strInSendWindow(ctx.now, ctx.S), held_until: new Date(strNextWindowOpenMs(ctx.now, ctx.S)).toISOString(), language_note: who.Language === 'es' ? 'She gets texts in Spanish: this English wording is translated automatically when it is sent.' : '' };
+  }
+  return { task_key: r.Task_Key, date: r.Date, label: strFmtDate(r.Date), kind_word: kindWord, cleaner: person, notes, warnings };
+}
+// POST /str/admin/cancel-clean {task_key, preview?, notify?, text?}   preview:true writes nothing. notify defaults to TRUE when someone is on it.
+async function strAdminCancelClean(env, body) {
+  try {
+    body = body || {};
+    const ctx = await strHandlerCtx(env), today = inspEtDate(ctx.now), r = ctx.st.turnovers.find(t => t.Task_Key === body.task_key);
+    if (!r) return json({ ok: false, error: 'not_found', message: 'That clean was not found. Refresh and try again.' }, 404);
+    if (r.Status === 'cancelled') return json({ ok: true, already: true, message: `The ${strFmtDate(r.Date)} clean is already cancelled. Nothing changed and nobody was texted.` });
+    if (r.Date < today) return json({ ok: false, error: 'past', message: 'That date has already passed.' }, 409);
+    if (body.preview === true) {
+      let foreign = null, feedNote = '';
+      try { foreign = (await strReadFeed(ctx)).cal.filter(e => !(e.ext && e.ext.ridgecoStr)); } catch (e) { feedNote = 'The cleaning calendar could not be read just now (' + strErrText(e) + '), so entries typed by hand are not shown here.'; }
+      const plan = await strCancelCleanPlan(ctx, r, foreign); if (feedNote) plan.warnings.push(feedNote);
+      return json({ ok: true, preview: plan });
+    }
+    const who = r.Status === 'covered' ? ctx.st.cmap[r.Assigned_Cleaner_ID] : null, notify = !!who && body.notify !== false, text = strCleanText(body.text), heldWhy = strIsHeld(r) ? String(r.Note).replace(/^CANCEL HELD - waiting for Brett: /, '') : '';
+    if (notify && body.text !== undefined && !text) return json({ ok: false, error: 'empty_text', message: 'The text is empty. Type something, or untick the text.' }, 400);
+    if (text.length > STR_TEXT_MAX) return json({ ok: false, error: 'text_too_long', message: `The text is too long (${STR_TEXT_MAX} characters at most).` }, 400);
+    if (body.expect_cleaner !== undefined && String(body.expect_cleaner) !== String(who ? who.ID : '')) return json({ ok: false, error: 'changed', message: 'Someone else took or gave up this clean while you were looking. Nothing was changed. Close this and try again.' }, 409);
+    await strCancelTurnover(ctx, r, 'cancelled by Brett' + (heldWhy ? ' (' + heldWhy + ')' : ''), false);
+    const warnings = []; let told = { status: 'nobody', detail: 'Nobody was on it, so there was nobody to tell.' };
+    // From here the clean IS cancelled. A later step that fails is reported as exactly that, never as "not done".
+    for (const al of ctx.st.alerts.filter(a => !a.Resolved_At && (a.Alert_Key === 'cancelhold|' + r.Task_Key || a.Alert_Key === 'unc|' + r.Task_Key))) {
+      try { Object.assign(al, await strSetRow(env, 'STR_Alerts', al.ID, { Resolved_At: new Date(ctx.now).toISOString() })); } catch (e) { ctx.errors.push({ step: 'alert_resolve', error: 'The clean is cancelled, but its message at the top could not be closed: ' + strErrText(e) }); }
+    }
+    if (who && !notify) told = { status: 'not_sent', detail: `${strFirst(who)} was NOT told. You chose not to text.` };
+    else if (who) told = await strTellNotNeeded(ctx, r, who, text);
+    if (who && ['failed', 'not_sent'].includes(told.status) && notify) {
+      ctx.errors.push({ step: 'cancel_text', error: `The clean is cancelled, but ${who.Name} was NOT told: ${told.detail} Tell her yourself.` });
+      if (typeof softFail === 'function') await softFail(env, 'strAdminCancelClean', `${who.Name} was not told the ${r.Date} clean is cancelled: ${told.detail}`, { severity: 'P0', ref: r.Task_Key, source: 'send' });
+    }
+    if (!ctx.S.calWrite) warnings.push('The Hub is not changing the cleaning calendar right now (that switch is OFF), so remove the entry by hand.');
+    return json({ ok: true, label: strFmtDate(r.Date), cleaner: who ? strFirst(who) : '', told, warnings: warnings.concat(ctx.warnings), errors: ctx.errors });
+  } catch (e) { return await strHandleErr(env, e, 'cancel clean'); }
+}
+// Tell the cleaner now, or park the text until 8 AM. Never throws: returns { status:'sent'|'held'|'not_sent'|'failed', detail }.
+async function strTellNotNeeded(ctx, r, who, text) {
+  try {
+    const mode = strSendMode(ctx.cfg, ctx.S), reach = strReach(who);
+    if (reach) return { status: 'not_sent', detail: `${strFirst(who)} ${reach}.` };
+    if (mode === 'off' || mode === 'twilio_off') return { status: 'not_sent', detail: 'Texts are switched off.' };
+    const body = text || await strRenderText(ctx, 'str_clean_not_needed', strTokens(ctx, who, strRowToTask(r)));
+    if (strInSendWindow(ctx.now, ctx.S)) { const s = await strSendCleanerText(ctx, who, 'str_clean_not_needed', body); return s.ok ? { status: 'sent', detail: `${strFirst(who)} was texted.` + (s.mode === 'test' ? ' (Test mode: it went to your phone.)' : '') } : { status: 'failed', detail: String(s.detail).slice(0, 240) }; }
+    const until = new Date(strNextWindowOpenMs(ctx.now, ctx.S)).toISOString();
+    await strAddRow(ctx.env, 'STR_Outbox', { Plan_ID: 'cancel-' + strChangeId(), Cleaner_ID: who.ID, Kind: 'cancel', Msg_Type: 'str_clean_not_needed', Body: body, Task_Keys: r.Task_Key, Expect: JSON.stringify([{ task_key: r.Task_Key, date: r.Date, cancelled: true }]), Not_Before: until, Status: 'parked', Created_At: new Date(ctx.now).toISOString(), Note: '' });
+    return { status: 'held', until, detail: `It is outside 8 AM - 9 PM, so ${strFirst(who)} is texted at 8 AM.` };
+  } catch (e) { return { status: 'failed', detail: strErrText(e) }; }
+}
+// POST /str/admin/restore-clean {task_key}   Undo of the above: the clean goes back on the board with NO cleaner, and the queue starts over with everyone askable.
+async function strAdminRestoreClean(env, body) {
+  try {
+    body = body || {};
+    const ctx = await strHandlerCtx(env), today = inspEtDate(ctx.now), iso = new Date(ctx.now).toISOString(), r = ctx.st.turnovers.find(t => t.Task_Key === body.task_key);
+    if (!r) return json({ ok: false, error: 'not_found', message: 'That clean was not found. Refresh and try again.' }, 404);
+    if (r.Status !== 'cancelled') return json({ ok: true, already: true, message: `The ${strFmtDate(r.Date)} clean is already on the board. Nothing changed.` });
+    if (!strBrettCancelled(r)) return json({ ok: false, error: 'not_yours', message: 'That clean went away because its booking did, so it cannot be put back here.' }, 409);
+    if (r.Date < today) return json({ ok: false, error: 'past', message: 'That date has already passed.' }, 409);
+    const old = ctx.st.offers.filter(o => o.Task_Key === r.Task_Key && o.Status !== 'superseded');
+    if (old.length) { const b = await strBatchSet(env, 'STR_Offers', old.map(o => ({ id: o.ID, fields: { Status: 'superseded', Note: 'clean cancelled, then put back by Brett' } }))); if (b.failed.length) throw strErr('restore_not_saved', 'The old asks could not be cleared, so the clean was NOT put back: ' + b.failed[0].error, 500); }
+    await strSetTurnover(ctx, r, { Status: 'open', Assigned_Cleaner_ID: '', Assigned_Via: '', Checkout_Text_Sent: '', Missing_Count: '0', Manual_Until: new Date(Date.parse(r.Date + 'T23:59:00Z') + 2 * 86400000).toISOString(), Note: 'put back on the board by Brett' });
+    await strLog(ctx, r.Task_Key, '', 'clean_restored', 'put back on the board by Brett');
+    return json({ ok: true, label: strFmtDate(r.Date), at: iso, warnings: ctx.warnings, errors: ctx.errors });
+  } catch (e) { return await strHandleErr(env, e, 'put clean back'); }
+}
+// ── The messages at the top of the board (Dec 21 2026) ───────────────────────────────────────────────────────────────────────────────
+// Seeing a problem and fixing it are different things, so every open alert is one of:
+//   now   = needs Brett (never acknowledged, or acknowledged but the date has come close since)
+//   acked = he has seen it and it is still true: tucked away until the date gets close
+//   done  = nothing left to do (date passed, covered, cancelled, decided, or plain news he has read)
+// Worked out fresh on every page load from the live schedule and written nowhere, so a fixed problem drops away at once and comes back if it returns.
+function strAlertStep(days) { return days <= 1 ? 2 : (days <= 3 ? 1 : 0); } // an acknowledged problem comes back at 3 days out and again at 1 day out
+function strAlertBucket(ctx, al, viewsByKey) {
+  const today = inspEtDate(ctx.now), tk = String(al.Task_Key || ''), pre = String(al.Alert_Key || '').split('|')[0], row = tk && ctx.st.turnovers.find(t => t.Task_Key === tk), pend = tk && !row && ctx.st.pendings.find(p => p.Task_Key === tk), src = row || pend || null, acked = !!al.Acked_At;
+  const date = (src && src.Date) || (/^\d{4}-\d{2}-\d{2}$/.test(tk.split('|')[2] || '') ? tk.split('|')[2] : ''), many = pre === 'mark' && (String(al.Message || '').match(/ marked /g) || []).length > 1; // one availability change can list several dates; Task_Key is only the first
+  const done = why => ({ bucket: 'done', why, date }), news = why => acked ? done(why) : { bucket: 'now', why: '', date };
+  if (date && date < today && !many) return done('The date has passed.');
+  if (pre === 'taskgone') return row && row.Status !== 'cancelled' ? done('The clean is back on the board.') : news('You have read it. Nothing left to do.');
+  if (pre === 'restored') return news('You have read it. Nothing left to do.');
+  if (pre === 'backon') { if (row && row.Status !== 'cancelled') return done('You put the clean back.'); }
+  else if (row && row.Status === 'cancelled' && !many) return done('That clean was cancelled.');
+  if (pre === 'cancelhold' && row && !strIsHeld(row)) return done('You decided on this one.');
+  if (pend && !strPendActive(pend)) return done('That inquiry is closed.');
+  const v = row && viewsByKey.get(tk);
+  if (v && v.coveredAny && ['unc', 'cancel', 'promote'].includes(pre)) return done('Covered now' + (v.assignedName ? ' by ' + v.assignedName : '') + '.');
+  if (pre === 'mark') {
+    const msg = String(al.Message || '');
+    if (many) return news('You have read it.');
+    if (v && v.coveredAny) {
+      if (/NOT COVERED yet/.test(msg)) return done('Covered now' + (v.assignedName ? ' by ' + v.assignedName : '') + '.');
+      if (!/NO BACKUP AVAILABLE/.test(msg)) return news('You have read it. Nothing left to do.');
+      if (strBackupPicture(v, ctx.st.cleaners.filter(c => String(c.Active).toUpperCase() !== 'FALSE'), ctx.st.marks, v.assigned).can.length) return done('There is a backup now.');
+    }
+  }
+  if (!acked) return { bucket: 'now', why: '', date };
+  if (date) { const at = strDaysBetween(inspEtDate(Date.parse(al.Acked_At) || ctx.now), date), left = strDaysBetween(today, date); if (strAlertStep(left) > strAlertStep(at)) return { bucket: 'now', why: 'You acknowledged this earlier. It is back because the date is close and it is still not fixed.', date }; }
+  return { bucket: 'acked', why: '', date };
+}
+function strAlertsOut(ctx, views) {
+  const byKey = new Map(views.map(v => [v.key, v]));
+  const all = ctx.st.alerts.filter(a => !a.Resolved_At && a.Kind !== 'info').map(a => { const b = strAlertBucket(ctx, a, byKey), row = ctx.st.turnovers.find(t => t.Task_Key === a.Task_Key); return { id: a.ID, kind: a.Kind, severity: a.Severity, message: a.Message, sent: parseInt(a.Send_Count, 10) || 0, last_sent: a.Last_Sent_At, acked: !!a.Acked_At, created: a.Created_At, bucket: b.bucket, why: b.why, date: b.date, task_key: a.Task_Key || '', held: !!row && row.Status !== 'cancelled' && strIsHeld(row) && String(a.Alert_Key || '').startsWith('cancelhold|') }; });
+  const old = all.filter(a => a.bucket === 'done').sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, 30);
+  return all.filter(a => a.bucket !== 'done').sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9'))).concat(old);
+}
 // POST /str/admin/move-date {task_key, new_date, preview?}   (Nov 30 2026)
 // Moves ONE clean to another day inside its own window: a pre-arrival clean can go from the day before the arrival to the arrival day itself,
 // a checkout clean anywhere up to its window end. The scheduler works every date out from the bookings, so until now there was no way to say
@@ -52334,6 +52479,7 @@ const STR_DEFAULT_TEXTS = {
   str_assigned: "{FirstName}, you're set for the {DateShort} turnover at {Property}. Checkout is 11 AM{NextLine}. Details and calendar invite: {Link}",
   str_checkout_day: "Hi {FirstName}, it's {AssistantName} with Ridge Co. {TodayLine} {NextLine2} Your schedule and details: {Link}",
   str_task_cancelled: "Hi {FirstName}, it's {AssistantName} with Ridge Co. The {DateShort} booking at {Property} was cancelled, so there is no turnover clean that day. Thank you - your schedule: {Link}",
+  str_clean_not_needed: "Hi {FirstName}, we don't need the {DateShort} clean at {Property} after all, so you're off the schedule for that day. Thank you! Your schedule: {Link}",
   str_task_restored: "Hi {FirstName}, it's {AssistantName} with Ridge Co. Sorry for the mix-up - the {DateShort} turnover clean at {Property} is back on (the booking is still active) and you're still covering it. Your schedule: {Link}",
   // Oct 20 2026 (admin swap / bulk). Friendly confirmations; never a rank word. The displaced cleaner is marked backup directly, so no reply is needed.
   str_assigned_multi: "{FirstName}, you're set for these turnovers at {Property}: {DateList}. Checkout is 11 AM. Details and calendar invite: {Link}",
@@ -52929,7 +53075,8 @@ async function strTick(env, opts) {
       const b = builtMap.get(r.Task_Key);
       if (b) {
         const patch = {};
-        if (r.Status === 'cancelled') await strRestoreCancelled(ctx, r, patch);
+        if (strBrettCancelled(r)) await strCancelledCheck(ctx, r, b); // Brett took this clean off himself: it stays off, whatever the feed lists
+        else if (r.Status === 'cancelled') await strRestoreCancelled(ctx, r, patch);
         if (strIsHeld(r)) { patch.Note = ''; await strClearHold(ctx, r); } // the booking is back: drop the held cancel
         if ((parseInt(r.Missing_Count, 10) || 0) > 0) patch.Missing_Count = '0';
         if (r.Manual_Until) patch.Manual_Until = ''; // the feed has caught up with a "Mark as booked now" turnover
@@ -52937,6 +53084,8 @@ async function strTick(env, opts) {
         if ((r.Win_End || '') !== b.winEnd) patch.Win_End = b.winEnd;
         if ((r.Guests || '') !== b.guests) patch.Guests = b.guests;
         if (Object.keys(patch).length) await strSetTurnover(ctx, r, patch);
+      } else if (!anomaly && r.Date >= today && strBrettCancelled(r)) {
+        const miss = (parseInt(r.Missing_Count, 10) || 0) + 1; if (miss <= 2) await strSetTurnover(ctx, r, { Missing_Count: String(miss) }); // remembered so that a new booking bringing it back is noticed
       } else if (!anomaly && r.Date >= today && r.Status !== 'cancelled' && !strManualHold(r, ctx.now)) {
         const miss = (parseInt(r.Missing_Count, 10) || 0) + 1;
         if (miss < 2) { await strSetTurnover(ctx, r, { Missing_Count: String(miss) }); continue; }
@@ -53181,11 +53330,11 @@ async function strAdminState(env) {
       key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests, win_start: v.winStart || v.date, win_end: v.winEnd || v.date,
       status: v.coveredAny ? (v.via === 'calendar' ? 'on_calendar' : 'covered') : v.status, covered: v.coveredAny, via: v.via, assigned_id: v.status === 'covered' ? v.assigned : '', assigned_name: v.assignedName, note: v.row.Note || '', checkout_text: v.row.Checkout_Text_Sent || '',
       offers: ctx.st.offers.filter(o => o.Task_Key === v.key).map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, status: o.Status, sent_at: o.Sent_At || '', deadline: o.Deadline_At || '', note: o.Note || '' })),
-      backups: strBackupPicture(v, act, ctx.st.marks, v.status === 'covered' ? v.assigned : ''), uncovered_alert: !v.coveredAny && strDaysBetween(today, v.date) <= ctx.S.alertDays }));
+      backups: strBackupPicture(v, act, ctx.st.marks, v.status === 'covered' ? v.assigned : ''), uncovered_alert: !v.coveredAny && strDaysBetween(today, v.date) <= ctx.S.alertDays, held: strIsHeld(v.row) }));
     if (feed) for (const t of strBuildTasks(feed.stays, today, ctx.S)) if (!stored.has(t.key)) tasks.push({ key: t.key, kind: t.kind, date: t.date, label: strFmtDate(t.date), days_out: strDaysBetween(today, t.date), next_arrival: t.next || '', next_label: t.next ? strNextDate(t.date, t.next) : '', guests: t.guests, status: 'new', covered: false, via: '', assigned_id: '', assigned_name: '', note: 'not picked up by the scheduler yet', offers: [], backups: { can: [], out: [], unknown: [] }, uncovered_alert: false });
     tasks.sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind));
     const log = (await fetchTab(env, 'STR_Log')).slice(-40).reverse();
-    return json({ ok: true, build: BUILD_VERSION, today, settings: strSettingsOut(ctx.cfg), feed_error: feedError, feed_ok: !!feed, pending: strPendingBoard(ctx, act), cleaners: ctx.st.cleaners.map(c => strCleanerOut(c, ctx.st.pool)).sort((a, b) => (a.priority || 999) - (b.priority || 999)), tasks, alerts: ctx.st.alerts.filter(a => !a.Resolved_At && a.Kind !== 'info').map(a => ({ id: a.ID, kind: a.Kind, severity: a.Severity, message: a.Message, sent: parseInt(a.Send_Count, 10) || 0, last_sent: a.Last_Sent_At, acked: !!a.Acked_At, created: a.Created_At })), log: log.map(l => ({ time: l.Timestamp, task: l.Task_Key, cleaner: (ctx.st.cmap[l.Cleaner_ID] || {}).Name || '', event: l.Event, detail: l.Detail })), cancel_holds: ctx.st.turnovers.filter(r => strIsHeld(r) && r.Status !== 'cancelled').map(r => ({ task_key: r.Task_Key, date: r.Date, label: strFmtDate(r.Date), kind: r.Kind, cleaner: (ctx.st.cmap[r.Assigned_Cleaner_ID] || {}).Name || '', why: String(r.Note || '').replace(/^CANCEL HELD - waiting for Brett: /, '') })), unfinished_changes: ctx.st.changes.filter(c => c.Status === 'applying').map(c => ({ plan_id: c.Plan_ID, summary: c.Summary, stage: c.Stage, started: c.Created_At })), parked_texts: ctx.st.outbox.filter(o => o.Status === 'parked' || o.Status === 'sending').map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, kind: o.Kind, not_before: o.Not_Before, status: o.Status, dates: strOutboxDates(o) })), coming_soon: STR_COMING_SOON });
+    return json({ ok: true, build: BUILD_VERSION, today, settings: strSettingsOut(ctx.cfg), feed_error: feedError, feed_ok: !!feed, pending: strPendingBoard(ctx, act), cleaners: ctx.st.cleaners.map(c => strCleanerOut(c, ctx.st.pool)).sort((a, b) => (a.priority || 999) - (b.priority || 999)), tasks, alerts: strAlertsOut(ctx, views), cancelled: ctx.st.turnovers.filter(r => strBrettCancelled(r) && r.Date >= today).sort((a, b) => a.Date.localeCompare(b.Date)).map(r => ({ key: r.Task_Key, date: r.Date, label: strFmtDate(r.Date), kind: r.Kind, cleaner: r.Assigned_Cleaner_ID && ctx.st.cmap[r.Assigned_Cleaner_ID] ? strFirst(ctx.st.cmap[r.Assigned_Cleaner_ID]) : '' })), log: log.map(l => ({ time: l.Timestamp, task: l.Task_Key, cleaner: (ctx.st.cmap[l.Cleaner_ID] || {}).Name || '', event: l.Event, detail: l.Detail })), cancel_holds: ctx.st.turnovers.filter(r => strIsHeld(r) && r.Status !== 'cancelled' && r.Date >= today).map(r => ({ task_key: r.Task_Key, date: r.Date, label: strFmtDate(r.Date), kind: r.Kind, cleaner: (ctx.st.cmap[r.Assigned_Cleaner_ID] || {}).Name || '', why: String(r.Note || '').replace(/^CANCEL HELD - waiting for Brett: /, '') })), unfinished_changes: ctx.st.changes.filter(c => c.Status === 'applying').map(c => ({ plan_id: c.Plan_ID, summary: c.Summary, stage: c.Stage, started: c.Created_At })), parked_texts: ctx.st.outbox.filter(o => o.Status === 'parked' || o.Status === 'sending').map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, kind: o.Kind, not_before: o.Not_Before, status: o.Status, dates: strOutboxDates(o) })), coming_soon: STR_COMING_SOON });
   } catch (e) { return await strHandleErr(env, e, 'admin state'); }
 }
 function strPhone10(p) { const n = normalizePhone(p); return /^\+1\d{10}$/.test(n) ? n : ''; }
@@ -54049,7 +54198,7 @@ async function strOutboxDrain(ctx, opts) {
     n++;
     try {
       const c = ctx.st.cmap[o.Cleaner_ID]; let expect = []; try { expect = JSON.parse(o.Expect || '[]'); } catch (e) { expect = null; } // silent-ok: an unreadable Expect is treated as stale just below, which alerts Brett
-      const stale = !c || !Array.isArray(expect) || !expect.length || expect.some(e => e.mark !== undefined ? (ctx.st.marks[c.ID + '|' + e.date] || '') !== e.mark : !ctx.st.turnovers.some(t => t.Task_Key === e.task_key && t.Status === 'covered' && String(t.Assigned_Cleaner_ID) === String(e.assigned_id)));
+      const stale = !c || !Array.isArray(expect) || !expect.length || expect.some(e => e.mark !== undefined ? (ctx.st.marks[c.ID + '|' + e.date] || '') !== e.mark : e.cancelled ? !ctx.st.turnovers.some(t => t.Task_Key === e.task_key && t.Status === 'cancelled') : !ctx.st.turnovers.some(t => t.Task_Key === e.task_key && t.Status === 'covered' && String(t.Assigned_Cleaner_ID) === String(e.assigned_id)));
       if (stale) { Object.assign(o, await strSetRow(ctx.env, 'STR_Outbox', o.ID, { Status: 'stale', Note: 'not sent: the schedule changed while it was held' })); out.stale++; if (!quiet) { const msg = `A held text to ${c ? c.Name : 'cleaner #' + o.Cleaner_ID} was NOT sent because the schedule changed while it waited: "${String(o.Body).slice(0, 120)}". Tell them yourself if it still matters.`; ctx.errors.push({ step: 'held_text_stale', error: msg }); await strSystemAlert(ctx.env, 'held_text_stale', msg); } continue; }
       Object.assign(o, await strSetRow(ctx.env, 'STR_Outbox', o.ID, { Status: 'sending', Note: 'claimed ' + iso })); // claim first: a crash after sending must never resend
       const s = await strSendCleanerText(ctx, c, o.Msg_Type || 'str_swap_held', o.Body);
