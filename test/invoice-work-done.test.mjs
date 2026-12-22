@@ -23,7 +23,8 @@ function grab(name, text = src) {
 }
 const names = ['looksLikeAccessDetail', 'sanitizeCustomerText', 'parseChecklistItems', 'clPastTense', 'checklistItemPastTense',
   'workDoneFromChecklist', 'workDoneBlock', 'workDoneWarnings', 'scopeSafeTitle', 'checklistUnresolvedItems', 'checklistGateMessage', 'mergeVendorChecklist', 'scopeRepairNewDescription', 'scopeRepairPlanLines', 'scopeRepairMatchMilestone'];
-const H = new Function(names.map(n => grab(n)).join('\n') + '\nreturn { ' + names.join(', ') + ' };')();
+const CLSRC = src.slice(src.indexOf('const CHECKLIST_REASONS = ['), src.indexOf('// role: \'vendor\' for a vendor session'));   // the checklist merge block
+const H = new Function(CLSRC + names.map(n => grab(n)).join('\n') + '\nreturn { ' + names.join(', ') + ' };')();
 
 const cl = items => JSON.stringify(items);
 
@@ -89,7 +90,7 @@ test('share-link vendors can tick/reason existing items only (no add, rename, re
   const out = H.mergeVendorChecklist(existing, incoming);
   assert.deepStrictEqual(out.map(i => i.t), ['Fix gate', 'Paint']);
   assert.strictEqual(out[0].done, true);
-  assert.strictEqual(out[1].code, '');       // invalid code dropped
+  assert.strictEqual(out[1].code, 'parts');  // an invalid code is refused and the saved reason stays (Dec 21 2026; it used to be wiped)
   assert.strictEqual(out[1].d, 'Painted the fence');   // generated wording is not editable by the vendor
 });
 

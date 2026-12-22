@@ -4482,17 +4482,21 @@ function openTenantSafetyScreen() {
 function checklistFromText(text, existingJson){
   var items = (text||'').split('\n').map(function(l){return l.trim();}).filter(function(l){return l.length;});
   if(!items.length) return '';
-  var prev=[]; try{ prev=JSON.parse(existingJson||'[]')||[]; }catch(e){}
+  var prev=[]; try{ prev=JSON.parse(existingJson||'[]')||[]; }catch(e){ prev=[]; }   // silent-ok: every line is then sent as new and the Worker still merges by its text
+  var used={};
   return JSON.stringify(items.map(function(t){
-    var m=prev.find(function(p){return (p.t||'')===t;});
-    return m?{t:t,done:!!m.done,code:m.code||'',why:m.why||''}:{t:t,done:false,code:'',why:''};
+    // Each earlier line is used once, so two items with the same words keep their own state. Every key on the line is kept (Dec 21 2026).
+    var n=prev.findIndex(function(p,i){return !used[i] && (p.t||'')===t;});
+    if(n===-1) return {t:t,done:false,code:'',why:''};
+    used[n]=true; var m=prev[n];
+    return Object.assign({},m,{t:t,done:!!m.done,code:m.code||'',why:m.why||''});
   }));
 }
 // Read-only checklist progress for the Hub WO detail (so Brett sees what the vendor did).
 function hubChecklistHtml(wo){
   var items=[]; try{ items=JSON.parse((wo&&wo.Checklist)||'[]')||[]; }catch(e){ return ''; }
   if(!items.length) return '';
-  var CODES={na:'Not applicable',separate:'Separate WO',estimate:'Needs estimate',access:'Couldn’t access',parts:'Needs parts'};
+  var CODES={na:'Not applicable',separate:'Separate WO',estimate:'Needs estimate',access:'Couldn’t access',parts:'Needs parts',time:'Ran out of time',other:'Other'};
   var done=items.filter(function(i){return i.done;}).length;
   var rows=items.map(function(it){
     var mark=it.done?'<span style="color:var(--accent2);font-size:18px;font-weight:bold;line-height:1">✓</span>':(it.code?'<span style="color:var(--warn);font-size:18px;line-height:1">●</span>':'<span style="color:var(--muted);font-size:18px;line-height:1">○</span>');
@@ -4510,13 +4514,14 @@ function markChecklistAllResolved(woId){
   if(!w){ toast('Work order not found — reload and try again','error'); return; }
   var items=[]; try{ items=JSON.parse(w.Checklist||'[]')||[]; }catch(e){ items=[]; }
   var n=0;
-  items.forEach(function(it){ if(!it.done && !it.code){ it.done=true; it.code=''; it.why=''; n++; } });
+  items.forEach(function(it){ if(!it.done && !it.code) n++; });
   if(!n){ toast('Nothing to mark — every item is already resolved or has a reason','info'); return; }
   var btn=document.getElementById('cl-markall-btn'); if(btn){ btn.disabled=true; btn.textContent='Saving…'; }
-  var val=JSON.stringify(items);
-  api('POST','/wo/checklist',{wo_id:woId, checklist:val, updated_by:'Admin', updated_by_role:'admin', note:'Mark all resolved ('+n+' items)'}).then(function(res){
+  var sentList=JSON.stringify(items.map(function(it){ return (!it.done && !it.code) ? Object.assign({},it,{done:true,why:''}) : it; }));   // used by a Worker that is not updated yet
+  api('POST','/wo/checklist',{wo_id:woId, mode:'resolve_open', checklist:sentList, updated_by:'Admin', updated_by_role:'admin', note:'Mark all resolved ('+n+' items)'}).then(function(res){
     if(!res || res.error || !res.success){ throw new Error((res&&res.error)||'Checklist was not saved'); }
-    w.Checklist=val;
+    w.Checklist=typeof res.checklist==='string'?res.checklist:sentList;
+    if((res.warnings||[]).length) toast(res.warnings.join(' '),'info',12000);
     toast(n+' checklist item'+(n===1?'':'s')+' marked resolved','success');
     openWODetail(woId);
   }).catch(function(e){ logError('Mark all resolved',e.message); toast('Error: '+e.message,'error'); if(btn){ btn.disabled=false; btn.textContent='Mark all resolved'; } });
@@ -6685,6 +6690,7 @@ function openEditWOModal(woId) {
   }, 30);
   document.getElementById('ewo-notes').value = wo.Notes||'';
   var ewoCl = document.getElementById('ewo-checklist'); if (ewoCl) ewoCl.value = checklistToText(wo.Checklist||'');
+  window._ewoChecklistBase = wo.Checklist||'';   // the list as it was when this window opened; the Worker merges against it
   var ewoClQ = document.getElementById('ewo-checklist-quick'); if (ewoClQ) ewoClQ.value = '';
   var ewoRoom = document.getElementById('ewo-room'); if (ewoRoom) ewoRoom.value = wo.Room||'';
   document.getElementById('ewo-owner-ref').value = wo.Owner_WO_Ref||'';
@@ -6749,14 +6755,18 @@ function submitEditWO() {
   var newTenant = document.getElementById('ewo-tenant-id').value;
   if (newTenant) fields.Tenant_ID = newTenant;
   var _woPrev = safeArray(state.workorders).find(function(w){return w.ID===woId;}) || {};
-  var checklistVal = checklistFromText((document.getElementById('ewo-checklist')||{value:''}).value, _woPrev.Checklist||'');
+  var _ewoBase = window._ewoChecklistBase !== undefined ? window._ewoChecklistBase : (_woPrev.Checklist||'');
+  var checklistVal = checklistFromText((document.getElementById('ewo-checklist')||{value:''}).value, _ewoBase);
   api('POST','/wo/admin-update',{wo_id:woId, fields:fields, admin_name:'Admin'}).then(function(res){
     if(res && res.error){ throw new Error(res.error); }
     // Save the checklist through its own endpoint (ensures the column exists, preserves vendor progress)
-    return api('POST','/wo/checklist',{wo_id:woId, checklist:checklistVal, updated_by:'Admin', updated_by_role:'admin'});
+    return api('POST','/wo/checklist',{wo_id:woId, mode:'structure', checklist:checklistVal, base_checklist:_ewoBase, updated_by:'Admin', updated_by_role:'admin'});
   }).then(function(res2){
     if(res2 && res2.error){ throw new Error(res2.error); }
     toast('Work order updated','success');closeModal('modal-edit-wo');loadAll();
+    var lost=(res2&&res2.dropped_progress)||[], notes=(res2&&res2.warnings)||[];
+    if(lost.length) toast(lost.length+' checklist item'+(lost.length===1?'':'s')+' the vendor had already worked on '+(lost.length===1?'was':'were')+' removed or reworded: '+lost.map(function(x){return x.t;}).join('; '),'error',15000);
+    if(notes.length) toast('Checklist: '+notes.join(' '),'info',12000);
   }).catch(function(e){logError('Edit WO',e.message);toast('Error: '+e.message,'error');});
 }
 
@@ -7473,11 +7483,11 @@ function submitAdminSched(modalId) {
     }).catch(function(){ document.getElementById(modalId+'-save').disabled=false; });
 }
 
-function toast(msg,type){
+function toast(msg,type,ms){
   type=type||'info';
   var el=document.createElement('div'); el.className='toast '+type; el.textContent=msg;
   document.getElementById('toast-container').appendChild(el);
-  setTimeout(function(){el.remove();},4000);
+  setTimeout(function(){el.remove();},ms||4000);
 }
 
 // ── Error Log ────────────────────────────────────────────────
