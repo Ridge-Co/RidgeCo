@@ -2181,6 +2181,17 @@ async function tasksDailyStep(env) {
   if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
   return await tasksCall(env, '/tasks/_int/daily');
 }
+// queue #302: plain-English alarm text that says whether the Google bridge stopped running or runs but fails. Minutes and counts only (no list, task or error text).
+function tasksBridgeSilentMessage(d) {
+  const ran = d.bridge_ran_min_ago;
+  const head = 'The Tasks app has had no good Google Tasks sync for ' + d.minutes_silent + ' minutes. ';
+  const tail = ' No text is sent (standing rule R-1).';
+  if (ran == null || ran > 60) {
+    return head + 'The Google bridge ' + (ran == null ? 'has never reported' : 'last reported ' + ran + ' minutes ago') + ' (it may have stopped: check the tasks-sync Apps Script trigger).' + tail;
+  }
+  const errs = d.bridge_errors_unreadable ? 'errors it could not read' : (d.bridge_errors || 0) + ' error(s)';
+  return head + 'The bridge reported ' + ran + ' minutes ago with ' + errs + ' and ' + (d.pending_to_google || 0) + ' change(s) waiting (it runs but fails: open Settings > Sync health in the Tasks app).' + tail;
+}
 async function tasksWatchStep(env) {
   if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
   const d = await tasksCall(env, '/tasks/_int/watch');
