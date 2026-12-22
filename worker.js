@@ -2196,7 +2196,7 @@ async function tasksWatchStep(env) {
   if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
   const d = await tasksCall(env, '/tasks/_int/watch');
   if (d && d.alarm) {
-    const r = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_google_bridge_silent', ref: 'tasks_bridge', severity: 'P1', message: 'The Tasks app has had no good Google Tasks sync for ' + d.minutes_silent + ' minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No text is sent (standing rule R-1).' });
+    const r = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_google_bridge_silent', ref: 'tasks_bridge', severity: 'P1', message: tasksBridgeSilentMessage(d) });
     if (r && r.ok === false) throw new Error('could not write the Tasks bridge failure row: ' + String(r.error || '').slice(0, 160));
   }
   if (d && d.nig_alarm) {   // Dec 8 2026: tasks sitting in a Google-synced list that never reached Google for 60+ minutes. A count only: no list name, no task text.
