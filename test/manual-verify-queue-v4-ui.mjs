@@ -50,7 +50,7 @@ async function open(browser, opts) {
   const ctx = await browser.newContext(Object.assign({ viewport: { width: opts.w, height: opts.h || 900 } }, opts.touch ? { hasTouch: true, isMobile: true } : {}));
   await ctx.addInitScript(() => { try { localStorage.setItem('mh_auth', 'adm'); } catch (e) { console.warn(e); } });
   const page = await ctx.newPage();
-  const st = { rows: opts.rows || DATA(), cards: opts.cards || [], answers: [], posts: [], notes: [], approves: [], failQueue: false, failNext: false, slow: 0, partial: false, failCards: !!opts.failCards, oldWorker: !!opts.oldWorker, leftOut: opts.leftOut || 0, gets: [] };
+  const st = { rows: opts.rows || DATA(), cards: opts.cards || [], answers: [], posts: [], notes: [], approves: [], failQueue: false, failNext: false, slow: 0, partial: false, failCards: !!opts.failCards, oldWorker: !!opts.oldWorker, leftOut: opts.leftOut || 0, gets: [], blkPosts: [], blockers: opts.blockers || [{ id: 'B1', name: 'No MHIC license', active: true, note: 'Ads wait for it.', check_due: true, last_checked: ago(900) }, { id: 'B2', name: 'Not enough funds', active: false, note: '', check_due: false }] };
   await page.route('https://api.github.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
   await page.route('https://maintenance-hub.brett-2f8.workers.dev/**', async route => {
     const u = route.request().url(), m = route.request().method();
@@ -58,6 +58,13 @@ async function open(browser, opts) {
     const send = (d, s = 200) => route.fulfill({ status: s, contentType: 'application/json', body: JSON.stringify(d) });
     if (u.includes('/ops-review-log')) return send(REVIEW);
     if (m === 'GET') st.gets.push(u.replace(/^https:\/\/[^/]+/, ''));
+    if (u.endsWith('/ops-queue/blockers')) {   // v5
+      if (m === 'GET') return send({ ok: true, blockers: st.blockers.map(b => Object.assign({}, b, { items: st.rows.filter(r => String(r.Blockers || '').split(',').includes(b.id)).map(r => r.ID) })), learned: [] });
+      st.blkPosts.push(body); const b = st.blockers.find(x => x.id === body.id);
+      if (b) { if (body.active !== undefined) b.active = body.active; if (body.still_true) b.check_due = false; } else st.blockers.push({ id: 'B9', name: body.name, active: true, note: '', check_due: false });
+      st.rows.forEach(r => { const on = String(r.Blockers || '').split(',').map(i => st.blockers.find(z => z.id === i)).filter(z => z && z.active); if (r.held_stage && !on.length) { r.stage = r.held_stage; r.held_by = []; } });
+      return send({ ok: true });
+    }
     if (u.includes('/ops-queue?view=page') && st.oldWorker) return send({ ok: true, count: st.rows.length, truncated: false, queue: st.rows });   // a Hub without v4 ignores view=page
     if (u.includes('/decision-inbox/cards')) return st.failCards ? send({ error: 'Not found' }, 404) : send({ ok: true, count: st.cards.length, cards: st.cards, mirrored_at: new Date().toISOString(), stale_mirror: false });
     if (u.endsWith('/decision-inbox/answer')) {
@@ -85,6 +92,9 @@ async function open(browser, opts) {
         if (body.risk_class) r.Risk_Class = body.risk_class === 'AUTO' ? 'SAFE' : body.risk_class;
         if (body.pinned !== undefined) r.Pinned = body.pinned ? 'TRUE' : '';
         if (body.step_index !== undefined) { (body.step_index === 'all' ? r.steps.map((_, i) => i) : [body.step_index]).forEach(i => { r.steps[i].done = body.done; r.steps[i].done_by = 'Brett'; }); r.steps_all_done = r.steps.every(x => x.done); }
+        if (body.blockers) { r.Blockers = body.blockers.join(','); const on = body.blockers.map(i => st.blockers.find(z => z.id === i)).filter(z => z.active); if (on.length) { r.held_stage = r.held_stage || r.stage; r.stage = 'blocked'; r.held_by = on.map(z => ({ id: z.id, name: z.name })); } else if (r.held_stage) { r.stage = r.held_stage; r.held_by = []; } }
+        if (body.clarify !== undefined) r.Clarify_Ask = body.clarify || 'Say it plainly.';
+        if (body.seen) r.Seen_At = new Date().toISOString();
         if (body.business !== undefined) r.Business = body.business;
         if (body.impact_area !== undefined) r.Impact_Area = body.impact_area;
         if (body.merge_requested !== undefined) r.Merge_Requested_At = body.merge_requested ? new Date().toISOString() : '';
@@ -101,6 +111,7 @@ async function open(browser, opts) {
   const errors = []; page.on('pageerror', e => errors.push(String(e)));
   await page.goto('file://' + PAGE);
   await page.waitForFunction(() => document.querySelectorAll('.item').length > 2, null, { timeout: 15000 });
+  if (opts.w <= 700 && !opts.keepFilters) await page.evaluate(() => document.getElementById('filters').classList.add('open'));   // v5: filters fold away on a phone
   return { ctx, page, st, errors };
 }
 const noSideScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
@@ -120,9 +131,9 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
     const { ctx, page, st, errors } = await open(browser, { w: 412, h: 915, touch: true });
     ok((await page.title()) === 'BrettOS — Build Queue' && (await page.locator('h1').textContent()) === 'Build Queue', 'the page is called Build Queue (title and heading)');
     ok(await page.locator('#rc-nav-jump option[value="proposals.html"]').textContent() === 'Build Queue', 'the nav jump lists the page as Build Queue');
-    ok((await tabs(page)) === 'Needs you(15)|Proposals(6)|In progress(12)|Done', 'four tabs with counts: ' + await tabs(page));
+    ok((await tabs(page)) === 'Needs you(15)|Proposals(6)|Blocked(0)|In progress(12)|Done', 'five tabs with counts: ' + await tabs(page));
     ok(await page.locator('#tab-needs').getAttribute('aria-selected') === 'true', 'it opens on Needs you');
-    ok((await heads(page)).join('|') === 'Clear these|Merge|Decide|Approve' && (await counts(page)).join() === '3,4,3,5', 'Needs you groups in order Clear these, Merge, Decide, Approve (v4: Turn on, blocked-on-you and plans move to Clear these) with counts: ' + (await heads(page)).join('|') + ' ' + (await counts(page)).join());
+    ok((await heads(page)).join('|') === 'Merge|Decisions|Clear these|Decide|Approve' && (await counts(page)).join() === '4,0,3,3,5', 'Needs you groups in order Merge, Decisions (shown even at 0), Clear these, Decide, Approve (v5) with counts: ' + (await heads(page)).join('|') + ' ' + (await counts(page)).join());
     const top = (await page.locator('#counts').textContent()).replace(/\s+/g, ' ');
     ok(/waiting on you/.test(top) && /blocked/.test(top) && /stuck/.test(top), 'header line still counts waiting on you, blocked and stuck (' + top.trim() + ')');
     ok(await noSideScroll(page), 'no sideways scroll at 412px');
@@ -138,7 +149,7 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
     ok(!/FL-20261013-1130/.test(allText), 'Shipped_Match text is never shown');
     ok(/Combined into #101: it changes the same job card/.test(allText) && /Dropped: already built as the Deliveries search/.test(allText), 'an Overlap_Verdict is shown as a plain line');
     await tab(page, 'proposals', true);
-    ok((await heads(page)).join('|') === 'Proposals' && (await counts(page)).join() === '6', 'Proposals tab shows only items not yet approved (6)');
+    ok((await heads(page)).join('|') === 'New proposals' && (await counts(page)).join() === '6', 'Proposals tab shows only items not yet approved (6)');
     ok((await page.locator('.layout .main .item').evaluateAll(els => els.map(e => e.dataset.id).sort().join())) === '101,102,114,115,116,120', 'Proposals holds exactly the stage-review rows');
     const kinds = await page.locator('.layout .main .item .chip.kind').allTextContents();
     ok(kinds.includes('Proposal') && kinds.includes('Approved brief (not built)') && kinds.includes('Plan waiting on your OK') && kinds.includes('Branch without a PR'), 'kind labels are plain words: ' + [...new Set(kinds)].join(' / '));
@@ -154,7 +165,7 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
     const det = item(page, '101').locator('.detail');
     ok(/about a day of work, touches vendor\.html/.test(await det.textContent()), 'the long Effort text is in the card body once it is open');
     ok(await det.locator('details.dd').evaluate(e => !e.open), 'Details is collapsed');
-    ok(/Problem/.test(await det.locator('details.dd').textContent()) && /First step/.test(await det.locator('details.dd').textContent()), 'Problem and First step live inside Details');
+    ok(/Why:/.test(await det.locator('.plain').allTextContents().then(a => a.join(' '))) && /First step:/.test(await det.locator('.plain').allTextContents().then(a => a.join(' '))), 'v5: with no written description, why and first step show as soon as the item is open');
     ok(await det.locator('select.risk').inputValue() === 'SAFE' && !/Decide for me/i.test(await page.content()), 'Approve defaults to Safe and "Decide for me" is gone');
     ok((await det.locator('select.risk option').allTextContents()).join('|') === 'Safe (default)|Gated: I will supervise', 'the risk menu offers Safe (default) and Gated: I will supervise');
     ok(await det.locator('input.days').inputValue() === '21', 'snooze defaults to 21 days');
@@ -232,9 +243,12 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
     await tab(page, 'proposals', true);
     await item(page, '115').locator('.ctitle').tap();
     await item(page, '115').locator('.detail input.days').fill('7');
+    const preSn = st.posts.length; await item(page, '115').locator('.detail [data-act=snooze]').tap();
+    ok(st.posts.length === preSn && /reason under Why/.test(await page.locator('#toast').textContent()), 'v5: snooze asks why first');
+    await item(page, '115').locator('.detail input.why').fill('no money until spring');
     await item(page, '115').locator('.detail [data-act=snooze]').tap();
     await page.waitForFunction(() => !document.querySelector('.layout .main .item[data-id="115"]'));
-    ok(lastPost(st).stage === 'snoozed' && lastPost(st).snooze_days === 7, 'snooze with days');
+    ok(lastPost(st).stage === 'snoozed' && lastPost(st).snooze_days === 7 && lastPost(st).feedback === 'no money until spring', 'snooze with days and the reason');
     await tab(page, 'progress', true);
     await item(page, '105').locator('.ctitle').tap();
     ok(/No change for 30 hours/.test(await item(page, '105').textContent()) && (await item(page, '105').locator('[data-act=retry-build]').count()) >= 1, 'a stuck build says so and offers Retry');
@@ -245,11 +259,10 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
     ok(JSON.stringify(lastPost(st)) === JSON.stringify({ id: '105', stage: 'review' }) && st.notes.some(x => x.id === '105' && x.note === 'rethink the filter'), 'Send back saves the note, then moves the row back to review');
     await item(page, '108').locator('.ctitle').tap();
     const before = st.posts.length;
-    ok((await item(page, '108').locator('.detail [data-act=dropask]').textContent()) === 'Close', 'the drop control is labelled Close');
-    await item(page, '108').locator('.detail [data-act=dropask]').tap();
+    ok((await item(page, '108').locator('.detail [data-act=drop]').textContent()) === 'Close', 'the drop control is labelled Close');
     await item(page, '108').locator('.detail [data-act=drop]').tap();
-    ok(st.posts.length === before && /reason first/.test(await page.locator('#toast').textContent()), 'Close asks for a reason and sends nothing without one');
-    await item(page, '108').locator('.detail input.reason').fill('covered by #103');
+    ok(st.posts.length === before && /reason under Why first/.test(await page.locator('#toast').textContent()), 'Close asks for a reason and sends nothing without one');
+    await item(page, '108').locator('.detail input.why').fill('covered by #103');
     await item(page, '108').locator('.detail [data-act=drop]').tap();
     await page.waitForFunction(() => !document.querySelector('.layout .main .item[data-id="108"]'));
     ok(lastPost(st).stage === 'dropped' && lastPost(st).reason === 'covered by #103', 'close with a reason');
@@ -340,7 +353,7 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
     ok(lastPost(st).id === '106' && lastPost(st).merge_requested === true && /TEST-Fix invoice totals/.test(await pane.textContent()), w + 'px: Merge from the pane saves and the row stays selected');
     await shot(page, 'desktop-' + w + '-detail');
     await tab(page, 'proposals');
-    ok((await heads(page)).join('|') === 'Proposals', w + 'px: the Proposals tab');
+    ok((await heads(page)).join('|') === 'New proposals', w + 'px: the Proposals tab');
     await shot(page, 'desktop-' + w + '-proposals');
     if (w === 1920) {
       await tab(page, 'progress'); await shot(page, 'desktop-1920-progress');
@@ -389,14 +402,16 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
   {
     const { ctx, page, st, errors } = await open(browser, { w: 412, h: 915, touch: true, rows: V4ROWS(), cards: V4CARDS(), leftOut: 7 });
     await tab(page, 'needs', true);
-    ok((await heads(page))[0] === 'Clear these' && (await counts(page))[0] === '7', 'Clear these comes first and holds the 4 decision cards and the 3 Turn on items: ' + (await heads(page)).join('|') + ' ' + (await counts(page)).join());
+    ok((await heads(page)).slice(0, 3).join('|') === 'Merge|Decisions|Clear these' && (await counts(page)).slice(1, 3).join() === '4,3', 'v5: Merge, then the 4 decision cards on their own, then the 3 Turn on items: ' + (await heads(page)).join('|') + ' ' + (await counts(page)).join());
     ok(/7 older finished items not shown/.test(await page.locator('#counts').textContent()), 'the header says how many older finished rows were left out (no toast)');
     ok(st.gets.some(g => g.startsWith('/ops-queue?view=page')) && !st.gets.some(g => g.includes('all=1')), 'the page reads ?view=page, not the old newest-400 read');
-    const bizOrder = await page.locator('.grp[data-g=clear] details.fold.biz > summary > span:first-child').allTextContents();
-    ok(bizOrder.join('|') === 'RidgeCo Hub|Cabin|Your AI System|Untagged', 'Clear these is grouped by business in Brett\'s order, Untagged last: ' + bizOrder.join('|'));
-    const hubImp = await page.locator('.grp[data-g=clear] details.fold.biz[data-fold="clear|RidgeCo Hub"] details.fold.imp > summary > span:first-child').allTextContents();
-    ok(hubImp.join('|') === 'Operations|Revenue|Cost', 'inside a business, impact groups follow the fixed order: ' + hubImp.join('|'));
-    ok(/1 stuck/.test(await page.locator('.grp[data-g=clear] details.fold.biz[data-fold="clear|RidgeCo Hub"] > summary').textContent()), 'a group header shows its stuck count');
+    // v5: decision cards have their own section, so the group order is checked on both
+    const bizOf = (g) => page.locator('.grp[data-g=' + g + '] details.fold.biz > summary > span:first-child').allTextContents();
+    const co = await bizOf('cards'), so = await bizOf('clear');
+    ok(co.join('|') === 'RidgeCo Hub|Your AI System|Untagged' && so.join('|') === 'RidgeCo Hub|Cabin|Your AI System', 'both lists are grouped by business in Brett\'s order, Untagged last: ' + co.join('|') + ' / ' + so.join('|'));
+    const hubImp = await page.locator('.grp[data-g=cards] details.fold.biz[data-fold="cards|RidgeCo Hub"] details.fold.imp > summary > span:first-child').allTextContents();
+    ok(hubImp.join('|') === 'Revenue|Cost', 'inside a business, impact groups follow the fixed order: ' + hubImp.join('|'));
+    ok(/1 stuck/.test(await page.locator('.grp[data-g=cards] details.fold.biz[data-fold="cards|RidgeCo Hub"] > summary').textContent()), 'a group header shows its stuck count');
     // steps on the card itself
     const c201 = item(page, '201');
     ok((await c201.locator('.steps li').count()) === 3 && (await c201.locator('.stepbox:checked').count()) === 1 && /Claude checks: Claude reads Config push_first/.test(await c201.textContent()) && /You confirm this one/.test(await c201.textContent()), 'a Turn on card lists its steps with tick boxes and how each is checked');
@@ -505,7 +520,7 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
   {
     const { ctx, page, errors } = await open(browser, { w: 412, h: 915, touch: true, rows: V4ROWS(), failCards: true });
     await tab(page, 'needs', true);
-    ok(/Decision cards could not be loaded: Not found/.test(await page.locator('.grp[data-g=clear]').textContent()) && (await page.locator('.grp[data-g=clear] [data-act=reload]').count()) === 1, 'when the cards cannot be read the Clear these section says so with Try again');
+    ok(/Decision cards could not be loaded: Not found/.test(await page.locator('.grp[data-g=cards]').textContent()) && (await page.locator('.grp[data-g=cards] [data-act=reload]').count()) === 1, 'when the cards cannot be read the Clear these section says so with Try again');
     ok(errors.length === 0, 'no page errors when the cards fail ' + JSON.stringify(errors));
     await ctx.close();
   }
@@ -514,6 +529,57 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
     ok(st.gets.some(g => g.includes('all=1')), 'a Hub without the v4 read: the page falls back to the old read');
     ok(errors.length === 0, 'no page errors on an old Hub ' + JSON.stringify(errors));
     await ctx.close();
+  }
+
+  // ---------- 7. v5 (Dec 22 2026): waiting bar, new vs looked at, plain descriptions, blockers ----------
+  {
+    const rows = () => [
+      base({ ID: '301', Title: 'TEST-Ads for deck repair', stage: 'review', Plain_Impact: 'More deck jobs.' }),
+      base({ ID: '302', Title: 'TEST-Written up', stage: 'review', Detail: 'What gets built: a page.\nWhat it is worth: two hours a week.', Plain_Impact: 'Saves two hours.' }),
+      base({ ID: '303', Title: 'TEST-Seen last week', stage: 'review', Seen_At: ago(100), Plain_Impact: 'Old one.' }),
+      base({ ID: '304', Title: 'TEST-Needs the license', stage: 'blocked', held_stage: 'review', Blockers: 'B1', held_by: [{ id: 'B1', name: 'No MHIC license' }], Plain_Impact: 'Home shows.' }),
+      base({ ID: '305', Title: 'TEST-A PR', Kind: 'pr', Risk_Class: 'SAFE', PR_Number: '813', stage: 'pr_open', Plain_Impact: 'Ticks stop vanishing.' }),
+    ];
+    const cards = [{ id: 'D-1', title: 'TEST: a question', status: 'open', class: 'B', class_c: false, why: 'x', steps: [], steps_all_done: false }, { id: 'D-2', title: 'TEST: answered long ago', status: 'answered', class: 'B', class_c: false, steps: [], steps_all_done: false, stuck: true, stuck_reason: 'answered 9 days ago' }];
+    const ctx0 = await open(browser, { w: 412, h: 915, touch: true, rows: rows(), cards });
+    const { ctx, page, st, errors } = ctx0;
+    await page.evaluate(() => localStorage.setItem('prop_tab', 'proposals')); await page.reload(); await page.waitForFunction(() => document.querySelectorAll('.item').length > 1);
+    ok(!(await page.locator('#fStage').isVisible()), 'v5: on a phone the filters are folded away'); await page.locator('#fToggle').tap(); ok(await page.locator('#fStage').isVisible(), '...and open with one tap'); await page.locator('#fToggle').tap();
+    ok(await page.locator('#tab-needs').getAttribute('aria-selected') === 'true', 'v5: with a merge or decision waiting the page opens on Needs you, whatever tab was used last');
+    await tab(page, 'proposals', true);
+    ok((await page.locator('#waitbar').innerText()).replace(/\s+/g, ' ').trim() === '1 to merge 1 decisions 0 to clear 2 new proposals', 'the waiting bar is on every tab: ' + (await page.locator('#waitbar').innerText()).replace(/\s+/g, ' '));
+    ok((await page.locator('.layout .main .item').evaluateAll(e => e.map(x => x.dataset.id).sort().join())) === '301,302', 'Proposals shows only the new ones');
+    await page.locator('[data-act=showseen]').tap(); ok(await item(page, '303').count() === 1, 'the looked-at ones open on request');
+    await shot(page, 'v5-412-proposals', true);
+    await item(page, '302').locator('.ctitle').tap();
+    ok(/two hours a week/.test(await item(page, '302').locator('.plain').textContent()) && !/raw notes/.test(await item(page, '302').textContent()), 'an open item shows its plain description, not behind Details');
+    await item(page, '301').locator('.ctitle').tap();
+    ok(/raw notes/.test(await item(page, '301').textContent()), 'an item with none says so');
+    await shot(page, 'v5-412-open-item', true);
+    await item(page, '301').locator('[data-act=clarifyask]').tap(); await item(page, '301').locator('input.cask').fill('what is it?'); await item(page, '301').locator('[data-act=clarify]').tap();
+    await page.waitForFunction(() => /Asked\. Claude rewrites it/.test(document.getElementById('toast').textContent));
+    ok(JSON.stringify(lastPost(st)) === JSON.stringify({ id: '301', clarify: 'what is it?' }) && /You asked for a clearer description/.test(await item(page, '301').textContent()), 'Make this clearer sends the question and shows it is asked');
+    await item(page, '301').locator('input.blkpick[value=B1]').check(); await item(page, '301').locator('input.why').fill('cannot advertise'); await item(page, '301').locator('[data-act=saveblockers]').tap();
+    await page.waitForFunction(() => !document.querySelector('.layout .main .item[data-id="301"]'));
+    ok(JSON.stringify(lastPost(st)) === JSON.stringify({ id: '301', blockers: ['B1'], feedback: 'cannot advertise' }), 'blocking an item saves the blocker and the reason, and it leaves Proposals');
+    await page.locator('[data-act=seenall]').tap(); await page.waitForFunction(() => /marked as looked at/.test(document.getElementById('toast').textContent));
+    ok(JSON.stringify(lastPost(st)) === JSON.stringify({ ids: ['302'], seen: true }), 'Mark all as looked at covers the new ones only');
+    await tab(page, 'held', true);
+    ok(/holding 2 items/.test(await page.locator('[data-blk=B1]').textContent()) && /Is this still true\?/.test(await page.locator('[data-blk=B1]').textContent()) && (await page.locator('.grp[data-g="held-B1"] .item').count()) === 2, 'the Blocked tab lists each blocker, how many it holds, and asks if it is still true');
+    ok((await page.locator('.grp[data-g="held-B1"] [data-act=approve]').count()) === 0, 'a held item offers no Approve button on its card');
+    await shot(page, 'v5-412-blocked', true);
+    ok(await noSideScroll(page), 'v5: no sideways scroll');
+    const small = await page.evaluate(() => [...document.querySelectorAll('#waitbar button, #sec-blockers button, .blkset label')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 44).length);
+    ok(small === 0, 'v5 buttons are at least 44px tall');
+    await page.locator('[data-blk=B1] [data-act=blkoff]').tap(); await page.waitForFunction(() => /No MHIC license cleared\. 2 items/.test(document.getElementById('toast').textContent));
+    ok(JSON.stringify(st.blkPosts[0]) === JSON.stringify({ id: 'B1', active: false }) && (await page.locator('.grp[data-g="held-B1"]').count()) === 0, 'No longer blocked opens everything it held');
+    await page.locator('#newBlk').fill('No Friday availability'); await page.locator('[data-act=blkadd]').tap(); await page.waitForFunction(() => /Added No Friday/.test(document.getElementById('toast').textContent));
+    ok(st.blkPosts[1].name === 'No Friday availability' && await page.locator('[data-blk=B9]').count() === 1, 'a new blocker can be added');
+    await page.locator('#waitbar [data-g=cards]').tap();
+    ok(await page.locator('#tab-needs').getAttribute('aria-selected') === 'true' && /You answered, Claude has not finished \(1\)/.test(await page.locator('.grp[data-g=cards]').textContent()), 'the bar jumps to Decisions, which also lists answers nobody finished');
+    await shot(page, 'v5-412-needs', true);
+    ok(errors.length === 0, 'v5: no page errors ' + JSON.stringify(errors)); await ctx.close();
+    const d = await open(browser, { w: 1366, h: 800, rows: rows(), cards }); await shot(d.page, 'v5-1366-needs', true); await tab(d.page, 'proposals'); await item(d.page, '301').locator('input.bulk').check(); await item(d.page, '302').locator('input.bulk').check(); await d.page.locator('#bulkBlk').selectOption('B1'); await d.page.locator('[data-act=bblock]').click(); await d.page.waitForFunction(() => /blocked by No MHIC license/.test(document.getElementById('toast').textContent)); ok(JSON.stringify(lastPost(d.st)) === JSON.stringify({ ids: ['301', '302'], blockers: ['B1'] }) || JSON.stringify(lastPost(d.st).blockers) === '["B1"]', 'several items can be blocked at once'); await tab(d.page, 'held'); await shot(d.page, 'v5-1366-blocked', true); ok(await noSideScroll(d.page) && !d.errors.length, 'v5: desktop is clean'); await d.ctx.close();
   }
 
   await browser.close();

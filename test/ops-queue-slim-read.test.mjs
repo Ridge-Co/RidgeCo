@@ -23,7 +23,7 @@ const COLS = ['ID', 'Title', 'Status', 'Build_Brief'];
 let ROWS = [];
 const json = (o, s) => ({ status: s || 200, body: o });
 const helpers = { json, isMissingTabError: () => false, OPS_QUEUE_TAB: 'Ops_Build_Queue', sheetsRequest: async () => ({ values: [COLS, ...ROWS.map(r => [r.ID, r.Title, r.Status, r.Build_Brief])] }) };
-const v2 = ['QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS'].map(grabLine).join('\n') + '\n' + ['isSnoozed', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo'].map(grabPlain).join('\n') + '\n';
+const v2 = ['QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS', 'QUEUE_HOLDABLE'].map(grabLine).join('\n') + '\n' + ['isSnoozed', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queueBlockerIds', 'queueHeldBy', 'queueApplyBlockers', 'queueCanHold', 'cleanPrNumber'].map(grabPlain).join('\n') + '\n';
 const read = new Function(...Object.keys(helpers), v2 + grab('opsQueueRead') + '\nreturn opsQueueRead;')(...Object.values(helpers));
 const call = async (qs) => await read({}, { searchParams: new URLSearchParams(qs) });
 

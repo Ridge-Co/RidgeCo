@@ -116,6 +116,22 @@
   .tokbar{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0;width:min(100%,520px)}
   .tokbar input{width:100%;margin:6px 0}
 
+  /* Build Queue v5 (Dec 22 2026): what waits on Brett on every tab, blockers, plain descriptions. */
+  .waitbar{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+  .waitbar .btn b{margin-right:4px}
+  .waitbar .btn.hot{background:var(--amberbg);border-color:#e6cf9f;color:var(--amber)}
+  .plain{font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 0}
+  .askbox{display:none;margin-top:6px}.askbox.on{display:flex;flex-wrap:wrap;gap:8px}
+  .askbox input{flex:1 1 200px;min-width:0}
+  input.why{display:block;width:100%;margin-top:4px;font-weight:400}
+  #fToggle{display:none}
+  @media (max-width:700px){#fToggle{display:inline-flex;align-items:center}.filters:not(.open)>*:not(#qsearch):not(#fToggle):not(#refresh){display:none}}
+  .blkset{display:grid;gap:4px;margin:6px 0 0}
+  .blkset label{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px}
+  .blkset input{width:22px;height:22px;flex:none;accent-color:var(--blue)}
+  .blkrow{border-bottom:1px solid var(--line);padding:10px 0}
+  .blkrow:last-child{border-bottom:none}
+
   /* Build Queue v4 (Dec 21 2026): "Clear these" cards, step checklists, Business > Impact groups. */
   .steps{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
   .stp{display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#fbfcfd;font-size:15px;cursor:pointer}
@@ -237,9 +253,11 @@
   <header>
     <div class="title"><h1>Build Queue</h1><span class="sub" id="asof"></span><a class="back" href="command-center.html">Command Center</a></div>
     <div class="counts" id="counts" aria-live="polite"></div>
+    <div class="waitbar" id="waitbar" aria-label="Waiting on you"></div>
     <div class="tabs" id="tabs" role="tablist" aria-label="Build Queue sections"></div>
     <div class="filters" id="filters">
       <input id="qsearch" type="search" placeholder="Search by number or title" aria-label="Search every item by number or title">
+      <button type="button" class="btn" id="fToggle" aria-expanded="false" data-act="filters">Filters</button>
       <label>Stage <select id="fStage">
         <option value="">Any</option><option value="review">Review</option><option value="approved">Approved</option><option value="queued">Queued</option>
         <option value="building">Building</option><option value="pr_open">PR open</option><option value="merged">Merged</option><option value="live">Live</option>
@@ -265,6 +283,9 @@
   <button type="button" class="btn" data-act="bsafe">Set safe</button>
   <button type="button" class="btn" data-act="bgated">Set gated</button>
   <button type="button" class="btn" data-act="bpin">Pin to top</button>
+  <button type="button" class="btn" data-act="bseen">Looked at</button>
+  <select id="bulkBlk" aria-label="Blocker for the selected items"></select>
+  <button type="button" class="btn" data-act="bblock">Block</button>
   <button type="button" class="btn danger" data-act="bdropask">Close</button>
   <span class="dropbox" id="bulkDrop"><input type="text" id="bulkReason" maxlength="300" placeholder="Why are these closed?" aria-label="Reason for closing the selected items"><button type="button" class="btn danger" data-act="bdrop">Confirm close</button></span>
   <button type="button" class="btn ghost" data-act="bclear">Clear selection</button>
@@ -297,16 +318,18 @@ const REVIEW_CAP=25, DONE_CAP=30, APPROVE_PEEK=8, SEARCH_CAP=100, DEFAULT_SNOOZE
 const STAGE_LABEL={review:'Review',approved:'Approved',queued:'Queued',building:'Building',pr_open:'PR open',merged:'Merged',live:'Live',done:'Done',blocked:'Blocked',snoozed:'Snoozed',dropped:'Dropped'};
 // What kind of item it is, in plain words. Kind is blank on old rows, which means "proposal" (see kindOf for the PR fallback).
 const KIND_LABEL={proposal:'Proposal',brief:'Approved brief (not built)',plan:'Plan waiting on your OK',pr:'Built — waiting to merge',switch_on:'Merged but not switched on',branch:'Branch without a PR'};
-const TABS=[['needs','Needs you'],['proposals','Proposals'],['progress','In progress'],['done','Done']];
+const TABS=[['needs','Needs you'],['proposals','Proposals'],['held','Blocked'],['progress','In progress'],['done','Done']];
 // Build Queue v4 (Dec 21 2026): "Clear these" comes first: Decision Inbox cards plus every Turn on, blocked-on-you and plan item, with their steps.
-const NEED_GROUPS=[['clear','Clear these','Decisions and leftover steps only you can do. Tick several, then Done or Answer Yes.'],['merge','Merge','Built and waiting for you to merge.'],['decide','Decide','Stuck, or a merge that did not go through.'],['approve','Approve','Proposals and briefs waiting for your OK.']];
+// v5 (Dec 22 2026): Merge and Decisions come first and always show, even at zero, so an empty one is an answer and not a missing section.
+const NEED_GROUPS=[['merge','Merge','Built and waiting for you to merge.'],['cards','Decisions','Questions only you can answer.'],['clear','Clear these','Leftover steps only you can do. Tick several, then Done.'],['decide','Decide','Stuck, or a merge that did not go through.'],['approve','Approve','Proposals and briefs waiting for your OK.']];
 const BUSINESSES=['RidgeCo Hub','RidgeCo Marketing & Sales','Timbercloth & Iron','Cabin','Your AI System','New Ventures'];
 const IMPACTS=['Safety & Fixes','Operations','Revenue','Saves You Time','Cost'];
 function report(where,e){ try{ if(typeof window.hubReportFailure==='function') window.hubReportFailure('proposals:'+where,String((e&&e.message)||e)); }catch(e2){ console.error('could not report',where,e2); } }
 function store(key,val){ try{ if(val===undefined) return localStorage.getItem(key)||''; localStorage.setItem(key,val); return val; }catch(e){ console.warn('This browser is not saving settings for this page ('+key+').'); return ''; } }
 let TOKEN=store(AUTH_KEY);
 let ROWS=[], BYID={}, REV=null, SEL='', SHOW_ALL_REVIEW=false, SHOW_ALL_DONE=false, SYNCED=false, LASTQ=null;
-let CARDS=[], CARDBYID={}, CARDS_ERR='', CARDS_META=null, LEFT_OUT=0, OLD_READ=false;
+let BLOCKERS=[], BLOCKERS_ERR='', TOTALS=null, SHOW_SEEN=false, FIRST=true;
+let CARDS=[], CARDBYID={}, PENDCARDS=[], CARDS_ERR='', CARDS_META=null, LEFT_OUT=0, OLD_READ=false;
 let TAB=store('prop_tab'); if(!TABS.some(function(t){return t[0]===TAB;})) TAB='needs';
 const BULK=new Set(), F={q:'',stage:'',risk:'',tag:'',mine:false,stuck:false,biz:''};
 
@@ -394,8 +417,11 @@ function groupOf(x){
   return s;
 }
 // Which "Needs you" section a row sits in ('' = none). Merge, Turn on, Decide, Approve in that order of importance.
+function heldBy(x){ return Array.isArray(x.held_by)?x.held_by:[]; }
+function isNew(x){ return !String(x.Seen_At||'').trim(); }
 function needsGroup(x){
   const s=x._stage;
+  if(heldBy(x).length) return '';                         // v5: waiting on a named blocker, not on a tap
   if(s==='dropped'||s==='live'||s==='done'||s==='snoozed'||x._group==='snoozedlist') return '';
   if(x._kind==='switch_on') return 'clear';
   if(s==='pr_open') return (String(x.Merge_Result||'').trim()||staleMerge(x))?'decide':'merge';
@@ -409,6 +435,8 @@ const PROGRESS_STAGES=['approved','queued','building','pr_open','merged'];
 function inTab(x,t){
   const s=x._stage;
   if(t==='needs') return !!needsGroup(x);
+  if(t==='held') return heldBy(x).length>0;
+  if(heldBy(x).length) return false;
   if(t==='proposals') return s==='review'&&x._group==='review';
   if(t==='progress') return PROGRESS_STAGES.indexOf(s)>=0||(s==='blocked'&&!onBrett(x));
   if(t==='done') return s==='live'||s==='done'||s==='dropped'||x._group==='snoozedlist';
@@ -444,17 +472,23 @@ async function load(){
   }
   if(q&&q.truncated) toast('The queue list is cut off at 400 rows, so the oldest rows are not shown here.','info');
   if(q&&q.ticks_error) toast(q.ticks_error,'info');
-  LEFT_OUT=(q&&q.left_out)||0;
-  try{ const c=await getJSON('/decision-inbox/cards'); CARDS_META=c; CARDS_ERR=''; CARDS=(c.cards||[]).map(prepCard).filter(function(x){return x._mine;}); }
-  catch(e){ CARDS=[]; CARDS_META=null; CARDS_ERR=String((e&&e.message)||e); report('cards',e); }
+  if(q&&q.blockers_error) toast(q.blockers_error,'info');
+  LEFT_OUT=(q&&q.left_out)||0; TOTALS=(q&&q.totals)||null;
+  try{ const b=await getJSON('/ops-queue/blockers'); BLOCKERS=b.blockers||[]; BLOCKERS_ERR=''; }
+  catch(e){ BLOCKERS=[]; BLOCKERS_ERR=String((e&&e.message)||e); report('blockers',e); }
+  try{ const c=await getJSON('/decision-inbox/cards'); CARDS_META=c; CARDS_ERR=''; const all=(c.cards||[]).map(prepCard); CARDS=all.filter(function(x){return x._mine;}); PENDCARDS=all.filter(function(x){return !x._mine;}); }
+  catch(e){ CARDS=[]; PENDCARDS=[]; CARDS_META=null; CARDS_ERR=String((e&&e.message)||e); report('cards',e); }
   CARDBYID={}; CARDS.forEach(function(c){CARDBYID[c.ID]=c;});
   REV=rev; LASTQ=q;
   ROWS=((q&&q.queue)||[]).map(prep); BYID={}; ROWS.forEach(function(x){BYID[String(x.ID)]=x;});
   Array.from(BULK).forEach(function(id){ if(!BYID[id]&&!CARDBYID[id]) BULK.delete(id); });
+  // a merge or a decision waiting beats the tab this device remembered (Dec 22 2026: the page reopened on Proposals and hid both)
+  if(FIRST){ FIRST=false; if(TAB!=='needs'&&(CARDS.length||ROWS.some(function(x){return needsGroup(x)==='merge';}))) TAB='needs'; }
   fillTags(); render(); maybeSync();
 }
 // Ask the Hub to check GitHub for every build in flight, once per page load. GitHub often refuses the Hub's shared address,
 // so the PR list is looked up from this browser and handed over; if that lookup fails the Hub tries by itself.
+function slimPr(p){return {number:p.number,state:p.state,merged_at:p.merged_at,base:(p.base&&p.base.ref)||'',title:p.title,body:(/staging[- ]test[- ]only/i.test(String(p.body||''))?'staging-test-only ':'')+(String(p.body||'').match(/(?:ops[ -]?queue\s+(?:item\s+)?#?|\bqueue\s+(?:item\s+|row\s+)?#)\d+/ig)||[]).join(' ')};}
 async function maybeSync(){
   if(SYNCED)return;
   SYNCED=true;   // v4: every load, so an open PR with no queue row gets one (the Hub files it from this list)
@@ -463,7 +497,9 @@ async function maybeSync(){
     const ac=new AbortController(); const tm=setTimeout(function(){ac.abort();},6000);
     const g=await fetch('https://api.github.com/repos/Ridge-Co/RidgeCo/pulls?state=all&sort=updated&direction=desc&per_page=100',{headers:{'Accept':'application/vnd.github+json'},signal:ac.signal});
     clearTimeout(tm);
-    if(g.ok) prs=(await g.json()).map(function(p){return {number:p.number,state:p.state,merged_at:p.merged_at,base:(p.base&&p.base.ref)||'',title:p.title,body:(String(p.body||'').match(/(?:ops[ -]?queue\s+(?:item\s+)?#?|\bqueue\s+(?:item\s+|row\s+)?#)\d+/ig)||[]).join(' ')};});
+    if(g.ok) prs=(await g.json()).map(slimPr);
+    const o=await fetch('https://api.github.com/repos/Ridge-Co/RidgeCo/pulls?state=open&base=main&per_page=100',{headers:{'Accept':'application/vnd.github+json'}});   // v5: every open one, however old
+    if(!o.ok) prs=[]; else { const have=new Set(prs.map(function(p){return p.number;})); (await o.json()).forEach(function(p){ if(!have.has(p.number)) prs.push(slimPr(p)); }); }
   }catch(e){ prs=[]; console.warn('GitHub could not be read from this browser; the Hub will check by itself.',e); }
   try{
     const body={prs:prs}; if(STAGING) body.title_prefix='TEST-';
@@ -547,6 +583,7 @@ function chipsOf(x){
 }
 function pushButton(x){
   const s=x._stage;
+  if(heldBy(x).length) return '';
   if(x._kind==='switch_on'&&s!=='done'&&s!=='live'&&s!=='dropped'&&s!=='snoozed') return (stepsOf(x).length&&!allDone(x))?'<button type="button" class="btn go" data-act="stepsdone">Done</button>':'';   // v4: no steps yet = no Done (Q2)
   if(s==='blocked'&&onBrett(x)&&stepsOf(x).length&&!allDone(x)) return '<button type="button" class="btn go" data-act="stepsdone">Done</button>';
   if(s==='review')return '<button type="button" class="btn go" data-act="approve">Approve</button>';
@@ -575,9 +612,11 @@ function flagsOf(x){
   const mr=String(x.Merge_Result||'').trim();
   if(mr) f+='<div class="flag '+(/needs check|checking|waiting/i.test(mr)?'amber':'red')+'">The merge did not go through: '+h(mr)+'</div>';
   if(mergeRequested(x)) f+=staleMerge(x)?'<div class="flag amber">Merge request waiting over an hour. <button type="button" class="btn ghost" data-act="cancelmerge">Cancel</button></div>':'<div class="flag blue">Merge requested. It goes through once the merge helper runs (it checks the PR is still good first). <button type="button" class="btn ghost" data-act="cancelmerge">Cancel</button></div>';
-  if(x._stage==='blocked') f+='<div class="flag red">Blocked'+(onBrett(x)?' on you':' on '+h(String(x.Blocked_On||'the build')))+': '+h(x.Blocked_Reason||x.Held_Note||'no reason was given')+'</div>';
+  if(heldBy(x).length) f+='<div class="flag amber">Waiting on: '+h(heldBy(x).map(function(b){return b.name;}).join(', '))+'</div>';
+  else if(x._stage==='blocked') f+='<div class="flag red">Blocked'+(onBrett(x)?' on you':' on '+h(String(x.Blocked_On||'the build')))+': '+h(x.Blocked_Reason||x.Held_Note||'no reason was given')+'</div>';
   if(x._stuck) f+='<div class="flag red">No change for '+h(x._hours)+' hours. '+(x._stage==='building'?'The build may have stopped. Retry it or pull it out.':(x._stage==='pr_open'?'This PR is waiting for your merge.':'This item has not moved.'))+'</div>';
   if(x._stage==='merged'&&x._kind!=='switch_on') f+='<div class="flag blue">Merged. Waiting for the Hub to deploy; it moves to Live by itself.</div>';
+  if(String(x.Clarify_Ask||'').trim()) f+='<div class="flag blue">You asked for a clearer description. Claude rewrites it tonight, then it comes back as new.</div>';
   if(x._back) f+='<div class="flag blue">'+h(x._back)+'</div>';
   const ch=x._stage==='pr_open'&&!mergeRequested(x)?chainOf(x):null;
   if(ch) f+='<div class="flag amber">Merge #'+h(ch.pr)+' first'+(ch.why?' ('+h(ch.why.replace(/^merge #\d+ first\s*/i,'').replace(/^\(|\)$/g,''))+')':'')+'. Select both and press Merge: they go in order.</div>';
@@ -609,6 +648,7 @@ function detail(x,inline){
       +'<p class="what"><b>How:</b> '+h(howText(x)||'Not worked out yet.')+'</p>'
       +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x);
   }
+  d+=plainBlock(x);
   if(s==='pr_open') d+=mergeBlock(x,inline);
   if(switchOn){
     d+='<span class="lbl">Turn on</span>'+(inline?'':stepsHtml(x));
@@ -634,19 +674,20 @@ function detail(x,inline){
   } else if(beforeMerge) d+='<div class="row">'+pinBtn+'</div>';
   if(s==='snoozed'||s==='dropped') d+='<div class="row">'+pushButton(x)+'</div>';
   const pullable=(s==='review'||beforeMerge||s==='snoozed'||switchOn);
+  if(heldBy(x).length||s==='review'||s==='approved'||s==='queued'||(s==='blocked'&&!hasPr(x))) d+=blockerBlock(x);
   if(pullable){
-    d+='<span class="lbl">Pull it out</span><div class="row">'
-      +(s!=='review'&&s!=='snoozed'?'<button type="button" class="btn" data-act="toreview">Send back</button>':'')
+    d+='<label class="lbl">Why? Kept with the item, and new ideas are checked against it.<input type="text" class="why" maxlength="400" placeholder="For example: no money for this until spring"></label>'
+      +'<span class="lbl">Pull it out</span><div class="row">'
+      +(s!=='review'&&s!=='snoozed'&&!heldBy(x).length?'<button type="button" class="btn" data-act="toreview">Send back</button>':'')
       +(s!=='snoozed'?'<button type="button" class="btn" data-act="snooze">Snooze</button><label class="sub">for <input class="days" type="number" min="1" max="365" value="'+DEFAULT_SNOOZE+'" aria-label="Days to snooze"> days</label>':'')
-      +'<button type="button" class="btn danger" data-act="dropask">Close</button></div>'
-      +'<div class="row dropbox"><input type="text" class="reason" maxlength="300" placeholder="Why is it closed?" aria-label="Reason for closing"><button type="button" class="btn danger" data-act="drop">Confirm close</button></div>';
+      +'<button type="button" class="btn danger" data-act="drop">Close</button></div>';
   }
   if(s!=='live'&&s!=='done'&&s!=='dropped') d+=moveGroup(x);
   // Details: everything technical, folded away so the plain "What changes" line stays on top.
   let dd='';
-  if(howText(x)) dd+='<span class="lbl">What gets built and how</span><p>'+h(howText(x))+'</p>';
-  if(x.Problem) dd+='<span class="lbl">Problem</span><p>'+h(x.Problem)+'</p>';
-  if(x.First_Step) dd+='<span class="lbl">First step</span><p>'+h(x.First_Step)+'</p>';
+  if(howText(x)&&x.Detail) dd+='<span class="lbl">What gets built and how</span><p>'+h(howText(x))+'</p>';
+  if(x.Problem&&x.Detail) dd+='<span class="lbl">Problem</span><p>'+h(x.Problem)+'</p>';
+  if(x.First_Step&&x.Detail) dd+='<span class="lbl">First step</span><p>'+h(x.First_Step)+'</p>';
   if(String(x.Plain_Impact||'').trim()&&x.Impact&&String(x.Impact).trim()!==String(x.Plain_Impact).trim()) dd+='<span class="lbl">Technical impact</span><p>'+h(x.Impact)+'</p>';
   if(ef.l||ef.rest) dd+='<span class="lbl">Effort</span><p>'+h((ef.l?EFFORT_WORD[ef.l].charAt(0).toUpperCase()+EFFORT_WORD[ef.l].slice(1):'')+(ef.l&&ef.rest?'. ':'')+ef.rest)+'</p>';
   if(String(x.Risk_Class||'').trim()&&!unchecked(x)) dd+='<span class="lbl">Why '+(isSafe(x)?'Safe':'Gated')+'</span><p>'+h(riskReason(x)||(isSafe(x)?'Nothing in it touches money, QuickBooks, sign-in or customer texts.':'Marked gated (no reason recorded).'))+'</p>';
@@ -657,6 +698,34 @@ function detail(x,inline){
   if(dd) d+='<details class="dd"><summary>Details</summary>'+dd+'</details>';
   if(String(x.Stage_Log||'').trim()) d+='<details><summary>History</summary><pre class="log">'+h(x.Stage_Log)+'</pre></details>';
   return d+'</div>';
+}
+// v5: what the item is, in full, as soon as it is open. A row with no written description shows the raw notes and says so.
+function plainBlock(x){
+  const ended=(x._stage==='live'||x._stage==='done'||x._stage==='dropped'), ds=String(x.Detail||'').trim(), asked=String(x.Clarify_Ask||'').trim();
+  let d='<span class="lbl">What this is</span>';
+  if(ds) d+='<p class="plain">'+h(ds)+'</p>';
+  else {
+    d+=(howText(x)?'<p class="plain"><b>What gets built:</b> '+h(howText(x))+'</p>':'')+(x.Problem?'<p class="plain"><b>Why:</b> '+h(x.Problem)+'</p>':'')+(x.Impact?'<p class="plain"><b>What it is worth:</b> '+h(x.Impact)+'</p>':'')+(x.First_Step?'<p class="plain"><b>First step:</b> '+h(x.First_Step)+'</p>':'');
+    if(!ended) d+='<p class="sub">These are the raw notes. No plain description has been written yet.</p>';
+  }
+  if(!ended&&!asked) d+='<div class="row"><button type="button" class="btn" data-act="clarifyask">Make this clearer</button></div>'
+    +'<div class="askbox"><input type="text" class="cask" maxlength="400" placeholder="What is unclear? (optional)" aria-label="What is unclear"><button type="button" class="btn go" data-act="clarify">Ask Claude</button></div>';
+  return d;
+}
+function blockerBlock(x){
+  const on=String(x.Blockers||'').split(',').map(function(b){return b.trim().toUpperCase();});
+  if(!BLOCKERS.length) return BLOCKERS_ERR?'<span class="lbl">Blocked by</span><div class="flag red">The blocker list could not be loaded: '+h(BLOCKERS_ERR)+'</div>':'';
+  return '<span class="lbl">Blocked by</span><div class="blkset">'+BLOCKERS.map(function(b){ return '<label><input type="checkbox" class="blkpick" value="'+h(b.id)+'"'+(on.indexOf(b.id)>=0?' checked':'')+'><span>'+h(b.name)+(b.active?'':' <span class="sub">(cleared)</span>')+'</span></label>'; }).join('')+'</div>'
+    +'<div class="row"><button type="button" class="btn" data-act="saveblockers">Save blockers</button><span class="sub">It waits under Blocked until you clear them. Add a new one on the Blocked tab.</span></div>';
+}
+function blockersPanel(){
+  if(BLOCKERS_ERR) return '<div class="banner"><span>The blocker list could not be loaded: '+h(BLOCKERS_ERR)+'</span><button type="button" class="btn" data-act="reload">Try again</button></div>';
+  return '<section class="panel" id="sec-blockers" aria-label="What is blocking things"><b>What is blocking things</b><div class="sub">Clear one when it is no longer true, and everything it holds opens up.</div>'
+    +BLOCKERS.slice().sort(function(a,b){return (b.active?1:0)-(a.active?1:0)||b.items.length-a.items.length;}).map(function(b){
+      return '<div class="blkrow" data-blk="'+h(b.id)+'"><b>'+h(b.name)+'</b> <span class="sub">'+(b.active?'holding '+b.items.length+' item'+(b.items.length===1?'':'s'):'cleared; '+b.items.length+' item'+(b.items.length===1?' names':'s name')+' it')+'</span>'+(b.note?'<div class="sub">'+h(b.note)+'</div>':'')
+        +(b.check_due?'<div class="flag amber">Is this still true? Last checked '+h(String(b.last_checked).slice(0,10))+'.</div>':'')
+        +'<div class="row">'+(b.active?'<button type="button" class="btn go" data-act="blkoff">No longer blocked</button>'+(b.check_due?'<button type="button" class="btn" data-act="blkstill">Still blocked</button>':''):'<button type="button" class="btn" data-act="blkon">Blocked again</button>')+'</div></div>'; }).join('')
+    +'<div class="row"><input type="text" id="newBlk" maxlength="80" placeholder="Add a blocker, like: No Friday availability" aria-label="New blocker name" style="flex:1 1 200px;min-width:0"><button type="button" class="btn primary" data-act="blkadd">Add</button></div></section>';
 }
 // Dec 18 2026: the "what gets built and how" line. Blank on an open row = amber "How: not worked out yet"; blank on a finished or closed row = nothing.
 function howText(x){return String((x&&(x.How_Line!==undefined?x.How_Line:x.how))||'').replace(/\s+/g,' ').trim();}
@@ -688,6 +757,10 @@ function stepsHtml(x){
   }).join('')+'</ol>';
 }
 function stepsDoneLine(x){ return allDone(x)?'<div class="flag green">All steps ticked. Claude checks the ones it can on the next run and reopens any that are not really done.</div>':''; }
+function pendLine(){
+  if(!PENDCARDS.length) return '';
+  return '<details class="panel" id="sec-pending"><summary>You answered, Claude has not finished ('+PENDCARDS.length+')</summary>'+PENDCARDS.map(function(c){ return '<div class="q"><b>'+h(c.id)+' '+h(c.title||'')+'</b>'+(c.stuck?'<div class="flag red">'+h(c.stuck_reason)+'</div>':'')+'</div>'; }).join('')+'</details>';
+}
 function cardItem(c){
   const isC=c.class_c, waiting=c.answer_waiting, open=c.status==='open';
   let a='<article class="item dcard'+(isC?' cls-c':'')+'" data-id="'+h(c.ID)+'">'
@@ -791,14 +864,19 @@ function render(){
   const row=(REV&&REV.rows&&REV.rows[0])||null;
   document.getElementById('asof').textContent=(row&&row.Timestamp)?('Last review '+String(row.Timestamp).slice(0,10)):'';
   // header counts
-  const waiting=ROWS.filter(function(x){var g=needsGroup(x);return g&&g!=='approve';}).length+cardsNeed().length;
+  const ng={}; ROWS.forEach(function(x){ const g=needsGroup(x); if(g) ng[g]=(ng[g]||0)+1; });
+  const waiting=(ng.merge||0)+(ng.clear||0)+(ng.decide||0)+cardsNeed().length;
   const blocked=ROWS.filter(function(x){return x._stage==='blocked';}).length;
   const stuckN=ROWS.filter(function(x){return x._stuck;}).length+CARDS.filter(function(c){return c.stuck;}).length;
   const built=ROWS.filter(function(x){return (x._stage==='merged'||x._stage==='live'||x._stage==='done')&&recent(x,7);}).length;
   document.getElementById('counts').innerHTML='<span class="stat"><b>'+built+'</b> built this week</span><span class="stat'+(waiting?' warn':'')+'"><b>'+waiting+'</b> waiting on you</span><span class="stat'+(blocked?' warn':'')+'"><b>'+blocked+'</b> blocked</span><span class="stat'+(stuckN?' warn':'')+'"><b>'+stuckN+'</b> stuck</span>'
+    +(TOTALS?'<span class="stat"><b>'+TOTALS.all+'</b> items in all</span>':'')
     +(LEFT_OUT?'<span class="stat" title="Finished more than 30 days ago">'+LEFT_OUT+' older finished item'+(LEFT_OUT>1?'s':'')+' not shown</span>':'');
+  const newN=ROWS.filter(function(x){return inTab(x,'proposals')&&isNew(x);}).length, heldN=ROWS.filter(function(x){return inTab(x,'held');}).length;
+  document.getElementById('waitbar').innerHTML=[['needs','merge',ng.merge||0,'to merge'],['needs','cards',CARDS_ERR?'?':cardsNeed().length,'decisions'],['needs','clear',ng.clear||0,'to clear'],['proposals','review',newN,'new proposals']].map(function(w){
+    return '<button type="button" class="btn'+(w[2]&&w[1]!=='review'?' hot':'')+'" data-act="jump" data-v="'+w[0]+'" data-g="'+w[1]+'"><b>'+w[2]+'</b>'+w[3]+'</button>'; }).join('');
   // tabs
-  const cnt={needs:ROWS.filter(function(x){return inTab(x,'needs');}).length+cardsNeed().length,proposals:ROWS.filter(function(x){return inTab(x,'proposals');}).length,progress:ROWS.filter(function(x){return inTab(x,'progress');}).length};
+  const cnt={needs:ROWS.filter(function(x){return inTab(x,'needs')&&(needsGroup(x)!=='approve'||isNew(x));}).length+cardsNeed().length,proposals:ROWS.filter(function(x){return inTab(x,'proposals');}).length,progress:ROWS.filter(function(x){return inTab(x,'progress');}).length,held:heldN};
   document.getElementById('tabs').innerHTML=TABS.map(function(t){
     return '<button type="button" role="tab" class="tab" id="tab-'+t[0]+'" data-act="tab" data-v="'+t[0]+'" aria-selected="'+(TAB===t[0]?'true':'false')+'">'+h(t[1])+(cnt[t[0]]!==undefined?'<span class="n">('+cnt[t[0]]+')</span>':'')+'</button>';
   }).join('');
@@ -810,28 +888,39 @@ function render(){
     const list=shownCards.concat(sortRows(shown,'any'));
     main=group('matches','Matching items','Every stage is searched while a filter is on. Clear the filters to go back to the tabs.',list.slice(0,SEARCH_CAP),'Nothing matches the filters.',list.length,list.length>SEARCH_CAP?'<div class="sub">Showing the first '+SEARCH_CAP+'. Narrow the search to see the rest.</div>':'');
   } else if(TAB==='needs'){
-    const by={clear:[],merge:[],decide:[],approve:[]};
+    const by={clear:[],cards:[],merge:[],decide:[],approve:[]};
     shown.forEach(function(x){ const g=needsGroup(x); if(g) by[g].push(x); });
     NEED_GROUPS.forEach(function(g){
       let list=sortRows(by[g[0]],g[0]), tail='', head='';
-      if(g[0]==='clear'){
-        list=shownCards.concat(list);
+      if(g[0]==='merge'&&!list.length){ main+=group('merge',g[1],g[2],[],'Nothing is waiting to merge.'); return; }
+      if(g[0]==='approve') list=list.filter(isNew);
+      if(g[0]==='cards'){
+        list=shownCards;
         if(CARDS_ERR) head='<div class="banner"><span>Decision cards could not be loaded: '+h(CARDS_ERR)+'</span><button type="button" class="btn" data-act="reload">Try again</button></div>';
         else if(CARDS_META&&CARDS_META.mirror_missing) head='<div class="banner info"><span>Decision cards are not on this page yet: the hourly merge helper copies them here.</span></div>';
         else if(CARDS_META&&CARDS_META.stale_mirror) head='<div class="banner info"><span>Decision cards were last copied here '+h(String(CARDS_META.mirrored_at||'').replace('T',' ').slice(0,16))+' UTC, over 3 hours ago, so one may already be answered.</span></div>';
-        if(!list.length&&!head) return;
-        main+=group('clear',g[1],g[2],list,'Nothing to clear.',list.length,'',head);
+        main+=group('cards',g[1],g[2],list,CARDS_ERR?'Not loaded.':'No decisions are waiting.',list.length,pendLine(),head);
         return;
       }
-      if(g[0]==='approve'&&list.length>APPROVE_PEEK){ tail='<div class="row"><button type="button" class="btn" data-act="gotab" data-v="proposals">See all '+list.length+' in Proposals</button></div>'; list=list.slice(0,APPROVE_PEEK); }
-      if(by[g[0]].length) main+=group(g[0],g[1],g[2],list,'',by[g[0]].length,tail);
+      if(g[0]==='approve'&&list.length>APPROVE_PEEK){ tail='<div class="row"><button type="button" class="btn" data-act="gotab" data-v="proposals">See all '+list.length+' new ones in Proposals</button></div>'; list=list.slice(0,APPROVE_PEEK); }
+      const tot=g[0]==='approve'?by.approve.filter(isNew).length:by[g[0]].length;
+      if(tot) main+=group(g[0],g[1],g[2],list,'',tot,tail);
     });
     if(!main) main='<div class="panel"><b>Nothing needs you right now.</b><div class="sub">New proposals are under the Proposals tab.</div></div>';
   } else if(TAB==='proposals'){
-    let list=sortRows(shown.filter(function(x){return inTab(x,'proposals');}),'review'), more=0; const total=list.length;
+    const every=sortRows(shown.filter(function(x){return inTab(x,'proposals');}),'review'), old=every.filter(function(x){return !isNew(x);});
+    let list=every.filter(isNew), more=0; const total=list.length;
     if(!SHOW_ALL_REVIEW&&list.length>REVIEW_CAP){ more=list.length-REVIEW_CAP; list=list.slice(0,REVIEW_CAP); }
-    main=group('review','Proposals','Not yet approved. Approve one to send it into the build flow, or snooze or close it.',list,'Nothing is waiting for your review.',total,more?'<div class="row"><button type="button" class="btn" data-act="showall">Show the other '+more+'</button></div>':'');
+    const seenAll=total?'<div class="row"><button type="button" class="btn" data-act="seenall">Mark all '+total+' as looked at</button></div>':'';
+    main=group('review','New proposals','You have not looked at these yet. Approve, block, snooze or close one, or mark it looked at.',list,'No new proposals.',total,more?'<div class="row"><button type="button" class="btn" data-act="showall">Show the other '+more+'</button></div>':'',seenAll);
+    if(old.length) main+=SHOW_SEEN?group('seen','Looked at before','Still open. Nothing here is new.',old):'<div class="panel"><b>Looked at before ('+old.length+')</b><div class="row"><button type="button" class="btn" data-act="showseen">Show them</button></div></div>';
     if(row) main+=weekPanel(row); else if(REV) main+='<div class="panel sub">No weekly review yet. Run one from the Command Center.</div>';
+  } else if(TAB==='held'){
+    const list=shown.filter(function(x){return inTab(x,'held');});
+    main=blockersPanel()+BLOCKERS.filter(function(b){return b.active;}).map(function(b){ const l=sortRows(list.filter(function(x){return heldBy(x).some(function(y){return y.id===b.id;});}),'any'); return l.length?group('held-'+b.id,b.name,'',l):''; }).join('');
+    const drawn=BLOCKERS.filter(function(b){return b.active;}).map(function(b){return b.id;}), rest=sortRows(list.filter(function(x){return !heldBy(x).some(function(y){return drawn.indexOf(y.id)>=0;});}),'any');
+    if(rest.length) main+=group('held-other','Held, blocker not loaded','These stay held until the blocker list can be read.',rest);
+    if(!list.length) main+='<div class="panel"><b>Nothing is held by a blocker.</b><div class="sub">Open any item and tick what it is waiting for.</div></div>';
   } else if(TAB==='progress'){
     [['approved','Approved and queued',['approved','queued']],['building','Building',['building']],['pr_open','Built — waiting to merge',['pr_open']],['merged','Merged, going live',['merged']],['blocked','Blocked on the build',['blocked']]].forEach(function(g){
       const list=sortRows(shown.filter(function(x){return inTab(x,'progress')&&g[2].indexOf(x._stage)>=0;}),g[0]);
@@ -877,6 +966,11 @@ async function saveNoteIfChanged(box,id){
   if(BYID[id])BYID[id].Brett_Note=ta.value.trim();
 }
 function riskWords(d){return d.risk_class==='SAFE'?'safe':'gated';}
+function whyOf(box){ return String(((box&&box.querySelector('input.why'))||{}).value||'').trim(); }
+function blockerSave(el,body,msg){
+  const id=el.closest('[data-blk]').getAttribute('data-blk'), b=BLOCKERS.find(function(x){return x.id===id;})||{name:id,items:[]}, n=b.items.length;
+  guarded('blocker'+id,el,async function(){ await postJSON('/ops-queue/blockers',Object.assign({id:id},body)); await load(); toast(msg(b,n),'ok'); });
+}
 const ACT={
   open:function(el,id){ SEL=(SEL===id&&!wide())?'':id; render(); if(SEL&&!wide()){ const c=document.querySelector('.item.sel'); if(c&&c.scrollIntoView) c.scrollIntoView({block:'nearest'}); } },
   approve:function(el,id,box){ guarded('stage'+id,el,async function(){
@@ -895,6 +989,31 @@ const ACT={
     const b=((box&&box.querySelector('select.mbiz'))||{}).value||'', i=((box&&box.querySelector('select.mimp'))||{}).value||'';
     guarded('group'+id,el,function(){ return setStage(id,{business:b,impact_area:i},'Moved to '+(b||'Untagged')+' · '+(i||'Untagged')+'.'); });
   },
+  // v5
+  filters:function(el){ const on=document.getElementById('filters').classList.toggle('open'); el.setAttribute('aria-expanded',on?'true':'false'); },
+  bblock:function(el){
+    const b=document.getElementById('bulkBlk').value; if(!b){ toast('Pick a blocker first.'); return; }
+    // each row keeps the blockers it already has, so rows are sent in groups with the same resulting list
+    const by={}; selected().rows.forEach(function(x){ const l=String(x.Blockers||'').split(',').map(function(v){return v.trim();}).filter(Boolean); if(l.indexOf(b)<0) l.push(b); (by[l.join(',')]=by[l.join(',')]||[]).push(String(x.ID)); });
+    guarded('bulk',el,async function(){ const n=BLOCKERS.find(function(v){return v.id===b;}).name; let saved=0; const bad=[];
+      for(const k of Object.keys(by)) for(let i=0;i<by[k].length;i+=BULK_MAX){ const d=await postJSON('/ops-queue-stage',{ids:by[k].slice(i,i+BULK_MAX),blockers:k.split(',')}); (d.results||[]).forEach(function(r){ if(r.ok) saved++; else bad.push(r); }); }
+      BULK.clear(); bad.forEach(function(r){BULK.add(String(r.id));}); await load();
+      toast(saved+' item'+(saved===1?'':'s')+' blocked by '+n+(bad.length?'. '+bad.length+' did not save: '+bad.slice(0,4).map(function(r){return '#'+r.id+' ('+r.error+')';}).join('; '):'')+'.',bad.length?'':'ok'); });
+  },
+  jump:function(el){ const g=el.getAttribute('data-g'); TAB=el.getAttribute('data-v'); store('prop_tab',TAB); render(); const s=document.querySelector('.grp[data-g="'+g+'"]'); if(s) s.scrollIntoView({block:'start'}); },
+  clarifyask:function(el,id,box){ const b=box&&box.querySelector('.askbox'); if(!b)return; b.classList.toggle('on'); if(b.classList.contains('on')) b.querySelector('input').focus(); },
+  clarify:function(el,id,box){ const q=String(((box&&box.querySelector('input.cask'))||{}).value||'').trim(); guarded('clar'+id,el,function(){ return setStage(id,{clarify:q},'Asked. Claude rewrites it tonight, then it comes back as new.'); }); },
+  saveblockers:function(el,id,box){
+    const ids=Array.from(box.querySelectorAll('input.blkpick:checked')).map(function(c){return c.value;}), why=whyOf(box), body={blockers:ids}; if(why) body.feedback=why;
+    guarded('blk'+id,el,function(){ return setStage(id,body,ids.length?'Saved. It waits under Blocked until that is cleared.':'No longer blocked.'); });
+  },
+  blkoff:function(el){ blockerSave(el,{active:false},function(b,n){return b.name+' cleared. '+n+' item'+(n===1?'':'s')+' no longer wait on it.';}); },
+  blkon:function(el){ blockerSave(el,{active:true},function(b){return b.name+' is blocking again.';}); },
+  blkstill:function(el){ blockerSave(el,{still_true:true},function(b){return 'Noted. '+b.name+' is still true.';}); },
+  blkadd:function(el){ const v=document.getElementById('newBlk').value.trim(); if(!v){ toast('Type a name for the blocker first.'); return; } guarded('blkadd',el,async function(){ await postJSON('/ops-queue/blockers',{name:v}); await load(); toast('Added '+v+'. Open an item and tick it under Blocked by.','ok'); }); },
+  showseen:function(){ SHOW_SEEN=true; render(); },
+  seenall:function(el){ guarded('seen',el,function(){ return bulkWrite(ROWS.filter(function(x){return inTab(x,'proposals')&&isNew(x)&&passes(x);}).map(function(x){return String(x.ID);}),{seen:true},'marked as looked at'); }); },
+  bseen:function(el){ guarded('bulk',el,function(){ return bulkWrite(Array.from(BULK),{seen:true},'marked as looked at'); }); },
   // decision cards (the Hub keeps the answer; the hourly helper carries it into the inbox)
   cyes:function(el,id,box){ const c=CARDBYID[id]; if(!c)return; if(c.class_c){ const r=box.querySelector('.confirmrow'); if(r) r.classList.add('on'); return; } answerCard(el,c,'yes',''); },
   cno:function(el,id,box){ const c=CARDBYID[id]; if(!c)return; if(c.class_c){ const r=box.querySelector('.confirmrow'); if(r) r.classList.add('on'); return; } answerCard(el,c,'no',''); },
@@ -910,17 +1029,17 @@ const ACT={
   marklive:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'live'},'Marked live.'); }); },
   unblock:function(el,id){ const x=BYID[id]||{}; const to=(String(x.PR_Number||'').trim()&&String(x.Build_State||'')!=='pr_closed')?'pr_open':'queued';
     guarded('stage'+id,el,function(){ return setStage(id,{stage:to},to==='pr_open'?'Unblocked. Back to waiting for your merge.':'Unblocked. Queued for the next build run.'); }); },
-  toreview:function(el,id,box){ guarded('stage'+id,el,async function(){ await saveNoteIfChanged(box,id); await setStage(id,{stage:'review'},'Sent back to review.'); }); },
+  toreview:function(el,id,box){ guarded('stage'+id,el,async function(){ await saveNoteIfChanged(box,id); const w=whyOf(box); await setStage(id,Object.assign({stage:'review'},w?{feedback:w}:{}),'Sent back to review.'); }); },
   wake:function(el,id){ guarded('stage'+id,el,function(){ return setStage(id,{stage:'review'},'Brought back to review.'); }); },
   snooze:function(el,id,box){
     const days=Math.round(parseFloat(((box&&box.querySelector('input.days'))||{}).value));
     if(!(days>=1&&days<=365)){ toast('Enter a snooze of 1 to 365 days.'); return; }
-    guarded('stage'+id,el,async function(){ await saveNoteIfChanged(box,id); await setStage(id,{stage:'snoozed',snooze_days:days},'Snoozed for '+days+' day'+(days>1?'s':'')+'. Find it under Done, then Snoozed.'); });
+    const w=whyOf(box); if(!w){ toast('Type a short reason under Why first. New ideas are checked against it.'); return; }
+    guarded('stage'+id,el,async function(){ await saveNoteIfChanged(box,id); await setStage(id,{stage:'snoozed',snooze_days:days,feedback:w},'Snoozed for '+days+' day'+(days>1?'s':'')+'. Find it under Done, then Snoozed.'); });
   },
-  dropask:function(el,id,box){ const b=box&&box.querySelector('.dropbox'); if(!b)return; b.classList.toggle('on'); if(b.classList.contains('on')) b.querySelector('input').focus(); },
   drop:function(el,id,box){
-    const why=String(((box&&box.querySelector('input.reason'))||{}).value||'').trim();
-    if(!why){ toast('Type a short reason first, so you can tell later why it was closed.'); return; }
+    const why=whyOf(box);
+    if(!why){ toast('Type a short reason under Why first, so you can tell later why it was closed.'); const w=box&&box.querySelector('input.why'); if(w) w.focus(); return; }
     guarded('stage'+id,el,function(){ return setStage(id,{stage:'dropped',reason:why},'Closed. To undo, choose Stage: Dropped and tap Back to review.'); });
   },
   risk:function(el,id){ const v=el.getAttribute('data-v'); guarded('risk'+id,el,function(){ return setStage(id,{risk_class:v},function(d){return 'Risk saved: '+riskWords(d)+'.';}); }); },
@@ -966,9 +1085,9 @@ const ACT={
 async function answerCard(el,c,answer,note,confirm){
   guarded('card'+c.id,el,async function(){
     const body={id:c.id,answer:answer}; if(note) body.note=note; if(confirm) body.confirm=true;
-    await postJSON('/decision-inbox/answer',body);
+    const d=await postJSON('/decision-inbox/answer',body);
     await load();
-    toast(c.id+': '+answer+' saved. Claude carries it out on the next hourly run.','ok');
+    toast(c.id+': '+answer+' saved. '+(d.merge||'Claude carries it out on the next hourly run.'),d.merge&&!d.merge_sent?'info':'ok');
   });
 }
 function selected(){
@@ -1004,6 +1123,8 @@ async function bulkYes(){
   const shut=s.cards.filter(function(c){return c.status!=='open';});
   if(shut.length){ toast('Already answered and being carried out: '+shut.map(function(c){return c.id;}).join(', ')+'. Unselect them (tick their steps with Done instead).'); return; }
   if(!s.cards.length){ toast('Select one or more decision cards first.'); return; }
+  const mg=s.cards.filter(function(c){return /^\s*merge\s+pr\s+#?\d+/i.test(c.title||'');});
+  if(mg.length){ toast('Yes on these merges a PR, so answer each on its own card: '+mg.map(function(c){return c.id;}).join(', ')+'. Unselect them and try again.'); return; }
   const d=await postJSON('/decision-inbox/answer',{ids:s.cards.map(function(c){return c.id;}),answer:'yes'});
   const failed=(d.results||[]).filter(function(r){return !r.ok;});
   BULK.clear(); failed.forEach(function(r){ BULK.add('card:'+r.id); });
@@ -1069,7 +1190,8 @@ function bulkBar(){
   only('bdone',s.rows.some(function(x){return stepsOf(x).length;})||s.cards.some(function(c){return c.steps.length;}));
   only('byes',s.cards.length>0);
   only('bmerge',s.rows.some(function(x){return x._stage==='pr_open';}));
-  ['bsafe','bgated','bpin','bdropask'].forEach(function(a){ only(a,s.rows.length>0); });
+  ['bsafe','bgated','bpin','bseen','bblock','bdropask'].forEach(function(a){ only(a,s.rows.length>0); });
+  const bs=document.getElementById('bulkBlk'), cur=bs.value; bs.innerHTML='<option value="">Blocked by…</option>'+BLOCKERS.filter(function(b){return b.active;}).map(function(b){return '<option value="'+h(b.id)+'"'+(b.id===cur?' selected':'')+'>'+h(b.name)+'</option>';}).join(''); bs.style.display=s.rows.length&&BLOCKERS.length?'':'none';
   if(!n) document.getElementById('bulkDrop').classList.remove('on');
 }
 function weekCount(){ const n=document.querySelectorAll('#sec-week input.wkbox:checked').length, g=document.getElementById('wkGo'); if(g){ g.disabled=!n; g.textContent=n?('Approve '+n+' selected'):'Approve selected'; } }

@@ -786,6 +786,7 @@ const _hubWorkerCore = {
         if (path === '/vendor-onboarding-status') return await vendorOnboardingStatus(env, url);
         if (path === '/vendor-onboarding-gaps') return await vendorOnboardingGaps(env);
         if (path === '/ops-queue')              return await opsQueueRead(env, url);
+        if (path === '/ops-queue/blockers')     return await queueBlockersGet(env);   // Build Queue v5: names, counts and Brett's reasons (no money, no PII); the idea searches read it
         if (path === '/decision-inbox/cards')   return await diCardsRead(env);   // Build Queue v4: admin only (excluded from the prod read-only token)
         if (path === '/owner-summary/list')     return await ownerSummaryList(env, url);   // queue #122: admin only
         if (path === '/receipt-queue')          return await listReceiptQueue(env, url);
@@ -1269,6 +1270,7 @@ const _hubWorkerCore = {
         if (path === '/ops-queue-prepare')        return await opsQueuePrepare(env, body);
         if (path === '/ops-queue-status')         return await opsQueueStatus(env, body);
         if (path === '/ops-queue-stage')          return await opsQueueStage(env, body, { actor: queueActorOf(env, request.headers.get('X-Auth-Token')) });
+        if (path === '/ops-queue/blockers')       return await queueBlockersWrite(env, body);   // Build Queue v5: the page only (admin secret)
         if (path === '/decision-inbox/mirror')    return await diMirrorWrite(env, body);   // Build Queue v4: the hourly merge helper (HUB_PROD_WRITE_PATHS) or the admin secret
         if (path === '/decision-inbox/answer')    return await diAnswerWrite(env, body);   // Build Queue v4: the page only (admin secret)
         if (path === '/ops-queue/sync')           return await opsQueueSync(env, body, { ignoreSuppliedPrs: !!env.OPS_QUEUE_TOKEN && request.headers.get('X-Auth-Token') === env.OPS_QUEUE_TOKEN, orphans: true });   // Build Queue v4: the page's sync also files orphan PRs
@@ -29573,7 +29575,11 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   'How_Line',
   // Build Queue v4 (Dec 21 2026), additive, no backfill needed: Steps = JSON list [{text, check, key}] written only by the steps writer (ticks live in
   // Queue_Step_Ticks), Merge_After = the open PR this PR must wait for, Business / Impact_Area = Brett's groups (QUEUE_BUSINESSES / QUEUE_IMPACT_AREAS).
-  'Steps', 'Merge_After', 'Business', 'Impact_Area'];
+  'Steps', 'Merge_After', 'Business', 'Impact_Area',
+  // Build Queue v5 (Dec 22 2026), additive: Blockers = comma-separated Queue_Blockers ids this row waits for (held while any is on), Detail = the plain
+  // description (what gets built, what it is worth, what it needs from Brett), Clarify_Ask / Clarify_At = Brett asked for a clearer one and when,
+  // Seen_At = Brett marked it looked at, Feedback = his reasons, one line each (the idea searches read them through GET /ops-queue/blockers).
+  'Blockers', 'Detail', 'Clarify_Ask', 'Clarify_At', 'Seen_At', 'Feedback'];
 // The how-line is cut to 200 characters by every writer (the stage route refuses longer text instead). Writers inline the rule because the unit tests
 // lift single functions out of this file. A "Fix:" row from the Failures ledger says the cause is not known yet: its fixer (the row's First_Step) opens the
 // Needs Attention item, finds the cause and fixes it with a test, so nothing more can honestly be said when the row is filed.
@@ -29661,6 +29667,13 @@ async function opsQueueRead(env, url) {
   // whether it is stuck (building over 24h, PR open over 72h) and the hours since its stage last changed. Nothing is written here.
   const _qNow = Date.now();
   rows.forEach(r => { const si = queueStuckInfo(r, _qNow); r.stage = si.stage; r.stuck = si.stuck; r.stage_hours = si.hours; r.risk_checked = false; });
+  // Build Queue v5: a row waiting on a switched-on blocker reads as blocked everywhere (page, Prepare agent, nightly runner). Nothing is written, so
+  // switching the blocker off opens every row it held at once. If the blocker list cannot be read, rows that name one stay held (never opened by accident).
+  let _blk = [], _blkErr = '';
+  if (rows.some(r => String(r.Blockers || '').trim())) {
+    try { _blk = await queueBlockersRows(env); } catch (e) { _blk = null; _blkErr = 'the blocker list could not be read (' + String((e && e.message) || e).slice(0, 150) + '), so items that name a blocker stay held'; }
+  }
+  queueApplyBlockers(rows, _blk);
   const _allRows = rows;   // Build Queue v4: chain hints look at every open PR, even when the answer is filtered (queueChainHints, only on the two reads that use it)
   // Queue v3 (C): ?merge_requested=1 is the merge helper's hourly look: ONLY rows Brett has tapped Merge on, oldest tap first, a few fields each (small on purpose).
   const _mergeOnly = !!(url && url.searchParams && url.searchParams.get('merge_requested') === '1');
@@ -29717,7 +29730,7 @@ async function opsQueueRead(env, url) {
       o.steps = ws.steps; o.steps_all_done = ws.all_done; o.steps_error = sp.ok ? '' : sp.error;
       return o;
     });
-    return json({ ok: true, view: 'page', count: q.length, left_out: pg.left_out, truncated: false, ticks_error: ticksError, queue: q });
+    return json({ ok: true, view: 'page', count: q.length, left_out: pg.left_out, truncated: false, ticks_error: ticksError, blockers_error: _blkErr, totals: queueTotals(rows), queue: q });
   }
   // ?all=1 → every row incl. done/dropped (capped 200), so proposals.html can flag a proposal
   // that's already been queued or built instead of re-offering it as fresh. Same read-only data
@@ -29965,6 +29978,10 @@ async function opsQueueStatus(env, body) {
     const httpStatus = verdict.error === 'wrong_current_status' ? 409 : 400;
     return json({ ok: false, error: verdict.error }, httpStatus);
   }
+  if (status === 'building' && String(row.Blockers || '').trim()) {   // v5: a held item cannot be started through this older route either
+    const by = queueHeldBy(row, await queueBlockersRows(env));
+    if (by.length) return json({ ok: false, error: 'held by: ' + by.map(b => b.name).join(', ') }, 409);
+  }
   const fields = { Status: status };
   if (status === 'held') fields.Held_Note = String(note).slice(0, 500);
   if (status === 'done') fields.Held_Note = ''; // cleanup — in case this is a retry after a prior held attempt
@@ -30015,10 +30032,13 @@ async function opsQueueStartBuild(env, body) {
   if (v.length > 1) { headers = v[0]; rows = v.slice(1).map(r => { const o = {}; headers.forEach((hh, i) => o[hh] = (r[i] !== undefined) ? r[i] : ''); return o; }); }
 
   const eligible = [], skipped = [];
+  const blk = rows.some(r => String(r.Blockers || '').trim() && ids.map(String).includes(String(r.ID))) ? await queueBlockersRows(env) : [];   // v5
   for (const id of ids) {
     const row = rows.find(r => String(r.ID) === String(id));
     const verdict = isEligibleForStartBuild(row);
-    if (verdict.eligible) eligible.push(row);
+    const by = row && String(row.Blockers || '').trim() ? queueHeldBy(row, blk) : [];
+    if (verdict.eligible && by.length) skipped.push({ id, reason: 'held by: ' + by.map(b => b.name).join(', ') });
+    else if (verdict.eligible) eligible.push(row);
     else skipped.push({ id, reason: verdict.reason });
   }
   if (!eligible.length) return json({ ok: false, fired_ids: [], skipped }, 400);
@@ -30966,8 +30986,18 @@ async function opsQueueSync(env, body, opts) {
     try {
       let openPrs = (supplied.length && supplied.every(p => p.base !== undefined)) ? supplied.filter(p => p.state === 'open') : null;
       if (!openPrs) { ghTried++; openPrs = await ghPublicJson('/pulls?state=open&base=main&per_page=100', env); }
-      const orphans = queueOrphanPrItems(Array.isArray(openPrs) ? openPrs : [], rows).slice(0, 10);
       const _oNow = new Date().toISOString();
+      // v5 (Dec 22 2026, #813): a PR titled "queue #451" was treated as known because row 451 existed, but the row had no PR number, so no Merge button
+      // showed anywhere. The PR now goes onto that row; a PR naming a row that is finished or already has another PR gets its own row.
+      for (const at of queueAttachPrItems(Array.isArray(openPrs) ? openPrs : [], rows, _nowMs).slice(0, 10)) {
+        const f = { PR_Number: String(at.pr_number), Status: 'done', Build_State: 'pr_open', Build_Updated: _oNow, Stage: 'pr_open', Stage_Updated: _oNow, Stage_By: 'sync', Risk_Checked_At: '', Risk_Checked_Head: '', Merge_Result: '', PR_Verdict: '', Merge_After: '', Merge_Requested_At: '',
+          Stage_Log: queueLogAppend(at.row.Stage_Log, _oNow + ' | sync | ' + at.from + ' -> pr_open | PR #' + at.pr_number + ' names this item') };
+        try { await updateQueueRowOrThrow(env, at.row.ID, f); }
+        catch (e) { errors.push({ id: at.row.ID, error: 'PR #' + at.pr_number + ' could not be put on this item: ' + String((e && e.message) || e) }); continue; }   // it still gets its own card below
+        Object.assign(at.row, f);
+        changed.push({ id: at.row.ID, pr: String(at.pr_number), build_state: 'pr_open', status: 'done', stage: 'pr_open' });
+      }
+      const orphans = queueOrphanPrItems(Array.isArray(openPrs) ? openPrs : [], rows).slice(0, 10);
       for (const it of orphans) {
         const res = await addRow(env, OPS_QUEUE_TAB, buildPrQueueRow(it, _oNow, _oNow));
         if (res && typeof res.status === 'number' && res.status >= 400) throw new Error('the queue row for open PR #' + it.pr_number + ' could not be saved (HTTP ' + res.status + ')');
@@ -31023,8 +31053,8 @@ const QUEUE_BULK_MAX = 40;
 // they found); merge_requested is Brett's tap and nobody else's.
 const QUEUE_KINDS = ['proposal', 'brief', 'plan', 'pr', 'switch_on', 'branch'];
 const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how',
-  'business', 'impact_area', 'steps', 'step_index', 'done', 'step_note', 'merge_after'];   // how (Dec 18 2026) and the v4 fields (Dec 21 2026): any caller (filers tag, the steps writer writes, the verifier reopens)
-const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
+  'business', 'impact_area', 'steps', 'step_index', 'done', 'step_note', 'merge_after', 'detail', 'blockers'];   // how (Dec 18 2026) and the v4 fields (Dec 21 2026): any caller (filers tag, the steps writer writes, the verifier reopens)
+const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason', 'clarify', 'seen', 'feedback'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
 const QUEUE_BLOCKED_ON = ['brett', 'build', 'external'];
 // A token (build session) may only move rows that Brett already approved, and never into review / snoozed / dropped: those are his calls.
 const QUEUE_TOKEN_FROM = ['approved', 'queued', 'building', 'pr_open', 'merged', 'live', 'blocked'];
@@ -31403,7 +31433,28 @@ function queuePageRows(rows, nowMs) {
   return { rows: keep.reverse(), left_out: left };
 }
 
-// PURE — open PRs into main that no queue row knows about (by PR number, or a "queue #N" that names an existing row). Each becomes a Kind=pr row
+// PURE (v5) — open PRs into main whose title says "queue #N" (or whose body says "Ops queue item #N") for a row that is approved, queued, building or
+// blocked and has no PR yet: [{ row, from, pr_number }]. A passing mention of a row in the body never attaches.
+function queueAttachPrItems(openPrs, rows, nowMs) {
+  const out = [], used = new Set(), known = new Set((rows || []).map(r => String(cleanPrNumber(r.PR_Number) || '')).filter(Boolean));
+  for (const pr of openPrs || []) {
+    if (!pr || String(pr.state || 'open') !== 'open' || known.has(String(pr.number))) continue;
+    const base = pr.base && typeof pr.base === 'object' ? String(pr.base.ref || '') : String(pr.base || '');
+    const title = String(pr.title || ''), body = String(pr.body || '');
+    if (base !== 'main' || /staging[- ]test[- ]only/i.test(title + '\n' + body)) continue;
+    if (/\bphase\s+\d+\s+of\s+\d+/i.test(title)) continue;   // one phase is not the whole item: it gets its own card, so merge order holds and the item stays open
+    const m = /(?:^\s*|[(\[]\s*)queue\s+(?:item\s+|row\s+)?#\s*(\d+)/i.exec(title) || /\bops[ -]?queue\s+item\s+#\s*(\d+)/i.exec(body);
+    if (!m || used.has(m[1])) continue;
+    const row = (rows || []).find(r => String(r.ID) === m[1]);
+    if (!row || cleanPrNumber(row.PR_Number) || String(row.Kind || '').trim().toLowerCase() === 'switch_on') continue;
+    const from = queueStageOf(row, nowMs);
+    if (!['approved', 'queued', 'building', 'blocked'].includes(from)) continue;
+    used.add(m[1]); out.push({ row, from, pr_number: Number(pr.number) });
+  }
+  return out;
+}
+
+// PURE — open PRs into main that no queue row carries (by PR number; since v5 a "queue #N" mention alone is not enough). Each becomes a Kind=pr row
 // through buildPrQueueRow, the same row the PR scout files. A staging-test-only PR (base staging, or its title / body says so) is never filed.
 function queueOrphanPrItems(openPrs, rows) {
   const pool = (rows || []).slice();
@@ -31417,7 +31468,8 @@ function queueOrphanPrItems(openPrs, rows) {
     const it = { kind: 'pr', pr_number: pr.number, title: String(pr.title || ('PR #' + pr.number)).slice(0, 200), body: body.slice(0, 2000),
       plain_impact: (body.split(/\r?\n/).map(l => l.replace(/^[#>*\-\s]+/, '').trim()).find(l => l.length > 12) || '').slice(0, 400),
       how: 'Not worked out yet: this PR was opened outside the queue, read the PR to see how it works.' };
-    if (findQueuePrMatch(it, pool)) continue;
+    const hit = pool.find(r => String(cleanPrNumber(r.PR_Number) || '') === String(pr.number));   // v5: only the PR number makes it known; naming a row does not
+    if (hit) continue;
     out.push(it);
     pool.push({ ID: 'orphan-' + pr.number, PR_Number: String(pr.number) });
   }
@@ -31514,6 +31566,38 @@ function queueStagePlan(row, req, ctx) {
     if (!tc.ok) return bad(400, tc.error);
     if (String(row[colName] || '') !== tc.value) { fields[colName] = tc.value; notes.push(rk + ' ' + (tc.value || 'cleared')); }
   }
+  // Build Queue v5 (Dec 22 2026): blockers, the plain description, "make this clearer", looked-at, and Brett's reasons.
+  if (r.blockers !== undefined) {
+    if (!Array.isArray(r.blockers)) return bad(400, 'blockers must be a list of blocker ids');
+    const want = queueBlockerIds(r.blockers.join(',')), had = queueBlockerIds(row.Blockers);
+    const known = c.blockerIds || [];
+    const miss = want.filter(b => !known.includes(b));
+    if (miss.length) return bad(400, 'no blocker with id ' + miss.join(', '));
+    if (!c.admin && (had.length || /\| Brett \|[^\n]*(waits on|no longer waits on a blocker)/.test(String(row.Stage_Log || '')))) return bad(403, 'Brett has set the blockers on this row: only he changes them');
+    if (c.admin && want.length && !queueCanHold({ stage: from, PR_Number: row.PR_Number })) return bad(409, 'this item is ' + from + ', so a blocker cannot hold it' + (from === 'building' ? '. Send it back first' : ''));
+    if (want.join() !== had.join()) { fields.Blockers = want.join(','); notes.push(want.length ? 'waits on ' + want.map(b => (c.blockerNames || {})[b] || b).join(', ') : 'no longer waits on a blocker'); }
+  }
+  if (r.detail !== undefined) {
+    if (typeof r.detail !== 'string') return bad(400, 'detail must be text');
+    const dv = r.detail.trim();
+    if (dv.length > 2000) return bad(400, 'detail is ' + dv.length + ' characters; keep it to 2000 or fewer');
+    if (String(row.Detail || '') !== dv) { fields.Detail = dv; notes.push(dv ? 'description written' : 'description cleared'); }
+    if (dv && String(row.Clarify_Ask || '').trim()) { fields.Clarify_Ask = ''; fields.Clarify_At = nowIso; fields.Seen_At = ''; notes.push('the clearer version Brett asked for'); }   // back in New, so he sees it
+  }
+  if (r.clarify !== undefined) {
+    if (typeof r.clarify !== 'string') return bad(400, 'clarify must be text');
+    const cv = r.clarify.replace(/\s+/g, ' ').trim().slice(0, 500) || 'Say in plain words what gets built, what it is worth and what it needs from me.';
+    fields.Clarify_Ask = cv; fields.Clarify_At = nowIso; notes.push('Brett asked for a clearer description: ' + cv);
+  }
+  if (r.seen !== undefined) {
+    if (typeof r.seen !== 'boolean') return bad(400, 'seen must be true or false');
+    if (r.seen !== !!String(row.Seen_At || '').trim()) fields.Seen_At = r.seen ? nowIso : '';
+  }
+  if (r.feedback !== undefined) {
+    if (typeof r.feedback !== 'string') return bad(400, 'feedback must be text');
+    const fv = r.feedback.replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (fv) { fields.Feedback = queueLogAppend(row.Feedback, nowIso.slice(0, 10) + ' | ' + (r.stage ? String(r.stage) : 'note') + ' | ' + fv); notes.push('why: ' + fv); }
+  }
   let stepInfo = null, ticksOut = [];
   if (r.steps !== undefined || r.step_index !== undefined || r.done !== undefined || r.step_note !== undefined) {
     if (r.steps !== undefined && (r.step_index !== undefined || r.done !== undefined || r.step_note !== undefined)) return bad(400, 'send steps (a whole new list) or step_index + done (one tick), not both');
@@ -31598,6 +31682,7 @@ function queueStagePlan(row, req, ctx) {
       if (!QUEUE_TOKEN_FROM.includes(from)) return bad(403, "this row is in '" + from + "': only Brett can move it out of review, snoozed, done or dropped");
       // A row filed from an open PR was never approved by Brett: a token may not push it into the build lane.
       if ((String(row.Filed_By || '').trim() === 'pr-scout' || (String(row.Kind || '').trim().toLowerCase() === 'pr' && !String(row.Approved_By || '').trim())) && ['approved', 'queued', 'building', 'review', 'snoozed'].includes(to)) return bad(403, "this row was filed from an open PR and Brett has not approved it: only Brett can move it to '" + to + "'");
+      if (['queued', 'building'].includes(to) && (c.heldBy || []).length) return bad(403, 'this row is held by: ' + c.heldBy.join(', ') + '. It opens when Brett switches that off');
       if (from === 'blocked' && to !== 'blocked' && String(row.Blocked_On || 'brett').toLowerCase() === 'brett') return bad(403, 'this row is blocked on Brett: only Brett can unblock it');
     }
     if (QUEUE_SHIPPED_STAGES.includes(to)) {
@@ -31661,9 +31746,10 @@ function queueStagePlan(row, req, ctx) {
   }
   for (const k of Object.keys(fields)) if (String(row[k] == null ? '' : row[k]) === String(fields[k])) delete fields[k];   // never write a cell that already holds the value
   const noteTxt = r.note !== undefined ? r.note.trim().slice(0, 300) : '';
+  const seenOnly = Object.keys(fields).length === 1 && fields.Seen_At !== undefined && !noteTxt;   // v5: looking at a row is not history
   if (!Object.keys(fields).length && !noteTxt && !ticksOut.length) return { ok: true, noop: true, from, to, risk, risk_reason: riskReason, fields: {}, warnings, steps: stepInfo, ticks: [] };
   const line = [nowIso, actor, to !== from ? from + ' -> ' + to : to, notes.join('; '), noteTxt].filter(x => x !== '').join(' | ');
-  if (Object.keys(fields).length || noteTxt) fields.Stage_Log = queueLogAppend(row.Stage_Log, line);   // v4: a tick alone writes no cell at all (the tick log is its record)
+  if ((Object.keys(fields).length || noteTxt) && !seenOnly) fields.Stage_Log = queueLogAppend(row.Stage_Log, line);   // v4: a tick alone writes no cell at all (the tick log is its record)
   return { ok: true, from, to, risk, risk_reason: riskReason, fields, warnings, log: line, steps: stepInfo, ticks: ticksOut };
 }
 
@@ -31712,10 +31798,13 @@ async function opsQueueStage(env, body, opts) {
   if (!v.length) return json({ ok: false, error: 'the queue sheet is empty or missing' }, 404);
   const headers = v[0], idc = idColIndex(headers), nowMs = Date.now();
   const results = [], updates = [], planned = [], prCache = {};
+  let blk = null;   // v5: read only when it matters: writing blockers, or a build session moving a row into the build lane
+  if (req.blockers !== undefined || (!actor.admin && ['queued', 'building'].includes(String(req.stage || '').toLowerCase()) && headers.includes('Blockers'))) blk = await queueBlockersRows(env);
   for (const id of ids) {
     const ri = v.findIndex((x, i) => i > 0 && String(x[idc]) === id);
     const row = ri === -1 ? null : headers.reduce((o, hh, i) => { o[hh] = (v[ri][i] !== undefined) ? v[ri][i] : ''; return o; }, {});
     const ctx = { admin: !!actor.admin, actor: actor.name, nowMs, stepTicks: tickRows ? tickRows.filter(t => String(t.Queue_ID) === id) : undefined };
+    if (blk) { ctx.blockerIds = blk.map(b => String(b.ID)); ctx.blockerNames = Object.fromEntries(blk.map(b => [String(b.ID), b.Name])); ctx.heldBy = row ? queueHeldBy(row, blk).map(b => b.name) : []; }
     const reqI = (maMap && maMap[id] !== undefined) ? Object.assign({}, req, { merge_after: maMap[id] }) : req;
     let plan = queueStagePlan(row, reqI, ctx);
     if (!plan.ok && (plan.code === 'need_pr_check' || plan.code === 'need_pr_state')) {
@@ -31769,6 +31858,134 @@ async function opsQueueStage(env, body, opts) {
   if (!bulk) { const r0 = results[0]; return json(r0, r0.ok ? 200 : (r0.status || 500)); }
   const failed = results.filter(x => !x.ok).length;
   return json({ ok: failed === 0, bulk: true, saved: results.length - failed, failed, results });
+}
+
+// ══ BLOCKERS (Build Queue v5, Dec 22 2026) ═══════════════════════════════════════════════════════════════════════════
+// WHY: good ideas were closed or snoozed only because of something temporary (no MHIC license, no funds, not enough information), the reason was lost,
+// and the idea searches kept proposing more of the same. A blocker is a named switch in its own tab. Items name the blockers they wait for; while one
+// is on, the item reads as blocked. Switch it off and everything it held opens. The searches read GET /ops-queue/blockers before looking for ideas.
+const QUEUE_BLOCKERS_TAB = 'Queue_Blockers';
+const QUEUE_BLOCKERS_COLS = ['ID', 'Name', 'Active', 'Note', 'Created', 'Updated', 'Last_Checked', 'Recheck_Days'];
+const QUEUE_BLOCKERS_SEED = [['B1', 'No MHIC license', 'Home improvement work and advertising for it have to wait for the license.', 30],
+  ['B2', 'Not enough funds', 'Needs money up front that is not available now.', 30], ['B3', 'Not enough information', 'Something has to be found out before this can be decided.', 14]];
+const QUEUE_HOLDABLE = ['review', 'approved', 'queued'];
+
+// PURE — "B1, B3" -> ['B1','B3'] (no repeats, order kept).
+function queueBlockerIds(v) { return Array.from(new Set(String(v || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean))); }
+
+// PURE — the switched-on blockers a row waits for: [{ id, name }]. blockers null = the list could not be read: every named blocker counts as on.
+function queueHeldBy(row, blockers) {
+  const ids = queueBlockerIds(row && row.Blockers);
+  if (blockers === null) return ids.map(id => ({ id, name: id }));
+  return ids.map(id => blockers.find(b => String(b.ID) === id)).filter(b => b && String(b.Active).toUpperCase() === 'TRUE').map(b => ({ id: String(b.ID), name: String(b.Name) }));
+}
+
+// PURE — can a named blocker hold this row? Not started (review, approved, queued), or already blocked with no PR behind it.
+function queueCanHold(r) { return QUEUE_HOLDABLE.includes(r.stage) || (r.stage === 'blocked' && !cleanPrNumber(r.PR_Number)); }
+
+// PURE — marks held rows on a read: stage becomes blocked, held_stage keeps the real one. Only rows that have not started building can be held.
+function queueApplyBlockers(rows, blockers) {
+  for (const r of rows || []) {
+    const by = queueHeldBy(r, blockers);
+    r.held_by = [];
+    if (!by.length || !queueCanHold(r)) continue;
+    r.held_by = by; r.held_stage = r.stage; r.stage = 'blocked'; r.stuck = false;
+  }
+  return rows;
+}
+
+// PURE — every row in the sheet counted once, by where it stands. held = blocked by a named blocker.
+function queueTotals(rows) {
+  const t = { all: (rows || []).length, held: 0 };
+  for (const r of rows || []) { const k = (r.held_by && r.held_by.length) ? 'held' : r.stage; t[k] = (t[k] || 0) + 1; }
+  return t;
+}
+
+// PURE — what the idea searches should know: Brett's own reasons, newest first (closed rows and notes he left).
+function queueLearned(rows, max) {
+  const out = [];
+  for (const r of rows || []) {
+    const lines = String(r.Feedback || '').split('\n').map(l => l.split(' | ')).filter(p => p.length >= 3);
+    for (const p of lines) out.push({ id: r.ID, title: r.Title, when: p[0], what: p[1], why: p.slice(2).join(' | ') });
+    const why = String(r.Drop_Reason || '').trim();
+    if (why && !lines.some(p => p.slice(2).join(' | ') === why)) out.push({ id: r.ID, title: r.Title, when: String(r.Stage_Updated || r.Build_Updated || r.Timestamp || '').slice(0, 10), what: 'dropped', why });
+  }
+  return out.sort((a, b) => String(b.when).localeCompare(String(a.when))).slice(0, max || 80);
+}
+
+// PURE — "Merge PR #813: ..." -> '813', anything else -> null.
+function diMergePr(title) {
+  const t = String(title || ''), m = /^\s*merge\s+pr\s+#?(\d+)\b/i.exec(t);
+  if (!m || (t.match(/#\d+/g) || []).some(x => x !== '#' + m[1])) return null;   // two PRs on one card: never merge only the first
+  return m[1];
+}
+
+// The blocker rows. Until the first save creates the tab, the three starters are returned (switched on), so naming one works from the first tap.
+async function queueBlockersRows(env, storedOnly) {
+  let list = [];
+  try { list = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${QUEUE_BLOCKERS_TAB}`)).values || []).filter(b => String(b.ID || '').trim()); }
+  catch (e) { if (!isMissingTabError(e)) throw e; }
+  if (list.length || storedOnly) return list;
+  return QUEUE_BLOCKERS_SEED.map(b => ({ ID: b[0], Name: b[1], Active: 'TRUE', Note: b[2], Created: '', Updated: '', Last_Checked: '', Recheck_Days: String(b[3]) }));
+}
+
+// GET /ops-queue/blockers — each blocker with how many unfinished items name it, whether it is due a "still true?" check, and Brett's recent reasons.
+async function queueBlockersGet(env) {
+  const list = await queueBlockersRows(env);
+  const nowMs = Date.now();
+  const rows = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${OPS_QUEUE_TAB}`)).values || []);
+  const open = rows.filter(r => !QUEUE_SHIPPED_STAGES.concat('dropped').includes(queueStageOf(r, nowMs)));
+  const blockers = list.map(b => {
+    const on = String(b.Active).toUpperCase() === 'TRUE', days = parseInt(b.Recheck_Days, 10) || 30, last = Date.parse(String(b.Last_Checked || b.Created || ''));
+    return { id: b.ID, name: b.Name, active: on, note: b.Note || '', last_checked: b.Last_Checked || '', recheck_days: days, check_due: on && Number.isFinite(last) && nowMs - last > days * 86400000,
+      items: open.filter(r => queueBlockerIds(r.Blockers).includes(String(b.ID))).map(r => String(r.ID)) };
+  });
+  return json({ ok: true, count: blockers.length, blockers, learned: queueLearned(rows, 80) });
+}
+
+// POST /ops-queue/blockers { name, note?, recheck_days? } adds one; { id, active?, note?, name?, recheck_days?, still_true? } changes one. Admin secret only.
+async function queueBlockersWrite(env, body) {
+  const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
+  const unknown = Object.keys(b).filter(k => !['id', 'name', 'note', 'active', 'recheck_days', 'still_true'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') }, 400);
+  const name = b.name === undefined ? undefined : String(b.name).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (b.active !== undefined && typeof b.active !== 'boolean') return json({ ok: false, error: 'active must be true or false' }, 400);
+  const rd = b.recheck_days === undefined ? undefined : Number(b.recheck_days);
+  if (rd !== undefined && !(Number.isInteger(rd) && rd >= 1 && rd <= 365)) return json({ ok: false, error: 'recheck_days must be 1 to 365' }, 400);
+  if (name === '' || (b.id === undefined && !name)) return json({ ok: false, error: 'give the blocker a name' }, 400);
+  await ensureTab(env, QUEUE_BLOCKERS_TAB, QUEUE_BLOCKERS_COLS);   // house-ok: new isolated tab created by this feature, only this route writes it
+  await ensureColumns(env, QUEUE_BLOCKERS_TAB, QUEUE_BLOCKERS_COLS);
+  invalidateTabCache(QUEUE_BLOCKERS_TAB);
+  const nowIso = new Date().toISOString();
+  const append = (objs) => sheetsRequest(env, 'POST', `/values/${QUEUE_BLOCKERS_TAB}:append?valueInputOption=RAW`, { values: objs.map(o => QUEUE_BLOCKERS_COLS.map(k => o[k] == null ? '' : String(o[k]))) });
+  let list = await queueBlockersRows(env, true);
+  if (!list.length) {
+    await append(QUEUE_BLOCKERS_SEED.map(x => ({ ID: x[0], Name: x[1], Active: 'TRUE', Note: x[2], Created: nowIso, Updated: nowIso, Last_Checked: nowIso, Recheck_Days: x[3] })));
+    invalidateTabCache(QUEUE_BLOCKERS_TAB); list = await queueBlockersRows(env, true);
+  }
+  let id = b.id === undefined ? '' : String(b.id).trim().toUpperCase(), want = {};
+  if (name && list.some(x => String(x.ID) !== id && String(x.Name).toLowerCase() === name.toLowerCase())) return json({ ok: false, error: 'there is already a blocker called ' + name }, 409);
+  if (!id) {
+    id = 'B' + (list.reduce((m, x) => Math.max(m, parseInt(String(x.ID).replace(/\D/g, ''), 10) || 0), 0) + 1);
+    want = { ID: id, Name: name, Active: b.active === false ? 'FALSE' : 'TRUE', Note: String(b.note || '').trim().slice(0, 300), Created: nowIso, Updated: nowIso, Last_Checked: nowIso, Recheck_Days: String(rd || 30) };
+    await append([want]);
+  } else {
+    if (!list.some(x => String(x.ID) === id)) return json({ ok: false, error: 'no blocker with id ' + id }, 404);
+    want = { Updated: nowIso };
+    if (name) want.Name = name;
+    if (b.note !== undefined) want.Note = String(b.note).trim().slice(0, 300);
+    if (rd !== undefined) want.Recheck_Days = String(rd);
+    if (b.active !== undefined) want.Active = b.active ? 'TRUE' : 'FALSE';
+    if (b.active !== undefined || b.still_true === true) want.Last_Checked = nowIso;
+    await updateRow(env, QUEUE_BLOCKERS_TAB, id, want);
+  }
+  invalidateTabCache(QUEUE_BLOCKERS_TAB);
+  const back = (await queueBlockersRows(env, true)).find(x => String(x.ID) === id);
+  if (!back || Object.keys(want).some(k => String(back[k] == null ? '' : back[k]) !== String(want[k]))) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_blocker_write_lost', ref: id, severity: 'P1', message: 'Blocker ' + id + ' was written but did not read back the same.' });
+    return json({ ok: false, error: 'the blocker did not save; try again' }, 500);
+  }
+  return json({ ok: true, blocker: { id, name: back.Name, active: String(back.Active).toUpperCase() === 'TRUE', note: back.Note || '' } });
 }
 
 // ══ DECISION INBOX MIRROR (Build Queue v4, Dec 21 2026) ══════════════════════════════════════════════════════════════
@@ -32008,6 +32225,10 @@ async function diAnswerWrite(env, body) {
     const cs = ids.map(rowOf).filter(r => r && String(r.Class).toUpperCase() === 'C').map(r => r.ID);
     if (cs.length) return json({ ok: false, error: 'these cards are about money, QuickBooks, personal data or logins and are answered one at a time: ' + cs.join(', ') + '. Nothing was saved.', class_c: cs }, 409);
   }
+  if (bulk && String(req.answer || '').trim().toLowerCase() === 'yes') {
+    const ms = ids.filter(id => diMergePr((rowOf(id) || {}).Title));
+    if (ms.length) return json({ ok: false, error: 'Yes on these merges a PR, so each is answered on its own card: ' + ms.join(', ') + '. Nothing was saved.', merge_cards: ms }, 409);
+  }
   const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
   const nowMs = Date.now(), nowIso = new Date(nowMs).toISOString();
   const results = [], append = [], planned = [];
@@ -32028,6 +32249,25 @@ async function diAnswerWrite(env, body) {
       } else results.push({ id: x.id, ok: true, saved: x.tids.length, noop: !x.tids.length || undefined, all_steps_done: x.p.all_done });
     }
   } else for (const x of planned) results.push({ id: x.id, ok: true, noop: true, all_steps_done: x.p.all_done });
+  // v5 (Dec 22 2026, D-63): Yes on a "Merge PR #N" card used to be only a note in the inbox. It now taps Merge on that PR's row as well.
+  if (String(req.answer || '').trim().toLowerCase() === 'yes') {
+    for (const x of results.filter(q => q.ok)) {
+      const pn = diMergePr((rowOf(x.id) || {}).Title);
+      if (!pn) continue;
+      try {
+        const qs = (await fetchTab(env, OPS_QUEUE_TAB)).filter(q => String(cleanPrNumber(q.PR_Number) || '') === pn);
+        const qr = qs.find(q => queueStageOf(q, nowMs) === 'pr_open') || qs[0];
+        if (!qr) { x.merge = 'PR #' + pn + ' has no row on the queue yet. Refresh the page, then tap Merge on it.'; continue; }
+        const sr = await opsQueueStage(env, { id: String(qr.ID), merge_requested: true }, { actor: { name: 'Brett', admin: true } });
+        const sj = await sr.json();
+        x.merge = sj.ok ? 'PR #' + pn + ' is sent to merge.' : 'PR #' + pn + ' was not sent to merge: ' + sj.error;
+        x.merge_sent = !!sj.ok;
+      } catch (e) {
+        x.merge = 'PR #' + pn + ' was not sent to merge: ' + String((e && e.message) || e).slice(0, 150);
+        await reportFailure(env, { system: 'hub', source: 'worker', where: 'decision_merge_tap', ref: x.id, severity: 'P1', message: 'Yes on ' + x.id + ' was saved but the Merge tap on PR #' + pn + ' failed: ' + String((e && e.message) || e).slice(0, 200) });
+      }
+    }
+  }
   results.sort((a, z) => ids.indexOf(a.id) - ids.indexOf(z.id));
   if (!bulk) { const r0 = results[0]; return json(r0, r0.ok ? 200 : (r0.status || 500)); }
   const failed = results.filter(x => !x.ok).length;
@@ -40101,6 +40341,7 @@ async function hubTestWriteAllowed(env, path, body) {
   if (path === '/ops-queue/risk-check') return true;
   // Build Queue v4 (Dec 21 2026): the staging token may mirror only TEST- cards and answer only TEST- cards.
   if (path === '/decision-inbox/mirror') { const _cs = (body && Array.isArray(body.cards)) ? body.cards : []; return _cs.length > 0 && _cs.every(cd => /^TEST-D-\d+$/.test(String((cd && cd.id) || ''))); }
+  if (path === '/ops-queue/blockers') return /^TEST-/.test(String((body && body.name) || ''));   // Build Queue v5: staging may only add TEST- blockers
   if (path === '/decision-inbox/answer') { const _ids = (body && Array.isArray(body.ids)) ? body.ids : [body && body.id]; return _ids.length > 0 && _ids.every(x => /^TEST-D-\d+$/.test(String(x || ''))); }
   if (path === '/ops-queue/sync') return !!body && body.title_prefix === 'TEST-'; // staging token may only sync TEST- rows (opsQueueSync honours title_prefix)
   // Oct 14 2026 (owner tenant roster): preview writes nothing; apply may only run for a TEST- owner (it can only ever touch that owner's own properties' tenants).
