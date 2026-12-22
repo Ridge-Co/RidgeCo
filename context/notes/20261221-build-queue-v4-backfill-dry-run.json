@@ -1,0 +1,1518 @@
+{
+ "_about": "Build Queue v4 tag backfill DRY RUN (Dec 21 2026): Business and Impact_Area for every open queue row read from production (GET /ops-queue, 252 rows). Nothing is written until PR A is merged; then a session sends each line to POST /ops-queue-stage {id, business, impact_area} (the broker write token), 40 at a time, and Brett fixes any he disagrees with with Move to group on the page. Rows filed later get their tags from the filer. Every row was assigned by hand in the building session (Dec 21 2026); Untagged groups on the page are rows filed after this list.",
+ "generated": "2026-12-21",
+ "rows": [
+  {
+   "id": "501",
+   "title": "Build Queue v4: clear everything in one place",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "500",
+   "title": "Council: try Council Question",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "499",
+   "title": "Council: try Miro",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "498",
+   "title": "Plate photos auto-read into equipment database",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "497",
+   "title": "WILDCARD: Lease the cabin's idle acreage seasonally",
+   "business": "Cabin",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "496",
+   "title": "RESURFACED: External monitor for overnight home-PC jobs",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "495",
+   "title": "AMBITION: AI monthly owner narrative summary",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "494",
+   "title": "AMBITION: Put Timbercloth planters in Google AI shopping",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "493",
+   "title": "AMBITION: Optimize cabin listings for platform AI search",
+   "business": "Cabin",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "492",
+   "title": "AMBITION: Managed appliance replacement program for owners",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "491",
+   "title": "AMBITION: Adopt QuickBooks Accounting AI to clear books",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "490",
+   "title": "BIZ: Panhandle winter event direct-booking email",
+   "business": "Cabin",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "489",
+   "title": "BIZ: Waynesboro spring planting gap-fill",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "488",
+   "title": "BIZ: BDC grant curb-appeal offer for storefronts",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "487",
+   "title": "Morning contact-loss guard: do the moved-out-count check in code, email only when above zero",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "486",
+   "title": "Daily Gemini context snapshot: assemble in code, AI only for the Active Work paragraph",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "485",
+   "title": "Gemini Scout filing: file in code, run once a day",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "484",
+   "title": "Move the nightly PR queue refresh (pr-queue.json) into a Hub scheduler job",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "483",
+   "title": "Move the daily pricing-config mirror (prod to staging) into a Hub scheduler job",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "482",
+   "title": "BIZ: Home + Garden Show weekend planter ads",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "481",
+   "title": "BIZ: Snow-clearing retainer for absentee landlords",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "480",
+   "title": "WILDCARD: Baltimore County RFP P-10000582 watcher",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "479",
+   "title": "BDC facade grant readiness checklist",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "478",
+   "title": "Maryland 2027 landlord law checklist page",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "477",
+   "title": "Snow-clearing dispatch form and alert",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "476",
+   "title": "DPW HVAC Project 1431 sub-coordination pitch",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "475",
+   "title": "Baltimore City DPW bid portal monitor",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "474",
+   "title": "Helper vendors on a work order",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "471",
+   "title": "Home PC: no duplicate 'missed the deadline' card when a job is paused or benched",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "470",
+   "title": "Fix the 'Recovered unsaved entries' bar: show what it restores and stop it coming back",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "469",
+   "title": "'What and how' line under each Build Queue card headline",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "468",
+   "title": "Job label on estimates (e.g. Electrical vs Drywall & Painting at 500 S Streeper St)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "467",
+   "title": "Template checklist items on any work order",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "466",
+   "title": "Fix: scheduler_job - insp_guard: Unexpected token 'e', \"error code: 520 \" is not valid JSON",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "465",
+   "title": "Vendor onboarding and banking info",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "464",
+   "title": "Vendor invoice inbox",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "463",
+   "title": "Task Manager brief",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "462",
+   "title": "Turn on: STR cleaning scheduler",
+   "business": "Cabin",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "461",
+   "title": "Statement and bulk receipt reconciliation",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "460",
+   "title": "Second Brain ask agent",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "459",
+   "title": "Scope proposal automatic invoice lifecycle",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "458",
+   "title": "Owner identity and onboarding conflict",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "457",
+   "title": "Turn on: Premier inspection billing",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "456",
+   "title": "Hybrid materials-service vendor payments",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "455",
+   "title": "Contacts sync migration to the Worker",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "454",
+   "title": "Background photo uploads brief",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "453",
+   "title": "Voice assistant design brief",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "452",
+   "title": "Vendor job page rework brief",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "451",
+   "title": "Tracked items P1a checklist save fix",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "450",
+   "title": "Tracked items P1 service library",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "449",
+   "title": "Turn on: Tracked items P0 duplicate properties",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "448",
+   "title": "Timbercloth SKU and stock tracking",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "447",
+   "title": "Snow removal dispatch planning note",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "446",
+   "title": "Site Library and cart prep plan",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "445",
+   "title": "Landlord-managed work orders and SaaS analysis",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "444",
+   "title": "Change order flow and proposal clawback",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "443",
+   "title": "RemoteLock cutover go/no-go",
+   "business": "Cabin",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "442",
+   "title": "Reimbursement backlog extraction",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "441",
+   "title": "P1 Gmail filter remediation brief",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "440",
+   "title": "Owner portal parts affiliate links",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "439",
+   "title": "Owner onboarding pre-approval for add-ons",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "438",
+   "title": "Opportunity Feed build brief",
+   "business": "Your AI System",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "437",
+   "title": "Nightly online-arbitrage scan build brief",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "436",
+   "title": "No-silent-failures program",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "435",
+   "title": "Melio rush vendor payments plan",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "434",
+   "title": "Appliance maintenance package items and intervals",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "433",
+   "title": "Lost text fix, cron cooldown, text batching plan",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "432",
+   "title": "Inspection route planning design",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "431",
+   "title": "Hub quick links and Ridge Co logo",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "430",
+   "title": "Hub activity tracking and handoff map",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "429",
+   "title": "Home PC job queue brief",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "428",
+   "title": "Turn on: Vetted automatic updates for the home PC",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "427",
+   "title": "Turn on: Home PC always-on, locked, remote plan",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "426",
+   "title": "Harness audit vs unhobbling",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "425",
+   "title": "Guest review automation (cabin)",
+   "business": "Cabin",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "424",
+   "title": "Gmail mail hygiene and triage context pack",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "423",
+   "title": "Turn on: FB reply cards and ridgeco.app landing page",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "422",
+   "title": "Demo owner and tenant portal design",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "421",
+   "title": "Crew Pages 1b part 2: checklist, deep-clean rotation, start-of-visit r",
+   "business": "Cabin",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "420",
+   "title": "ridgeco.app contact form to Intake_Queue",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "419",
+   "title": "Config cache and cross-instance flush brief",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "418",
+   "title": "Chief of Staff deep dive",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "416",
+   "title": "Broker-first credentials session brief",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "415",
+   "title": "Turn on: API Anything home PC install brief",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "414",
+   "title": "Turn on: Agent logins and 2FA plan",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "413",
+   "title": "Add hard deny rules to Claude settings",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "412",
+   "title": "Daily read-only Open Loop report",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "411",
+   "title": "Vet third-party skills with NVIDIA SkillSpector",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "410",
+   "title": "Make cabin promo reels with FFmpeg skill",
+   "business": "Cabin",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "409",
+   "title": "Run Modern Web Guidance legacy-scan on portals",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "408",
+   "title": "Prompt-tune job on home PC (keep-if-better loop)",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "407",
+   "title": "Run /doctor prompt-audit on Ridge-Co/RidgeCo and feed findings into the stale-context sweep",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "406",
+   "title": "WILDCARD: Rent the cabin's idle midweek on Peerspace",
+   "business": "Cabin",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "404",
+   "title": "AMBITION: Open a Faire wholesale channel for planters",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "403",
+   "title": "AMBITION: Owner insurance-claim restoration coordination",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "402",
+   "title": "AMBITION: Capture manufacturer rewards and rebates",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "401",
+   "title": "AMBITION: Rebuild lost mileage from Google Timeline",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "400",
+   "title": "AMBITION: Clear the books to unblock MHIC",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "399",
+   "title": "Compare all secrets in constant time and refuse a blank secret",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "398",
+   "title": "Stop public routes returning raw error text and business counts",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "397",
+   "title": "Rate-limit public routes and stop uncached Sheets reads on them",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "395",
+   "title": "Switch the /sms-inbound Twilio signature check to enforce",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "394",
+   "title": "Scrub login PINs from the contacts-sync token's reads",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "393",
+   "title": "Stop public upload-log routes from rewriting the WO folder link and publishing any Drive file",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "391",
+   "title": "Fix PIN lockout so guessing different PINs gets locked (and owner login must check the name)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "390",
+   "title": "Close the public vendor-setup routes (no token, free AI spend, spam vendor rows)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "389",
+   "title": "Show every PR waiting on Brett on the build queue",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "388",
+   "title": "Normalize overall success rate to 95%+",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "387",
+   "title": "Diagnose and stabilize scheduler_job",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "386",
+   "title": "Fix selftest: change approach not retry",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "385",
+   "title": "Customer invoice hours line dates quick visits by entry day, not the visit day",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "384",
+   "title": "PM enroll reports 'not saved' after a quota error but already wrote the enrollment",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "383",
+   "title": "Repair stale recurring-template targets on properties merged before PR 740",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "379",
+   "title": "Adopt: Scottcjn/qb-auto (skill)",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "378",
+   "title": "Adopt: sickn33/agentic-awesome-skills (skill)",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "377",
+   "title": "Fix: page:index.html api /vendors/w9-check - HTTP 502 from /vendors/w9-check",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "375",
+   "title": "IMPROVEMENT: Scan agent configs for leaked secrets",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "374",
+   "title": "IMPROVEMENT: Repo Radar license detection for 'Other' licenses",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "373",
+   "title": "IMPROVEMENT: Fix chronic YouTube 429 on home-PC transcribe",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "372",
+   "title": "AMBITION: Renters-insurance + resident-benefits commission",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "371",
+   "title": "AMBITION: Appliance warranty + recall tracking add-on",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "370",
+   "title": "WILDCARD: BGE energy-rebate capture service",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "369",
+   "title": "AMBITION: Customer referral / affiliate program",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "368",
+   "title": "AMBITION: Fixed-price unit make-ready package",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "367",
+   "title": "AMBITION: Recurring small-commercial maintenance contracts",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "366",
+   "title": "AMBITION: AI move-out deposit-dispute inspection report",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "365",
+   "title": "Fix: script_job:ci_context_sync - ci_context_sync failed: ci_context_sync: could not press Run on context-sync.yml: could not reach https://api.github.com/repos/Ridge-Co/RidgeCo/actions/wor…",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "364",
+   "title": "WILDCARD: 3D-print hard-to-find replacement parts",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "363",
+   "title": "IMPROVEMENT: Flag missing info before a WO is submitted",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "362",
+   "title": "IMPROVEMENT: Fix the stalled video-digest pipeline",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "361",
+   "title": "AMBITION: Dynamic pricing for the cabin",
+   "business": "Cabin",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "359",
+   "title": "AMBITION: Aging-in-place accessibility service line",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "358",
+   "title": "AMBITION: Realtor pre-listing punch-list repair channel",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "357",
+   "title": "AMBITION: Offer customer financing on big repair jobs",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "356",
+   "title": "WILDCARD: Rent-a-barrel event and wedding decor",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "355",
+   "title": "AMBITION: Google Local Services Ads for AI-routed leads",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "354",
+   "title": "IMPROVEMENT: Chrome DevTools MCP for portal QA",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "353",
+   "title": "IMPROVEMENT: Gemini 4 Live on-site visual diagnosis",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "352",
+   "title": "AMBITION: Pre-sell spring planters via waitlist funnel",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "351",
+   "title": "AMBITION: Homeowner handyman membership line",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "350",
+   "title": "AMBITION: Cabin direct-booking funnel to cut OTA fees",
+   "business": "Cabin",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "349",
+   "title": "AMBITION: Publish priced services for Google AI price-checks",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "347",
+   "title": "BIZ: Cabin propane and firewood auto-replenishment",
+   "business": "Cabin",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "346",
+   "title": "BIZ: Community Forklift March restock schedule",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "345",
+   "title": "BIZ: Zone-batched rowhome maintenance days",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "344",
+   "title": "BIZ: Rock-salt pre-buy and site drops",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "343",
+   "title": "BIZ: Middle River drop-lot for CHEP pallets",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "342",
+   "title": "WILDCARD: Rental license readiness pre-check funnel",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "341",
+   "title": "Local-proximity vendor auto-matcher",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "340",
+   "title": "Same-day 80-degree AC dispatch for 10+ unit landlords",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "339",
+   "title": "Linseed care kit and drainage insert upsell page",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "338",
+   "title": "Pre-arrival hot-tub photo and lock check",
+   "business": "Cabin",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "337",
+   "title": "DHCD license and 311 monitor for landlord clients",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "335",
+   "title": "Fix: selftest - 39/40 passed, trigger=cron; failing: pin_format_and_dedup; 5 slices; last slice 16.1s; checks total 101.8s; slowest: qb_payables 12.7s, deliveries 12.5s, message_queue 12.5s…",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "334",
+   "title": "WILDCARD: Off-season barrel product line",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "333",
+   "title": "IMPROVEMENT: AI-search schema + Bing Places pass",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "332",
+   "title": "IMPROVEMENT: Capture HVAC filter size at intake",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "331",
+   "title": "AMBITION: Etsy premium finished-planter channel",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "330",
+   "title": "AMBITION: Ship one AI-built digital product",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "329",
+   "title": "AMBITION: Faceless long-form YouTube channel",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "328",
+   "title": "IMPROVEMENT: External dead-man's-switch for scheduled jobs",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "327",
+   "title": "AMBITION: White-label HVAC filter subscription",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "326",
+   "title": "AMBITION: Productize the Hub for other contractors",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "325",
+   "title": "Shared WO link publishes a vendor invoice it meant to refuse",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "324",
+   "title": "Failed AR payment link tells nobody",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "323",
+   "title": "Receipts reach owners by Drive link, not QuickBooks attachment",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "318",
+   "title": "House-style lint (B-149) across the whole repo",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "317",
+   "title": "BIZ: Springfield/Augusta WV cabin cleaner partnership",
+   "business": "Cabin",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "314",
+   "title": "BIZ: Garden center planter consignment for March",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "313",
+   "title": "BIZ: PMI Baltimore and Bmore Metro vendor onboarding",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "312",
+   "title": "WILDCARD: After-hours cabin/tenant voice line",
+   "business": "Cabin",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "311",
+   "title": "GitHub Agentic Workflows nightly repo ops",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "310",
+   "title": "Cheap tenant/buyer message triage (Inkling-2-Mini)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "309",
+   "title": "Worker request.signal auto-cancel via compat date",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "308",
+   "title": "OpenAPI-to-MCP wrapper via MCP Gateway Registry",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "307",
+   "title": "OpenClaw Code Mode batched agent execution",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "306",
+   "title": "Re-cut overnight heartbeat report (PR #507)",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "305",
+   "title": "Re-cut Buildium notice intake (PR #221)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "304",
+   "title": "Re-cut Scope Proposal back to WO (PR #176)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "303",
+   "title": "Re-cut vendor back-charges (PR #202)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "302",
+   "title": "Fix: tasks_google_bridge_silent - The Tasks app has had no good Google Tasks sync for 67 minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No t…",
+   "business": "Your AI System",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "301",
+   "title": "Track tenant renters-insurance compliance",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "300",
+   "title": "Auto-generate local-SEO landing pages",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "299",
+   "title": "Sell recurring maintenance service plans",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "298",
+   "title": "Conversational AI maintenance intake",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "297",
+   "title": "Owner subscribe-feed of property visits",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "296",
+   "title": "Flag duplicate WO at tenant intake",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "295",
+   "title": "Let users circle the problem on a photo",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "294",
+   "title": "Customer e-signature on estimates/proposals",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "293",
+   "title": "Track vendor COI/insurance expiry + auto-chase",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "292",
+   "title": "Batch vendor stops by location & route",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "290",
+   "title": "AI reply-draft copilot for Hub messages",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "289",
+   "title": "User-defined 'if X then Y' automation flows",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "288",
+   "title": "One-tap 'On my way' ETA text to tenant",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "287",
+   "title": "Vendor onboarding e-signature (SLA + COI/W-9 ack)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "286",
+   "title": "Day-before access reminder to tenant + access-holder",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "284",
+   "title": "Three-way match flag on vendor bill approval",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "282",
+   "title": "Mine tenant messages for FAQ/deflection gaps",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "281",
+   "title": "Claim Ridge Co + cabin in AI-assistant search",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "280",
+   "title": "Auto-draft AR past-due reminders from QB aging",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "279",
+   "title": "Threshold alerts + root-cause on the service KPIs",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "278",
+   "title": "Appliance nameplate photo to OCR into registry",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "277",
+   "title": "Anti-BEC guard on vendor payout-detail changes",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "276",
+   "title": "Year-end 1099-NEC vendor totals + e-file prep",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "275",
+   "title": "Signed work-authorization record on owner approvals",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "274",
+   "title": "Auto-send vendor a job packet on assign",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "273",
+   "title": "Auto-chase vendor for status, photos, receipt",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "272",
+   "title": "GH Broker: measure, then trim, big tool responses (fields, row limits, summary mode)",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "268",
+   "title": "Fix: sms_delivery_check - clean: 8 texts (3 with links), 8 delivered, 0 failed, 0 filtered, 0 stuck; clean_days=33; emailed=false",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "267",
+   "title": "Time-bound smart-lock codes for vendor access",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "260",
+   "title": "Owner-facing per-property health score",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "258",
+   "title": "AI-draft replies to posted Google reviews",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "256",
+   "title": "Freeze-warning auto-alert for winterization",
+   "business": "Cabin",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "254",
+   "title": "Evaluate replacing QuickBooks Online entirely (research track, long horizon)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "253",
+   "title": "Cut customer payment-processing fees (keep QuickBooks): measure first, then steer ACH",
+   "business": "RidgeCo Hub",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "248",
+   "title": "Adopt TokenEconomizer to cut agent token spend",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "245",
+   "title": "Adopt Karpathy-style coding guidelines into the CLAUDE.md of the Hub repo",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "244",
+   "title": "Adopt claude-seo (or similar) to audit and improve the cabin booking site",
+   "business": "Cabin",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "240",
+   "title": "Repo Radar: rotate needs and expire seen-state so nightly yield stops decaying",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "238",
+   "title": "Video Watcher: multi-channel and playlist source list in a config file",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "236",
+   "title": "Queue auto-sync: fill PR_Number and flip Build_State when a PR merges",
+   "business": "Your AI System",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "230",
+   "title": "Online pay-now link on owner invoices",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "212",
+   "title": "Adopt diagram-design for stack architecture docs",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "211",
+   "title": "Adopt Text-to-CAD for 3D-printed repair parts",
+   "business": "New Ventures",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "210",
+   "title": "Adopt Scrapling for BarrelCo price research",
+   "business": "Timbercloth & Iron",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "209",
+   "title": "One-click owner/claim documentation package",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "208",
+   "title": "1-tap CSAT on WO close + low-score alert",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "186",
+   "title": "Need a way to add truck materials as a standalone item during the time login and expense logging process in fact that's what it should be is a Time logging and expense login process but two separate s",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "183",
+   "title": "Tenant self-scheduling of appointment windows",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "178",
+   "title": "Surface first-response + first-time-fix KPIs",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "171",
+   "title": "Auto review-request on WO close",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "170",
+   "title": "Adopt Impeccable design-lint skill",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "168",
+   "title": "Claude for Startups + API billing for builds",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "167",
+   "title": "Materials price-book for scope estimates",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "164",
+   "title": "Pro-rata utility split for shared properties",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "159",
+   "title": "Audit scheduled tasks for token burn",
+   "business": "Your AI System",
+   "impact_area": "Cost"
+  },
+  {
+   "id": "158",
+   "title": "Adopt /grill-me pre-flight alignment skill",
+   "business": "Your AI System",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "156",
+   "title": "AI voice phone answering for overflow/after-hours calls (start with voicemail -> transcription -> WO)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "154",
+   "title": "Consolidate buttons + status chips to one component set",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "146",
+   "title": "After-hours on-call escalation ladder for emergencies",
+   "business": "RidgeCo Hub",
+   "impact_area": "Safety & Fixes"
+  },
+  {
+   "id": "144",
+   "title": "Owner-facing service KPIs + open/completed jobs view (no spend)",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "139",
+   "title": "Reuse inspection-booking engine for WO self-scheduling",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "137",
+   "title": "Tenant self-help deflection before WO submit (static EN/ES checklist first, AI-guided later)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "120",
+   "title": "Tenant self-schedule repair via inspection engine",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "107",
+   "title": "Post-completion CSAT survey -> low-score alert -> Google review funnel (draft-first)",
+   "business": "RidgeCo Marketing & Sales",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "99",
+   "title": "CV photo-triage at WO intake via routeAI",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "98",
+   "title": "Good-better-best tiers on scope proposals",
+   "business": "RidgeCo Hub",
+   "impact_area": "Revenue"
+  },
+  {
+   "id": "93",
+   "title": "Lazy-load the WO-detail mega-modal panels",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "91",
+   "title": "Inbound email straight into the Worker (Cloudflare Email Routing)",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "83",
+   "title": "Propose vendor appointment windows via Calendar free/busy",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  },
+  {
+   "id": "65",
+   "title": "Replace remaining native prompt() flows with modal forms",
+   "business": "RidgeCo Hub",
+   "impact_area": "Operations"
+  },
+  {
+   "id": "60",
+   "title": "WO schedule writes a Google Calendar event (B-204): reuse the shipped inspection calendar/.ics helper, invite tenant + access-holder + owner, dedicated Ops calendar with owner read-only link",
+   "business": "RidgeCo Hub",
+   "impact_area": "Saves You Time"
+  }
+ ]
+}

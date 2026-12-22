@@ -30279,6 +30279,19 @@ async function opsQueueScoutSubmit(env, body) {
 // one REASON-tier AI call a week for the build-on slot (empty when AI is paused); the Monday Claude Scout keeps running (same duplicate guard).
 const IDEA_MINT_JOB = 'idea_mint_mon';
 const IDEA_MINT_TRIGGER = 'idea_mint';
+// PURE — Build Queue v4 (Dec 21 2026): the business and impact group each minted row files under, so it lands in the right group on the Build Queue
+// page instead of "Untagged". Fixes go to Safety & Fixes under the system that failed (the Hub, or Brett's AI system for the home PC, scheduled
+// tasks and scripts); repo adoptions save time in the AI system; build-ons extend a Hub feature that just shipped. The names are the fixed lists
+// the queue checks (QUEUE_BUSINESSES / QUEUE_IMPACT_AREAS); a queue without those columns ignores both fields.
+function ideaMintTags(p) {
+  const tag = String((p && p.tag) || '');
+  if (tag === 'fix') {
+    const sys = (String((p && p.problem) || '').match(/System ([^.]*)\./) || [])[1] || '';
+    return { business: (!sys.trim() || /hub|worker|portal|vendor|tenant|owner/i.test(sys)) ? 'RidgeCo Hub' : 'Your AI System', impact_area: 'Safety & Fixes' };
+  }
+  if (tag === 'adopt') return { business: 'Your AI System', impact_area: 'Saves You Time' };
+  return { business: 'RidgeCo Hub', impact_area: 'Operations' };
+}
 const IDEA_MINT_WANT = { fix: 2, adopt: 2, buildon: 1 };
 const IDEA_MINT_LOOKBACK_MS = 7 * 86400000;
 
@@ -30421,7 +30434,7 @@ async function ideaMintRun(env, opts) {
   if (errors.some(x => x.step === 'radar_read' || x.step === 'ledger_read' || x.step === 'merged_prs_read')) { res.ok = false; res.skipped = 'a read failed, so nothing was filed (see errors)'; return res; }
   const plan = ideaMintPlan({ ledger, radar, buildOn, buildOnWhy }, queue, nowMs);
   if (!plan.ok) { res.skipped = plan.skip; await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': ' + plan.skip, [], errors, true); return res; }
-  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step, how: p.how })) });
+  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step, how: p.how, ...ideaMintTags(p) })) });
   let body = null;
   try { body = await out.json(); } catch (e) { errors.push({ step: 'submit_parse', error: 'the queue answer could not be read: ' + String((e && e.message) || e).slice(0, 120) }); }
   if (!body || body.ok !== true || body.queued !== 5) { res.ok = false; errors.push({ step: 'submit', error: 'expected 5 rows filed, got ' + JSON.stringify(body && { queued: body.queued, error: body.error, dup: (body.skipped_duplicates || []).length }) }); await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': FAILED to file five rows', [], errors); return res; }
