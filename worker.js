@@ -61024,7 +61024,15 @@ class TasksStore {
     const silent = now - last > 60 * 60000;
     const already = Number(this.bget('alarm_at') || 0);
     const out = { alarm: false, mode, silent };
-    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); Object.assign(out, { alarm: true, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) }); }
+    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); Object.assign(out, { alarm: true, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) });
+      // queue #302: say whether the Google bridge stopped running or keeps running and failing. Minutes and counts only: never a list name, task title or error text.
+      const lr = Number(this.bget('last_run') || 0);
+      out.bridge_ran_min_ago = lr ? Math.round((now - lr) / 60000) : null;
+      let errN = 0, unreadable = false;
+      try { const arr = JSON.parse(this.bget('last_errors') || '[]'); errN = Array.isArray(arr) ? arr.length : 0; } catch (e) { unreadable = true; }   // a bad stored value is reported as unreadable, never thrown out of watch()
+      out.bridge_errors = errN; if (unreadable) out.bridge_errors_unreadable = true;
+      out.pending_to_google = this.one("SELECT COUNT(*) AS n FROM tasks WHERE seq > ? AND (origin IS NULL OR origin != 'google')", Number(this.bget('google_cursor') || 0)).n;
+    }
     // Dec 8 2026: tasks that sit in a Google-synced list but never reached Google, for 60+ minutes in a row. Counts only; same 6-hour re-alarm throttle.
     const nig = this.notInGoogleCount();
     if (!nig) this.run('DELETE FROM bridge WHERE k = ?', 'nig_since');
