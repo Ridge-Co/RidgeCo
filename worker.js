@@ -29156,7 +29156,14 @@ function computeTelemetryMetrics(rows) {
     byJob[jt].count++;
     if (isTrue(r.Escalated)) { escalated++; byJob[jt].escalated++; }
     if (isTrue(r.Human_Corrected)) { humanCorrected++; byJob[jt].corrected++; }
-    if (isFalse(r.Success)) byJob[jt].fail++;
+    if (isFalse(r.Success)) {
+      byJob[jt].fail++;
+      // queue #387: say WHICH job/endpoint failed and why (last 3 in row order, note cut to 160 chars).
+      const what = String(r.Skill_Or_Endpoint || '(none)').slice(0, 80);
+      byJob[jt]._bw[what] = (byJob[jt]._bw[what] || 0) + 1;
+      byJob[jt]._rf.push({ at: r.Timestamp || '', what, note: String(r.Notes || '').slice(0, 160) });
+      if (byJob[jt]._rf.length > 3) byJob[jt]._rf.shift();
+    }
     if (r.Success !== undefined && r.Success !== '') { successKnown++; byJob[jt]._sk++; if (isTrue(r.Success)) { successTrue++; byJob[jt]._st++; } }
     const c = parseFloat(r.Est_Cost);   if (Number.isFinite(c)) { cost += c; byJob[jt]._cost += c; }
     const l = parseFloat(r.Latency_ms); if (Number.isFinite(l)) { latSum += l; latN++; byJob[jt]._ls += l; byJob[jt]._ln++; }
