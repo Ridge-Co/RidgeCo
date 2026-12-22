@@ -26,9 +26,9 @@ const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); n++; };
 
 const CONSTS = ['OPS_QUEUE_COLS', 'QUEUE_STAGES', 'QUEUE_SHIPPED_STAGES', 'QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS', 'QUEUE_KINDS', 'QUEUE_STAGE_FIELDS', 'QUEUE_STAGE_ADMIN_FIELDS',
   'QUEUE_BLOCKED_ON', 'QUEUE_TOKEN_FROM', 'QUEUE_TOKEN_TO', 'QUEUE_STAGE_LOG_MAX', 'QUEUE_BULK_MAX',
-  'QUEUE_BUSINESSES', 'QUEUE_IMPACT_AREAS', 'QUEUE_STEPS_MAX', 'QUEUE_PAGE_DONE_DAYS',
+  'QUEUE_BUSINESSES', 'QUEUE_IMPACT_AREAS', 'QUEUE_STEPS_MAX', 'QUEUE_PAGE_DONE_DAYS', 'QUEUE_HOLDABLE', 'QUEUE_BLOCKERS_TAB', 'QUEUE_BLOCKERS_SEED',
   'QUEUE_TICKS_TAB', 'QUEUE_TICKS_COLS', 'DI_MIRROR_TAB', 'DI_MIRROR_COLS', 'DI_LOG_TAB', 'DI_LOG_COLS', 'DI_ANSWERS', 'DI_MAX_CARDS', 'DI_STALE_MS'];
-const FNS = ['isSnoozed', 'snoozeUntilFromDays', 'cleanPrNumber', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queueLogAppend', 'queueResolveRisk', 'queueStagePlan',
+const FNS = ['queueBlockerIds', 'queueHeldBy', 'queueApplyBlockers', 'queueCanHold', 'queueTotals', 'queueBlockersRows', 'queueAttachPrItems', 'queueLearned', 'diMergePr', 'isSnoozed', 'snoozeUntilFromDays', 'cleanPrNumber', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queueLogAppend', 'queueResolveRisk', 'queueStagePlan',
   'validateScoutSubmitItems', 'buildScoutQueueRow', 'buildPrQueueRow', 'findQueuePrMatch', 'queueTagFields',
   'queueTagCanon', 'queueStepKey', 'queueStepsParse', 'queueStepsNormalize', 'queueStepsWithTicks', 'queueStepTick', 'queueValuesToObjects', 'queuePhaseInfo', 'queueChainHints',
   'queuePageRows', 'queueOrphanPrItems', 'queueTickId', 'diStatusNorm', 'diLatestIso', 'diLogState', 'diAnswerWaiting', 'diCardStuck', 'diMirrorMerge', 'diCardView', 'diAnswerPlan', 'col', 'idColIndex'];
@@ -40,7 +40,7 @@ const NOW = Date.parse('2026-12-21T16:00:00Z'), NOWISO = new Date(NOW).toISOStri
 eq(L.QUEUE_BUSINESSES, ['RidgeCo Hub', 'RidgeCo Marketing & Sales', 'Timbercloth & Iron', 'Cabin', 'Your AI System', 'New Ventures'], 'the six businesses Brett named (Q6)');
 eq(L.QUEUE_IMPACT_AREAS, ['Safety & Fixes', 'Operations', 'Revenue', 'Saves You Time', 'Cost'], 'the five impact groups Brett named (Q6)');
 ok(['Steps', 'Merge_After', 'Business', 'Impact_Area'].every(c => L.OPS_QUEUE_COLS.includes(c)), 'the four v4 columns are on the queue (additive, ensureColumns)');
-eq(L.OPS_QUEUE_COLS.slice(-4), ['Steps', 'Merge_After', 'Business', 'Impact_Area'], '...appended at the end, so no existing column moves');
+eq(L.OPS_QUEUE_COLS.slice(-10), ['Steps', 'Merge_After', 'Business', 'Impact_Area', 'Blockers', 'Detail', 'Clarify_Ask', 'Clarify_At', 'Seen_At', 'Feedback'], '...appended at the end, v5 (Dec 22 2026) after them, so no existing column moves');
 eq(L.queueTagCanon('business', 'timbercloth and iron').value, 'Timbercloth & Iron', 'case and "and" are forgiven');
 eq(L.queueTagCanon('impact_area', '  saves you   time ').value, 'Saves You Time', 'spaces are forgiven');
 eq(L.queueTagCanon('business', '').value, '', 'blank stays blank (the Untagged group)');
@@ -235,7 +235,8 @@ ok(true, 'three ticks on one item at the same moment (page, verifier, page) all 
     { number: 803, state: 'closed', base: { ref: 'main' }, title: 'closed', body: '' },
   ];
   const o = L.queueOrphanPrItems(prs, pool);
-  eq(o.map(x => x.pr_number), [799], 'only #799 (no row, into main) is an orphan: known PR numbers, "queue #N" rows, staging twins, test-only and closed PRs are not');
+  eq(o.map(x => x.pr_number), [792, 799], 'v5: #799 (no row) and #792 (names row 99, which does not carry it) both get a row; known PR numbers, staging twins, test-only and closed PRs do not');
+  o.shift();
   ok(o[0].kind === 'pr' && /Ignore receipts/.test(o[0].plain_impact) && /Not worked out yet/.test(o[0].how), 'the orphan item says what it is and honestly that the how is not worked out');
   const prow = L.buildPrQueueRow(o[0], NOWISO, NOWISO);
   ok(prow.Stage === 'pr_open' && prow.Filed_By === 'pr-scout' && prow.Risk_Class === '' && prow.Approved_By === '', 'its row is pr_open, unchecked, never approved (the same row the PR scout files)');

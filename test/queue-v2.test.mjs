@@ -29,9 +29,9 @@ const ok = (c, m) => { assert.ok(c, m); n++; };
 const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); n++; };
 
 // ── fake sheet ──────────────────────────────────────────────────────────────────────────────
-const CONSTS = ['_ghTok', 'OPS_QUEUE_COLS', 'QUEUE_STAGES', 'QUEUE_SHIPPED_STAGES', 'QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS', 'QUEUE_DEPLOY_GRACE_MS', 'QUEUE_DEPLOY_MARK',
+const CONSTS = ['QUEUE_BLOCKERS_TAB', 'QUEUE_HOLDABLE', 'QUEUE_BLOCKERS_SEED', '_ghTok', 'OPS_QUEUE_COLS', 'QUEUE_STAGES', 'QUEUE_SHIPPED_STAGES', 'QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS', 'QUEUE_DEPLOY_GRACE_MS', 'QUEUE_DEPLOY_MARK',
   'QUEUE_STAGE_LOG_MAX', 'QUEUE_BULK_MAX', 'QUEUE_STAGE_FIELDS', 'QUEUE_STAGE_ADMIN_FIELDS', 'QUEUE_BLOCKED_ON', 'QUEUE_TOKEN_FROM', 'QUEUE_TOKEN_TO', 'QUEUE_RISK_RULES'];
-const FNS = ['isSnoozed', 'snoozeUntilFromDays', 'cleanPrNumber', 'prStateToBuildState', 'matchPrToItem', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo',
+const FNS = ['queueBlockerIds', 'queueHeldBy', 'queueApplyBlockers', 'queueCanHold', 'queueBlockersRows', 'queueValuesToObjects', 'isSnoozed', 'snoozeUntilFromDays', 'cleanPrNumber', 'prStateToBuildState', 'matchPrToItem', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo',
   'queueLogAppend', 'queueRiskGuard', 'queueRiskGuardText', 'queueRowText', 'queueResolveRisk', 'queueStagePlan', 'queueActorOf', 'opsQueueStage',
   'opsQueueRiskCheck', 'queueSyncStageFields', 'queueDeployVerdict', 'queueDeployStep', 'opsQueueSync', 'updateQueueRowOrThrow', 'opsQueueRead',
   'schedRunQueueSync', 'idColIndex', 'col',
@@ -66,6 +66,7 @@ const helpers = {
       }
       return {};
     }
+    if (path === '/values/Queue_Blockers') return { values: [] };   // v5: no blockers
     throw new Error('unexpected sheet call ' + method + ' ' + path);
   },
   updateRow: async (_e, _t, id, f) => {

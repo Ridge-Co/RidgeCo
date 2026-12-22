@@ -29,7 +29,7 @@ function grabPlain(name) {
   return src.slice(i, j + 1);
 }
 function grabLine(name) { const i = src.indexOf('const ' + name + ' = '); if (i < 0) throw new Error('missing const ' + name); return src.slice(i, src.indexOf('\n', i)); }
-const v2 = ['QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS'].map(grabLine).join('\n') + '\n' + ['isSnoozed', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo'].map(grabPlain).join('\n') + '\n';
+const v2 = ['QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS', 'QUEUE_HOLDABLE'].map(grabLine).join('\n') + '\n' + ['isSnoozed', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queueBlockerIds', 'queueHeldBy', 'queueApplyBlockers', 'queueCanHold', 'cleanPrNumber'].map(grabPlain).join('\n') + '\n';
 const read = new Function(...Object.keys(helpers), v2 + grab('opsQueueRead') + '\nreturn opsQueueRead;')(...Object.values(helpers));
 const call = async (qs) => (await read({}, { searchParams: new URLSearchParams(qs) })).body;
 
