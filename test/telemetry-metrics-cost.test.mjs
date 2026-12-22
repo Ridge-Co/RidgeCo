@@ -47,4 +47,29 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
   ok(typeof m.byJob.a.cost_total === 'number' && !('_cost' in m.byJob.a), 'the private _cost accumulator is stripped from the returned object, same discipline as _sk/_st/_ls/_ln');
 }
 
+// queue #387: a failing job type names WHICH job/endpoint failed and why (by_what + recent_failures).
+{
+  const long = 'x'.repeat(300);
+  const rows = [
+    { Job_Type: 'scheduler_job', Success: 'FALSE', Skill_Or_Endpoint: 'daily_digest', Notes: 'first error', Timestamp: 't1' },
+    { Job_Type: 'scheduler_job', Success: 'TRUE',  Skill_Or_Endpoint: 'sweep', Notes: 'fine', Timestamp: 't2' },
+    { Job_Type: 'scheduler_job', Success: 'FALSE', Skill_Or_Endpoint: 'sweep', Notes: 'sweep broke', Timestamp: 't3' },
+    { Job_Type: 'scheduler_job', Success: 'FALSE', Skill_Or_Endpoint: 'daily_digest', Notes: long, Timestamp: 't4' },
+    { Job_Type: 'scheduler_job', Success: 'FALSE', Skill_Or_Endpoint: 'daily_digest', Notes: 'third', Timestamp: 't5' },
+    { Job_Type: 'scheduler_job', Success: 'FALSE', Skill_Or_Endpoint: 'sweep', Notes: 'sweep again', Timestamp: 't6' },
+    { Job_Type: 'wo_create', Success: 'TRUE' },
+  ];
+  const m = computeTelemetryMetrics(rows);
+  const sj = m.byJob.scheduler_job;
+  ok(sj.fail === 5 && sj.count === 6, 'existing count/fail values are unchanged');
+  ok(JSON.stringify(sj.by_what) === JSON.stringify({ daily_digest: 3, sweep: 2 }), 'by_what counts failures per job name');
+  ok(sj.recent_failures.length === 3, 'recent_failures keeps only the last 3');
+  ok(sj.recent_failures.map(f => f.at).join() === 't4,t5,t6', 'recent_failures are the newest 3, in row order');
+  ok(sj.recent_failures[0].note.length === 160 && sj.recent_failures[0].what === 'daily_digest', 'note is cut to 160 characters and names the job');
+  ok(!('by_what' in m.byJob.wo_create) && !('recent_failures' in m.byJob.wo_create), 'a job type with no failures has neither key');
+  ok(!('_rf' in sj) && !('_bw' in sj), 'private accumulators are stripped');
+  const m2 = computeTelemetryMetrics([{ Job_Type: 'x', Success: 'FALSE' }]);
+  ok(m2.byJob.x.recent_failures[0].what === '(none)' && m2.byJob.x.recent_failures[0].note === '', 'a failed row with no endpoint or notes still reports, never throws');
+}
+
 console.log(`telemetry-metrics-cost: ${n}/${n} passing`);

@@ -29172,11 +29172,18 @@ function computeTelemetryMetrics(rows) {
     const jt = r.Job_Type || '(none)';
     // Per-job-type health (B-217): count/fail/corrected/escalated + accumulators for success &
     // latency, so the Command Center can show a breakdown BY job type, not just the global roll-up.
-    byJob[jt] = byJob[jt] || { count: 0, fail: 0, corrected: 0, escalated: 0, _sk: 0, _st: 0, _ls: 0, _ln: 0, _cost: 0 };
+    byJob[jt] = byJob[jt] || { count: 0, fail: 0, corrected: 0, escalated: 0, _sk: 0, _st: 0, _ls: 0, _ln: 0, _cost: 0, _rf: [], _bw: {} };
     byJob[jt].count++;
     if (isTrue(r.Escalated)) { escalated++; byJob[jt].escalated++; }
     if (isTrue(r.Human_Corrected)) { humanCorrected++; byJob[jt].corrected++; }
-    if (isFalse(r.Success)) byJob[jt].fail++;
+    if (isFalse(r.Success)) {
+      byJob[jt].fail++;
+      // queue #387: say WHICH job/endpoint failed and why (last 3 in row order, note cut to 160 chars).
+      const what = String(r.Skill_Or_Endpoint || '(none)').slice(0, 80);
+      byJob[jt]._bw[what] = (byJob[jt]._bw[what] || 0) + 1;
+      byJob[jt]._rf.push({ at: r.Timestamp || '', what, note: String(r.Notes || '').slice(0, 160) });
+      if (byJob[jt]._rf.length > 3) byJob[jt]._rf.shift();
+    }
     if (r.Success !== undefined && r.Success !== '') { successKnown++; byJob[jt]._sk++; if (isTrue(r.Success)) { successTrue++; byJob[jt]._st++; } }
     const c = parseFloat(r.Est_Cost);   if (Number.isFinite(c)) { cost += c; byJob[jt]._cost += c; }
     const l = parseFloat(r.Latency_ms); if (Number.isFinite(l)) { latSum += l; latN++; byJob[jt]._ls += l; byJob[jt]._ln++; }
@@ -29192,7 +29199,8 @@ function computeTelemetryMetrics(rows) {
     m.success_rate  = m._sk ? +(m._st / m._sk).toFixed(3) : null;
     m.avg_latency_ms = m._ln ? Math.round(m._ls / m._ln) : null;
     m.cost_total = +m._cost.toFixed(6);
-    delete m._sk; delete m._st; delete m._ls; delete m._ln; delete m._cost;
+    if (m.fail > 0) { m.by_what = m._bw; m.recent_failures = m._rf; }
+    delete m._sk; delete m._st; delete m._ls; delete m._ln; delete m._cost; delete m._rf; delete m._bw;
   }
   return {
     total: rows.length, bySource, byJob,
