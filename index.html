@@ -325,6 +325,9 @@ window.addEventListener('pageshow', function(e){
   @media (min-width:700px){.w9-open{flex:0 0 180px}}
 /* Dec 15 2026 (vendor invoice v2): a vendor switched to v2 is billed through the four-step panel; the old bill fields are hidden for them. */
 .hubv2-on > :not(.hubv2-keep) { display: none !important; }
+.msg-choice{display:flex;align-items:center;gap:12px;min-height:44px;margin-top:8px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text);font-size:14px}
+.msg-choice input{width:22px;height:22px;flex:none;padding:0}
+.msg-choice small{display:block;color:var(--muted);font-size:13px;line-height:1.4}
 </style>
 <style id="mobile-input-font">
 /* Ops_Build_Queue #96 (Oct 9 2026): inputs must be >=16px on touch screens or Android/iOS zoom the page on focus. Mouse/desktop density unchanged. */
@@ -1345,6 +1348,7 @@ window.addEventListener('pageshow', function(e){
     </div>
     <div id="assign-doc-warning" role="status" style="display:none"></div>
     <div id="assign-preview" style="margin-top:12px;color:var(--muted);font-size:13px"></div>
+    <label class="msg-choice"><input type="checkbox" id="assign-notify" checked onchange="assignNotifyChanged()"><span>Tell the vendor and tenant now<small>Untick to assign without sending anything.</small></span></label>
     <button class="btn secondary" id="assign-suggest-retry" type="button" style="display:none;margin-top:8px;min-height:44px" onclick="loadAssignSuggestions()">Retry suggestions</button>
     <div class="modal-actions"><button class="btn secondary" onclick="closeModal('modal-assign')">Cancel</button><button class="btn" id="assign-submit-btn" onclick="submitAssign()">Assign + Send SMS</button></div>
   </div>
@@ -1367,6 +1371,7 @@ window.addEventListener('pageshow', function(e){
         </div>
       </div>
       <button type="button" class="btn secondary" id="dup-novendor-btn" onclick="toggleDupNoVendor()" style="width:100%;min-height:44px;margin-top:10px;text-align:left">☐ Create copy without a vendor</button>
+      <label class="msg-choice"><input type="checkbox" id="dup-notify" checked onchange="paintDupNoVendor();updateDupPreview()"><span>Text the vendor now<small>Untick to make the copy without telling them.</small></span></label>
       <div id="dup-preview" style="margin-top:12px;color:var(--muted);font-size:12px;line-height:1.5"></div>
       <div class="modal-actions"><button class="btn secondary" style="min-height:44px" onclick="closeDupModal()">Cancel</button><button class="btn" id="dup-submit-btn" style="min-height:44px" onclick="submitDuplicate()">Create copy</button></div>
     </div>
@@ -1853,6 +1858,9 @@ window.addEventListener('pageshow', function(e){
         <input type="checkbox" id="safety-silent" style="width:auto;padding:0;font-size:16px" onchange="newWoSilentChanged()">
         <div><div style="font-size:13px;font-weight:600">Silent work order</div><div style="color:var(--muted);font-size:12px">Job is already done. Nobody is told: no texts or emails to the tenant, owner or vendor, now or later. Messages you type yourself and the QuickBooks invoice still go out.</div></div>
       </label>
+      <label class="msg-choice" style="margin-top:0"><input type="checkbox" id="safety-mute-vendor"><span>Never message the vendor about this job<small>No assignment text or email, and no reminders. The tenant and owner are not affected.</small></span></label>
+      <label class="msg-choice" style="margin-top:0"><input type="checkbox" id="safety-mute-owner"><span>Never message the owner about this job<small>Estimates and invoices you send still go out.</small></span></label>
+      <label class="msg-choice" style="margin-top:0"><input type="checkbox" id="safety-owner-visible" checked><span>Show this work order to the owner<small>Untick to keep it out of the owner portal. Silent alone does not hide it.</small></span></label>
       <label style="display:flex;align-items:center;gap:10px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text)">
         <input type="checkbox" id="safety-visible" checked style="width:auto;padding:0;font-size:16px">
         <div><div style="font-size:13px">Show this work order to tenant</div><div style="color:var(--muted);font-size:11px">Tenant can see it in their portal</div></div>
@@ -1879,6 +1887,20 @@ window.addEventListener('pageshow', function(e){
   </div>
 </div>
 
+
+<!-- WHO GETS MESSAGES (Dec 23 2026): change it any time after the job was created -->
+<div class="modal-overlay" id="modal-wo-msgs">
+  <div class="modal" style="max-width:480px">
+    <div class="modal-header"><div class="modal-title" id="wo-msgs-title">WHO GETS MESSAGES</div><button class="modal-close" onclick="closeModal('modal-wo-msgs')">✕</button></div>
+    <p style="color:var(--muted);font-size:13px;margin-bottom:12px">Applies from now on. Messages already sent cannot be taken back. Messages you type yourself, estimates and invoices always go out.</p>
+    <label class="msg-choice"><input type="checkbox" id="wm-vendor"><span>Vendor<small>Texts, emails and reminders</small></span></label>
+    <label class="msg-choice"><input type="checkbox" id="wm-tenant"><span>Tenant<small>Status and schedule texts</small></span></label>
+    <label class="msg-choice"><input type="checkbox" id="wm-owner"><span>Owner<small>Status and schedule texts</small></span></label>
+    <label class="msg-choice"><input type="checkbox" id="wm-owner-visible"><span>Show this job in the owner portal</span></label>
+    <div id="wm-error" role="alert" style="display:none;margin-top:10px;color:var(--danger);font-size:13px"></div>
+    <div class="modal-actions"><button class="btn secondary" onclick="closeModal('modal-wo-msgs')">Cancel</button><button class="btn" id="wm-save" onclick="saveWoMsgs()">Save</button></div>
+  </div>
+</div>
 
 <!-- MESSAGES-THAT-WILL-GO-OUT POP-UP (Nov 30 2026): shown only when creating the job would really send at least one message; Brett unticks what he does not want sent -->
 <div class="modal-overlay" id="modal-notify-pop">
@@ -2739,7 +2761,7 @@ function woCard(w) {
   return '<div class="wo-card priority-'+(w.Priority||'normal')+(w.Triage_Tier==='Emergency'?' tri-emergency':'')+'" data-woid="'+w.ID+'" onclick="woCk(this)">' +
     (_bulkWOMode ? '<input type="checkbox" class="wo-bulk-check" data-woid="'+w.ID+'"' +
     ' onclick="event.stopPropagation();var n=document.querySelectorAll(\'.wo-bulk-check:checked\').length;document.getElementById(\'bulk-count\').textContent=n+\' selected\';updateBulkCombineBtn();updateBulkVoidBtn()" style="width:auto;flex:none;cursor:pointer" />' : '') +
-    '<div class="wo-id">'+w.ID+intakeChip(w)+(w.Notify_Mode==='silent'?' <span title="Nobody is texted or emailed about this job" style="background:#f6f1e3;border:1px solid var(--warn);color:#7a5b00;font-size:12px;padding:1px 5px;border-radius:3px;margin-left:4px">🔕 SILENT</span>':'')+(w.Voided==='TRUE'?' <span style="background:#eee;border:1px solid #999;color:#666;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:.05em">VOIDED — '+esc(w.Void_Reason||'')+'</span>':'')+(w.Priority==='urgent'?' <span style="background:#fdecea;color:#b42318;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:.05em">URGENT</span>':'')+(w.Priority==='high'?' <span style="background:#fdf2e2;color:#fdba74;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">HIGH</span>':'')+(daysOpen>14?' <span style="background:#fdecea;color:#b42318;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">'+daysOpen+'d</span>':(daysOpen>7?' <span style="color:var(--warn);font-size:9px;margin-left:4px">'+daysOpen+'d</span>':''))+'</div>' +
+    '<div class="wo-id">'+w.ID+intakeChip(w)+(w.Notify_Mode==='silent'?' <span title="Nobody is texted or emailed about this job" style="background:#f6f1e3;border:1px solid var(--warn);color:#7a5b00;font-size:12px;padding:1px 5px;border-radius:3px;margin-left:4px">🔕 SILENT</span>':woMuteBadge(w))+(w.Voided==='TRUE'?' <span style="background:#eee;border:1px solid #999;color:#666;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:.05em">VOIDED — '+esc(w.Void_Reason||'')+'</span>':'')+(w.Priority==='urgent'?' <span style="background:#fdecea;color:#b42318;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px;letter-spacing:.05em">URGENT</span>':'')+(w.Priority==='high'?' <span style="background:#fdf2e2;color:#fdba74;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">HIGH</span>':'')+(daysOpen>14?' <span style="background:#fdecea;color:#b42318;font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">'+daysOpen+'d</span>':(daysOpen>7?' <span style="color:var(--warn);font-size:9px;margin-left:4px">'+daysOpen+'d</span>':''))+'</div>' +
     '<div class="wo-info"><div class="wo-addr">'+addr+(unit?' · Unit '+unit.Unit_Label:'')+'</div>' +
     '<div class="wo-desc">'+(w.Trade||'')+(w.Description?' · '+w.Description.substring(0,60):'')+(w.Owner_WO_Ref?' <span style="color:var(--muted);font-size:10px">[Ref: '+w.Owner_WO_Ref+']</span>':'')+(w.Turnover_Group_ID?' <span style="background:#e8f0fb;color:var(--accent);font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">🔄 '+esc(w.Turnover_Group_ID)+' · '+esc(w.Turnover_Role||'')+'</span>':'')+'</div></div>' +
     '<div class="wo-right"><span class="badge '+sc+'">'+(w.Status||'New')+'</span>' +
@@ -3441,6 +3463,7 @@ function openWODetail(woId) {
   if (wo.Status==='Invoiced') addBtn('Mark Paid','success',function(){updateWOStatus(woId,'Paid');});
   if (!WOStatus.sets.CLOSED_TERMINAL.includes(wo.Status)) addBtn('Cancel WO','danger',function(){cancelWO(woId);});
   addBtn(wo.Notify_Mode==='silent' ? '🔔 Back to normal' : '🔕 Make Silent','secondary',function(){setWoNotifyMode(woId, wo.Notify_Mode==='silent' ? 'normal' : 'silent');});
+  addBtn('Who gets messages','secondary',function(){openWoMsgs(woId);});
   if (wo.Voided==='TRUE') addBtn('↩ Restore','secondary',function(){unvoidWO(woId);});
   else { if (bgIsOpenForDup(wo)) addBtn('⧉ Duplicate','secondary',function(){openDupModal(woId);}); addBtn('✂ Split','secondary',function(){openSplitModal(woId);}); addBtn('🗑 Void / Hide','danger',function(){openVoidModal(woId);}); }
   openModal('modal-wo-detail');
@@ -3493,6 +3516,7 @@ function openDupModal(woId) {
   document.getElementById('dup-form').style.display = '';
   var res = document.getElementById('dup-result'); res.style.display = 'none'; res.innerHTML = '';
   document.getElementById('dup-vendor-search').value = '';
+  document.getElementById('dup-notify').checked = true;
   renderDupVendorOptions();
   paintDupNoVendor();
   var b = document.getElementById('dup-submit-btn'); b.disabled = false; b.textContent = 'Create copy + text vendor';
@@ -3515,7 +3539,7 @@ function paintDupNoVendor() {
   b.textContent = (_dupNoVendor ? '☑' : '☐') + ' Create copy without a vendor';
   document.getElementById('dup-vendor-select').disabled = _dupNoVendor;
   document.getElementById('dup-vendor-search').disabled = _dupNoVendor;
-  var sb = document.getElementById('dup-submit-btn'); if (sb && !_dupBusy) sb.textContent = _dupNoVendor ? 'Create copy (no vendor)' : 'Create copy + text vendor';
+  var sb = document.getElementById('dup-submit-btn'); if (sb && !_dupBusy) sb.textContent = _dupNoVendor ? 'Create copy (no vendor)' : (document.getElementById('dup-notify').checked ? 'Create copy + text vendor' : 'Create copy, no messages');
 }
 function updateDupPreview() {
   var el = document.getElementById('dup-preview'); if (!el) return;
@@ -3523,6 +3547,7 @@ function updateDupPreview() {
   var vid = document.getElementById('dup-vendor-select').value;
   var v = safeArray(state.vendors).find(function(x){return String(x.ID)===String(vid);});
   if (!v) { el.textContent = ''; return; }
+  if (!document.getElementById('dup-notify').checked) { el.innerHTML = '<b>' + esc(v.Name) + '</b> is assigned to the copy. <b>Nobody is messaged.</b>'; return; }
   el.innerHTML = '<b>' + esc(v.Name) + '</b>' + (v.Phone ? ' (' + esc(v.Phone) + ')' : ' <span style="color:var(--danger)">has NO phone number — no text can be sent</span>') +
     ' gets the new-job text right now' + (v.Language === 'es' ? ' <b>in Spanish</b>' : '') + ', even if it is after 7pm. Tenant and owner: <b>no text</b>.';
 }
@@ -3533,7 +3558,7 @@ function submitDuplicate() {
   _dupBusy = true;
   var btn = document.getElementById('dup-submit-btn'); btn.disabled = true; btn.textContent = 'Creating…';
   var src = _dupWOId;
-  api('POST','/wo/duplicate',{source_wo_id:src, vendor_id:vid, updated_by:'admin'}, 60000).then(function(res){
+  api('POST','/wo/duplicate',{source_wo_id:src, vendor_id:vid, notify_vendor:document.getElementById('dup-notify').checked, updated_by:'admin'}, 60000).then(function(res){
     _dupBusy = false; btn.disabled = false;
     renderDupResult(res || {created:false, errors:['Empty answer from the server']}, src);
     if (res && res.created) { try { var p = loadAll(); if (p && p.catch) p.catch(function(e){ logError('Reload after duplicate', e.message); toast('Copy made, but the list did not refresh: '+e.message,'error'); }); } catch (e2) { logError('Reload after duplicate', e2.message); } }
@@ -3783,12 +3808,13 @@ function openAssignModal(woId) {
     cvEl.style.display = '';
     cvEl.textContent = 'Currently assigned: ' + currentVendor.Name + ' (' + (currentVendor.Trade||'') + ')';
     if (titleEl) titleEl.textContent = 'CHANGE VENDOR — ' + woId;
-    if (btnEl) btnEl.textContent = 'Reassign + Send SMS';
   } else {
     cvEl.style.display = 'none';
     if (titleEl) titleEl.textContent = 'ASSIGN VENDOR — ' + woId;
-    if (btnEl) btnEl.textContent = 'Assign + Send SMS';
   }
+  _assignIsChange = !!currentVendor;
+  document.getElementById('assign-notify').checked = true;
+  assignNotifyChanged();
 
   _assignVendorList = safeArray(state.vendors).filter(function(v){return v.Active!=='FALSE';});
   document.getElementById('assign-vendor-search').value = '';
@@ -3898,10 +3924,25 @@ function vendorDocWarningLines(v) {
   });
   return out;
 }
+var _assignIsChange = false;
+function assignNotifyChanged() {
+  var on = document.getElementById('assign-notify').checked, b = document.getElementById('assign-submit-btn');
+  if (b) b.textContent = (_assignIsChange ? 'Reassign' : 'Assign') + (on ? ' + Send SMS' : ', no messages');
+  updateAssignPreview();
+}
+// Why this vendor will not hear about the job, or '' when the usual messages go out.
+function assignQuietReason(v) {
+  if (!document.getElementById('assign-notify').checked) return 'Nobody will be messaged.';
+  var wo = safeArray(state.workorders).find(function(w){return w.ID===assignWOId;}) || {};
+  if (wo.Notify_Mode === 'silent') return 'This work order is Silent, so nobody will be messaged.';
+  if (woMuteList(wo).indexOf('vendor') >= 0) return 'Vendor messages are off for this work order.';
+  if (v && String(v.SMS_Enabled || '').toUpperCase() === 'FALSE') return 'Messages are switched off for ' + v.Name + '.';
+  return '';
+}
 function updateAssignPreview() {
   var v = state.vendors.find(function(x){return x.ID===document.getElementById('assign-vendor-select').value;});
   var sg = v ? _assignSuggest.items.find(function(s){ return String(s.vendor_id) === String(v.ID); }) : null;
-  document.getElementById('assign-preview').textContent = v ? (sg ? sg.reason + '. ' : '') + 'SMS will be sent to '+v.Name+' ('+v.Phone+') with job details and access info.' : _assignSuggest.summary;
+  document.getElementById('assign-preview').textContent = v ? (sg ? sg.reason + '. ' : '') + (assignQuietReason(v) || 'SMS will be sent to '+v.Name+' ('+v.Phone+') with job details.') : _assignSuggest.summary;
   var box = document.getElementById('assign-doc-warning'), w = vendorDocWarningLines(v);
   if (w.warn.length) { box.style.cssText = 'display:block;margin-top:12px;padding:8px 12px;border-radius:6px;background:var(--warn-bg);color:var(--warn-text);border:1px solid var(--warn);font-size:13px'; box.textContent = 'Warning: '+v.Name+' - '+w.warn.join('; ')+'. You can still assign.'; }
   else if (v && w.note.length) { box.style.cssText = 'display:block;margin-top:12px;font-size:13px;color:var(--muted)'; box.textContent = w.note.join('. ')+'.'; }
@@ -3911,10 +3952,11 @@ function submitAssign() {
   var btn = document.getElementById('assign-submit-btn'); if (btn) { if (btn.disabled) return; btn.disabled = true; }
   var vendorId = document.getElementById('assign-vendor-select').value;
   if (!vendorId) { if (btn) btn.disabled = false; toast('Select a vendor','error'); return; }
-  api('POST','/assign',{wo_id:assignWOId,vendor_id:vendorId}).then(function(res){
+  api('POST','/assign',{wo_id:assignWOId,vendor_id:vendorId,notify:document.getElementById('assign-notify').checked}).then(function(res){
     if (btn) btn.disabled = false;
     if (res.success) {
-      toast('Assigned. Vendor SMS: '+(res.vendor_sms?'✅':'❌')+' | Tenant SMS: '+(res.tenant_sms?'✅':'—'),'success');
+      var _vd = res.vendor_sms_detail || {};
+      toast(res.notified === false ? 'Assigned. Nobody was messaged.' : 'Assigned. Vendor SMS: '+(res.vendor_sms?'✅':(_vd.status==='skipped'?'not sent ('+(_vd.reason||'switched off')+')':'❌'))+' | Tenant SMS: '+(res.tenant_sms?'✅':'—'),'success');
       if (res.doc_warnings && res.doc_warnings.length) toast('Assigned with warning: '+res.doc_warnings.join('; '),'warn');
       if (res.doc_check_error) toast(res.doc_check_error,'warn');
       closeModal('modal-assign');
@@ -4454,6 +4496,8 @@ function openTenantSafetyScreen() {
   var isWholeMultiUnit = !unitId && propUnits.length > 0;
   // Reset safety screen to defaults
   var _sil = document.getElementById('safety-silent'); if (_sil) _sil.checked = false;
+  ['safety-mute-vendor','safety-mute-owner'].forEach(function(id){ var e = document.getElementById(id); if (e) { e.checked = false; e.disabled = false; } });
+  var _ov = document.getElementById('safety-owner-visible'); if (_ov) _ov.checked = true;
   ['safety-notify-created','safety-notify-updates'].forEach(function(id){ var e = document.getElementById(id); if (e) { e.disabled = false; delete e.dataset.prev; } });
   document.getElementById('safety-visible').checked = true;
   document.getElementById('safety-notify-created').checked = !isWholeMultiUnit;
@@ -4596,7 +4640,9 @@ function newWoSilentChanged() {
     if (on) { e.dataset.prev = e.checked ? '1' : '0'; e.checked = false; } else if (e.dataset.prev) { e.checked = e.dataset.prev === '1'; }
     e.disabled = on;
   });
+  ['safety-mute-vendor','safety-mute-owner'].forEach(function(id){ var e = document.getElementById(id); if (e) e.disabled = on; });
 }
+function newWoMute() { return ['vendor','owner'].filter(function(p){ return !!(document.getElementById('safety-mute-' + p) || {}).checked; }); }
 function notifyPopCancel() { _npop.busy = false; closeModal('modal-notify-pop'); }
 function notifyPopGo() {
   if (_npop.busy) return;
@@ -4631,7 +4677,7 @@ function submitNewWO() {
     description:document.getElementById('wo-desc').value,
     tenant_notify_created:(document.getElementById('safety-notify-created')||{checked:true}).checked,
     tenant_notify_updates:(document.getElementById('safety-notify-updates')||{checked:true}).checked,
-    vendor_id:vendorId, notify_vendor:document.getElementById('wo-vendor-notify') ? document.getElementById('wo-vendor-notify').checked : true,
+    notify_mute:newWoMute(), vendor_id:vendorId, notify_vendor:document.getElementById('wo-vendor-notify') ? document.getElementById('wo-vendor-notify').checked : true,
     sched_date:(document.getElementById('wo-sched-date-opt')||{}).value||'', sched_window:(document.getElementById('wo-sched-window-opt')||{}).value||''
   }).then(function(res){
     if (!res || res.error) { notifyPopShow([], (res && res.error) || 'no answer from the server.'); return; }
@@ -4663,7 +4709,7 @@ function submitNewWOGo(skipIds) {
     max_price:((document.getElementById('wo-max-price')||{value:''}).value||'').trim(),
     vendor_needs_access:(document.getElementById('wo-vendor-access')||{value:'auto'}).value,
     tenant_visible: tvVisible, tenant_notify_created: tvCreated, tenant_notify_updates: tvUpdates,
-    notify_mode: silent ? 'silent' : '', notify_skip: skipIds,
+    notify_mode: silent ? 'silent' : '', notify_mute: newWoMute(), owner_visible: (document.getElementById('safety-owner-visible')||{checked:true}).checked, notify_skip: skipIds,
     created_by:'admin'
   }).then(function(res){
     if (res.error){logError('Create WO',res.error);toast('WO Error: '+res.error,'error');return;}
@@ -7282,6 +7328,40 @@ function confirmTenantUpdate() {
     if (r && r.send_ok === false) { say('var(--warn,#c8992a)', 'Queued, not sent — SMS is currently gated off (' + (r.gate_snapshot || 'Global OFF') + "). It'll show in the Message Queue review screen once Global/Property/Tenant SMS are turned on."); return; }
     say('var(--danger)', 'Queued but the send itself failed — check the Message Queue review screen.');
   }).catch(function(e) { done(); say('var(--danger)', 'Could not send: ' + (e && e.message ? e.message : 'unknown error')); });
+}
+function woMuteList(w) { return String((w && w.Notify_Mute) || '').split(',').map(function(x){ return x.trim().toLowerCase(); }).filter(Boolean); }
+function woMuteBadge(w) {
+  var m = woMuteList(w); if (!m.length) return '';
+  return ' <span title="No automatic messages to the ' + esc(m.join(' or ')) + ' about this job" style="background:var(--warn-bg);border:1px solid var(--warn);color:var(--warn-text);font-size:12px;padding:1px 5px;border-radius:3px;margin-left:4px">🔕 ' + esc(m.join(', ')) + '</span>';
+}
+var _wmWO = '';
+function openWoMsgs(woId) {
+  var wo = safeArray(state.workorders).find(function(w){return w.ID===woId;});
+  if (!wo) { toast('Could not find ' + woId + '. Refresh and try again.','error'); return; }
+  _wmWO = woId;
+  var silent = wo.Notify_Mode === 'silent', m = woMuteList(wo);
+  ['vendor','tenant','owner'].forEach(function(p){ document.getElementById('wm-' + p).checked = !silent && m.indexOf(p) < 0; });
+  document.getElementById('wm-owner-visible').checked = String(wo.Owner_Visible || '').toUpperCase() !== 'FALSE';
+  document.getElementById('wo-msgs-title').textContent = 'WHO GETS MESSAGES: ' + woId;
+  document.getElementById('wm-error').style.display = 'none';
+  closeModal('modal-wo-detail'); openModal('modal-wo-msgs');
+}
+function saveWoMsgs() {
+  var btn = document.getElementById('wm-save'); if (btn.disabled) return;
+  var woId = _wmWO, err = document.getElementById('wm-error');
+  var mute = ['vendor','tenant','owner'].filter(function(p){ return !document.getElementById('wm-' + p).checked; });
+  var all = mute.length === 3;   // nobody ticked = the same as Silent, which also stops Brett's own "marked Complete" text
+  btn.disabled = true; btn.textContent = 'Saving…'; err.style.display = 'none';
+  function done() { btn.disabled = false; btn.textContent = 'Save'; }
+  function fail(msg) { done(); err.textContent = msg; err.style.display = 'block'; }
+  api('POST','/wo/notify-mode',{wo_id:woId, mode:all ? 'silent' : 'normal', mute:all ? [] : mute, owner_visible:document.getElementById('wm-owner-visible').checked, updated_by:'admin'}).then(function(res){
+    if (!res || res.error || !res.success) { fail((res && res.error) || 'The change did not save. Try again.'); return; }
+    done();
+    var wo = safeArray(state.workorders).find(function(w){return w.ID===woId;});
+    if (wo) { wo.Notify_Mode = res.notify_mode || ''; wo.Notify_Mute = res.notify_mute || ''; wo.Owner_Visible = res.owner_visible ? '' : 'FALSE'; }
+    toast(woId + ': ' + (all ? 'nobody gets messages' : mute.length ? 'no messages to the ' + mute.join(' or ') : 'everyone gets messages as usual'),'success');
+    closeModal('modal-wo-msgs'); renderWOPage(); loadAll();
+  }).catch(function(e){ logError('Who gets messages', e.message); fail('The change did not save: ' + e.message); });
 }
 function setWoNotifyMode(woId, mode) {
   // No confirm box: one tap, easy to undo with the same button (and every change is in the work order's history).

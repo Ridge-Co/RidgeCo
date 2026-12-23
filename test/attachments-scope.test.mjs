@@ -35,6 +35,7 @@ const factory = new Function('json', 'fetchTab', 'fetchTabs', 'logTelemetry', 'f
   ${grab('function', 'ownerPick')}
   ${grab('function', 'isBackgroundWO')}
   ${grab('function', 'isHiddenBidCopy')}
+  ${grab('function', 'woHiddenFromOwner')}
   ${grab('function', 'tenantCanSeeWO')}
   ${grab('function', 'attachmentScopeAllows')}
   ${grab('function', 'vendorOwnsWO')}

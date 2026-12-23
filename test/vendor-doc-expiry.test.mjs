@@ -129,6 +129,6 @@ test('Hub screen: the Edit Vendor box has the fields and saves them; the Assign 
   for (const col of ['Insurance_Expiry', 'Insurance_Cert_URL', 'License_Number', 'License_Expiry', 'License_Doc_URL', 'WC_Waiver_On_File', 'WC_Waiver_Date', 'WC_Waiver_Doc_URL'])
     assert.ok(html.includes(col + ':document.getElementById('), 'saved: ' + col);
   assert.ok(/You can still assign\./.test(html));
-  const submit = html.slice(html.indexOf('function submitAssign()'), html.indexOf('function submitAssign()') + 700);
-  assert.ok(/api\('POST','\/assign',\{wo_id:assignWOId,vendor_id:vendorId\}\)/.test(submit) && !/doc_warnings[^\n]*return/.test(submit), 'the button never waits on or is blocked by the warning');
+  const submit = html.slice(html.indexOf('function submitAssign()'), html.indexOf('function submitAssign()') + 900);
+  assert.ok(/api\('POST','\/assign',\{wo_id:assignWOId,vendor_id:vendorId,notify:document\.getElementById\('assign-notify'\)\.checked\}\)/.test(submit) && !/doc_warnings[^\n]*return/.test(submit), 'the button never waits on or is blocked by the warning');
 });

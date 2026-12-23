@@ -897,7 +897,7 @@ const _hubWorkerCore = {
         // Max price (Nov 5 2026): only the admin can set or change it. A tenant / owner / vendor session can never create or edit it, whatever they put in the body.
         if (callerRole && body && typeof body === 'object') { delete body.max_price; delete body.Max_Price; if (body.fields && typeof body.fields === 'object') delete body.fields.Max_Price; }
         // Silent work orders (Nov 30 2026): the same rule - a tenant / owner / vendor session can never make a job Silent or skip a message, whatever they put in the body.
-        if (callerRole && body && typeof body === 'object') { delete body.notify_mode; delete body.Notify_Mode; delete body.notify_skip; if (body.fields && typeof body.fields === 'object') delete body.fields.Notify_Mode; }
+        if (callerRole && body && typeof body === 'object') { delete body.notify_mode; delete body.Notify_Mode; delete body.notify_skip; delete body.notify_mute; delete body.Notify_Mute; delete body.owner_visible; delete body.Owner_Visible; if (body.fields && typeof body.fields === 'object') { delete body.fields.Notify_Mode; delete body.fields.Notify_Mute; delete body.fields.Owner_Visible; } }
         if (callerRole) {
           const _mmb = sessionIdentityMismatch(callerRole, callerSessionId, null, body);
           if (_mmb) return await denySessionIdentity(env, path, callerRole, callerSessionId, _mmb);
@@ -3685,7 +3685,7 @@ function attachmentScopeAllows(role, sessionId, wo, tenants, properties, helpers
   if (role === 'owner') {
     const prop = (properties || []).find(p => p.ID === wo.Property_ID);
     if (!prop || String(prop.Owner_ID || '') !== sid) return false;
-    return wo.Voided !== 'TRUE' && String(wo.Type || '') !== 'addon' && !isHiddenBidCopy(wo);
+    return wo.Voided !== 'TRUE' && String(wo.Type || '') !== 'addon' && !isHiddenBidCopy(wo) && !woHiddenFromOwner(wo);
   }
   return false;
 }
@@ -11489,7 +11489,8 @@ async function woCreateNotifyPlan(env, body) {
         text: SMS_MSG.ownerJobScheduled({ first: owner.First_Name, woId: woRef, label: woJobLabel(woRow), where: propUnitText(property, unit), dateStr, window: schedWin }) });
     }
   }
-  return { silent: false, items };
+  const muted = woMuteList(body.notify_mute);   // people silenced for this job are never listed: the gate drops their messages
+  return { silent: false, items: items.filter(it => !muted.includes(it.recipient_type)) };
 }
 async function woNotifyPreview(env, body) {
   try {
@@ -11500,20 +11501,43 @@ async function woNotifyPreview(env, body) {
     return json({ error: 'Could not work out which messages this would send: ' + String((e && e.message) || e).slice(0, 160) }, 500);   // the Hub shows this on screen and asks Brett before creating
   }
 }
-// POST /wo/notify-mode {wo_id, mode: 'silent' | 'normal'} (admin only): flip a job to or from Silent. Audited.
+// POST /wo/notify-mode {wo_id, mode?: 'silent' | 'normal', mute?: ['vendor','tenant','owner'], owner_visible?: true|false} (admin only): who gets messages about a job,
+// any time after it was created. Only what is sent is changed. Audited, and read back before it says saved.
 async function woSetNotifyMode(env, body) {
-  const woId = String((body && body.wo_id) || '').trim();
+  body = body || {};
+  const woId = String(body.wo_id || '').trim();
   if (!woId) return json({ error: 'Missing wo_id' }, 400);
-  const mode = String((body && body.mode) || '').trim().toLowerCase();
-  if (mode !== 'silent' && mode !== 'normal') return json({ error: "mode must be 'silent' or 'normal'" }, 400);
+  const hasMode = body.mode !== undefined, hasMute = body.mute !== undefined, hasOwner = body.owner_visible !== undefined;
+  const mode = String(body.mode || '').trim().toLowerCase();
+  if (hasMode ? (mode !== 'silent' && mode !== 'normal') : !(hasMute || hasOwner)) return json({ error: "mode must be 'silent' or 'normal'" }, 400);
+  if (hasMute && (!Array.isArray(body.mute) || woMuteList(body.mute).length !== new Set(body.mute.map(String)).size)) return json({ error: "mute must be a list of 'vendor', 'tenant', 'owner'. Nothing was saved." }, 400);
+  if (hasOwner && typeof body.owner_visible !== 'boolean') return json({ error: 'owner_visible must be true or false. Nothing was saved.' }, 400);
   const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
   if (!wo) return json({ error: 'WO not found' }, 404);
-  const next = mode === 'silent' ? 'silent' : '', old = woIsSilent(wo) ? 'silent' : '';
-  if (next === old) return json({ success: true, notify_mode: next, unchanged: true });
+  const was = { Notify_Mode: woIsSilent(wo) ? 'silent' : '', Notify_Mute: woMuteList(wo.Notify_Mute).join(','), Owner_Visible: woHiddenFromOwner(wo) ? 'FALSE' : '' };
+  const next = Object.assign({}, was);
+  if (hasMode) next.Notify_Mode = mode === 'silent' ? 'silent' : '';
+  if (hasMute) next.Notify_Mute = woMuteList(body.mute).join(',');
+  if (hasOwner) next.Owner_Visible = body.owner_visible ? '' : 'FALSE';
+  const changed = Object.keys(next).filter(k => next[k] !== was[k]);
+  const answer = { success: true, notify_mode: next.Notify_Mode, notify_mute: next.Notify_Mute, owner_visible: next.Owner_Visible !== 'FALSE' };
+  if (!changed.length) return json(Object.assign(answer, { unchanged: true }));
   await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS);
-  await updateWOFields(env, woId, { Notify_Mode: next });
-  await logWOAudit(env, woId, body.updated_by || 'admin', 'admin', 'Notify_Mode', old, next, next ? 'Made Silent: no text or email goes to the tenant, owner or vendor' : 'Back to normal: messages go out as usual');
-  return json({ success: true, notify_mode: next });
+  await updateWOFields(env, woId, Object.fromEntries(changed.map(k => [k, next[k]])));
+  invalidateTabCache('Work_Orders');
+  const after = findWO(await fetchTab(env, 'Work_Orders'), woId) || {};
+  const lost = changed.filter(k => String(after[k] || '') !== next[k]);
+  if (lost.length) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_notify_mode_write', ref: 'WO ' + woId, severity: 'P1', message: 'who gets messages about ' + woId + ' was NOT saved (' + lost.join(', ') + ' did not stick)' });
+    return json({ error: 'The change did not save. People may still get messages about ' + woId + '. Try again.' }, 500);
+  }
+  const note = {
+    Notify_Mode: v => v ? 'Made Silent: no text or email goes to the tenant, owner or vendor' : 'Back to normal: messages go out as usual',
+    Notify_Mute: v => v ? 'Messages are off for: ' + v.split(',').join(', ') : 'Messages are back on for everyone',
+    Owner_Visible: v => v ? 'Hidden from the owner portal' : 'Shown in the owner portal',
+  };
+  for (const k of changed) await logWOAudit(env, woId, body.updated_by || 'admin', 'admin', k, was[k], next[k], note[k](next[k]));
+  return json(answer);
 }
 
 async function createWorkOrder(env, body) {
@@ -11605,11 +11629,18 @@ async function createWorkOrder(env, body) {
   // Silent work orders (Nov 30 2026): notify_mode 'silent' = an after-the-fact job that tells nobody. A child made from a Silent job (additional work, a split)
   // stays Silent unless the caller says otherwise; the column is added only when a Silent job is actually created.
   let _notifyMode = String(body.notify_mode || '').trim().toLowerCase() === 'silent' ? 'silent' : '';
+  let _notifyMute = body.notify_mute ? woMuteList(body.notify_mute) : [], _ownerHidden = body.owner_visible === false || String(body.owner_visible || '').toUpperCase() === 'FALSE';
   if (body.notify_mode === undefined && body.parent_wo_id) {
-    try { if (woIsSilent(findWO(await fetchTab(env, 'Work_Orders'), body.parent_wo_id))) _notifyMode = 'silent'; }
+    try {
+      const _parent = findWO(await fetchTab(env, 'Work_Orders'), body.parent_wo_id);
+      if (woIsSilent(_parent)) _notifyMode = 'silent';
+      if (_parent && body.notify_mute === undefined) _notifyMute = woMuteList(_parent.Notify_Mute);
+      if (woHiddenFromOwner(_parent)) _ownerHidden = true;
+    }
     catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_parent_lookup', ref: 'WO ' + body.parent_wo_id, severity: 'P1', message: 'could not check whether the parent work order ' + body.parent_wo_id + ' is Silent, so its new child was NOT made Silent: ' + String((e && e.message) || e).slice(0, 160) }); }
   }
-  if (_notifyMode) { try { await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS); } catch(_){} } // silent-ok: ensureColumns reports its own failure to the ledger
+  // Not swallowed (Dec 23 2026): if the columns cannot be added the job is refused, because it would otherwise be created with the silence quietly lost and then text people.
+  if (_notifyMode || _notifyMute.length || _ownerHidden) await ensureColumns(env, 'Work_Orders', WO_NOTIFY_COLUMNS);
   const _notifySkip = new Set((Array.isArray(body.notify_skip) ? body.notify_skip : []).map(String));   // ids from POST /workorder/notify-preview that Brett unticked
   const data = await sheetsRequest(env, 'GET', `/values/Work_Orders`);
   const rows = data.values || [];
@@ -11642,7 +11673,7 @@ async function createWorkOrder(env, body) {
     Intake_Channel: _intake ? _intake.channel : '', Intake_Answers: _intake ? JSON.stringify({ answers: _intake.answers, lang: _intake.lang, self_check: _intake.self_check }).slice(0, 1500) : '',
     Intake_Summary: _intake ? _intake.summary : '', Intake_Emergency: _intake ? (_intakeDecision.emergency ? 'TRUE' : 'FALSE') : '', Intake_Alert_State: '',
     Possible_Dup_Of: _dupOf,
-    Notify_Mode: _notifyMode
+    Notify_Mode: _notifyMode, Notify_Mute: _notifyMute.join(','), Owner_Visible: _ownerHidden ? 'FALSE' : ''
   }[h] ?? ''));
   const _woAppend = await sheetsRequest(env, 'POST', `/values/Work_Orders:append?valueInputOption=RAW`, { values: [newRow] });
   // Oct 16 2026: if another request took the same WO number in the gap, give THIS row the next free number (and say so in telemetry).
@@ -11676,7 +11707,8 @@ async function createWorkOrder(env, body) {
       // Nothing below is sent or queued for a Silent job. One audit row records that, so the quiet is visible on the work order, not a mystery.
       await logWOAudit(env, woId, body.created_by || 'admin', 'admin', 'Notify_Mode', '', 'silent', 'Created as a Silent work order: no text or email goes to the tenant, owner or vendor');
     }
-    if (_notifyMode !== 'silent' && (body.type || '') === 'tenant' && owner?.Phone && property && !_notifySkip.has('owner_received')) {
+    if (_notifyMode !== 'silent' && _notifyMute.length) await logWOAudit(env, woId, body.created_by || 'admin', 'admin', 'Notify_Mute', '', _notifyMute.join(','), 'Created with messages off for: ' + _notifyMute.join(', '));
+    if (_notifyMode !== 'silent' && !_notifyMute.includes('owner') && (body.type || '') === 'tenant' && owner?.Phone && property && !_notifySkip.has('owner_received')) {
       const notify = await shouldNotifyOwner(env, woLike, 'Received');
       if (notify) {
         const msg = SMS_MSG.ownerJobReceived({ first: owner.First_Name, trade: woLike.Trade, where: propUnitText(property, unit), description: woLike.Description, woId });
@@ -11692,7 +11724,7 @@ async function createWorkOrder(env, body) {
     // instead of the tenant getting "we got it" immediately followed by "you're assigned".
     // CAP-036 #21: every active tenant in the unit, not just one.
     const tenantNotifyCreated = body.tenant_notify_created !== false && body.tenant_notify_created !== 'FALSE';
-    if (tenantNotifyCreated && _notifyMode !== 'silent') for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
+    if (tenantNotifyCreated && _notifyMode !== 'silent' && !_notifyMute.includes('tenant')) for (const tenant of tenantsForDispatch(tenants, unit, woLike)) {
       if (!isTenantNotifiable(tenant, woLike)) continue;
       if (_notifySkip.has('tenant_received:' + tenant.ID)) continue;   // Brett unticked this one in the creation pop-up
       const address = property ? property.Address + (unit && unit.Unit_Label ? ' ' + formatUnitLabel(unit.Unit_Label) : '') : 'your unit';
@@ -13890,7 +13922,7 @@ const WO_DUP_ENSURE_COLUMNS = WO_BID_COLUMNS.concat(['Checklist', 'Managed_By', 
 // Completed_Date, Invoice_*, QBO_*, Customer_Charge, Deposit_*, Scope_ID, Approval_Stage,
 // Estimate_Revised, Current_Estimate, Hold_Reason, Drive_Folder_*, Void*, Parent_WO_ID,
 // Turnover_*, Recurring_*, Source, Intake_Message_ID, Share_Rev.
-const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes', 'Notify_Mode'];
+const WO_DUP_COPY_FIELDS = ['Property_ID', 'Unit_ID', 'Tenant_ID', 'Type', 'Trade', 'Description', 'Priority', 'Owner_WO_Ref', 'WO_Contact_Name', 'WO_Contact_Phone', 'Notes', 'Room', 'Vendor_Needs_Access', 'Managed_By', 'Entry_Notes', 'Owner_Notes', 'Vendor_Admin_Notes', 'Admin_Notes', 'Notify_Mode', 'Notify_Mute', 'Owner_Visible'];
 const WO_DUP_TAP_TTL_MS = 8000;
 const __woDupTapCache = new Map();           // "source|vendor" -> { exp, newWoId }   (double-tap guard)
 let __woDupChain = Promise.resolve();        // per-isolate mutex for everything that changes group membership / appends a WO
@@ -14199,7 +14231,7 @@ async function woDuplicate(env, body) {
   // bypassing quiet hours for THIS feature only. The outcome is returned verbatim.
   if (vendor) {
     try {
-      const ares = await assignVendor(env, { wo_id: newId, vendor_id: vendorId, notify: true, notify_tenant: false }, { bypassQuietHours: true });
+      const ares = await assignVendor(env, { wo_id: newId, vendor_id: vendorId, notify: body.notify_vendor !== false, notify_tenant: false }, { bypassQuietHours: true });
       let aj = null, parseErr = '';
       try { aj = await ares.json(); } catch (pe) { parseErr = String((pe && pe.message) || pe); }
       if (!aj) throw new Error(`assign returned an unreadable response (HTTP ${ares.status}) ${parseErr}`);
@@ -14214,7 +14246,7 @@ async function woDuplicate(env, body) {
       result.vendor_sms = { status: 'failed', reason: `The vendor was NOT assigned and NOT texted: ${String((e && e.message) || e)}` };
       await bidStepFailed(env, result, 'wo_duplicate', '/wo/duplicate', `Vendor ${vendor.Name || vendorId} was not assigned to ${newId}`, e, `${srcId}->${newId}`);
     }
-    if (result.vendor_sms.status !== 'sent') result.warnings.push(`Vendor text ${String(result.vendor_sms.status).toUpperCase()}: ${result.vendor_sms.reason}`);
+    if (result.vendor_sms.status !== 'sent' && body.notify_vendor !== false) result.warnings.push(`Vendor text ${String(result.vendor_sms.status).toUpperCase()}: ${result.vendor_sms.reason}`);
   }
 
   result.ok = result.errors.length === 0;
@@ -14324,6 +14356,8 @@ function bidCancelVendorMessage(woId, trade, address, isSpanish) {
 function vendorSmsDetailFromResult(env, r, lang, msg) {
   if (r.sent) return { status: 'sent', reason: r.test_mode ? 'TEST MODE IS ON: the text went to the Hub test number, NOT to the vendor' : 'Text sent to the vendor', test_mode: !!r.test_mode, language: lang, message_body: r.message_body || msg };
   if (r.held_for_quiet_hours) return { status: 'held', reason: `Held for quiet hours — it will send after ${r.send_after}`, language: lang, message_body: r.message_body || msg };
+  if (r.silent_skipped) return { status: 'skipped', reason: 'No text sent: ' + String(r.gate_snapshot || '').replace(/^skipped: /, ''), language: lang, message_body: r.message_body || msg };
+  if (r.send_ok === false && r.gate_snapshot === 'Vendor OFF') return { status: 'skipped', reason: 'No text sent: messages are switched off for this vendor', language: lang, message_body: r.message_body || msg };
   if (r.send_ok === false) return { status: 'failed', reason: `Blocked, not sent: ${r.gate_snapshot}`, language: lang, message_body: r.message_body || msg };
   if (!r.recipient_phone) return { status: 'failed', reason: 'Vendor phone number is missing or invalid — no text was sent', language: lang, message_body: r.message_body || msg };
   if (env.__STAGING__ ?? isStaging(env)) return { status: 'skipped', reason: 'STAGING: texts are stubbed, so nothing was really sent (the message was only logged)', language: lang, message_body: r.message_body || msg };
@@ -14389,7 +14423,7 @@ async function sendVendorAssignEmail(env, { woId, wo, vendor, property, address,
   const staged = !!(res && res.staged);
   const silentSkip = !!(res && res.silent_blocked);
   const outcome = (staged || silentSkip) ? 'skipped' : 'sent';
-  const reason = silentSkip ? 'No email sent: this is a Silent work order' : staged ? 'STAGING: emails are stubbed, so nothing was really sent' : 'Email sent to the vendor';
+  const reason = silentSkip ? 'No email sent: messages are off for this work order' : staged ? 'STAGING: emails are stubbed, so nothing was really sent' : 'Email sent to the vendor';
   let auditWarn = '';
   try { await logMessageAudit(env, { woId, channel: 'email', recipientName: vendor.Name || vendor.First_Name || '', recipientType: 'vendor', messageType: 'vendor_job_assigned', messageBody: mail.subject + '\n\n' + mail.html, outcome, notes: reason }); }
   catch (e) { auditWarn = ' — but it could not be written to the work order audit log'; try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'vendor_assign_email_audit', ref: 'WO ' + woId, severity: 'P3', message: 'Vendor assignment email went out but the audit row failed: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e4) { console.error('vendor_assign_email_audit: reportFailure failed', e4 && e4.message); } }
@@ -14916,7 +14950,7 @@ async function woStatusNotifyPlan(env, body) {
       : SMS_MSG.ownerJobComplete({ first: owner.First_Name, woId: body.wo_id, label: woJobLabel(wo), address });
     items.push({ id: 'owner_' + ownerEvent.toLowerCase(), recipient_type: 'owner', name: personName(owner), channel: 'text', kind_of_text: ownerEvent === 'On_Hold' ? 'owner_job_on_hold' : 'owner_job_complete', text });
   }
-  return { silent: false, items };
+  return { silent: false, items: items.filter(it => !woMutes(wo, it.recipient_type)) };
 }
 async function woStatusPreview(env, body) {
   try {
@@ -15430,7 +15464,7 @@ async function ownerWorkorders(env, url, callerRole, callerSessionId) {
   // Still-linked bid-group copies (Duplicated_From AND Bid_Group_ID both set) are Brett's internal shotgun
   // and would show the owner every competing vendor — hidden here (this endpoint ignores Tenant_Visible).
   // The copy Brett KEPT ("Keep this", Bid_Winner TRUE) is shown (isHiddenBidCopy, Oct 13 2026).
-  const wos = workorders.filter(w => ownerPropIds.has(w.Property_ID) && w.Voided !== 'TRUE' && String(w.Type || '') !== 'addon' && !isHiddenBidCopy(w) && (includeClosed || WOStatus.sets.ACTIVE_OWNER.includes(w.Status)));   // Oct 23 2026 (#175): owner list also shows Estimate Requested
+  const wos = workorders.filter(w => ownerPropIds.has(w.Property_ID) && w.Voided !== 'TRUE' && String(w.Type || '') !== 'addon' && !isHiddenBidCopy(w) && !woHiddenFromOwner(w) && (includeClosed || WOStatus.sets.ACTIVE_OWNER.includes(w.Status)));   // Oct 23 2026 (#175): owner list also shows Estimate Requested
   // Owner gets the vendor's name/trade (who's on the job), not their phone — keeps the
   // vendor relationship mediated through Brett rather than owners going around him. No
   // Master_Keys/viewingVendorId passed — omitLockbox:true already zeroes lockboxes below,
@@ -15605,7 +15639,7 @@ function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], 
   // Max price (Nov 5 2026): vendor-facing only. `...wo` above copies every column, so it is stripped here by default
   // and only the vendor portal view (vendorView) keeps it — tenant, owner and shared-link views never carry it.
   if (!opts.vendorView) delete base.Max_Price;
-  delete base.Notify_Mode;   // Silent work orders (Nov 30 2026): Brett's switch, never shown to a tenant, owner or vendor
+  delete base.Notify_Mode; delete base.Notify_Mute; delete base.Owner_Visible;   // Silent work orders (Nov 30 2026): Brett's switch, never shown to a tenant, owner or vendor
   delete base.Helper_Vendor_IDs; delete base.Helper_Vendor_IDs_Removed;   // Helper vendors (Dec 18 2026): who helps on a job is Brett's; never on a tenant, owner, shared-link or vendor view
   // After-photo skip (Nov 30 2026): the reason is for Brett and the vendor only; tenant, owner and shared-link views never carry it.
   if (opts.tenantView || opts.ownerView || opts.sharedView) { delete base.After_Photo_Skip; delete base.After_Photo_Skip_Reason; delete base.After_Photo_Skip_At; }
@@ -17374,7 +17408,7 @@ async function moveVendorBillToNewWO(env, body) {
     type: oldWo.Type || 'manual', trade: oldWo.Trade || '', description: '',
     priority: oldWo.Priority || 'normal', room: oldWo.Room || '',
     created_by: movedBy, notes: reason ? `Split from ${oldWoId}: ${reason}` : `Split from ${oldWoId}`,
-    notify_mode: woIsSilent(oldWo) ? 'silent' : '',
+    notify_mode: woIsSilent(oldWo) ? 'silent' : '', notify_mute: woMuteList(oldWo.Notify_Mute), owner_visible: !woHiddenFromOwner(oldWo),
   });
   const created = await createRes.clone().json();
   if (!created || !created.id) return json({ error: 'Failed to create the new work order', detail: created }, 500);
@@ -21986,7 +22020,7 @@ async function processVendorNudges(env) {
     // WO gone, voided, or vendor gone — nothing left to chase.
     if (!wo || wo.Voided === 'TRUE' || !vendor) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_missing' }); continue; }
     // Silent work orders (Nov 30 2026): a Silent job sends the vendor nothing, so an open reminder is closed for good (not re-armed every day).
-    if (woIsSilent(wo)) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_silent_wo' }); continue; }
+    if (woIsSilent(wo) || woMutes(wo, 'vendor')) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_silent_wo' }); continue; }
     // Cancelled/Declined stop ALL open request types for this WO outright — nothing left worth
     // chasing a vendor for on a job that isn't happening (per Brett, Sep 16 2026).
     if (WOStatus.sets.DEAD.includes(wo.Status)) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'cancelled' }); results.push({ id: row.ID, action: 'cancelled_wo_status' }); continue; }
@@ -22643,12 +22677,23 @@ async function smsReportRegionBlocked(env, rowId, check) {
 // ONE gate: every work-order text passes sendSMSRaw and every work-order email passes gmailSendEmail, and both ask woSilentCheck first. smsGatedSend asks
 // earlier still, so a skipped text leaves a Message_Queue row and a WO_Audit row that say why - a Silent skip is never an invisible drop.
 // The lint in test/wo-silent-mode.test.mjs pins this: no send function may be added that does not pass the gate.
-const WO_NOTIFY_COLUMNS = ['Notify_Mode'];
+const WO_NOTIFY_COLUMNS = ['Notify_Mode', 'Notify_Mute', 'Owner_Visible'];
 const WO_SILENT_REASON = 'skipped: Silent work order';
 const WO_SILENT_HAND_TYPED = ['custom_admin_message', 'tenant_manual'];
 const WO_SILENT_EXEMPT_TYPES = WO_SILENT_HAND_TYPED.concat(['invoice_email', 'payment_receipt', 'vendor_paid']);
 const WO_SILENT_ADMIN_TYPES = ['admin_wo_complete'];   // the only text to Brett himself that a Silent work order holds back
 function woIsSilent(wo) { return !!wo && String(wo.Notify_Mode || '').trim().toLowerCase() === 'silent'; }
+// Who gets messages (Dec 23 2026, Brett: "silence whatever I want"): Work_Orders.Notify_Mute = 'vendor', 'tenant', 'owner' or a comma list. The people named get
+// nothing automatic about THIS job, now or later; everyone else is unchanged. Same exemptions as Silent (invoice email, receipts, vendor-paid, hand-typed).
+const WO_MUTE_PEOPLE = ['vendor', 'tenant', 'owner'];
+// Pure. Array or comma text -> the valid names, once each, in a fixed order.
+function woMuteList(v) {
+  const want = (Array.isArray(v) ? v : String(v == null ? '' : v).split(',')).map(x => String(x).trim().toLowerCase());
+  return WO_MUTE_PEOPLE.filter(p => want.includes(p));
+}
+function woMutes(wo, who) { return !!wo && woMuteList(wo.Notify_Mute).includes(String(who || '').trim().toLowerCase()); }
+// Pure. 'FALSE' in Work_Orders.Owner_Visible = this job is not listed in the owner's portal. Blank = shown, as always.
+function woHiddenFromOwner(wo) { return String((wo && wo.Owner_Visible) || '').trim().toUpperCase() === 'FALSE'; }
 // Pure. ctx = { message_type, recipient_type }. Would a Silent work order block this one send?
 function woSilentBlocks(ctx) {
   const mt = String((ctx && ctx.message_type) || ''), rt = String((ctx && ctx.recipient_type) || '');
@@ -22663,7 +22708,9 @@ async function woSilentCheck(env, ctx) {
   if (!woId || !woSilentBlocks(ctx)) return { blocked: false };
   try {
     const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
-    return woIsSilent(wo) ? { blocked: true, reason: WO_SILENT_REASON } : { blocked: false };
+    if (woIsSilent(wo)) return { blocked: true, reason: WO_SILENT_REASON };
+    if (woMutes(wo, ctx.recipient_type)) return { blocked: true, muted: true, reason: 'skipped: messages to the ' + ctx.recipient_type + ' are off for this work order' };
+    return { blocked: false };
   } catch (e) {
     try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'wo_silent_check', ref: 'WO ' + woId, severity: 'P1', message: 'could not check whether ' + woId + ' is a Silent work order, so a ' + (ctx.message_type || 'message') + ' to a ' + (ctx.recipient_type || 'recipient') + ' was held back, not sent: ' + String((e && e.message) || e).slice(0, 160) }); } catch (e2) { console.error('wo_silent_check: reportFailure failed', e2 && e2.message); }   // silent-ok: the failure ledger itself is down, the console is the last place left
     return { blocked: true, check_failed: true, reason: 'skipped: could not check whether this work order is Silent' };
@@ -33556,7 +33603,7 @@ function ownerSummaryCollect(owner, properties, workorders, month, todayISO) {
   const out = { completed: [], open: [], scheduled: [] };
   for (const w of (workorders || [])) {
     if (!propById.has(String(w.Property_ID))) continue;
-    if (w.Voided === 'TRUE' || String(w.Type || '') === 'addon' || isHiddenBidCopy(w)) continue;
+    if (w.Voided === 'TRUE' || String(w.Type || '') === 'addon' || isHiddenBidCopy(w) || woHiddenFromOwner(w)) continue;
     if (WOStatus.sets.DEAD.includes(w.Status)) continue;
     const prop = propById.get(String(w.Property_ID));
     const row = (date) => ({ wo: String(w.WO_ID || w.ID || ''), where: [prop.Address, prop.City].filter(Boolean).join(', '), job: woJobLabel(w), trade: w.Trade || 'General',
