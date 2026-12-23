@@ -20053,8 +20053,48 @@ function checkDuplicateProperties() {
     if (ign.length) h += '<div style="font-size:12px;color:var(--muted);margin-top:8px">Marked "not a duplicate": ' + ign.map(function(g) {
       return esc(g.address) + ' (IDs ' + esc(safeArray(g.ids).join(', ')) + ') <button type="button" class="btn small secondary" onclick="dupSweepNotDuplicate(' + esc(JSON.stringify(safeArray(g.ids))) + ',true)">List again</button>';
     }).join('; ') + '</div>';
-    if (el) el.innerHTML = h;
+    if (el) { el.innerHTML = h + '<div id="merged-leftovers-host"></div>'; checkMergedLeftovers(document.getElementById('merged-leftovers-host')); }
   }).catch(function(e) { fail(e.message); });
+}
+// Queue #383 Phase 1 (read-only): properties merged BEFORE the Dec 15 registry fix can still be pointed at, for example recurring templates still
+// posting work orders to the hidden property. Shown under Find Duplicate Properties. Nothing here changes any data (the repair is a later, separate step).
+function checkMergedLeftovers(host) {
+  if (!host) return;
+  host.innerHTML = '<div style="color:var(--muted);font-size:13px;margin-top:14px">⏳ Checking merged properties…</div>';
+  var fail = function(msg) {
+    host.innerHTML = '<div style="margin-top:14px;font-size:13px"><b>Merged properties still referenced</b></div><span style="color:var(--danger)">⚠ Could not check: ' + esc(msg) + ' This does not mean nothing points at a merged property.</span> ' +
+      '<button type="button" class="btn small secondary" onclick="checkMergedLeftovers(this.parentNode)">Try again</button>';
+  };
+  api('GET', '/admin/merged-property-leftovers', null, 90000).then(function(res) {
+    if (!res || res.error || res.success !== true) { fail((res && res.error) || 'No answer from the server.'); return; }
+    var list = safeArray(res.with_leftovers), marked = safeArray(res.marked_only), unk = safeArray(res.unknown_columns).filter(function(u) { return u.merged_hits > 0; });
+    var h = '<div style="margin-top:14px;font-size:13px"><b>Merged properties still referenced (' + list.length + ')</b></div>' +
+      '<div style="color:var(--muted);font-size:12px;margin-bottom:8px">Checked ' + esc(String(res.merged_total || 0)) + ' merged properties at ' + esc(String(res.checked_at || '').replace('T', ' ').slice(0, 16)) + ' UTC. Look only: nothing here is changed.</div>';
+    if (!list.length) h += '<span style="color:var(--accent2)">✓ Nothing points at a merged property.</span>';
+    h += list.map(function(p) {
+      var tabs = safeArray(p.tabs).map(function(x) { return esc(x.tab) + ' (' + esc(String(x.count)) + ')'; }).join(', ');
+      var tpls = safeArray(p.templates).map(function(x) { return 'template ' + esc(String(x.template_id)) + ' (' + esc(String(x.targets_on_merged)) + ' target' + (x.targets_on_merged === 1 ? '' : 's') + ')'; }).join(', ');
+      var wos = safeArray(p.posted_wos).map(function(w) {
+        return '<button type="button" class="btn small secondary" style="margin:2px 4px 2px 0" onclick="mergedLeftoverOpenWO(\'' + esc(String(w.wo_id).replace(/[^A-Za-z0-9_-]/g, '')) + '\')">' + esc(String(w.wo_id)) + (w.after_merge ? ' · posted after the merge' : '') + (w.status ? ' · ' + esc(w.status) : '') + '</button>';
+      }).join('');
+      return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:10px;margin-bottom:10px;font-size:13px">' +
+        '<div style="color:var(--warn)">⚠ ' + esc(p.address) + ' (ID ' + esc(String(p.id)) + ') was merged into ' + (p.keeper_id ? esc(p.keeper_address) + ' (ID ' + esc(String(p.keeper_id)) + ')' : 'a property that could not be found') + (p.keeper_id && !p.keeper_active ? ' <b>(that one is hidden too)</b>' : '') + '</div>' +
+        (tabs ? '<div style="margin-top:4px">Still pointing at it: ' + tabs + '</div>' : '') +
+        (tpls ? '<div style="margin-top:4px">Recurring templates still targeting it: ' + tpls + '</div>' : '') +
+        (p.posted_wos_total ? '<div style="margin-top:4px">Recurring work orders posted to it (' + esc(String(p.posted_wos_total)) + '):</div><div>' + wos + '</div>' : '') +
+        safeArray(p.unknown).map(function(u) { return '<div style="margin-top:4px;color:var(--warn)">Unregistered column ' + esc(u.tab) + '.' + esc(u.col) + ' mentions it (' + esc(String(u.count)) + ')</div>'; }).join('') +
+        safeArray(p.problems).map(function(m) { return '<div style="margin-top:4px;color:var(--danger)">⚠ ' + esc(m) + '</div>'; }).join('') +
+      '</div>';
+    }).join('');
+    if (marked.length) h += '<div style="color:var(--muted);font-size:12px;margin-top:6px">Hidden as a duplicate but never merged (' + marked.length + ') are listed above under "Hidden as a duplicate but never merged". Use the normal Cleanup tab merge for those.</div>';
+    if (unk.length) h += '<div style="color:var(--warn);font-size:12px;margin-top:6px">' + unk.map(function(u) { return esc(u.tab) + '.' + esc(u.col) + ' holds ' + esc(String(u.merged_hits)) + ' merged id(s)'; }).join('; ') + '</div>';
+    host.innerHTML = h;
+  }).catch(function(e) { fail((e && e.message) || 'network error'); });
+}
+function mergedLeftoverOpenWO(id) {
+  var w = safeArray(state.workorders).find(function(x) { return x.ID === id || x.WO_ID === id; });
+  if (!w) { toast('Work order ' + id + ' is not in the loaded list. Search for it on the Work Orders page.', 'warn'); return; }
+  openWODetail(w.ID);
 }
 // Opens the duplicate's Cleanup tab with the keeper picked, then runs the merge preview. Picking happens AFTER openPropertyDetail (it resets PD.pick).
 function dupSweepOpenMerge(fromId, toId) {
