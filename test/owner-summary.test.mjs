@@ -11,7 +11,7 @@ function grab(name, isAsync) {
 }
 let pass = 0, fail = 0;
 const t = (n, c) => { if (c) pass++; else { fail++; console.log('FAIL:', n); } };
-const names = ['ownerSummaryDay', 'ownerSummaryNiceDate', 'ownerSummaryPrevMonth', 'ownerSummaryMonthLabel', 'ownerSummaryCollect', 'ownerSummaryHtml', 'ownerSummaryScrub', 'ownerSummaryBuildDraft', 'ownerSummaryOn', 'isHiddenBidCopy', 'woJobLabel', '_escHtml', 'schedErrText', 'ownerSummaryView'];
+const names = ['ownerSummaryDay', 'ownerSummaryNiceDate', 'ownerSummaryPrevMonth', 'ownerSummaryMonthLabel', 'ownerSummaryCollect', 'ownerSummaryHtml', 'ownerSummaryScrub', 'ownerSummaryBuildDraft', 'ownerSummaryOn', 'isHiddenBidCopy', 'woHiddenFromOwner', 'woJobLabel', '_escHtml', 'schedErrText', 'ownerSummaryView'];
 const asyncNames = ['ownerSummaryTabRows', 'ownerSummaryAddVerified', 'ownerSummaryBuild', 'ownerSummaryList', 'ownerSummaryRowOrError', 'ownerSummarySave', 'ownerSummarySkip', 'ownerSummaryTestSend', 'ownerSummarySend'];
 const consts = ["const OWNER_SUMMARY_TAB = 'Owner_Summaries';", src.match(/const OWNER_SUMMARY_COLS = [^;]*;/)[0], "const OWNER_SUMMARY_SLICE = 20;", "const OWNER_SUMMARY_PORTAL_URL = 'https://ridge-co.github.io/RidgeCo/owner.html';",
   src.slice(src.indexOf('const OWNER_SUMMARY_STATUS_WORDS'), src.indexOf('// PURE.', src.indexOf('const OWNER_SUMMARY_STATUS_WORDS')))];
