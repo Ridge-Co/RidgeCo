@@ -20233,7 +20233,25 @@ async function drivePropertyFolder(env, token, propsRoot, o) {
   o = o || {};
   const fb = String(o.fallbackAddr || 'Unknown Property').trim() || 'Unknown Property';
   let prop = null, why = '';
-  try {
+  // Queue #388: trash.html sends wo_id 'TRASH-<Trash_Properties id>'. Trash properties are a separate list with no link to Properties, so the WO
+  // lookup below can never find them. Their folder is the one named by the sheet's Trash_Properties.Label (what these uploads have always used).
+  const trashM = /^TRASH-(.+)$/.exec(String(o.woId || '').trim());
+  if (trashM) {
+    let label = '';
+    try {
+      const [tps] = await fetchTabs(env, ['Trash_Properties']);
+      const tp = (tps || []).find(r => String(r.ID) === trashM[1] && r.Active !== 'FALSE');
+      label = tp ? String(tp.Label || '').trim() : '';
+      if (!label) why = 'trash property ' + trashM[1] + (tp ? ' has no label' : ' is not on the Trash_Properties tab');
+    } catch (e) { why = 'trash lookup failed: ' + String((e && e.message) || e).slice(0, 120); }
+    if (label) {
+      let tf = await findDriveFolder(token, label, propsRoot, propsRoot);
+      if (!tf && fb !== label && fb !== 'Unknown Property') tf = await findDriveFolder(token, fb, propsRoot, propsRoot);
+      if (!tf) tf = await createDriveFolder(token, label, propsRoot);
+      return tf && tf.id ? Object.assign({}, tf, { source: 'trash' }) : tf;
+    }
+  }
+  if (!trashM) try {
     const [wos, props] = await fetchTabs(env, ['Work_Orders', 'Properties']);
     let pid = String(o.propertyId || '').trim();
     if (!pid && o.woId) { const wo = findWO(wos, o.woId); if (wo) pid = String(wo.Property_ID || '').trim(); }
