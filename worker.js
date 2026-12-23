@@ -20864,7 +20864,7 @@ function propertyMergedLeftovers({ headersByTab, rowsByTab }) {
   for (const t of refs.targets) {
     const tr = rowsByTab[t.tab] || [], th = tr[0] || [], ci = th.indexOf(t.col); if (ci < 0) continue;
     const idCol = t.tab === 'Work_Orders' ? (th.indexOf('WO_ID') >= 0 ? th.indexOf('WO_ID') : th.indexOf('ID')) : th.indexOf('ID');
-    const tplCol = th.indexOf('Recurring_Template_ID'), dueCol = th.indexOf('Recurring_Due'), stCol = th.indexOf('Status');
+    const [tplCol, dueCol, stCol] = ['Recurring_Template_ID', 'Recurring_Due', 'Status'].map(h => th.indexOf(h));
     const crCol = CREATED_COLS.map(c => th.indexOf(c)).find(i => i >= 0);
     for (let r = 1; r < tr.length; r++) {
       const v = String(tr[r][ci] == null ? '' : tr[r][ci]).trim(); if (!v) continue;
