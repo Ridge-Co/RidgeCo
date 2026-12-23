@@ -2,9 +2,9 @@
  "pr": "824",
  "head_ref": "fix/queue-386-selftest-pin-reason",
  "base_ref": "main",
- "base_sha": "e9b1ec1f70d3a048757ab21789a62fa8975f477c",
- "head_sha": "061710ccf506f80bd2fd18ee21829bc3792e0f3b",
- "merge_base": "e9b1ec1f70d3a048757ab21789a62fa8975f477c",
+ "base_sha": "4a55f4237d368887ae3436360e1832c34f7a1858",
+ "head_sha": "f0d2e1f166200ae08db92b8f8b4b6a575e32c8f0",
+ "merge_base": "4a55f4237d368887ae3436360e1832c34f7a1858",
  "files": [
   {
    "path": "context/notes/20261222-queue-386-selftest-pin-reason.md",
@@ -41,8 +41,8 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
-   "number": 823,
-   "head_sha": "ecd5d2216a2755c0d52cd244b755feaa704d9c31",
+   "number": 825,
+   "head_sha": "fefbf15f9f7719407c043e9d8e9eb8262ca26793",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -58,5 +58,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-23T03:41:55.524Z"
+ "built_at": "2026-12-23T16:27:58.498Z"
 }
