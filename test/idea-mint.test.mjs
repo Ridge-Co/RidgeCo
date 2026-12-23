@@ -26,7 +26,7 @@ function load(extra) {
     opsQueueScoutSubmit: async () => ({ json: async () => ({ ok: true, queued: 5 }) }),
     fetch: async () => ({ ok: true, text: async () => JSON.stringify({ items: [] }) }),
   }, extra || {});
-  return new Function(...Object.keys(stubs), failTrimSrc + simSrc + mintSrc + '\nreturn { ideaMintWeekKey, ideaMintFixCandidates, ideaMintAdoptCandidates, ideaMintPlan, ideaMintParseBuildOn, ideaMintRun, ideaMintReviewLine, schedRunIdeaMint };')(...Object.values(stubs));
+  return new Function(...Object.keys(stubs), failTrimSrc + simSrc + mintSrc + '\nreturn { ideaMintTags, ideaMintWeekKey, ideaMintFixCandidates, ideaMintAdoptCandidates, ideaMintPlan, ideaMintParseBuildOn, ideaMintRun, ideaMintReviewLine, schedRunIdeaMint };')(...Object.values(stubs));
 }
 const L = load();
 
@@ -98,6 +98,21 @@ function world(o) {
 let w = world(); let r = await w.L.ideaMintRun(w.env, { nowMs: NOW });
 t('run: files exactly 5 through ONE submit call with trigger idea_mint', r.ok && r.filed.length === 5 && w.filed.items.length === 5 && w.filed.trigger === 'idea_mint', r);
 t('run: items carry no status field (the submit path forces proposed)', w.filed.items.every(i => !('status' in i) && !('Status' in i)));
+t('run: every item carries a business and impact group from the fixed lists (Build Queue v4)', w.filed.items.every(i => ['RidgeCo Hub', 'Your AI System'].includes(i.business) && ['Safety & Fixes', 'Saves You Time', 'Operations'].includes(i.impact_area)), w.filed.items.map(i => [i.tag, i.business, i.impact_area]));
+{
+  const T = load().ideaMintTags;
+  t('tags: a Hub fix is RidgeCo Hub / Safety & Fixes', JSON.stringify(T({ tag: 'fix', problem: 'Seen 3 time(s). System hub. Severity P1.' })) === JSON.stringify({ business: 'RidgeCo Hub', impact_area: 'Safety & Fixes' }));
+  t('tags: a home-PC fix is Your AI System / Safety & Fixes', T({ tag: 'fix', problem: 'Seen 1 time(s). System home-pc. Severity P2.' }).business === 'Your AI System');
+  t('tags: a fix with no system named stays with the Hub', T({ tag: 'fix', problem: 'Seen 1 time(s).' }).business === 'RidgeCo Hub');
+  t('tags: an adoption saves time in the AI system', T({ tag: 'adopt' }).impact_area === 'Saves You Time' && T({ tag: 'adopt' }).business === 'Your AI System');
+  // Once Build Queue v4 (#807) is in, the names must be on its fixed lists, or the queue would refuse the whole weekly submit.
+  const lists = ['QUEUE_BUSINESSES', 'QUEUE_IMPACT_AREAS'].map(n => { const m = wsrc.match(new RegExp('const ' + n + ' = (\\[[^\\]]*\\])')); return m ? JSON.parse(m[1].replace(/'/g, '"')) : null; });
+  if (lists[0] && lists[1]) {
+    const all = [T({ tag: 'fix', problem: 'System hub.' }), T({ tag: 'fix', problem: 'System home-pc.' }), T({ tag: 'adopt' }), T({ tag: 'build-on' })];
+    t('tags: every name is on the queue\'s fixed lists', all.every(x => lists[0].includes(x.business) && lists[1].includes(x.impact_area)), lists);
+  }
+  t('tags: a build-on is Hub operations', T({ tag: 'build-on' }).business === 'RidgeCo Hub' && T({ tag: 'build-on' }).impact_area === 'Operations');
+}
 t('run: one AI call, REASON tier job type idea_mint_buildon', w.ai === 1);
 t('run: records a telemetry row for the week', w.telemetry.some(x => x.Job_Type === 'idea_mint' && x.Success === 'TRUE'));
 w = world({ reviewLog: [['1', iso(NOW - 3600000), '', '', '', '', '', '', '', 'Idea mint 2026-W50: 5 new proposals filed', '[]', 'idea_mint', 'no']] }); r = await w.L.ideaMintRun(w.env, { nowMs: NOW });

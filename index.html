@@ -841,6 +841,7 @@ window.addEventListener('pageshow', function(e){
     <div id="asset-outlook-summary" style="color:var(--muted);font-size:13px;margin-bottom:8px"></div>
     <div id="asset-outlook-warnings"></div>
     <div id="asset-outlook-body"><div class="loading"><span class="spinner"></span>Loading...</div></div>
+    <div id="plate-review"></div>
     <details style="margin-top:16px;max-width:780px">
       <summary style="min-height:44px;display:flex;align-items:center;cursor:pointer;font-size:17px;font-weight:600">Expected life numbers (yours to change)</summary>
       <div style="color:var(--muted);font-size:13px;margin-bottom:8px">These start as round numbers. Change them to match your rentals. The first number is when replacement could start, the second is when it should be done. Clear both boxes to go back to the starting value.</div>
@@ -2643,6 +2644,7 @@ function showPage(name, btn) {
   if (name === 'vendor-performance') { loadVendorPerformance(); }
   if (name === 'vendor-onboarding') { loadVendorOnboardingGaps(); }
   if (name === 'asset-outlook') { assetOutlookLoad(); }
+  if (name === 'asset-outlook' && window.plateReviewLoad) plateReviewLoad();   // Dec 21 2026: Plates to review
   if (name === 'messaging') { loadMessagingPage(); }
 }
 
@@ -4480,17 +4482,21 @@ function openTenantSafetyScreen() {
 function checklistFromText(text, existingJson){
   var items = (text||'').split('\n').map(function(l){return l.trim();}).filter(function(l){return l.length;});
   if(!items.length) return '';
-  var prev=[]; try{ prev=JSON.parse(existingJson||'[]')||[]; }catch(e){}
+  var prev=[]; try{ prev=JSON.parse(existingJson||'[]')||[]; }catch(e){ prev=[]; }   // silent-ok: every line is then sent as new and the Worker still merges by its text
+  var used={};
   return JSON.stringify(items.map(function(t){
-    var m=prev.find(function(p){return (p.t||'')===t;});
-    return m?{t:t,done:!!m.done,code:m.code||'',why:m.why||''}:{t:t,done:false,code:'',why:''};
+    // Each earlier line is used once, so two items with the same words keep their own state. Every key on the line is kept (Dec 21 2026).
+    var n=prev.findIndex(function(p,i){return !used[i] && (p.t||'')===t;});
+    if(n===-1) return {t:t,done:false,code:'',why:''};
+    used[n]=true; var m=prev[n];
+    return Object.assign({},m,{t:t,done:!!m.done,code:m.code||'',why:m.why||''});
   }));
 }
 // Read-only checklist progress for the Hub WO detail (so Brett sees what the vendor did).
 function hubChecklistHtml(wo){
   var items=[]; try{ items=JSON.parse((wo&&wo.Checklist)||'[]')||[]; }catch(e){ return ''; }
   if(!items.length) return '';
-  var CODES={na:'Not applicable',separate:'Separate WO',estimate:'Needs estimate',access:'Couldn’t access',parts:'Needs parts'};
+  var CODES={na:'Not applicable',separate:'Separate WO',estimate:'Needs estimate',access:'Couldn’t access',parts:'Needs parts',time:'Ran out of time',other:'Other'};
   var done=items.filter(function(i){return i.done;}).length;
   var rows=items.map(function(it){
     var mark=it.done?'<span style="color:var(--accent2);font-size:18px;font-weight:bold;line-height:1">✓</span>':(it.code?'<span style="color:var(--warn);font-size:18px;line-height:1">●</span>':'<span style="color:var(--muted);font-size:18px;line-height:1">○</span>');
@@ -4508,13 +4514,14 @@ function markChecklistAllResolved(woId){
   if(!w){ toast('Work order not found — reload and try again','error'); return; }
   var items=[]; try{ items=JSON.parse(w.Checklist||'[]')||[]; }catch(e){ items=[]; }
   var n=0;
-  items.forEach(function(it){ if(!it.done && !it.code){ it.done=true; it.code=''; it.why=''; n++; } });
+  items.forEach(function(it){ if(!it.done && !it.code) n++; });
   if(!n){ toast('Nothing to mark — every item is already resolved or has a reason','info'); return; }
   var btn=document.getElementById('cl-markall-btn'); if(btn){ btn.disabled=true; btn.textContent='Saving…'; }
-  var val=JSON.stringify(items);
-  api('POST','/wo/checklist',{wo_id:woId, checklist:val, updated_by:'Admin', updated_by_role:'admin', note:'Mark all resolved ('+n+' items)'}).then(function(res){
+  var sentList=JSON.stringify(items.map(function(it){ return (!it.done && !it.code) ? Object.assign({},it,{done:true,why:''}) : it; }));   // used by a Worker that is not updated yet
+  api('POST','/wo/checklist',{wo_id:woId, mode:'resolve_open', checklist:sentList, updated_by:'Admin', updated_by_role:'admin', note:'Mark all resolved ('+n+' items)'}).then(function(res){
     if(!res || res.error || !res.success){ throw new Error((res&&res.error)||'Checklist was not saved'); }
-    w.Checklist=val;
+    w.Checklist=typeof res.checklist==='string'?res.checklist:sentList;
+    if((res.warnings||[]).length) toast(res.warnings.join(' '),'info',12000);
     toast(n+' checklist item'+(n===1?'':'s')+' marked resolved','success');
     openWODetail(woId);
   }).catch(function(e){ logError('Mark all resolved',e.message); toast('Error: '+e.message,'error'); if(btn){ btn.disabled=false; btn.textContent='Mark all resolved'; } });
@@ -6683,6 +6690,7 @@ function openEditWOModal(woId) {
   }, 30);
   document.getElementById('ewo-notes').value = wo.Notes||'';
   var ewoCl = document.getElementById('ewo-checklist'); if (ewoCl) ewoCl.value = checklistToText(wo.Checklist||'');
+  window._ewoChecklistBase = wo.Checklist||'';   // the list as it was when this window opened; the Worker merges against it
   var ewoClQ = document.getElementById('ewo-checklist-quick'); if (ewoClQ) ewoClQ.value = '';
   var ewoRoom = document.getElementById('ewo-room'); if (ewoRoom) ewoRoom.value = wo.Room||'';
   document.getElementById('ewo-owner-ref').value = wo.Owner_WO_Ref||'';
@@ -6747,14 +6755,18 @@ function submitEditWO() {
   var newTenant = document.getElementById('ewo-tenant-id').value;
   if (newTenant) fields.Tenant_ID = newTenant;
   var _woPrev = safeArray(state.workorders).find(function(w){return w.ID===woId;}) || {};
-  var checklistVal = checklistFromText((document.getElementById('ewo-checklist')||{value:''}).value, _woPrev.Checklist||'');
+  var _ewoBase = window._ewoChecklistBase !== undefined ? window._ewoChecklistBase : (_woPrev.Checklist||'');
+  var checklistVal = checklistFromText((document.getElementById('ewo-checklist')||{value:''}).value, _ewoBase);
   api('POST','/wo/admin-update',{wo_id:woId, fields:fields, admin_name:'Admin'}).then(function(res){
     if(res && res.error){ throw new Error(res.error); }
     // Save the checklist through its own endpoint (ensures the column exists, preserves vendor progress)
-    return api('POST','/wo/checklist',{wo_id:woId, checklist:checklistVal, updated_by:'Admin', updated_by_role:'admin'});
+    return api('POST','/wo/checklist',{wo_id:woId, mode:'structure', checklist:checklistVal, base_checklist:_ewoBase, updated_by:'Admin', updated_by_role:'admin'});
   }).then(function(res2){
     if(res2 && res2.error){ throw new Error(res2.error); }
     toast('Work order updated','success');closeModal('modal-edit-wo');loadAll();
+    var lost=(res2&&res2.dropped_progress)||[], notes=(res2&&res2.warnings)||[];
+    if(lost.length) toast(lost.length+' checklist item'+(lost.length===1?'':'s')+' the vendor had already worked on '+(lost.length===1?'was':'were')+' removed or reworded: '+lost.map(function(x){return x.t;}).join('; '),'error',15000);
+    if(notes.length) toast('Checklist: '+notes.join(' '),'info',12000);
   }).catch(function(e){logError('Edit WO',e.message);toast('Error: '+e.message,'error');});
 }
 
@@ -7471,11 +7483,11 @@ function submitAdminSched(modalId) {
     }).catch(function(){ document.getElementById(modalId+'-save').disabled=false; });
 }
 
-function toast(msg,type){
+function toast(msg,type,ms){
   type=type||'info';
   var el=document.createElement('div'); el.className='toast '+type; el.textContent=msg;
   document.getElementById('toast-container').appendChild(el);
-  setTimeout(function(){el.remove();},4000);
+  setTimeout(function(){el.remove();},ms||4000);
 }
 
 // ── Error Log ────────────────────────────────────────────────
@@ -11097,6 +11109,20 @@ function invPickBill(k, billId) {
   loadVendorBillForInvoice(k);   // resets the time picks when the bill actually changes
 }
 
+// Dec 20 2026 (Brett, WO-1308 Oscar Padilla): once per job per page load, ask the Worker to save any vendor Spanish on this job's
+// unsent bills and time entries as [ES]/[EN] (English costs nothing). When something was translated the bill and time sections
+// reload so Brett reads English (original underneath) and the memo box composes English. A miss is said out loud; the invoice
+// preview tries again and warns. Asked once per job per page load (a miss does not re-ask on every refresh).
+var _invEnDone = {};
+function invEnsureEnglish(k, woId) {
+  if (!woId || _invEnDone[woId]) return;
+  _invEnDone[woId] = true;
+  api('POST', '/invoice-text/english', { wo_id: woId }).then(function(r) {
+    if (r && r.translated > 0) { loadVendorBillForInvoice(k); loadInvoiceTime(k); }
+    if (!r || r.error || r.failed) { toast('Vendor text on ' + woId + ' is still in Spanish: ' + ((r && r.error) || 'the translation did not answer') + ' The invoice preview will try again.', 'error'); }
+  }).catch(function(e) { toast('Could not translate the vendor\'s Spanish on ' + woId + ' (' + String((e && e.message) || e).slice(0, 80) + '). The invoice preview will try again.', 'error'); });
+}
+
 function loadVendorBillForInvoice(k) {
   var woId = _invWO[k] || k;
   var el = document.getElementById('inv-vendor-breakdown-' + k);
@@ -11106,6 +11132,7 @@ function loadVendorBillForInvoice(k) {
       el.innerHTML = '<div style="color:var(--danger);font-size:12px">Could not read the vendor bills for this job: ' + esc((bills && bills.error) || 'unexpected answer') + ' <button type="button" class="btn small" onclick="loadVendorBillForInvoice(\'' + esc(k) + '\')">Retry</button></div>';
       return;
     }
+    invEnsureEnglish(k, woId);   // Dec 20 2026 (WO-1308): vendor Spanish on this job is saved in English before Brett prices it
     // Whatever the answer, it's now known — the time section stays quiet until it is.
     _invBillLoaded[woId] = true;
     setTimeout(function() { hubTimeRenderNextStep(woId); }, 0);
@@ -11356,8 +11383,15 @@ function invComposeMemo(billId, timeEntries, billObj, wo) {
     var d = (isHub ? (e.Start_DateTime || '') : (e.Start_DateTime || e.Created_Date || '')).split('T')[0];
     return d ? (d + ' — ' + inv) : inv;
   }
+  // Dec 20 2026 (WO-1308): mirrors worker.js buildLaborDescription — a visit whose own words ([ES] half) are a whole line of the
+  // bill's own words is already in the bill's description, so it is not repeated.
+  var ownW = function(s) { var t = String(s == null ? '' : s), m = t.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1] : t; };
+  var normT = function(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); };
+  var billLines = {};
+  String(ownW(billObj && billObj.Invoice_Description)).split(/\r?\n/).forEach(function(l) { if (normT(l)) billLines[normT(l)] = 1; });
   safeArray(timeEntries).filter(function(e) {
-    return e && e.Active !== 'FALSE' && String(e.Billed_Bill_ID || '') === billIdStr && entryText(e);
+    return e && e.Active !== 'FALSE' && String(e.Billed_Bill_ID || '') === billIdStr && entryText(e)
+      && !(billDesc && billLines[normT(ownW(e.Invoice_Description))]);
   }).sort(function(a, b) {
     return new Date(a.Start_DateTime || a.Created_Date || 0) - new Date(b.Start_DateTime || b.Created_Date || 0);
   }).forEach(function(e) { parts.push(entryText(e)); });
@@ -12809,7 +12843,7 @@ function renderHubTimeSection(woId, entries, holder) {
     var type  = esc(e.Entry_Type || '');
     var dur   = minToStr(e.Duration_Minutes);
     var note  = esc(e.Notes || '');
-    var invDesc = esc(e.Invoice_Description || '');
+    var invDesc = renderVendorText(e.Invoice_Description || '');   // Dec 20 2026: vendor Spanish shows as English with the original under it
     // "BILLABLE" only ever meant "allowed to be charged", never "will be". Once the hours
     // are inside a bill they say so, because that is the answer to "did logging this do
     // anything" — and until then, saying BILLABLE alone is what made it look like it had.
@@ -13140,9 +13174,19 @@ function warrantyBannerHtml(stateName, data, woId) {
   return '<div role="status" style="background:#fdf2e2;border:1px solid var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:14px;color:#8a4b00;line-height:1.4">' +
     '<div style="font-weight:700">May be under warranty</div>' + lines + '<div style="margin-top:6px">Verify before a paid repair.</div></div>';
 }
+// Dec 21 2026 (plate reader): mounts the "Appliance plates" card (plate-reader.js) under the warranty notice. Kept out of openWODetail on purpose.
+function plateSlotMount(anchor, woId) {
+  try {
+    var ps = document.getElementById('plate-slot');
+    if (!ps) { ps = document.createElement('div'); ps.id = 'plate-slot'; anchor.parentNode.insertBefore(ps, anchor.nextSibling); }
+    if (window.plateSlotLoad) plateSlotLoad(woId);
+    else { ps.innerHTML = '<div role="alert" style="color:var(--danger);font-size:13px;margin-bottom:12px">The appliance plates card did not load (plate-reader.js). Reload the page.</div>'; hubReportFailure('plate_reader_script', 'plate-reader.js did not load'); }
+  } catch (eP) { hubReportFailure('plate_slot', String((eP && eP.message) || eP)); }
+}
 function loadWarrantyBanner(woId, isRetry) {
   var slot = document.getElementById('warranty-slot');
   if (!slot) return;
+  if (!isRetry) plateSlotMount(slot, woId);   // Dec 21 2026: the "Appliance plates" card sits right under the warranty notice
   slot.setAttribute('data-wo', String(woId));
   slot.innerHTML = warrantyBannerHtml('loading', {}, woId);
   var stale = function () { return slot.getAttribute('data-wo') !== String(woId) || !document.body.contains(slot); };   // another WO was opened meanwhile
@@ -20862,5 +20906,6 @@ function submitScheduleMoveOut() {
 })();
 </script>
 <script src="rc-draft.js" defer></script>
+<script src="plate-reader.js" defer></script>
 </body>
 </html>

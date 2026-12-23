@@ -637,6 +637,14 @@ function gateFixHtml(r){
   if (/\bGlobal OFF/.test(g)) h += ' (texting is switched OFF Hub-wide)';
   return h;
 }
+// Queue #225 (push first): a SENT row says how it went. Blank Channel = an old row or a switch-off send = a text. A value this page does not know says so, never blank.
+function channelLabel(r){
+  if (r.Status !== 'sent') return '';
+  var c = String(r.Channel || '').toLowerCase().trim();
+  if (c === 'push') return 'Push (free)';
+  if (c === '' || c === 'sms' || c === 'text') return /push/i.test(String(r.Gate_Snapshot || '')) ? 'Push not delivered, sent by text' : 'Text';
+  return 'channel unknown';
+}
 function rowHtml(r){
   var st = r._st || '';
   var badgeCls = STATUSES.indexOf(st) >= 0 ? st : 'unknown';
@@ -660,6 +668,7 @@ function rowHtml(r){
     englishHtml(r) + showEn +
     (r.Status === 'pending' && r.Gate_Snapshot ? '<div class="row-gate">Not sent — ' + esc(r.Gate_Snapshot) + gateFixHtml(r) + '</div>' : '') +
     (r.Status === 'sent' ? '<div class="row-meta">Sent ' + dateLabel(r.Sent_Date) + ' → ' + esc(r.Delivered_To || '') + '</div>' : '') +
+    (channelLabel(r) ? '<div class="row-meta row-channel">' + esc(channelLabel(r)) + '</div>' : '') +
     '<div class="row-meta" title="' + esc(r.Created_Date || '') + '">Queued ' + dateLabel(r.Created_Date) + '</div>' +
     (!bulkMode && canAct ? '<div class="row-actions">' +
       '<button class="btn small go" data-id="' + idA + '" onclick="releaseOne(this.dataset.id)">Send</button>' +

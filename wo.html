@@ -555,15 +555,16 @@ function renderPhotos(){
 // Every item must be checked off, or given a reason, before the job can be marked Complete or a bill
 // submitted. The Worker enforces the same rule; this just says so up front, in the vendor's language.
 var CL=[];
-var CL_REASONS=[['na','Not applicable'],['separate','Save for separate work order'],['estimate','Needs an estimate first'],['access',"Couldn't access / blocked"],['parts','Needs parts / materials']];
-function clLoad(wo){ try{ CL=JSON.parse(wo.Checklist||'[]')||[]; }catch(e){ CL=[]; } if(!Array.isArray(CL)) CL=[]; }
+var CL_REASONS=[['na','Not applicable'],['separate','Save for separate work order'],['estimate','Needs an estimate first'],['access',"Couldn't access / blocked"],['parts','Needs parts / materials'],['time','Ran out of time'],['other','Other (write a note)']];
+var CL_BASE='';   // what this page loaded; only lines changed from it are sent (Dec 21 2026)
+function clLoad(wo){ CL_BASE=wo.Checklist||''; try{ CL=JSON.parse(wo.Checklist||'[]')||[]; }catch(e){ CL=[]; } if(!Array.isArray(CL)) CL=[]; }
 function clOpenCount(){ return CL.filter(function(it){ return !it.done && !it.code; }).length; }
 function clBlockMsg(n,action){
   var inv=(action==='invoice');
-  if(LANG==='es') return 'Todavía no puede '+(inv?'enviar una factura':'marcar este trabajo como completo')+': '+n+' elemento'+(n===1?'':'s')+' de la lista de verificación '+(n===1?'no está marcado':'no están marcados')+'. Marque cada uno como completado, o elija un motivo (no aplica, orden de trabajo aparte, necesita presupuesto, no pude acceder, necesita materiales) para los que no pudo hacer.';
-  return "You can't "+(inv?'submit an invoice':'mark this job complete')+' yet: '+n+' checklist item'+(n===1?' is':'s are')+" not checked off. Check each one off as complete, or pick a reason (not applicable, separate work order, needs estimate, couldn't access, needs parts) for any you couldn't do.";
+  if(LANG==='es') return 'Todavía no puede '+(inv?'enviar una factura':'marcar este trabajo como completo')+': '+n+' elemento'+(n===1?'':'s')+' de la lista de verificación '+(n===1?'no está marcado':'no están marcados')+'. Marque cada uno como completado, o elija un motivo (no aplica, orden de trabajo aparte, necesita presupuesto, no pude acceder, necesita materiales, se acabó el tiempo, otro) para los que no pudo hacer.';
+  return "You can't "+(inv?'submit an invoice':'mark this job complete')+' yet: '+n+' checklist item'+(n===1?' is':'s are')+" not checked off. Check each one off as complete, or pick a reason (not applicable, separate work order, needs estimate, couldn't access, needs parts, ran out of time, other) for any you couldn't do.";
 }
-var CL_ES={'Not applicable':'No aplica','Save for separate work order':'Guardar para una orden de trabajo aparte','Needs an estimate first':'Necesita un presupuesto primero',"Couldn't access / blocked":'No pude acceder / bloqueado','Needs parts / materials':'Necesita piezas / materiales','JOB CHECKLIST':'LISTA DE VERIFICACIÓN','Why not done? (pick one)':'¿Por qué no se hizo? (elija uno)','Add a note (optional)':'Agregue una nota (opcional)','Save checklist':'Guardar lista','Checklist saved ✓':'Lista guardada ✓','Could not save the checklist. Try again.':'No se pudo guardar la lista de verificación. Inténtelo de nuevo.','Check off each item as you finish. To complete the job or send a bill, every item must be checked, or marked with a reason if you could not do it.':'Marque cada elemento al terminar. Para completar el trabajo o enviar una factura, todos deben estar marcados, o tener un motivo si no pudo hacerlos.'};
+var CL_ES={'Ran out of time':'Se acabó el tiempo','Other (write a note)':'Otro (escriba una nota)','Write a note when you pick "Other".':'Escriba una nota cuando elija "Otro".','Ridge Co changed this list. Reload the page to see it.':'Ridge Co cambió esta lista. Recargue la página para verla.','Not applicable':'No aplica','Save for separate work order':'Guardar para una orden de trabajo aparte','Needs an estimate first':'Necesita un presupuesto primero',"Couldn't access / blocked":'No pude acceder / bloqueado','Needs parts / materials':'Necesita piezas / materiales','JOB CHECKLIST':'LISTA DE VERIFICACIÓN','Why not done? (pick one)':'¿Por qué no se hizo? (elija uno)','Add a note (optional)':'Agregue una nota (opcional)','Save checklist':'Guardar lista','Checklist saved ✓':'Lista guardada ✓','Could not save the checklist. Try again.':'No se pudo guardar la lista de verificación. Inténtelo de nuevo.','Check off each item as you finish. To complete the job or send a bill, every item must be checked, or marked with a reason if you could not do it.':'Marque cada elemento al terminar. Para completar el trabajo o enviar una factura, todos deben estar marcados, o tener un motivo si no pudo hacerlos.'};
 function clT(s){ return (LANG==='es' && CL_ES[s]!==undefined) ? CL_ES[s] : s; }
 function clRow(wo){
   clLoad(wo);
@@ -581,13 +582,52 @@ function clRow(wo){
 function clTick(i,on){ var lb=document.getElementById('cl-lbl-'+i); if(lb) lb.classList.toggle('on',!!on); CL[i].done=on; if(on){ CL[i].code=''; CL[i].why=''; } var r=document.getElementById('cl-r-'+i); if(r) r.style.display=on?'none':'block'; }
 function clReason(i,v){ CL[i].code=v; }
 function clWhy(i,v){ CL[i].why=v; }
+function clNth(list,it){ return list.filter(function(x){ return x.t===it.t; }).indexOf(it); }   // which one it is among lines with the same words
+// Ticks and reasons entered while a save was on its way are put onto the list the server sent back, so they are never lost.
+// Returns true when there were any (they still have to be saved).
+// Lines that were not sent (no note yet) or were refused also stay on screen: `held` lists their positions.
+function clCarryEdits(sent, screen, now, held) {
+  (held || []).forEach(function(i) { sent[i] = { why: '\u0000' }; });
+  var any = false, nth = function(list, i) { var n = 0; for (var k = 0; k < i; k++) if (list[k].t === list[i].t) n++; return n; };
+  screen.forEach(function(it, i) {
+    var s = sent[i] || {};
+    if (!!it.done === !!s.done && (it.code || '') === (s.code || '') && (it.why || '') === (s.why || '')) return;
+    // By words only when both lists have the same number of them; otherwise we can't tell which one it is.
+    var many = function(list) { return list.filter(function(x) { return x.t === it.t; }).length; }, same = many(screen) === many(now);
+    var k = nth(screen, i), hit = now.filter(function(x) { return it.id && x.id === it.id; })[0] || (same ? now.filter(function(x) { return x.t === it.t; })[k] : null);
+    if (hit) { hit.done = !!it.done; hit.code = it.code || ''; hit.why = it.why || ''; any = true; }
+  });
+  return any;
+}
+function clChanges(){
+  var base=[]; try{ base=JSON.parse(CL_BASE||'[]')||[]; }catch(e){ base=[]; }   // silent-ok: no base means every line is sent, which is safe
+  return CL.map(function(it,i){ return {it:it,i:i}; }).filter(function(p){ var it=p.it, b=base[p.i]||{}; return !!it.done!==!!b.done || (it.code||'')!==(b.code||'') || (it.why||'')!==(b.why||''); })
+    .map(function(p){ var it=p.it; return {i:p.i,id:it.id||'',t:it.t,n:clNth(CL,it),done:!!it.done,code:it.code||'',why:it.why||''}; });
+}
+function clOneLang(m){ var p=String(m||'').split(' / '); return p.length===2 ? (LANG==='es'?p[1]:p[0]) : String(m||''); }
 function clSave(){
-  var el=document.getElementById('cl-msg');
-  return post('/wo/shared/checklist',{st:VIEW,wo:WO,checklist:CL}).then(function(res){
-    var ok=!!(res&&res.success);
-    if(el){ el.textContent=ok?clT('Checklist saved ✓'):((res&&(res.error||res.message))||clT('Could not save the checklist. Try again.')); el.className='sheet-msg '+(ok?'ok':'bad'); }
-    return ok;
-  }).catch(function(){ if(el){ el.textContent=clT('Could not save the checklist. Try again.'); el.className='sheet-msg bad'; } return false; });
+  var say=function(txt,ok){ var el=document.getElementById('cl-msg'); if(el){ el.textContent=txt; el.className='sheet-msg '+(ok?'ok':'bad'); } };
+  var ch=clChanges();
+  var isBare=function(c){ return c.code==='other' && !c.why.trim(); }, bare=ch.some(isBare), needNote=clT('Write a note when you pick "Other".');
+  var held=ch.filter(isBare).map(function(c){ return c.i; });
+  ch=ch.filter(function(c){ return !isBare(c); });   // the rest still saves
+  if(bare && !ch.length){ say(needNote,false); return Promise.resolve(false); }
+  var sent=JSON.parse(JSON.stringify(CL));
+  return post('/wo/shared/checklist',{st:VIEW,wo:WO,mode:'progress',changes:ch,checklist:CL,base_checklist:CL_BASE}).then(function(res){
+    if(!(res&&res.success)){ say(clOneLang(res&&(res.error||res.message))||clT('Could not save the checklist. Try again.'),false); return false; }
+    if(typeof res.checklist!=='string'){ say(clT('Checklist saved ✓'),true); return true; }   // a Worker that is not updated yet only answers "saved"
+    var refused=res.refused||[], now=CL;
+    try{ now=JSON.parse(res.checklist||'[]')||[]; }catch(e){ now=CL; }   // silent-ok: the save worked; keep showing what is on screen
+    if(now.map(function(i){return i.t;}).join('\n')!==CL.map(function(i){return i.t;}).join('\n')){ say(clT('Ridge Co changed this list. Reload the page to see it.'),false); return false; }
+    ch.forEach(function(c){ if(refused.some(function(r){ return r.i===c.i; })) held.push(c.i); });
+    var more=clCarryEdits(sent,CL,now,held);
+    CL=now; CL_BASE=res.checklist;
+    if(bare){ say(needNote,false); return false; }
+    if(more && !refused.length) return clSave();   // something was ticked while this save was on its way: save that too
+    if(refused.length){ say(refused.map(function(r){ return r.t+': '+clOneLang(r.why); }).join(' '),false); return false; }
+    say(clOneLang((res.warnings||[])[0])||clT('Checklist saved ✓'),true);
+    return true;
+  }).catch(function(){ say(clT('Could not save the checklist. Try again.'),false); return false; });
 }
 
 // ── STATUS ────────────────────────────────────────────────────

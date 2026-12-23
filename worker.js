@@ -540,6 +540,7 @@ const _hubWorkerCore = {
             '/owner-by-pin',          // ownerByPin -> pinLookup: same PIN_Lockout write path as /tenant-by-pin
             '/vendor-by-pin',         // vendorByPin -> pinLookup: same PIN_Lockout write path as /tenant-by-pin
             '/owner-onboard/invites', // returns live single-use owner-onboarding invite links (tokens) — a read-only token must not be able to mint access
+            '/decision-inbox/cards',  // Build Queue v4 (Dec 21 2026): card text can name money, QuickBooks, people and logins; only Brett's page reads it
           ];
           const _prodRoOk = !!env.HUB_PROD_RO_TOKEN && _tok === env.HUB_PROD_RO_TOKEN && request.method === 'GET' && !HUB_PROD_RO_EXCLUDE_PATHS.includes(path);
           // Narrow WRITE-CAPABLE token for safe, allow-listed production writes (Sep 22 2026,
@@ -561,7 +562,7 @@ const _hubWorkerCore = {
           // Fully inert unless env.HUB_PROD_WRITE_TOKEN is set, so deploying this has zero effect
           // until the secret is set on both production maintenance-hub AND the gh-broker Worker
           // (Brett only — no session can set a Cloudflare secret).
-          const HUB_PROD_WRITE_PATHS = ['/admin/backfill-scope-wo-vendor', '/admin/ensure-receipts-payment-source', '/admin/gemini-context-update', '/admin/set-alert-flags', '/agent-write', '/admin/backfill-receipt-attachments', '/admin/backfill-approval-stage', '/portal-access/backfill', '/admin/fi-premier-repair', '/admin/fi-originals-bridge', '/admin/backfill-premier-wo', '/failure/update', '/ops-queue-stage', '/ops-queue/risk-check', '/receipt-recon/scan', '/tasks/agent/add', '/tasks/agent/update', '/tasks/agent/import-keep', '/tasks/agent/import-google-status'];
+          const HUB_PROD_WRITE_PATHS = ['/admin/backfill-scope-wo-vendor', '/admin/ensure-receipts-payment-source', '/admin/gemini-context-update', '/admin/set-alert-flags', '/agent-write', '/admin/backfill-receipt-attachments', '/admin/backfill-approval-stage', '/portal-access/backfill', '/admin/fi-premier-repair', '/admin/fi-originals-bridge', '/admin/backfill-premier-wo', '/failure/update', '/ops-queue-stage', '/ops-queue/risk-check', '/decision-inbox/mirror', '/receipt-recon/scan', '/tasks/agent/add', '/tasks/agent/update', '/tasks/agent/import-keep', '/tasks/agent/import-google-status'];
           const _prodWriteOk = !!env.HUB_PROD_WRITE_TOKEN && _tok === env.HUB_PROD_WRITE_TOKEN && request.method === 'POST' && HUB_PROD_WRITE_PATHS.includes(path);
           // Narrow QUICKBOOKS-QUERY-ONLY token (Sep 23 2026) — separate from HUB_PROD_WRITE_TOKEN
           // above on purpose: HUB_PROD_WRITE_TOKEN's own allow-list is explicitly barred from ever
@@ -748,7 +749,10 @@ const _hubWorkerCore = {
         if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
         if (path === '/assets/outlook')         return await assetRoute(env, 'outlook', () => assetOutlook(env, url));   // #162 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/warranty-check')  return await assetRoute(env, 'warranty-check', () => assetWarrantyCheck(env, url));   // #249 admin only (not in ROLE_SCOPES), read-only
-        if (path === '/assets/recalls')         return await assetRoute(env, 'recalls', () => recallList(env, url));   // #257 admin only (not in ROLE_SCOPES)
+        if (path === '/assets/recalls')         return await assetRoute(env, 'recalls', () => recallList(env, url));
+        if (path === '/plates/wo')              return await assetRoute(env, 'plates-wo', () => plateWoRoute(env, url));   // Dec 21 2026 admin only (not in ROLE_SCOPES), read-only
+        if (path === '/plates/review')          return await assetRoute(env, 'plates-review', () => plateReview(env));   // admin only, read-only
+        if (path === '/plates/decisions')       return await assetRoute(env, 'plates-decisions', () => plateDecisions(env));   // admin / read-only token: yes-no items for the Decision Inbox   // #257 admin only (not in ROLE_SCOPES)
         if (path === '/cluster-suggestions')    return await clusterSuggestions(env, url);
         if (path === '/qb/test')                return await qbTest(env);
         if (path === '/gmail/test')             return await gmailTest(env, url);
@@ -782,6 +786,8 @@ const _hubWorkerCore = {
         if (path === '/vendor-onboarding-status') return await vendorOnboardingStatus(env, url);
         if (path === '/vendor-onboarding-gaps') return await vendorOnboardingGaps(env);
         if (path === '/ops-queue')              return await opsQueueRead(env, url);
+        if (path === '/ops-queue/blockers')     return await queueBlockersGet(env);   // Build Queue v5: names, counts and Brett's reasons (no money, no PII); the idea searches read it
+        if (path === '/decision-inbox/cards')   return await diCardsRead(env);   // Build Queue v4: admin only (excluded from the prod read-only token)
         if (path === '/owner-summary/list')     return await ownerSummaryList(env, url);   // queue #122: admin only
         if (path === '/receipt-queue')          return await listReceiptQueue(env, url);
         if (path === '/receipt-recon/queue')    return await listReceiptReconQueue(env, url);
@@ -1003,7 +1009,7 @@ const _hubWorkerCore = {
         if (path === '/workorder/notes')          return await appendWONotes(env, body);
         if (path === '/wo-tenant/add')            return await addTenantToWO(env, body);
         if (path === '/wo-tenant/remove')         return await removeTenantFromWO(env, body);
-        if (path === '/time-entry/add')           return await addTimeEntry(env, body);
+        if (path === '/time-entry/add')           return await addTimeEntry(env, await invoiceTextEnglishOnWrite(env, path, body));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
         if (path === '/time-entry/delete')        return await updateRow(env, 'Time_Entries', body.id, { Active: 'FALSE' });
         if (path === '/time-entry/use-notes')     return await useTimeEntryNotes(env, body);
         if (path === '/receipt/add')              return await addReceipt(env, body);
@@ -1016,7 +1022,7 @@ const _hubWorkerCore = {
         if (path === '/assign')                   return await assignVendorWithDocCheck(env, body);
         if (path === '/status/preview')           return await woStatusPreview(env, body);          // ADMIN-ONLY (Nov 30 2026): which messages would this status change send? (sends nothing)
         if (path === '/status')                   return await callWithFailureAlert(env, 'wo_status', '/status', () => updateStatus(env, body));
-        if (path === '/wo/checklist')             return await saveChecklist(env, body);
+        if (path === '/wo/checklist')             return await saveChecklist(env, body, callerRole);
         if (path === '/wo/tenant-update-manual')  return await tenantManualUpdate(env, body);
         if (path === '/message/send-custom')      return await sendCustomMessage(env, body);
         if (path === '/cron/sweep')                return await cronSweep(env);
@@ -1113,6 +1119,7 @@ const _hubWorkerCore = {
         if (path === '/wo/triage-preview')        return await woTriagePreview(env, body);   // queue #142, admin only, writes nothing
         if (path === '/invoice/draft-summary')    return await invoiceDraftSummary(env, body);      // queue #266, admin only (in no ROLE_SCOPES list), writes nothing
         if (path === '/invoice/draft-summary/use') return await invoiceDraftSummaryUse(env, body);  // queue #266, admin only, saves Invoice_Description after a tap
+        if (path === '/invoice-text/english')     return await invoiceTextEnglishForWO(env, body);   // Dec 20 2026, admin only (in no ROLE_SCOPES list): vendor Spanish on an unsent job -> [ES]/[EN]
         if (path === '/wo/bid-group/unlink')      return await woBidGroupUnlink(env, body);
         if (path === '/wo/bid-group/cancel')      return await woBidGroupCancel(env, body);
         if (path === '/turnover/start')           return await startTurnoverManual(env, body);
@@ -1179,8 +1186,8 @@ const _hubWorkerCore = {
         if (path === '/log-attachment')           return await logAttachment(env, body);
         if (path === '/upload/intent')            return await uploadIntentRoute(env, body, callerRole, callerSessionId);   // Dec 2 2026: background photo uploads, Phase 1
         if (path === '/upload/attach')            return await uploadAttachRoute(env, body, callerRole, callerSessionId);
-        if (path === '/vendor-bill/add')          return await addVendorBill(env, body);
-        if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, body);     // vendor invoice v2: edit a sent invoice in place
+        if (path === '/vendor-bill/add')          return await addVendorBill(env, await invoiceTextEnglishOnWrite(env, path, body));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
+        if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, await invoiceTextEnglishOnWrite(env, path, body));     // vendor invoice v2: edit a sent invoice in place
         if (path === '/vendor-bill/withdraw')     return await invoiceV2Withdraw(env, body);    // vendor invoice v2: withdraw a declined invoice
         if (path === '/vendor-bill/review')       return await invoiceV2Review(env, body);      // ADMIN-ONLY (in no ROLE_SCOPES list): approve / decline a waiting invoice
         if (path === '/vendor-loan/add')          return await vendorLoanAdd(env, body);
@@ -1263,10 +1270,14 @@ const _hubWorkerCore = {
         if (path === '/ops-queue-prepare')        return await opsQueuePrepare(env, body);
         if (path === '/ops-queue-status')         return await opsQueueStatus(env, body);
         if (path === '/ops-queue-stage')          return await opsQueueStage(env, body, { actor: queueActorOf(env, request.headers.get('X-Auth-Token')) });
+        if (path === '/ops-queue/blockers')       return await queueBlockersWrite(env, body);   // Build Queue v5: the page only (admin secret)
+        if (path === '/decision-inbox/mirror')    return await diMirrorWrite(env, body);   // Build Queue v4: the hourly merge helper (HUB_PROD_WRITE_PATHS) or the admin secret
+        if (path === '/decision-inbox/answer')    return await diAnswerWrite(env, body);   // Build Queue v4: the page only (admin secret)
+        if (path === '/ops-queue/sync')           return await opsQueueSync(env, body, { ignoreSuppliedPrs: !!env.OPS_QUEUE_TOKEN && request.headers.get('X-Auth-Token') === env.OPS_QUEUE_TOKEN, orphans: true });   // Build Queue v4: the page's sync also files orphan PRs
         if (path === '/ops-queue/risk-check')     return await opsQueueRiskCheck(env, body);
         if (path === '/ops-queue/start-build')    return await opsQueueStartBuild(env, body);
         if (path === '/ops-queue/scout-submit')   return await opsQueueScoutSubmit(env, body);
-        if (path === '/ops-queue/sync')           return await opsQueueSync(env, body, { ignoreSuppliedPrs: !!env.OPS_QUEUE_TOKEN && request.headers.get('X-Auth-Token') === env.OPS_QUEUE_TOKEN });
+        if (path === '/ops-queue/gemini-import')  return await geminiScoutImport(env, body);   // queue #255: admin secret or the Scheduler_Token; files proposed rows only
         if (path === '/ops-review')               return await opsReviewRun(env, body);
         if (path === '/selftest')                 return await selftestRunEndpoint(env, body);
         if (path === '/invoice-review/approve')   return await approveInvoiceReview(env, body);
@@ -1340,6 +1351,7 @@ const _hubWorkerCore = {
         if (path === '/trash/mark-skipped')       return await trashMarkSkipped(env, body);
         if (path === '/trash/unmark-skipped')     return await trashUnmarkSkipped(env, body);
         if (path === '/delivery/add')             return await deliveryAdd(env, body);
+        if (path === '/admin/delivery-retire-non-appliance') return await deliveryRetireNonAppliance(env, body);   // Dec 20 2026: WORKER_SECRET only (NOT in HUB_PROD_WRITE_PATHS): it cancels calendar events and queued texts. Dry run unless dry_run === false.
         if (path === '/delivery/update')          return await deliveryUpdateSeeding(env, body);   // #264: same updateRow, plus a registry seed when Status becomes Delivered
         if (path === '/delivery/relay')           return await deliveryRelay(env, body);
         if (path === '/proposal/sign')            return await proposalSign(env, body);
@@ -1389,7 +1401,15 @@ const _hubWorkerCore = {
         if (path === '/assets/read-nameplate')    return await assetRoute(env, 'read-nameplate', () => assetReadNameplate(env, body));   // #145 admin only, proposes, writes nothing
         if (path === '/assets/save')              return await assetRoute(env, 'save', () => assetSave(env, body));   // #145 admin only, writes one row + read-back
         if (path === '/assets/seed-from-deliveries') return await assetRoute(env, 'seed-from-deliveries', () => assetSeedFromDeliveries(env, body));   // #264 admin only: back-fill + retry; preview_only writes nothing
-        if (path === '/assets/recall/status')     return await assetRoute(env, 'recall-status', () => recallSetStatus(env, body));   // #257 admin only, read back
+        if (path === '/assets/recall/status')     return await assetRoute(env, 'recall-status', () => recallSetStatus(env, body));
+        if (path === '/plates/read')              return await assetRoute(env, 'plates-read', () => plateReadRoute(env, body, _viaHubTestToken));   // Dec 21 2026 admin only; staging token: TEST- WO only
+        if (path === '/plates/drain')             return await assetRoute(env, 'plates-drain', () => plateDrain(env, body, _viaHubTestToken));   // scheduler job plate_read_drain + by hand
+        if (path === '/plates/review/save')       return await assetRoute(env, 'plates-review-save', () => plateReviewSave(env, body));
+        if (path === '/plates/review/dismiss')    return await assetRoute(env, 'plates-review-dismiss', () => plateReviewDismiss(env, body));
+        if (path === '/plates/review/replacement') return await assetRoute(env, 'plates-review-replacement', () => plateReviewReplacement(env, body));
+        if (path === '/plates/missing/dismiss')   return await assetRoute(env, 'plates-missing-dismiss', () => plateMissingDismiss(env, body));
+        if (path === '/plates/asset/deactivate')  return await assetRoute(env, 'plates-asset-deactivate', () => plateAssetDeactivate(env, body));
+        if (path === '/plates/backfill')          return await assetRoute(env, 'plates-backfill', () => plateBackfill(env, body));   // #257 admin only, read back
         if (path === '/fi/transcribe/json')       return await fiRoute(env, 'transcribe-json', () => fiTranscribeJson(env, body));
         if (path === '/fi/issue-types/save')      return await fiRoute(env, 'issue-types-save', () => fiTypesSave(env, body));
         if (path === '/fi/issue-types/touch')     return await fiRoute(env, 'issue-types-touch', () => fiTypesTouch(env, body));
@@ -1446,6 +1466,8 @@ const _hubWorkerCore = {
         if (path === '/str/admin/pending/send-now') return await strAdminPendingSendNow(env, body);
         if (path === '/str/admin/offer-now')       return await strAdminOfferNow(env, body);
         if (path === '/str/admin/alert/ack')       return await strAdminAlertAck(env, body);
+        if (path === '/str/admin/cancel-clean')    return await strAdminCancelClean(env, body);
+        if (path === '/str/admin/restore-clean')   return await strAdminRestoreClean(env, body);
         if (path === '/str/admin/cancel-decision') return await strAdminCancelDecision(env, body);
         if (path === '/str/admin/move-date')       return await strAdminMoveDate(env, body);
         if (path === '/str/admin/run')             return await strAdminRun(env, body);
@@ -2167,11 +2189,22 @@ async function tasksDailyStep(env) {
   if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
   return await tasksCall(env, '/tasks/_int/daily');
 }
+// queue #302: plain-English alarm text that says whether the Google bridge stopped running or runs but fails. Minutes and counts only (no list, task or error text).
+function tasksBridgeSilentMessage(d) {
+  const ran = d.bridge_ran_min_ago;
+  const head = 'The Tasks app has had no good Google Tasks sync for ' + d.minutes_silent + ' minutes. ';
+  const tail = ' No text is sent (standing rule R-1).';
+  if (ran == null || ran > 60) {
+    return head + 'The Google bridge ' + (ran == null ? 'has never reported' : 'last reported ' + ran + ' minutes ago') + ' (it may have stopped: check the tasks-sync Apps Script trigger).' + tail;
+  }
+  const errs = d.bridge_errors_unreadable ? 'errors it could not read' : (d.bridge_errors || 0) + ' error(s)';
+  return head + 'The bridge reported ' + ran + ' minutes ago with ' + errs + ' and ' + (d.pending_to_google || 0) + ' change(s) waiting (it runs but fails: open Settings > Sync health in the Tasks app).' + tail;
+}
 async function tasksWatchStep(env) {
   if (!tasksStub(env)) return { skipped: 'no TASKS_STORE binding on this Worker (the Tasks page itself reports that)' };
   const d = await tasksCall(env, '/tasks/_int/watch');
   if (d && d.alarm) {
-    const r = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_google_bridge_silent', ref: 'tasks_bridge', severity: 'P1', message: 'The Tasks app has had no good Google Tasks sync for ' + d.minutes_silent + ' minutes. Check Settings > Sync health in the Tasks app, and the tasks-sync Apps Script trigger. No text is sent (standing rule R-1).' });
+    const r = await reportFailure(env, { system: 'hub', source: 'worker', where: 'tasks_google_bridge_silent', ref: 'tasks_bridge', severity: 'P1', message: tasksBridgeSilentMessage(d) });
     if (r && r.ok === false) throw new Error('could not write the Tasks bridge failure row: ' + String(r.error || '').slice(0, 160));
   }
   if (d && d.nig_alarm) {   // Dec 8 2026: tasks sitting in a Google-synced list that never reached Google for 60+ minutes. A count only: no list name, no task text.
@@ -4085,7 +4118,8 @@ async function vendorWriteScopeDenied(env, path, body, vendorId) {
     const _lk = helperWriteLockReason(_wwo, sid);
     if (_lk) return await vendorWriteDeny(env, path, sid, 403, HELPER_LOCKED_MSG, `helper write locked (${_lk}) wo=${woId.slice(0, 40)}`, { code: 'helper_locked', reason: _lk });
     if (path === '/wo/checklist') {
-      const _m = helperChecklistMerge(_wwo.Checklist, b.checklist);
+      // A 'progress' save lists only the lines the helper changed; saveChecklist itself refuses anything but ticks and reasons for a vendor.
+      const _m = b.mode === 'progress' ? { ok: true, value: undefined } : helperChecklistMerge(_wwo.Checklist, b.checklist);
       if (!_m.ok) return await vendorWriteDeny(env, path, sid, 403, 'You can tick checklist items, but not add, change or remove them. Nothing was saved. / Puede marcar los puntos de la lista, pero no agregarlos, cambiarlos ni quitarlos. No se guardó nada.', `helper checklist edit refused: ${_m.why} wo=${woId.slice(0, 40)}`, { code: 'helper_checklist_edit' });
       b.checklist = _m.value;
       b.updated_by = 'helper vendor ' + sid;
@@ -11591,7 +11625,7 @@ async function createWorkOrder(env, body) {
     if (existingNums.length > 0) nextWONum = Math.max(...existingNums) + 1;
   }
   let woId = `WO-${nextWONum}`; const now = new Date().toISOString();
-  const newRow = headers.map(h => ({ ID: woId, Property_ID: body.property_id||'', Unit_ID: body.unit_id||'', Tenant_ID: body.tenant_id||'', Vendor_ID: '', Type: body.type||'manual', Trade: body.trade||'', Description: body.description||'', Priority: body.priority||'normal', Status: 'New', Scheduled_Date: '', Scheduled_Window: '', Completed_Date: '', Invoice_ID: '', Owner_WO_Ref: body.owner_wo_ref||'', WO_Contact_Name: body.wo_contact_name||'', WO_Contact_Phone: body.wo_contact_phone||'', Tenant_Visible: body.tenant_visible !== false && body.tenant_visible !== 'FALSE' ? 'TRUE' : 'FALSE', Tenant_Notify_Created: body.tenant_notify_created !== false && body.tenant_notify_created !== 'FALSE' ? 'TRUE' : 'FALSE', Tenant_Notify_Updates: body.tenant_notify_updates !== false && body.tenant_notify_updates !== 'FALSE' ? 'TRUE' : 'FALSE', Vendor_SMS_Sent: 'FALSE', Tenant_SMS_Sent: 'FALSE', Owner_Notified: 'FALSE', Created_By: body.created_by||'admin', Created_Date: now, Notes: body.notes||'', Room: body.room||'', Vendor_Needs_Access: body.vendor_needs_access||'auto', Checklist: body.checklist||'',
+  const newRow = headers.map(h => ({ ID: woId, Property_ID: body.property_id||'', Unit_ID: body.unit_id||'', Tenant_ID: body.tenant_id||'', Vendor_ID: '', Type: body.type||'manual', Trade: body.trade||'', Description: body.description||'', Priority: body.priority||'normal', Status: 'New', Scheduled_Date: '', Scheduled_Window: '', Completed_Date: '', Invoice_ID: '', Owner_WO_Ref: body.owner_wo_ref||'', WO_Contact_Name: body.wo_contact_name||'', WO_Contact_Phone: body.wo_contact_phone||'', Tenant_Visible: body.tenant_visible !== false && body.tenant_visible !== 'FALSE' ? 'TRUE' : 'FALSE', Tenant_Notify_Created: body.tenant_notify_created !== false && body.tenant_notify_created !== 'FALSE' ? 'TRUE' : 'FALSE', Tenant_Notify_Updates: body.tenant_notify_updates !== false && body.tenant_notify_updates !== 'FALSE' ? 'TRUE' : 'FALSE', Vendor_SMS_Sent: 'FALSE', Tenant_SMS_Sent: 'FALSE', Owner_Notified: 'FALSE', Created_By: body.created_by||'admin', Created_Date: now, Notes: body.notes||'', Room: body.room||'', Vendor_Needs_Access: body.vendor_needs_access||'auto', Checklist: body.checklist ? checklistForNew(body.checklist) : '',
     // Self-Serve Work Orders ("One-Off Job", Sep 24 2026 build brief §4b) — blank/no-op for
     // every other caller (tenant submit.html, the Hub's New WO modal, etc.); only
     // workorderSelfServe ever sends these three, and only after ensureColumns has already
@@ -13893,6 +13927,8 @@ function woDupResetChecklist(raw) {
   try { arr = JSON.parse(s); } catch (e) { return { value: s, count: 0, ok: false, error: 'not valid JSON (' + String((e && e.message) || e) + ')' }; }
   if (!Array.isArray(arr)) return { value: s, count: 0, ok: false, error: 'not a list' };
   const out = arr.map(it => (it && typeof it === 'object') ? Object.assign({}, it, { done: false, code: '', why: '' }) : it);
+  // A copy never shares line ids, photo proof, answers or a waiting-list link with the original.
+  out.forEach(it => { if (it && typeof it === 'object') ['id', 'ph', 'ans', 'q_id', 'applied_id'].forEach(k => { delete it[k]; }); });
   return { value: JSON.stringify(out), count: out.length, ok: true };
 }
 
@@ -14748,9 +14784,9 @@ function checklistUnresolvedItems(raw, env, ref) { return parseChecklistItems(ra
 function checklistGateMessage(count, action, lang) {
   const n = Number(count) || 0;
   if (lang === 'es') {
-    return 'Todavía no puede ' + (action === 'invoice' ? 'enviar una factura' : 'marcar este trabajo como completo') + ': ' + n + ' elemento' + (n === 1 ? '' : 's') + ' de la lista de verificación ' + (n === 1 ? 'no está marcado' : 'no están marcados') + '. Marque cada uno como completado, o elija un motivo (no aplica, orden de trabajo aparte, necesita presupuesto, no pude acceder, necesita materiales) para los que no pudo hacer.';
+    return 'Todavía no puede ' + (action === 'invoice' ? 'enviar una factura' : 'marcar este trabajo como completo') + ': ' + n + ' elemento' + (n === 1 ? '' : 's') + ' de la lista de verificación ' + (n === 1 ? 'no está marcado' : 'no están marcados') + '. Marque cada uno como completado, o elija un motivo (no aplica, orden de trabajo aparte, necesita presupuesto, no pude acceder, necesita materiales, se acabó el tiempo, otro) para los que no pudo hacer.';
   }
-  return 'You can\'t ' + (action === 'invoice' ? 'submit an invoice' : 'mark this job complete') + ' yet: ' + n + ' checklist item' + (n === 1 ? ' is' : 's are') + ' not checked off. Check each one off as complete, or pick a reason (not applicable, separate work order, needs estimate, couldn\'t access, needs parts) for any you couldn\'t do.';
+  return 'You can\'t ' + (action === 'invoice' ? 'submit an invoice' : 'mark this job complete') + ' yet: ' + n + ' checklist item' + (n === 1 ? ' is' : 's are') + ' not checked off. Check each one off as complete, or pick a reason (not applicable, separate work order, needs estimate, couldn\'t access, needs parts, ran out of time, other) for any you couldn\'t do.';
 }
 
 // Returns null when the vendor may proceed, else a ready-to-send 409 Response.
@@ -15020,15 +15056,206 @@ async function updateStatus(env, body) {
 // marks not-done with a reason). Stored as JSON on Work_Orders.Checklist. Callable by the
 // Hub (admin secret) and the vendor portal (scoped). ensureColumns self-provisions the
 // column so the first write can't silently drop the field (FL rule 37).
-async function saveChecklist(env, body) {
-  if (!body.wo_id) return json({ error: 'Missing wo_id' }, 400);
-  await ensureColumns(env, 'Work_Orders', ['Checklist']);
-  const value = typeof body.checklist === 'string' ? body.checklist : JSON.stringify(body.checklist || []);
-  await updateWOFields(env, body.wo_id, { Checklist: value });
-  if (body.updated_by) {
-    try { await logWOAudit(env, body.wo_id, body.updated_by, body.updated_by_role || 'vendor', 'Checklist', '', 'updated', body.note || ''); } catch (e) { await softFail(env, 'saveChecklist:audit', e, { severity: 'P2', ref: String(body.wo_id), source: 'write' }); }
+// ── Checklist merge (Dec 21 2026, queue 451) ────────────────────────────────────────────────────
+// Work_Orders.Checklist is a JSON list of lines { id, t, done, code, why, d?, ...other keys kept as they are }.
+// Every save goes through mergeChecklist, so a page opened earlier can never wipe a line, a tick or a reason someone else added since:
+//   mode 'structure'     (admin)  the full list from the Hub, 3-way merged against what that page loaded (base) and what is saved now (current)
+//   mode 'resolve_open'  (admin)  tick every line that has no tick and no reason
+//   mode 'progress'      (vendor) only the lines the vendor changed: done / code / why. Never adds, removes, renames or reorders.
+//   no mode              an old cached page or share link that sends the whole list: forward changes only (tick, or set a reason)
+// Reason codes: vendor.html, wo.html and index.html hold copies (test/checklist-merge.test.mjs checks they match).
+const CHECKLIST_REASONS = [
+  { code: 'na', label: 'not applicable' }, { code: 'separate', label: 'separate work order' }, { code: 'estimate', label: 'needs estimate' },
+  { code: 'access', label: "couldn't access" }, { code: 'parts', label: 'needs parts' }, { code: 'time', label: 'ran out of time' }, { code: 'other', label: 'other' },
+];
+const CHECKLIST_MAX_LINES = 100, CHECKLIST_MAX_TEXT = 500, CHECKLIST_MAX_WHY = 300;
+// Whole words only, so "separate" is not read as "rate". Vendors receive this JSON: no money key may ever be stored on a line.
+const CHECKLIST_MONEY_KEY = /(^|_)(price|cost|amount|rate|markup)(_|$)/i;
+const CHECKLIST_MSG = {
+  gone: 'Ridge Co removed this item, so it was not changed. / Ridge Co quitó este punto, así que no se cambió.',
+  code: 'That reason is not on the list. / Ese motivo no está en la lista.',
+  other: 'Write a note when you pick "Other". / Escriba una nota cuando elija "Otro".',
+  why: 'The note is too long (300 characters at most). / La nota es demasiado larga (máximo 300 caracteres).',
+  stale: 'This list changed since you opened the page. An item you changed was already marked done, so it was left alone. The rest was saved. Reload the page to see it. / La lista cambió desde que abrió la página. Un punto que usted cambió ya estaba marcado como hecho, así que no se tocó. Lo demás se guardó. Recargue la página para verlo.',
+  moved: 'This list changed, so we could not tell which of two matching items you meant. Check the list and try again. / La lista cambió y no pudimos saber cuál de dos puntos iguales era. Revise la lista e intente de nuevo.',
+  added: 'Only Ridge Co can add items. / Solo Ridge Co puede agregar puntos.',
+};
+// Strict read: '' is an empty list, anything that is not a list is null (the caller must refuse, never overwrite it).
+function checklistReadStrict(raw) {
+  if (Array.isArray(raw)) return parseChecklistItems(raw);
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return [];
+  let a; try { a = JSON.parse(s); } catch (e) { return null; }   // silent-ok: null makes the caller refuse the save and report it
+  return Array.isArray(a) ? parseChecklistItems(a) : null;
+}
+function checklistNewId(used) {
+  for (;;) { const id = 'L' + (Math.random().toString(36).slice(2, 8) + '000000').slice(0, 6); if (!used.has(id)) { used.add(id); return id; } }
+}
+// Gives every line without an id (or with a repeated one) a new id, and drops an empty `d` so old lines keep their short shape.
+function checklistWithIds(lines) {
+  const used = new Set(), seen = new Set();
+  (lines || []).forEach(l => { if (l && l.id) used.add(String(l.id)); });
+  return (lines || []).map(l => {
+    const o = Object.assign({}, l);
+    if (!o.d) delete o.d;
+    if (!o.id || seen.has(String(o.id))) o.id = checklistNewId(used);
+    o.id = String(o.id); seen.add(o.id);
+    return o;
+  });
+}
+// Removes money keys (labor_cost, laborCost, Price) in place and returns their names.
+function checklistStripMoney(lines) {
+  const found = [];
+  (lines || []).forEach(l => Object.keys(l).forEach(k => { if (CHECKLIST_MONEY_KEY.test(k.replace(/([a-z])([A-Z])/g, '$1_$2'))) { found.push(k); delete l[k]; } }));
+  return found;
+}
+// A new work order's list, with ids from the start. A value that can't be read is stored as sent, exactly as before.
+function checklistForNew(raw) {
+  const lines = checklistReadStrict(raw);
+  if (!lines) return typeof raw === 'string' ? raw : JSON.stringify(raw);
+  checklistStripMoney(lines);   // no length limits here: a long pasted list is kept whole, never dropped while the job is created
+  return lines.length ? JSON.stringify(checklistWithIds(lines)) : '';
+}
+function mergeChecklist({ current, base, incoming, changes, role, mode }) {
+  const cur = checklistWithIds((current || []).map(l => Object.assign({}, l)));
+  const out = { lines: cur, warnings: [], conflicts: [], dropped_progress: [], refused: [], money_keys: [], error: '' };
+  const progressed = l => !!(l.done || l.code || (Array.isArray(l.ph) && l.ph.length));
+  const codes = CHECKLIST_REASONS.map(r => r.code);
+  const finder = list => { const used = new Set(); return want => {
+    let i = want.id ? list.findIndex((l, n) => !used.has(n) && String(l.id || '') === String(want.id)) : -1;
+    // Lines saved before ids existed are matched by their words; want.n says which one when the same words appear more than once.
+    if (i < 0 && Number.isInteger(want.n)) { const same = []; list.forEach((l, n) => { if (l.t === want.t) same.push(n); }); i = same[want.n] === undefined || used.has(same[want.n]) ? -1 : same[want.n]; }
+    else if (i < 0) i = list.findIndex((l, n) => !used.has(n) && l.t === want.t);
+    if (i < 0) return null;
+    used.add(i); return list[i];
+  }; };
+  const said = l => l.done ? 'done' : (l.code || 'open') + (l.why ? ': ' + l.why : '');
+  const stamp = l => JSON.stringify([!!l.done, l.code || '', l.why || '']);
+
+  if (role === 'vendor' && (mode === 'structure' || mode === 'resolve_open')) { out.error = 'Only Ridge Co can change the list. / Solo Ridge Co puede cambiar la lista.'; return out; }
+
+  if (mode === 'resolve_open') {
+    cur.forEach(l => { if (!l.done && !l.code) { l.done = true; l.why = ''; } });
+  } else if (mode === 'progress') {
+    const find = finder(cur), findBase = finder((base || []).map(l => Object.assign({}, l)));
+    (changes || []).forEach(c => {
+      if (!c || typeof c !== 'object') return;
+      const want = { id: c.id ? String(c.id) : '', t: String(c.t || '').trim(), n: c.n };
+      const at = Number.isInteger(c.i) ? c.i : undefined;   // the page's own position for this line, sent back so it knows exactly which one was refused
+      const howMany = list => list.filter(x => x.t === want.t).length;
+      if (!want.id && base && howMany(cur) !== howMany(base) && Math.max(howMany(cur), howMany(base)) > 1) { out.refused.push({ i: at, t: want.t, why: CHECKLIST_MSG.moved }); return; }
+      const l = find(want), name = want.t || (l && l.t) || want.id;
+      if (!l) { out.refused.push({ i: at, t: name, why: CHECKLIST_MSG.gone }); return; }
+      const next = { done: c.done === true || String(c.done).toLowerCase() === 'true', code: String(c.code || '').trim().toLowerCase(), why: String(c.why || '').trim() };
+      if (next.done) { next.code = ''; next.why = ''; }
+      if (next.code && !codes.includes(next.code)) { out.refused.push({ i: at, id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
+      if (next.code === 'other' && !next.why) { out.refused.push({ i: at, id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
+      if (next.why.length > CHECKLIST_MAX_WHY) { out.refused.push({ i: at, id: l.id, t: l.t, why: CHECKLIST_MSG.why }); return; }
+      const b = findBase({ id: l.id, t: l.t, n: cur.filter(x => x.t === l.t).indexOf(l) });
+      if (b && stamp(b) !== stamp(l) && stamp(l) !== stamp(next)) out.conflicts.push({ id: l.id, t: l.t, was: said(l) });
+      Object.assign(l, next);
+    });
+  } else if (role === 'vendor') {
+    // An old page sends everything it has, so an unticked line there may just be out of date: only forward changes count.
+    const find = finder(cur);
+    (incoming || []).forEach(inc => {
+      const l = find({ id: inc.id, t: inc.t });
+      if (!l) { out.refused.push({ t: inc.t, why: CHECKLIST_MSG.added }); return; }
+      if (inc.done) { if (!l.done) { if (l.code) out.conflicts.push({ id: l.id, t: l.t, was: said(l) }); Object.assign(l, { done: true, code: '', why: '' }); } return; }
+      if (!inc.code || (inc.code === l.code && inc.why === l.why)) return;
+      // A saved tick is never taken away by an old page: that line is left alone, the rest is saved, and the page is told to reload.
+      if (l.done) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.stale }); out.stale = true; return; }
+      if (l.code && (l.code !== inc.code || l.why)) out.conflicts.push({ id: l.id, t: l.t, was: said(l) });
+      if (!codes.includes(inc.code)) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.code }); return; }
+      if (inc.code === 'other' && !inc.why) { out.refused.push({ id: l.id, t: l.t, why: CHECKLIST_MSG.other }); return; }
+      l.code = inc.code; l.why = inc.why.slice(0, CHECKLIST_MAX_WHY);
+    });
+  } else {
+    // Admin list. The vendor's ticks and reasons always come from what is saved now, never from the page's older copy.
+    const baseList = base || cur, inBase = finder(baseList), find = finder(cur), kept = new Set(), lines = [];
+    const tooLong = (incoming || []).find(l => (l.t.length > CHECKLIST_MAX_TEXT || String(l.d || '').length > CHECKLIST_MAX_TEXT) && !cur.some(c => c.t === l.t));
+    if (tooLong) { out.error = 'This checklist item is over ' + CHECKLIST_MAX_TEXT + ' characters: "' + tooLong.t.slice(0, 60) + '…". Shorten it and save again.'; return out; }
+    (incoming || []).forEach(inc => {
+      const wasOnPage = inBase({ id: inc.id, t: inc.t });
+      let l = find({ id: inc.id, t: inc.t });
+      if (l && l.t !== inc.t) l = null;               // a reworded line is a new line: its old tick was for different words
+      if (l) {
+        kept.add(l.id);
+        const own = { id: l.id, done: l.done, code: l.code, why: l.why };
+        if (l.ph !== undefined) own.ph = l.ph;
+        const m = Object.assign({}, l, inc, own);
+        if (!inc.d && l.d) m.d = l.d;
+        if (!mode && inc.done && !l.done && !l.code) m.done = true;   // an old Hub page's "Mark all resolved"
+        lines.push(m);
+      } else if (wasOnPage && wasOnPage.t === inc.t) {
+        out.warnings.push('"' + inc.t + '" was removed by someone else while you were editing, so it stays removed.');
+      } else {
+        const n = Object.assign({}, inc, { done: false, code: '', why: '' }); delete n.id; delete n.ph;
+        lines.push(n);
+      }
+    });
+    const wasThere = finder(baseList);
+    cur.forEach(l => {
+      const seen = wasThere({ id: l.id, t: l.t });
+      if (kept.has(l.id)) return;
+      if (seen) { if (progressed(l)) out.dropped_progress.push({ id: l.id, t: l.t, done: !!l.done, code: l.code || '' }); return; }
+      lines.push(l); out.warnings.push('"' + l.t + '" was added while you were editing, so it was kept.');
+    });
+    if (lines.length > CHECKLIST_MAX_LINES && lines.length > cur.length) { out.error = 'A checklist can have at most ' + CHECKLIST_MAX_LINES + ' items (this one has ' + lines.length + '). Nothing was saved.'; return out; }
+    out.lines = checklistWithIds(lines);
   }
-  return json({ success: true });
+  out.money_keys = checklistStripMoney(out.lines);
+  return out;
+}
+
+// role: 'vendor' for a vendor session or a share link, anything else is the admin. It comes from the router, never from the body.
+async function saveChecklist(env, body, role) {
+  if (!body.wo_id) return json({ error: 'Missing wo_id' }, 400);
+  if (role && role !== 'vendor' && role !== 'admin') return json({ error: 'Forbidden' }, 403);
+  const isVendor = role === 'vendor', woId = String(body.wo_id);
+  const busy = 'Not saved. Please try again in a minute. / No se guardó. Intente de nuevo en un minuto.';
+  await ensureColumns(env, 'Work_Orders', ['Checklist']);
+  let wo;
+  try { invalidateTabCache('Work_Orders'); wo = findWO(await fetchTab(env, 'Work_Orders'), body.wo_id); }
+  catch (e) { await softFail(env, 'saveChecklist:read', e, { severity: 'P1', ref: woId, source: 'read', context: 'the checklist was not saved because the current list could not be read' }); return json({ error: busy }, 503); }
+  if (!wo) return json({ error: 'Work order not found. Nothing was saved. / No se encontró la orden de trabajo. No se guardó nada.' }, 404);
+  const current = checklistReadStrict(wo.Checklist);
+  if (!current) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'checklist_unreadable', ref: 'WO ' + woId, severity: 'P1', message: 'The saved checklist on ' + woId + ' cannot be read, so a new save was refused to protect it.' });
+    return json({ error: 'The saved checklist can\'t be read, so nothing was changed. Ridge Co has been told. / No se puede leer la lista guardada, así que no se cambió nada. Ridge Co ya fue avisado.' }, 409);
+  }
+  const mode = ['structure', 'resolve_open', 'progress'].includes(body.mode) ? body.mode : '';
+  // No list at all is a bad request, never "delete everything" (an empty list is sent as '' or []).
+  const incoming = mode === 'progress' || mode === 'resolve_open' ? [] : (body.checklist == null ? null : checklistReadStrict(body.checklist));
+  if (!incoming || (mode === 'progress' && !Array.isArray(body.changes))) return json({ error: 'The checklist that was sent can\'t be read. Nothing was saved. / No se puede leer la lista enviada. No se guardó nada.' }, 400);
+  if (isVendor && !current.length) return json({ error: 'This work order has no checklist.' }, 400);
+  const base = body.base_checklist === undefined ? null : checklistReadStrict(body.base_checklist);
+  if (mode === 'structure' && body.base_checklist !== undefined && !base) return json({ error: 'The page\'s copy of the checklist can\'t be read. Reload the page and try again. Nothing was saved.' }, 400);
+  const m = mergeChecklist({ current, base, incoming, changes: body.changes, role: isVendor ? 'vendor' : 'admin', mode });
+  if (m.error) return json({ error: m.error }, isVendor ? 403 : 400);
+  if (m.money_keys.length) await reportFailure(env, { system: 'hub', source: 'worker', where: 'checklist_money_key', ref: 'WO ' + woId, severity: 'P1', message: 'A checklist save on ' + woId + ' carried a money field (' + m.money_keys.join(', ') + '). It was removed before saving.' });
+  const value = m.lines.length ? JSON.stringify(m.lines) : '';
+  const result = { success: true, checklist: value, warnings: m.warnings, conflicts: m.conflicts, dropped_progress: m.dropped_progress, refused: m.refused };
+  const answer = () => m.stale ? json({ error: CHECKLIST_MSG.stale, refused: m.refused }, 409) : json(result);
+  if (value === String(wo.Checklist || '')) return answer();
+  await updateWOFields(env, body.wo_id, { Checklist: value });
+  try {
+    invalidateTabCache('Work_Orders');
+    const back = findWO(await fetchTab(env, 'Work_Orders'), body.wo_id);
+    if (!back || String(back.Checklist || '') !== value) {
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'checklist_not_kept', ref: 'WO ' + woId, severity: 'P1', message: 'The checklist on ' + woId + ' did not read back the way it was saved.' });
+      return json({ error: busy }, 500);
+    }
+  } catch (e) {
+    await softFail(env, 'saveChecklist:confirm', e, { severity: 'P2', ref: woId, source: 'read', context: 'the checklist was written but could not be read back to confirm it' });
+    result.warnings.push('Saved, but not confirmed yet. / Guardado, pero todavía sin confirmar.');
+  }
+  if (body.updated_by) {
+    const count = l => l.length + ' items, ' + l.filter(x => x.done).length + ' done';
+    const lost = m.dropped_progress.length ? 'Removed or reworded after the vendor worked on them: ' + m.dropped_progress.map(x => x.t).join('; ').slice(0, 400) : '';
+    try { await logWOAudit(env, body.wo_id, body.updated_by, isVendor ? 'vendor' : 'admin', 'Checklist', count(current), count(m.lines), [body.note || '', lost, m.conflicts.length ? 'Replaced a newer answer: ' + m.conflicts.map(x => x.t + ' (was ' + x.was + ')').join('; ').slice(0, 400) : ''].filter(Boolean).join(' | ')); } catch (e) { await softFail(env, 'saveChecklist:audit', e, { severity: 'P2', ref: woId, source: 'write' }); }
+  }
+  return answer();
 }
 
 // RETIRED Oct 14 2026 (Ops_Build_Queue #100, collapse 3 invoice/QB paths into one).
@@ -19407,7 +19634,8 @@ function plausiblyNonEnglish(text) {
   const s = String(text || '');
   if (!s.trim()) return false;
   if (/[áéíóúñüÁÉÍÓÚÑÜ¿¡]/.test(s)) return true;
-  const stop = new Set(['el','la','los','las','de','del','para','con','por','una','un','y','se','que','en','es','hay','muy','pero','como','hacer','trabajo','materiales','instalacion','reparacion','cambiar','pintura','mano','obra','bano','cocina','puerta','ventana','tuberia','agua','luz','piso','pared','techo','lavabo','inodoro','llave','arreglar','limpieza','servicio','cotizacion','incluye','pintar','reemplazar','colocar','poner','quitar','tubo','fuga','falta']);
+  const stop = new Set(['el','la','los','las','de','del','para','con','por','una','un','y','se','que','en','es','hay','muy','pero','como','hacer','trabajo','materiales','instalacion','reparacion','cambiar','pintura','mano','obra','bano','cocina','puerta','ventana','tuberia','agua','luz','piso','pared','techo','lavabo','inodoro','llave','arreglar','limpieza','servicio','cotizacion','incluye','pintar','reemplazar','colocar','poner','quitar','tubo','fuga','falta',
+    'cambio','cambie','cabio','chequeo','chekeo','filtro','filtros','desague','desagues','desugue','aiga','tapado','entapiado','destape','instale','repare','arregle']);   // Dec 20 2026: WO-1308 vendor wording
   const words = s.toLowerCase().match(/[a-z]+/g) || [];
   let hits = 0; for (const w of words) if (stop.has(w)) hits++;
   return hits >= 2 || (words.length <= 3 && hits >= 1);
@@ -19422,6 +19650,96 @@ function englishOnly(text) {
   return s.replace(/^\[ES\]\s*/, '');
 }
 
+// ── Vendor invoice text in English (Dec 20 2026, Brett: "spanish from vendor invoice input is going to produce spanish on the
+// final invoice as evidenced by WO 1308 Oscar Padilla") ─────────────────────────────────────────────────────────────────
+// The customer-facing "what I did" text (bill Invoice_Description / Truck_Desc, time entry Invoice_Description) is stored as
+// "[ES] <vendor's words>\n[EN] <English>": on save (invoiceTextEnglishOnWrite), when Brett opens the job's invoice builder
+// (/invoice-text/english) and on the invoice preview/send (invoiceInputsEnglish persist). Brett reads English with the original
+// beside it (renderVendorText), every invoice builder reads the English half (englishOnly / enOnly), the vendor's v2 portal shows
+// their own words (ownText), and duplicate guards compare the vendor's words (findRecentDuplicate). English text costs nothing:
+// only text that looks Spanish is sent to the model. A translation miss never blocks the vendor; it is reported (P2) and retried.
+
+// The vendor's own words: the [ES] half of tagged text, else the text with a stray leading "[ES]" removed.
+function vendorOriginalText(text) {
+  const s = String(text == null ? '' : text);
+  const m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/);
+  return m ? m[1].trim() : s.replace(/^\s*\[ES\]\s*/, '');
+}
+function tagSpanishEnglish(orig, en) { return '[ES] ' + String(orig).trim() + '\n[EN] ' + String(en).trim(); }
+
+// Spanish -> English for invoice text. A result that is blank, the same text back, or still Spanish counts as a miss (ok stays
+// true for the rest) and is never cached. Temperature 0 + a small per-isolate cache so a double tap stores the same English.
+async function englishForInvoiceTexts(env, texts) {
+  const cache = englishForInvoiceTexts._cache || (englishForInvoiceTexts._cache = new Map());
+  const out = texts.map(t => cache.get(String(t).trim()));
+  const missed = [];
+  const need = texts.map((t, i) => out[i] === undefined ? i : -1).filter(i => i >= 0);
+  if (!need.length) return { ok: true, out, missed };
+  const r = await translateBatchToEnglish(env, need.map(i => texts[i]));
+  if (!r.ok) { need.forEach(i => { out[i] = ''; missed.push(i); }); return { ok: false, out, missed, error: r.error }; }   // cached English still stands
+  need.forEach((i, k) => {
+    const src = String(texts[i]).trim(), en = String(r.out[k] || '').trim();
+    // Still Spanish = 2+ Spanish words in a 4+ word answer; accents and short lines alone never count ("Fixed Y-trap", "José's unit").
+    const stillEs = (en.match(/[A-Za-z]+/g) || []).length > 3 && plausiblyNonEnglish(en.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[¿¡]/g, ''));
+    if (!en || en.toLowerCase() === src.toLowerCase() || stillEs) { out[i] = ''; missed.push(i); return; }
+    out[i] = en;
+    if (cache.size > 300) cache.clear();
+    cache.set(src, en);
+  });
+  return { ok: true, out, missed };
+}
+
+async function invoiceTextEnglishOnWrite(env, path, body) {
+  const fields = { '/time-entry/add': ['invoice_description'], '/vendor-bill/add': ['Invoice_Description', 'Truck_Desc'], '/vendor-bill/replace': ['Invoice_Description', 'Truck_Desc'] }[path];
+  if (!fields || !body || typeof body !== 'object') return body;
+  const slots = [];
+  for (const f of fields) {
+    if (typeof body[f] !== 'string') continue;
+    const orig = vendorOriginalText(body[f]).trim();   // an edit of tagged text starts again from the vendor's own words
+    body[f] = orig;
+    if (orig && plausiblyNonEnglish(orig)) slots.push({ f, orig });
+  }
+  if (!slots.length) return body;
+  let r;
+  try { r = await englishForInvoiceTexts(env, slots.map(s => s.orig)); }
+  catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+  slots.forEach((s, i) => { if (r.out[i]) body[s.f] = tagSpanishEnglish(s.orig, r.out[i]); });
+  if (r.missed && r.missed.length) await softFail(env, 'invoiceTextEnglishOnWrite:' + path, new Error(String(r.error || 'no usable English came back')), { severity: 'P2', source: 'ai', context: r.missed.length + ' vendor invoice text(s) saved in Spanish; the invoice builder and the invoice preview translate them again and warn if they still cannot' });
+  return body;
+}
+
+// POST /invoice-text/english { wo_id } (admin only). The Hub's invoice builder calls this when it opens a job: every live vendor
+// bill and active time entry on the job whose invoice text is still plain Spanish is saved as [ES]/[EN]. Rows on a bill that is
+// already in QuickBooks are left alone (that invoice is out; /qb/repair-invoice is the deliberate way to change it).
+async function invoiceTextEnglishForWO(env, body) {
+  const woId = String((body && body.wo_id) || '').trim();
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  const [bills, entries, irs] = await fetchTabs(env, ['Vendor_Bills', 'Time_Entries', 'Invoice_Review']);
+  const sent = new Set(irs.filter(r => r && r.Active !== 'FALSE' && String(r.WO_ID) === woId && String(r.QB_Invoice_ID || '').trim()).map(r => String(r.Bill_ID || '')));
+  const slots = [];
+  const consider = (tab, row, key) => {
+    const raw = String(row[key] || '');
+    if (!raw.trim() || /\[EN\]/.test(raw)) return;
+    const orig = vendorOriginalText(raw).trim();
+    if (orig && plausiblyNonEnglish(orig)) slots.push({ tab, id: String(row.ID), key, orig });
+  };
+  bills.filter(b => b && b.Active !== 'FALSE' && String(b.WO_ID) === woId && !sent.has(String(b.ID))).forEach(b => { consider('Vendor_Bills', b, 'Invoice_Description'); consider('Vendor_Bills', b, 'Truck_Desc'); });
+  entries.filter(e => e && e.Active !== 'FALSE' && String(e.WO_ID) === woId && !sent.has(String(e.Bill_ID || e.Billed_Bill_ID || '')) ).forEach(e => consider('Time_Entries', e, 'Invoice_Description'));
+  if (!slots.length) return json({ ok: true, translated: 0, failed: 0 });
+  let r;
+  try { r = await englishForInvoiceTexts(env, slots.map(s => s.orig)); }
+  catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+  const saved = [], errors = [];
+  await Promise.all(slots.map(async (s, i) => {
+    if (!r.out[i]) return;
+    try { await updateRowVerified(env, s.tab, s.id, { [s.key]: tagSpanishEnglish(s.orig, r.out[i]) }); saved.push({ tab: s.tab, id: s.id, key: s.key }); }
+    catch (e) { errors.push(s.tab + ' ' + s.id + ': ' + String((e && e.message) || e).slice(0, 120)); }
+  }));
+  const failed = slots.length - saved.length;
+  if (failed) await softFail(env, 'invoiceTextEnglishForWO', new Error((errors.join(' | ') || String(r.error || 'no usable English came back')).slice(0, 400)), { severity: 'P2', ref: woId, source: 'ai', context: failed + ' vendor invoice text(s) on ' + woId + ' are still Spanish; the invoice preview tries again and warns' });
+  return json({ ok: failed === 0, translated: saved.length, failed, saved, error: failed ? 'Some of the vendor\'s Spanish could not be translated right now (' + failed + '). The invoice preview will try again.' : undefined });
+}
+
 // Direct-Anthropic translation. Batch of short strings → same-length array; ok:false on any miss.
 async function translateBatchToEnglish(env, strings) {
   const arr = (strings || []).map(s => String(s == null ? '' : s));
@@ -19432,7 +19750,7 @@ async function translateBatchToEnglish(env, strings) {
   try {
     const ctrl = new AbortController(); timer = setTimeout(() => ctrl.abort(), 20000);
     const prompt = 'Below is a JSON array of short texts a property-maintenance contractor wrote for an estimate. Translate every item that is in Spanish (or any non-English language) into natural, plain English; return items that are already English EXACTLY unchanged. Keep dollar amounts, numbers, addresses, names and units exactly as written. Return ONLY a JSON array of strings, same length and same order, no commentary.\n\n' + JSON.stringify(idx.map(i => arr[i]));
-    const { data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 1500, messages: [{ role: 'user', content: prompt }] }, { signal: ctrl.signal, source: 'translateBatchToEnglish' });
+    const { data } = await anthropicMessages(env, { model: 'claude-sonnet-4-6', max_tokens: 1500, temperature: 0, messages: [{ role: 'user', content: prompt }] }, { signal: ctrl.signal, source: 'translateBatchToEnglish' });
     const txt = (data && data.content && data.content[0] && data.content[0].text) || '';
     const m = txt.match(/\[[\s\S]*\]/);
     const parsed = m ? JSON.parse(m[0]) : null;
@@ -19590,6 +19908,7 @@ async function ownerUpdateWO(env, body) {
 
 async function adminUpdateWO(env, body) {
   const adminName = body.admin_name||'Admin'; if (!body.wo_id||!body.fields) return json({ error: 'Missing wo_id or fields' }, 400);
+  if ('Checklist' in body.fields) return json({ error: 'Save the checklist with /wo/checklist. Nothing was saved.' }, 400);   // that route merges, so nothing a vendor ticked is lost
   const workorders = await fetchTab(env, 'Work_Orders'); const wo = workorders.find(w => w.ID === body.wo_id); if (!wo) return json({ error: 'WO not found' }, 404);
   // Managed_By (Sep 16 2026, TENANT_WO_SETTINGS_UI_AND_HARDENING_BUILD_BRIEF_v1.0 Part B):
   // adminUpdateWO takes arbitrary body.fields with no allow-list (unlike ownerUpdateWO's
@@ -22916,7 +23235,7 @@ async function doorWatchdogTest(env, url, body) {
 // Ops_Telemetry (ensureTab once per isolate + ensureColumns on every write, FL rule 37).
 const MSG_QUEUE_TAB = 'Message_Queue';
 // Error_Code / Error_Reason were added Oct 23 2026 (D-16 item 6), at the END; ensureColumns adds them to the live tab.
-const MSG_QUEUE_COLS = ['ID','WO_ID','Message_Type','Recipient_Type','Recipient_Name','Recipient_Phone','Property_ID','Property_Address','Message_Body','Status','Delivered_To','Gate_Snapshot','Created_Date','Sent_Date','Twilio_Message_SID','Active','Send_After','Original_Body','Translated_To','Skip_If_Seen','Error_Code','Error_Reason'];
+const MSG_QUEUE_COLS = ['ID','WO_ID','Message_Type','Recipient_Type','Recipient_Name','Recipient_Phone','Property_ID','Property_Address','Message_Body','Status','Delivered_To','Gate_Snapshot','Created_Date','Sent_Date','Twilio_Message_SID','Active','Send_After','Original_Body','Translated_To','Skip_If_Seen','Error_Code','Error_Reason','Channel'];
 const SMS_TOGGLE_TABS = ['Properties','Owners','Tenants','Vendors'];
 let _msgQueueTabReady = false, _smsTogglesReady = false;
 
@@ -23008,6 +23327,9 @@ const DEFAULT_MESSAGE_TEMPLATES = [
     "Hi {FirstName}, it's {AssistantName} with Ridge Co. {TodayLine} {NextLine2} Your schedule and details: {Link}" },
   { Message_Type: 'str_task_cancelled', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, it's {AssistantName} with Ridge Co. The {DateShort} booking at {Property} was cancelled, so there is no turnover clean that day. Thank you - your schedule: {Link}" },
+  // Dec 21 2026: Brett cancelled a clean himself (the booking is still on, so "booking was cancelled" would be wrong).
+  { Message_Type: 'str_clean_not_needed', Channel: 'sms', Subject: '', Body:
+    "Hi {FirstName}, we don't need the {DateShort} clean at {Property} after all, so you're off the schedule for that day. Thank you! Your schedule: {Link}" },
   // Oct 20 2026: admin swap / bulk change texts (Brett edits them in the preview before anything is sent).
   { Message_Type: 'str_assigned_multi', Channel: 'sms', Subject: '', Body:
     "{FirstName}, you're set for these turnovers at {Property}: {DateList}. Checkout is 11 AM. Details and calendar invite: {Link}" },
@@ -23368,6 +23690,7 @@ const PROPERTY_REF_REGISTRY = [
   // Dec 15 2026 (P0 tracked service items): the asset list, maintenance-plan enrollments, receipt "Always" rules and inspection bookings
   // (Hub_Property_ID, written when a booking is linked to a Hub property) all hold Properties IDs. Before this, any of them blocked a merge as unknown.
   { tab: 'Asset_Registry', col: 'Property_ID' }, { tab: 'PM_Enrollments', col: 'Property_ID' }, { tab: 'Receipt_Rules', col: 'Property_ID' }, { tab: 'Insp_Bookings', col: 'Hub_Property_ID' },
+  { tab: 'Plate_Reads', col: 'Property_ID' }, { tab: 'Plate_Missing', col: 'Property_ID' },   // Dec 21 2026 plate reader: copied from the job's property
   { tab: 'Asset_Recalls', col: 'Property_ID' },   // #257: copied from the asset's Asset_Registry row, so it is a Properties ID and moves with it
   // Recurring work order templates (and maintenance-plan visits, which write them): Targets is a JSON list [{p:<property id>, u:<unit id>}].
   // Found on staging Dec 15 2026: a merge left the template posting visits to the hidden property. mode 'targets' re-points p in place.
@@ -23596,6 +23919,23 @@ async function pushNotify(env, opts) {
     invalidateTabCache(PUSH_SUBS_TAB);
   } catch (e) { return { ok: false, sent: out.sent, failed: out.failed, devices: out.devices, error: String((e && e.message) || e).slice(0, 200) }; }
   return out;
+}
+// PUSH FIRST (queue #225, Phase 1 of 3, Dec 19 2026). Pure decision: should smsGatedSend try a free push before the paid text? Phase 1 = Brett's own
+// messages only (recipient type admin). Ships OFF: Config push_first_enabled must be TRUE. Every gate (switches, opt-out, quiet hours, duplicates) has
+// already run when this is asked, so a message a gate would hold is never pushed early. Texts stay texts for: test mode / redirects (nothing may go
+// anywhere but the test phone), PIN / login / access-code messages (a push shows on a lock screen), and any body that mentions a code or PIN.
+const PUSH_FIRST_NEVER_TYPES = ['tenant_welcome', 'pin', 'pin_reset', 'pin_change', 'login', 'login_code', 'portal_login', 'access_code', 'lockbox', 'door_code', 'otp'];
+const PUSH_FIRST_CODE_WORDS = /\b(pin|passcode|pass code|lockbox|lock box|door code|lock code|access code|login code|verification code|one[- ]time code|code)\b/i;
+function pushFirstDecide(cfg, opts, ctx) {
+  opts = opts || {}; ctx = ctx || {};
+  if (String((cfg && cfg.push_first_enabled) || '').trim().toUpperCase() !== 'TRUE') return { try: false, why: 'push first is switched off' };
+  const who = String((cfg && cfg.push_first_recipients) || 'admin').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+  if (ctx.kind !== 'admin' || who.indexOf('admin') < 0) return { try: false, why: 'recipient type ' + (ctx.kind || '(none)') + ' is not on the push-first list' };
+  if (ctx.testMode || ctx.redirect) return { try: false, why: 'test mode or a redirect is on, so the text goes as a text' };
+  const type = String(opts.message_type || '').toLowerCase();
+  if (PUSH_FIRST_NEVER_TYPES.indexOf(type) >= 0 || /(^|_)(pin|otp|passcode|lockbox)(_|$)/.test(type)) return { try: false, why: 'this message type always goes by text' };
+  if (PUSH_FIRST_CODE_WORDS.test(String(ctx.body || ''))) return { try: false, why: 'the message mentions a code or PIN, so it goes by text' };
+  return { try: true, why: '' };
 }
 // /push/* routes. A signed-in tenant/owner/vendor (or the admin) only ever sees and changes THEIR OWN devices: the identity comes from the session, never from the request.
 async function pushRoute(env, path, url, body, callerRole, callerSessionId) {
@@ -23830,6 +24170,33 @@ async function smsGatedSend(env, opts) {
     // TWILIO_TEST_MODE stays off, so one feature (the Milam Ridge cleaning scheduler) can be tested live without
     // redirecting every other Hub text. Only a valid, already-normalized phone is accepted; any other value
     // fails the send closed (nothing goes to the real recipient) - never silently falls through to the real phone.
+    // PUSH FIRST (queue #225 Phase 1, ships OFF). Order is fixed: every gate above has passed, THEN push, THEN text. The queue row is already "sending", so a failed
+    // save afterwards can never cause a second send. Push delivered to at least one device = no text. No device / error / no delivery = the text goes exactly as
+    // before, and the row says why. pushFirstDecide is only called when the switch is TRUE, so with it OFF this block changes nothing.
+    let _pfTried = false, _pfNote = '';
+    if (String(cfg.push_first_enabled || '').trim().toUpperCase() === 'TRUE') {
+      const _pf = pushFirstDecide(cfg, opts, { kind, testMode, redirect: _redirect || opts.redirectTo || '', body: messageBody });
+      if (_pf.try) {
+        _pfTried = true;
+        let _pr;
+        try { _pr = await pushNotify(env, { recipient_type: 'admin', recipient_id: 'brett', title: 'Ridge Co', body: messageBody, url: opts.wo_id ? '/?wo=' + encodeURIComponent(opts.wo_id) : '', tag: 'mq-' + id }); }
+        catch (e) { _pr = { ok: false, sent: 0, failed: 0, devices: [], error: String((e && e.message) || e).slice(0, 160) }; }
+        if (_pr && _pr.sent >= 1) {
+          const _pushSaved = await updateMessageQueueRow(env, id, { Status: 'sent', Sent_Date: new Date().toISOString(), Delivered_To: 'push (' + _pr.sent + ' device' + (_pr.sent === 1 ? '' : 's') + ')', Channel: 'push', Gate_Snapshot: gateSnapshot + ' - sent as a free push notification, no text' }, mqOpts);
+          if (opts.wo_id) {
+            try { await logMessageAudit(env, { woId: opts.wo_id, channel: 'push', recipientName, recipientType: kind, messageType: opts.message_type || '', messageBody, originalBody, translatedTo, outcome: 'sent', notes: 'sent as a push notification (free), no text' }); }
+            catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'message_audit', ref: opts.wo_id, severity: 'P2', message: 'could not write the WO audit row for a push (sent): ' + String((e && e.message) || e).slice(0, 160) }); }
+          }
+          return Object.assign({ queued_id: id, send_ok: sendOk, sent: true, channel: 'push', test_mode: false, gate_snapshot: gateSnapshot, delivered_to: 'push', recipient_phone: recipientPhone, message_body: messageBody, original_body: originalBody, translated_to: translatedTo },
+            _pushSaved === false ? { warning: 'The push WAS sent (no text went out) but its Message_Queue row could not be updated and may still say "sending" (see Needs Attention: message_queue_update).' } : {});
+        }
+        if (_pr && _pr.ok === false) {
+          _pfNote = 'push failed (' + String(_pr.error || 'unknown').slice(0, 120) + '), sent by text';
+          await reportFailure(env, { system: 'hub', source: 'worker', where: 'push_first_error', ref: 'Message_Queue ' + id, severity: 'P2', message: 'push-first could not try the push for Message_Queue row ' + id + ' (' + String(_pr.error || 'unknown').slice(0, 160) + '); the text was sent instead' });
+        } else if (_pr && _pr.failed > 0) _pfNote = 'push not delivered (' + _pr.failed + ' device' + (_pr.failed === 1 ? '' : 's') + ' refused it), sent by text';
+        else _pfNote = 'no push device switched on, sent by text';
+      }
+    }
     if (opts.redirectTo && !_redirect) {
       outcome = 'failed';
       await updateMessageQueueRow(env, id, { Status: 'failed', Gate_Snapshot: gateSnapshot + ', redirectTo is not a valid phone - NOT sent to the real recipient' }, mqOpts);
@@ -23851,6 +24218,7 @@ async function smsGatedSend(env, opts) {
     outcome = sent ? 'sent' : (_o.duplicate ? 'duplicate_suppressed' : (_o.demoBlocked ? 'demo_blocked' : 'failed'));
     const _fin = { Status: _o.status, Delivered_To: sent ? deliveredTo : '', Sent_Date: new Date().toISOString(), Twilio_Message_SID: _o.sid };
     if (!sent) { _fin.Error_Code = _o.errorCode; _fin.Error_Reason = _o.reason; }
+    if (_pfTried) { _fin.Channel = 'sms'; _fin.Gate_Snapshot = gateSnapshot + ' - ' + _pfNote; }   // queue #225: say why a push-first message went by text (only when push-first tried)
     const _sentSaved = await updateMessageQueueRow(env, id, _fin, mqOpts);
     // A permanent Twilio refusal is recorded ONCE as a calm P2 ledger row (the queue row says failed, with the code and the reason); it is never retried.
     if (!sent && _o.permanent && !_o.regionBlocked) await reportFailure(env, { system: 'hub', source: 'worker', where: 'sms_undeliverable', ref: 'Message_Queue ' + id, severity: 'P2', message: 'text not delivered, Twilio error ' + _o.errorCode + ' (Message_Queue row ' + id + ', number ending ' + String(recipientPhone).replace(/\D/g, '').slice(-4) + '): ' + _o.reason });
@@ -23882,9 +24250,27 @@ async function smsGatedSend(env, opts) {
 // (a durable marker written BEFORE the text goes out); if that mark cannot be saved the text is NOT sent (it stays pending and is retried next sweep, and
 // the failure is reported). Because of the mark, a failed save of "sent" afterwards leaves the row "sending", never "pending", so no later sweep can
 // send it a second time. Returns { sent, claim_failed, outcome } and never throws.
+// Dec 20 2026: a held "delivery_tenant_notice" must not go out once its delivery was retired as not an appliance. Matches the delivery by the work order on the queue row.
+// Fails OPEN (the text is sent) but never silently: a read problem is logged to telemetry.
+async function mqDeliveryNoticeRetired(env, row) {
+  if (!row || row.Message_Type !== 'delivery_tenant_notice' || !String(row.WO_ID || '').trim()) return false;
+  try {
+    let dels = [];
+    try { dels = await fetchTab(env, 'Deliveries'); } catch (e) { if (isMissingTabError(e)) return false; throw e; }
+    const mine = dels.filter(d => String(d.Linked_WO_IDs || '').split(',').map(x => x.trim()).indexOf(String(row.WO_ID).trim()) >= 0);
+    return mine.length > 0 && mine.every(d => d.Active === 'FALSE');
+  } catch (e) {
+    return await logTelemetry(env, { Source: 'worker', Job_Type: 'delivery_notice_retired_check_failed', Skill_Or_Endpoint: 'mqDeliveryNoticeRetired', Success: 'FALSE', Notes: 'row=' + row.ID + ' err=' + String((e && e.message) || e).slice(0, 200) + ' - sending anyway' }).then(() => false, () => false);   // fails open: the text is sent, and the problem is on the telemetry tab
+  }
+}
 const __mqInFlight = new Set();   // queue ids this isolate is sending right now: a second release of the same row (sweep + a manual release) stands down
 async function mqSendQueuedRow(env, row, deliverTo, extraFields) {
   const id = row.ID;
+  // Dec 20 2026: a held delivery notice for a delivery that was retired as not-an-appliance is skipped here, for every release path (sweep and manual).
+  if (await mqDeliveryNoticeRetired(env, row)) {
+    await updateMessageQueueRow(env, id, { Status: 'skipped', Gate_Snapshot: 'skipped at release: its delivery was retired (not an appliance delivery)', Send_After: '' });
+    return { sent: false, skipped: 'delivery_retired', outcome: smsSendOutcome({ error: 'not sent: its delivery was retired (not an appliance delivery)' }) };
+  }
   if (__mqInFlight.has(String(id))) return { sent: false, claim_failed: true, outcome: smsSendOutcome({ error: 'this row is already being sent by another release; not sent twice' }) };
   __mqInFlight.add(String(id));
   try { return await mqSendQueuedRowInner(env, row, deliverTo, extraFields); } finally { __mqInFlight.delete(String(id)); }
@@ -24023,6 +24409,7 @@ async function releaseMessageQueue(env, body) {
     if (!sendOk) { await updateMessageQueueRow(env, id, { Gate_Snapshot: gateSnapshot }); results.push({ id, sent: false, gate_snapshot: gateSnapshot }); continue; }
     const deliverTo = testMode ? testRecipient : row.Recipient_Phone;
     const _r = await mqSendQueuedRow(env, row, deliverTo, { Gate_Snapshot: gateSnapshot });
+    if (_r.skipped) { results.push({ id, sent: false, skipped: _r.skipped, gate_snapshot: gateSnapshot }); continue; }
     results.push(Object.assign({ id, sent: _r.sent, gate_snapshot: gateSnapshot }, _r.claim_failed ? { error: _r.outcome.reason } : {}, !_r.sent && _r.outcome.errorCode ? { error_code: _r.outcome.errorCode, error_reason: _r.outcome.reason } : {}));
   }
   return json({ ok: true, results });
@@ -24094,6 +24481,7 @@ async function processQuietHoursQueue(env) {
     const deliverTo = testMode ? testRecipient : row.Recipient_Phone;
     const _r = await mqSendQueuedRow(env, row, deliverTo, { Gate_Snapshot: gateSnapshot, Send_After: '' });
     const sent = _r.sent;
+    if (_r.skipped) { results.push({ id, sent: false, skipped: _r.skipped, gate_snapshot: gateSnapshot }); continue; }
     if (_r.claim_failed) { results.push({ id, sent: false, failed: false, claim_failed: true, error: _r.outcome.reason, gate_snapshot: gateSnapshot }); continue; }   // still pending: tried again next sweep
     if (row.Skip_If_Seen && String(row.Skip_If_Seen).startsWith('scope:')) await proposalStampSms(env, String(row.Skip_If_Seen).slice(6), sent ? 'sent' : 'failed');
     results.push({ id, sent, failed: !sent, gate_snapshot: gateSnapshot });
@@ -24245,6 +24633,7 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
   [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
+  [/^plate_read_drain/, 'P2'],             // Dec 21 2026: the plate reader's queue could not be worked (a job failed 3 times, or the run errored); Needs Attention, never a text
   [/^asset_recall_check/, 'P2'],           // Dec 11 2026 (#257): CPSC could not be reached for some brands; they are retried next run
   [/^crew_daily_summary/, 'P2'],          // Dec 17 2026: the 6 PM crew email failed; nothing is lost (items stay unsent and go out next run)
   [/^watch_pipeline/, 'P1'],                // Nov 29 2026 (#239): idea pipeline went quiet; shows on Needs Attention, never texts
@@ -25182,7 +25571,7 @@ function schedTokenOk(secret, tok, method, path) {
   const s = secret.trim();
   if (s.length < SCHED_TOKEN_MIN_LEN) return false;
   if (typeof tok !== 'string' || !tok) return false;
-  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status');
+  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255: the one route added
   if (!routeOk) return false;
   if (tok.length !== s.length) return false;
   let diff = 0;
@@ -25201,7 +25590,7 @@ function schedFindRow(rows, key) { return rows.findIndex(r => String((r && r[0])
 function schedCell(rows, key) { const i = schedFindRow(rows, key); return i < 0 ? '' : String((rows[i] && rows[i][1]) || ''); }
 // The auth gate's lookup. Returns { ok } or { ok:false, error } (a Config read failure must not look like a bad token).
 async function schedAuthCheck(env, tok, method, path) {
-  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status');
+  const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255
   if (!routeOk || typeof tok !== 'string' || !tok) return { ok: false };
   try { return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) }; }
   catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 300) }; }
@@ -25288,6 +25677,7 @@ const SCHED_JOBS = [
   // Queue v2 (Nov 16 2026): checks the PR behind every in-flight build and moves the row on (PR open -> merged -> live once /version shows a newer deploy).
   { name: 'queue_sync',         kind: 'interval', every_min: 14, run: (env) => schedRunQueueSync(env) },
   { name: 'activity_flush',     kind: 'interval', every_min: 14, run: (env) => schedRunActivityFlush(env) },   // queue #283: Activity Log buffer -> sheet (one batched append, read back before clearing)
+  { name: 'plate_read_drain',   kind: 'interval', every_min: 14, run: (env) => schedRunPlateDrain(env) },   // Dec 21 2026: plate photos -> registry. One budgeted slice (6 photos) per tick; at most Config plate_read_daily_cap (60) paid reads a day; exits after one read when the queue is empty
   { name: 'daily_digest',       kind: 'daily',    at: '07:00', run: (env) => schedRunDailyDigest(env) },
   { name: 'daily_receipts',     kind: 'daily',    at: '07:00', run: (env) => schedRunDailyReceipts(env) },
   { name: 'daily_receipts_post', kind: 'daily',   at: '00:00', run: (env) => schedRunDailyReceiptsPost(env) },
@@ -25308,6 +25698,11 @@ const SCHED_JOBS = [
   { name: 'idea_mint_mon',      kind: 'weekly',   dow: 1, at: '06:45', retry: false, run: (env) => schedRunIdeaMint(env) },   // queue #242 (Dec 4 2026): five proposed rows every Monday; retry:false so a retry can never double-file
   { name: 'crew_daily_summary', kind: 'daily',    at: '18:00', run: (env) => schedRunCrewDailySummary(env) },   // Crew Pages Phase 0 (Dec 17 2026): one 6 PM email to Brett with the day's crew changes + work-day heads-ups; nothing sent when there is nothing; never a text
   { name: 'asset_recall_check', kind: 'weekly', dow: 2, at: '07:45', retry: false, run: (env) => schedRunAssetRecallCheck(env) },   // queue #257 (Dec 11 2026): registry brand + model vs the CPSC recall list; matches go to Needs Attention, nothing is sent to anyone. retry:false: a CPSC outage is reported and retried next week, a partial run resumes on later ticks
+  { name: 'council_drain_mon', kind: 'weekly',   dow: 1, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_tue', kind: 'weekly',   dow: 2, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_wed', kind: 'weekly',   dow: 3, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_thu', kind: 'weekly',   dow: 4, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
+  { name: 'council_drain_fri', kind: 'weekly',   dow: 5, at: '06:00', run: (env) => schedRunCouncilDrain(env) },   // queue #241: Mon-Fri, files ADOPT-TEST items from old video digests / radar shortlists as proposed rows
 ];
 
 async function schedRunIdeaMint(env) {
@@ -25807,6 +26202,246 @@ async function schedRunHubImprovements(env, pull) {
   return { ok: !errors.length, errors, detail };
 }
 
+// Queue #241 (Dec 20 2026): the Mon-Fri council drain. councilDrainRun (below, with its pure helpers) never throws for an expected failure; an unexpected throw is caught here and returned, never swallowed.
+async function schedRunCouncilDrain(env) {
+  let r;
+  try { r = await councilDrainRun(env, Date.now()); }
+  catch (e) { r = { ok: false, errors: [{ step: 'council_drain', error: String((e && e.message) || e).slice(0, 300) }] }; }
+  return { ok: !!r.ok, errors: r.errors || [], detail: r };
+}
+
+// ── Council drain (queue #241, Dec 20 2026) ───────────────────────────────────────────────────────────────────────
+// WHY: every video digest and Repo Radar shortlist in the private data repo (brett332/data) used to wait for someone to remember to run
+// the Scout, so ideas sat for weeks. This Hub Scheduler job (Mon-Fri 06:00 ET, Brett's Dec 20 note; NO cron) reads the files that are
+// older than 48 hours and have no Watch_Council_Log row, and for each one either files its ADOPT-TEST items as PROPOSED queue rows or
+// logs "no_action". Brett judges on the Build Queue page; nothing is greenlit, built or installed here, and there is no AI call.
+// The "council" is Gemini's own verdict inside the digest (ADOPT-TEST / WATCH / SKIP); this job never re-judges it.
+// The data repo is only READ (GITHUB_READ_TOKEN, same as the idea-pipeline health check). Progress lives in the isolated sheet tab
+// Watch_Council_Log, so the Hub never needs write access to the private repo.
+// Rows are filed through opsQueueScoutSubmit (insert-only, near-duplicates skipped). A log row is written ONLY after the submit answer
+// was read back and every item is accounted for (queued or duplicate), so a failed submit is retried on the next run, never lost.
+// Failures are loud: the job returns {ok:false, errors}, a GitHub refusal files one Failure ledger entry (P1 when the repo is unreadable,
+// P2 for files that would not parse), and /cron/status shows the job overdue.
+const COUNCIL_TAB = 'Watch_Council_Log';
+const COUNCIL_COLS = ['ID', 'Source', 'Key', 'Seen_At', 'Result', 'Queue_ID', 'Note'];
+const COUNCIL_DIRS = [{ source: 'digest', dir: 'video-digests' }, { source: 'radar', dir: 'radar/shortlist' }];
+const COUNCIL_MIN_AGE_MS = 48 * 3600000;          // a file must be this old before the drain touches it
+const COUNCIL_RADAR_MAX_AGE_MS = 30 * 86400000;   // older shortlists are logged "no_action" without being read (their repos are stale)
+const COUNCIL_MAX_NEW = 2;                        // new proposed rows per run: Mon-Fri means about 10 a week, the Proposals page flooded in October
+const COUNCIL_MAX_FILES = 20;                     // files read per run
+const COUNCIL_RADAR_PER_FILE = 2;                 // best radar items filed per shortlist file
+const COUNCIL_RADAR_MIN_FIT = 8;
+
+// Pure. "2026-12-18_abc.md" / "2026-12-19.json" -> ms at the END of that UTC day (so "older than 48 h" is conservative), else null.
+function councilFileEnd(name) {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(name || ''));
+  if (!m) return null;
+  const t = Date.parse(m[1] + 'T00:00:00Z');
+  return isFinite(t) ? t + 86400000 : null;
+}
+// Pure. listing: [{path,name,type,source}], seen: Set of already-logged Keys. -> { read, stale, undated }.
+// read = oldest-first files to open (max maxFiles); stale = old radar files to log without reading; undated = names with no date (logged "unparsed").
+function councilPlanFiles(listing, seen, nowMs, maxFiles) {
+  const read = [], stale = [], undated = [];
+  for (const f of Array.isArray(listing) ? listing : []) {
+    if (!f || f.type !== 'file' || !f.path || seen.has(f.path)) continue;
+    const name = String(f.name || '');
+    if (f.source === 'digest' && (!/\.md$/i.test(name) || /^readme\.md$/i.test(name))) continue;
+    if (f.source === 'radar' && (!/\.json$/i.test(name) || /^latest\./i.test(name))) continue;
+    const end = councilFileEnd(name);
+    if (end === null) { undated.push(f); continue; }
+    if (nowMs - end < COUNCIL_MIN_AGE_MS) continue;
+    if (f.source === 'radar' && nowMs - end > COUNCIL_RADAR_MAX_AGE_MS) { stale.push(f); continue; }
+    read.push({ f, end });
+  }
+  read.sort((a, b) => a.end - b.end || String(a.f.path).localeCompare(String(b.f.path)));
+  return { read: read.slice(0, maxFiles).map(x => x.f), stale, undated };
+}
+// Pure. Digest markdown -> { ok, title, video, items:[{name, venture, use, effort, question}], reason }.
+// ADOPT-TEST rows come from the "## Fit for Brett" table; "## Council hand-off" adds the council question (and any item the table lacks).
+function councilParseDigest(text) {
+  const t = String(text == null ? '' : text);
+  const fm = /^---\s*\n([\s\S]*?)\n---/.exec(t);
+  if (!fm) return { ok: false, reason: 'no front matter' };
+  const meta = {};
+  for (const line of fm[1].split('\n')) { const m = /^([A-Za-z_]+):\s*(.*)$/.exec(line); if (m) meta[m[1]] = m[2].replace(/^"(.*)"$/, '$1').trim(); }
+  if (!meta.title) return { ok: false, reason: 'front matter has no title' };
+  const section = (head) => {
+    const m = new RegExp('^##\\s+' + head + '[^\\n]*\\n([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))', 'mi').exec(t);
+    return m ? m[1] : null;
+  };
+  const fit = section('Fit for Brett'), hand = section('Council hand-off');
+  if (fit === null && hand === null) return { ok: false, reason: 'no "Fit for Brett" or "Council hand-off" section' };
+  const clean = (s) => String(s == null ? '' : s).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+  const byName = new Map();
+  if (fit) {
+    const rows = fit.split('\n').filter(l => /^\s*\|/.test(l)).map(l => l.trim().replace(/^\||\|$/g, '').split('|').map(clean));
+    const hi = rows.findIndex(r => r.some(c => /^verdict$/i.test(c)));
+    if (hi >= 0) {
+      const H = rows[hi], col = (re) => H.findIndex(c => re.test(c));
+      const iV = col(/^verdict$/i), iN = 0, iVen = col(/venture/i), iUse = col(/use case|use/i), iEff = col(/effort/i);
+      for (const r of rows.slice(hi + 1)) {
+        if (r.every(c => /^:?-+:?$/.test(c))) continue;
+        if (!/ADOPT-TEST/i.test(r[iV] || '')) continue;
+        const name = clean(r[iN]);
+        if (name) byName.set(name.toLowerCase(), { name, venture: iVen >= 0 ? clean(r[iVen]) : '', use: iUse >= 0 ? clean(r[iUse]) : '', effort: iEff >= 0 ? clean(r[iEff]).toUpperCase().slice(0, 1) : '', question: '' });
+      }
+    }
+  }
+  if (hand && !/^\s*[-*]?\s*(none|n\/a)\b/i.test(hand.trim())) {
+    for (const line of hand.split('\n')) {
+      const m = /^\s*[-*]\s+\*\*(.+?)\*\*\s*(.*)$/.exec(line);
+      if (!m) continue;
+      const name = clean(m[1]).replace(/:\s*$/, ''), q = clean(m[2]).replace(/^:\s*/, '').replace(/^\*?Council question:\*?\s*/i, '').replace(/\*/g, '').trim();
+      if (!name || /^none/i.test(name)) continue;
+      const k = name.toLowerCase();
+      if (byName.has(k)) byName.get(k).question = q; else byName.set(k, { name, venture: '', use: '', effort: '', question: q });
+    }
+  }
+  return { ok: true, title: meta.title, video: meta.video || '', items: Array.from(byName.values()) };
+}
+// Pure. Radar shortlist JSON text -> { ok, items (best first, at most COUNCIL_RADAR_PER_FILE), extra, reason }.
+function councilParseShortlist(text) {
+  let j;
+  try { j = JSON.parse(String(text)); } catch (e) { return { ok: false, reason: 'not valid JSON' }; }
+  if (!j || !Array.isArray(j.items)) return { ok: false, reason: 'no items list' };
+  const q = j.items.filter(it => it && it.repo && Number(it.fit) >= COUNCIL_RADAR_MIN_FIT && /^(ADOPT|PLUG IN)$/i.test(String(it.verdict || '').trim()));
+  q.sort((a, b) => (Number(b.fit) - Number(a.fit)) || (Number(b.health || 0) - Number(a.health || 0)) || String(a.repo).localeCompare(String(b.repo)));
+  return { ok: true, items: q.slice(0, COUNCIL_RADAR_PER_FILE), extra: Math.max(0, q.length - COUNCIL_RADAR_PER_FILE) };
+}
+// Pure. One candidate -> the item shape opsQueueScoutSubmit takes. Always a PROPOSAL (tag ADOPT, never COPY); the source_task_id lets us read the new queue id back.
+function councilBuildItem(source, key, n, it, ctx) {
+  const sid = ('council:' + key + '#' + n).slice(0, 80);
+  if (source === 'digest') {
+    const q = it.question ? ' Council question: ' + it.question : '';
+    return {
+      title: ('Council: try ' + it.name).slice(0, 200), rank: '3', effort: /^[SML]$/.test(it.effort) ? it.effort : 'M', tag: 'ADOPT', lens: 'Watch pipeline',
+      problem: ('From the video "' + ctx.title + '"' + (ctx.video ? ' (' + ctx.video + ')' : '') + '. ' + (it.use ? it.use + '.' : '') + q).slice(0, 600),
+      impact: ('Gemini rated it ADOPT-TEST' + (it.venture ? ' for ' + it.venture : '') + '. Judge it here; nothing was installed or built.').slice(0, 300),
+      action: 'Decide: greenlight a small trial, snooze, or drop. Source digest: ' + key,
+      how: 'Not worked out yet: Gemini flagged it from a video digest; Brett decides whether it is worth a trial.',
+      requires_spend: false, source_task_id: sid,
+    };
+  }
+  const lic = String(it.license_class || '').toLowerCase();
+  const licNote = lic && lic !== 'permissive' ? ' LICENSE CHECK: ' + String(it.license || 'unknown') + ' (' + lic + '); never copy code from it.' : '';
+  return {
+    title: ('Radar: adopt ' + it.repo + (it.need_id ? ' for ' + it.need_id : '')).slice(0, 200), rank: '3', effort: /^[SML]$/.test(String(it.effort || '')) ? it.effort : 'M', tag: 'ADOPT', lens: 'Watch pipeline',
+    problem: (String(it.reason || it.need || '') + licNote + ' ' + (it.url || '')).trim().slice(0, 600),
+    impact: ('Repo Radar fit ' + it.fit + '/10, ' + (it.stars != null ? it.stars + ' stars, ' : '') + 'license ' + (it.license || 'unknown') + '. Judge it here; nothing was installed.').slice(0, 300),
+    action: 'Decide: greenlight a small trial, snooze, or drop. Source shortlist: ' + key,
+    how: 'Not worked out yet: the radar found this repo for a standing need; Brett decides whether it is worth a trial.',
+    requires_spend: false, source_task_id: sid,
+  };
+}
+// IO. One drain pass. Returns { ok, errors, filed, no_action, duplicates, unparsed, left, files_read }. Never throws for an expected failure.
+async function councilDrainRun(env, nowMs) {
+  const errors = [], out = { ok: true, errors, filed: 0, no_action: 0, duplicates: 0, unparsed: 0, left: 0, files_read: 0 };
+  const fail = (step, error, sev) => { out.ok = false; errors.push({ step, error: String(error).slice(0, 300) }); return sev; };
+  const tok = env && env.GITHUB_READ_TOKEN ? String(env.GITHUB_READ_TOKEN).trim() : '';
+  const unreadable = async (why) => {
+    fail('github', why);
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'council_drain', ref: 'council_drain', severity: 'P1', message: 'Council drain: the Hub cannot read ' + WATCH_REPO + ' (' + String(why).slice(0, 160) + '). Fix: give the Worker secret GITHUB_READ_TOKEN read access to that repo (never paste a token into chat).' }); }
+    catch (e) { errors.push({ step: 'report_failure', error: String((e && e.message) || e).slice(0, 200) }); }
+    return out;
+  };
+  if (!tok) return unreadable('no GITHUB_READ_TOKEN is set on the Worker');
+  if (/[^\x21-\x7e]/.test(tok)) return unreadable('GITHUB_READ_TOKEN has a space or odd character in it');
+  const hdr = { 'User-Agent': 'ridgeco-hub', 'Accept': 'application/vnd.github.raw+json', 'Authorization': 'Bearer ' + tok };
+  const base = 'https://api.github.com/repos/' + WATCH_REPO + '/contents/';
+  const get = async (path) => {
+    let r;
+    try { r = await fetch(base + path, { headers: hdr }); } catch (e) { throw new Error('network error: ' + String((e && e.message) || e).slice(0, 100)); }
+    if (!r.ok) throw new Error('GitHub answered HTTP ' + r.status + ' for ' + path);
+    return await r.text();
+  };
+  // 1. what is already logged
+  await ensureTab(env, COUNCIL_TAB, COUNCIL_COLS);
+  const logData = await sheetsRequest(env, 'GET', `/values/${COUNCIL_TAB}`);
+  const lv = (logData && logData.values) || [];
+  const keyCol = lv.length ? lv[0].indexOf('Key') : -1;
+  if (keyCol < 0) { fail('log', COUNCIL_TAB + ' has no Key column'); return out; }
+  const seen = new Set(lv.slice(1).map(r => String(r[keyCol] || '')));
+  // 2. list both folders
+  const listing = [];
+  for (const d of COUNCIL_DIRS) {
+    let arr;
+    try { arr = JSON.parse(await get(d.dir)); } catch (e) { return unreadable(String((e && e.message) || e)); }
+    if (!Array.isArray(arr)) return unreadable('listing of ' + d.dir + ' was not a list');
+    for (const f of arr) listing.push({ path: f.path, name: f.name, type: f.type, source: d.source });
+  }
+  const plan = councilPlanFiles(listing, seen, nowMs, COUNCIL_MAX_FILES);
+  const logRows = [], items = [], itemFiles = [];   // itemFiles: per item, the log row that owns it
+  const stamp = new Date(nowMs).toISOString();
+  const addLog = (source, key, result, queueId, note) => { const r = { Source: source, Key: key, Seen_At: stamp, Result: result, Queue_ID: queueId || '', Note: String(note || '').slice(0, 300) }; logRows.push(r); return r; };
+  for (const f of plan.stale) { addLog(f.source, f.path, 'no_action', '', 'older than 30 days; not read'); out.no_action++; }
+  const bad = [];
+  for (const f of plan.undated) { addLog(f.source, f.path, 'unparsed', '', 'no date in the file name'); out.unparsed++; bad.push(f.path + ': no date in the file name'); }
+  // 3. read and parse, oldest first. A file is taken whole when nothing was queued yet this run, otherwise only if it still fits under the cap.
+  for (let i = 0; i < plan.read.length; i++) {
+    const f = plan.read[i];
+    let text;
+    try { text = await get(f.path); } catch (e) { fail('read', String((e && e.message) || e)); out.left += plan.read.length - i; break; }
+    out.files_read++;
+    const p = f.source === 'digest' ? councilParseDigest(text) : councilParseShortlist(text);
+    if (!p.ok) { addLog(f.source, f.path, 'unparsed', '', p.reason); out.unparsed++; bad.push(f.path + ': ' + p.reason); continue; }
+    if (!p.items.length) { addLog(f.source, f.path, 'no_action', '', f.source === 'digest' ? 'no ADOPT-TEST item' : 'no ADOPT / PLUG IN item with fit ' + COUNCIL_RADAR_MIN_FIT + '+'); out.no_action++; continue; }
+    if (items.length && items.length + p.items.length > COUNCIL_MAX_NEW) { out.left += plan.read.length - i; break; }
+    const row = addLog(f.source, f.path, 'filed', '', '');
+    row._n = p.items.length; row._extra = p.extra || 0;
+    p.items.forEach((it, n) => { items.push(councilBuildItem(f.source, f.path, n + 1, it, p)); itemFiles.push(row); });
+  }
+  // 4. file the proposals, and read the answer back before anything is logged for them
+  if (items.length) {
+    let body, status;
+    try {
+      const res = await opsQueueScoutSubmit(env, { items, round: 'council-drain-' + stamp.slice(0, 10), review_ts: stamp, summary: 'Council drain: ' + items.length + ' ADOPT-TEST item(s) from video digests and radar shortlists' });
+      status = res && res.status; body = await res.json();
+    } catch (e) { body = { error: String((e && e.message) || e) }; }
+    if ((status && status >= 400) || !body || body.error || body.ok === false) {
+      fail('submit', 'the queue refused the council items: ' + String((body && (body.error || JSON.stringify(body))) || 'no answer').slice(0, 200));
+      for (const r of new Set(itemFiles)) logRows.splice(logRows.indexOf(r), 1);   // not logged -> retried on the next run
+      out.left += new Set(itemFiles).size;
+    } else {
+      const q = new Map((body.queued_items || []).map(x => [String(x.source_task_id), String(x.queue_id)]));
+      const dup = new Map((body.skipped_duplicates || []).map(x => [String(x.source_task_id || ''), String(x.duplicate_of)]));
+      const per = new Map();
+      items.forEach((it, i) => {
+        const r = itemFiles[i], e = per.get(r) || { queued: [], dups: [], lost: 0 };
+        if (q.has(it.source_task_id)) e.queued.push(q.get(it.source_task_id)); else if (dup.has(it.source_task_id)) e.dups.push(dup.get(it.source_task_id)); else e.lost++;
+        per.set(r, e);
+      });
+      for (const [r, e] of per) {
+        if (e.lost) {   // an item the queue neither filed nor called a duplicate is NOT confirmed: do not log the file, retry it
+          fail('submit', e.lost + ' item(s) of ' + r.Key + ' were not confirmed by the queue');
+          logRows.splice(logRows.indexOf(r), 1); out.left++;
+          continue;
+        }
+        out.filed += e.queued.length; out.duplicates += e.dups.length;
+        r.Result = e.queued.length ? 'filed' : 'duplicate';
+        r.Queue_ID = e.queued.map(x => '#' + x).join(',');
+        r.Note = (e.queued.length + ' filed' + (e.dups.length ? ', ' + e.dups.length + ' duplicate of ' + e.dups.map(x => '#' + x).join(',') : '') + (r._extra ? '; ' + r._extra + ' more qualifying item(s) not filed' : '')).slice(0, 300);
+      }
+    }
+  }
+  // 5. write the log, then read it back
+  const final = logRows.map((r, i) => { const o = { ID: 'CL-' + nowMs.toString(36) + '-' + (i + 1) }; for (const c of COUNCIL_COLS) if (c !== 'ID') o[c] = r[c]; return o; });
+  if (final.length) {
+    try {
+      await sheetsRequest(env, 'POST', `/values/${COUNCIL_TAB}:append?valueInputOption=RAW`, { values: final.map(o => COUNCIL_COLS.map(c => o[c] == null ? '' : o[c])) });
+      const back = await sheetsRequest(env, 'GET', `/values/${COUNCIL_TAB}`);
+      const bk = new Set(((back && back.values) || []).slice(1).map(r => String(r[keyCol] || '')));
+      const missing = final.filter(o => !bk.has(o.Key));
+      if (missing.length) fail('log_verify', missing.length + ' log row(s) did not read back from ' + COUNCIL_TAB + ' (first: ' + missing[0].Key + ')');
+    } catch (e) { fail('log_write', String((e && e.message) || e)); }
+  }
+  // 6. files that would not parse are a P2 ledger entry (one per run), never silent
+  if (bad.length) {
+    try { await reportFailure(env, { system: 'hub', source: 'worker', where: 'council_drain', ref: 'council_drain_unparsed', severity: 'P2', message: 'Council drain: ' + bad.length + ' file(s) could not be parsed and were logged "unparsed": ' + bad.slice(0, 3).join(' | ') }); }
+    catch (e) { errors.push({ step: 'report_failure', error: String((e && e.message) || e).slice(0, 200) }); out.ok = false; }
+  }
+  return out;
+}
 // ── SMS delivery check (Oct 13 2026) ─────────────────────────────────────────────────────────────────────────────
 // WHY: the notifications number (+1 410 888 0328) is registered under an A2P campaign that was declared "no embedded
 // links", yet vendor texts carry links. Carriers can filter or silently drop such texts. Brett asked for a DAILY check
@@ -26244,12 +26879,18 @@ const SCHED_PF_WHAT = {
   review_mon: 'runs the Monday weekly review and delivers it',
   crew_daily_summary: 'emails Brett at 6 PM ET the day\'s crew-page changes (codes opened, PIN lockouts, admin changes) and work days 2 days out; sends nothing when there is nothing to report; never texts',
   asset_recall_check: 'compares the brand and model of every appliance in the registry with the U.S. CPSC recall list and puts any match on Needs Attention (Brett only; nothing is sent to owners or tenants)',
+  plate_read_drain: 'reads the plate photos of work orders that reached Complete (and published inspections) and files the appliance details in the equipment registry; at most the daily paid-read limit; unsure readings wait on Plates to review',
   review_wed: 'runs the Wednesday weekly review (logged only)',
   ar_report_mon: 'builds and delivers the Monday AR aging report',
   hub_impr_mon: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
+  council_drain_mon: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
+  council_drain_tue: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
+  council_drain_wed: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
+  council_drain_thu: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
+  council_drain_fri: 'reads video digests and radar shortlists older than 48 hours from the private data repo and files their ADOPT-TEST items as proposed rows (at most about 2 a run; nothing is built or greenlit)',
   hub_impr_thu: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
   activity_flush: 'writes the Hub actions waiting in the Activity Log buffer (who, which action, which record, worked or not; never values) to the Activity_Log tab in one batch, reads them back, and only then clears the buffer',
-  queue_sync: 'checks the pull request behind every build in flight and moves the queue row on (PR open, merged, live once the Hub has deployed); files a Needs Attention row if a merge has no deploy after 30 minutes',
+  queue_sync: 'checks the pull request behind every build in flight and moves the queue row on (PR open, merged, live once the Hub has deployed); files a Needs Attention row if a merge has no deploy after 30 minutes; once an hour gives any open pull request with no queue row a row of its own',
   hub_impr_daily: 'checks which Hub Improvements items were built (queue item done / PR merged) so Google Tasks can be completed; reports anything stuck',
   str_cleaning: 'Milam Ridge cleaning scheduler: reads bookings, offers open turnovers to the cleaner queue, updates the cleaning calendar, alerts Brett (idle until STR_ENGINE_ENABLED is TRUE)',
   str_digest_mon: 'emails the Milam Ridge cleaners the cleaning calendar with invites (idle until STR_DIGEST_ENABLED is TRUE)',
@@ -28412,7 +29053,9 @@ async function routeAI(env, job) {
 
   // 2. Validate. Failure = escalate ONE bump, never past REASON→HARD, and never
   //    downward (a pinned REASON call that fails does NOT fall back to CHEAP).
-  if (!routeAIValid(attempt, job) && tier === 'CHEAP') {
+  // job.noEscalate (Dec 21 2026, plate pre-filter): a CHEAP job whose spend must stay CHEAP. A bad answer is returned to the caller (who treats it as a
+  // retry), never silently re-run on the paid tier.
+  if (!routeAIValid(attempt, job) && tier === 'CHEAP' && !job.noEscalate) {
     escalated = true;
     // Capture WHY the cheap attempt was rejected BEFORE it's overwritten below — otherwise
     // every escalation is silently unexplained in telemetry (greenlit #18: items_summarize
@@ -28519,6 +29162,9 @@ async function callGemini(env, model, job) {
   // per-call prompt and `system` goes in systemInstruction (also a stable prefix). No explicit
   // cachedContents API (that needs a created cache object + TTL management; not worth it at our volume).
   const parts = [{ text: (job.cachePrefix ? String(job.cachePrefix) + '\n\n' : '') + (job.prompt || '') }];
+  // Dec 21 2026 (plate pre-filter): an image block in the Anthropic shape is sent to Gemini as inline data. Every earlier media caller is REASON/pinned,
+  // so this changes nothing for them (they never reach Gemini).
+  if (job.media && job.media.source && job.media.source.type === 'base64') parts.unshift({ inline_data: { mime_type: job.media.source.media_type, data: job.media.source.data } });
   const body = { contents: [{ parts }] };
   if (job.system) body.systemInstruction = { parts: [{ text: String(job.system) }] };
   if (job.schema) body.generationConfig = { responseMimeType: 'application/json' };
@@ -28723,11 +29369,18 @@ function computeTelemetryMetrics(rows) {
     const jt = r.Job_Type || '(none)';
     // Per-job-type health (B-217): count/fail/corrected/escalated + accumulators for success &
     // latency, so the Command Center can show a breakdown BY job type, not just the global roll-up.
-    byJob[jt] = byJob[jt] || { count: 0, fail: 0, corrected: 0, escalated: 0, _sk: 0, _st: 0, _ls: 0, _ln: 0, _cost: 0 };
+    byJob[jt] = byJob[jt] || { count: 0, fail: 0, corrected: 0, escalated: 0, _sk: 0, _st: 0, _ls: 0, _ln: 0, _cost: 0, _rf: [], _bw: {} };
     byJob[jt].count++;
     if (isTrue(r.Escalated)) { escalated++; byJob[jt].escalated++; }
     if (isTrue(r.Human_Corrected)) { humanCorrected++; byJob[jt].corrected++; }
-    if (isFalse(r.Success)) byJob[jt].fail++;
+    if (isFalse(r.Success)) {
+      byJob[jt].fail++;
+      // queue #387: say WHICH job/endpoint failed and why (last 3 in row order, note cut to 160 chars).
+      const what = String(r.Skill_Or_Endpoint || '(none)').slice(0, 80);
+      byJob[jt]._bw[what] = (byJob[jt]._bw[what] || 0) + 1;
+      byJob[jt]._rf.push({ at: r.Timestamp || '', what, note: String(r.Notes || '').slice(0, 160) });
+      if (byJob[jt]._rf.length > 3) byJob[jt]._rf.shift();
+    }
     if (r.Success !== undefined && r.Success !== '') { successKnown++; byJob[jt]._sk++; if (isTrue(r.Success)) { successTrue++; byJob[jt]._st++; } }
     const c = parseFloat(r.Est_Cost);   if (Number.isFinite(c)) { cost += c; byJob[jt]._cost += c; }
     const l = parseFloat(r.Latency_ms); if (Number.isFinite(l)) { latSum += l; latN++; byJob[jt]._ls += l; byJob[jt]._ln++; }
@@ -28743,7 +29396,8 @@ function computeTelemetryMetrics(rows) {
     m.success_rate  = m._sk ? +(m._st / m._sk).toFixed(3) : null;
     m.avg_latency_ms = m._ln ? Math.round(m._ls / m._ln) : null;
     m.cost_total = +m._cost.toFixed(6);
-    delete m._sk; delete m._st; delete m._ls; delete m._ln; delete m._cost;
+    if (m.fail > 0) { m.by_what = m._bw; m.recent_failures = m._rf; }
+    delete m._sk; delete m._st; delete m._ls; delete m._ln; delete m._cost; delete m._rf; delete m._bw;
   }
   return {
     total: rows.length, bySource, byJob,
@@ -28918,7 +29572,14 @@ const OPS_QUEUE_COLS = ['ID','Timestamp','Title','Rank','Problem','Impact','Effo
   'Filed_By',
   // How_Line (Dec 18 2026, Build Queue card line 2): one plain sentence, 200 characters at most: what gets built, how it works, and any blocker.
   // Blank = "How: not worked out yet" on the card. Never invented: a writer that cannot tell says "Not worked out yet: <what is missing>".
-  'How_Line'];
+  'How_Line',
+  // Build Queue v4 (Dec 21 2026), additive, no backfill needed: Steps = JSON list [{text, check, key}] written only by the steps writer (ticks live in
+  // Queue_Step_Ticks), Merge_After = the open PR this PR must wait for, Business / Impact_Area = Brett's groups (QUEUE_BUSINESSES / QUEUE_IMPACT_AREAS).
+  'Steps', 'Merge_After', 'Business', 'Impact_Area',
+  // Build Queue v5 (Dec 22 2026), additive: Blockers = comma-separated Queue_Blockers ids this row waits for (held while any is on), Detail = the plain
+  // description (what gets built, what it is worth, what it needs from Brett), Clarify_Ask / Clarify_At = Brett asked for a clearer one and when,
+  // Seen_At = Brett marked it looked at, Feedback = his reasons, one line each (the idea searches read them through GET /ops-queue/blockers).
+  'Blockers', 'Detail', 'Clarify_Ask', 'Clarify_At', 'Seen_At', 'Feedback'];
 // The how-line is cut to 200 characters by every writer (the stage route refuses longer text instead). Writers inline the rule because the unit tests
 // lift single functions out of this file. A "Fix:" row from the Failures ledger says the cause is not known yet: its fixer (the row's First_Step) opens the
 // Needs Attention item, finds the cause and fixes it with a test, so nothing more can honestly be said when the row is filed.
@@ -28946,6 +29607,9 @@ async function opsApprove(env, body) {
   const items = Array.isArray(body && body.items) ? body.items : [];
   if (!items.length) return json({ error: 'items required' }, 400);
   if (items.length > 20) return json({ error: 'too many at once (max 20)' }, 400);
+  for (const it of items) for (const tk of ['business', 'impact_area']) {   // Build Queue v4: the fixed group lists
+    if (it && it[tk] !== undefined && it[tk] !== null && it[tk] !== '') { const tc = queueTagCanon(tk, it[tk]); if (!tc.ok) return json({ error: tc.error }, 400); }
+  }
   await ensureTab(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
   await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
   const now = new Date().toISOString(); let queued = 0, promoted = 0, already = 0;
@@ -28985,6 +29649,7 @@ async function opsApprove(env, body) {
       First_Step: String(it.action || it.first_step || '').slice(0, 500),
       Review_TS: String((body && body.review_ts) || ''), Status: 'greenlit', Approved_By: String((body && body.by) || 'command-center'),
       Risk_Class: riskClass, How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+      ...((it.business || it.impact_area) ? queueTagFields(it) : {}),
     });
     queued++;
   }
@@ -29002,6 +29667,14 @@ async function opsQueueRead(env, url) {
   // whether it is stuck (building over 24h, PR open over 72h) and the hours since its stage last changed. Nothing is written here.
   const _qNow = Date.now();
   rows.forEach(r => { const si = queueStuckInfo(r, _qNow); r.stage = si.stage; r.stuck = si.stuck; r.stage_hours = si.hours; r.risk_checked = false; });
+  // Build Queue v5: a row waiting on a switched-on blocker reads as blocked everywhere (page, Prepare agent, nightly runner). Nothing is written, so
+  // switching the blocker off opens every row it held at once. If the blocker list cannot be read, rows that name one stay held (never opened by accident).
+  let _blk = [], _blkErr = '';
+  if (rows.some(r => String(r.Blockers || '').trim())) {
+    try { _blk = await queueBlockersRows(env); } catch (e) { _blk = null; _blkErr = 'the blocker list could not be read (' + String((e && e.message) || e).slice(0, 150) + '), so items that name a blocker stay held'; }
+  }
+  queueApplyBlockers(rows, _blk);
+  const _allRows = rows;   // Build Queue v4: chain hints look at every open PR, even when the answer is filtered (queueChainHints, only on the two reads that use it)
   // Queue v3 (C): ?merge_requested=1 is the merge helper's hourly look: ONLY rows Brett has tapped Merge on, oldest tap first, a few fields each (small on purpose).
   const _mergeOnly = !!(url && url.searchParams && url.searchParams.get('merge_requested') === '1');
   if (_mergeOnly) rows = rows.filter(r => String(r.Merge_Requested_At || '').trim()).sort((a, b) => String(a.Merge_Requested_At).localeCompare(String(b.Merge_Requested_At)));
@@ -29020,15 +29693,51 @@ async function opsQueueRead(env, url) {
     _stamped.forEach(r => { const cur = heads[String(cleanPrNumber(r.PR_Number))]; r.risk_checked = !!cur && cur === String(r.Risk_Checked_Head).trim(); });
   }
   if (_mergeOnly) {
-    const queue = rows.map(r => ({ ID: r.ID, Title: r.Title, Plain_Impact: r.Plain_Impact || '', Kind: r.Kind || '', Risk_Class: r.Risk_Class || '', Risk_Reason: r.Risk_Reason || '', PR_Number: r.PR_Number || '', Merge_Requested_At: r.Merge_Requested_At, Merge_Result: r.Merge_Result || '', PR_Verdict: r.PR_Verdict || '', stage: r.stage, risk_checked: r.risk_checked }));
+    const _chain = queueChainHints(_allRows);
+    const queue = rows.map(r => ({ ID: r.ID, Title: r.Title, Plain_Impact: r.Plain_Impact || '', Kind: r.Kind || '', Risk_Class: r.Risk_Class || '', Risk_Reason: r.Risk_Reason || '', PR_Number: r.PR_Number || '', Merge_Requested_At: r.Merge_Requested_At, Merge_Result: r.Merge_Result || '', PR_Verdict: r.PR_Verdict || '', stage: r.stage, risk_checked: r.risk_checked,
+      Merge_After: r.Merge_After || '', chain_after: _chain[r.ID] ? _chain[r.ID].after : '', chain_why: _chain[r.ID] ? _chain[r.ID].why : '' }));   // v4: the helper follows chain_after, not tap time
     return json({ ok: true, merge_requested: true, count: queue.length, queue });
+  }
+  // Queue #64 Phase 0 (Dec 19 2026): the full read is 600 KB+ because every row carries its whole Build_Brief (up to 45,000 characters). A caller that only needs
+  // some rows, or no briefs, says so: ?ids=56,57,64 returns only those rows (any status; ids not found come back in missing_ids, never dropped quietly; over 100 ids = 400),
+  // and brief=0 swaps each Build_Brief for Build_Brief_Chars (its length, a number). With neither parameter the response is exactly what it was.
+  const _qs = (url && url.searchParams) || null;
+  const _noBrief = !!_qs && _qs.get('brief') === '0';
+  const _slim = rs => _noBrief ? rs.map(r => { const o = Object.assign({}, r); o.Build_Brief_Chars = String(r.Build_Brief || '').length; delete o.Build_Brief; return o; }) : rs;
+  const _idsRaw = _qs ? String(_qs.get('ids') || '').trim() : '';
+  if (_idsRaw) {
+    const want = Array.from(new Set(_idsRaw.split(',').map(s => s.trim()).filter(Boolean)));
+    if (want.length > 100) return json({ ok: false, error: 'too_many_ids', message: 'ids takes at most 100 ids; ' + want.length + ' were sent, so nothing was returned.' }, 400);
+    const bad = want.filter(s => !/^[A-Za-z0-9_-]{1,20}$/.test(s));
+    if (bad.length) return json({ ok: false, error: 'bad_ids', message: 'ids must be queue ids like 56,57,64; these are not: ' + bad.slice(0, 5).join(', ') }, 400);
+    const byId = new Map(rows.map(r => [String(r.ID).trim(), r]));
+    const got = want.filter(s => byId.has(s)).map(s => byId.get(s));
+    return json({ ok: true, ids: true, count: got.length, truncated: false, missing_ids: want.filter(s => !byId.has(s)), queue: _slim(got) });
+  }
+  // Build Queue v4 (Dec 21 2026): ?view=page is the Build Queue page's read. Every row that is not finished, plus finished rows from the last 30 days,
+  // never a Build_Brief (Build_Brief_Chars instead), each open PR with its chain_after, each row's steps with their ticks. left_out = finished rows
+  // older than 30 days that were not sent (the page shows the count). The old ?all=1 read sent the newest 400 of everything, so queue #64 vanished.
+  if (_qs && _qs.get('view') === 'page') {
+    const pg = queuePageRows(rows, _qNow), _chain = queueChainHints(rows);
+    let ticks = [], ticksError = '';
+    try { ticks = await queueLogRead(env, QUEUE_TICKS_TAB); } catch (e) { ticksError = 'step ticks could not be read (' + String((e && e.message) || e).slice(0, 150) + '); ticked steps may show unticked'; }
+    const byRow = {};
+    for (const t of ticks) (byRow[String(t.Queue_ID)] = byRow[String(t.Queue_ID)] || []).push(t);
+    const q = pg.rows.map(r => {
+      const o = Object.assign({}, r); o.Build_Brief_Chars = String(r.Build_Brief || '').length; delete o.Build_Brief;
+      const h = _chain[r.ID]; o.chain_after = h ? h.after : ''; o.chain_why = h ? h.why : '';
+      const sp = queueStepsParse(r.Steps), ws = queueStepsWithTicks(sp.steps, byRow[String(r.ID)] || []);
+      o.steps = ws.steps; o.steps_all_done = ws.all_done; o.steps_error = sp.ok ? '' : sp.error;
+      return o;
+    });
+    return json({ ok: true, view: 'page', count: q.length, left_out: pg.left_out, truncated: false, ticks_error: ticksError, blockers_error: _blkErr, totals: queueTotals(rows), queue: q });
   }
   // ?all=1 → every row incl. done/dropped (capped 200), so proposals.html can flag a proposal
   // that's already been queued or built instead of re-offering it as fresh. Same read-only data
   // (titles/problems, no money/PII), so the narrow OPS_QUEUE_TOKEN may read it too.
   if (url && url.searchParams && url.searchParams.get('all') === '1') {
     // Oct 23 2026: a cap that drops rows must say so. `truncated` is true when older rows were left out.
-    return json({ ok: true, all: true, count: rows.length, truncated: rows.length > 400, queue: rows.slice().reverse().slice(0, 400) });
+    return json({ ok: true, all: true, count: rows.length, truncated: rows.length > 400, queue: _slim(rows.slice().reverse().slice(0, 400)) });
   }
   const active = rows.filter(r => r.Status && r.Status !== 'done' && r.Status !== 'dropped');
   // Oct 23 2026 (Brett: "fix the invisible old items issue"): this used to be active.reverse().slice(0, 50), i.e. only
@@ -29038,7 +29747,7 @@ async function opsQueueRead(env, url) {
   const lim = parseInt((url && url.searchParams && url.searchParams.get('limit')) || '', 10);
   const newestFirst = active.reverse();
   const capped = lim > 0 ? newestFirst.slice(0, Math.min(lim, 1000)) : newestFirst;
-  return json({ ok: true, count: active.length, truncated: capped.length < active.length, queue: capped });
+  return json({ ok: true, count: active.length, truncated: capped.length < active.length, queue: _slim(capped) });
 }
 
 // POST /ops-queue-update {id, status} — advance a greenlit item along its lifecycle
@@ -29269,6 +29978,10 @@ async function opsQueueStatus(env, body) {
     const httpStatus = verdict.error === 'wrong_current_status' ? 409 : 400;
     return json({ ok: false, error: verdict.error }, httpStatus);
   }
+  if (status === 'building' && String(row.Blockers || '').trim()) {   // v5: a held item cannot be started through this older route either
+    const by = queueHeldBy(row, await queueBlockersRows(env));
+    if (by.length) return json({ ok: false, error: 'held by: ' + by.map(b => b.name).join(', ') }, 409);
+  }
   const fields = { Status: status };
   if (status === 'held') fields.Held_Note = String(note).slice(0, 500);
   if (status === 'done') fields.Held_Note = ''; // cleanup — in case this is a retry after a prior held attempt
@@ -29319,10 +30032,13 @@ async function opsQueueStartBuild(env, body) {
   if (v.length > 1) { headers = v[0]; rows = v.slice(1).map(r => { const o = {}; headers.forEach((hh, i) => o[hh] = (r[i] !== undefined) ? r[i] : ''); return o; }); }
 
   const eligible = [], skipped = [];
+  const blk = rows.some(r => String(r.Blockers || '').trim() && ids.map(String).includes(String(r.ID))) ? await queueBlockersRows(env) : [];   // v5
   for (const id of ids) {
     const row = rows.find(r => String(r.ID) === String(id));
     const verdict = isEligibleForStartBuild(row);
-    if (verdict.eligible) eligible.push(row);
+    const by = row && String(row.Blockers || '').trim() ? queueHeldBy(row, blk) : [];
+    if (verdict.eligible && by.length) skipped.push({ id, reason: 'held by: ' + by.map(b => b.name).join(', ') });
+    else if (verdict.eligible) eligible.push(row);
     else skipped.push({ id, reason: verdict.reason });
   }
   if (!eligible.length) return json({ ok: false, fired_ids: [], skipped }, 400);
@@ -29468,6 +30184,9 @@ function validateScoutSubmitItems(items) {
     const k = String((it && it.kind) || '').toLowerCase();
     if (k && !['proposal', 'brief', 'plan', 'pr'].includes(k)) return { ok: false, error: 'kind must be proposal, brief, plan or pr' };
     if (k === 'pr' && !cleanPrNumber(it.pr_number)) return { ok: false, error: 'kind pr needs pr_number (a positive integer)' };
+    for (const tk of ['business', 'impact_area']) {   // Build Queue v4: blank is fine (Untagged); anything off the fixed list is refused with the list
+      if (it && it[tk] !== undefined && it[tk] !== null && it[tk] !== '') { const tc = queueTagCanon(tk, it[tk]); if (!tc.ok) return { ok: false, error: tc.error }; }
+    }
   }
   return { ok: true };
 }
@@ -29501,7 +30220,109 @@ function buildScoutQueueRow(it, now, reviewTs) {
     How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
     // Queue v3 (C): a written brief or a plan waiting on Brett lands at review with its Kind and where the brief lives (shown nowhere yet). Never approved.
     ...(['brief', 'plan'].includes(String(it.kind || '').toLowerCase()) ? { Kind: String(it.kind).toLowerCase(), Plain_Impact: String(it.plain_impact || '').slice(0, 400), Brief_Path: String(it.brief_path || '').trim().slice(0, 300) } : {}),
+    ...((it.business || it.impact_area) ? queueTagFields(it) : {}),   // Build Queue v4
   };
+}
+
+// ── Gemini Scout import (queue #255, Phase 1 of 2, Dec 19 2026) ───────────────────────────────────────────────────────────────────────────────
+// The daily Gemini Scout email carries a JSON block. An Apps Script reader (Phase 2, not built yet) posts it here; this route validates it with plain code
+// (NO AI call), files the ideas as PROPOSED rows through opsQueueScoutSubmit (its duplicate / overlap / already-built checks apply), caps new rows at 5 per
+// New York day, and is idempotent per email message id. Nothing it files can be approved: buildScoutQueueRow hardcodes Status proposed.
+const GEMINI_SCOUT_TRACKS = ['fees', 'replace', 'other', 'business'];
+const GEMINI_SCOUT_FITS = ['ADOPT', 'PLUG IN', 'PRIOR ART ONLY', 'SKIP', 'N/A'];
+const GEMINI_SCOUT_MAX_ITEMS = 8, GEMINI_SCOUT_DAILY_CAP = 5, GEMINI_SCOUT_STATE_KEY = 'gemini_scout_last_import', GEMINI_SCOUT_KEEP_IDS = 30;
+const GEMINI_SCOUT_RESTRICTED = /\b(a?gpl|lgpl|bsl|busl|sspl|elastic|commons clause|source[- ]available|proprietary|non-?commercial)\b/i;
+// PURE. Check the parsed block. Returns { ok:false, error } for a block that is not usable at all (loud 400), else { ok:true, items, refused, skipped_fit }:
+// items = those fit to file; refused = [{title, why}] named back to the caller (never dropped quietly); skipped_fit = Gemini's own SKIP verdicts.
+function geminiScoutValidate(raw) {
+  if (!Array.isArray(raw)) return { ok: false, error: 'items must be a list' };
+  if (!raw.length) return { ok: false, error: 'the email had a Scout block with no items' };
+  if (raw.length > GEMINI_SCOUT_MAX_ITEMS) return { ok: false, error: 'too many items (' + raw.length + '; at most ' + GEMINI_SCOUT_MAX_ITEMS + '), nothing was filed' };
+  const items = [], refused = [], skipped_fit = [];
+  for (const r of raw) {
+    const it = (r && typeof r === 'object' && !Array.isArray(r)) ? r : null;
+    const title = it && typeof it.title === 'string' ? it.title.trim().replace(/\s+/g, ' ').slice(0, 200) : '';
+    if (!it || !title) { refused.push({ title: title || '(no title)', why: 'no title' }); continue; }
+    const track = String(it.track || '').trim().toLowerCase();
+    if (GEMINI_SCOUT_TRACKS.indexOf(track) < 0) { refused.push({ title, why: 'unknown track "' + track.slice(0, 20) + '"' }); continue; }
+    const fit = String(it.fit || 'n/a').trim().toUpperCase().replace(/\s+/g, ' ');
+    if (GEMINI_SCOUT_FITS.indexOf(fit) < 0) { refused.push({ title, why: 'unknown fit "' + fit.slice(0, 20) + '"' }); continue; }
+    if (fit === 'SKIP') { skipped_fit.push({ title, why: 'Gemini marked it SKIP' }); continue; }
+    const license = String(it.license == null ? '' : it.license).trim().slice(0, 80);
+    if (track !== 'business' && fit !== 'N/A' && !license) { refused.push({ title, why: 'a repo item with no license' }); continue; }
+    const urls = (Array.isArray(it.source_urls) ? it.source_urls : []).filter(u => typeof u === 'string' && /^https?:\/\//i.test(u.trim())).map(u => u.trim().slice(0, 200)).slice(0, 4);
+    items.push({ title, status: String(it.status || '').toUpperCase() === 'UPDATED' ? 'UPDATED' : 'NEW', track, fit, license, last_commit: String(it.last_commit || '').trim().slice(0, 40),
+      problem: String(it.problem || '').trim(), impact: String(it.impact || '').trim(), effort: String(it.effort || '').trim().toLowerCase(), action: String(it.action || '').trim(), source_urls: urls,
+      requires_spend: it.requires_spend === true || String(it.requires_spend).toUpperCase() === 'TRUE', spend_note: String(it.spend_note || '').trim(), workaround: String(it.workaround || '').trim() });
+  }
+  return { ok: true, items, refused, skipped_fit };
+}
+// PURE. One validated item -> the item opsQueueScoutSubmit takes. Tag is ADOPT (repo) or idea (business), never COPY; a restricted license is written into the Problem text.
+function geminiScoutToQueueItem(it) {
+  const restricted = it.license && GEMINI_SCOUT_RESTRICTED.test(it.license);
+  const bits = [];
+  if (it.license) bits.push('License: ' + it.license + (restricted ? ' (RESTRICTED: plug in or prior art only, never copy code)' : ''));
+  if (it.last_commit) bits.push('last commit ' + it.last_commit);
+  if (it.fit && it.fit !== 'N/A') bits.push('Gemini fit: ' + it.fit);
+  const problem = ((it.status === 'UPDATED' ? 'UPDATED: ' : '') + it.problem + (bits.length ? ' [' + bits.join('; ') + ']' : '')).slice(0, 600);
+  const eff = { low: 'S', medium: 'M', high: 'L' }[it.effort] || '';
+  return { title: it.title, problem, impact: it.impact, effort: eff, tag: it.track === 'business' ? 'idea' : 'ADOPT', lens: 'Gemini Scout', requires_spend: it.requires_spend,
+    spend_note: it.spend_note, workaround: it.workaround, action: (it.action + (it.source_urls.length ? ' Sources: ' + it.source_urls.join(' ') : '')).trim() };
+}
+// PURE. The stored state is { date, filed, ids:[message ids], last:{...} }. Invalid JSON is an ERROR, never "empty" (an empty reading would lift the daily cap and re-import).
+function geminiScoutParseState(raw) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (!s) return { state: { date: '', filed: 0, ids: [], last: null } };
+  let st; try { st = JSON.parse(s); } catch (e) { return { error: GEMINI_SCOUT_STATE_KEY + ' in Config is not valid JSON (' + String(e.message).slice(0, 80) + '). Fix or delete that Config row.' }; }
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return { error: GEMINI_SCOUT_STATE_KEY + ' in Config is not a JSON object. Fix or delete that Config row.' };
+  return { state: { date: String(st.date || ''), filed: Number(st.filed) || 0, ids: Array.isArray(st.ids) ? st.ids.map(String) : [], last: st.last || null } };
+}
+// POST /ops-queue/gemini-import { message_id, subject, date?, items } or { message_id, subject, error }. Admin secret or the Scheduler_Token.
+async function geminiScoutImport(env, body) {
+  body = body || {};
+  const mid = String(body.message_id == null ? '' : body.message_id).trim().slice(0, 200);
+  const subject = String(body.subject || '').trim().slice(0, 160);
+  if (!mid) return json({ ok: false, error: 'message_id required' }, 400);
+  let rows, parsed;
+  try { rows = await schedReadConfigRows(env, true); parsed = geminiScoutParseState(schedCell(rows, GEMINI_SCOUT_STATE_KEY)); }
+  catch (e) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: 'Gemini Scout import could not read Config: ' + String((e && e.message) || e).slice(0, 200) }); return json({ ok: false, error: 'could not read Config; nothing was filed' }, 503); }
+  if (parsed.error) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: parsed.error }); return json({ ok: false, error: parsed.error }, 409); }
+  const state = parsed.state, today = etDateString(new Date());
+  // The reader could not use the email (no block, bad JSON): record it by name so Brett sees which email, file nothing.
+  if (body.error) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: 'Gemini Scout email "' + (subject || mid) + '" could not be read: ' + String(body.error).slice(0, 300) });
+    return json({ ok: true, failure_recorded: true, message_id: mid, queued: 0 });
+  }
+  if (state.ids.indexOf(mid) >= 0) return json(Object.assign({ ok: true, repeat: true, message_id: mid, queued: 0 }, state.last ? { stored_result: state.last } : {}));   // same email again: nothing filed
+  const v = geminiScoutValidate(body.items);
+  if (!v.ok) { await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: 'Gemini Scout email "' + (subject || mid) + '" was not filed: ' + v.error }); return json({ ok: false, error: v.error }, 400); }
+  const filedToday = state.date === today ? state.filed : 0;
+  const room = Math.max(0, GEMINI_SCOUT_DAILY_CAP - filedToday);
+  const toFile = v.items.slice(0, room), over_cap = v.items.slice(room).map(i => ({ title: i.title, why: 'daily cap of ' + GEMINI_SCOUT_DAILY_CAP + ' new rows reached' }));
+  let result = { queued: 0, skipped_duplicates: [], flagged_overlaps: [] };
+  if (toFile.length) {
+    const res = await opsQueueScoutSubmit(env, { items: toFile.map(geminiScoutToQueueItem), review_ts: new Date().toISOString() });
+    let out = null; try { out = await res.clone().json(); } catch (e) { out = null; }
+    if (!res || res.status >= 400 || !out) {
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P2', message: 'Gemini Scout email "' + (subject || mid) + '": filing the rows failed (' + ((out && out.error) || ('HTTP ' + (res && res.status))) + '); nothing was marked as imported' });
+      return json({ ok: false, error: 'filing the rows failed: ' + String((out && out.error) || ('HTTP ' + (res && res.status))).slice(0, 200) }, 502);
+    }
+    result = { queued: Number(out.queued) || 0, skipped_duplicates: out.skipped_duplicates || [], flagged_overlaps: out.flagged_overlaps || [] };
+  }
+  result.refused = v.refused; result.skipped_fit = v.skipped_fit; result.over_cap = over_cap;
+  const next = { date: today, filed: filedToday + result.queued, ids: state.ids.concat([mid]).slice(-GEMINI_SCOUT_KEEP_IDS), last: Object.assign({ message_id: mid, subject, at: new Date().toISOString() }, result) };
+  // The state write is verified by reading it back: a save that did not land would let the same email file its rows twice.
+  let saved = false, saveErr = '';
+  try {
+    const w = await setConfigKey(env, { key: GEMINI_SCOUT_STATE_KEY, value: JSON.stringify(next) });
+    if (w && w.status >= 400) saveErr = 'HTTP ' + w.status;
+    else { const back = geminiScoutParseState(schedCell(await schedReadConfigRows(env, true), GEMINI_SCOUT_STATE_KEY)); saved = !!back.state && back.state.ids.indexOf(mid) >= 0; if (!saved) saveErr = 'the saved value did not read back'; }
+  } catch (e) { saveErr = String((e && e.message) || e).slice(0, 160); }
+  if (!saved) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'gemini_scout', ref: subject || mid, severity: 'P1', message: 'Gemini Scout email "' + (subject || mid) + '" was filed (' + result.queued + ' rows) but its record could not be saved (' + saveErr + '); the same email may file again, the duplicate check will skip most of it' });
+    return json(Object.assign({ ok: false, error: 'rows were filed but the import record could not be saved: ' + saveErr }, result), 500);
+  }
+  return json(Object.assign({ ok: true, repeat: false, message_id: mid }, result));
 }
 
 // PURE — Queue v3 (C): the row for an open PR that has no queue row yet. Hardcoded like buildScoutQueueRow: stage pr_open (Status done + Build_State pr_open, the
@@ -29515,7 +30336,17 @@ function buildPrQueueRow(it, now, reviewTs) {
     Status: 'done', Build_State: 'pr_open', Stage: 'pr_open', Stage_By: 'pr-scout', Stage_Updated: now, Build_Updated: now,
     Approved_By: '', Filed_By: 'pr-scout', Risk_Class: '', Kind: 'pr', PR_Number: String(cleanPrNumber(it.pr_number)),
     Requires_Spend: 'FALSE', Spend_Note: '', Workaround: '', How_Line: String(it.how || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    ...((it.business || it.impact_area) ? queueTagFields(it) : {}),   // Build Queue v4
   };
+}
+
+// PURE — Build Queue v4: { Business, Impact_Area } cells for a filed item (only values on the fixed lists; validation already refused the rest).
+function queueTagFields(it) {
+  const o = {};
+  const b = queueTagCanon('business', it && it.business), i = queueTagCanon('impact_area', it && it.impact_area);
+  if (b.ok && b.value) o.Business = b.value;
+  if (i.ok && i.value) o.Impact_Area = i.value;
+  return o;
 }
 
 // PURE — Queue v3 (C): is this PR already in the queue? Any row in any stage with the same PR_Number, or a "queue #N" in the PR's title / body that names an existing row.
@@ -29676,6 +30507,19 @@ async function opsQueueScoutSubmit(env, body) {
 // one REASON-tier AI call a week for the build-on slot (empty when AI is paused); the Monday Claude Scout keeps running (same duplicate guard).
 const IDEA_MINT_JOB = 'idea_mint_mon';
 const IDEA_MINT_TRIGGER = 'idea_mint';
+// PURE — Build Queue v4 (Dec 21 2026): the business and impact group each minted row files under, so it lands in the right group on the Build Queue
+// page instead of "Untagged". Fixes go to Safety & Fixes under the system that failed (the Hub, or Brett's AI system for the home PC, scheduled
+// tasks and scripts); repo adoptions save time in the AI system; build-ons extend a Hub feature that just shipped. The names are the fixed lists
+// the queue checks (QUEUE_BUSINESSES / QUEUE_IMPACT_AREAS); a queue without those columns ignores both fields.
+function ideaMintTags(p) {
+  const tag = String((p && p.tag) || '');
+  if (tag === 'fix') {
+    const sys = (String((p && p.problem) || '').match(/System ([^.]*)\./) || [])[1] || '';
+    return { business: (!sys.trim() || /hub|worker|portal|vendor|tenant|owner/i.test(sys)) ? 'RidgeCo Hub' : 'Your AI System', impact_area: 'Safety & Fixes' };
+  }
+  if (tag === 'adopt') return { business: 'Your AI System', impact_area: 'Saves You Time' };
+  return { business: 'RidgeCo Hub', impact_area: 'Operations' };
+}
 const IDEA_MINT_WANT = { fix: 2, adopt: 2, buildon: 1 };
 const IDEA_MINT_LOOKBACK_MS = 7 * 86400000;
 
@@ -29818,7 +30662,7 @@ async function ideaMintRun(env, opts) {
   if (errors.some(x => x.step === 'radar_read' || x.step === 'ledger_read' || x.step === 'merged_prs_read')) { res.ok = false; res.skipped = 'a read failed, so nothing was filed (see errors)'; return res; }
   const plan = ideaMintPlan({ ledger, radar, buildOn, buildOnWhy }, queue, nowMs);
   if (!plan.ok) { res.skipped = plan.skip; await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': ' + plan.skip, [], errors, true); return res; }
-  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step, how: p.how })) });
+  const out = await opsQueueScoutSubmit(env, { summary: 'Idea mint ' + week + ': 5 new proposals', trigger: IDEA_MINT_TRIGGER, items: plan.picked.map(p => ({ title: p.title, problem: p.problem, impact: p.impact, tag: p.tag, lens: p.lens, effort: p.effort, first_step: p.first_step, how: p.how, ...ideaMintTags(p) })) });
   let body = null;
   try { body = await out.json(); } catch (e) { errors.push({ step: 'submit_parse', error: 'the queue answer could not be read: ' + String((e && e.message) || e).slice(0, 120) }); }
   if (!body || body.ok !== true || body.queued !== 5) { res.ok = false; errors.push({ step: 'submit', error: 'expected 5 rows filed, got ' + JSON.stringify(body && { queued: body.queued, error: body.error, dup: (body.skipped_duplicates || []).length }) }); await ideaMintRecord(env, nowMs, 'Idea mint ' + week + ': FAILED to file five rows', [], errors); return res; }
@@ -30133,6 +30977,38 @@ async function opsQueueSync(env, body, opts) {
       if (/HTTP (403|429)/.test(_msg)) rateLimited.push({ id: r.ID, error: _msg }); else errors.push({ id: r.ID, error: _msg });
     }
   }
+  // Build Queue v4 (Dec 21 2026): an open PR into main that no queue row knows about gets a Kind=pr row (stage pr_open, not checked, never approved),
+  // so nothing waiting on Brett is invisible (#799 had no row). Only when the caller asks (opts.orphans: the page's sync and the scheduler tick, the
+  // tick at most once an hour). Uses the page's own GitHub list when it came with base branches; otherwise one Worker read. Never on a TEST- sync.
+  const filedOrphans = [];
+  const _orphanDue = !_pref && !!(opts && opts.orphans === true) && (!opts.tick || new Date(_nowMs).getUTCMinutes() < 15);
+  if (_orphanDue) {
+    try {
+      let openPrs = (supplied.length && supplied.every(p => p.base !== undefined)) ? supplied.filter(p => p.state === 'open') : null;
+      if (!openPrs) { ghTried++; openPrs = await ghPublicJson('/pulls?state=open&base=main&per_page=100', env); }
+      const _oNow = new Date().toISOString();
+      // v5 (Dec 22 2026, #813): a PR titled "queue #451" was treated as known because row 451 existed, but the row had no PR number, so no Merge button
+      // showed anywhere. The PR now goes onto that row; a PR naming a row that is finished or already has another PR gets its own row.
+      for (const at of queueAttachPrItems(Array.isArray(openPrs) ? openPrs : [], rows, _nowMs).slice(0, 10)) {
+        const f = { PR_Number: String(at.pr_number), Status: 'done', Build_State: 'pr_open', Build_Updated: _oNow, Stage: 'pr_open', Stage_Updated: _oNow, Stage_By: 'sync', Risk_Checked_At: '', Risk_Checked_Head: '', Merge_Result: '', PR_Verdict: '', Merge_After: '', Merge_Requested_At: '',
+          Stage_Log: queueLogAppend(at.row.Stage_Log, _oNow + ' | sync | ' + at.from + ' -> pr_open | PR #' + at.pr_number + ' names this item') };
+        try { await updateQueueRowOrThrow(env, at.row.ID, f); }
+        catch (e) { errors.push({ id: at.row.ID, error: 'PR #' + at.pr_number + ' could not be put on this item: ' + String((e && e.message) || e) }); continue; }   // it still gets its own card below
+        Object.assign(at.row, f);
+        changed.push({ id: at.row.ID, pr: String(at.pr_number), build_state: 'pr_open', status: 'done', stage: 'pr_open' });
+      }
+      const orphans = queueOrphanPrItems(Array.isArray(openPrs) ? openPrs : [], rows).slice(0, 10);
+      for (const it of orphans) {
+        const res = await addRow(env, OPS_QUEUE_TAB, buildPrQueueRow(it, _oNow, _oNow));
+        if (res && typeof res.status === 'number' && res.status >= 400) throw new Error('the queue row for open PR #' + it.pr_number + ' could not be saved (HTTP ' + res.status + ')');
+        filedOrphans.push(Number(it.pr_number));
+        rows.push({ ID: 'orphan-' + it.pr_number, PR_Number: String(it.pr_number) });
+      }
+    } catch (e) {
+      const _m = String((e && e.message) || e);
+      if (/HTTP (403|429)/.test(_m)) rateLimited.push({ id: 'orphan_prs', error: _m }); else errors.push({ id: 'orphan_prs', error: 'filing open PRs that have no queue row: ' + _m });
+    }
+  }
   // Nov 19 2026: GitHub REJECTED the Hub's token (HTTP 401). ghPublicJson already carried on without it, so the pass worked; this files the ONE calm P2 that
   // says so and shows what the Worker holds (never the value). The row is capped at 400 characters by the ledger, so the diagnosis comes first and the fix last.
   if (_ghTok.pending) {
@@ -30152,7 +31028,7 @@ async function opsQueueSync(env, body, opts) {
         + ' GitHub said: ' + String((rateLimited[0] && rateLimited[0].error) || '').replace(/^GitHub \S+ → /, '').replace(/ \(GitHub rate-limits[^)]*\)/, '').slice(0, 110) });
     if (!rep || rep.ok !== true) errors.push({ id: '', error: 'could not file the GitHub-blocked failure row: ' + ((rep && rep.error) || (rep && rep.dropped ? 'rate-capped' : 'unknown')) });
   }
-  return json({ ok: errors.length === 0, checked: inflight.length, changed, errors, remaining: _more, stuck, deploy_missing: deployMissing, rate_limited: rateLimited });
+  return json({ ok: errors.length === 0, checked: inflight.length, changed, errors, remaining: _more, stuck, deploy_missing: deployMissing, rate_limited: rateLimited, filed_orphan_prs: filedOrphans });
 }
 
 // ══ QUEUE v2 (Nov 16 2026) ═══════════════════════════════════════════════════════════════════════════════════════
@@ -30176,8 +31052,9 @@ const QUEUE_BULK_MAX = 40;
 // Queue v3: kind / plain_impact / merge_result / pr_verdict / overlap_verdict can be written by the queue and broker tokens too (they report back what
 // they found); merge_requested is Brett's tap and nobody else's.
 const QUEUE_KINDS = ['proposal', 'brief', 'plan', 'pr', 'switch_on', 'branch'];
-const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how'];   // how (Dec 18 2026): any caller, like plain_impact
-const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
+const QUEUE_STAGE_FIELDS = ['id', 'stage', 'pr_number', 'blocked_reason', 'blocked_on', 'risk_class', 'pinned', 'note', 'kind', 'plain_impact', 'merge_result', 'pr_verdict', 'overlap_verdict', 'how',
+  'business', 'impact_area', 'steps', 'step_index', 'done', 'step_note', 'merge_after', 'detail', 'blockers'];   // how (Dec 18 2026) and the v4 fields (Dec 21 2026): any caller (filers tag, the steps writer writes, the verifier reopens)
+const QUEUE_STAGE_ADMIN_FIELDS = ['snooze_days', 'reason', 'merge_requested', 'risk_reason', 'clarify', 'seen', 'feedback'];          // Brett only: snooze needs days, drop needs a reason, merge_requested is his Merge tap
 const QUEUE_BLOCKED_ON = ['brett', 'build', 'external'];
 // A token (build session) may only move rows that Brett already approved, and never into review / snoozed / dropped: those are his calls.
 const QUEUE_TOKEN_FROM = ['approved', 'queued', 'building', 'pr_open', 'merged', 'live', 'blocked'];
@@ -30404,9 +31281,223 @@ function queueResolveRisk(label, item) {
   return { risk: 'GATED', reason: '' };
 }
 
+// ══ BUILD QUEUE v4 (Dec 21 2026): "Clear these" ════════════════════════════════════════════════════════════════════
+// WHY (Brett, Dec 21): one place on the Build Queue where he clears every decision, leftover step and merge waiting on him, several at a
+// time, grouped by business. Brief: Project doc claude/build-queue-v4-clear-these-context-pack-dec21.md (approved Dec 21 10:44 ET).
+// WHAT (this Worker half): four additive columns on Ops_Build_Queue (Steps, Merge_After, Business, Impact_Area); step ticks as rows APPENDED
+// to Queue_Step_Ticks (an append never overwrites another append, so the page and the overnight verifier ticking the same item at the same
+// moment both survive; the Steps cell itself only holds the list and is written only by the steps writer); GET /ops-queue?view=page (every
+// active row + rows finished in the last 30 days, no briefs, left_out says what was not sent); the Decision Inbox mirror further down; and
+// orphan-PR filing in the sync. Every function marked PURE is pinned by test/queue-v4.test.mjs. The tag lists are fixed (Brett's Q6).
+const QUEUE_BUSINESSES = ['RidgeCo Hub', 'RidgeCo Marketing & Sales', 'Timbercloth & Iron', 'Cabin', 'Your AI System', 'New Ventures'];
+const QUEUE_IMPACT_AREAS = ['Safety & Fixes', 'Operations', 'Revenue', 'Saves You Time', 'Cost'];
+const QUEUE_STEPS_MAX = 20;
+const QUEUE_PAGE_DONE_DAYS = 30;
+const QUEUE_TICKS_TAB = 'Queue_Step_Ticks';
+const QUEUE_TICKS_COLS = ['Tick_Id', 'Queue_ID', 'Step_Key', 'Done', 'At', 'By', 'Note'];
+
+// PURE — canonical Business / Impact_Area value. Blank stays blank (the page shows it under "Untagged", never hidden). Case and "and"/"&" are
+// forgiven; anything else is refused with the list, so a filer finds out at once instead of a row landing in a group nobody opens.
+function queueTagCanon(which, value) {
+  const list = which === 'business' ? QUEUE_BUSINESSES : QUEUE_IMPACT_AREAS;
+  if (value === undefined || value === null) return { ok: true, value: '' };
+  if (typeof value !== 'string') return { ok: false, error: which + ' must be text' };
+  const v = value.replace(/\s+/g, ' ').trim();
+  if (!v) return { ok: true, value: '' };
+  const k = (s) => s.toLowerCase().replace(/\s+and\s+/g, ' & ');
+  const hit = list.find(x => k(x) === k(v));
+  return hit ? { ok: true, value: hit } : { ok: false, error: which + ' "' + v.slice(0, 40) + '" is not one of: ' + list.join(', ') };
+}
+
+// PURE — a short stable key for a step (FNV-1a of its words, case and spaces ignored), so a tick follows its step when the list is rewritten or reordered.
+function queueStepKey(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return ('0000000' + h.toString(16)).slice(-8);
+}
+
+// PURE — the Steps cell as a list. A cell that is not a JSON list is reported (ok:false), never silently treated as "no steps" by a writer.
+function queueStepsParse(cell) {
+  const s = String(cell == null ? '' : cell).trim();
+  if (!s) return { ok: true, steps: [] };
+  let a;
+  try { a = JSON.parse(s); } catch (e) { return { ok: false, steps: [], error: 'the Steps cell is not valid JSON' }; }
+  if (!Array.isArray(a)) return { ok: false, steps: [], error: 'the Steps cell is not a list' };
+  return { ok: true, steps: a.filter(x => x && typeof x === 'object' && typeof x.text === 'string').map(x => Object.assign({}, x, { key: x.key || queueStepKey(x.text) })) };
+}
+
+// PURE — a whole new step list from the overnight steps writer: [{ text, check }] (or plain strings) -> [{ text, check, key }]. Done state is never
+// in the list (it lives in the tick log), so a rewrite can neither undo nor fake a tick. check = how Claude verifies the step, or "you confirm"
+// when it cannot (the default, said honestly).
+function queueStepsNormalize(list) {
+  if (!Array.isArray(list)) return { ok: false, error: 'steps must be a list of { text, check }' };
+  if (list.length > QUEUE_STEPS_MAX) return { ok: false, error: 'at most ' + QUEUE_STEPS_MAX + ' steps (got ' + list.length + ')' };
+  const out = [], keys = {};
+  for (let i = 0; i < list.length; i++) {
+    const it = list[i];
+    const text = typeof it === 'string' ? it : (it && typeof it === 'object' ? it.text : undefined);
+    if (typeof text !== 'string' || !text.trim()) return { ok: false, error: 'step ' + (i + 1) + ' needs text' };
+    const t = text.replace(/\s+/g, ' ').trim();
+    if (t.length > 300) return { ok: false, error: 'step ' + (i + 1) + ' is ' + t.length + ' characters; keep each step to 300 or fewer' };
+    const key = queueStepKey(t);
+    if (keys[key] !== undefined) return { ok: false, error: 'step ' + (i + 1) + ' repeats step ' + (keys[key] + 1) };
+    keys[key] = i;
+    const ck = String((it && typeof it === 'object' && it.check) || '').replace(/\s+/g, ' ').trim().slice(0, 200) || 'you confirm';
+    out.push({ text: t, check: ck, key });
+  }
+  return { ok: true, steps: out };
+}
+
+// PURE — the steps with their ticks applied: the LAST tick per key wins (ticks in append order). A step with no tick keeps a done flag that
+// came with it (a carried-out decision card the session already marked). Returns { steps:[{text,check,key,done,done_at,done_by,note}], all_done }.
+function queueStepsWithTicks(steps, ticks) {
+  const last = {};
+  for (const t of ticks || []) if (t && t.Step_Key) last[String(t.Step_Key)] = t;
+  const out = (steps || []).map(s => {
+    const key = s.key || queueStepKey(s.text), t = last[key];
+    const done = t ? String(t.Done).toUpperCase() === 'TRUE' : s.done === true;
+    return { text: s.text, check: s.check || 'you confirm', key, done,
+      done_at: done ? String(t ? t.At || '' : s.done_at || '') : '', done_by: done ? String(t ? t.By || '' : s.done_by || '') : '', note: (!done && t) ? String(t.Note || '') : '' };
+  });
+  return { steps: out, all_done: out.length > 0 && out.every(s => s.done) };
+}
+
+// PURE — the ticks to append for one tick request on steps that already carry their state (queueStepsWithTicks). index = a step number or "all"
+// (done only). A reopen carries a one-line note ("Not on yet: the Config flag still reads FALSE") that the card shows under the step.
+// Returns { ok, ticks:[{ key, done, note }], all_done } or { ok:false, status, error }. Nothing to change = ticks [].
+function queueStepTick(steps, index, done, note) {
+  const s = steps || [];
+  if (!s.length) return { ok: false, status: 409, error: 'this item has no steps yet (they are being written), so there is nothing to tick' };
+  if (typeof done !== 'boolean') return { ok: false, status: 400, error: 'done must be true or false' };
+  if (index === 'all') { if (done !== true) return { ok: false, status: 400, error: 'step_index "all" can only mark steps done' }; }
+  else if (!Number.isInteger(index) || index < 0 || index >= s.length) return { ok: false, status: 400, error: 'step_index must be a whole number from 0 to ' + (s.length - 1) + ', or "all"' };
+  const nt = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const ticks = [];
+  for (const i of (index === 'all' ? s.map((_, j) => j) : [index])) {
+    const st = s[i];
+    if (done) { if (!st.done) ticks.push({ key: st.key, done: true, note: '' }); }
+    else if (st.done || (nt && st.note !== nt)) ticks.push({ key: st.key, done: false, note: nt });
+  }
+  const after = s.map(x => { const t = ticks.find(y => y.key === x.key); return t ? t.done : x.done; });
+  return { ok: true, ticks, all_done: after.every(Boolean) };
+}
+
+// PURE — sheet values (header row first) -> objects, every row kept.
+function queueValuesToObjects(v) {
+  if (!v || v.length < 2) return [];
+  const hs = v[0];
+  return v.slice(1).map(r => { const o = {}; hs.forEach((hh, i) => o[hh] = (r[i] !== undefined) ? r[i] : ''); return o; });
+}
+
+// PURE — "queue #64 Phase 1 of 4" -> { key:'64', n:1, m:4 }.
+function queuePhaseInfo(title) {
+  const m = /queue\s*#\s*(\d+)\s+phase\s+(\d+)\s+of\s+(\d+)/i.exec(String(title || ''));
+  return m ? { key: m[1], n: Number(m[2]), m: Number(m[3]) } : null;
+}
+
+// PURE — which open PR each open-PR row must wait for. A stored Merge_After wins while that PR is still open (set at tap time or by the merge
+// helper's trial merge); otherwise the nearest earlier open phase of the same queue item. A PR that already merged frees the next one.
+// rows need .stage (opsQueueRead works it out). Returns { rowId: { after: '790', why } }.
+function queueChainHints(rows) {
+  const open = (rows || []).filter(r => r && r.stage === 'pr_open' && cleanPrNumber(r.PR_Number));
+  const openPrs = new Set(open.map(r => cleanPrNumber(r.PR_Number)));
+  const out = {};
+  for (const r of open) {
+    const own = cleanPrNumber(r.PR_Number);
+    const stored = cleanPrNumber(r.Merge_After);
+    if (stored && stored !== own && openPrs.has(stored)) { out[r.ID] = { after: stored, why: 'merge #' + stored + ' first (found by a trial merge)' }; continue; }
+    const p = queuePhaseInfo(r.Title);
+    if (!p) continue;
+    const earlier = open.map(o => ({ o, q: queuePhaseInfo(o.Title) }))
+      .filter(x => x.q && x.q.key === p.key && x.q.n < p.n && cleanPrNumber(x.o.PR_Number) !== own)
+      .sort((a, b) => b.q.n - a.q.n)[0];
+    if (earlier) out[r.ID] = { after: cleanPrNumber(earlier.o.PR_Number), why: 'merge #' + cleanPrNumber(earlier.o.PR_Number) + ' first (Phase ' + earlier.q.n + ' of ' + p.m + ')' };
+  }
+  return out;
+}
+
+// PURE — GET /ops-queue?view=page: every row that is not finished, plus finished rows (done / live / merged / dropped) whose last change was in the
+// last 30 days, newest first. Replaces the page's "newest 400 of everything" read, which hid old open rows (queue #64 was past the cut).
+// Returns { rows, left_out } so the page can say how many finished rows it is not showing.
+function queuePageRows(rows, nowMs) {
+  const cut = nowMs - QUEUE_PAGE_DONE_DAYS * 86400000;
+  const keep = [];
+  let left = 0;
+  for (const r of rows || []) {
+    const finished = ['done', 'live', 'merged', 'dropped'].includes(r.stage);
+    if (!finished) { keep.push(r); continue; }
+    const t = [r.Stage_Updated, r.Build_Updated, r.Timestamp].map(x => Date.parse(String(x || ''))).find(x => Number.isFinite(x));
+    if (Number.isFinite(t) && t >= cut) keep.push(r); else left++;
+  }
+  return { rows: keep.reverse(), left_out: left };
+}
+
+// PURE (v5) — open PRs into main whose title says "queue #N" (or whose body says "Ops queue item #N") for a row that is approved, queued, building or
+// blocked and has no PR yet: [{ row, from, pr_number }]. A passing mention of a row in the body never attaches.
+function queueAttachPrItems(openPrs, rows, nowMs) {
+  const out = [], used = new Set(), known = new Set((rows || []).map(r => String(cleanPrNumber(r.PR_Number) || '')).filter(Boolean));
+  for (const pr of openPrs || []) {
+    if (!pr || String(pr.state || 'open') !== 'open' || known.has(String(pr.number))) continue;
+    const base = pr.base && typeof pr.base === 'object' ? String(pr.base.ref || '') : String(pr.base || '');
+    const title = String(pr.title || ''), body = String(pr.body || '');
+    if (base !== 'main' || /staging[- ]test[- ]only/i.test(title + '\n' + body)) continue;
+    if (/\bphase\s+\d+\s+of\s+\d+/i.test(title)) continue;   // one phase is not the whole item: it gets its own card, so merge order holds and the item stays open
+    const m = /(?:^\s*|[(\[]\s*)queue\s+(?:item\s+|row\s+)?#\s*(\d+)/i.exec(title) || /\bops[ -]?queue\s+item\s+#\s*(\d+)/i.exec(body);
+    if (!m || used.has(m[1])) continue;
+    const row = (rows || []).find(r => String(r.ID) === m[1]);
+    if (!row || cleanPrNumber(row.PR_Number) || String(row.Kind || '').trim().toLowerCase() === 'switch_on') continue;
+    const from = queueStageOf(row, nowMs);
+    if (!['approved', 'queued', 'building', 'blocked'].includes(from)) continue;
+    used.add(m[1]); out.push({ row, from, pr_number: Number(pr.number) });
+  }
+  return out;
+}
+
+// PURE — open PRs into main that no queue row carries (by PR number; since v5 a "queue #N" mention alone is not enough). Each becomes a Kind=pr row
+// through buildPrQueueRow, the same row the PR scout files. A staging-test-only PR (base staging, or its title / body says so) is never filed.
+function queueOrphanPrItems(openPrs, rows) {
+  const pool = (rows || []).slice();
+  const out = [];
+  for (const pr of openPrs || []) {
+    if (!pr || String(pr.state || 'open') !== 'open') continue;
+    const base = pr.base && typeof pr.base === 'object' ? String(pr.base.ref || '') : String(pr.base || '');
+    if (base !== 'main') continue;
+    const body = String(pr.body || '');
+    if (/staging[- ]test[- ]only/i.test(body) || /staging[- ]test[- ]only/i.test(String(pr.title || ''))) continue;
+    const it = { kind: 'pr', pr_number: pr.number, title: String(pr.title || ('PR #' + pr.number)).slice(0, 200), body: body.slice(0, 2000),
+      plain_impact: (body.split(/\r?\n/).map(l => l.replace(/^[#>*\-\s]+/, '').trim()).find(l => l.length > 12) || '').slice(0, 400),
+      how: 'Not worked out yet: this PR was opened outside the queue, read the PR to see how it works.' };
+    const hit = pool.find(r => String(cleanPrNumber(r.PR_Number) || '') === String(pr.number));   // v5: only the PR number makes it known; naming a row does not
+    if (hit) continue;
+    out.push(it);
+    pool.push({ ID: 'orphan-' + pr.number, PR_Number: String(pr.number) });
+  }
+  return out;
+}
+
+// Append-only log write (step ticks, decision answers): ensure the tab, append the rows in one call, read back and confirm every Tick_Id landed.
+// Appends never overwrite each other, which is the whole point. A row that did not land is an error the caller reports, never a quiet success.
+async function queueLogAppendRows(env, tab, cols, rows) {
+  await ensureTab(env, tab, cols);   // house-ok: new append-only log tab created by this feature, nothing else writes it
+  await ensureColumns(env, tab, cols);
+  await sheetsRequest(env, 'POST', `/values/${tab}:append?valueInputOption=RAW`, { values: rows.map(r => cols.map(c => r[c] == null ? '' : String(r[c]))) });
+  invalidateTabCache(tab);
+  const back = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${tab}`)).values || []);
+  const have = new Set(back.map(r => String(r.Tick_Id)));
+  const missing = rows.filter(r => !have.has(String(r.Tick_Id))).map(r => String(r.Tick_Id));
+  return { ok: !missing.length, missing, rows: back };
+}
+async function queueLogRead(env, tab) {
+  try { return queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${tab}`)).values || []); }
+  catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+function queueTickId(nowMs) { return String(nowMs) + '-' + Math.random().toString(36).slice(2, 10); }
+
 // PURE — decide what one POST /ops-queue-stage request does to one row. Returns { ok:true, from, to, risk, fields, warnings, log }
 // (fields = the exact cells to write), { ok:true, noop:true } when nothing would change, or { ok:false, status, error }.
-// ctx: { admin, actor, nowMs, prMerged (true | false | null = GitHub could not be read | undefined = not checked yet), prMergedAt, prCheckError }
+// ctx: { admin, actor, nowMs, prMerged (true | false | null = GitHub could not be read | undefined = not checked yet), prMergedAt, prCheckError,
+//        stepTicks (v4: this row's Queue_Step_Ticks rows, in append order) }. v4: a step tick comes back as `ticks` (rows to APPEND), never as a Steps cell.
 function queueStagePlan(row, req, ctx) {
   const c = ctx || {}, r = req || {};
   const nowMs = c.nowMs || Date.now(), nowIso = new Date(nowMs).toISOString(), actor = String(c.actor || 'unknown');
@@ -30468,6 +31559,74 @@ function queueStagePlan(row, req, ctx) {
     if (hv.length > 200) return bad(400, 'how is ' + hv.length + ' characters; keep it to one sentence of 200 or fewer');
     if (String(row.How_Line || '') !== hv) { fields.How_Line = hv; notes.push(hv ? 'how set' : 'how cleared'); }
   }
+  // Build Queue v4 (Dec 21 2026): tags, steps, merge order.
+  for (const [rk, colName] of [['business', 'Business'], ['impact_area', 'Impact_Area']]) {
+    if (r[rk] === undefined) continue;
+    const tc = queueTagCanon(rk, r[rk]);
+    if (!tc.ok) return bad(400, tc.error);
+    if (String(row[colName] || '') !== tc.value) { fields[colName] = tc.value; notes.push(rk + ' ' + (tc.value || 'cleared')); }
+  }
+  // Build Queue v5 (Dec 22 2026): blockers, the plain description, "make this clearer", looked-at, and Brett's reasons.
+  if (r.blockers !== undefined) {
+    if (!Array.isArray(r.blockers)) return bad(400, 'blockers must be a list of blocker ids');
+    const want = queueBlockerIds(r.blockers.join(',')), had = queueBlockerIds(row.Blockers);
+    const known = c.blockerIds || [];
+    const miss = want.filter(b => !known.includes(b));
+    if (miss.length) return bad(400, 'no blocker with id ' + miss.join(', '));
+    if (!c.admin && (had.length || /\| Brett \|[^\n]*(waits on|no longer waits on a blocker)/.test(String(row.Stage_Log || '')))) return bad(403, 'Brett has set the blockers on this row: only he changes them');
+    if (c.admin && want.length && !queueCanHold({ stage: from, PR_Number: row.PR_Number })) return bad(409, 'this item is ' + from + ', so a blocker cannot hold it' + (from === 'building' ? '. Send it back first' : ''));
+    if (want.join() !== had.join()) { fields.Blockers = want.join(','); notes.push(want.length ? 'waits on ' + want.map(b => (c.blockerNames || {})[b] || b).join(', ') : 'no longer waits on a blocker'); }
+  }
+  if (r.detail !== undefined) {
+    if (typeof r.detail !== 'string') return bad(400, 'detail must be text');
+    const dv = r.detail.trim();
+    if (dv.length > 2000) return bad(400, 'detail is ' + dv.length + ' characters; keep it to 2000 or fewer');
+    if (String(row.Detail || '') !== dv) { fields.Detail = dv; notes.push(dv ? 'description written' : 'description cleared'); }
+    if (dv && String(row.Clarify_Ask || '').trim()) { fields.Clarify_Ask = ''; fields.Clarify_At = nowIso; fields.Seen_At = ''; notes.push('the clearer version Brett asked for'); }   // back in New, so he sees it
+  }
+  if (r.clarify !== undefined) {
+    if (typeof r.clarify !== 'string') return bad(400, 'clarify must be text');
+    const cv = r.clarify.replace(/\s+/g, ' ').trim().slice(0, 500) || 'Say in plain words what gets built, what it is worth and what it needs from me.';
+    fields.Clarify_Ask = cv; fields.Clarify_At = nowIso; notes.push('Brett asked for a clearer description: ' + cv);
+  }
+  if (r.seen !== undefined) {
+    if (typeof r.seen !== 'boolean') return bad(400, 'seen must be true or false');
+    if (r.seen !== !!String(row.Seen_At || '').trim()) fields.Seen_At = r.seen ? nowIso : '';
+  }
+  if (r.feedback !== undefined) {
+    if (typeof r.feedback !== 'string') return bad(400, 'feedback must be text');
+    const fv = r.feedback.replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (fv) { fields.Feedback = queueLogAppend(row.Feedback, nowIso.slice(0, 10) + ' | ' + (r.stage ? String(r.stage) : 'note') + ' | ' + fv); notes.push('why: ' + fv); }
+  }
+  let stepInfo = null, ticksOut = [];
+  if (r.steps !== undefined || r.step_index !== undefined || r.done !== undefined || r.step_note !== undefined) {
+    if (r.steps !== undefined && (r.step_index !== undefined || r.done !== undefined || r.step_note !== undefined)) return bad(400, 'send steps (a whole new list) or step_index + done (one tick), not both');
+    const cur = queueStepsParse(row.Steps);
+    if (r.steps !== undefined) {
+      const nl = queueStepsNormalize(r.steps);   // a broken cell is replaced by the new list (that is the repair)
+      if (!nl.ok) return bad(400, nl.error);
+      const sv = nl.steps.length ? JSON.stringify(nl.steps) : '';
+      if (String(row.Steps || '') !== sv) { fields.Steps = sv; notes.push(nl.steps.length + ' steps written'); }
+      stepInfo = { all_done: queueStepsWithTicks(nl.steps, c.stepTicks || []).all_done, count: nl.steps.length };
+    } else {
+      if (r.step_index === undefined || r.done === undefined) return bad(400, 'step_index and done go together');
+      if (r.step_note !== undefined && typeof r.step_note !== 'string') return bad(400, 'step_note must be text');
+      if (!cur.ok) return bad(409, cur.error + ', so the tick was not saved; the overnight steps writer rewrites the list');
+      if (!c.admin && r.done === false && !String(r.step_note || '').trim()) return bad(400, 'reopening a step needs step_note: one line on what is not done yet');
+      const ws = queueStepsWithTicks(cur.steps, c.stepTicks || []);
+      const idx = r.step_index === 'all' ? 'all' : (Number.isInteger(r.step_index) ? r.step_index : (/^\d+$/.test(String(r.step_index)) ? Number(r.step_index) : NaN));
+      const tk = queueStepTick(ws.steps, idx, r.done, r.step_note);
+      if (!tk.ok) return bad(tk.status, tk.error);
+      ticksOut = tk.ticks.map(t => ({ Queue_ID: String(row.ID), Step_Key: t.key, Done: t.done ? 'TRUE' : 'FALSE', At: nowIso, By: actor, Note: t.note }));
+      stepInfo = { all_done: tk.all_done, count: ws.steps.length, index: idx, done: r.done };
+    }
+  }
+  if (r.merge_after !== undefined) {
+    const ma = (r.merge_after === '' || r.merge_after === null) ? '' : cleanPrNumber(r.merge_after);
+    if (ma === null) return bad(400, 'merge_after must be a PR number, or blank to clear');
+    if (ma && ma === pr) return bad(400, 'a PR cannot wait for itself (merge_after is this row\'s own PR)');
+    if (String(row.Merge_After || '') !== ma) { fields.Merge_After = ma; notes.push(ma ? 'merge after #' + ma : 'merge order cleared'); }
+  }
   if (r.pr_verdict !== undefined) {
     let pv = r.pr_verdict;
     if (pv !== null && typeof pv === 'object') pv = JSON.stringify(pv);
@@ -30523,6 +31682,7 @@ function queueStagePlan(row, req, ctx) {
       if (!QUEUE_TOKEN_FROM.includes(from)) return bad(403, "this row is in '" + from + "': only Brett can move it out of review, snoozed, done or dropped");
       // A row filed from an open PR was never approved by Brett: a token may not push it into the build lane.
       if ((String(row.Filed_By || '').trim() === 'pr-scout' || (String(row.Kind || '').trim().toLowerCase() === 'pr' && !String(row.Approved_By || '').trim())) && ['approved', 'queued', 'building', 'review', 'snoozed'].includes(to)) return bad(403, "this row was filed from an open PR and Brett has not approved it: only Brett can move it to '" + to + "'");
+      if (['queued', 'building'].includes(to) && (c.heldBy || []).length) return bad(403, 'this row is held by: ' + c.heldBy.join(', ') + '. It opens when Brett switches that off');
       if (from === 'blocked' && to !== 'blocked' && String(row.Blocked_On || 'brett').toLowerCase() === 'brett') return bad(403, 'this row is blocked on Brett: only Brett can unblock it');
     }
     if (QUEUE_SHIPPED_STAGES.includes(to)) {
@@ -30586,10 +31746,11 @@ function queueStagePlan(row, req, ctx) {
   }
   for (const k of Object.keys(fields)) if (String(row[k] == null ? '' : row[k]) === String(fields[k])) delete fields[k];   // never write a cell that already holds the value
   const noteTxt = r.note !== undefined ? r.note.trim().slice(0, 300) : '';
-  if (!Object.keys(fields).length && !noteTxt) return { ok: true, noop: true, from, to, risk, risk_reason: riskReason, fields: {}, warnings };
+  const seenOnly = Object.keys(fields).length === 1 && fields.Seen_At !== undefined && !noteTxt;   // v5: looking at a row is not history
+  if (!Object.keys(fields).length && !noteTxt && !ticksOut.length) return { ok: true, noop: true, from, to, risk, risk_reason: riskReason, fields: {}, warnings, steps: stepInfo, ticks: [] };
   const line = [nowIso, actor, to !== from ? from + ' -> ' + to : to, notes.join('; '), noteTxt].filter(x => x !== '').join(' | ');
-  fields.Stage_Log = queueLogAppend(row.Stage_Log, line);
-  return { ok: true, from, to, risk, risk_reason: riskReason, fields, warnings, log: line };
+  if ((Object.keys(fields).length || noteTxt) && !seenOnly) fields.Stage_Log = queueLogAppend(row.Stage_Log, line);   // v4: a tick alone writes no cell at all (the tick log is its record)
+  return { ok: true, from, to, risk, risk_reason: riskReason, fields, warnings, log: line, steps: stepInfo, ticks: ticksOut };
 }
 
 // Who is calling POST /ops-queue-stage. Identity comes from the credential, never from the request body.
@@ -30624,40 +31785,58 @@ async function opsQueueStage(env, body, opts) {
   } else if (b0.id === undefined || b0.id === null || b0.id === '') return json({ ok: false, error: 'id required' }, 400);
   const ids = bulk ? Array.from(new Set(b0.ids.map(String))) : [String(b0.id)];
   const req = Object.assign({}, b0); delete req.ids;
+  // Build Queue v4 (Dec 21 2026): a bulk Merge tap sends each PR's own wait-for as a map { rowId: prNumber | '' }.
+  let maMap = null;
+  if (req.merge_after !== null && typeof req.merge_after === 'object' && !Array.isArray(req.merge_after)) {
+    if (!bulk) return json({ ok: false, error: 'merge_after is one PR number for one row; the { id: PR } map goes with ids:[...]' }, 400);
+    maMap = req.merge_after; delete req.merge_after;
+  }
+  const tickRows = (req.step_index !== undefined || req.steps !== undefined) ? await queueLogRead(env, QUEUE_TICKS_TAB) : null;   // v4: the ticks already on these rows
   await ensureColumns(env, OPS_QUEUE_TAB, OPS_QUEUE_COLS);
   const d = await sheetsRequest(env, 'GET', `/values/${OPS_QUEUE_TAB}`);
   const v = d.values || [];
   if (!v.length) return json({ ok: false, error: 'the queue sheet is empty or missing' }, 404);
   const headers = v[0], idc = idColIndex(headers), nowMs = Date.now();
   const results = [], updates = [], planned = [], prCache = {};
+  let blk = null;   // v5: read only when it matters: writing blockers, or a build session moving a row into the build lane
+  if (req.blockers !== undefined || (!actor.admin && ['queued', 'building'].includes(String(req.stage || '').toLowerCase()) && headers.includes('Blockers'))) blk = await queueBlockersRows(env);
   for (const id of ids) {
     const ri = v.findIndex((x, i) => i > 0 && String(x[idc]) === id);
     const row = ri === -1 ? null : headers.reduce((o, hh, i) => { o[hh] = (v[ri][i] !== undefined) ? v[ri][i] : ''; return o; }, {});
-    const ctx = { admin: !!actor.admin, actor: actor.name, nowMs };
-    let plan = queueStagePlan(row, req, ctx);
+    const ctx = { admin: !!actor.admin, actor: actor.name, nowMs, stepTicks: tickRows ? tickRows.filter(t => String(t.Queue_ID) === id) : undefined };
+    if (blk) { ctx.blockerIds = blk.map(b => String(b.ID)); ctx.blockerNames = Object.fromEntries(blk.map(b => [String(b.ID), b.Name])); ctx.heldBy = row ? queueHeldBy(row, blk).map(b => b.name) : []; }
+    const reqI = (maMap && maMap[id] !== undefined) ? Object.assign({}, req, { merge_after: maMap[id] }) : req;
+    let plan = queueStagePlan(row, reqI, ctx);
     if (!plan.ok && (plan.code === 'need_pr_check' || plan.code === 'need_pr_state')) {
       if (!prCache[plan.pr]) {
         try { const pr = await ghPublicJson('/pulls/' + plan.pr, env); const mg = !!(pr && (pr.merged === true || pr.merged_at)); prCache[plan.pr] = { merged: mg, at: (pr && pr.merged_at) || '', state: mg ? 'merged' : (pr && pr.state === 'open' ? 'open' : 'closed') }; }
         catch (e) { prCache[plan.pr] = { merged: null, state: null, error: String((e && e.message) || e).slice(0, 200) }; }   // not swallowed: the plan turns this into a 503 with the reason
       }
       ctx.prMerged = prCache[plan.pr].merged; ctx.prMergedAt = prCache[plan.pr].at; ctx.prCheckError = prCache[plan.pr].error; ctx.prState = prCache[plan.pr].state;
-      plan = queueStagePlan(row, req, ctx);
+      plan = queueStagePlan(row, reqI, ctx);
     }
     if (!plan.ok) { results.push({ id, ok: false, status: plan.status, error: plan.error }); continue; }
-    if (plan.noop) { results.push({ id, ok: true, noop: true, stage: plan.to, risk_class: plan.risk, risk_reason: plan.risk_reason, warnings: plan.warnings }); continue; }
+    if (plan.noop) { results.push({ id, ok: true, noop: true, stage: plan.to, risk_class: plan.risk, risk_reason: plan.risk_reason, warnings: plan.warnings, steps: plan.steps || undefined }); continue; }
     const missing = Object.keys(plan.fields).filter(k => headers.indexOf(k) === -1);
     if (missing.length) { results.push({ id, ok: false, status: 500, error: 'the queue sheet is missing column(s) ' + missing.join(', ') + ', so nothing was saved for this row' }); continue; }
     for (const k of Object.keys(plan.fields)) updates.push({ range: `${OPS_QUEUE_TAB}!${col(headers.indexOf(k))}${ri + 1}`, values: [[plan.fields[k]]] });
     planned.push({ id, plan });
   }
+  // Build Queue v4 (Dec 21 2026): step ticks are APPENDED to Queue_Step_Ticks (an append never overwrites another, so two ticks at the same moment both
+  // survive) and read back; then the row cells are written and read back as before.
+  const tickAppend = [];
+  for (const p of planned) p.tids = (p.plan.ticks || []).map(t => { const tr = Object.assign({ Tick_Id: queueTickId(nowMs) }, t); tickAppend.push(tr); return tr.Tick_Id; });
+  const tickMissing = tickAppend.length ? (await queueLogAppendRows(env, QUEUE_TICKS_TAB, QUEUE_TICKS_COLS, tickAppend)).missing : [];
+  let back = null, verifyErr = '';
   if (updates.length) {
     await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: updates });
     invalidateTabCache(OPS_QUEUE_TAB);
-    let back = null, verifyErr = '';
     try { back = (await sheetsRequest(env, 'GET', `/values/${OPS_QUEUE_TAB}`)).values || []; }
     catch (e) { verifyErr = String((e && e.message) || e).slice(0, 200); }                 // not swallowed: reported per row as confirmed:false
-    for (const p of planned) {
-      const out = { id: p.id, ok: true, from: p.plan.from, stage: p.plan.to, risk_class: p.plan.risk, risk_reason: p.plan.risk_reason, warnings: p.plan.warnings.slice(), log: p.plan.log, confirmed: true };
+  }
+  for (const p of planned) {
+    const out = { id: p.id, ok: true, from: p.plan.from, stage: p.plan.to, risk_class: p.plan.risk, risk_reason: p.plan.risk_reason, warnings: p.plan.warnings.slice(), log: p.plan.log, confirmed: true, steps: p.plan.steps || undefined };
+    if (Object.keys(p.plan.fields).length) {
       if (!back) { out.confirmed = false; out.warnings.push('Saved, but the check read was refused (' + verifyErr + '). Refresh in a minute to confirm.'); }
       else {
         const h2 = back[0] || [], i2 = idColIndex(h2), r2 = back.find((x, i) => i > 0 && String(x[i2]) === p.id);
@@ -30668,10 +31847,428 @@ async function opsQueueStage(env, body, opts) {
           await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_stage_write_lost', ref: 'queue#' + p.id, severity: 'P1', message: 'Queue row #' + p.id + ' was written but did not read back the same (' + lost.join(', ') + ').' });
         }
       }
-      results.push(out);
     }
+    if ((p.tids || []).some(t => tickMissing.includes(t))) {
+      out.ok = false; out.status = 500; out.confirmed = false; out.error = (out.error ? out.error + '; ' : '') + 'the step tick did not stick, try again';
+      await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_step_tick_lost', ref: 'queue#' + p.id, severity: 'P1', message: 'A step tick on queue row #' + p.id + ' was appended but did not read back.' });
+    }
+    results.push(out);
   }
   results.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+  if (!bulk) { const r0 = results[0]; return json(r0, r0.ok ? 200 : (r0.status || 500)); }
+  const failed = results.filter(x => !x.ok).length;
+  return json({ ok: failed === 0, bulk: true, saved: results.length - failed, failed, results });
+}
+
+// ══ BLOCKERS (Build Queue v5, Dec 22 2026) ═══════════════════════════════════════════════════════════════════════════
+// WHY: good ideas were closed or snoozed only because of something temporary (no MHIC license, no funds, not enough information), the reason was lost,
+// and the idea searches kept proposing more of the same. A blocker is a named switch in its own tab. Items name the blockers they wait for; while one
+// is on, the item reads as blocked. Switch it off and everything it held opens. The searches read GET /ops-queue/blockers before looking for ideas.
+const QUEUE_BLOCKERS_TAB = 'Queue_Blockers';
+const QUEUE_BLOCKERS_COLS = ['ID', 'Name', 'Active', 'Note', 'Created', 'Updated', 'Last_Checked', 'Recheck_Days'];
+const QUEUE_BLOCKERS_SEED = [['B1', 'No MHIC license', 'Home improvement work and advertising for it have to wait for the license.', 30],
+  ['B2', 'Not enough funds', 'Needs money up front that is not available now.', 30], ['B3', 'Not enough information', 'Something has to be found out before this can be decided.', 14]];
+const QUEUE_HOLDABLE = ['review', 'approved', 'queued'];
+
+// PURE — "B1, B3" -> ['B1','B3'] (no repeats, order kept).
+function queueBlockerIds(v) { return Array.from(new Set(String(v || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean))); }
+
+// PURE — the switched-on blockers a row waits for: [{ id, name }]. blockers null = the list could not be read: every named blocker counts as on.
+function queueHeldBy(row, blockers) {
+  const ids = queueBlockerIds(row && row.Blockers);
+  if (blockers === null) return ids.map(id => ({ id, name: id }));
+  return ids.map(id => blockers.find(b => String(b.ID) === id)).filter(b => b && String(b.Active).toUpperCase() === 'TRUE').map(b => ({ id: String(b.ID), name: String(b.Name) }));
+}
+
+// PURE — can a named blocker hold this row? Not started (review, approved, queued), or already blocked with no PR behind it.
+function queueCanHold(r) { return QUEUE_HOLDABLE.includes(r.stage) || (r.stage === 'blocked' && !cleanPrNumber(r.PR_Number)); }
+
+// PURE — marks held rows on a read: stage becomes blocked, held_stage keeps the real one. Only rows that have not started building can be held.
+function queueApplyBlockers(rows, blockers) {
+  for (const r of rows || []) {
+    const by = queueHeldBy(r, blockers);
+    r.held_by = [];
+    if (!by.length || !queueCanHold(r)) continue;
+    r.held_by = by; r.held_stage = r.stage; r.stage = 'blocked'; r.stuck = false;
+  }
+  return rows;
+}
+
+// PURE — every row in the sheet counted once, by where it stands. held = blocked by a named blocker.
+function queueTotals(rows) {
+  const t = { all: (rows || []).length, held: 0 };
+  for (const r of rows || []) { const k = (r.held_by && r.held_by.length) ? 'held' : r.stage; t[k] = (t[k] || 0) + 1; }
+  return t;
+}
+
+// PURE — what the idea searches should know: Brett's own reasons, newest first (closed rows and notes he left).
+function queueLearned(rows, max) {
+  const out = [];
+  for (const r of rows || []) {
+    const lines = String(r.Feedback || '').split('\n').map(l => l.split(' | ')).filter(p => p.length >= 3);
+    for (const p of lines) out.push({ id: r.ID, title: r.Title, when: p[0], what: p[1], why: p.slice(2).join(' | ') });
+    const why = String(r.Drop_Reason || '').trim();
+    if (why && !lines.some(p => p.slice(2).join(' | ') === why)) out.push({ id: r.ID, title: r.Title, when: String(r.Stage_Updated || r.Build_Updated || r.Timestamp || '').slice(0, 10), what: 'dropped', why });
+  }
+  return out.sort((a, b) => String(b.when).localeCompare(String(a.when))).slice(0, max || 80);
+}
+
+// PURE — "Merge PR #813: ..." -> '813', anything else -> null.
+function diMergePr(title) {
+  const t = String(title || ''), m = /^\s*merge\s+pr\s+#?(\d+)\b/i.exec(t);
+  if (!m || (t.match(/#\d+/g) || []).some(x => x !== '#' + m[1])) return null;   // two PRs on one card: never merge only the first
+  return m[1];
+}
+
+// The blocker rows. Until the first save creates the tab, the three starters are returned (switched on), so naming one works from the first tap.
+async function queueBlockersRows(env, storedOnly) {
+  let list = [];
+  try { list = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${QUEUE_BLOCKERS_TAB}`)).values || []).filter(b => String(b.ID || '').trim()); }
+  catch (e) { if (!isMissingTabError(e)) throw e; }
+  if (list.length || storedOnly) return list;
+  return QUEUE_BLOCKERS_SEED.map(b => ({ ID: b[0], Name: b[1], Active: 'TRUE', Note: b[2], Created: '', Updated: '', Last_Checked: '', Recheck_Days: String(b[3]) }));
+}
+
+// GET /ops-queue/blockers — each blocker with how many unfinished items name it, whether it is due a "still true?" check, and Brett's recent reasons.
+async function queueBlockersGet(env) {
+  const list = await queueBlockersRows(env);
+  const nowMs = Date.now();
+  const rows = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${OPS_QUEUE_TAB}`)).values || []);
+  const open = rows.filter(r => !QUEUE_SHIPPED_STAGES.concat('dropped').includes(queueStageOf(r, nowMs)));
+  const blockers = list.map(b => {
+    const on = String(b.Active).toUpperCase() === 'TRUE', days = parseInt(b.Recheck_Days, 10) || 30, last = Date.parse(String(b.Last_Checked || b.Created || ''));
+    return { id: b.ID, name: b.Name, active: on, note: b.Note || '', last_checked: b.Last_Checked || '', recheck_days: days, check_due: on && Number.isFinite(last) && nowMs - last > days * 86400000,
+      items: open.filter(r => queueBlockerIds(r.Blockers).includes(String(b.ID))).map(r => String(r.ID)) };
+  });
+  return json({ ok: true, count: blockers.length, blockers, learned: queueLearned(rows, 80) });
+}
+
+// POST /ops-queue/blockers { name, note?, recheck_days? } adds one; { id, active?, note?, name?, recheck_days?, still_true? } changes one. Admin secret only.
+async function queueBlockersWrite(env, body) {
+  const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
+  const unknown = Object.keys(b).filter(k => !['id', 'name', 'note', 'active', 'recheck_days', 'still_true'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') }, 400);
+  const name = b.name === undefined ? undefined : String(b.name).replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (b.active !== undefined && typeof b.active !== 'boolean') return json({ ok: false, error: 'active must be true or false' }, 400);
+  const rd = b.recheck_days === undefined ? undefined : Number(b.recheck_days);
+  if (rd !== undefined && !(Number.isInteger(rd) && rd >= 1 && rd <= 365)) return json({ ok: false, error: 'recheck_days must be 1 to 365' }, 400);
+  if (name === '' || (b.id === undefined && !name)) return json({ ok: false, error: 'give the blocker a name' }, 400);
+  await ensureTab(env, QUEUE_BLOCKERS_TAB, QUEUE_BLOCKERS_COLS);   // house-ok: new isolated tab created by this feature, only this route writes it
+  await ensureColumns(env, QUEUE_BLOCKERS_TAB, QUEUE_BLOCKERS_COLS);
+  invalidateTabCache(QUEUE_BLOCKERS_TAB);
+  const nowIso = new Date().toISOString();
+  const append = (objs) => sheetsRequest(env, 'POST', `/values/${QUEUE_BLOCKERS_TAB}:append?valueInputOption=RAW`, { values: objs.map(o => QUEUE_BLOCKERS_COLS.map(k => o[k] == null ? '' : String(o[k]))) });
+  let list = await queueBlockersRows(env, true);
+  if (!list.length) {
+    await append(QUEUE_BLOCKERS_SEED.map(x => ({ ID: x[0], Name: x[1], Active: 'TRUE', Note: x[2], Created: nowIso, Updated: nowIso, Last_Checked: nowIso, Recheck_Days: x[3] })));
+    invalidateTabCache(QUEUE_BLOCKERS_TAB); list = await queueBlockersRows(env, true);
+  }
+  let id = b.id === undefined ? '' : String(b.id).trim().toUpperCase(), want = {};
+  if (name && list.some(x => String(x.ID) !== id && String(x.Name).toLowerCase() === name.toLowerCase())) return json({ ok: false, error: 'there is already a blocker called ' + name }, 409);
+  if (!id) {
+    id = 'B' + (list.reduce((m, x) => Math.max(m, parseInt(String(x.ID).replace(/\D/g, ''), 10) || 0), 0) + 1);
+    want = { ID: id, Name: name, Active: b.active === false ? 'FALSE' : 'TRUE', Note: String(b.note || '').trim().slice(0, 300), Created: nowIso, Updated: nowIso, Last_Checked: nowIso, Recheck_Days: String(rd || 30) };
+    await append([want]);
+  } else {
+    if (!list.some(x => String(x.ID) === id)) return json({ ok: false, error: 'no blocker with id ' + id }, 404);
+    want = { Updated: nowIso };
+    if (name) want.Name = name;
+    if (b.note !== undefined) want.Note = String(b.note).trim().slice(0, 300);
+    if (rd !== undefined) want.Recheck_Days = String(rd);
+    if (b.active !== undefined) want.Active = b.active ? 'TRUE' : 'FALSE';
+    if (b.active !== undefined || b.still_true === true) want.Last_Checked = nowIso;
+    await updateRow(env, QUEUE_BLOCKERS_TAB, id, want);
+  }
+  invalidateTabCache(QUEUE_BLOCKERS_TAB);
+  const back = (await queueBlockersRows(env, true)).find(x => String(x.ID) === id);
+  if (!back || Object.keys(want).some(k => String(back[k] == null ? '' : back[k]) !== String(want[k]))) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_blocker_write_lost', ref: id, severity: 'P1', message: 'Blocker ' + id + ' was written but did not read back the same.' });
+    return json({ ok: false, error: 'the blocker did not save; try again' }, 500);
+  }
+  return json({ ok: true, blocker: { id, name: back.Name, active: String(back.Active).toUpperCase() === 'TRUE', note: back.Note || '' } });
+}
+
+// ══ DECISION INBOX MIRROR (Build Queue v4, Dec 21 2026) ══════════════════════════════════════════════════════════════
+// WHY: the Decision Inbox lives in brett332/data ops/decision-inbox.json (17+ readers and writers) and the Hub cannot read GitHub, so Brett could
+// only answer cards in a chat. The JSON STAYS the source of truth. Two tabs, one writer each, so nothing can overwrite anything:
+//   - Decision_Inbox_Mirror: written ONLY by POST /decision-inbox/mirror (the hourly merge-helper run; HUB_PROD_WRITE_TOKEN or the admin
+//     secret), a whole-set replace of the open and answered cards. Its answer lists every page answer the JSON has not recorded yet
+//     (pending_answers), so the helper applies them to the JSON with no read token at all. A page answer the JSON still lacks after 2 mirror
+//     runs (Echo_Misses >= 2, a helper-owned count) shows Stuck.
+//   - Decision_Answers: APPENDED to only by POST /decision-inbox/answer (the page, admin secret only): one row per answer or step tick; the
+//     latest row wins. A class C card (money, QuickBooks, personal data, logins) is answered one at a time with confirm:true; a bulk answer that
+//     includes one is refused whole, naming the cards.
+//   - GET /decision-inbox/cards (admin only; the prod read-only token is excluded, the queue tokens never had it) joins the two. Reading writes
+//     nothing, so showing a card never raises asked_count.
+const DI_MIRROR_TAB = 'Decision_Inbox_Mirror';
+const DI_MIRROR_COLS = ['ID', 'Title', 'Status', 'Class', 'Why', 'Recommend', 'Source', 'Created', 'Last_Asked', 'Asked_Count', 'Json_Answered_At', 'Steps',
+  'Business', 'Impact_Area', 'Blocked', 'Mirrored_At', 'Echo_Misses'];
+const DI_LOG_TAB = 'Decision_Answers';
+const DI_LOG_COLS = ['Tick_Id', 'Card_ID', 'Kind', 'Answer', 'Note', 'Confirmed', 'Step_Key', 'Done', 'At', 'By'];
+const DI_ANSWERS = ['yes', 'no', 'more info'];
+const DI_MAX_CARDS = 200;
+const DI_STALE_MS = 3 * 3600000;
+
+// PURE — the two status words the page knows. "answered" and "answered (being carried out)" are the same thing (the JSON used both).
+function diStatusNorm(s) {
+  const v = String(s || '').trim().toLowerCase();
+  return v.startsWith('answered') ? 'answered' : v;
+}
+
+// PURE — the answer log folded per card: { answers: { 'D-60': latest answer row }, ticks: { 'D-41': [step rows in order] } }.
+function diLogState(logRows) {
+  const answers = {}, ticks = {};
+  for (const r of logRows || []) {
+    const id = String(r.Card_ID || '').trim();
+    if (!id) continue;
+    if (r.Kind === 'answer') answers[id] = r;
+    else if (r.Kind === 'step') (ticks[id] = ticks[id] || []).push(r);
+  }
+  return { answers, ticks };
+}
+
+// PURE — is this page answer still waiting for the JSON? Yes while the card is open there and the JSON has not recorded an answer at or after it.
+function diAnswerWaiting(mirrorRow, ans) {
+  if (!ans) return false;
+  if (diStatusNorm(mirrorRow.Status) !== 'open') return false;
+  const ja = Date.parse(String(mirrorRow.Json_Answered_At || '')), pa = Date.parse(String(ans.At || ''));
+  return !(Number.isFinite(ja) && Number.isFinite(pa) && ja >= pa);
+}
+
+// PURE — the later of two ISO times, or an empty string. A More info answer is echoed in the JSON as more_info_requested_at (the card stays
+// open), so the mirror counts it as recorded and does not hand it back every hour.
+function diLatestIso(a, b) {
+  const xs = [a, b].map(v => String(v || '')).filter(v => Number.isFinite(Date.parse(v)));
+  xs.sort((x, y) => Date.parse(y) - Date.parse(x));
+  return xs.length ? xs[0] : '';
+}
+
+// PURE — Stuck (Brett's Q7 + the brief's guards): a page answer the JSON has missed twice, answered on the page over 24h ago and still open,
+// open over 3 days, or asked 3+ times. Returns the plain reason, or ''.
+function diCardStuck(row, ans, nowMs) {
+  const st = diStatusNorm(row.Status);
+  const waiting = diAnswerWaiting(row, ans);
+  if (waiting && (parseInt(String(row.Echo_Misses || '0'), 10) || 0) >= 2) return 'your answer has not reached the inbox after 2 runs';
+  const at = Date.parse(String((ans && ans.At) || ''));
+  if (waiting && Number.isFinite(at) && nowMs - at > 24 * 3600000) return 'answered over a day ago and not carried out yet';
+  if (st === 'answered' && !String(row.Steps || '').trim()) {   // answered in the inbox but nobody carried it out or wrote its steps (brief section 6, first guard)
+    const ja = Date.parse(String(row.Json_Answered_At || ''));
+    if (Number.isFinite(ja) && nowMs - ja > 3 * 86400000) return 'answered ' + Math.floor((nowMs - ja) / 86400000) + ' days ago; not carried out and no steps written';
+  }
+  if (st !== 'open' || waiting) return '';
+  const cr = Date.parse(String(row.Created || ''));
+  if (Number.isFinite(cr) && nowMs - cr > 3 * 86400000) return 'open for ' + Math.floor((nowMs - cr) / 86400000) + ' days';
+  if ((parseInt(String(row.Asked_Count || '0'), 10) || 0) >= 3) return 'asked ' + row.Asked_Count + ' times';
+  return '';
+}
+
+// PURE — the helper's card set -> mirror rows. prev: the mirror rows already there (for Echo_Misses); log: diLogState of the answer log.
+// Returns { ok, rows, pending, pending_steps, skipped, warnings } or { ok:false, error }. pending_steps: cards whose page ticks the JSON lacks.
+function diMirrorMerge(prev, incoming, log, nowIso, opts) {
+  if (!Array.isArray(incoming)) return { ok: false, error: 'cards must be a list' };
+  if (incoming.length > DI_MAX_CARDS) return { ok: false, error: 'at most ' + DI_MAX_CARDS + ' cards (got ' + incoming.length + ')' };
+  const lg = log || { answers: {}, ticks: {} };
+  const before = new Map((prev || []).map(r => [String(r.ID || '').trim(), r]));
+  const rows = [], pending = [], pendingSteps = [], skipped = [], warnings = [], seen = new Set();
+  for (const c of incoming) {
+    const id = String((c && c.id) || '').trim();
+    if (!/^(TEST-)?D-\d{1,5}$/.test(id)) return { ok: false, error: 'every card needs an id like D-60 (got "' + id.slice(0, 20) + '")' };
+    if (seen.has(id)) return { ok: false, error: 'card ' + id + ' is in the list twice' };
+    seen.add(id);
+    const st = diStatusNorm(c.status);
+    if (!['open', 'answered'].includes(st)) { skipped.push(id); continue; }   // snoozed / done / dropped cards are not shown on the page
+    const title = String(c.title || '').replace(/\s+/g, ' ').trim();
+    if (!title) return { ok: false, error: 'card ' + id + ' has no title' };
+    const cls0 = String(c.class || '').trim().toUpperCase();
+    const cls = ['B', 'C', 'Q'].includes(cls0) ? cls0 : 'C';   // unknown class = the strictest one
+    if (cls !== cls0) warnings.push(id + ': class "' + cls0 + '" is not B, C or Q, so it is treated as C (one at a time, with a confirm)');
+    let steps = '';
+    if (Array.isArray(c.steps) && c.steps.length) {
+      const nl = queueStepsNormalize(c.steps);
+      if (!nl.ok) return { ok: false, error: 'card ' + id + ': ' + nl.error };
+      c.steps.forEach((s, i) => { if (s && s.done === true) Object.assign(nl.steps[i], { done: true, done_by: 'session', done_at: String(s.done_at || '') }); });   // a step the session already did
+      steps = JSON.stringify(nl.steps);
+    }
+    const tag = (k) => { const t = queueTagCanon(k, c[k]); if (!t.ok) { warnings.push(id + ': ' + t.error); return ''; } return t.value; };
+    const row = {
+      ID: id, Title: title.slice(0, 200), Status: st, Class: cls,
+      Why: String(c.why || '').trim().slice(0, 1000), Recommend: String(c.recommend || '').trim().slice(0, 1000), Source: String(c.source || '').trim().slice(0, 300),
+      Created: String(c.created || ''), Last_Asked: String(c.last_asked || ''), Asked_Count: String(parseInt(String(c.asked_count || '0'), 10) || 0),
+      Json_Answered_At: diLatestIso(c.answered_at, c.more_info_requested_at), Steps: steps, Business: tag('business'), Impact_Area: tag('impact_area'),
+      Blocked: String(c.blocked || '').trim().slice(0, 300), Mirrored_At: nowIso, Echo_Misses: '',
+    };
+    const ans = lg.answers[id];
+    if (diAnswerWaiting(row, ans)) {
+      const was = parseInt(String((before.get(id) || {}).Echo_Misses || '0'), 10) || 0;
+      row.Echo_Misses = String(was + 1);
+      pending.push({ id, answer: ans.Answer, note: ans.Note || '', answered_at: ans.At, class: cls, confirmed: String(ans.Confirmed).toUpperCase() === 'TRUE', runs_missed: was + 1 });
+    }
+    // Steps Brett ticked (or a check reopened) on the page that the JSON does not show yet: sent back whole so the helper copies them into the card.
+    if (steps && (lg.ticks[id] || []).length) {
+      const ws = queueStepsWithTicks(JSON.parse(steps), lg.ticks[id]);
+      const differs = ws.steps.some((s, i) => s.done !== (!!(c.steps[i] && c.steps[i].done === true)));
+      if (differs) pendingSteps.push({ id, all_done: ws.all_done, steps: ws.steps.map(s => ({ text: s.text, check: s.check, done: s.done, done_at: s.done_at, done_by: s.done_by, note: s.note })) });
+    }
+    rows.push(row);
+  }
+  if (!rows.length && !(opts && opts.allowEmpty)) return { ok: false, error: 'no open or answered cards were sent; send allow_empty:true if the inbox really has none (this guards against a bad run wiping the mirror)' };
+  return { ok: true, rows, pending, pending_steps: pendingSteps, skipped, warnings };
+}
+
+// PURE — one card as the page shows it: the mirror row joined with the answer log.
+function diCardView(row, lg, nowMs) {
+  const id = String(row.ID).trim(), ans = lg.answers[id];
+  const sp = queueStepsParse(row.Steps), ws = queueStepsWithTicks(sp.steps, lg.ticks[id] || []);
+  const stuck = diCardStuck(row, ans, nowMs);
+  return { id, title: row.Title, status: diStatusNorm(row.Status), class: row.Class, class_c: String(row.Class).toUpperCase() === 'C', why: row.Why, recommend: row.Recommend,
+    source: row.Source, created: row.Created, last_asked: row.Last_Asked, asked_count: parseInt(row.Asked_Count || '0', 10) || 0,
+    steps: ws.steps, steps_all_done: ws.all_done, steps_error: sp.ok ? '' : sp.error, business: row.Business, impact_area: row.Impact_Area, blocked: row.Blocked,
+    answer: ans ? ans.Answer : '', answer_note: ans ? ans.Note : '', answered_at: ans ? ans.At : '', answer_waiting: diAnswerWaiting(row, ans), stuck: !!stuck, stuck_reason: stuck };
+}
+
+// PURE — what one POST /decision-inbox/answer request appends for one card. req: { answer, note?, confirm? } or { step_index, done }.
+// ctx: { bulk, nowIso, who, log }. Returns { ok, append:[log rows without Tick_Id], all_done? } or { ok:false, status, error }.
+function diAnswerPlan(row, req, ctx) {
+  const c = ctx || {}, r = req || {}, lg = c.log || { answers: {}, ticks: {} };
+  const bad = (status, error) => ({ ok: false, status, error });
+  if (!row) return bad(404, 'no card with that id on the page (the mirror runs hourly)');
+  const id = String(row.ID).trim(), st = diStatusNorm(row.Status);
+  const isStep = r.step_index !== undefined || r.done !== undefined;
+  if (isStep && r.answer !== undefined) return bad(400, 'send an answer or a step tick, not both');
+  if (isStep) {
+    if (r.step_index === undefined || r.done === undefined) return bad(400, 'step_index and done go together');
+    const sp = queueStepsParse(row.Steps);
+    if (!sp.ok) return bad(409, sp.error);
+    const ws = queueStepsWithTicks(sp.steps, lg.ticks[id] || []);
+    const idx = r.step_index === 'all' ? 'all' : (Number.isInteger(r.step_index) ? r.step_index : (/^\d+$/.test(String(r.step_index)) ? Number(r.step_index) : NaN));
+    const tk = queueStepTick(ws.steps, idx, r.done, '');
+    if (!tk.ok) return bad(tk.status, tk.error);
+    return { ok: true, append: tk.ticks.map(t => ({ Card_ID: id, Kind: 'step', Step_Key: t.key, Done: t.done ? 'TRUE' : 'FALSE', Note: t.note, At: c.nowIso, By: c.who || 'Brett' })), all_done: tk.all_done };
+  }
+  const a = String(r.answer || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (!DI_ANSWERS.includes(a)) return bad(400, 'answer must be yes, no or more info');
+  if (r.note !== undefined && typeof r.note !== 'string') return bad(400, 'note must be text');
+  if (st !== 'open') return bad(409, id + ' is already answered in the inbox and being carried out');
+  const isC = String(row.Class || '').toUpperCase() === 'C';
+  if (isC && c.bulk) return bad(409, id + ' is about money, QuickBooks, personal data or a login: answer it on its own card');
+  if (isC && r.confirm !== true) return bad(409, id + ' is about money, QuickBooks, personal data or a login: confirm the answer on the card (confirm:true)');
+  const note = String(r.note || '').replace(/\s+/g, ' ').trim().slice(0, 500);
+  const prevAns = lg.answers[id];
+  if (prevAns && prevAns.Answer === a && String(prevAns.Note || '') === note && diAnswerWaiting(row, prevAns)) return { ok: true, append: [] };   // the same answer twice: nothing new
+  return { ok: true, append: [{ Card_ID: id, Kind: 'answer', Answer: a, Note: note, Confirmed: isC ? 'TRUE' : '', At: c.nowIso, By: c.who || 'Brett' }] };
+}
+
+// GET /decision-inbox/cards — admin only. Never writes.
+async function diCardsRead(env) {
+  let rows;
+  try { rows = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || []).filter(r => String(r.ID || '').trim()); }
+  catch (e) {
+    if (isMissingTabError(e)) return json({ ok: true, count: 0, cards: [], mirror_missing: true, stale_mirror: true, message: 'Decision cards have not been mirrored yet: the hourly merge helper fills this in.' });
+    throw e;
+  }
+  const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
+  const nowMs = Date.now();
+  const mirroredAt = rows.map(r => Date.parse(String(r.Mirrored_At || ''))).filter(Number.isFinite).reduce((m, x) => Math.max(m, x), 0);
+  const cards = rows.filter(r => ['open', 'answered'].includes(diStatusNorm(r.Status))).map(r => diCardView(r, lg, nowMs));
+  return json({ ok: true, count: cards.length, mirrored_at: mirroredAt ? new Date(mirroredAt).toISOString() : '', stale_mirror: !mirroredAt || nowMs - mirroredAt > DI_STALE_MS, cards });
+}
+
+// POST /decision-inbox/mirror { cards:[…], allow_empty? } — the hourly merge helper. Whole-set replace of the mirror tab, read back.
+async function diMirrorWrite(env, body) {
+  const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
+  const unknown = Object.keys(b).filter(k => !['cards', 'allow_empty'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') + '. Allowed: cards, allow_empty' }, 400);
+  await ensureTab(env, DI_MIRROR_TAB, DI_MIRROR_COLS);   // house-ok: new isolated tab created by this feature, only this route writes it
+  await ensureColumns(env, DI_MIRROR_TAB, DI_MIRROR_COLS);
+  invalidateTabCache(DI_MIRROR_TAB);
+  const v = (await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || [];
+  const headers = v[0] || DI_MIRROR_COLS;
+  const nowIso = new Date().toISOString();
+  const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
+  const m = diMirrorMerge(queueValuesToObjects(v), b.cards, lg, nowIso, { allowEmpty: b.allow_empty === true });
+  if (!m.ok) return json({ ok: false, error: m.error }, 400);
+  const out = [headers].concat(m.rows.map(r => headers.map(h => r[h] !== undefined ? String(r[h]) : '')));
+  const last = col(headers.length - 1);
+  await sheetsRequest(env, 'PUT', `/values/${DI_MIRROR_TAB}!A1:${last}${out.length}?valueInputOption=RAW`, { values: out });
+  if (v.length > out.length) await sheetsRequest(env, 'POST', `/values/${DI_MIRROR_TAB}!A${out.length + 1}:${last}${v.length + 5}:clear`, {});
+  invalidateTabCache(DI_MIRROR_TAB);
+  const back = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || []).filter(r => String(r.ID || '').trim());
+  const want = m.rows.map(r => r.ID).join(','), got = back.map(r => r.ID).join(',');
+  if (want !== got) {
+    await reportFailure(env, { system: 'hub', source: 'worker', where: 'decision_mirror_write_lost', ref: DI_MIRROR_TAB, severity: 'P1', message: 'The Decision Inbox mirror was written but did not read back the same cards (sent ' + m.rows.length + ', read ' + back.length + ').' });
+    return json({ ok: false, error: 'the mirror did not read back the same cards (sent ' + m.rows.length + ', read ' + back.length + ')' }, 500);
+  }
+  const nowMs = Date.now();
+  const stuck = back.map(r => ({ id: r.ID, why: diCardStuck(r, lg.answers[String(r.ID).trim()], nowMs) })).filter(x => x.why);
+  return json({ ok: true, mirrored: m.rows.length, skipped: m.skipped, warnings: m.warnings, pending_answers: m.pending, pending_steps: m.pending_steps, stuck });
+}
+
+// POST /decision-inbox/answer { id, answer, note?, confirm? } | { ids:[…], answer:'yes' } | { id, step_index, done } | { ids, step_index:'all', done:true }
+// — the page (admin secret only). Appends to Decision_Answers; never touches the mirror tab.
+async function diAnswerWrite(env, body) {
+  const b = (body && typeof body === 'object' && !Array.isArray(body)) ? body : {};
+  const unknown = Object.keys(b).filter(k => !['id', 'ids', 'answer', 'note', 'confirm', 'step_index', 'done'].includes(k));
+  if (unknown.length) return json({ ok: false, error: 'unknown field(s): ' + unknown.join(', ') }, 400);
+  const bulk = b.ids !== undefined;
+  if (bulk && b.id !== undefined) return json({ ok: false, error: 'send id or ids, not both' }, 400);
+  if (bulk && (!Array.isArray(b.ids) || !b.ids.length || b.ids.length > QUEUE_BULK_MAX)) return json({ ok: false, error: 'ids must be a list of 1 to ' + QUEUE_BULK_MAX + ' card ids' }, 400);
+  if (!bulk && !String(b.id || '').trim()) return json({ ok: false, error: 'id required' }, 400);
+  if (bulk && b.step_index !== undefined && b.step_index !== 'all') return json({ ok: false, error: 'a bulk tick can only mark every step done (step_index "all")' }, 400);
+  const ids = bulk ? Array.from(new Set(b.ids.map(x => String(x).trim()))) : [String(b.id).trim()];
+  const req = Object.assign({}, b); delete req.id; delete req.ids;
+  invalidateTabCache(DI_MIRROR_TAB);
+  let mrows;
+  try { mrows = queueValuesToObjects((await sheetsRequest(env, 'GET', `/values/${DI_MIRROR_TAB}`)).values || []); }
+  catch (e) { if (isMissingTabError(e)) return json({ ok: false, error: 'the decision cards have not been mirrored yet' }, 404); throw e; }
+  const rowOf = (id) => mrows.find(r => String(r.ID || '').trim() === id) || null;
+  if (bulk && req.answer !== undefined) {
+    const cs = ids.map(rowOf).filter(r => r && String(r.Class).toUpperCase() === 'C').map(r => r.ID);
+    if (cs.length) return json({ ok: false, error: 'these cards are about money, QuickBooks, personal data or logins and are answered one at a time: ' + cs.join(', ') + '. Nothing was saved.', class_c: cs }, 409);
+  }
+  if (bulk && String(req.answer || '').trim().toLowerCase() === 'yes') {
+    const ms = ids.filter(id => diMergePr((rowOf(id) || {}).Title));
+    if (ms.length) return json({ ok: false, error: 'Yes on these merges a PR, so each is answered on its own card: ' + ms.join(', ') + '. Nothing was saved.', merge_cards: ms }, 409);
+  }
+  const lg = diLogState(await queueLogRead(env, DI_LOG_TAB));
+  const nowMs = Date.now(), nowIso = new Date(nowMs).toISOString();
+  const results = [], append = [], planned = [];
+  for (const id of ids) {
+    const p = diAnswerPlan(rowOf(id), req, { bulk, nowIso, who: 'Brett', log: lg });
+    if (!p.ok) { results.push({ id, ok: false, status: p.status, error: p.error }); continue; }
+    const rowsFor = p.append.map(x => Object.assign({ Tick_Id: queueTickId(nowMs) }, x));
+    append.push(...rowsFor);
+    planned.push({ id, p, tids: rowsFor.map(x => x.Tick_Id) });
+  }
+  if (append.length) {
+    const w = await queueLogAppendRows(env, DI_LOG_TAB, DI_LOG_COLS, append);
+    for (const x of planned) {
+      const lost = x.tids.filter(t => w.missing.includes(t));
+      if (lost.length) {
+        await reportFailure(env, { system: 'hub', source: 'worker', where: 'decision_answer_write_lost', ref: x.id, severity: 'P1', message: 'Decision card ' + x.id + ': an answer or tick was appended but did not read back.' });
+        results.push({ id: x.id, ok: false, status: 500, error: 'the save did not stick; try again' });
+      } else results.push({ id: x.id, ok: true, saved: x.tids.length, noop: !x.tids.length || undefined, all_steps_done: x.p.all_done });
+    }
+  } else for (const x of planned) results.push({ id: x.id, ok: true, noop: true, all_steps_done: x.p.all_done });
+  // v5 (Dec 22 2026, D-63): Yes on a "Merge PR #N" card used to be only a note in the inbox. It now taps Merge on that PR's row as well.
+  if (String(req.answer || '').trim().toLowerCase() === 'yes') {
+    for (const x of results.filter(q => q.ok)) {
+      const pn = diMergePr((rowOf(x.id) || {}).Title);
+      if (!pn) continue;
+      try {
+        const qs = (await fetchTab(env, OPS_QUEUE_TAB)).filter(q => String(cleanPrNumber(q.PR_Number) || '') === pn);
+        const qr = qs.find(q => queueStageOf(q, nowMs) === 'pr_open') || qs[0];
+        if (!qr) { x.merge = 'PR #' + pn + ' has no row on the queue yet. Refresh the page, then tap Merge on it.'; continue; }
+        const sr = await opsQueueStage(env, { id: String(qr.ID), merge_requested: true }, { actor: { name: 'Brett', admin: true } });
+        const sj = await sr.json();
+        x.merge = sj.ok ? 'PR #' + pn + ' is sent to merge.' : 'PR #' + pn + ' was not sent to merge: ' + sj.error;
+        x.merge_sent = !!sj.ok;
+      } catch (e) {
+        x.merge = 'PR #' + pn + ' was not sent to merge: ' + String((e && e.message) || e).slice(0, 150);
+        await reportFailure(env, { system: 'hub', source: 'worker', where: 'decision_merge_tap', ref: x.id, severity: 'P1', message: 'Yes on ' + x.id + ' was saved but the Merge tap on PR #' + pn + ' failed: ' + String((e && e.message) || e).slice(0, 200) });
+      }
+    }
+  }
+  results.sort((a, z) => ids.indexOf(a.id) - ids.indexOf(z.id));
   if (!bulk) { const r0 = results[0]; return json(r0, r0.ok ? 200 : (r0.status || 500)); }
   const failed = results.filter(x => !x.ok).length;
   return json({ ok: failed === 0, bulk: true, saved: results.length - failed, failed, results });
@@ -30795,7 +32392,7 @@ async function queueDeployStep(env, r, nowMs, changed, deployMissing, errors) {
 // so it stays under the Worker's outbound-call limit. Costs one Sheets read when nothing is in flight.
 async function schedRunQueueSync(env) {
   const errors = [];
-  const r = await schedStep('queue_sync', () => opsQueueSync(env, {}, { ignoreSuppliedPrs: true, tick: true, max: 12 }), errors);
+  const r = await schedStep('queue_sync', () => opsQueueSync(env, {}, { ignoreSuppliedPrs: true, tick: true, max: 12, orphans: true }), errors);   // v4: also files open PRs with no row, once an hour
   return { ok: !errors.length, errors, detail: r ? { checked: r.checked, changed: (r.changed || []).length, remaining: r.remaining, stuck: (r.stuck || []).length, deploy_missing: (r.deploy_missing || []).length, rate_limited: (r.rate_limited || []).length } : null };
 }
 
@@ -35951,6 +37548,8 @@ async function selfTestAiEval(env, body) {
   }
 }
 
+// The bill fields the vendor share page (wo.html submitBill) sends, and the only ones /wo/shared/bill accepts. A new field on the page must be added here AND to test/shared-bill-scope.test.mjs.
+const WO_SHARED_BILL_FIELDS = ['Bill_Type','Flat_Rate','Hours','Invoice_Description','Labor_Total','Notes','Rate','Receipts_JSON','Receipts_Reimburse_Total','Receipts_Total','Total','Truck_Desc','Truck_Stock','Vendor_Invoice_Date','Vendor_Invoice_No'];
 // PUBLIC (view-token gated): submit a bill for THIS WO as the token's vendor. WO + vendor
 // are forced from the token; everything downstream (Review Bills, QB preview) is unchanged.
 async function woSharedBill(env, body){
@@ -35958,13 +37557,22 @@ async function woSharedBill(env, body){
   if(!auth) return json({ error:'Unauthorized' }, 401);
   const vendors = await fetchTab(env, 'Vendors');
   const vendor = vendors.find(v=>v.ID===auth.vid)||{};
-  const bill = Object.assign({}, body.bill||{});
-  bill.WO_ID = auth.wo; delete bill.wo_id;
+  // Queue #392 (Dec 2026): copy ONLY the fields wo.html sends. A share-link vendor used to be able to send Entered_By:'hub' (skips the checklist and max-price gates in addVendorBill)
+  // or Status / ID / QB_* / invoice_v2 and have them saved. Everything else the server sets itself, below. Dropped names are logged (names only, never values).
+  const bill = {}, dropped = [];
+  const srcBill = (body && body.bill && typeof body.bill === 'object' && !Array.isArray(body.bill)) ? body.bill : {};
+  for (const k of Object.keys(srcBill)) {
+    const v = srcBill[k];
+    if (WO_SHARED_BILL_FIELDS.includes(k) && (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) bill[k] = v;
+    else dropped.push(String(k).slice(0, 40));
+  }
+  if (dropped.length) await softFail(env, 'woSharedBill:droppedFields', 'share-link bill sent fields that are not accepted (dropped): ' + dropped.slice(0, 20).join(', '), { severity: 'P2', ref: String(auth.wo || ''), source: 'public-route', context: 'a vendor share-link bill carried fields the share page does not send; they were ignored and the bill went through the normal checks' });
+  bill.WO_ID = auth.wo;
   bill.Vendor_ID = auth.vid||'';
   bill.Vendor_Name = vendor.Name || `${vendor.First_Name||''} ${vendor.Last_Name||''}`.trim();
   bill.Status = 'submitted';
   bill.Active = 'TRUE';
-  if(!bill.Created_Date) bill.Created_Date = new Date().toISOString().split('T')[0];
+  bill.Created_Date = new Date().toISOString().split('T')[0];
   // Two-way: a Spanish vendor's free-text reaches Brett in English. Keep the original too so
   // nothing is lost, mirroring the status/note pattern ([ES] … / [EN] …).
   if (vendor.Language === 'es') {
@@ -35996,18 +37604,9 @@ async function woSharedReceipt(env, body){
   });
 }
 
-// A share-link vendor can only tick items / pick reasons on the checklist that already exists — never add,
-// rename or remove items, and never touch the generated-wording field. Matches items by text.
+// An old full-list save from a vendor page or share link: ticks and reasons only, never add, rename, remove or untick (see mergeChecklist).
 function mergeVendorChecklist(existingRaw, incomingRaw, env, ref) {
-  const existing = parseChecklistItems(existingRaw, env, ref), incoming = parseChecklistItems(incomingRaw, env, ref);
-  const byText = {}; incoming.forEach(it => { byText[it.t] = it; });
-  const valid = ['', 'na', 'separate', 'estimate', 'access', 'parts'];
-  return existing.map(it => {
-    const inc = byText[it.t];
-    if (!inc) return it;
-    const done = !!inc.done;
-    return Object.assign({}, it, { done, code: done ? '' : (valid.includes(inc.code) ? inc.code : ''), why: done ? '' : inc.why.slice(0, 300) });
-  });
+  return mergeChecklist({ current: parseChecklistItems(existingRaw, env, ref), incoming: parseChecklistItems(incomingRaw, env, ref), role: 'vendor' }).lines;
 }
 
 // PUBLIC (view-token gated): the share-link page's checklist save (the Worker also refuses Complete / a bill while any item is open).
@@ -36017,11 +37616,9 @@ async function woSharedChecklist(env, body){
   const wos = await fetchTab(env, 'Work_Orders');
   const wo = findWO(wos, auth.wo);
   if(!wo) return json({ error:'WO not found' }, 404);
-  const merged = mergeVendorChecklist(wo.Checklist, body && body.checklist, env, wo.ID);
-  if (!merged.length) return json({ error:'This work order has no checklist.' }, 400);
   const vendors = await fetchTab(env, 'Vendors');
   const vendor = vendors.find(v=>v.ID===auth.vid)||{};
-  return await saveChecklist(env, { wo_id: auth.wo, checklist: merged, updated_by: vendor.Name || vendor.First_Name || 'Vendor', updated_by_role: 'vendor' });
+  return await saveChecklist(env, { wo_id: auth.wo, mode: body.mode, changes: body.changes, checklist: body.checklist, base_checklist: body.base_checklist, updated_by: vendor.Name || vendor.First_Name || 'Vendor' }, 'vendor');
 }
 
 // PUBLIC (view-token gated): add a note to THIS WO as the token's vendor.
@@ -38535,7 +40132,9 @@ async function findRecentDuplicate(env, tab, signature, windowSeconds, match) {
     for (let i = rows.length - 1; i >= 0; i--) {   // newest first — duplicates are recent
       const r = rows[i];
       if (!r || r.Active === 'FALSE') continue;
-      if (!keys.every(k => String(r[k] === undefined || r[k] === null ? '' : r[k]) === String(signature[k] === undefined || signature[k] === null ? '' : signature[k]))) continue;
+      // Dec 20 2026: vendor text is stored as "[ES] <words>\n[EN] <English>" (model output), so a field is compared on the vendor's own words.
+      const _own = v => { const s = String(v === undefined || v === null ? '' : v), m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1].trim() : s; };
+      if (!keys.every(k => _own(r[k]) === _own(signature[k]))) continue;
       if (typeof match === 'function' && !match(r)) continue;   // optional extra predicate (Sep 28 2026: estimates compare Line_Items minus desc_en)
       const ts = Date.parse(r.Created_Date || '');
       // An undateable row must NOT count as a duplicate. Getting this backwards meant any
@@ -38736,6 +40335,9 @@ async function intakeNoticeTestGuard(env, subject, text) {
 // gate as HUB_TEST_WRITE_PATHS). Deny-by-default: any path not explicitly handled here returns
 // false, even if a future edit adds it to HUB_TEST_WRITE_PATHS without also adding it here.
 async function hubTestWriteAllowed(env, path, body) {
+  // Dec 21 2026 (plate reader): the staging token may read plates only on a TEST- work order (the route re-checks), and drain only TEST- queue rows.
+  if (path === '/plates/read') { const _r = String((body && (body.ref || body.wo_id)) || ''); return /^FI:TEST-/.test(_r) || await isTestWO(env, _r); }
+  if (path === '/plates/drain') return true;   // plateDrain(viaTest) skips every queue row that is not a TEST- work order
   if (path === '/workflow-trial/start') return true; // Nov 18 2026 (queue #92): staging only (the handler refuses anywhere else); starts a receipt-scan trial run that touches only staging's own sheet
   if (path === '/admin/seed-test-fixtures') return true; // self-enforces TEST- names internally
   if (path === '/admin/ai-credit-simulate' || path === '/admin/ai-credit-resume') return true;   // Oct 16 2026: staging only; touches no customer record - only the AI pause flag (and resume makes one 1-token Claude call)
@@ -38768,6 +40370,10 @@ async function hubTestWriteAllowed(env, path, body) {
     return _ids.every(x => { const _r = _qs.find(r => String(r.ID) === String(x)); return !!_r && String(_r.Title || '').startsWith('TEST-'); }) ? { ok: true } : { ok: false, debug: 'queue-guard: every target must be a TEST- row' };
   }
   if (path === '/ops-queue/risk-check') return true;
+  // Build Queue v4 (Dec 21 2026): the staging token may mirror only TEST- cards and answer only TEST- cards.
+  if (path === '/decision-inbox/mirror') { const _cs = (body && Array.isArray(body.cards)) ? body.cards : []; return _cs.length > 0 && _cs.every(cd => /^TEST-D-\d+$/.test(String((cd && cd.id) || ''))); }
+  if (path === '/ops-queue/blockers') return /^TEST-/.test(String((body && body.name) || ''));   // Build Queue v5: staging may only add TEST- blockers
+  if (path === '/decision-inbox/answer') { const _ids = (body && Array.isArray(body.ids)) ? body.ids : [body && body.id]; return _ids.length > 0 && _ids.every(x => /^TEST-D-\d+$/.test(String(x || ''))); }
   if (path === '/ops-queue/sync') return !!body && body.title_prefix === 'TEST-'; // staging token may only sync TEST- rows (opsQueueSync honours title_prefix)
   // Oct 14 2026 (owner tenant roster): preview writes nothing; apply may only run for a TEST- owner (it can only ever touch that owner's own properties' tenants).
   if (path === '/owner/tenant-roster/preview') return true;
@@ -38970,6 +40576,9 @@ async function hubTestWriteAllowed(env, path, body) {
   if (path === '/str/admin/pending/create') return String((body && body.note) || '').startsWith('TEST-');
   if (path === '/str/admin/pending/cancel' || path === '/str/admin/pending/convert' || path === '/str/admin/pending/send-now') { const _p = (await fetchTab(env, 'STR_Turnovers')).find(x => x.Task_Key === String((body && body.task_key) || '')); return !!_p && String(_p.Pending || '').toUpperCase() === 'TRUE' && String(_p.Pending_Note || '').startsWith('TEST-'); }
   if (path === '/str/admin/change/apply') { const _c = (await fetchTab(env, 'STR_Cleaners')).find(x => String(x.ID) === String(body && body.cleaner_id)); return !!_c && String(_c.Name || '').startsWith('TEST-'); }
+  // Cancel / put back a clean (Dec 21 2026): a preview writes nothing; a real one may only touch a turnover a TEST- cleaner is (or was) on.
+  if (path === '/str/admin/cancel-clean' && body && body.preview === true) return true;
+  if (path === '/str/admin/cancel-clean' || path === '/str/admin/restore-clean') { const _t = (await fetchTab(env, 'STR_Turnovers')).find(x => x.Task_Key === String((body && body.task_key) || '')), _c = _t && (await fetchTab(env, 'STR_Cleaners')).find(x => String(x.ID) === String(_t.Assigned_Cleaner_ID)); return !!_c && String(_c.Name || '').startsWith('TEST-'); }
   if (path === '/str/admin/config' || path === '/str/admin/calendar-check' || path === '/str/admin/offer-now' || path === '/str/admin/alert/ack' || path === '/str/admin/run') return true; // staging only; config keys are allow-listed in the handler
   if (path === '/str/admin/digest-run') return !!(body && body.dry);
   if (path === '/insp/str-guard/run') return true; // staging: reads fixture/calendars, alerts are stubbed; writes only the STR_GUARD_NOTIFIED Config key
@@ -39381,6 +40990,7 @@ async function hubTestWriteAllowed(env, path, body) {
     return true;
   }
   if (path === '/invoice-review/approve') return !!_b.wo_id && await isTestWO(env, _b.wo_id);
+  if (path === '/invoice-text/english') return !!_b.wo_id && await isTestWO(env, _b.wo_id);   // Dec 20 2026: staging translates only a TEST- work order's rows
   if (path === '/invoice-review/unapprove') {
     if (!_b.id) return false;
     const _ir2 = (await fetchTab(env, 'Invoice_Review')).find(r => String(r.ID) === String(_b.id));
@@ -44298,7 +45908,8 @@ function parseChecklistItems(raw, env, ref) {
   let arr = raw;
   if (typeof raw === 'string') arr = parseJsonCell(raw, [], { env, where: 'parseChecklistItems', ref: String(ref || ''), severity: 'P1' });
   if (!Array.isArray(arr)) return [];
-  return arr.filter(it => it && String(it.t || '').trim()).map(it => ({
+  // Every other key on a line is kept as it is (Dec 21 2026): dropping them here lost data on the next save.
+  return arr.filter(it => it && String(it.t || '').trim()).map(it => Object.assign({}, it, {
     t: String(it.t).trim(),
     done: it.done === true || String(it.done).toLowerCase() === 'true',
     code: String(it.code || '').trim().toLowerCase(),
@@ -44347,7 +45958,7 @@ function workDoneBlock(wo, env) {
 function workDoneWarnings(wo, env) {
   const wd = workDoneFromChecklist(wo && wo.Checklist, env, wo && wo.ID);
   const out = [];
-  const label = { na: 'not applicable', separate: 'separate work order', estimate: 'needs estimate', access: "couldn't access", parts: 'needs parts' };
+  const label = Object.fromEntries(CHECKLIST_REASONS.map(r => [r.code, r.label]));
   if (wd.excluded.length) out.push('ℹ ' + wd.excluded.length + ' checklist item' + (wd.excluded.length === 1 ? ' is' : 's are') + ' left OFF the invoice because the vendor gave a reason: ' + wd.excluded.map(e => '"' + e.t + '" (' + (label[e.code] || e.code) + ')').join('; ') + '.');
   if (wd.withheld.length) out.push('⚠ ' + wd.withheld.length + ' checklist item' + (wd.withheld.length === 1 ? '' : 's') + ' left off the invoice because the wording looks like an access code or key detail: ' + wd.withheld.map(e => '"' + e.t + '"').join('; ') + '.');
   return out;
@@ -44475,8 +46086,15 @@ function buildLaborDescription(billRow, timeEntries, wo, env) {
   const parts = [];
   const billDesc = englishOnly((billRow && billRow.Invoice_Description) || '').trim();   // customer-facing = English (Sep 28 2026): [ES]/[EN] tags resolve to the EN half
   if (billDesc) parts.push(billDesc);
+  // Dec 20 2026 (WO-1308): a v2 invoice's description is the vendor's visit texts, one per line (vendor-invoice.js descriptionFrom), so
+  // printing each visit again repeated every sentence on the owner's invoice. A visit whose OWN words (the [ES] half, or the Spanish
+  // kept in memory by invoiceInputsEnglish as _orig_*) are one whole line of the bill's own words is not printed twice.
+  const _own = (row, key) => { const k = '_orig_' + key; if (row && row[k]) return row[k]; const s = String((row && row[key]) || ''), m = s.match(/^\s*\[ES\]\s*([\s\S]*?)\s*\[EN\][\s\S]*$/); return m ? m[1] : s; };
+  const _norm = t => String(t || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const _billLines = new Set(String(_own(billRow, 'Invoice_Description')).split(/\r?\n/).map(_norm).filter(Boolean));
   (Array.isArray(timeEntries) ? timeEntries : [])
     .filter(e => e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId && laborEntryText(e))
+    .filter(e => !(billDesc && _billLines.has(_norm(_own(e, 'Invoice_Description')))))
     .sort((a, b) => new Date(a.Start_DateTime || a.Created_Date || 0) - new Date(b.Start_DateTime || b.Created_Date || 0))
     .forEach(e => parts.push(laborEntryText(e)));
   // Nov 2 2026: the checklist (what was actually done) follows anything the vendor typed, and replaces
@@ -44602,20 +46220,63 @@ async function invoiceDraftSummaryUse(env, body) {
 // time entry is not translated at write time) is replaced by its English translation, in memory
 // only — nothing is written back. [ES]/[EN]-tagged text is resolved by englishOnly() inside the
 // builders themselves. Fails open: a translation miss leaves the original.
-async function invoiceInputsEnglish(env, billRow, timeEntries) {
+// Dec 20 2026 (WO-1308): opts.persist (the single and combined send/preview paths only, never the drift sweep or repair) also SAVES
+// the English onto the bill and its own time entries as "[ES] … [EN] …" when they held plain Spanish. opts.receipts (Brett's own
+// Receipts rows on the invoice) come back translated as `receipts`, and receipt descriptions inside the bill are translated too
+// (both in memory only). Each translated copy keeps the Spanish as _orig_<field> so buildLaborDescription can match visits.
+// `missed` counts text that still looks Spanish after this; the caller shows it as a warning before anything is sent.
+async function invoiceInputsEnglish(env, billRow, timeEntries, opts) {
+  opts = opts || {};
   const bill = Object.assign({}, billRow || {});
   const entries = (Array.isArray(timeEntries) ? timeEntries : []).map(e => Object.assign({}, e));
+  const receiptsOwn = (Array.isArray(opts.receipts) ? opts.receipts : []).map(r => Object.assign({}, r));
+  const billId = String(bill.ID || '').trim();
   const slots = [];
-  const consider = (obj, key) => { const t = englishOnly(obj[key] || ''); if (t.trim() && plausiblyNonEnglish(t)) slots.push({ obj, key, text: t }); };
-  consider(bill, 'Invoice_Description'); consider(bill, 'Truck_Desc');
-  entries.forEach(e => { if (e && e.Active !== 'FALSE') consider(e, 'Invoice_Description'); });
-  if (slots.length) {
-    try {
-      const r = await translateBatchToEnglish(env, slots.map(s => s.text));
-      if (r.ok) slots.forEach((s, i) => { if (r.out[i] && r.out[i].trim()) s.obj[s.key] = r.out[i]; });
-    } catch (_) {}
+  const consider = (obj, key, tab) => {
+    const raw = String(obj[key] || ''), t = englishOnly(raw);
+    if (!t.trim() || !plausiblyNonEnglish(t)) return;
+    slots.push({ obj, key, text: t.trim(), tab: /\[EN\]/.test(raw) ? '' : tab, orig: vendorOriginalText(raw).trim() });
+  };
+  consider(bill, 'Invoice_Description', 'Vendor_Bills'); consider(bill, 'Truck_Desc', 'Vendor_Bills');
+  // Only text that can reach THIS invoice: the bill's own entries, or (no bill) entries not on any bill.
+  entries.forEach(e => { if (e && e.Active !== 'FALSE' && String(e.Bill_ID || '').trim() === billId) consider(e, 'Invoice_Description', billId ? 'Time_Entries' : ''); });
+  receiptsOwn.forEach(rc => consider(rc, 'Description', ''));
+  let inBill = null;
+  if (String(bill.Receipts_JSON || '').trim()) {
+    try { inBill = JSON.parse(bill.Receipts_JSON); } catch (_) { inBill = null; }   // silent-ok: buildInvoiceLines parses it again and reports an unreadable cell (P1)
+    if (Array.isArray(inBill)) inBill.forEach(rc => { if (rc && typeof rc.desc === 'string') consider(rc, 'desc', ''); });
   }
-  return { billRow: bill, timeEntries: entries };
+  let missed = 0, persisted = 0, error = '';
+  const persistErrors = [];
+  if (slots.length) {
+    let r;
+    try { r = await englishForInvoiceTexts(env, slots.map(s => s.text)); }
+    catch (e) { r = { ok: false, out: [], missed: slots.map((_, i) => i), error: String((e && e.message) || e) }; }
+    if (r.error) error = String(r.error);
+    const writes = [];
+    slots.forEach((s, i) => {
+      const en = r.out[i];
+      if (!en) { missed++; return; }
+      s.obj['_orig_' + s.key] = s.orig;
+      s.obj[s.key] = en;
+      if (opts.persist && s.tab && String(s.obj.ID || '').trim()) writes.push((async () => {
+        try { await updateRowVerified(env, s.tab, s.obj.ID, { [s.key]: tagSpanishEnglish(s.orig, en) }); persisted++; }
+        catch (e) { persistErrors.push(s.tab + ' ' + s.obj.ID + ': ' + String((e && e.message) || e).slice(0, 120)); }
+      })());
+    });
+    await Promise.all(writes);
+    if (Array.isArray(inBill)) bill.Receipts_JSON = JSON.stringify(inBill);
+  }
+  if (persistErrors.length) await softFail(env, 'invoiceInputsEnglish:persist', new Error(persistErrors.join(' | ').slice(0, 400)), { severity: 'P2', source: 'sheets', context: 'the English was used on this invoice but could not be saved onto the row, so the Hub still shows the Spanish' });
+  return { billRow: bill, timeEntries: entries, receipts: receiptsOwn, missed, persisted, error };
+}
+
+// Preview / send warnings for vendor Spanish (single and combined send paths). Nothing is ever sent with Spanish silently: a miss is
+// a ⚠ line in the preview Brett reads before he creates the invoice.
+function invoiceEnglishWarnings(inEn, warnings, label) {
+  const p = label ? label + ': ' : '';
+  if (inEn && inEn.missed) warnings.push('⚠ ' + p + inEn.missed + ' piece' + (inEn.missed === 1 ? '' : 's') + ' of the vendor\'s text still read' + (inEn.missed === 1 ? 's' : '') + ' as Spanish and could not be translated right now' + (inEn.error ? ' (' + String(inEn.error).slice(0, 80) + ')' : '') + '. Preview again in a minute, or type the English on the bill, before creating the invoice.');
+  if (inEn && inEn.persisted) warnings.push('🌐 ' + p + 'The vendor\'s Spanish was translated to English for this invoice (' + inEn.persisted + ' text' + (inEn.persisted === 1 ? '' : 's') + '); the Spanish original is kept on the bill and time entries.');
 }
 
 // Oct 23 2026 (Brett: "split these billable hours into line items. That way it makes more sense"):
@@ -45012,7 +46673,7 @@ async function qbSendStandaloneInvoice(env, body, ctx) {
   }).filter(Boolean);
   if (!invLines.length && custTotal > 0) {
     invLines.push({ DetailType: 'SalesItemLineDetail', Amount: custTotal,
-      Description: (billRow.Invoice_Description || (ir.Vendor_Name + ' — standalone bill')).slice(0, 4000),
+      Description: (englishOnly(billRow.Invoice_Description || '') || (ir.Vendor_Name + ' — standalone bill')).slice(0, 4000),
       SalesItemLineDetail: { ItemRef: itemRef, Qty: 1, UnitPrice: custTotal } });
   }
 
@@ -45867,8 +47528,9 @@ async function qbSendInvoice(env, body) {
       } catch (e) { warnings.push('Could not read the Receipts tab — materials you bought are not itemised on this invoice.'); }
     }
 
-    const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries);
-    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries, env);
+    const _inEn = await invoiceInputsEnglish(env, billRow, woTimeEntries, { persist: true, receipts: ownReceipts });   // Dec 20 2026 (WO-1308): English for the owner, saved for Brett
+    invoiceEnglishWarnings(_inEn, warnings);
+    const inv = buildInvoiceLines(ir, _inEn.billRow, trade, tradeName, wo, null, _inEn.receipts, _inEn.timeEntries, env);
     if (inv.laborAmt < 0) warnings.push('Materials exceed the customer total — labor line is negative; check the bill.');
     // Nov 2 2026: checklist items left off (vendor reason code) or withheld (looked like an access code) are flagged here.
     workDoneWarnings(wo, env).forEach(w => warnings.push(w));
@@ -46455,14 +48117,15 @@ async function qbSendCombinedInvoice(env, ctx) {
         } catch (e) { warnings.push('Could not read the Receipts tab for bill ' + (r.Bill_ID || r.ID) + '.'); }
       }
 
-      const _inEn = await invoiceInputsEnglish(env, billRow, timeEntries);
+      const _inEn = await invoiceInputsEnglish(env, billRow, timeEntries, { persist: true, receipts: ownReceipts });   // Dec 20 2026 (WO-1308)
+      invoiceEnglishWarnings(_inEn, warnings, 'Bill ' + (r.Bill_ID || r.ID));
       // Additional work (Sep 30 2026): a row on an add-on CHILD WO is labelled "Additional work — … — WO <parent>"
       // and carries the parent's WO number. Any other row takes the original path unchanged.
       const _rowWo = ctx.woList ? findWO(ctx.woList, r.WO_ID) : null;
       const _isAddon = !!(_rowWo && String(_rowWo.Type || '') === 'addon' && String(_rowWo.Parent_WO_ID || '').trim() && String(r.WO_ID) !== String(woId));
       const inv = _isAddon
-        ? buildInvoiceLines(Object.assign({}, r, { WO_ID: _rowWo.Parent_WO_ID }), _inEn.billRow, trade, tradeName, _rowWo, null, ownReceipts, _inEn.timeEntries, env)
-        : buildInvoiceLines(r, _inEn.billRow, trade, tradeName, wo, null, ownReceipts, _inEn.timeEntries, env);
+        ? buildInvoiceLines(Object.assign({}, r, { WO_ID: _rowWo.Parent_WO_ID }), _inEn.billRow, trade, tradeName, _rowWo, null, _inEn.receipts, _inEn.timeEntries, env)
+        : buildInvoiceLines(r, _inEn.billRow, trade, tradeName, wo, null, _inEn.receipts, _inEn.timeEntries, env);
       if (_isAddon) inv.lines.forEach(l => { l.Description = ('Additional work — ' + l.Description).slice(0, 4000); });
       if (inv.laborAmt < 0) warnings.push(`Bill ${r.Bill_ID || r.ID}: materials exceed its customer total — labor line is negative, check the bill.`);
 
@@ -46964,7 +48627,7 @@ async function deliveriesList(env, url) {
       onsite_contact: d.Onsite_Contact || 'tenant', onsite_contact_phone: d.Onsite_Contact_Phone || '',
       backup_contact: d.Backup_Contact || '', backup_phone: d.Backup_Phone || '',
       notes: d.Delivery_Notes || '', linked_wo_ids: d.Linked_WO_IDs || '',
-      status: d.Status || 'Ordered', source: d.Source || '',
+      status: d.Status || 'Ordered', source: d.Source || '', unsure_appliance: !String(d.Item_Type || '').trim() && String(d.Last_Event || '') === 'unsure_appliance',
       tenant_rsvp: d.Tenant_RSVP || '', tenant_rsvp_at: d.Tenant_RSVP_At || '', tenant_rsvp_note: d.Tenant_RSVP_Note || '', tenant_notice_sent_at: d.Tenant_Notice_Sent_At || '', tenant_notice_status: d.Tenant_Notice_Status || '', calendar_status: d.Calendar_Status || '', calendar_event_id: d.Calendar_Event_ID || '',
     };
   });
@@ -47126,16 +48789,32 @@ const DEP = {
   orderStore: [/\bH\d{4}-\d{6}\b/i, /\bW\d{9}\b/i, /\bCM\d{8}\b/i],
   orderLabel: /\border\s*(?:#|number|no\.?|num\.?)\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{5,19})\b/gi,
   // Item type -> the vocabulary deliveries.html's item dropdown already uses.
+  // Each entry: [regex, label, appliance]. `appliance: true` marks a regex that IS one of Brett's appliance words (Dec 20 2026 rule 1). The verdict decides by WHICH regex
+  // matched, never by the label (the label for a freezer used to be 'Other'). Range hood comes BEFORE range; deliveryParseItem hides "range hood" from the range regex.
   items: [
-    [/\bwater\s+heaters?\b/i, 'Water heater'], [/\bmicrowaves?\b/i, 'Microwave'], [/\bdishwashers?\b/i, 'Dishwasher'],
-    [/\b(?:refrigerators?|fridges?)\b/i, 'Refrigerator'], [/\bfreezers?\b/i, 'Other'], [/\b(?:ranges?|stoves?|ovens?|cooktops?)\b/i, 'Range'],
-    [/\bwashers?\b/i, 'Washer'], [/\bdryers?\b/i, 'Dryer'],
+    [/\bwater\s+heaters?\b/i, 'Water heater', true], [/\bmicrowaves?\b/i, 'Microwave', true], [/\bdishwashers?\b/i, 'Dishwasher', true],
+    [/\b(?:refrigerators?|fridges?)\b/i, 'Refrigerator', true], [/\bfreezers?\b/i, 'Freezer', true], [/\brange\s+hoods?\b/i, 'Range hood', true], [/\b(?:ranges?|stoves?|ovens?|cooktops?)\b/i, 'Range', true],
+    [/\bwashers?\b/i, 'Washer', true], [/\bdryers?\b/i, 'Dryer', true],
   ],
   // Text removed before the item scan so "price range" / "over-the-range microwave" do not read as a range.
-  itemNoise: [/over[-\s]the[-\s]range/gi, /microwave\s+oven/gi, /\b(?:price|time|date|temperature|delivery)\s+range\b/gi, /\brange\s+of\b/gi, /\bwithin\s+range\b/gi],
+  // Dec 20 2026: hardware that merely contains an appliance word ("pressure washer", "lock washer", "dryer vent kit", "hair dryer") and portable microwaves are not appliances.
+  itemNoise: [/over[-\s]the[-\s]range/gi, /microwave\s+oven/gi, /\b(?:price|time|date|temperature|delivery)\s+range\b/gi, /\brange\s+of\b/gi, /\bwithin\s+range\b/gi,
+    /\bpressure\s+washers?\b/gi, /\b(?:flat|lock|fender|split|rubber|cup|finishing|sealing)\s+washers?\b/gi, /\bwasher\s+(?:hose|kit|nut|seal)s?\b/gi,
+    /\bdryer\s+(?:vent|duct|sheets?|hose|balls?|lint)\b/gi, /\bhair\s+dryers?\b/gi, /\brange\s+of\s+motion\b/gi,
+    /\bwater\s+heater\s+(?:blanket|element|thermostat|expansion\s+tank)s?\b/gi, /\b(?:refrigerator|fridge)\s+(?:water\s+)?filters?\b/gi, /\b(?:countertop|compact|portable)\s+microwaves?\b/gi],
   // Where the item scan stops (cross-sell blocks list other appliances).
   itemStop: /you\s+may\s+also\s+like|recommended\s+for\s+you|customers\s+also\s+(?:bought|viewed)|related\s+items|frequently\s+bought/i,
-  brands: ['Whirlpool', 'GE', 'Samsung', 'LG', 'Frigidaire', 'Maytag', 'Kenmore', 'Amana', 'Hotpoint', 'Bosch', 'Haier', 'Midea', 'Electrolux', 'KitchenAid', 'Insignia', 'Danby', 'Avanti', 'Magic Chef', 'Crosley', 'Speed Queen', 'Fisher & Paykel', 'Beko', 'Café', 'Cafe', 'Monogram', 'Signature Kitchen'],
+  brands: ['Whirlpool', 'GE', 'Samsung', 'LG', 'Frigidaire', 'Maytag', 'Kenmore', 'Amana', 'Hotpoint', 'Bosch', 'Haier', 'Midea', 'Electrolux', 'KitchenAid', 'Insignia', 'Danby', 'Avanti', 'Magic Chef', 'Crosley', 'Speed Queen', 'Fisher & Paykel', 'Beko', 'Café', 'Cafe', 'Monogram', 'Signature Kitchen', 'Rheem', 'A.O. Smith', 'AO Smith', 'Bradford White', 'Broan', 'Zephyr', 'Cosmo'],
+  // 'State' (State Water Heaters) is only a brand for the appliance verdict, matched case-sensitively there; it is NOT in `brands` because the make/model reader would treat the word 'State' in an address as a brand.
+  verdictOnlyBrands: ['State'],
+  // Appliance model-number prefixes (Dec 20 2026, rule 5). Tune here. A token counts only when it starts with one of these AND has a digit in its first 6 characters AND an appliance brand sits within 60 characters.
+  applianceModelPrefixes: ['J[BGSVNE]', 'JVM', 'JNM', 'JES', 'G[NTDUSF][EWTSD]', 'GSS', 'GFE', 'GDE', 'P[BFHVS]', 'PVD', 'PHP', 'W[DFRT]', 'WRS', 'WFE', 'WED', 'WTW', 'RF', 'NE', 'NX', 'WF', 'DV', 'DW', 'ME', 'LR', 'LF', 'LD', 'WM', 'DLE', 'DLG', 'FF', 'FG', 'FC', 'FR', 'M[DEHVF]'],
+  // Phrases that make an email an appliance email by themselves (rule 4).
+  applianceStrong: [/\bappliance\s+delivery\b/i, /\bappliance\s+order\b/i, /\bhaul[-\s]?away\b/i, /\bappliance\s+(?:recycl|removal|pick\s?up)/i],
+  // In-store receipts, matched on the SUBJECT only (rule 1) and the bare word receipt (rule 6).
+  receiptSubject: [/\b(?:purchase|sales|refund|return)\s+receipt\b/i, /\belectronic\s+receipt\b/i],
+  // A product line in the email body: a SKU / item / model label (rule 5b).
+  productLine: /\b(?:sku|item\s*(?:#|no\.?|number)|model\s*(?:#|no\.?|number))/i,
   caseSensitiveBrands: ['GE', 'LG'],
   modelLabel: /\bmodel\s*(?:#|number|no\.?)?\s*[:#]?\s*([A-Z0-9][A-Z0-9-]{4,17})\b/i,
   modelToken: /\b([A-Z]{1,5}\d[A-Z0-9-]{3,16})\b/,
@@ -47232,10 +48911,64 @@ function deliveryParseJobRef(text) {
 function deliveryParseItem(flat) {
   let t = flat; const stop = DEP.itemStop.exec(t); if (stop) t = t.slice(0, stop.index);
   for (const re of DEP.itemNoise) t = t.replace(re, ' ');
+  // "range hood" must not also read as a range: the range regex scans a copy with the hood blanked out (same length, so positions still compare).
+  const noHood = t.replace(/\brange\s+hoods?\b/gi, m => ' '.repeat(m.length));
   let best = null; const found = [];
-  for (const [re, label] of DEP.items) { const m = re.exec(t); if (m) { found.push({ idx: m.index, label }); if (!best || m.index < best.idx) best = { idx: m.index, label }; } }
+  for (const [re, label, isAppliance] of DEP.items) { const m = re.exec(label === 'Range' ? noHood : t); if (m) { found.push({ idx: m.index, label, appliance: !!isAppliance }); if (!best || m.index < best.idx) best = { idx: m.index, label, appliance: !!isAppliance }; } }
   const others = [...new Set(found.filter(f => !best || f.label !== best.label).map(f => f.label))];
-  return { item_type: best ? best.label : '', also: others, scan: t };
+  return { item_type: best ? best.label : '', also: others, scan: t, appliance_item: best && best.appliance ? best.label : '' };
+}
+
+// Dec 20 2026 (Brett): the Deliveries page is for APPLIANCE deliveries only. Pure. Returns { verdict: 'appliance' | 'not_appliance' | 'unsure', why }.
+//   subject = the subject line, flat = subject + body (one line), scan = the product area (before the cross-sell block, noise removed), p = the parse so far
+//   (order_number, kind, store, appliance_item). Order of checks is the spec's (DELIVERY_APPLIANCE_ONLY_BUILD_BRIEF_v1.1 section A).
+function deliveryApplianceVerdict(subject, flat, scan, p) {
+  subject = String(subject || ''); flat = String(flat || ''); scan = String(scan || ''); p = p || {};
+  // 1. in-store receipt (subject only)
+  if (DEP.receiptSubject.some(re => re.test(subject))) return { verdict: 'not_appliance', why: 'in_store_receipt' };
+  // 3. an appliance word in the product area (which regex matched, not the label)
+  let best = null;
+  for (const [re, label, isAppliance] of DEP.items) {
+    if (!isAppliance) continue;
+    const m = re.exec(label === 'Range' ? scan.replace(/\brange\s+hoods?\b/gi, x => ' '.repeat(x.length)) : scan);
+    if (m && (!best || m.index < best.idx)) best = { idx: m.index, label };
+  }
+  let found = best ? { verdict: 'appliance', why: 'appliance_word:' + best.label } : null;
+  // 4. strong phrases
+  if (!found) { const sp = DEP.applianceStrong.find(re => re.test(flat)); if (sp) found = { verdict: 'appliance', why: 'appliance_phrase' }; else if (/\bappliance/i.test(subject) && /home\s*depot\s*pro/i.test(flat)) found = { verdict: 'appliance', why: 'appliance_phrase' }; }
+  // 5. appliance model number next to an appliance brand
+  if (!found) {
+    const brands = DEP.brands.map(b => ({ b, cs: DEP.caseSensitiveBrands.indexOf(b) >= 0 })).concat(DEP.verdictOnlyBrands.map(b => ({ b, cs: true })));
+    const prefixRe = new RegExp('^(?:' + DEP.applianceModelPrefixes.join('|') + ')');
+    const tokRe = /\b[A-Z][A-Z0-9-]{4,17}\b/g; let tm;
+    while (!found && (tm = tokRe.exec(scan))) {
+      const tok = tm[0];
+      if (!prefixRe.test(tok) || !/\d/.test(tok.slice(0, 6))) continue;
+      const near = scan.slice(Math.max(0, tm.index - 60), tm.index + tok.length + 60);
+      const hit = brands.find(x => new RegExp('(?:^|[^A-Za-z])' + x.b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![A-Za-z])', x.cs ? '' : 'i').test(near));
+      if (hit) found = { verdict: 'appliance', why: 'model_number:' + tok + ' (' + hit.b + ')' };
+    }
+  }
+  const walmart = /^walmart(\.com)?$/i.test(String(p.store || ''));
+  if (found) return found;
+  // 2. Walmart sender: not an appliance unless 3 / 4 / 5 said so (they did not)
+  if (walmart) return { verdict: 'not_appliance', why: 'walmart_not_appliance' };
+  // 5b. a product line is shown and nothing above found an appliance
+  let productLine = DEP.productLine.test(scan);
+  if (!productLine) {
+    const priceRe = /\$\s?\d/g; let pm;
+    while (!productLine && (pm = priceRe.exec(scan))) {
+      const pre = scan.slice(Math.max(0, pm.index - 30), pm.index);
+      if (/[A-Za-z]{3,}/.test(pre) && !/(?:sub-?total|total|tax|shipping|delivery|handling|fee|savings?|discount|tip|balance|paid|payment|charged?|due|credit|refund|cost|amount|price|coupon|rebate|free|off)\W*$/i.test(pre)) productLine = true;
+    }
+  }
+  if (productLine) return { verdict: 'not_appliance', why: 'product_named_not_appliance' };
+  // 6. a bare receipt (subject only)
+  if (/\breceipt\b/i.test(subject)) return { verdict: 'not_appliance', why: 'receipt' };
+  // 7. otherwise
+  const kind = String(p.kind || '');
+  if (String(p.order_number || '') || (kind && kind !== 'unknown' && kind !== 'not_delivery')) return { verdict: 'unsure', why: 'no_appliance_named' };
+  return { verdict: 'not_appliance', why: 'no_order_no_appliance' };
 }
 
 function deliveryParseMakeModel(scan, orderNo) {
@@ -47401,7 +49134,7 @@ function deliveryParseEmail(msg) {
   const subject = String((msg && msg.subject) || '').slice(0, 500);
   const text = deliveryEmailText(msg && (msg.body != null ? msg.body : msg.text), msg && msg.html);
   const flat = (subject + ' \n ' + text).replace(/\s+/g, ' ');
-  const out = { kind: 'unknown', order_number: '', wo_ref: '', item_type: '', make_model: '', address: '', unit_raw: '', expected_date: '', expected_window: '', stops_away: null, missing: [], notes: [], reason: '', excerpt: flat.slice(0, 400) };
+  const out = { kind: 'unknown', order_number: '', wo_ref: '', item_type: '', make_model: '', address: '', unit_raw: '', expected_date: '', expected_window: '', stops_away: null, missing: [], notes: [], reason: '', excerpt: flat.slice(0, 400), store: String((msg && msg.store) || ''), appliance_verdict: 'not_appliance', appliance_why: '', appliance_item: '' };
   const recvIso = (msg && msg.received_at) || new Date().toISOString();
   out.order_number = deliveryParseOrderNumber(subject + '\n' + text);
 
@@ -47425,6 +49158,7 @@ function deliveryParseEmail(msg) {
   out.item_type = it.item_type;
   if (it.also.length) out.notes.push('also mentions: ' + it.also.join(', '));
   out.make_model = deliveryParseMakeModel(it.scan, out.order_number).make_model;
+  { const av = deliveryApplianceVerdict(subject, flat, it.scan, out); out.appliance_verdict = av.verdict; out.appliance_why = av.why; out.appliance_item = it.appliance_item || ''; }
   const ad = deliveryParseAddress(flat);
   out.address = ad.address; out.unit_raw = ad.unit_raw;
   // The Job / PO line names the work order and the unit. Some store emails leave the unit out of the address block (the Prep email), so the unit is taken from here too.
@@ -47667,6 +49401,59 @@ async function deliveryReadTabs(env) {
 async function deliveryTelemetry(env, t0, ok, notes) {
   try { await logTelemetry(env, { Source: 'worker', Job_Type: 'delivery_email_intake', Skill_Or_Endpoint: '/intake/delivery-email', Success: ok ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: String(notes).slice(0, 480) }); return true; }
   catch (_) { return false; }
+}
+
+// ── Dec 20 2026: appliance-only deliveries. "Not an appliance" is remembered per order in Delivery_Ignored so follow-up emails and the second mailbox stay quiet. ──
+const DELIVERY_UNSURE_NOTE = 'CHECK: not sure this is an appliance';
+const DELIVERY_IGNORED_TAB = 'Delivery_Ignored';
+const DELIVERY_IGNORED_HEADERS = ['ID', 'Order_Number', 'Store', 'Message_IDs', 'Why', 'Subject', 'First_Seen', 'Last_Seen', 'Count'];
+// A row Brett's Hub made only as a guess ("not sure this is an appliance"): no item set, still carrying the mark.
+function deliveryRowUnsure(r) {
+  if (!r || String(r.Item_Type || '').trim()) return false;
+  if (String(r.Last_Event || '') === 'unsure_appliance') return true;
+  return !String(r.Last_Event || '') && r.Status === 'Needs Review' && String(r.Delivery_Notes || '').indexOf(DELIVERY_UNSURE_NOTE) >= 0;
+}
+async function ensureDeliveryIgnoredTab(env) {
+  const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
+  const titles = (meta.sheets || []).map(x => x.properties && x.properties.title).filter(Boolean);
+  if (!titles.includes(DELIVERY_IGNORED_TAB)) await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: DELIVERY_IGNORED_TAB } } }] });
+  await ensureColumns(env, DELIVERY_IGNORED_TAB, DELIVERY_IGNORED_HEADERS);
+}
+async function deliveryIgnoredRead(env) {
+  invalidateTabCache(DELIVERY_IGNORED_TAB);
+  try { return await fetchTab(env, DELIVERY_IGNORED_TAB); } catch (e) { if (isMissingTabError(e)) return []; throw e; }
+}
+// The record for this order (when it has an order number) or for any of these message keys.
+function deliveryIgnoredFind(list, order, keys) {
+  const want = deliveryKeyList(keys).map(k => k.toLowerCase());
+  return (list || []).filter(r => (order && deliveryNormOrder(r.Order_Number) === order) || String(r.Message_IDs || '').split(',').map(x => x.trim().toLowerCase()).some(k => k && want.indexOf(k) >= 0))
+    .sort((a, b) => deliveryRowNum(a) - deliveryRowNum(b))[0] || null;
+}
+function deliveryIgnoredKeys(existing, keys) {
+  const list = String(existing || '').split(',').map(x => x.trim()).filter(Boolean);
+  for (const k of deliveryKeyList(keys)) if (list.map(x => x.toLowerCase()).indexOf(k.toLowerCase()) < 0) list.push(k);
+  return list.slice(-40).join(',');
+}
+async function deliveryIgnoredTouch(env, rec, keys, recvIso) {
+  await updateRowVerified(env, DELIVERY_IGNORED_TAB, String(rec.ID), { Message_IDs: deliveryIgnoredKeys(rec.Message_IDs, keys), Last_Seen: recvIso || new Date().toISOString(), Count: String((parseInt(rec.Count, 10) || 1) + 1) });
+}
+// One record per order (or per message when there is no order number). Returns { created, id }. `created` is true only for the run that owns the record (lowest id), so telemetry is written once.
+async function deliveryIgnoredRemember(env, o) {
+  await ensureDeliveryIgnoredTab(env);
+  const order = deliveryNormOrder(o.order);
+  const cur = await deliveryIgnoredRead(env);
+  const found = deliveryIgnoredFind(cur, order, o.keys);
+  if (found) { await deliveryIgnoredTouch(env, found, o.keys, o.recvIso); return { created: false, id: String(found.ID) }; }
+  const now = o.recvIso || new Date().toISOString();
+  const add = await addRow(env, DELIVERY_IGNORED_TAB, { Order_Number: String(o.order || ''), Store: o.store || '', Message_IDs: deliveryIgnoredKeys('', o.keys), Why: String(o.why || '').slice(0, 200), Subject: String(o.subject || '').slice(0, 200), First_Seen: now, Last_Seen: now, Count: '1' });
+  const aj = await add.clone().json();
+  if (add.status !== 200 || !aj || aj.success !== true || !aj.id) throw new Error('Delivery_Ignored row did not save: ' + JSON.stringify(aj).slice(0, 120));
+  invalidateTabCache(DELIVERY_IGNORED_TAB);
+  const after = await fetchTab(env, DELIVERY_IGNORED_TAB);
+  const mine = after.find(r => String(r.ID) === String(aj.id));
+  if (!mine) throw new Error('Delivery_Ignored row ' + aj.id + ' did not read back');
+  const lowest = deliveryIgnoredFind(after, order, o.keys);
+  return { created: !lowest || String(lowest.ID) === String(aj.id), id: String(aj.id) };
 }
 
 // Creates the install WO once per delivery. Returns {wo_id, created, error}. Never throws.
@@ -48111,13 +49898,14 @@ async function deliveryEmailIntake(env, body) {
   if (!msgId) return json({ success: false, error: 'message_id (or rfc_message_id / gmail_id) required' }, 400);
   let stage = 'config', cfg;
   const warnings = [];
+  let verdictInfo = { appliance_verdict: '', appliance_why: '' };   // set right after the parse; every response after that carries it (dry runs included)
   const R = (over) => json(Object.assign({
     success: true, kind: 'unknown', delivery_id: '', created: false, updated: false, duplicate: false, parked: false, reason: '', detail: '', status: '',
     order_number: '', item_type: '', make_model: '', expected_date: '', expected_window: '', delivery_address: '',
     property_matched: false, property_id: '', unit_id: '', tenant_id: '', wo_id: '', wo_created: false,
     brett_sms_sent: null, sms_status: '', tenant_sms: 'off', tenant_sms_detail: '',
     calendar: { action: 'none' }, calendar_status: 'none', calendar_event_id: '', telemetry_ok: true, needs_attention: false, warnings, dry_run: dry,
-  }, over), 200);
+  }, verdictInfo, over), 200);
   try {
     // Loud Config read (fetchConfig swallows errors and would silently fall back to defaults).
     try { cfg = configFromValues((await sheetsRequest(env, 'GET', '/values/Config')).values); }
@@ -48125,7 +49913,8 @@ async function deliveryEmailIntake(env, body) {
     const domain = deliverySenderDomain(from, cfg.Delivery_Sender_Domains);
     if (!domain) return json({ success: false, error: 'sender is not an allowed store domain (Config Delivery_Sender_Domains)' }, 400);
     const store = DELIVERY_STORE_NAMES[domain] || domain;
-    const p = deliveryParseEmail({ subject, body: body.body != null ? body.body : body.text, html: String(body.html || '').slice(0, 200000), received_at: recvIso });
+    const p = deliveryParseEmail({ subject, body: body.body != null ? body.body : body.text, html: String(body.html || '').slice(0, 200000), received_at: recvIso, store: domain });
+    verdictInfo = { appliance_verdict: p.appliance_verdict, appliance_why: p.appliance_why };
     const parsedFields = { kind: p.kind, wo_ref: p.wo_ref || '', order_number: p.order_number, item_type: p.item_type, make_model: p.make_model, expected_date: p.expected_date, expected_window: p.expected_window, delivery_address: p.address };
     if (p.kind === 'not_delivery') return R(Object.assign(parsedFields, { reason: p.reason }));   // promo / chatter: no record, no text, no write of any kind
 
@@ -48161,6 +49950,18 @@ async function deliveryEmailIntake(env, body) {
       return R(Object.assign(parsedFields, { duplicate: true, reason: 'already_processed', delivery_id: String(seenRow.ID), status: seenRow.Status || '', wo_id: wo.wo_id || '', wo_created: !!wo.created, property_id: seenRow.Property_ID || '', unit_id: seenRow.Unit_ID || '', tenant_id: seenRow.Tenant_ID || '', property_matched: !!seenRow.Property_ID, calendar: dupCal, calendar_status: dupCs.status, calendar_event_id: dupCs.event_id || '' }));
     }
 
+    // ── Dec 20 2026: ignored-order memory. An order already judged "not an appliance" (or removed by Brett while it was only a guess) stays quiet: no row, no text, no telemetry. ──
+    stage = 'ignored';
+    const ignoredRecs = await deliveryIgnoredRead(env);
+    const activeForOrder = !!order && dels.some(d => d.Active !== 'FALSE' && deliveryNormOrder(d.Order_Number) === order);
+    const prevIgnored = activeForOrder ? null : deliveryIgnoredFind(ignoredRecs, order, msgKeys);
+    const removedGuess = !activeForOrder && !!order && dels.some(d => d.Active === 'FALSE' && deliveryNormOrder(d.Order_Number) === order && (d.Last_Event === 'unsure_appliance' || String(d.Delivery_Notes || '').indexOf(DELIVERY_UNSURE_NOTE) >= 0));
+    if ((prevIgnored || removedGuess) && p.appliance_verdict !== 'appliance') {   // an email that now names a real appliance is NOT swallowed: the first call was wrong
+      if (!dry && prevIgnored) await deliveryIgnoredTouch(env, prevIgnored, msgKeys, recvIso);
+      return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: 'order previously ignored' }));
+    }
+    stage = 'read';
+
     // ── find the existing delivery: by order number, else (no order number) the single open delivery at this address ──
     const active = dels.filter(d => d.Active !== 'FALSE');
     let row = null, matchedBy = '';
@@ -48169,6 +49970,57 @@ async function deliveryEmailIntake(env, body) {
       const norm = a => qbNormAddress(String(a || '').replace(/,?\s*[A-Za-z]{2}\s*\d{5}(?:-\d{4})?\s*$/, ''));
       const open = active.filter(d => d.Order_Number && ['Delivered', 'Cancelled', 'Needs Review'].indexOf(d.Status) < 0 && norm(d.Delivery_Address) && norm(d.Delivery_Address) === norm(p.address));
       if (open.length === 1) { row = open[0]; matchedBy = 'address'; }
+    }
+
+    // ── Dec 20 2026: appliance-only. Brett's rules: not an appliance = ignored quietly; unsure = a Needs Review row, never a text; an appliance row works as before. ──
+    const verdict = p.appliance_verdict;
+    let promoted = false;
+    if (!row && verdict === 'not_appliance') {
+      if (dry) return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: p.appliance_why }));
+      stage = 'ignore';
+      const rem = await deliveryIgnoredRemember(env, { order: p.order_number, store, keys: msgKeys, why: p.appliance_why, subject, recvIso });
+      const tokI = rem.created ? await deliveryTelemetry(env, t0, true, 'ignored not_appliance: ' + p.appliance_why + ' | ' + subject.slice(0, 80)) : true;
+      return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: p.appliance_why, telemetry_ok: tokI }));
+    }
+    if (!row && verdict === 'unsure') {
+      const unsureNote = DELIVERY_UNSURE_NOTE + ' (' + p.appliance_why + '). Mark it Not appliance or set the item.';
+      if (dry) return R(Object.assign(parsedFields, { parked: true, reason: 'unsure_appliance', detail: unsureNote, calendar: { action: 'none' } }));
+      stage = 'unsure';
+      await ensureDeliveryTab(env);
+      const addU = await addRow(env, 'Deliveries', { Order_Number: p.order_number, Store: store, Item_Type: '', New_Make_Model: p.make_model, Delivery_Address: p.address, Expected_Date: p.expected_date, Expected_Window: p.expected_window,
+        Onsite_Contact: 'me', Onsite_Contact_Phone: adminPhone, Backup_Contact: adminName, Backup_Phone: adminPhone, Delivery_Notes: (unsureNote + '\nSubject: ' + subject.slice(0, 160) + ' | Excerpt: ' + p.excerpt).slice(0, 1500),
+        Status: 'Needs Review', Source: 'email-watcher', Message_ID: msgId, Seen_Message_IDs: msgKeys.join(','), Created_Date: new Date().toISOString(), Active: 'TRUE', Last_Event: 'unsure_appliance', Last_Event_At: recvIso,
+        Brett_SMS_Status: 'not texted: unsure if appliance' });
+      const ajU = await addU.clone().json();
+      if (addU.status !== 200 || !ajU || ajU.success !== true || !ajU.id) throw new Error('could not save the unsure Needs Review row: ' + JSON.stringify(ajU).slice(0, 120));
+      invalidateTabCache('Deliveries');
+      const allU = await fetchTab(env, 'Deliveries');
+      const mineU = allU.find(d => String(d.ID) === String(ajU.id));
+      if (!mineU || mineU.Message_ID !== msgId) throw new Error('unsure Needs Review row ' + ajU.id + ' did not read back');
+      const rivalsU = allU.filter(d => d.Active !== 'FALSE' && String(d.ID) !== String(ajU.id) && ((order && deliveryNormOrder(d.Order_Number) === order) || deliverySawMessage(d, msgKeys)));
+      const winU = rivalsU.sort((a, b) => deliveryRowNum(a) - deliveryRowNum(b))[0];
+      if (winU && deliveryRowNum(winU) < deliveryRowNum(mineU)) {   // same lowest-id-wins rule as the create path: two mailboxes never leave two rows
+        await updateRowVerified(env, 'Deliveries', String(ajU.id), { Active: 'FALSE', Delivery_Notes: 'Retired automatically: duplicate of delivery ' + winU.ID + ' created at the same moment (two mailboxes got the same email).' });
+        return R(Object.assign(parsedFields, { duplicate: true, reason: 'race_duplicate', delivery_id: String(winU.ID) }));
+      }
+      const tokU = await deliveryTelemetry(env, t0, true, 'unsure appliance parked ' + (order || '(no order)') + ' ' + p.appliance_why + '; not texted');
+      return R(Object.assign(parsedFields, { parked: true, created: true, reason: 'unsure_appliance', detail: unsureNote, delivery_id: String(ajU.id), status: 'Needs Review', brett_sms_sent: false, sms_status: 'not texted: unsure if appliance', telemetry_ok: tokU, calendar: { action: 'none' } }));
+    }
+    if (row && deliveryRowUnsure(row)) {
+      if (verdict === 'appliance') promoted = true;
+      else if (verdict === 'not_appliance' && p.appliance_why === 'product_named_not_appliance') {
+        if (dry) return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: 'would retire the unsure row: ' + p.appliance_why, delivery_id: String(row.ID) }));
+        stage = 'retire-unsure';
+        await updateRowVerified(env, 'Deliveries', String(row.ID), { Active: 'FALSE', Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, 'Retired: a later email names a product that is not an appliance (' + subject.slice(0, 100) + ')', recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) });
+        await deliveryIgnoredRemember(env, { order: p.order_number || row.Order_Number, store, keys: msgKeys, why: p.appliance_why, subject, recvIso });
+        const tokR = await deliveryTelemetry(env, t0, true, 'retired unsure delivery ' + row.ID + ' ' + (order || '') + ': ' + p.appliance_why);
+        return R(Object.assign(parsedFields, { reason: 'not_appliance', detail: 'unsure row retired: ' + p.appliance_why, delivery_id: String(row.ID), updated: true, telemetry_ok: tokR }));
+      } else {   // still unsure: remember the email, change nothing else (no text, no WO, no calendar, no tenant notice)
+        if (dry) return R(Object.assign(parsedFields, { reason: 'unsure_appliance_pending', detail: 'still not sure this is an appliance', delivery_id: String(row.ID), status: row.Status || '' }));
+        stage = 'unsure-note';
+        await updateRowVerified(env, 'Deliveries', String(row.ID), { Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, 'Email (' + p.kind + ', ' + (mailboxStr || 'mailbox ?') + '): ' + subject.slice(0, 100) + ' (still not sure this is an appliance)', recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) });
+        return R(Object.assign(parsedFields, { reason: 'unsure_appliance_pending', detail: 'still not sure this is an appliance', delivery_id: String(row.ID), status: row.Status || '', updated: true }));
+      }
     }
 
     // ── unknown kind, or a clear kind with no way to tie it to an order: PARK + alert (never dropped) ──
@@ -48182,7 +50034,9 @@ async function deliveryEmailIntake(env, body) {
       let parkedId, status = 'Needs Review';
       if (row) {   // known order: keep its status, add the email to its notes, still tell Brett
         status = row.Status;
-        await updateRowVerified(env, 'Deliveries', row.ID, { Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, 'UNRECOGNISED EMAIL: ' + subject.slice(0, 120) + ' | ' + p.excerpt.slice(0, 200), recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) });
+        const parkUpd = { Delivery_Notes: deliveryNoteAppend(row.Delivery_Notes, (promoted ? 'Now an appliance (' + p.appliance_why + '). ' : '') + 'UNRECOGNISED EMAIL: ' + subject.slice(0, 120) + ' | ' + p.excerpt.slice(0, 200), recvIso), Seen_Message_IDs: deliverySeenAppend(row, msgKeys) };
+        if (promoted) Object.assign(parkUpd, { Last_Event: p.kind, Last_Event_At: recvIso }, (!row.Item_Type && (p.appliance_item || p.item_type)) ? { Item_Type: p.appliance_item || p.item_type } : {});   // an unsure row that this email proves is an appliance stops being 'unsure' and works as an appliance row
+        await updateRowVerified(env, 'Deliveries', row.ID, parkUpd);
         parkedId = String(row.ID);
       } else {
         const add = await addRow(env, 'Deliveries', { Order_Number: p.order_number, Store: store, Item_Type: p.item_type, New_Make_Model: p.make_model, Delivery_Address: p.address, Expected_Date: p.expected_date, Expected_Window: p.expected_window,
@@ -48217,6 +50071,7 @@ async function deliveryEmailIntake(env, body) {
     const notes = [];
     if (p.missing.length) notes.push('MISSING from email: ' + p.missing.join(', '));
     if (p.notes.length) notes.push(p.notes.join('; '));
+    if (promoted) notes.push('Confirmed an appliance (' + p.appliance_why + '): no longer "not sure"');
     const placeNotes = [];
     if (!prior.Property_ID) {
       if (place.status === 'none' || place.status === 'no_address') placeNotes.push('NEEDS PROPERTY: ' + (p.address ? 'address as received "' + p.address + '" matches no property' : 'no delivery address in the email'));
@@ -48259,6 +50114,8 @@ async function deliveryEmailIntake(env, body) {
       else if (p.kind === 'approaching') alertEvent = (statusChanged || sig !== prior.Last_Event_Sig) ? 'approaching' : '';
       else if (['scheduled', 'window_set', 'reschedule'].indexOf(p.kind) >= 0) alertEvent = (dateChanged || winChanged || (p.kind === 'reschedule' && statusChanged)) ? p.kind : '';
       else if (p.kind === 'order_confirmation') alertEvent = (dateChanged || winChanged) ? 'scheduled' : '';
+      // An unsure row that this email proves is an appliance is a NEW appliance order as far as Brett's text is concerned.
+      if (promoted && !anomaly) alertEvent = ['order_confirmation', 'prep', 'scheduled', 'window_set', 'reschedule'].indexOf(p.kind) >= 0 ? 'new' : p.kind;
     }
 
     const fill = {};   // blanks on an existing row that this email can fill (never overwrites a value Brett or an earlier email set)
@@ -48470,6 +50327,81 @@ async function deliveryEmailIntake(env, body) {
   }
 }
 // ═══ DELIVERY-EMAIL-HANDLER-END ═══
+
+// POST /admin/delivery-retire-non-appliance { dry_run }  (Dec 20 2026, WORKER_SECRET only). Retires the junk the watcher filed before it knew what an appliance was
+// (store receipts, Walmart packages, faucet / light orders). DRY RUN unless dry_run === false. Idempotent. Never touches Delivered / Cancelled rows or any work order.
+// Response { retired, check, flag_wos, untouched_delivered, calendar_cancelled, queue_cancelled, errors, dry_run }.
+const DELIVERY_RETIRE_STATUSES = ['Needs Review', 'Ordered', 'Scheduled', 'Window-Set', 'En-Route', 'Approaching'];
+function deliveryRowVerdict(d) {
+  const notes = String(d.Delivery_Notes || '');
+  const sm = /Subject: (.+?) \|/.exec(notes) || /Email \([^)]*\): (.+)/.exec(notes);
+  const subject = sm ? sm[1].trim() : '';
+  const em = /Excerpt: ([\s\S]*)$/.exec(notes);
+  const itemType = String(d.Item_Type || '').trim(), mm = String(d.New_Make_Model || '').trim();
+  const flat = [subject, itemType, mm, em ? em[1] : ''].join(' ').replace(/\s+/g, ' ').trim();
+  const scan = deliveryParseItem(flat).scan;
+  const kind = String(d.Last_Event || '') && d.Last_Event !== 'unsure_appliance' ? String(d.Last_Event) : 'unknown';
+  let v = deliveryApplianceVerdict(subject, flat, scan, { order_number: d.Order_Number || '', kind, store: d.Store || '' });
+  // A row that names a make/model but no appliance word anywhere is a product that is not an appliance (the faucet and light orders).
+  if (v.verdict === 'unsure' && mm && !itemType) v = { verdict: 'not_appliance', why: 'product_named_not_appliance' };
+  return { verdict: v.verdict, why: v.why, subject, hint: deliveryParseItem(flat).appliance_item };
+}
+async function deliveryRetireTel(env, t0, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'delivery_retire_non_appliance', Skill_Or_Endpoint: '/admin/delivery-retire-non-appliance', Success: ok ? 'TRUE' : 'FALSE', Latency_ms: Date.now() - t0, Notes: String(notes).slice(0, 480) }); return true; }
+  catch (_) { return false; }
+}
+async function deliveryRetireNonAppliance(env, body) {
+  const t0 = Date.now();
+  body = body || {};
+  const dry = body.dry_run !== false;
+  const out = { retired: [], check: [], flag_wos: [], untouched_delivered: [], calendar_cancelled: 0, queue_cancelled: 0, errors: [], dry_run: dry };
+  let dels = [];
+  try { invalidateTabCache('Deliveries'); dels = await fetchTab(env, 'Deliveries'); } catch (e) { if (!isMissingTabError(e)) return json({ success: false, error: 'could not read Deliveries: ' + String((e && e.message) || e).slice(0, 160) }, 500); }
+  const brief = (d, extra) => Object.assign({ id: String(d.ID), order: d.Order_Number || '', store: d.Store || '', status: d.Status || '', item: d.Item_Type || '', model: d.New_Make_Model || '', address: d.Delivery_Address || '', wo_id: String(d.Linked_WO_IDs || '').split(',')[0].trim() }, extra || {});
+  const toRetire = [];
+  for (const d of dels.filter(x => x.Active !== 'FALSE')) {
+    if (DELIVERY_RETIRE_STATUSES.indexOf(d.Status || 'Ordered') < 0) { out.untouched_delivered.push(brief(d)); continue; }
+    const v = deliveryRowVerdict(d);
+    const walmart = /walmart/i.test(String(d.Store || ''));
+    if (walmart || v.verdict === 'not_appliance') { const why = walmart ? 'walmart' : v.why; toRetire.push({ d, why }); out.retired.push(brief(d, { why, subject: v.subject, appliance_hint: v.hint || '' })); }
+    else out.check.push(brief(d, { verdict: v.verdict, why: v.why, subject: v.subject }));
+  }
+  if (!toRetire.length) { if (!dry) out.telemetry_ok = await deliveryRetireTel(env, t0, true, 'nothing to retire; check=' + out.check.length); return json(Object.assign({ success: true }, out)); }
+
+  let queue = [], wos = [];
+  try { queue = await fetchTab(env, MSG_QUEUE_TAB); } catch (e) { if (!isMissingTabError(e)) out.errors.push('could not read Message_Queue: ' + String((e && e.message) || e).slice(0, 120)); }
+  try { wos = await fetchTab(env, 'Work_Orders'); } catch (e) { if (!isMissingTabError(e)) out.errors.push('could not read Work_Orders: ' + String((e && e.message) || e).slice(0, 120)); }
+  const woIds = {};
+  for (const { d } of toRetire) for (const w of String(d.Linked_WO_IDs || '').split(',').map(x => x.trim()).filter(Boolean)) woIds[w] = String(d.ID);
+  for (const w of wos) if (woIds[String(w.ID)] && String(w.Source || '') === 'email-watcher') out.flag_wos.push({ wo_id: String(w.ID), delivery_id: woIds[String(w.ID)], property_id: w.Property_ID || '', status: w.Status || '', description: String(w.Description || '').slice(0, 80) });
+  const noticeRowsFor = (d) => {
+    const ids = String(d.Linked_WO_IDs || '').split(',').map(x => x.trim()).filter(Boolean);
+    return queue.filter(r => r.Message_Type === 'delivery_tenant_notice' && String(r.Status || '').toLowerCase() === 'pending' && ids.length && ids.indexOf(String(r.WO_ID || '')) >= 0);
+  };
+  const cfg = dry ? null : await fetchConfig(env);
+  for (const { d, why } of toRetire) {
+    const hasCal = !!String(d.Calendar_Event_ID || '').trim();
+    const nq = noticeRowsFor(d);
+    if (dry) { if (hasCal) out.calendar_cancelled++; out.queue_cancelled += nq.length; continue; }
+    try {
+      const fields = { Active: 'FALSE', Delivery_Notes: deliveryNoteAppend(d.Delivery_Notes, 'Retired Dec 2026: not an appliance delivery (' + why + ')', new Date().toISOString()) };
+      if (hasCal) {
+        const cal = deliveryCalendarObject({ order: d.Order_Number, delivery_id: d.ID, item: d.Item_Type, kind: 'cancel', status: 'Cancelled' });
+        const cs = await deliveryCalSync(env, cfg, d.ID, d, cal, false);
+        if (cs.failed) out.errors.push('delivery ' + d.ID + ': calendar not cancelled: ' + cs.status);
+        else { out.calendar_cancelled++; if (!cs.status.startsWith('staged')) { fields.Calendar_Status = cs.status.slice(0, 200); fields.Calendar_Event_ID = ''; } }
+      }
+      for (const q of nq) {
+        const ok = await updateMessageQueueRow(env, q.ID, { Status: 'skipped', Gate_Snapshot: 'delivery retired: not an appliance delivery', Send_After: '' });
+        if (ok === false) out.errors.push('delivery ' + d.ID + ': queued tenant notice ' + q.ID + ' could not be cancelled'); else out.queue_cancelled++;
+      }
+      await updateRowVerified(env, 'Deliveries', String(d.ID), fields);
+      await deliveryIgnoredRemember(env, { order: d.Order_Number, store: d.Store, keys: [d.Message_ID].concat(String(d.Seen_Message_IDs || '').split(',')), why, subject: (deliveryRowVerdict(d).subject || '') , recvIso: new Date().toISOString() });
+    } catch (e) { out.errors.push('delivery ' + d.ID + ': ' + String((e && e.message) || e).slice(0, 160)); }
+  }
+  if (!dry) out.telemetry_ok = await deliveryRetireTel(env, t0, out.errors.length === 0, ('retired ' + toRetire.length + ', calendar ' + out.calendar_cancelled + ', queue ' + out.queue_cancelled + ', check ' + out.check.length + ', errors ' + out.errors.length).slice(0, 480));
+  return json(Object.assign({ success: out.errors.length === 0 }, out));
+}
 
 // Monday-anchored week key (YYYY-MM-DD of that week's Monday). Date-only + UTC
 // noon so a Baltimore evening never rolls into the next day's bucket.
@@ -50694,6 +52626,143 @@ async function strAdminCancelDecision(env, body) {
     return json({ ok: true, action: body.action, warnings: ctx.warnings, errors: ctx.errors });
   } catch (e) { return await strHandleErr(env, e, 'cancel decision'); }
 }
+// ── Brett cancels a clean outright, and can put it back (Dec 21 2026) ────────────────────────────────────────────────────────────────
+// Until now the board could swap, move or unassign a clean but never remove one (the Dec 23 pre-arrival clean was no longer needed because another
+// stay now ends Dec 24, and Gina had that one). A clean Brett cancels STAYS cancelled: the tick does not reopen it just because the feed still lists it.
+// If the bookings behind it change afterwards he is asked, never silently ignored (strCancelledCheck).
+function strBrettCancelled(r) { return !!r && r.Status === 'cancelled' && /^cancelled by Brett/.test(String(r.Note || '')); }
+// Tick, a clean Brett cancelled that the feed lists: say so once when something that could make it needed again has changed. Changes nothing itself.
+async function strCancelledCheck(ctx, r, b) {
+  const why = [];
+  if ((parseInt(r.Missing_Count, 10) || 0) >= 2) why.push('the bookings calendar did not call for it before and now does');
+  if (b.next && (!r.Next_Arrival || b.next < r.Next_Arrival)) why.push(`a guest now arrives ${strFmtDate(b.next)}${r.Next_Arrival ? ' instead of ' + strFmtDate(r.Next_Arrival) : ''}`);
+  if (r.Guests && b.guests && r.Guests !== b.guests) why.push('the booking before it is now a different guest');
+  if (!why.length) return;
+  await strLog(ctx, r.Task_Key, '', 'cancelled_clean_check', why.join('; '));
+  await strRaiseAlert(ctx, { key: `backon|${r.Task_Key}|${ctx.now}`, kind: 'event', severity: 'high', taskKey: r.Task_Key,
+    message: [`CHECK THIS: you cancelled the ${strFmtDate(r.Date)} clean, but it may be needed again - ${why.join('; ')}.`, 'It is still cancelled and nobody was asked. If you want it, tap "Put back" under Cancelled by you on the cleaning board.'].join('\n'),
+    sms: `You cancelled the ${strFmtDate(r.Date)} clean, but it may be needed again: ${why.join('; ')}. Still cancelled - put it back on the cleaning board if you want it. ${PORTAL_BASE}/str-cleaning.html` });
+}
+// What cancelling this clean means: who is on it, what else still cleans the house before the next guest, and the exact text.
+async function strCancelCleanPlan(ctx, r, foreign) {
+  const st = ctx.st, who = r.Status === 'covered' ? st.cmap[r.Assigned_Cleaner_ID] : null, task = strRowToTask(r), kindWord = r.Kind === 'prearrival' ? 'pre-arrival clean' : 'checkout clean', next = r.Next_Arrival || '';
+  const notes = [], warnings = [], others = strComputeViews(ctx, foreign).filter(v => v.key !== r.Task_Key && v.date >= r.Date && next && v.date <= next);
+  if (others.length) for (const v of others) (v.coveredAny ? notes : warnings).push(`${v.coveredAny ? 'Still on the board' : 'The other clean before that guest has NO cleaner yet'}: ${strFmtDate(v.date)}${v.coveredAny ? ', covered by ' + (v.assignedName || 'a cleaner') : ''}. Next guest arrives ${strFmtDate(next)}.`);
+  else if (next) warnings.push(r.Kind === 'prearrival' ? `No other clean is on the board between ${strFmtDate(r.Date)} and the ${strFmtDate(next)} arrival, so the house stays as the last clean left it.` : `NOBODY else is cleaning between this checkout and the ${strFmtDate(next)} arrival. The next guest would walk into an uncleaned house.`);
+  else if (r.Kind === 'checkout') warnings.push('No other clean is on the board after this checkout.');
+  const byHand = foreign ? strExternalCover(task, foreign) : [];
+  if (byHand.length) warnings.push(`The cleaning calendar has an entry typed by hand (${byHand.join(', ')}). The Hub cannot remove it or text them: delete it in Google Calendar and tell them yourself.`);
+  const asked = st.offers.filter(o => o.Task_Key === r.Task_Key && STR_OFFER_ACTIVE.includes(o.Status)).map(o => strFirst(st.cmap[o.Cleaner_ID])).filter(Boolean);
+  if (asked.length) notes.push(`${asked.join(', ')} was asked and has not answered. The question closes; the link will say there is nothing to clean that day.`);
+  let person = null;
+  if (who) {
+    const mode = strSendMode(ctx.cfg, ctx.S), reach = strReach(who), whyNot = reach ? `${strFirst(who)} ${reach}.` : (mode === 'off' ? 'Texts to cleaners are switched OFF.' : (mode === 'twilio_off' ? 'Twilio is switched off globally.' : ''));
+    person = { id: String(who.ID), name: who.Name, first: strFirst(who), can_text: !whyNot, why_not: whyNot, text: await strRenderText(ctx, 'str_clean_not_needed', strTokens(ctx, who, task)), in_window: strInSendWindow(ctx.now, ctx.S), held_until: new Date(strNextWindowOpenMs(ctx.now, ctx.S)).toISOString(), language_note: who.Language === 'es' ? 'She gets texts in Spanish: this English wording is translated automatically when it is sent.' : '' };
+  }
+  return { task_key: r.Task_Key, date: r.Date, label: strFmtDate(r.Date), kind_word: kindWord, cleaner: person, notes, warnings };
+}
+// POST /str/admin/cancel-clean {task_key, preview?, notify?, text?}   preview:true writes nothing. notify defaults to TRUE when someone is on it.
+async function strAdminCancelClean(env, body) {
+  try {
+    body = body || {};
+    const ctx = await strHandlerCtx(env), today = inspEtDate(ctx.now), r = ctx.st.turnovers.find(t => t.Task_Key === body.task_key);
+    if (!r) return json({ ok: false, error: 'not_found', message: 'That clean was not found. Refresh and try again.' }, 404);
+    if (r.Status === 'cancelled') return json({ ok: true, already: true, message: `The ${strFmtDate(r.Date)} clean is already cancelled. Nothing changed and nobody was texted.` });
+    if (r.Date < today) return json({ ok: false, error: 'past', message: 'That date has already passed.' }, 409);
+    if (body.preview === true) {
+      let foreign = null, feedNote = '';
+      try { foreign = (await strReadFeed(ctx)).cal.filter(e => !(e.ext && e.ext.ridgecoStr)); } catch (e) { feedNote = 'The cleaning calendar could not be read just now (' + strErrText(e) + '), so entries typed by hand are not shown here.'; }
+      const plan = await strCancelCleanPlan(ctx, r, foreign); if (feedNote) plan.warnings.push(feedNote);
+      return json({ ok: true, preview: plan });
+    }
+    const who = r.Status === 'covered' ? ctx.st.cmap[r.Assigned_Cleaner_ID] : null, notify = !!who && body.notify !== false, text = strCleanText(body.text), heldWhy = strIsHeld(r) ? String(r.Note).replace(/^CANCEL HELD - waiting for Brett: /, '') : '';
+    if (notify && body.text !== undefined && !text) return json({ ok: false, error: 'empty_text', message: 'The text is empty. Type something, or untick the text.' }, 400);
+    if (text.length > STR_TEXT_MAX) return json({ ok: false, error: 'text_too_long', message: `The text is too long (${STR_TEXT_MAX} characters at most).` }, 400);
+    if (body.expect_cleaner !== undefined && String(body.expect_cleaner) !== String(who ? who.ID : '')) return json({ ok: false, error: 'changed', message: 'Someone else took or gave up this clean while you were looking. Nothing was changed. Close this and try again.' }, 409);
+    await strCancelTurnover(ctx, r, 'cancelled by Brett' + (heldWhy ? ' (' + heldWhy + ')' : ''), false);
+    const warnings = []; let told = { status: 'nobody', detail: 'Nobody was on it, so there was nobody to tell.' };
+    // From here the clean IS cancelled. A later step that fails is reported as exactly that, never as "not done".
+    for (const al of ctx.st.alerts.filter(a => !a.Resolved_At && (a.Alert_Key === 'cancelhold|' + r.Task_Key || a.Alert_Key === 'unc|' + r.Task_Key))) {
+      try { Object.assign(al, await strSetRow(env, 'STR_Alerts', al.ID, { Resolved_At: new Date(ctx.now).toISOString() })); } catch (e) { ctx.errors.push({ step: 'alert_resolve', error: 'The clean is cancelled, but its message at the top could not be closed: ' + strErrText(e) }); }
+    }
+    if (who && !notify) told = { status: 'not_sent', detail: `${strFirst(who)} was NOT told. You chose not to text.` };
+    else if (who) told = await strTellNotNeeded(ctx, r, who, text);
+    if (who && ['failed', 'not_sent'].includes(told.status) && notify) {
+      ctx.errors.push({ step: 'cancel_text', error: `The clean is cancelled, but ${who.Name} was NOT told: ${told.detail} Tell her yourself.` });
+      if (typeof softFail === 'function') await softFail(env, 'strAdminCancelClean', `${who.Name} was not told the ${r.Date} clean is cancelled: ${told.detail}`, { severity: 'P0', ref: r.Task_Key, source: 'send' });
+    }
+    if (!ctx.S.calWrite) warnings.push('The Hub is not changing the cleaning calendar right now (that switch is OFF), so remove the entry by hand.');
+    return json({ ok: true, label: strFmtDate(r.Date), cleaner: who ? strFirst(who) : '', told, warnings: warnings.concat(ctx.warnings), errors: ctx.errors });
+  } catch (e) { return await strHandleErr(env, e, 'cancel clean'); }
+}
+// Tell the cleaner now, or park the text until 8 AM. Never throws: returns { status:'sent'|'held'|'not_sent'|'failed', detail }.
+async function strTellNotNeeded(ctx, r, who, text) {
+  try {
+    const mode = strSendMode(ctx.cfg, ctx.S), reach = strReach(who);
+    if (reach) return { status: 'not_sent', detail: `${strFirst(who)} ${reach}.` };
+    if (mode === 'off' || mode === 'twilio_off') return { status: 'not_sent', detail: 'Texts are switched off.' };
+    const body = text || await strRenderText(ctx, 'str_clean_not_needed', strTokens(ctx, who, strRowToTask(r)));
+    if (strInSendWindow(ctx.now, ctx.S)) { const s = await strSendCleanerText(ctx, who, 'str_clean_not_needed', body); return s.ok ? { status: 'sent', detail: `${strFirst(who)} was texted.` + (s.mode === 'test' ? ' (Test mode: it went to your phone.)' : '') } : { status: 'failed', detail: String(s.detail).slice(0, 240) }; }
+    const until = new Date(strNextWindowOpenMs(ctx.now, ctx.S)).toISOString();
+    await strAddRow(ctx.env, 'STR_Outbox', { Plan_ID: 'cancel-' + strChangeId(), Cleaner_ID: who.ID, Kind: 'cancel', Msg_Type: 'str_clean_not_needed', Body: body, Task_Keys: r.Task_Key, Expect: JSON.stringify([{ task_key: r.Task_Key, date: r.Date, cancelled: true }]), Not_Before: until, Status: 'parked', Created_At: new Date(ctx.now).toISOString(), Note: '' });
+    return { status: 'held', until, detail: `It is outside 8 AM - 9 PM, so ${strFirst(who)} is texted at 8 AM.` };
+  } catch (e) { return { status: 'failed', detail: strErrText(e) }; }
+}
+// POST /str/admin/restore-clean {task_key}   Undo of the above: the clean goes back on the board with NO cleaner, and the queue starts over with everyone askable.
+async function strAdminRestoreClean(env, body) {
+  try {
+    body = body || {};
+    const ctx = await strHandlerCtx(env), today = inspEtDate(ctx.now), iso = new Date(ctx.now).toISOString(), r = ctx.st.turnovers.find(t => t.Task_Key === body.task_key);
+    if (!r) return json({ ok: false, error: 'not_found', message: 'That clean was not found. Refresh and try again.' }, 404);
+    if (r.Status !== 'cancelled') return json({ ok: true, already: true, message: `The ${strFmtDate(r.Date)} clean is already on the board. Nothing changed.` });
+    if (!strBrettCancelled(r)) return json({ ok: false, error: 'not_yours', message: 'That clean went away because its booking did, so it cannot be put back here.' }, 409);
+    if (r.Date < today) return json({ ok: false, error: 'past', message: 'That date has already passed.' }, 409);
+    const old = ctx.st.offers.filter(o => o.Task_Key === r.Task_Key && o.Status !== 'superseded');
+    if (old.length) { const b = await strBatchSet(env, 'STR_Offers', old.map(o => ({ id: o.ID, fields: { Status: 'superseded', Note: 'clean cancelled, then put back by Brett' } }))); if (b.failed.length) throw strErr('restore_not_saved', 'The old asks could not be cleared, so the clean was NOT put back: ' + b.failed[0].error, 500); }
+    await strSetTurnover(ctx, r, { Status: 'open', Assigned_Cleaner_ID: '', Assigned_Via: '', Checkout_Text_Sent: '', Missing_Count: '0', Manual_Until: new Date(Date.parse(r.Date + 'T23:59:00Z') + 2 * 86400000).toISOString(), Note: 'put back on the board by Brett' });
+    await strLog(ctx, r.Task_Key, '', 'clean_restored', 'put back on the board by Brett');
+    return json({ ok: true, label: strFmtDate(r.Date), at: iso, warnings: ctx.warnings, errors: ctx.errors });
+  } catch (e) { return await strHandleErr(env, e, 'put clean back'); }
+}
+// ── The messages at the top of the board (Dec 21 2026) ───────────────────────────────────────────────────────────────────────────────
+// Seeing a problem and fixing it are different things, so every open alert is one of:
+//   now   = needs Brett (never acknowledged, or acknowledged but the date has come close since)
+//   acked = he has seen it and it is still true: tucked away until the date gets close
+//   done  = nothing left to do (date passed, covered, cancelled, decided, or plain news he has read)
+// Worked out fresh on every page load from the live schedule and written nowhere, so a fixed problem drops away at once and comes back if it returns.
+function strAlertStep(days) { return days <= 1 ? 2 : (days <= 3 ? 1 : 0); } // an acknowledged problem comes back at 3 days out and again at 1 day out
+function strAlertBucket(ctx, al, viewsByKey) {
+  const today = inspEtDate(ctx.now), tk = String(al.Task_Key || ''), pre = String(al.Alert_Key || '').split('|')[0], row = tk && ctx.st.turnovers.find(t => t.Task_Key === tk), pend = tk && !row && ctx.st.pendings.find(p => p.Task_Key === tk), src = row || pend || null, acked = !!al.Acked_At;
+  const date = (src && src.Date) || (/^\d{4}-\d{2}-\d{2}$/.test(tk.split('|')[2] || '') ? tk.split('|')[2] : ''), many = pre === 'mark' && (String(al.Message || '').match(/ marked /g) || []).length > 1; // one availability change can list several dates; Task_Key is only the first
+  const done = why => ({ bucket: 'done', why, date }), news = why => acked ? done(why) : { bucket: 'now', why: '', date };
+  if (date && date < today && !many) return done('The date has passed.');
+  if (pre === 'taskgone') return row && row.Status !== 'cancelled' ? done('The clean is back on the board.') : news('You have read it. Nothing left to do.');
+  if (pre === 'restored') return news('You have read it. Nothing left to do.');
+  if (pre === 'backon') { if (row && row.Status !== 'cancelled') return done('You put the clean back.'); }
+  else if (row && row.Status === 'cancelled' && !many) return done('That clean was cancelled.');
+  if (pre === 'cancelhold' && row && !strIsHeld(row)) return done('You decided on this one.');
+  if (pend && !strPendActive(pend)) return done('That inquiry is closed.');
+  const v = row && viewsByKey.get(tk);
+  if (v && v.coveredAny && ['unc', 'cancel', 'promote'].includes(pre)) return done('Covered now' + (v.assignedName ? ' by ' + v.assignedName : '') + '.');
+  if (pre === 'mark') {
+    const msg = String(al.Message || '');
+    if (many) return news('You have read it.');
+    if (v && v.coveredAny) {
+      if (/NOT COVERED yet/.test(msg)) return done('Covered now' + (v.assignedName ? ' by ' + v.assignedName : '') + '.');
+      if (!/NO BACKUP AVAILABLE/.test(msg)) return news('You have read it. Nothing left to do.');
+      if (strBackupPicture(v, ctx.st.cleaners.filter(c => String(c.Active).toUpperCase() !== 'FALSE'), ctx.st.marks, v.assigned).can.length) return done('There is a backup now.');
+    }
+  }
+  if (!acked) return { bucket: 'now', why: '', date };
+  if (date) { const at = strDaysBetween(inspEtDate(Date.parse(al.Acked_At) || ctx.now), date), left = strDaysBetween(today, date); if (strAlertStep(left) > strAlertStep(at)) return { bucket: 'now', why: 'You acknowledged this earlier. It is back because the date is close and it is still not fixed.', date }; }
+  return { bucket: 'acked', why: '', date };
+}
+function strAlertsOut(ctx, views) {
+  const byKey = new Map(views.map(v => [v.key, v]));
+  const all = ctx.st.alerts.filter(a => !a.Resolved_At && a.Kind !== 'info').map(a => { const b = strAlertBucket(ctx, a, byKey), row = ctx.st.turnovers.find(t => t.Task_Key === a.Task_Key); return { id: a.ID, kind: a.Kind, severity: a.Severity, message: a.Message, sent: parseInt(a.Send_Count, 10) || 0, last_sent: a.Last_Sent_At, acked: !!a.Acked_At, created: a.Created_At, bucket: b.bucket, why: b.why, date: b.date, task_key: a.Task_Key || '', held: !!row && row.Status !== 'cancelled' && strIsHeld(row) && String(a.Alert_Key || '').startsWith('cancelhold|') }; });
+  const old = all.filter(a => a.bucket === 'done').sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, 30);
+  return all.filter(a => a.bucket !== 'done').sort((a, b) => String(a.date || '9').localeCompare(String(b.date || '9'))).concat(old);
+}
 // POST /str/admin/move-date {task_key, new_date, preview?}   (Nov 30 2026)
 // Moves ONE clean to another day inside its own window: a pre-arrival clean can go from the day before the arrival to the arrival day itself,
 // a checkout clean anywhere up to its window end. The scheduler works every date out from the bookings, so until now there was no way to say
@@ -50875,6 +52944,7 @@ const STR_DEFAULT_TEXTS = {
   str_assigned: "{FirstName}, you're set for the {DateShort} turnover at {Property}. Checkout is 11 AM{NextLine}. Details and calendar invite: {Link}",
   str_checkout_day: "Hi {FirstName}, it's {AssistantName} with Ridge Co. {TodayLine} {NextLine2} Your schedule and details: {Link}",
   str_task_cancelled: "Hi {FirstName}, it's {AssistantName} with Ridge Co. The {DateShort} booking at {Property} was cancelled, so there is no turnover clean that day. Thank you - your schedule: {Link}",
+  str_clean_not_needed: "Hi {FirstName}, we don't need the {DateShort} clean at {Property} after all, so you're off the schedule for that day. Thank you! Your schedule: {Link}",
   str_task_restored: "Hi {FirstName}, it's {AssistantName} with Ridge Co. Sorry for the mix-up - the {DateShort} turnover clean at {Property} is back on (the booking is still active) and you're still covering it. Your schedule: {Link}",
   // Oct 20 2026 (admin swap / bulk). Friendly confirmations; never a rank word. The displaced cleaner is marked backup directly, so no reply is needed.
   str_assigned_multi: "{FirstName}, you're set for these turnovers at {Property}: {DateList}. Checkout is 11 AM. Details and calendar invite: {Link}",
@@ -51470,7 +53540,8 @@ async function strTick(env, opts) {
       const b = builtMap.get(r.Task_Key);
       if (b) {
         const patch = {};
-        if (r.Status === 'cancelled') await strRestoreCancelled(ctx, r, patch);
+        if (strBrettCancelled(r)) await strCancelledCheck(ctx, r, b); // Brett took this clean off himself: it stays off, whatever the feed lists
+        else if (r.Status === 'cancelled') await strRestoreCancelled(ctx, r, patch);
         if (strIsHeld(r)) { patch.Note = ''; await strClearHold(ctx, r); } // the booking is back: drop the held cancel
         if ((parseInt(r.Missing_Count, 10) || 0) > 0) patch.Missing_Count = '0';
         if (r.Manual_Until) patch.Manual_Until = ''; // the feed has caught up with a "Mark as booked now" turnover
@@ -51478,6 +53549,8 @@ async function strTick(env, opts) {
         if ((r.Win_End || '') !== b.winEnd) patch.Win_End = b.winEnd;
         if ((r.Guests || '') !== b.guests) patch.Guests = b.guests;
         if (Object.keys(patch).length) await strSetTurnover(ctx, r, patch);
+      } else if (!anomaly && r.Date >= today && strBrettCancelled(r)) {
+        const miss = (parseInt(r.Missing_Count, 10) || 0) + 1; if (miss <= 2) await strSetTurnover(ctx, r, { Missing_Count: String(miss) }); // remembered so that a new booking bringing it back is noticed
       } else if (!anomaly && r.Date >= today && r.Status !== 'cancelled' && !strManualHold(r, ctx.now)) {
         const miss = (parseInt(r.Missing_Count, 10) || 0) + 1;
         if (miss < 2) { await strSetTurnover(ctx, r, { Missing_Count: String(miss) }); continue; }
@@ -51722,11 +53795,11 @@ async function strAdminState(env) {
       key: v.key, kind: v.kind, date: v.date, label: strFmtDate(v.date), days_out: strDaysBetween(today, v.date), next_arrival: v.next || '', next_label: v.next ? strNextDate(v.date, v.next) : '', guests: v.guests, win_start: v.winStart || v.date, win_end: v.winEnd || v.date,
       status: v.coveredAny ? (v.via === 'calendar' ? 'on_calendar' : 'covered') : v.status, covered: v.coveredAny, via: v.via, assigned_id: v.status === 'covered' ? v.assigned : '', assigned_name: v.assignedName, note: v.row.Note || '', checkout_text: v.row.Checkout_Text_Sent || '',
       offers: ctx.st.offers.filter(o => o.Task_Key === v.key).map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, status: o.Status, sent_at: o.Sent_At || '', deadline: o.Deadline_At || '', note: o.Note || '' })),
-      backups: strBackupPicture(v, act, ctx.st.marks, v.status === 'covered' ? v.assigned : ''), uncovered_alert: !v.coveredAny && strDaysBetween(today, v.date) <= ctx.S.alertDays }));
+      backups: strBackupPicture(v, act, ctx.st.marks, v.status === 'covered' ? v.assigned : ''), uncovered_alert: !v.coveredAny && strDaysBetween(today, v.date) <= ctx.S.alertDays, held: strIsHeld(v.row) }));
     if (feed) for (const t of strBuildTasks(feed.stays, today, ctx.S)) if (!stored.has(t.key)) tasks.push({ key: t.key, kind: t.kind, date: t.date, label: strFmtDate(t.date), days_out: strDaysBetween(today, t.date), next_arrival: t.next || '', next_label: t.next ? strNextDate(t.date, t.next) : '', guests: t.guests, status: 'new', covered: false, via: '', assigned_id: '', assigned_name: '', note: 'not picked up by the scheduler yet', offers: [], backups: { can: [], out: [], unknown: [] }, uncovered_alert: false });
     tasks.sort((a, b) => a.date.localeCompare(b.date) || a.kind.localeCompare(b.kind));
     const log = (await fetchTab(env, 'STR_Log')).slice(-40).reverse();
-    return json({ ok: true, build: BUILD_VERSION, today, settings: strSettingsOut(ctx.cfg), feed_error: feedError, feed_ok: !!feed, pending: strPendingBoard(ctx, act), cleaners: ctx.st.cleaners.map(c => strCleanerOut(c, ctx.st.pool)).sort((a, b) => (a.priority || 999) - (b.priority || 999)), tasks, alerts: ctx.st.alerts.filter(a => !a.Resolved_At && a.Kind !== 'info').map(a => ({ id: a.ID, kind: a.Kind, severity: a.Severity, message: a.Message, sent: parseInt(a.Send_Count, 10) || 0, last_sent: a.Last_Sent_At, acked: !!a.Acked_At, created: a.Created_At })), log: log.map(l => ({ time: l.Timestamp, task: l.Task_Key, cleaner: (ctx.st.cmap[l.Cleaner_ID] || {}).Name || '', event: l.Event, detail: l.Detail })), cancel_holds: ctx.st.turnovers.filter(r => strIsHeld(r) && r.Status !== 'cancelled').map(r => ({ task_key: r.Task_Key, date: r.Date, label: strFmtDate(r.Date), kind: r.Kind, cleaner: (ctx.st.cmap[r.Assigned_Cleaner_ID] || {}).Name || '', why: String(r.Note || '').replace(/^CANCEL HELD - waiting for Brett: /, '') })), unfinished_changes: ctx.st.changes.filter(c => c.Status === 'applying').map(c => ({ plan_id: c.Plan_ID, summary: c.Summary, stage: c.Stage, started: c.Created_At })), parked_texts: ctx.st.outbox.filter(o => o.Status === 'parked' || o.Status === 'sending').map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, kind: o.Kind, not_before: o.Not_Before, status: o.Status, dates: strOutboxDates(o) })), coming_soon: STR_COMING_SOON });
+    return json({ ok: true, build: BUILD_VERSION, today, settings: strSettingsOut(ctx.cfg), feed_error: feedError, feed_ok: !!feed, pending: strPendingBoard(ctx, act), cleaners: ctx.st.cleaners.map(c => strCleanerOut(c, ctx.st.pool)).sort((a, b) => (a.priority || 999) - (b.priority || 999)), tasks, alerts: strAlertsOut(ctx, views), cancelled: ctx.st.turnovers.filter(r => strBrettCancelled(r) && r.Date >= today).sort((a, b) => a.Date.localeCompare(b.Date)).map(r => ({ key: r.Task_Key, date: r.Date, label: strFmtDate(r.Date), kind: r.Kind, cleaner: r.Assigned_Cleaner_ID && ctx.st.cmap[r.Assigned_Cleaner_ID] ? strFirst(ctx.st.cmap[r.Assigned_Cleaner_ID]) : '' })), log: log.map(l => ({ time: l.Timestamp, task: l.Task_Key, cleaner: (ctx.st.cmap[l.Cleaner_ID] || {}).Name || '', event: l.Event, detail: l.Detail })), cancel_holds: ctx.st.turnovers.filter(r => strIsHeld(r) && r.Status !== 'cancelled' && r.Date >= today).map(r => ({ task_key: r.Task_Key, date: r.Date, label: strFmtDate(r.Date), kind: r.Kind, cleaner: (ctx.st.cmap[r.Assigned_Cleaner_ID] || {}).Name || '', why: String(r.Note || '').replace(/^CANCEL HELD - waiting for Brett: /, '') })), unfinished_changes: ctx.st.changes.filter(c => c.Status === 'applying').map(c => ({ plan_id: c.Plan_ID, summary: c.Summary, stage: c.Stage, started: c.Created_At })), parked_texts: ctx.st.outbox.filter(o => o.Status === 'parked' || o.Status === 'sending').map(o => ({ id: o.ID, cleaner: (ctx.st.cmap[o.Cleaner_ID] || {}).Name || o.Cleaner_ID, kind: o.Kind, not_before: o.Not_Before, status: o.Status, dates: strOutboxDates(o) })), coming_soon: STR_COMING_SOON });
   } catch (e) { return await strHandleErr(env, e, 'admin state'); }
 }
 function strPhone10(p) { const n = normalizePhone(p); return /^\+1\d{10}$/.test(n) ? n : ''; }
@@ -52590,7 +54663,7 @@ async function strOutboxDrain(ctx, opts) {
     n++;
     try {
       const c = ctx.st.cmap[o.Cleaner_ID]; let expect = []; try { expect = JSON.parse(o.Expect || '[]'); } catch (e) { expect = null; } // silent-ok: an unreadable Expect is treated as stale just below, which alerts Brett
-      const stale = !c || !Array.isArray(expect) || !expect.length || expect.some(e => e.mark !== undefined ? (ctx.st.marks[c.ID + '|' + e.date] || '') !== e.mark : !ctx.st.turnovers.some(t => t.Task_Key === e.task_key && t.Status === 'covered' && String(t.Assigned_Cleaner_ID) === String(e.assigned_id)));
+      const stale = !c || !Array.isArray(expect) || !expect.length || expect.some(e => e.mark !== undefined ? (ctx.st.marks[c.ID + '|' + e.date] || '') !== e.mark : e.cancelled ? !ctx.st.turnovers.some(t => t.Task_Key === e.task_key && t.Status === 'cancelled') : !ctx.st.turnovers.some(t => t.Task_Key === e.task_key && t.Status === 'covered' && String(t.Assigned_Cleaner_ID) === String(e.assigned_id)));
       if (stale) { Object.assign(o, await strSetRow(ctx.env, 'STR_Outbox', o.ID, { Status: 'stale', Note: 'not sent: the schedule changed while it was held' })); out.stale++; if (!quiet) { const msg = `A held text to ${c ? c.Name : 'cleaner #' + o.Cleaner_ID} was NOT sent because the schedule changed while it waited: "${String(o.Body).slice(0, 120)}". Tell them yourself if it still matters.`; ctx.errors.push({ step: 'held_text_stale', error: msg }); await strSystemAlert(ctx.env, 'held_text_stale', msg); } continue; }
       Object.assign(o, await strSetRow(ctx.env, 'STR_Outbox', o.ID, { Status: 'sending', Note: 'claimed ' + iso })); // claim first: a crash after sending must never resend
       const s = await strSendCleanerText(ctx, c, o.Msg_Type || 'str_swap_held', o.Body);
@@ -55152,6 +57225,12 @@ function fiInspHeaderOut(o) {
   return { id: o.ID, property_id: o.Property_ID, address: o.Address, type: o.Inspection_Type, status: o.Status || 'draft', brand_id: o.Brand_ID, client_name: o.Client_Name, client_email: o.Client_Email, inspector: o.Inspector, date: o.Inspection_Date, rev: Number(o.Rev) || 0, issue_count: Number(o.Issue_Count) || 0, photo_count: Number(o.Photo_Count) || 0, published_at: o.Published_At || '', published_rev: Number(o.Published_Rev) || 0, updated_at: o.Updated_At, report_token: o.Report_Token, owner_name: o.Owner_Name || '' };
 }
 
+// PUBLIC /fi/report ONLY (queue #396, Dec 2026): the header the report pages read, as a named allow-list. A new column on FI_Inspections is NOT public until it is listed here.
+// Never use this for the admin list / single read (they keep fiInspHeaderOut, which includes client_email and report_token).
+function fiReportHeaderOut(o) {
+  return { address: o.Address, type: o.Inspection_Type, status: o.Status || 'draft', client_name: o.Client_Name, inspector: o.Inspector, date: o.Inspection_Date, issue_count: Number(o.Issue_Count) || 0, photo_count: Number(o.Photo_Count) || 0, published_at: o.Published_At || '', owner_name: o.Owner_Name || '' };
+}
+
 // ── Endpoints ───────────────────────────────────────────────────────────────────────────────
 // House number + first two street words + date: "1510 E Madison St, Baltimore" and "1510 E Madison Street Baltimore Md 21205" on the same day are the same visit.
 function fiDupKey(address, date) {
@@ -55536,7 +57615,7 @@ async function fiReport(env, request, url) {
   delete doc.booking;   // the requester's phone/email and booking notes are internal - never on the public report
   for (const a of (doc.areas || [])) { delete a.pending_text; delete a.dictation; }
   fiScrubDocForReport(doc);
-  return json({ ok: true, preview: !published, inspection: Object.assign(fiInspHeaderOut(insp.o), { property_id: '' }), doc, brand: br.brand, brand_fallback: br.fallback, wo_number: woNumber, wo_lookup_failed: woLookupFailed, photo_ids: photoIds, photo_full: photoFull, rollup: fiTradeRollup(doc) });
+  return json({ ok: true, preview: !published, inspection: fiReportHeaderOut(insp.o), doc, brand: br.brand, brand_fallback: br.fallback, wo_number: woNumber, wo_lookup_failed: woLookupFailed, photo_ids: photoIds, photo_full: photoFull, rollup: fiTradeRollup(doc) });
 }
 async function fiStructure(env, body) {
   body = body || {};
@@ -55591,6 +57670,7 @@ async function fiPublish(env, body) {
   await fiWriteRow(env, 'FI_Inspections', headers, Object.assign({}, row.o, { Status: 'published', Published_At: now, Published_Rev: row.o.Rev, Updated_At: now }), row.rowNum);
   const c = await fiFindInspection(env, id);
   if (!c.row || c.row.o.Status !== 'published' || c.row.o.Published_Rev !== row.o.Rev) return fiErr(500, 'verify_failed', 'Publishing could not be verified.');
+  if (typeof plateEnqueueSafe === 'function') await plateEnqueueSafe(env, 'FI:' + id);   // (typeof: the FI test harnesses load this block alone) Dec 21 2026: equipment-card plates go to the registry (only when linked to a Hub property). Never throws; the report is unchanged.
   return json({ ok: true, status: 'published', published_at: now, report_token: row.o.Report_Token, report_url: `${FI_PAGE_BASE}/inspection-report.html?r=${row.o.Report_Token}` });
 }
 async function fiBrandSave(env, body) {
@@ -57207,7 +59287,10 @@ async function fiWoCreate(env, body) {
 // None of the three is in PUBLIC_PATHS, ROLE_SCOPES, HUB_PROD_WRITE_PATHS or HUB_TEST_WRITE_PATHS, so each needs the full WORKER_SECRET admin gate
 // (a tenant/owner/vendor session gets 403, the staging test token cannot write). No tenant/owner/vendor name, phone, email, PIN or code is read or stored here.
 const ASSET_TAB = 'Asset_Registry';
-const ASSET_HEADERS = ['ID', 'Property_ID', 'Unit_ID', 'Kind', 'Brand', 'Model', 'Serial', 'Year', 'Fuel', 'Capacity', 'Filter_Size', 'Tonnage', 'Amperage', 'Spaces', 'Name', 'Notes', 'Source', 'Photo_Drive_File_ID', 'Confirmed_By', 'Confirmed_At', 'Warranty_Start', 'Warranty_Months', 'Active', 'Created_At'];
+const ASSET_HEADERS = ['ID', 'Property_ID', 'Unit_ID', 'Kind', 'Brand', 'Model', 'Serial', 'Year', 'Fuel', 'Capacity', 'Filter_Size', 'Tonnage', 'Amperage', 'Spaces', 'Name', 'Notes', 'Source', 'Photo_Drive_File_ID', 'Confirmed_By', 'Confirmed_At', 'Warranty_Start', 'Warranty_Months', 'Active', 'Created_At',
+  // Dec 21 2026 (plate reader): appended by ensureColumns, never reordered. Source_WO_ID / Source_Inspection_ID link a row back to the job; Last_Seen_* are
+  // the only stamps the plate reader puts on an EXISTING row; Deactivated_* are written only by Brett's own tap (undo / "mark the old one replaced").
+  'Source_WO_ID', 'Read_Confidence', 'Kind_Corrected_From', 'Last_Seen_At', 'Last_Seen_WO_ID', 'Source_Inspection_ID', 'Deactivated_At', 'Deactivated_Reason'];
 const ASSET_CAP = { brand: 'Brand', model: 'Model', serial: 'Serial', year: 'Year', fuel: 'Fuel', capacity: 'Capacity', filter_size: 'Filter_Size', tonnage: 'Tonnage', amperage: 'Amperage', spaces: 'Spaces', name: 'Name', notes: 'Notes' };
 const ASSET_MAX_BYTES = 4.5 * 1024 * 1024;   // same cap as fiReadLabel
 const assetNormSerial = s => String(s == null ? '' : s).toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -57265,17 +59348,25 @@ async function assetReadNameplate(env, body) {
   const parsed = fiExtractJson(ai.result);
   if (!parsed || typeof parsed !== 'object') { await assetTelemetry(env, '/assets/read-nameplate', false, 'ai_bad_output'); return fiErr(502, 'ai_bad_output', 'The AI answered in an unexpected format. Retry, or type the details by hand.'); }
   const eq = fiNormalizeEquipment(Object.assign({}, parsed, { kind: kind || parsed.kind }));
-  if (parsed.readable === false || !eq) { await assetTelemetry(env, '/assets/read-nameplate', true, 'not_readable'); return json({ ok: true, found: false, message: 'No readable label text was found in that photo.' }); }
+  // `read` (Dec 21 2026): the reader's own kind and filter size before normalizing, so the plate reader can judge a filter edge (no model/serial) and an
+  // un-listed kind. Additive: existing callers ignore it.
+  const read = { readable: parsed.readable !== false, kind: fiStr(parsed.kind, 40), filter_size: fiStr(parsed.filter_size, 60) };
+  if (parsed.readable === false || !eq) { await assetTelemetry(env, '/assets/read-nameplate', true, 'not_readable'); return json({ ok: true, found: false, read, message: 'No readable label text was found in that photo.' }); }
   let duplicate_of = null, duplicate_check = 'skipped';
   if (body.property_id) {
     try { duplicate_of = assetFindDuplicate(await assetRows(env), body.property_id, body.unit_id, eq); duplicate_check = 'done'; }
     catch (e) { duplicate_check = 'failed'; console.error('asset duplicate check failed:', e && e.message); }   // a warning only: the save re-checks
   }
   await assetTelemetry(env, '/assets/read-nameplate', true, 'found kind=' + eq.kind);
-  return json({ ok: true, found: true, equipment: eq, duplicate_of, duplicate_check, model_used: ai.model_used });
+  return json({ ok: true, found: true, equipment: eq, read, duplicate_of, duplicate_check, model_used: ai.model_used });
 }
-async function assetSave(env, body) {
+// internal (Dec 21 2026, plate reader only; never from an HTTP body): { source: 'wo_photo_ocr'|'inspection_ocr', confirmed_by, extra: {column: value} }.
+// extra may only set the plate-link columns below; the validation, duplicate check and read-back are the same for every caller.
+const ASSET_INTERNAL_SOURCES = ['wo_photo_ocr', 'inspection_ocr'];
+const ASSET_INTERNAL_EXTRA = ['Photo_Drive_File_ID', 'Source_WO_ID', 'Source_Inspection_ID', 'Read_Confidence', 'Kind_Corrected_From'];
+async function assetSave(env, body, internal) {
   body = body || {};
+  internal = internal && ASSET_INTERNAL_SOURCES.includes(internal.source) ? internal : null;
   const eq = fiNormalizeEquipment(body.equipment);   // never trust the shape the client sent
   if (!eq) return fiErr(400, 'empty', 'Nothing worth saving: fill in at least one detail (brand, model, serial...).');
   const wIn = assetWarrantyInput(body);   // #249: both or neither; validated BEFORE any write
@@ -57294,7 +59385,8 @@ async function assetSave(env, body) {
   const dup = assetFindDuplicate(await assetRows(env), propertyId, unitId, eq);
   if (dup && body.allow_duplicate !== true) return fiErr(409, 'duplicate', 'This looks like an asset already in the registry (' + dup.reason.replace(/_/g, ' ') + '). Nothing was saved. Send allow_duplicate:true to save it anyway.', { duplicate_of: dup });
   const now = new Date().toISOString();
-  const rec = { Property_ID: propertyId, Unit_ID: unitId, Kind: eq.kind, Source: body.source === 'manual' ? 'manual' : 'nameplate_ocr', Photo_Drive_File_ID: fiStr(body.photo_drive_file_id, 80), Confirmed_By: fiStr(body.confirmed_by, 60) || 'admin', Confirmed_At: now, Created_At: now };
+  const rec = { Property_ID: propertyId, Unit_ID: unitId, Kind: eq.kind, Source: internal ? internal.source : (body.source === 'manual' ? 'manual' : 'nameplate_ocr'), Photo_Drive_File_ID: fiStr(body.photo_drive_file_id, 80), Confirmed_By: internal ? (fiStr(internal.confirmed_by, 60) || 'auto-check') : (fiStr(body.confirmed_by, 60) || 'admin'), Confirmed_At: now, Created_At: now };
+  if (internal && internal.extra) for (const k of ASSET_INTERNAL_EXTRA) if (internal.extra[k] != null && internal.extra[k] !== '') rec[k] = fiStr(internal.extra[k], 200);
   for (const [k, colName] of Object.entries(ASSET_CAP)) if (eq[k]) rec[colName] = eq[k];
   if (wIn.start) { rec.Warranty_Start = wIn.start; rec.Warranty_Months = String(wIn.months); }
   const addResp = await addRow(env, ASSET_TAB, rec);
@@ -57303,7 +59395,7 @@ async function assetSave(env, body) {
   // Read it back by ID from a fresh read; only then say ok (FEATURE_LOG rules 6/19, "verify the write").
   invalidateTabCache(ASSET_TAB);
   const back = (await assetRows(env)).find(r => String(r.ID) === String(added.id));
-  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '') && (back.Warranty_Start || '') === (wIn.start || '') && (back.Warranty_Months || '') === (wIn.start ? String(wIn.months) : '');
+  const same = !!back && back.Kind === eq.kind && String(back.Property_ID) === propertyId && String(back.Unit_ID || '') === unitId && (back.Brand || '') === (eq.brand || '') && (back.Model || '') === (eq.model || '') && (back.Serial || '') === (eq.serial || '') && (back.Warranty_Start || '') === (wIn.start || '') && (back.Warranty_Months || '') === (wIn.start ? String(wIn.months) : '') && (back.Source || '') === rec.Source && (!internal || ASSET_INTERNAL_EXTRA.every(k => rec[k] === undefined || (back[k] || '') === rec[k]));
   if (!same) { await assetTelemetry(env, '/assets/save', false, 'read_back_mismatch id=' + added.id); return fiErr(502, 'not_confirmed', 'The row was sent but could not be confirmed in the registry. Do not assume it saved: check the list, then retry if it is missing.', { id: added.id }); }
   await assetTelemetry(env, '/assets/save', true, 'saved id=' + added.id + ' kind=' + eq.kind);
   return json({ ok: true, id: added.id, row: back });
@@ -57663,6 +59755,725 @@ async function assetOutlook(env, url, now) {
     life: { config_key: ASSET_LIFE_CONFIG_KEY, raw: String(cfg[ASSET_LIFE_CONFIG_KEY] || ''), kinds, bad: life.bad } });
 }
 // ═══ ASSET-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
+
+// ═══ PLATE-BLOCK-START ═════════════════════════════════════════════════════════════════════════
+// PLATE PHOTOS -> READER -> EQUIPMENT REGISTRY, with a blind kind cross-check (brief: Project doc claude/plate-reader-to-registry-brief-dec21.md,
+// Dec 21 2026, GATED). Work order photos (and field-inspection equipment photos) are sorted by a CHEAP Gemini pre-filter; only photos it calls a readable
+// label go to the paid REASON reader (assetReadNameplate, called WITHOUT a kind so the kind comes from the plate). A reading is "confident" only when the
+// pre-filter and the reader each named the same kind on their own AND the reader returned a model or a serial (an HVAC filter: pre-filter said
+// hvac_filter AND the reader returned a filter size). Confident readings save through assetSave (validation, duplicate check, read-back); a plate filed in
+// the wrong checklist slot is saved under the kind it really is, marked Kind_Corrected_From, and the expected plate stays "missing". Anything less is held
+// for Brett on the "Plates to review" list (asset outlook page). Rules (FEATURE_LOG FL-20261221-plate-reader):
+//   - never deactivate or overwrite an existing registry row automatically (Last_Seen_* stamps and a BLANK Filter_Size are the only writes to old rows)
+//   - never guess a unit on a multi-unit property; at most Config plate_read_daily_cap (default 60) paid reads per Eastern day, button + scheduler together
+//   - no cost/price data in any row; every failure is on the WO result + Ops_Telemetry; the scheduler job plate_read_drain is a SCHED_JOBS entry (no cron)
+// Tabs (created by ensureTab, isolated): Plate_Read_Queue (one row per WO, or "FI:<inspection id>" in WO_ID), Plate_Reads (one row per photo), Plate_Missing.
+// Routes (admin only: none is in PUBLIC_PATHS / ROLE_SCOPES / HUB_PROD_WRITE_PATHS; the staging test token only reaches TEST- work orders):
+//   GET  /plates/wo?wo_id=          the result list for one WO (no AI)          POST /plates/read {wo_id | ref, file_ids?}  runs the pipeline (budgeted slice)
+//   GET  /plates/review              held / replacement / corrections / missing  POST /plates/drain                           the scheduler's route
+//   POST /plates/review/save {read_id, kind, unit_id, brand, model, serial, year, filter_size}   POST /plates/review/dismiss {read_id, note}
+//   POST /plates/review/replacement {read_id, answer:'yes'|'no'}   POST /plates/missing/dismiss {id}   POST /plates/asset/deactivate {asset_id, reason}
+//   POST /plates/backfill {mode:'preview'|'apply', days}   GET /plates/decisions (pending yes/no items for a session to put in the Decision Inbox)
+const PLATE_QUEUE_TAB = 'Plate_Read_Queue';
+const PLATE_QUEUE_HEADERS = ['ID', 'WO_ID', 'Queued_At', 'Status', 'Attempts', 'Last_Error', 'Done_At', 'Last_Run_At', 'Lease_Until', 'Summary'];
+const PLATE_READS_TAB = 'Plate_Reads';
+const PLATE_READS_HEADERS = ['ID', 'Ref', 'WO_ID', 'Inspection_ID', 'Property_ID', 'Unit_ID', 'Drive_File_ID', 'File_Name', 'Mime', 'Folder', 'Expect', 'Read_At', 'Day', 'Attempts', 'Pre_Label', 'Pre_Kind', 'Read_Kind', 'Paid', 'Outcome', 'Reason', 'Asset_ID', 'Kind_Corrected_From', 'Replaces_Asset_IDs', 'Detail', 'Review_Status', 'Review_Kind', 'Reviewed_At', 'Review_Note', 'Active'];
+const PLATE_MISSING_TAB = 'Plate_Missing';
+const PLATE_MISSING_HEADERS = ['ID', 'Property_ID', 'Unit_ID', 'Kinds', 'Label', 'Source_Ref', 'Created_At', 'Status', 'Closed_At', 'Closed_By_Asset_ID', 'Note', 'Active'];
+const PLATE_CAP_DEFAULT = 60;                 // Config plate_read_daily_cap (0 = no paid reads at all)
+const PLATE_MAX_ATTEMPTS = 3;                 // per photo and per queue row
+const PLATE_PHOTOS_PER_CALL = 6;              // upper bound; the real limit is the subrequest budget below
+// Cloudflare refuses a request past ~50 outbound calls (found on staging Dec 21: 6 photos + saves hit it). Each request counts what it spends
+// (Sheets calls via __sheetsFetchCount, plus Drive and AI calls counted here) and stops starting photos / saves before the limit; the rest continue
+// on the next call (the Hub page keeps calling; the scheduler on its next tick).
+const PLATE_SUBREQ_LIMIT = 44, PLATE_PHOTO_COST = 10, PLATE_SAVE_COST = 9, PLATE_TAIL = 14;
+function plateBudget() {
+  const sheets = () => (typeof __sheetsFetchCount === 'number' ? __sheetsFetchCount : 0);
+  const b = { start: sheets(), extra: 0 };
+  b.used = () => sheets() - b.start + b.extra;
+  b.fits = cost => b.used() + cost + PLATE_TAIL <= PLATE_SUBREQ_LIMIT;
+  return b;
+}
+let __plateEnsured = false;   // the tabs exist for the life of this Worker instance once checked (ensureTab / ensureColumns each read a whole tab)
+const PLATE_BUDGET_MS = 45000;                // stop starting new photos after this long; the rest continue on the next call
+const PLATE_LEASE_MS = 3 * 60 * 1000;         // a run holds its WO this long so the button and the scheduler do not read the same photos twice
+const PLATE_EST_COST = { pre: 0.0005, read: 0.012 };   // US$ per photo, for the backfill estimate only (REASON read of a ~1600 px photo)
+const PLATE_FINAL = ['saved', 'corrected', 'already', 'held', 'not_plate', 'not_image', 'cant_read', 'failed', 'dismissed'];
+const PLATE_HVAC_KINDS = ['furnace', 'heat_pump', 'central_ac'];
+const PLATE_PRE_KINDS = () => Object.keys(FI_EQUIP_KINDS).concat(['hvac_filter', 'unknown']);
+const PLATE_PRE_SYSTEM = `You sort photos from home repair jobs. Decide whether the photo shows a manufacturer's data plate, rating label or model/serial sticker of a home appliance or system, the label of an electrical panel, or the printed size on the frame of an HVAC air filter, with text clear enough to read. Name the kind of equipment that label belongs to, judged ONLY from the label itself and what surrounds it in the photo, never from what the job was about. Output a single JSON object and nothing else.`;
+function platePrePrompt() {
+  return `Return JSON only: {"label":true,"kind":"${PLATE_PRE_KINDS().join('|')}"}\n"label" is false for anything else (fixtures, toilets, drains, pipes, rooms, receipts, boxes, a label too blurry to read). Use "hvac_filter" for a furnace or air-conditioner air filter showing its printed size. Use "unknown" when a label is readable but you cannot tell what it belongs to.`;
+}
+const plateNowIso = () => new Date().toISOString();
+const plateId = (p) => p + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+function plateJsonCell(s, dflt) { if (!s) return dflt; try { const v = JSON.parse(s); return v == null ? dflt : v; } catch (e) { return dflt; } }   // silent-ok: a hand-edited Detail cell reads as empty; the row's Outcome/Reason columns still carry the real state
+function plateKindLabel(k) { if (k === 'hvac_filter') return 'HVAC filter'; return (FI_EQUIP_KINDS[k] && FI_EQUIP_KINDS[k].label) || (k ? String(k).replace(/_/g, ' ') : 'Equipment'); }
+// PURE. Normalizes a pre-filter kind the same way the reader's kind is normalized (fiNormalizeEquipment), keeping the two extra words.
+function plateNormKind(k) {
+  const s = String(k || '').toLowerCase().trim().replace(/[\s/&-]+/g, '_');
+  if (s === 'hvac_filter' || s === 'filter' || s === 'air_filter') return 'hvac_filter';
+  if (!s || s === 'unknown') return 'unknown';
+  const eq = fiNormalizeEquipment({ kind: s, brand: 'x' });
+  return eq ? eq.kind : 'other';
+}
+// PURE. Is this Attachments row (or FI photo) an image we should look at? true / false / null (unknown: ask Drive).
+function plateLooksImage(mime, name) {
+  const m = String(mime || '').toLowerCase().trim();
+  if (m) return /^image\//.test(m);
+  const n = String(name || '').toLowerCase();
+  if (/\.(jpe?g|png|webp|heic|heif|gif|bmp|tiff?)$/.test(n)) return true;
+  if (/\.(pdf|mp4|mov|m4v|avi|webm|docx?|xlsx?|txt|csv)$/.test(n)) return false;
+  return null;
+}
+// PURE. Expected plates from WO checklist lines. One expectation per line that asks for a label photo / record; reuses assetKindsForText for the kinds
+// (no second keyword map). A filter line ("record HVAC filter size") expects hvac_filter only. Lines that only describe work ("vacuum the coils") expect nothing.
+const PLATE_INTENT_RE = /\b(plaque|plate|nameplate|data\s*tag|label|model|serial|rating|photo|picture|pic)\b/;
+function plateExpectedFromChecklist(items) {
+  const out = [];
+  (items || []).forEach((it, i) => {
+    const t = String((it && it.t) || '').toLowerCase();
+    if (!t.trim()) return;
+    if (/\bfilters?\b/.test(t) && /\b(size|sizes|photo|picture|record)\b/.test(t) && !/\b(dishwasher|dryer|lint|range hood|vent hood|faucet|water)\b/.test(t)) { out.push({ key: 'L' + i, label: 'HVAC filter size', kinds: ['hvac_filter'], text: String(it.t).slice(0, 160) }); return; }
+    if (!PLATE_INTENT_RE.test(t)) return;
+    let kinds = assetKindsForText(t);
+    if (!kinds.length && /\bhvac\b/.test(t)) kinds = PLATE_HVAC_KINDS.concat(['boiler']);
+    if (!kinds.length) return;
+    out.push({ key: 'L' + i, label: plateKindLabel(kinds[0]) + ' plate', kinds, text: String(it.t).slice(0, 160) });
+  });
+  return out;
+}
+// PURE. Confidence. pre = {label, kind}; read = assetReadNameplate's answer ({found, equipment, read:{kind, filter_size}}).
+// -> { confident, kind, reason, filter } ; reason is a short code when not confident.
+function plateJudge(pre, read) {
+  const preKind = plateNormKind(pre && pre.kind);
+  const eq = (read && read.found && read.equipment) || null;
+  const raw = (read && read.read) || {};
+  if (preKind === 'hvac_filter') {
+    const fs = String(raw.filter_size || (eq && eq.filter_size) || '').trim();
+    if (fs) return { confident: true, kind: 'hvac_filter', filter: fs, reason: '' };
+    return { confident: false, kind: 'hvac_filter', reason: 'no_filter_size' };
+  }
+  if (!eq) return { confident: false, kind: plateNormKind(raw.kind), reason: 'unreadable' };
+  if (preKind === 'unknown') return { confident: false, kind: eq.kind, reason: 'kinds_disagree' };
+  if (eq.kind !== preKind) return { confident: false, kind: eq.kind, reason: 'kinds_disagree' };
+  if (!eq.model && !eq.serial) return { confident: false, kind: eq.kind, reason: 'no_model_serial' };
+  return { confident: true, kind: eq.kind, reason: '' };
+}
+// PURE. Decide every confident pending reading of one ref against its expectations. reads: [{id, kind, expect:[kinds]|null}] (expect = photo-bound
+// expectation, e.g. an inspection equipment card); expected: WO-level expectations [{key,label,kinds}]; doneKinds: kinds this ref already saved.
+// -> { decisions: Map(id -> {outcome:'saved'|'corrected', corrected_from}), missing: [expectation] }
+function plateDecide(reads, expected, doneKinds) {
+  const decisions = new Map();
+  const isFilter = k => k === 'hvac_filter';
+  const exps = (expected || []).map(e => Object.assign({}, e, { filled: (e.kinds || []).some(k => (doneKinds || []).includes(k)) }));
+  const later = [];
+  for (const r of reads) {
+    if (r.expect && r.expect.length) {   // photo-bound (inspection card): its own slot decides
+      if (r.expect.includes(r.kind)) decisions.set(r.id, { outcome: 'saved' });
+      else decisions.set(r.id, { outcome: 'corrected', corrected_from: r.expect.join('/') });
+      continue;
+    }
+    const hit = exps.find(e => !e.filled && e.kinds.includes(r.kind)) || exps.find(e => e.kinds.includes(r.kind));
+    if (hit) { hit.filled = true; decisions.set(r.id, { outcome: 'saved' }); } else later.push(r);
+  }
+  // A wrong-slot correction is only claimed when it is unambiguous (seen on staging Dec 21: extra washer / dryer plates on a job whose checklist
+  // did not list them were all "corrected from range, furnace"): exactly ONE unfilled appliance slot and exactly ONE appliance plate that matched
+  // nothing. Otherwise every unmatched plate is saved as read (an extra plate) and the unfilled slots stay missing.
+  const openApp = exps.filter(e => !e.filled && !e.kinds.every(isFilter)), laterApp = later.filter(r => !isFilter(r.kind));
+  for (const r of later) {
+    if (!isFilter(r.kind) && openApp.length === 1 && laterApp.length === 1) decisions.set(r.id, { outcome: 'corrected', corrected_from: openApp[0].kinds.join('/') });
+    else decisions.set(r.id, { outcome: 'saved' });
+  }
+  // photo-bound slots that no photo filled are missing too
+  const bound = new Map();
+  for (const r of reads) if (r.expect && r.expect.length) { const k = r.expect.join('/'); if (!bound.has(k)) bound.set(k, { key: 'B:' + k, label: plateKindLabel(r.expect[0]) + ' plate', kinds: r.expect, filled: false }); if (r.expect.includes(r.kind)) bound.get(k).filled = true; }
+  for (const b of bound.values()) if (!b.filled && (doneKinds || []).some(k => b.kinds.includes(k))) b.filled = true;
+  return { decisions, missing: exps.filter(e => !e.filled).concat([...bound.values()].filter(b => !b.filled)) };
+}
+// PURE. Which unit does a reading belong to? -> { unit_id } | { held: 'which_unit' }. Never guesses on a multi-unit property.
+function plateResolveUnit(propertyId, unitId, units) {
+  if (unitId) return { unit_id: String(unitId) };
+  const mine = (units || []).filter(u => String(u.Property_ID) === String(propertyId) && u.Active !== 'FALSE');
+  if (mine.length === 1) return { unit_id: String(mine[0].ID) };
+  if (!mine.length) return { unit_id: '' };
+  return { held: 'which_unit' };
+}
+// ── Sheets helpers for the three isolated tabs: one read to find rows, one batch write, one read to verify (quota-light; D1/D2) ──
+async function plateRows(env, tab) { try { return await fetchTab(env, tab); } catch (e) { if (isMissingTabError(e)) return []; throw e; } }
+async function plateEnsure(env) {
+  if (__plateEnsured) return;
+  await ensureTab(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS);   // house-ok: new isolated tab created by this feature (empty on first use)
+  await ensureTab(env, PLATE_READS_TAB, PLATE_READS_HEADERS);   // house-ok: new isolated tab created by this feature
+  await ensureTab(env, PLATE_MISSING_TAB, PLATE_MISSING_HEADERS);   // house-ok: new isolated tab created by this feature
+  await assetEnsureTab(env);
+  __plateEnsured = true;   // the registry itself may not exist yet (staging, Dec 21 2026); then the new columns (Source_WO_ID, ...) are appended, never reordered
+}
+// Appends rows whose ID is already set (random, so two runs never collide) and confirms each ID is now in the tab. Throws on any miss.
+async function plateAppend(env, tab, headers, objs) {
+  if (!objs.length) return [];
+  const rows = objs.map(o => headers.map(h => (o[h] === undefined || o[h] === null) ? (h === 'Active' ? 'TRUE' : '') : String(o[h])));
+  await sheetsRequest(env, 'POST', `/values/${tab}:append?valueInputOption=RAW`, { values: rows });
+  invalidateTabCache(tab);
+  const back = await plateRows(env, tab), have = new Set(back.map(r => String(r.ID)));
+  const lost = objs.filter(o => !have.has(String(o.ID)));
+  if (lost.length) throw new Error(tab + ': ' + lost.length + ' new row(s) did not read back (' + lost.slice(0, 3).map(o => o.ID).join(', ') + ')');
+  return back;
+}
+// Updates several rows of one tab in ONE batchUpdate, then ONE read to verify every field landed. updates: [{id, fields}]. Throws naming what did not keep.
+async function plateUpdate(env, tab, updates) {
+  if (!updates.length) return;
+  const data = await sheetsRequest(env, 'GET', `/values/${tab}`);
+  const [headers, ...rows] = (data && data.values) || [[]];
+  const idc = idColIndex(headers || []), ranges = [];
+  for (const u of updates) {
+    const ri = rows.findIndex(r => String(r[idc]) === String(u.id));
+    if (ri < 0) throw new Error(tab + ' row ' + u.id + ' not found');
+    for (const [k, v] of Object.entries(u.fields)) { const ci = headers.indexOf(k); if (ci < 0) throw new Error(tab + ' has no column ' + k); ranges.push({ range: `${tab}!${col(ci)}${ri + 2}`, values: [[v == null ? '' : String(v)]] }); }
+  }
+  if (ranges.length) await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: ranges });
+  invalidateTabCache(tab);
+  const back = await plateRows(env, tab);
+  const bad = [];
+  for (const u of updates) { const b = back.find(r => String(r.ID) === String(u.id)); for (const [k, v] of Object.entries(u.fields)) if (!b || String(b[k] == null ? '' : b[k]) !== String(v == null ? '' : v)) bad.push(u.id + '.' + k); }
+  if (bad.length) throw new Error(tab + ' did not keep: ' + bad.slice(0, 6).join(', '));
+}
+async function plateTelemetry(env, endpoint, ok, notes) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'plate_read', Skill_Or_Endpoint: endpoint, Success: ok ? 'TRUE' : 'FALSE', Notes: String(notes || '').slice(0, 200) }); }
+  catch (e) { console.error('plate telemetry failed (best-effort):', e && e.message); }   // silent-ok: audit trail only; every caller also puts the failure in its own result
+}
+function plateCfg(cfg) {
+  const raw = String((cfg && cfg.plate_read_daily_cap) == null ? '' : cfg.plate_read_daily_cap).trim();
+  const n = /^\d{1,4}$/.test(raw) ? parseInt(raw, 10) : PLATE_CAP_DEFAULT;
+  return { cap: n, auto: String((cfg && cfg.plate_read_auto) || '').trim().toUpperCase() !== 'FALSE', cap_bad: raw !== '' && !/^\d{1,4}$/.test(raw) ? raw.slice(0, 20) : '' };
+}
+// ── Enqueue (the Worker's status-change path calls this when a WO is set to Complete; fiPublish for a published inspection) ──
+// NEVER throws and never blocks the status save. One row per WO, ever: a later Complete, Pending Invoice or Invoiced does not re-queue.
+async function plateEnqueueSafe(env, ref) {
+  ref = String(ref || '').trim();
+  if (!ref) return { status: 'skipped' };
+  try {
+    const c = plateCfg(await fetchConfig(env));
+    if (!c.auto) return { status: 'off' };
+    await plateEnsure(env);
+    const q = await plateRows(env, PLATE_QUEUE_TAB);
+    if (q.some(r => String(r.WO_ID) === ref)) return { status: 'exists' };
+    await plateAppend(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS, [{ ID: plateId('PQ'), WO_ID: ref, Queued_At: plateNowIso(), Status: 'queued', Attempts: '0' }]);
+    return { status: 'queued' };
+  } catch (e) {
+    await softFail(env, 'plateEnqueue', e, { severity: 'P2', ref, source: 'write', context: 'a completed job was not queued for plate reading; press "Read plates from this job" on it' });
+    return { status: 'failed', error: String((e && e.message) || e).slice(0, 160) };
+  }
+}
+// ── Photo bytes. JPEG/PNG/WebP under 4.5 MB: the original. HEIC/HEIF (iPhone), other image types or a large photo: Drive's own JPEG rendition
+// (files.get thumbnailLink, resized to 1600 px), fetched with the service-account token (brief option a). -> {ok, b64, mime, via} | {ok:false, kind, error}
+async function plateFetchImage(env, token, fileId, budget) {
+  const auth = { headers: { Authorization: 'Bearer ' + token } };
+  const count = () => { if (budget) budget.extra++; };
+  count();
+  const mr = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=mimeType,size,thumbnailLink&supportsAllDrives=true`, auth);
+  // 404 / 403 will not fix itself (staging, Dec 21: a receipt the service account cannot open): shown as "cannot open", not retried 3 times.
+  if (mr.status === 404 || mr.status === 403) return { ok: false, kind: 'cant_read', error: 'Drive will not open this file for the Hub (' + mr.status + ')' };
+  if (!mr.ok) return { ok: false, kind: 'retry', error: 'Drive could not find the photo (' + mr.status + ')' };
+  const m = await mr.json();
+  const mime = String(m.mimeType || '').toLowerCase();
+  if (!/^image\//.test(mime)) return { ok: false, kind: 'not_image', error: 'not a photo (' + (mime || 'unknown type') + ')' };
+  const size = Number(m.size || 0);
+  if (['image/jpeg', 'image/png', 'image/webp'].includes(mime) && size > 0 && size <= ASSET_MAX_BYTES) {
+    count();
+    const dr = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`, auth);
+    if (!dr.ok) return { ok: false, kind: 'retry', error: 'Drive did not send the photo (' + dr.status + ')' };
+    return { ok: true, b64: bytesToB64(await dr.arrayBuffer()), mime, via: 'original', drive_mime: mime };
+  }
+  if (!m.thumbnailLink) return { ok: false, kind: 'cant_read', error: 'Drive has no JPEG preview of this ' + (mime.replace('image/', '').toUpperCase() || 'photo') + ' yet', drive_mime: mime };
+  const tl = String(m.thumbnailLink).replace(/=s\d+[^/]*$/, '') + '=s1600';
+  count();
+  let tr = await fetch(tl, auth);
+  if (!tr.ok) { count(); tr = await fetch(tl); }   // a shared job photo's preview also opens without the token
+  if (!tr.ok) return { ok: false, kind: 'cant_read', error: "can't read this photo type yet (Drive preview " + tr.status + ')', drive_mime: mime };
+  const buf = new Uint8Array(await tr.arrayBuffer());
+  const out = buf[0] === 0xFF && buf[1] === 0xD8 ? 'image/jpeg' : buf[0] === 0x89 && buf[1] === 0x50 ? 'image/png' : (buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) ? 'image/webp' : '';
+  if (!out) return { ok: false, kind: 'cant_read', error: "can't read this photo type yet (Drive preview is not a JPEG)", drive_mime: mime };
+  if (buf.length > ASSET_MAX_BYTES) return { ok: false, kind: 'cant_read', error: 'the photo is too large even as a preview', drive_mime: mime };
+  return { ok: true, b64: bytesToB64(buf), mime: out, via: 'drive_preview', drive_mime: mime };
+}
+// CHEAP tier only (noEscalate: a bad Gemini answer is a retry, never a silent paid Sonnet call). -> {label, kind} ; throws on failure.
+async function platePrefilter(env, img) {
+  const ai = await routeAI(env, { type: 'plate_prefilter', tier: 'CHEAP', noEscalate: true, schema: true, system: PLATE_PRE_SYSTEM, prompt: platePrePrompt(), media: { type: 'image', source: { type: 'base64', media_type: img.mime, data: img.b64 } }, maxTokens: 80, source: 'plate-reader' });
+  const p = fiExtractJson(ai.result);
+  if (!p || typeof p !== 'object' || typeof p.label !== 'boolean') throw new Error('pre-filter answered in an unexpected format');
+  return { label: p.label, kind: plateNormKind(p.kind) };
+}
+// ── Context of one ref: a WO (its image Attachments + checklist) or an inspection "FI:<id>" (its equipment-card photos, each bound to its card's kind) ──
+async function plateContext(env, ref) {
+  if (/^FI:/.test(ref)) {
+    const id = ref.slice(3);
+    const { row } = await fiFindInspection(env, id);
+    if (!row) return { error: 'inspection ' + id + ' not found' };
+    let doc; try { doc = JSON.parse(fiJoinRow(row.o)); } catch (e) { return { error: 'inspection ' + id + ' could not be read' }; }
+    let propertyId = String(row.o.Property_ID || '').trim();
+    if (!propertyId) { const bk = (await plateRows(env, 'Insp_Bookings')).find(b => String(b.Inspection_ID) === id && String(b.Hub_Property_ID || '').trim()); if (bk) propertyId = String(bk.Hub_Property_ID).trim(); }
+    if (!propertyId) return { ref, kind: 'fi', unlinked: true, photos: [], expected: [] };
+    const fp = (await fiReadFresh(env, 'FI_Photos')).rows.map(x => x.o).filter(p => p.Inspection_ID === id && p.Active !== 'FALSE');
+    const photos = [];
+    for (const a of ((doc && doc.areas) || [])) for (const e of ((a && a.equipment) || [])) {
+      if (!e || e.not_owned === true) continue;
+      for (const pid of (e.photo_ids || [])) { const p = fp.find(x => x.ID === pid); if (p) photos.push({ file_id: p.Drive_File_ID, name: 'inspection photo ' + pid, mime: p.Mime || 'image/jpeg', folder: 'inspection', expect: FI_EQUIP_KINDS[e.kind] && e.kind !== 'other' ? [e.kind] : null }); }
+    }
+    return { ref, kind: 'fi', inspection_id: id, property_id: propertyId, unit_id: '', photos, expected: [], source: 'inspection_ocr' };
+  }
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), ref);
+  if (!wo) return { error: 'work order ' + ref + ' not found' };
+  const atts = (await fetchTab(env, 'Attachments')).filter(a => String(a.WO_ID) === String(wo.ID || ref) && a.Active !== 'FALSE' && a.Drive_File_ID);
+  const photos = atts.filter(a => plateLooksImage(a.Mime_Type, a.File_Name) !== false).map(a => ({ file_id: a.Drive_File_ID, name: a.File_Name || '', mime: a.Mime_Type || '', folder: a.File_Type || '' }));
+  const skipped = atts.filter(a => plateLooksImage(a.Mime_Type, a.File_Name) === false).map(a => ({ file_id: a.Drive_File_ID, name: a.File_Name || '', folder: a.File_Type || '' }));
+  return { ref: String(wo.ID || ref), kind: 'wo', wo, property_id: String(wo.Property_ID || ''), unit_id: String(wo.Unit_ID || ''), photos, skipped, expected: plateExpectedFromChecklist(parseChecklistItems(wo.Checklist, env, wo.ID)), source: 'wo_photo_ocr' };
+}
+function platePaidToday(reads, day) { return reads.filter(r => r.Day === day && r.Paid === 'TRUE').length; }
+// ── One ref, one budgeted slice. opts: { force: Set(file ids), cfg, budgetMs, maxPhotos, spend: {used, cap, day} } ──
+// Phase A reads photos (pre-filter, then the paid reader inside the daily cap). Phase B decides and saves ONLY once no photo of the ref is still pending,
+// so a wrong-slot correction is never decided while the right plate might still be waiting on the cap.
+async function plateRunRef(env, ref, opts) {
+  opts = opts || {};
+  const t0 = Date.now(), budget = opts.budgetMs || PLATE_BUDGET_MS, maxPhotos = opts.maxPhotos || PLATE_PHOTOS_PER_CALL, force = opts.force || new Set(), sub = opts.sub || plateBudget();
+  const out = { ref, photos_done: 0, more: false, paused: false, capped: false, errors: [], messages: [], sub };
+  const ctx = await plateContext(env, ref);
+  if (ctx.error) { out.errors.push(ctx.error); return out; }
+  if (ctx.unlinked) { out.messages.push('This inspection is not linked to a Hub property, so its plates were not filed.'); out.unlinked = true; return out; }
+  out.ref = ctx.ref; ref = ctx.ref;
+  const day = assetEasternToday(), spend = opts.spend;
+  let reads = (await plateRows(env, PLATE_READS_TAB)).filter(r => r.Ref === ref && r.Active !== 'FALSE');
+  const byFile = new Map(reads.map(r => [r.Drive_File_ID, r]));
+  const adds = [], upd = [];
+  // One row per photo: a new row is collected in `adds` (and later changes merge into it); an existing row collects ONE merged update.
+  const put = (photo, _unused, fields) => {
+    const cur = byFile.get(photo.file_id);
+    if (cur && cur.__new) { Object.assign(cur, fields); return; }
+    if (cur) { const u = upd.find(x => x.id === cur.ID); if (u) Object.assign(u.fields, fields); else upd.push({ id: cur.ID, fields: Object.assign({}, fields) }); Object.assign(cur, fields); return; }
+    const base = { Ref: ref, WO_ID: ctx.kind === 'wo' ? ref : '', Inspection_ID: ctx.inspection_id || '', Property_ID: ctx.property_id, Unit_ID: ctx.unit_id, Drive_File_ID: photo.file_id, File_Name: String(photo.name || '').slice(0, 120), Mime: photo.mime || '', Folder: photo.folder || '', Expect: (photo.expect || []).join('/') };
+    const row = Object.assign({ ID: plateId('PR'), Active: 'TRUE', __new: true }, base, fields); adds.push(row); byFile.set(photo.file_id, row); reads.push(row);
+  };
+  for (const s of (ctx.skipped || [])) if (!byFile.has(s.file_id)) put(s, null, { Outcome: 'not_image', Reason: 'not a photo', Read_At: plateNowIso(), Day: day, Attempts: '0' });
+  let token = null, n = 0;
+  for (const photo of ctx.photos) {
+    const prev = byFile.get(photo.file_id);
+    const forced = force.has(photo.file_id);
+    if (prev && !forced) {
+      if (PLATE_FINAL.includes(prev.Outcome) || prev.Outcome === 'read') continue;
+      if (prev.Outcome === 'retry' && Number(prev.Attempts || 0) >= PLATE_MAX_ATTEMPTS) continue;
+    }
+    if (out.paused) break;
+    if (n >= maxPhotos || Date.now() - t0 > budget || !sub.fits(PLATE_PHOTO_COST)) { out.more = true; break; }
+    n++;
+    const attempts = String(Number((prev && !forced && prev.Attempts) || 0) + 1);
+    const failNow = (code, msg) => { const last = Number(attempts) >= PLATE_MAX_ATTEMPTS; put(photo, prev, { Outcome: last ? 'failed' : 'retry', Reason: String(msg).slice(0, 200), Read_At: plateNowIso(), Day: day, Attempts: attempts }); out.errors.push((photo.name || photo.file_id) + ': ' + msg); };
+    try {
+      if (!token) { sub.extra++; token = await getAccessToken(env); }
+      const img = await plateFetchImage(env, token, photo.file_id, sub);
+      if (!img.ok) {
+        if (img.kind === 'not_image') { put(photo, prev, { Outcome: 'not_image', Reason: img.error, Read_At: plateNowIso(), Day: day, Attempts: attempts }); continue; }
+        if (img.kind === 'cant_read') { put(photo, prev, { Outcome: 'cant_read', Reason: img.error, Read_At: plateNowIso(), Day: day, Attempts: attempts }); await plateTelemetry(env, 'plate/heic', false, ref + ' ' + photo.file_id + ' ' + img.error); continue; }
+        failNow('drive', img.error); await plateTelemetry(env, 'plate/drive', false, ref + ' ' + photo.file_id + ' ' + img.error); continue;
+      }
+      let pre = (prev && ['pre_only', 'deferred', 'paused'].includes(prev.Outcome) && (prev.Pre_Label === 'TRUE' || prev.Pre_Label === 'FALSE') && !forced) ? { label: prev.Pre_Label === 'TRUE', kind: prev.Pre_Kind } : null;
+      if (!pre) {
+        try { sub.extra++; pre = await platePrefilter(env, img); }
+        catch (e) { failNow('prefilter', 'the pre-filter failed: ' + String((e && e.message) || e).slice(0, 140)); await plateTelemetry(env, 'plate/prefilter', false, ref + ' ' + photo.file_id + ' ' + String((e && e.message) || e)); continue; }
+      }
+      const preFields = { Pre_Label: pre.label ? 'TRUE' : 'FALSE', Pre_Kind: pre.kind };
+      if (!pre.label && !forced) { put(photo, prev, Object.assign(preFields, { Outcome: 'not_plate', Reason: '', Read_At: plateNowIso(), Day: day, Attempts: attempts })); continue; }
+      if (opts.preOnly) { put(photo, prev, Object.assign(preFields, { Outcome: 'pre_only', Reason: '', Read_At: plateNowIso(), Day: day, Attempts: '0' })); continue; }
+      if (spend.used >= spend.cap) { out.capped = true; put(photo, prev, Object.assign(preFields, { Outcome: 'deferred', Reason: 'daily limit of ' + spend.cap + ' paid reads reached; continues tomorrow', Read_At: plateNowIso(), Day: day, Attempts: String(Number((prev && prev.Attempts) || 0)) })); continue; }
+      sub.extra += 2;   // the reader, plus a possible fallback model
+      const rr = await assetReadNameplate(env, { mime: img.mime, image_base64: img.b64 });   // BLIND: no kind is sent, so the prompt carries no "This is a ..." hint
+      const rj = await fiWoReadJson(rr);
+      if (rj && rj.code === AI_CREDIT_CODE) { out.paused = true; put(photo, prev, Object.assign(preFields, { Outcome: 'paused', Reason: 'automatic label reading is paused (AI credit); nothing was saved', Read_At: plateNowIso(), Day: day, Attempts: String(Number((prev && prev.Attempts) || 0)) })); break; }
+      spend.used++;
+      if (!rj || rj.ok !== true) { put(photo, prev, Object.assign(preFields, { Paid: 'TRUE', Day: day })); failNow('read', 'the reader failed: ' + String((rj && (rj.message || rj.error)) || 'no answer').slice(0, 140)); continue; }
+      const j = plateJudge(pre, rj);
+      const detail = JSON.stringify({ pre: { kind: pre.kind }, read: { kind: (rj.equipment && rj.equipment.kind) || (rj.read && rj.read.kind) || '', filter_size: (rj.read && rj.read.filter_size) || '' }, equipment: rj.equipment || null, filter: j.filter || '', via: img.via, drive_mime: img.drive_mime, model_used: rj.model_used || '' }).slice(0, 4000);
+      const base = Object.assign(preFields, { Read_Kind: j.kind || '', Paid: 'TRUE', Detail: detail, Read_At: plateNowIso(), Day: day, Attempts: attempts });
+      if (!j.confident) put(photo, prev, Object.assign(base, { Outcome: 'held', Reason: j.reason, Review_Status: 'open', Review_Kind: 'held' }));
+      else put(photo, prev, Object.assign(base, { Outcome: 'read', Reason: '' }));
+    } catch (e) {
+      if (sheetsQuotaBusyError(e)) { out.errors.push('Google is busy; the rest continues on the next run'); out.more = true; break; }
+      failNow('error', String((e && e.message) || e).slice(0, 160));
+      await plateTelemetry(env, 'plate/photo', false, ref + ' ' + photo.file_id + ' ' + String((e && e.message) || e));
+    } finally { out.photos_done++; }
+  }
+  if (adds.length) await plateAppend(env, PLATE_READS_TAB, PLATE_READS_HEADERS, adds);
+  if (upd.length) await plateUpdate(env, PLATE_READS_TAB, upd);
+  // Phase B: only when nothing of this ref is still waiting (cap, AI pause, a retry, or a photo not reached yet).
+  const reached = new Set(reads.map(r => r.Drive_File_ID)), present = new Set(ctx.photos.map(p => p.file_id));
+  const pending = ctx.photos.some(p => !reached.has(p.file_id)) || reads.some(r => present.has(r.Drive_File_ID) && ['deferred', 'paused', 'pre_only'].includes(r.Outcome) || (r.Outcome === 'retry' && Number(r.Attempts || 0) < PLATE_MAX_ATTEMPTS));
+  out.pending = pending;
+  if (!pending && !opts.preOnly) await plateDecideRef(env, ctx, reads, out);
+  out.failed_count = reads.filter(r => r.Outcome === 'failed').length;
+  return out;
+}
+// Phase B for one ref: unit, filter, save through assetSave, replacement flag, missing plates. Writes the Plate_Reads outcomes in one batch.
+async function plateDecideRef(env, ctx, reads, out) {
+  const todo = reads.filter(r => r.Outcome === 'read');
+  const doneKinds = reads.filter(r => ['saved', 'corrected', 'already'].includes(r.Outcome)).map(r => r.Read_Kind);
+  const photoExpect = new Map(ctx.photos.map(p => [p.file_id, p.expect || null]));
+  const { decisions, missing } = plateDecide(todo.map(r => ({ id: r.ID, kind: r.Read_Kind, expect: photoExpect.get(r.Drive_File_ID) })), ctx.expected, doneKinds);
+  const units = await fetchTab(env, 'Units');
+  const upd = [];
+  const set = (r, fields) => { upd.push({ id: r.ID, fields }); Object.assign(r, fields); };
+  const savedAt = new Map();   // "prop|unit" -> kinds saved now (for Plate_Missing)
+  const sub = out.sub || plateBudget();
+  for (const r of todo) {
+    if (upd.length && !sub.fits(PLATE_SAVE_COST)) { out.more = true; break; }   // the rest are filed on the next call (decisions are re-made the same way)
+    const d = decisions.get(r.ID) || { outcome: 'saved' };
+    const u = plateResolveUnit(ctx.property_id, ctx.unit_id, units);
+    if (u.held) { set(r, { Outcome: 'held', Reason: 'which_unit', Review_Status: 'open', Review_Kind: 'held', Kind_Corrected_From: d.corrected_from || '' }); continue; }
+    const det = plateJsonCell(r.Detail, {});
+    try {
+      const res = r.Read_Kind === 'hvac_filter' ? await plateApplyFilter(env, ctx, u.unit_id, det.filter) : await plateSaveAsset(env, ctx, u.unit_id, r, det, d);
+      const fields = { Outcome: res.outcome, Reason: res.reason || '', Asset_ID: res.asset_id || '', Kind_Corrected_From: res.outcome === 'corrected' ? (d.corrected_from || '') : '', Unit_ID: u.unit_id };
+      if (res.outcome === 'held') Object.assign(fields, { Review_Status: 'open', Review_Kind: 'held' });
+      if (res.replaces && res.replaces.length) Object.assign(fields, { Replaces_Asset_IDs: res.replaces.join(','), Review_Status: 'open', Review_Kind: 'replacement' });
+      set(r, fields);
+      if (['saved', 'corrected', 'already'].includes(res.outcome)) { const k = ctx.property_id + '|' + u.unit_id; (savedAt.get(k) || savedAt.set(k, []).get(k)).push(r.Read_Kind); }
+    } catch (e) {
+      const a = String(Number(r.Attempts || 0) + 1);
+      set(r, { Outcome: Number(a) >= PLATE_MAX_ATTEMPTS ? 'failed' : 'read', Reason: 'save failed: ' + String((e && e.message) || e).slice(0, 160), Attempts: a });
+      out.errors.push((r.File_Name || r.Drive_File_ID) + ': save failed: ' + String((e && e.message) || e).slice(0, 120));
+      await plateTelemetry(env, 'plate/save', false, ctx.ref + ' ' + r.Drive_File_ID + ' ' + String((e && e.message) || e));
+    }
+  }
+  if (upd.length) await plateUpdate(env, PLATE_READS_TAB, upd);
+  if (reads.some(r => r.Outcome === 'read')) { out.pending = true; return; }   // a save failed and will be retried: missing plates wait too
+  // A slot whose photo was found but held (live WO-1308, Dec 21: the filter size was read, held because no furnace is on file) is not "no photo
+  // found": it is on the held list instead.
+  const heldKinds = reads.filter(r => r.Outcome === 'held').flatMap(r => [r.Read_Kind, r.Pre_Kind]).filter(Boolean);
+  await plateMissingSync(env, ctx, missing.filter(e => !e.kinds.some(k => heldKinds.includes(k))), savedAt, units);
+}
+// One reading -> assetSave (internal). 409 duplicate = "already on file" + Last_Seen stamp on the existing row. -> {outcome, asset_id, reason, replaces}
+async function plateSaveAsset(env, ctx, unitId, r, det, d) {
+  const eq = det.equipment;
+  if (!eq) return { outcome: 'held', reason: 'unreadable' };
+  const existing = (await assetRows(env)).filter(a => a.Active !== 'FALSE' && String(a.Property_ID) === String(ctx.property_id) && String(a.Unit_ID || '') === String(unitId || '') && a.Kind === eq.kind);
+  const extra = { Photo_Drive_File_ID: r.Drive_File_ID, Read_Confidence: 'pre=' + (det.pre && det.pre.kind) + ' read=' + eq.kind + (eq.model ? ' model' : '') + (eq.serial ? ' serial' : ''), Kind_Corrected_From: d.outcome === 'corrected' ? (d.corrected_from || '') : '' };
+  if (ctx.kind === 'wo') extra.Source_WO_ID = ctx.ref; else extra.Source_Inspection_ID = ctx.inspection_id;
+  const sr = await assetSave(env, { equipment: eq, property_id: ctx.property_id, unit_id: unitId }, { source: ctx.source, confirmed_by: 'auto-check', extra });
+  const sj = await fiWoReadJson(sr);
+  if (sj && sj.error === 'duplicate' && sj.duplicate_of) {
+    await updateRowVerified(env, ASSET_TAB, sj.duplicate_of.id, { Last_Seen_At: plateNowIso(), Last_Seen_WO_ID: ctx.ref });
+    return { outcome: 'already', asset_id: String(sj.duplicate_of.id), reason: sj.duplicate_of.reason === 'same_brand_model' ? 'same model already on file (no serial to tell two apart)' : 'same serial already on file' };
+  }
+  if (!sj || sj.ok !== true) throw new Error((sj && (sj.message || sj.error)) || 'the registry did not accept the row');
+  const replaces = existing.filter(a => String(a.ID) !== String(sj.id)).map(a => String(a.ID));
+  return { outcome: d.outcome === 'corrected' ? 'corrected' : 'saved', asset_id: String(sj.id), replaces };
+}
+// A filter reading fills Filter_Size on the unit's ONE active HVAC row when that cell is blank. None, several, or a different size already there = held.
+async function plateApplyFilter(env, ctx, unitId, size) {
+  size = fiStr(size, 60).trim();
+  if (!size) return { outcome: 'held', reason: 'no_filter_size' };
+  const hv = (await assetRows(env)).filter(a => a.Active !== 'FALSE' && String(a.Property_ID) === String(ctx.property_id) && String(a.Unit_ID || '') === String(unitId || '') && PLATE_HVAC_KINDS.includes(a.Kind));
+  if (hv.length !== 1) return { outcome: 'held', reason: hv.length ? 'several_hvac_rows' : 'no_hvac_row' };
+  const row = hv[0], have = String(row.Filter_Size || '').trim();
+  const norm = s => String(s).toLowerCase().replace(/[^0-9x.]/g, '');
+  if (have && norm(have) !== norm(size)) return { outcome: 'held', reason: 'filter_size_differs', asset_id: String(row.ID) };
+  const fields = { Last_Seen_At: plateNowIso(), Last_Seen_WO_ID: ctx.ref };
+  if (!have) fields.Filter_Size = size;
+  await updateRowVerified(env, ASSET_TAB, row.ID, fields);
+  return { outcome: have ? 'already' : 'saved', asset_id: String(row.ID), reason: have ? 'filter size already on file' : 'filter size added to ' + plateKindLabel(row.Kind) };
+}
+// Missing expected plates persist per unit (Plate_Missing) until a later reading fills them or Brett dismisses them; open rows a new save covers are closed.
+async function plateMissingSync(env, ctx, missing, savedAt, units) {
+  const all = await plateRows(env, PLATE_MISSING_TAB), now = plateNowIso();
+  const u = plateResolveUnit(ctx.property_id, ctx.unit_id, units), unitId = u.held ? '' : u.unit_id;
+  const adds = [], upd = [];
+  for (const [k, kinds] of savedAt) {
+    const [pid, uid] = k.split('|');
+    for (const m of all) if (m.Status === 'open' && m.Active !== 'FALSE' && String(m.Property_ID) === pid && String(m.Unit_ID || '') === uid && String(m.Kinds || '').split('/').some(x => kinds.includes(x))) upd.push({ id: m.ID, fields: { Status: 'filled', Closed_At: now, Note: 'filled by ' + ctx.ref } });
+  }
+  for (const e of missing) {
+    const kinds = e.kinds.join('/');
+    if (all.some(m => m.Status === 'open' && m.Active !== 'FALSE' && String(m.Property_ID) === String(ctx.property_id) && String(m.Unit_ID || '') === String(unitId) && m.Kinds === kinds)) continue;
+    adds.push({ ID: plateId('PM'), Property_ID: ctx.property_id, Unit_ID: unitId, Kinds: kinds, Label: e.label, Source_Ref: ctx.ref, Created_At: now, Status: 'open', Note: u.held ? 'unit unknown (the job had no unit)' : '' });
+  }
+  if (adds.length) await plateAppend(env, PLATE_MISSING_TAB, PLATE_MISSING_HEADERS, adds);
+  if (upd.length) await plateUpdate(env, PLATE_MISSING_TAB, upd);
+}
+// Lease on the queue row (creates the row for a button run on a WO that never reached Complete, so a cap-deferred remainder still finishes by itself).
+async function plateTakeLease(env, ref) {
+  let q = (await plateRows(env, PLATE_QUEUE_TAB)).find(r => String(r.WO_ID) === ref);
+  const now = Date.now();
+  if (q && Date.parse(q.Lease_Until || '') > now) return { busy: true, row: q };
+  const lease = new Date(now + PLATE_LEASE_MS).toISOString();
+  if (!q) { const nid = plateId('PQ'); q = (await plateAppend(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS, [{ ID: nid, WO_ID: ref, Queued_At: plateNowIso(), Status: 'queued', Attempts: '0', Lease_Until: lease }])).find(r => String(r.ID) === nid); }
+  else await plateUpdate(env, PLATE_QUEUE_TAB, [{ id: q.ID, fields: { Lease_Until: lease } }]);
+  return { busy: false, row: q };
+}
+// After a run: the queue row is done ONLY when every photo has an outcome. Errors count an attempt (3 = failed, shown); the cap and an AI pause do not.
+async function plateCloseRun(env, qrow, res) {
+  const fields = { Lease_Until: '', Last_Run_At: plateNowIso() };
+  const s = plateSummaryLine(res);
+  fields.Summary = s.slice(0, 300);
+  const errs = res.errors || [];
+  if (res.unlinked) Object.assign(fields, { Status: 'done', Done_At: plateNowIso(), Last_Error: '' });
+  else if (!res.pending && !res.more && !errs.length) Object.assign(fields, res.failed_count ? { Status: 'failed', Done_At: plateNowIso(), Last_Error: res.failed_count + ' photo(s) could not be read after ' + PLATE_MAX_ATTEMPTS + ' tries (listed on the job)' } : { Status: 'done', Done_At: plateNowIso(), Last_Error: '' });
+  else if (errs.length && !res.more && !res.capped && !res.paused) {
+    const a = Number(qrow.Attempts || 0) + 1;
+    Object.assign(fields, { Attempts: String(a), Last_Error: errs.join(' | ').slice(0, 300), Status: a >= PLATE_MAX_ATTEMPTS ? 'failed' : 'queued' });
+  } else Object.assign(fields, { Status: 'queued', Last_Error: res.capped ? 'daily limit reached; continues tomorrow' : res.paused ? 'AI reading paused; continues when it is back' : (errs.join(' | ').slice(0, 300)) });
+  await plateUpdate(env, PLATE_QUEUE_TAB, [{ id: qrow.ID, fields }]);
+  return fields.Status;
+}
+function plateSummaryLine(res) {
+  const bits = [];
+  if (res.photos_done) bits.push(res.photos_done + ' photo(s) looked at');
+  if (res.capped) bits.push('daily limit reached');
+  if (res.paused) bits.push('AI paused');
+  if (res.more) bits.push('more to go');
+  if (res.errors && res.errors.length) bits.push(res.errors.length + ' problem(s)');
+  return bits.join(', ') || 'nothing new';
+}
+async function plateSpend(env, cfg) {
+  const c = plateCfg(cfg), day = assetEasternToday();
+  return { used: platePaidToday(await plateRows(env, PLATE_READS_TAB), day), cap: c.cap, day, cap_bad: c.cap_bad };
+}
+// POST /plates/read {wo_id | ref, file_ids?: [Drive ids to force through the reader, e.g. a photo the pre-filter dropped]}
+async function plateReadRoute(env, body, viaTest) {
+  body = body || {};
+  const ref = String(body.ref || body.wo_id || '').trim();
+  if (!ref) return fiErr(400, 'bad_request', 'wo_id is required.');
+  const sub = plateBudget();   // counts from the very start of the request
+  if (viaTest && !/^FI:TEST-/.test(ref) && !(await isTestWO(env, ref))) return fiErr(403, 'test_only', 'The staging test token may only read plates on a TEST- work order.');
+  await plateEnsure(env);
+  const cfg = await fetchConfig(env), spend = await plateSpend(env, cfg);
+  const lease = await plateTakeLease(env, ref);
+  if (lease.busy) return json({ ok: true, busy: true, message: 'Plates on this job are being read right now (started by the scheduler or another tap). Open it again in a minute.', result: await plateResult(env, ref) });
+  let res;
+  try { res = await plateRunRef(env, ref, { cfg, spend, sub, force: new Set((Array.isArray(body.file_ids) ? body.file_ids : []).map(String)) }); }
+  catch (e) { await plateCloseRun(env, lease.row, { errors: [String((e && e.message) || e).slice(0, 200)], pending: true }); throw e; }
+  const qs = await plateCloseRun(env, lease.row, res);
+  await plateTelemetry(env, '/plates/read', !res.errors.length, ref + ' ' + plateSummaryLine(res) + ' paid_today=' + spend.used + '/' + spend.cap);
+  return json({ ok: true, ref: res.ref, more: res.more, paused: res.paused, capped: res.capped, queue_status: qs, errors: res.errors, messages: res.messages,
+    message: res.paused ? 'Automatic label reading is paused (AI credit). Nothing more was saved; it continues by itself when AI is back.' : res.capped ? 'Daily limit of ' + spend.cap + ' paid reads reached. The rest continues tomorrow by itself.' : res.more ? 'Part done; reading the next photos.' : '',
+    spend: { used: spend.used, cap: spend.cap }, result: await plateResult(env, res.ref) });
+}
+// GET /plates/wo?wo_id=  The result list, from the sheet only (no AI). Every photo is in exactly one group.
+async function plateResult(env, ref) {
+  const [reads, miss, q] = await Promise.all([plateRows(env, PLATE_READS_TAB), plateRows(env, PLATE_MISSING_TAB), plateRows(env, PLATE_QUEUE_TAB)]);
+  const mine = reads.filter(r => r.Ref === ref && r.Active !== 'FALSE');
+  const one = r => { const d = plateJsonCell(r.Detail, {}), eq = d.equipment || {}; return { read_id: r.ID, file_id: r.Drive_File_ID, name: r.File_Name, folder: r.Folder, outcome: r.Outcome, reason: r.Reason, kind: r.Read_Kind, kind_label: r.Read_Kind ? plateKindLabel(r.Read_Kind) : '', pre_kind: r.Pre_Kind, pre_kind_label: r.Pre_Kind ? plateKindLabel(r.Pre_Kind) : '', brand: eq.brand || '', model: eq.model || '', serial: eq.serial || '', filter: d.filter || '', asset_id: r.Asset_ID, corrected_from: r.Kind_Corrected_From, corrected_from_label: r.Kind_Corrected_From ? r.Kind_Corrected_From.split(/[\/, ]+/).filter(Boolean).map(plateKindLabel).join(' or ') : '', replaces: r.Replaces_Asset_IDs, review: r.Review_Status, via: d.via || '' }; };
+  const groups = { saved: [], corrected: [], already: [], held: [], not_plate: [], pending: [], failed: [] };
+  for (const r of mine) {
+    const o = r.Outcome;
+    if (o === 'saved') groups.saved.push(one(r)); else if (o === 'corrected') groups.corrected.push(one(r)); else if (o === 'already') groups.already.push(one(r));
+    else if (o === 'held' || o === 'cant_read' || o === 'dismissed') groups.held.push(one(r)); else if (o === 'not_plate' || o === 'not_image') groups.not_plate.push(one(r));
+    else if (o === 'failed') groups.failed.push(one(r)); else groups.pending.push(one(r));
+  }
+  const qr = q.find(r => String(r.WO_ID) === ref) || null;
+  const missing = miss.filter(m => m.Source_Ref === ref && m.Status === 'open' && m.Active !== 'FALSE').map(m => ({ id: m.ID, label: m.Label, kinds: m.Kinds }));
+  return { ref, total: mine.length, groups, missing, queue: qr ? { status: qr.Status, attempts: qr.Attempts, last_error: qr.Last_Error, summary: qr.Summary, last_run_at: qr.Last_Run_At, queued_at: qr.Queued_At } : null };
+}
+async function plateWoRoute(env, url) {
+  const ref = String(url.searchParams.get('wo_id') || url.searchParams.get('ref') || '').trim();
+  if (!ref) return fiErr(400, 'bad_request', 'wo_id is required.');
+  const cfg = await fetchConfig(env), spend = await plateSpend(env, cfg);
+  return json({ ok: true, result: await plateResult(env, ref), spend: { used: spend.used, cap: spend.cap } });
+}
+// POST /plates/drain  (scheduler job plate_read_drain, also callable by hand). One budgeted slice over the queue, oldest first.
+async function plateDrain(env, body, viaTest) {
+  body = body || {};
+  const t0 = Date.now(), sub = plateBudget();
+  const cfg = await fetchConfig(env), c = plateCfg(cfg);
+  if (!c.auto && body.force !== true) return json({ ok: true, skipped: 'off (Config plate_read_auto = FALSE)', processed: [] });
+  await plateEnsure(env);
+  const newly = await plateSweepCompleted(env, cfg);   // completed jobs not yet queued (see above)
+  const spend = await plateSpend(env, cfg);
+  const warnings = spend.cap_bad ? ['Config plate_read_daily_cap "' + spend.cap_bad + '" is not a number; using ' + PLATE_CAP_DEFAULT + '.'] : [];
+  const q = (await plateRows(env, PLATE_QUEUE_TAB)).filter(r => r.Status === 'queued' && r.Active !== 'FALSE').sort((a, b) => String(a.Queued_At).localeCompare(String(b.Queued_At)));
+  const processed = [], errors = [];
+  let photos = 0;
+  for (const row of q) {
+    if (Date.now() - t0 > PLATE_BUDGET_MS || photos >= PLATE_PHOTOS_PER_CALL || !sub.fits(PLATE_PHOTO_COST)) break;
+    if (viaTest && !/^FI:TEST-/.test(row.WO_ID) && !(await isTestWO(env, row.WO_ID))) continue;
+    if (Date.parse(row.Lease_Until || '') > Date.now()) continue;
+    const lease = await plateTakeLease(env, String(row.WO_ID));
+    if (lease.busy) continue;
+    let res;
+    try { res = await plateRunRef(env, String(row.WO_ID), { cfg, spend, sub, maxPhotos: PLATE_PHOTOS_PER_CALL - photos, budgetMs: PLATE_BUDGET_MS - (Date.now() - t0) }); }
+    catch (e) { res = { ref: row.WO_ID, errors: [String((e && e.message) || e).slice(0, 200)], pending: true, photos_done: 0 }; if (sheetsQuotaBusyError(e)) { errors.push('Google busy'); } }
+    photos += res.photos_done || 0;
+    let st = '';
+    try { st = await plateCloseRun(env, lease.row, res); } catch (e) { errors.push(row.WO_ID + ': queue row not updated: ' + String((e && e.message) || e).slice(0, 120)); }
+    processed.push({ ref: row.WO_ID, status: st, summary: plateSummaryLine(res), errors: res.errors });
+    if (st === 'failed') errors.push(row.WO_ID + ' failed after ' + PLATE_MAX_ATTEMPTS + ' tries: ' + res.errors.join(' | ').slice(0, 160));
+    if (res.paused || res.capped) break;   // nothing more can be paid for in this slice
+  }
+  await plateTelemetry(env, '/plates/drain', !errors.length, 'newly_queued=' + newly + ' queued=' + q.length + ' processed=' + processed.length + ' photos=' + photos + ' paid_today=' + spend.used + '/' + spend.cap);
+  return json({ ok: errors.length === 0, newly_queued: newly, queued: q.length, processed, photos, spend: { used: spend.used, cap: spend.cap }, warnings, errors }, errors.length ? 500 : 200);
+}
+// The scheduler's half of "the first time a WO reaches Complete it is queued": every drain tick queues each WO that is Complete or later, finished on or
+// after Config plate_read_since (default PLATE_SINCE_DEFAULT; older jobs are the backfill's), and has no queue row yet. One row per WO, ever.
+// Why here and not in the status save (decided Dec 21 2026 in review): a hook in updateWOFields added ~8-10 outbound calls to every Complete save,
+// including the vendor-bill and invoice paths that already sit near Cloudflare's per-request limit. Cost here: one cached Work_Orders read per tick.
+const PLATE_SINCE_DEFAULT = '2026-12-21';
+const PLATE_SWEEP_MAX = 25;
+async function plateSweepCompleted(env, cfg) {
+  const since = /^\d{4}-\d{2}-\d{2}$/.test(String((cfg && cfg.plate_read_since) || '').trim()) ? String(cfg.plate_read_since).trim() : PLATE_SINCE_DEFAULT;
+  const [wos, q] = await Promise.all([fetchTab(env, 'Work_Orders'), plateRows(env, PLATE_QUEUE_TAB)]);
+  const have = new Set(q.map(r => String(r.WO_ID)));
+  const fresh = wos.filter(w => w.ID && WOStatus.inSet('DONE_THROUGH_PAID', w.Status) && String(w.Completed_Date || '').slice(0, 10) >= since && !have.has(String(w.ID)))
+    .sort((a, b) => String(a.Completed_Date).localeCompare(String(b.Completed_Date))).slice(0, PLATE_SWEEP_MAX);
+  if (!fresh.length) return 0;
+  await plateAppend(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS, fresh.map((w, i) => ({ ID: plateId('PQ'), WO_ID: String(w.ID), Queued_At: new Date(Date.now() + i).toISOString(), Status: 'queued', Attempts: '0' })));
+  return fresh.length;
+}
+async function schedRunPlateDrain(env) {
+  const errors = [];
+  const r = await schedStep('plate_read_drain', () => plateDrain(env, {}), errors);
+  return { ok: !errors.length, errors, detail: r ? { queued: r.queued, processed: (r.processed || []).length, photos: r.photos, spend: r.spend } : null };
+}
+// ── Review screen (Hub, Replacement Outlook page): held items, replacement yes/no, auto-corrections (30 days), missing plates, recent auto-saves (undo) ──
+async function plateReview(env) {
+  await plateEnsure(env);
+  const [reads, miss, props, units, assets] = await Promise.all([plateRows(env, PLATE_READS_TAB), plateRows(env, PLATE_MISSING_TAB), fetchTab(env, 'Properties'), fetchTab(env, 'Units'), assetRows(env)]);
+  const pBy = new Map(props.map(p => [String(p.ID), p])), uBy = new Map(units.map(u => [String(u.ID), u])), aBy = new Map(assets.map(a => [String(a.ID), a]));
+  const place = (pid, uid) => { const p = pBy.get(String(pid)), u = uid ? uBy.get(String(uid)) : null; return (p ? (p.Address || 'Property ' + p.ID) : 'Property ' + pid) + (u ? ' · ' + (u.Unit_Label || 'Unit ' + u.ID) : ''); };
+  const unitsOf = pid => units.filter(u => String(u.Property_ID) === String(pid) && u.Active !== 'FALSE').map(u => ({ id: String(u.ID), label: u.Unit_Label || 'Unit ' + u.ID }));
+  const card = r => { const d = plateJsonCell(r.Detail, {}), eq = d.equipment || {}; return { read_id: r.ID, ref: r.Ref, file_id: r.Drive_File_ID, name: r.File_Name, place: place(r.Property_ID, r.Unit_ID), property_id: r.Property_ID, unit_id: r.Unit_ID, units: unitsOf(r.Property_ID), reason: r.Reason, pre_kind: r.Pre_Kind, kind: r.Read_Kind, kind_label: plateKindLabel(r.Read_Kind), corrected_from: r.Kind_Corrected_From, corrected_from_label: r.Kind_Corrected_From ? r.Kind_Corrected_From.split(/[\/, ]+/).filter(Boolean).map(plateKindLabel).join(' or ') : '', brand: eq.brand || '', model: eq.model || '', serial: eq.serial || '', year: eq.year || '', filter: d.filter || '', asset_id: r.Asset_ID, read_at: r.Read_At }; };
+  const live = reads.filter(r => r.Active !== 'FALSE');
+  const held = live.filter(r => r.Review_Status === 'open' && (r.Outcome === 'held' || r.Outcome === 'cant_read')).map(card);
+  const replacements = live.filter(r => r.Review_Status === 'open' && r.Review_Kind === 'replacement').map(r => Object.assign(card(r), { old: String(r.Replaces_Asset_IDs || '').split(',').filter(Boolean).map(id => { const a = aBy.get(id); return a ? { id, brand: a.Brand || '', model: a.Model || '', serial_last4: String(a.Serial || '').slice(-4), active: a.Active !== 'FALSE' } : { id, missing: true }; }) }));
+  const since = Date.now() - 30 * 86400000;
+  const corrections = live.filter(r => r.Outcome === 'corrected' && Date.parse(r.Read_At || '') >= since).map(card);
+  const autoSaved = assets.filter(a => a.Active !== 'FALSE' && (a.Source === 'wo_photo_ocr' || a.Source === 'inspection_ocr')).sort((a, b) => String(b.Created_At).localeCompare(String(a.Created_At))).slice(0, 100)
+    .map(a => ({ asset_id: String(a.ID), place: place(a.Property_ID, a.Unit_ID), kind_label: plateKindLabel(a.Kind), brand: a.Brand || '', model: a.Model || '', serial_last4: String(a.Serial || '').slice(-4), ref: a.Source_WO_ID || (a.Source_Inspection_ID ? 'FI:' + a.Source_Inspection_ID : ''), corrected_from: a.Kind_Corrected_From || '', photo: a.Photo_Drive_File_ID || '', created_at: a.Created_At }));
+  const missing = miss.filter(m => m.Status === 'open' && m.Active !== 'FALSE').map(m => ({ id: m.ID, place: place(m.Property_ID, m.Unit_ID), label: m.Label, ref: m.Source_Ref, note: m.Note, created_at: m.Created_At }));
+  const kinds = Object.keys(FI_EQUIP_KINDS).map(k => ({ kind: k, label: FI_EQUIP_KINDS[k].label })).concat([{ kind: 'hvac_filter', label: 'HVAC filter (size only)' }]);
+  return json({ ok: true, held, replacements, corrections, missing, auto_saved: autoSaved, kinds });
+}
+function plateReviewRow(reads, id) { const r = reads.find(x => String(x.ID) === String(id) && x.Active !== 'FALSE'); return r || null; }
+// POST /plates/review/save: Brett's fix of a held reading (kind / unit / fields), saved through assetSave with Confirmed_By admin.
+async function plateReviewSave(env, body) {
+  body = body || {};
+  const reads = await plateRows(env, PLATE_READS_TAB), r = plateReviewRow(reads, body.read_id);
+  if (!r) return fiErr(404, 'not_found', 'That reading was not found.');
+  const kind = String(body.kind || '').trim();
+  const ctx = { ref: r.Ref, kind: r.Inspection_ID ? 'fi' : 'wo', inspection_id: r.Inspection_ID, property_id: r.Property_ID, unit_id: String(body.unit_id == null ? r.Unit_ID : body.unit_id).trim(), source: r.Inspection_ID ? 'inspection_ocr' : 'wo_photo_ocr' };
+  const units = await fetchTab(env, 'Units'), u = plateResolveUnit(ctx.property_id, ctx.unit_id, units);
+  if (u.held) return fiErr(400, 'which_unit', 'Pick the unit first: this property has more than one.');
+  if (ctx.unit_id && !units.some(x => String(x.ID) === ctx.unit_id && String(x.Property_ID) === String(ctx.property_id))) return fiErr(400, 'unit_property_mismatch', 'That unit is not on this property. Nothing was saved.');
+  let res;
+  if (kind === 'hvac_filter') res = await plateApplyFilter(env, ctx, u.unit_id, body.filter_size);
+  else {
+    if (!FI_EQUIP_KINDS[kind]) return fiErr(400, 'bad_kind', 'Pick what the plate belongs to.');
+    const eq = fiNormalizeEquipment({ kind, brand: body.brand, model: body.model, serial: body.serial, year: body.year });
+    if (!eq) return fiErr(400, 'empty', 'Fill in at least a brand, model or serial.');
+    const sr = await assetSave(env, { equipment: eq, property_id: ctx.property_id, unit_id: u.unit_id }, { source: ctx.source, confirmed_by: 'admin', extra: Object.assign({ Photo_Drive_File_ID: r.Drive_File_ID, Read_Confidence: 'fixed by Brett', Kind_Corrected_From: '' }, ctx.kind === 'wo' ? { Source_WO_ID: ctx.ref } : { Source_Inspection_ID: ctx.inspection_id }) });
+    const sj = await fiWoReadJson(sr);
+    if (sj && sj.error === 'duplicate') res = { outcome: 'already', asset_id: String(sj.duplicate_of.id), reason: 'already on file' };
+    else if (!sj || sj.ok !== true) return fiErr(sr.status || 502, (sj && sj.error) || 'not_saved', (sj && sj.message) || 'Not saved.');
+    else res = { outcome: 'saved', asset_id: String(sj.id) };
+  }
+  if (res.outcome === 'held') return fiErr(409, res.reason, res.reason === 'no_hvac_row' ? 'This unit has no furnace, heat pump or A/C on file yet. Save that plate first, then the filter size.' : res.reason === 'several_hvac_rows' ? 'This unit has more than one HVAC system on file; the filter size cannot be placed automatically.' : res.reason === 'filter_size_differs' ? 'A different filter size is already on file for this unit; nothing was changed.' : 'Not saved: ' + res.reason);
+  await plateUpdate(env, PLATE_READS_TAB, [{ id: r.ID, fields: { Outcome: res.outcome, Asset_ID: res.asset_id || '', Read_Kind: kind, Unit_ID: u.unit_id, Review_Status: 'fixed', Reviewed_At: plateNowIso(), Reason: res.reason || r.Reason } }]);
+  await plateTelemetry(env, '/plates/review/save', true, r.ID + ' -> ' + res.outcome + ' asset=' + (res.asset_id || ''));
+  return json({ ok: true, outcome: res.outcome, asset_id: res.asset_id });
+}
+async function plateReviewDismiss(env, body) {
+  const reads = await plateRows(env, PLATE_READS_TAB), r = plateReviewRow(reads, body && body.read_id);
+  if (!r) return fiErr(404, 'not_found', 'That reading was not found.');
+  await plateUpdate(env, PLATE_READS_TAB, [{ id: r.ID, fields: { Review_Status: 'dismissed', Reviewed_At: plateNowIso(), Review_Note: fiStr(body.note, 200), Outcome: r.Outcome === 'held' ? 'dismissed' : r.Outcome } }]);
+  await plateTelemetry(env, '/plates/review/dismiss', true, r.ID);
+  return json({ ok: true });
+}
+// POST /plates/review/replacement {read_id, answer}. "yes" marks the OLD row(s) replaced (Active FALSE, reason kept, never deleted). Brett's explicit tap.
+async function plateReviewReplacement(env, body) {
+  body = body || {};
+  const reads = await plateRows(env, PLATE_READS_TAB), r = plateReviewRow(reads, body.read_id);
+  if (!r || r.Review_Kind !== 'replacement') return fiErr(404, 'not_found', 'That replacement question was not found.');
+  const answer = String(body.answer || '');
+  if (answer !== 'yes' && answer !== 'no') return fiErr(400, 'bad_answer', 'Answer yes or no.');
+  const done = [];
+  if (answer === 'yes') for (const id of String(r.Replaces_Asset_IDs || '').split(',').filter(Boolean)) {
+    await updateRowVerified(env, ASSET_TAB, id, { Active: 'FALSE', Deactivated_At: plateNowIso(), Deactivated_Reason: ('replaced by asset ' + r.Asset_ID + ' (plate photo ' + r.Ref + ')').slice(0, 200) });
+    done.push(id);
+  }
+  await plateUpdate(env, PLATE_READS_TAB, [{ id: r.ID, fields: { Review_Status: answer === 'yes' ? 'replaced' : 'kept_both', Reviewed_At: plateNowIso() } }]);
+  await plateTelemetry(env, '/plates/review/replacement', true, r.ID + ' ' + answer + ' old=' + done.join(','));
+  return json({ ok: true, answer, deactivated: done });
+}
+async function plateMissingDismiss(env, body) {
+  const m = (await plateRows(env, PLATE_MISSING_TAB)).find(x => String(x.ID) === String(body && body.id) && x.Status === 'open');
+  if (!m) return fiErr(404, 'not_found', 'That missing plate is not open.');
+  await plateUpdate(env, PLATE_MISSING_TAB, [{ id: m.ID, fields: { Status: 'dismissed', Closed_At: plateNowIso(), Note: fiStr(body.note, 200) || 'dismissed by Brett' } }]);
+  return json({ ok: true });
+}
+// POST /plates/asset/deactivate {asset_id, reason}: undo of an AUTO-saved row (Source wo_photo_ocr / inspection_ocr). Never deleted; telemetry is the audit trail.
+async function plateAssetDeactivate(env, body) {
+  body = body || {};
+  const reason = fiStr(body.reason, 200).trim();
+  if (!reason) return fiErr(400, 'reason_required', 'Say why (for example "wrong appliance").');
+  const a = (await assetRows(env)).find(x => String(x.ID) === String(body.asset_id));
+  if (!a) return fiErr(404, 'not_found', 'No registry row with that id.');
+  if (a.Source !== 'wo_photo_ocr' && a.Source !== 'inspection_ocr') return fiErr(400, 'not_auto', 'Only rows saved from plate photos can be undone here.');
+  if (a.Active === 'FALSE') return json({ ok: true, already: true });
+  await updateRowVerified(env, ASSET_TAB, a.ID, { Active: 'FALSE', Deactivated_At: plateNowIso(), Deactivated_Reason: 'undo by Brett: ' + reason });
+  await plateTelemetry(env, '/plates/asset/deactivate', true, 'asset ' + a.ID + ' deactivated: ' + reason);
+  return json({ ok: true });
+}
+// GET /plates/decisions  Yes/no items waiting on Brett, in Decision-Inbox words, for a SESSION to file (the Hub has no Decision Inbox write access,
+// same as idea_mint): replacements, a batch card for held plates, the weekly auto-correction digest (first 30 days after plate_read_started), drain failures.
+async function plateDecisions(env) {
+  const [reads, q] = await Promise.all([plateRows(env, PLATE_READS_TAB), plateRows(env, PLATE_QUEUE_TAB)]);
+  const live = reads.filter(r => r.Active !== 'FALSE');
+  const cards = [];
+  for (const r of live.filter(x => x.Review_Status === 'open' && x.Review_Kind === 'replacement')) cards.push({ key: 'plate-replace:' + r.ID, title: 'Possible replacement at ' + r.Ref, why: 'A new ' + plateKindLabel(r.Read_Kind) + ' plate (asset ' + r.Asset_ID + ') was saved where asset ' + r.Replaces_Asset_IDs + ' is still active. Mark the old one replaced? Yes / No (both are real, e.g. a second fridge).', answer_route: 'POST /plates/review/replacement {read_id:"' + r.ID + '", answer:"yes"|"no"}' });
+  const held = live.filter(x => x.Review_Status === 'open' && (x.Outcome === 'held' || x.Outcome === 'cant_read'));
+  if (held.length) cards.push({ key: 'plate-held:' + assetEasternToday(), title: held.length + ' plate photo' + (held.length === 1 ? '' : 's') + ' to review', why: 'Readings the system was not sure about (unclear plate, the two readers disagreed, or which unit). Fix or dismiss them on the Replacement Outlook page, "Plates to review".', refs: [...new Set(held.map(h => h.Ref))].slice(0, 20) });
+  const since = Date.now() - 7 * 86400000, corr = live.filter(x => x.Outcome === 'corrected' && Date.parse(x.Read_At || '') >= since);
+  if (corr.length) cards.push({ key: 'plate-corrections:' + assetEasternToday(), title: corr.length + ' wrong-slot plate' + (corr.length === 1 ? ' was' : 's were') + ' filed under another appliance this week', why: corr.map(c => c.Ref + ': ' + plateKindLabel(c.Read_Kind) + ' (expected ' + c.Kind_Corrected_From + ') https://drive.google.com/file/d/' + c.Drive_File_ID + '/view').join(' | ').slice(0, 1500), weekly_digest: true });
+  const failed = q.filter(r => r.Status === 'failed' && r.Active !== 'FALSE');
+  if (failed.length) cards.push({ key: 'plate-failed:' + assetEasternToday(), title: failed.length + ' job' + (failed.length === 1 ? '' : 's') + ' could not be read for plates', why: failed.map(f => f.WO_ID + ': ' + String(f.Last_Error || '').slice(0, 120)).join(' | ').slice(0, 1500) });
+  return json({ ok: true, cards });
+}
+// POST /plates/backfill {mode:'preview'|'apply', days:120}. Preview runs only the CHEAP pre-filter (budgeted, resumable: press again until done) and
+// returns photo count, plate-candidate count and the estimated paid cost. Apply needs confirm:true and only queues the jobs (the daily cap still governs spend).
+async function plateBackfill(env, body) {
+  body = body || {};
+  const days = Math.max(1, Math.min(365, parseInt(body.days, 10) || 120));
+  const mode = body.mode === 'apply' ? 'apply' : 'preview';
+  await plateEnsure(env);
+  const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  const wos = (await fetchTab(env, 'Work_Orders')).filter(w => WOStatus.inSet('DONE_THROUGH_PAID', w.Status) && String(w.Completed_Date || w.Created_Date || '').slice(0, 10) >= since);
+  const ids = new Set(wos.map(w => String(w.ID)));
+  const atts = (await fetchTab(env, 'Attachments')).filter(a => ids.has(String(a.WO_ID)) && a.Active !== 'FALSE' && a.Drive_File_ID && plateLooksImage(a.Mime_Type, a.File_Name) !== false);
+  let reads = await plateRows(env, PLATE_READS_TAB);
+  if (mode === 'apply') {
+    if (body.confirm !== true) return fiErr(400, 'confirm_required', 'Apply queues every job in the window for paid reads (inside the daily cap). Send confirm:true after Brett said yes.');
+    const q = await plateRows(env, PLATE_QUEUE_TAB), have = new Set(q.map(r => String(r.WO_ID)));
+    const order = wos.filter(w => !have.has(String(w.ID)) && atts.some(a => String(a.WO_ID) === String(w.ID))).sort((a, b) => (String(a.ID) === 'WO-1308' ? -1 : 0) - (String(b.ID) === 'WO-1308' ? -1 : 0) || String(a.Completed_Date).localeCompare(String(b.Completed_Date)));
+    const rows = order.map((w, i) => ({ ID: plateId('PQ'), WO_ID: String(w.ID), Queued_At: new Date(Date.now() + i).toISOString(), Status: 'queued', Attempts: '0' }));
+    if (rows.length) await plateAppend(env, PLATE_QUEUE_TAB, PLATE_QUEUE_HEADERS, rows);
+    await plateTelemetry(env, '/plates/backfill', true, 'apply days=' + days + ' queued=' + rows.length);
+    return json({ ok: true, mode, queued: rows.length });
+  }
+  // preview: pre-filter the photos that have no pre-filter answer yet, inside the budget
+  const t0 = Date.now(), seen = new Set(reads.filter(r => r.Pre_Label !== '' && r.Pre_Label != null || PLATE_FINAL.includes(r.Outcome)).map(r => r.Drive_File_ID));
+  const byWo = new Map(); for (const a of atts) if (!seen.has(a.Drive_File_ID)) { if (!byWo.has(String(a.WO_ID))) byWo.set(String(a.WO_ID), 0); byWo.set(String(a.WO_ID), byWo.get(String(a.WO_ID)) + 1); }
+  let looked = 0; const errors = [], sub = plateBudget();
+  for (const woId of byWo.keys()) {
+    if (Date.now() - t0 > PLATE_BUDGET_MS || looked >= PLATE_PHOTOS_PER_CALL * 2 || !sub.fits(PLATE_PHOTO_COST)) break;
+    try { const r = await plateRunRef(env, woId, { preOnly: true, sub, spend: { used: 0, cap: 0 }, maxPhotos: PLATE_PHOTOS_PER_CALL * 2 - looked, budgetMs: PLATE_BUDGET_MS - (Date.now() - t0) }); looked += r.photos_done; errors.push(...r.errors); }
+    catch (e) { errors.push(woId + ': ' + String((e && e.message) || e).slice(0, 120)); if (sheetsQuotaBusyError(e)) break; }
+  }
+  reads = await plateRows(env, PLATE_READS_TAB);
+  const fileSet = new Set(atts.map(a => a.Drive_File_ID)), mine = reads.filter(r => fileSet.has(r.Drive_File_ID));
+  const preDone = new Set(mine.filter(r => r.Pre_Label === 'TRUE' || r.Pre_Label === 'FALSE' || PLATE_FINAL.includes(r.Outcome)).map(r => r.Drive_File_ID));
+  const candidates = mine.filter(r => r.Pre_Label === 'TRUE' && !['saved', 'corrected', 'already', 'held', 'dismissed'].includes(r.Outcome)).length;
+  const remaining = atts.filter(a => !preDone.has(a.Drive_File_ID)).length;
+  const est = candidates * PLATE_EST_COST.read + remaining * (PLATE_EST_COST.pre + 0.25 * PLATE_EST_COST.read);
+  await plateTelemetry(env, '/plates/backfill', !errors.length, 'preview days=' + days + ' photos=' + atts.length + ' candidates=' + candidates + ' remaining=' + remaining);
+  return json({ ok: true, mode, days, jobs: byWo.size + 0, jobs_in_window: wos.length, photos: atts.length, prefiltered: preDone.size, remaining, candidates, est_cost_usd: Math.round(est * 100) / 100, est_note: remaining ? 'Still sorting photos: press Preview again. The estimate counts 1 in 4 unsorted photos as a plate.' : 'All photos sorted. Cost = candidates x about $' + PLATE_EST_COST.read + ' each, spread over days by the daily limit.', errors });
+}
+// ═══ PLATE-BLOCK-END ═══════════════════════════════════════════════════════════════════════════
 
 // ═══ RECALL-BLOCK-START ════════════════════════════════════════════════════════════════════════
 // APPLIANCE RECALL CHECK, PHASE 1 of 3 (Ops_Build_Queue #257, Dec 11 2026). Once a week the scheduler job `asset_recall_check` compares the brand + model of
@@ -59422,7 +62233,15 @@ class TasksStore {
     const silent = now - last > 60 * 60000;
     const already = Number(this.bget('alarm_at') || 0);
     const out = { alarm: false, mode, silent };
-    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); Object.assign(out, { alarm: true, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) }); }
+    if (silent && now - already > 6 * 3600000) { this.bset('alarm_at', now); Object.assign(out, { alarm: true, last_good_run: last, minutes_silent: Math.round((now - last) / 60000) });
+      // queue #302: say whether the Google bridge stopped running or keeps running and failing. Minutes and counts only: never a list name, task title or error text.
+      const lr = Number(this.bget('last_run') || 0);
+      out.bridge_ran_min_ago = lr ? Math.round((now - lr) / 60000) : null;
+      let errN = 0, unreadable = false;
+      try { const arr = JSON.parse(this.bget('last_errors') || '[]'); errN = Array.isArray(arr) ? arr.length : 0; } catch (e) { unreadable = true; }   // a bad stored value is reported as unreadable, never thrown out of watch()
+      out.bridge_errors = errN; if (unreadable) out.bridge_errors_unreadable = true;
+      out.pending_to_google = this.one("SELECT COUNT(*) AS n FROM tasks WHERE seq > ? AND (origin IS NULL OR origin != 'google')", Number(this.bget('google_cursor') || 0)).n;
+    }
     // Dec 8 2026: tasks that sit in a Google-synced list but never reached Google, for 60+ minutes in a row. Counts only; same 6-hour re-alarm throttle.
     const nig = this.notInGoogleCount();
     if (!nig) this.run('DELETE FROM bridge WHERE k = ?', 'nig_since');

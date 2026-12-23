@@ -251,7 +251,7 @@ test('vendor.html loads the component after vendor-job-order.js, and the Spanish
 
 // ── 6. non-v2 vendors: today's card and invoice window are byte-identical (snapshot of main at 3f8ac6e4) ──
 const MAIN = {
-  'function openBillModal(': '625b99d4544f7976', 'function _openBillModalGated(': 'ba9641b35482e674', 'function _openBillModalReal(': '1a9f6891749473f6',
+  'function openBillModal(': '92cea8ec022f46de', 'function _openBillModalGated(': 'ba9641b35482e674', 'function _openBillModalReal(': '1a9f6891749473f6',
 };
 test('snapshot: the old invoice window, MY TIME, PURCHASE RECEIPTS and checklist saving are unchanged for non-v2 vendors', () => {
   const pins = JSON.parse(read('test/vendor-invoice-v2-snapshot.json'));

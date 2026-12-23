@@ -89,7 +89,7 @@ ok(saved.length === 5 && saved[0].done === true && saved[1].code === 'parts' && 
 ok(saved.slice(2).every((i) => i.done === false && i.code === '' && i.why === ''), 'new lines are undone with no reason');
 ok(saved.map((i) => i.t).join('|') === 'Replace faucet cartridge|Re-caulk around sink|Touch up paint|Haul debris|Send photos', 'order preserved: existing first, new appended');
 ok(lib.checklistFromText('', prevJson) === '', 'empty textarea still saves as empty (unchanged behaviour)');
-ok(/checklistFromText\(\(document\.getElementById\('ewo-checklist'\)\|\|\{value:''\}\)\.value, _woPrev\.Checklist\|\|''\)/.test(html), 'Edit save still goes through checklistFromText(text, existingJson)');
+ok(/checklistFromText\(\(document\.getElementById\('ewo-checklist'\)\|\|\{value:''\}\)\.value, _ewoBase\)/.test(html), 'Edit save still goes through checklistFromText(text, existingJson)');
 ok(html.includes("api('POST','/wo/checklist'"), 'Edit save still posts to /wo/checklist');
 ok(/checklist:checklistFromText\(\(document\.getElementById\('wo-checklist'\)/.test(html), 'New WO create still uses checklistFromText');
 

@@ -264,7 +264,8 @@ function transport(opts) {
 
 // ========================= smsGatedSend: nudges, double send, errors, regions =========================
 const QCOLS = new Function(wsrc.slice(wsrc.indexOf('const MSG_QUEUE_COLS'), wsrc.indexOf(';', wsrc.indexOf('const MSG_QUEUE_COLS')) + 1) + '\nreturn MSG_QUEUE_COLS;')();
-t('Message_Queue has Error_Code and Error_Reason at the END of its columns', QCOLS.slice(-2).join() === 'Error_Code,Error_Reason', QCOLS.slice(-3));
+// Queue #225 (Dec 19 2026): the Channel column was added AFTER them, so the rule is now "they sit right after Skip_If_Seen; new columns only go after them".
+t('Message_Queue has Error_Code and Error_Reason right after Skip_If_Seen (new columns are appended after them)', QCOLS.indexOf('Error_Code') === QCOLS.indexOf('Skip_If_Seen') + 1 && QCOLS.indexOf('Error_Reason') === QCOLS.indexOf('Error_Code') + 1, QCOLS.slice(-4));
 function gate(o) {
   o = o || {};
   const st = { grid: [QCOLS.slice()], raw: [], updates: [], reports: [], logs: [], mqFailures: [], now: o.now || Date.now() };
