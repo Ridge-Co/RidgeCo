@@ -1,0 +1,75 @@
+{
+ "pr": "823",
+ "head_ref": "fix/queue-324-ar-paylink-failures",
+ "base_ref": "main",
+ "base_sha": "e9b1ec1f70d3a048757ab21789a62fa8975f477c",
+ "head_sha": "ecd5d2216a2755c0d52cd244b755feaa704d9c31",
+ "merge_base": "e9b1ec1f70d3a048757ab21789a62fa8975f477c",
+ "files": [
+  {
+   "path": "context/notes/20261220-queue-324-ar-paylink-failures.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/ar-paylink-failures.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "arRemind",
+     "kind": "function",
+     "old_lines": [
+      34620,
+      34663
+     ],
+     "new_lines": [
+      34632,
+      34676
+     ]
+    },
+    {
+     "qualified": "arReminderLog",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      34621,
+      34630
+     ]
+    },
+    {
+     "qualified": "arReportPayLink",
+     "kind": "function",
+     "old_lines": [
+      34949,
+      34979
+     ],
+     "new_lines": [
+      34962,
+      35010
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 822,
+   "head_sha": "a9c7bac8be184700843a02e2cd76506295472ad5",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-23T03:39:38.975Z"
+}
