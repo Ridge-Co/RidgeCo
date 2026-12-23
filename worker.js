@@ -33042,11 +33042,17 @@ function selftestCheckPinFormatAndDedup(vendors, owners, ownerUsers, tenants) {
   const dupes = shared.filter(d => { const ph = d.holders.map(h => h.phone); return ph.some(p => !p) || new Set(ph).size > 1; });
   const mirrored = shared.length - dupes.length;
   const ok = badFormat === 0 && dupes.length === 0;
-  const example = badRows[0] ? `${badRows[0].tab} ${badRows[0].id} PIN "${badRows[0].pin}"` : (dupes[0] ? `PIN "${dupes[0].pin}" shared by ${dupes[0].holders.length}` : '');
+  // Queue #386: the finding names the row (tab + ID) and the next step, NEVER the PIN value (this reason is copied into Selftest_Results, the digest and Deploy_Gate).
+  const badList = badRows.slice(0, 10).map(b => ({ tab: b.tab, id: b.id }));
+  const dupeList = dupes.slice(0, 10).map(d => d.holders.slice(0, 10).map(h => ({ tab: h.tab, id: h.id })));
+  const rowName = (h) => `${h.tab} ${h.id}`;
+  const example = badRows[0] ? `${rowName(badRows[0])}: login PIN is not 3 letters + 5 digits. Reset that person's PIN from their page.`
+    : (dupes[0] ? `${dupes[0].holders.slice(0, 3).map(rowName).join(' and ')}${dupes[0].holders.length > 3 ? ` and ${dupes[0].holders.length - 3} more` : ''} share one login PIN but have different phone numbers. Reset one of them.` : '');
   return {
     ok,
     reason: ok ? `all PINs well-formed, no duplicates across ${groups.length} tabs${mirrored ? ` (${mirrored} PIN(s) appear in two tabs for the same phone number - by design)` : ''}` : `${badFormat} malformed PIN(s), ${dupes.length} duplicate PIN(s) — e.g. ${example}`,
     bad_format_count: badFormat, duplicate_count: dupes.length, mirrored_count: mirrored,
+    bad_rows: badList, dupe_rows: dupeList,
   };
 }
 

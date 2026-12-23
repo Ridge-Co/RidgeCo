@@ -124,6 +124,27 @@ const { selftestCheckPinFormatAndDedup } = new Function(grab('function selftestC
   t('duplicate detection spans tabs (Vendors vs Tenants), not just within one', !r.ok && r.duplicate_count === 1);
 }
 
+// ── Queue #386: the PIN finding names the row and never the PIN value ─────────────────────
+{
+  const vendors = [{ ID: 'V-12', PIN: 'zz1', Active: 'TRUE', Phone: '(410) 555-0101' }];
+  const tenants = [{ ID: 'T-40', PIN: 'ABC12345', Active: 'TRUE', Phone: '410-555-0202' }];
+  const owners = [{ ID: 'O-7', PIN: 'ABC12345', Active: 'TRUE', Phone: '410-555-0303' }];
+  const r = selftestCheckPinFormatAndDedup(vendors, owners, [], tenants);
+  const all = JSON.stringify(r);
+  t('#386: no PIN value anywhere in the result (malformed or duplicate)', !/zz1/.test(all) && !/ABC12345/.test(all), all);
+  t('#386: no phone number in the result', !/555-?0\d{3}|4105550/.test(all) && !/5550101|5550202|5550303/.test(all), all);
+  t('#386: the reason names the bad row by tab and ID with a plain next step', /Vendors V-12: login PIN is not 3 letters \+ 5 digits\. Reset that person's PIN from their page\./.test(r.reason), r.reason);
+  t('#386: detection is unchanged (still red, same counts)', !r.ok && r.bad_format_count === 1 && r.duplicate_count === 1 && r.mirrored_count === 0, r);
+  t('#386: plain row lists for the digest', JSON.stringify(r.bad_rows) === '[{"tab":"Vendors","id":"V-12"}]' && r.dupe_rows.length === 1 && r.dupe_rows[0].length === 2, r);
+  const d = selftestCheckPinFormatAndDedup([], owners, [], tenants);
+  t('#386: a duplicate-only finding names both rows and never the PIN', /Owners O-7 and Tenants T-40 share one login PIN but have different phone numbers\. Reset one of them\./.test(d.reason) && !/ABC12345/.test(JSON.stringify(d)), d.reason);
+  const same = selftestCheckPinFormatAndDedup([], [{ ID: 'O-7', PIN: 'ABC12345', Active: 'TRUE', Phone: '410-555-0303' }], [{ ID: 'U-1', PIN: 'ABC12345', Active: 'TRUE', Phone: '+1 (410) 555-0303' }], []);
+  t('#386: mirrored same-phone PINs still pass', same.ok && same.mirrored_count === 1 && same.bad_rows.length === 0 && same.dupe_rows.length === 0, same);
+  const many = Array.from({ length: 15 }, (_, i) => ({ ID: 'T' + i, PIN: 'bad' + i, Active: 'TRUE' }));
+  const m = selftestCheckPinFormatAndDedup([], [], [], many);
+  t('#386: row lists are capped at 10 but the count is the real total', m.bad_format_count === 15 && m.bad_rows.length === 10, m);
+}
+
 // ── selftestCheckWoDuplicateIds — rule 162 regression guard ───────────────────────────────
 const { selftestCheckWoDuplicateIds } = new Function(grab('function selftestCheckWoDuplicateIds(') + '\nreturn { selftestCheckWoDuplicateIds };')();
 
