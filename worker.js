@@ -763,6 +763,7 @@ const _hubWorkerCore = {
         if (path === '/qb/ready')               return await qbReadyQueue(env, url);
         if (path === '/qb/entities')            return await qbEntities(env, url);
         if (path === '/admin/duplicate-properties') return await adminDuplicateProperties(env);
+        if (path === '/admin/merged-property-leftovers') return await adminMergedPropertyLeftovers(env);   // queue #383 phase 1: read-only, admin only (not in ROLE_SCOPES)
         if (path === '/admin/duplicate-owners')     return await adminDuplicateOwners(env);
         if (path === '/admin/duplicate-contacts')   return await adminDuplicateContacts(env, url);   // queue #165 phase 1: read-only, admin only (not in ROLE_SCOPES)
         if (path === '/qb/trade-map')           return await qbTradeMap(env);
