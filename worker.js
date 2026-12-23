@@ -20823,6 +20823,110 @@ async function adminDuplicateProperties(env) {
   return json(Object.assign({ success: true }, report));
 }
 
+// GET /admin/merged-property-leftovers   (queue #383 Phase 1, Dec 22 2026; read-only, writes nothing)
+// Properties merged BEFORE the PR #740 registry fix (Dec 15) can still be pointed at: recurring templates (WO_Templates.Targets) kept posting work orders
+// to the hidden property. PURE: which merged properties (Duplicate_Of AND Merge_Log both set) does something still reference? Ids, addresses and counts
+// only: no access values and no free text (template names, notes) leave this function. Never repairs anything (Phase 2, GATED, is a separate PR).
+function propertyMergedLeftovers({ headersByTab, rowsByTab }) {
+  const raw = rowsByTab.Properties || [];
+  if (!raw.length || !(raw[0] || []).length) throw new Error('the Properties tab came back empty');
+  const hdr = raw[0], idc = idColIndex(hdr);
+  const idOf = o => ppStr(o[hdr[idc]] || o.ID);
+  const objs = raw.slice(1).map(r => { const o = {}; hdr.forEach((k, i) => { o[k] = r[i] == null ? '' : String(r[i]); }); return o; })
+    .filter(o => idOf(o) && !demoIsDemoRow(o));
+  const byId = new Map(objs.map(o => [idOf(o), o]));
+  const merged = objs.filter(o => ppStr(o.Duplicate_Of) && ppStr(o.Merge_Log));
+  const markedOnly = objs.filter(o => ppStr(o.Duplicate_Of) && !ppStr(o.Merge_Log)).map(o => ({ id: idOf(o), address: o.Address || '', duplicate_of: ppStr(o.Duplicate_Of) }));
+  const mergedIds = new Set(merged.map(idOf));
+  const entry = {};
+  for (const o of merged) {
+    const id = idOf(o); const problems = [];
+    let mergedAt = '';
+    try { const lg = JSON.parse(ppStr(o.Merge_Log)); mergedAt = lg && typeof lg.at === 'string' ? lg.at : ''; } catch (e) { problems.push('the merge log of property ' + id + ' is not readable'); }
+    // follow Duplicate_Of to the final keeper (at most 5 hops); a loop or a missing keeper is a problem entry, never a crash
+    let cur = o, keeper = null; const seen = new Set([id]);
+    for (let hop = 0; hop < 5 && !keeper; hop++) {
+      const next = ppStr(cur.Duplicate_Of);
+      if (!next) { keeper = cur; break; }
+      if (seen.has(next)) { problems.push('property ' + id + ' leads back to itself through ' + next); break; }
+      const n = byId.get(next);
+      if (!n) { problems.push('keeper ' + next + ' is not on the Properties tab'); break; }
+      seen.add(next); cur = n;
+      if (hop === 4 && ppStr(cur.Duplicate_Of)) problems.push('more than 5 hops from property ' + id + ' to a keeper');
+    }
+    entry[id] = { id, address: o.Address || '', keeper_id: keeper ? idOf(keeper) : '', keeper_address: keeper ? (keeper.Address || '') : '', keeper_active: keeper ? String(keeper.Active).toUpperCase() !== 'FALSE' : false,
+      merged_at: mergedAt, tabs: {}, templates: [], posted_wos: [], posted_wos_total: 0, unknown: [], problems, total: 0 };
+  }
+  const refs = propertyRefTargets(headersByTab);
+  const tabsChecked = Array.from(new Set(refs.targets.map(t => t.tab)));
+  const CREATED_COLS = ['Created_Date', 'Created', 'Timestamp', 'Created_At'];
+  for (const t of refs.targets) {
+    const tr = rowsByTab[t.tab] || [], th = tr[0] || [], ci = th.indexOf(t.col); if (ci < 0) continue;
+    const idCol = t.tab === 'Work_Orders' ? (th.indexOf('WO_ID') >= 0 ? th.indexOf('WO_ID') : th.indexOf('ID')) : th.indexOf('ID');
+    const tplCol = th.indexOf('Recurring_Template_ID'), dueCol = th.indexOf('Recurring_Due'), stCol = th.indexOf('Status');
+    const crCol = CREATED_COLS.map(c => th.indexOf(c)).find(i => i >= 0);
+    for (let r = 1; r < tr.length; r++) {
+      const v = String(tr[r][ci] == null ? '' : tr[r][ci]).trim(); if (!v) continue;
+      let hitIds;
+      if (t.mode === 'list') hitIds = Array.from(new Set(v.split(',').map(x => x.trim()).filter(Boolean))).filter(x => mergedIds.has(x));
+      else if (t.mode === 'targets') {
+        const a = propertyRefTargetsCell(v);
+        if (a === null) {   // unreadable cell that names a merged id: a hit that cannot be moved automatically, so say so
+          hitIds = Array.from(mergedIds).filter(x => v.includes('"' + x + '"'));
+          for (const x of hitIds) entry[x].problems.push(t.tab + ' row ' + (tr[r][idCol] == null ? r : tr[r][idCol]) + ': ' + t.col + ' is not readable JSON');
+        } else hitIds = Array.from(new Set(a.filter(q => q && q.p).map(q => String(q.p)))).filter(x => mergedIds.has(x));
+      } else hitIds = mergedIds.has(v) ? [v] : [];
+      for (const id of hitIds) {
+        const e = entry[id], k = t.tab + '|' + t.col;
+        const slot = (e.tabs[k] = e.tabs[k] || { tab: t.tab, col: t.col, count: 0, rows: [] });
+        slot.count++; e.total++;
+        const rid = tr[r][idCol] == null ? '' : String(tr[r][idCol]);
+        if (slot.rows.length < 20) slot.rows.push({ row: r + 1, id: rid, from: id, to: e.keeper_id });
+        if (t.tab === 'WO_Templates') {
+          const a = propertyRefTargetsCell(v) || [];
+          e.templates.push({ template_id: rid, targets_on_merged: a.filter(q => q && String(q.p) === id).length, units: a.filter(q => q && String(q.p) === id && q.u).map(q => String(q.u)).slice(0, 10) });
+        }
+        if (t.tab === 'Work_Orders' && tplCol >= 0 && String(tr[r][tplCol] || '').trim()) {
+          e.posted_wos_total++;
+          if (e.posted_wos.length < 50) {
+            const created = crCol != null ? String(tr[r][crCol] || '') : '';
+            e.posted_wos.push({ wo_id: rid, created, status: stCol >= 0 ? String(tr[r][stCol] || '') : '', recurring_template_id: String(tr[r][tplCol] || ''), due: dueCol >= 0 ? String(tr[r][dueCol] || '') : '',
+              after_merge: !!(created && e.merged_at && Date.parse(created) > Date.parse(e.merged_at)) });
+          }
+        }
+      }
+    }
+  }
+  const unknownColumns = [];
+  for (const u of refs.unknown) {
+    const tr = rowsByTab[u.tab] || [], ci = (tr[0] || []).indexOf(u.col); let nonblank = 0, hits = 0;
+    for (let r = 1; r < tr.length; r++) {
+      const v = String(tr[r][ci] == null ? '' : tr[r][ci]).trim(); if (!v) continue; nonblank++;
+      const ids = Array.from(new Set(v.split(/[,\s;|]+/).filter(Boolean))).filter(x => mergedIds.has(x));
+      for (const id of ids) { hits++; const e = entry[id]; const k = u.tab + '.' + u.col; const f = e.unknown.find(z => z.k === k); if (f) f.count++; else e.unknown.push({ k, tab: u.tab, col: u.col, count: 1 }); }
+    }
+    unknownColumns.push({ tab: u.tab, col: u.col, nonblank_cells: nonblank, merged_hits: hits });
+  }
+  const all = Object.values(entry).map(e => ({ id: e.id, address: e.address, keeper_id: e.keeper_id, keeper_address: e.keeper_address, keeper_active: e.keeper_active, merged_at: e.merged_at,
+    total_refs: e.total, tabs: Object.values(e.tabs), templates: e.templates, posted_wos: e.posted_wos, posted_wos_total: e.posted_wos_total,
+    unknown: e.unknown.map(z => ({ tab: z.tab, col: z.col, count: z.count })), problems: e.problems }));
+  const withLeft = all.filter(e => e.total_refs > 0 || e.unknown.length || e.problems.length);
+  return { merged_total: merged.length, with_leftovers: withLeft, clean_count: all.length - withLeft.length, marked_only: markedOnly, unknown_columns: unknownColumns, tabs_checked: tabsChecked.length, scan_error: '' };
+}
+async function adminMergedPropertyLeftovers(env) {
+  let report;
+  try {
+    const loaded = await propertyMergeLoad(env);
+    report = propertyMergedLeftovers({ headersByTab: loaded.headersByTab, rowsByTab: loaded.rowsByTab });
+  } catch (e) {
+    const msg = String((e && e.message) || e).slice(0, 300);
+    await ppFail(env, 'merged_property_leftovers', 'Properties', 'the merged-property leftovers check could not read the sheet: ' + msg, 'P2');
+    // Never an empty list on a read error: that would read as "nothing points at a merged property".
+    return json({ success: false, error: 'Could not check for leftovers on merged properties: ' + msg + '. This does NOT mean there are none. Try again in a minute.', scan_error: msg }, 500);
+  }
+  return json(Object.assign({ success: true, checked_at: new Date().toISOString() }, report));
+}
+
 // POST /admin/duplicate-properties/not-duplicate { ids:[a,b], undo? }   Remembers (or forgets) Brett's "not a duplicate" answer in Config
 // DUP_PROPERTY_IGNORE so the sweep stops listing that pair. Nothing about either property changes. Read back after writing.
 async function adminDuplicatePropertiesIgnore(env, body) {
