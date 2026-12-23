@@ -32947,6 +32947,7 @@ function selftestCheckPinFormatAndDedup(vendors, owners, ownerUsers, tenants) {
     ok,
     reason: ok ? `all PINs well-formed, no duplicates across ${groups.length} tabs${mirrored ? ` (${mirrored} PIN(s) appear in two tabs for the same phone number - by design)` : ''}` : `${badFormat} malformed PIN(s), ${dupes.length} duplicate PIN(s) — e.g. ${example}`,
     bad_format_count: badFormat, duplicate_count: dupes.length, mirrored_count: mirrored,
+    bad_rows: badList, dupe_rows: dupeList,
   };
 }
 
