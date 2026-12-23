@@ -25,6 +25,8 @@ This is the layout that already exists for job uploads, written down so nothing 
 ## Property folder rule
 `drivePropertyFolder` uses the id stored on the property. First use looks for a folder named by the Properties-tab address, then for the spelling an older upload used, and only then creates one; the id is then stored. A stale or trashed id is re-found by address. If no property can be resolved (no WO, WO without a property, property with no address) the upload falls back to the old behaviour (the address text the page sent) and writes one `drive_folder_fallback` telemetry row.
 
+Trash-service uploads (wo_id `TRASH-<trash property id>`) use the folder named by `Trash_Properties.Label`; they are not a fallback and log no `drive_folder_fallback` row (queue #388).
+
 ## Privacy
 Receipts, bills, invoices and tax documents are never shared anyone-with-link (FEATURE_LOG rule 13; `NON_SHARE_FILE_TYPES`).
 
