@@ -13,10 +13,10 @@ function grab(name) {
   for (; j < worker.length; j++) { if (worker[j] === '{') d++; else if (worker[j] === '}') { d--; if (!d) break; } }
   return worker.slice(i, j + 1);
 }
-const NAMES = ['findWO', 'woIsSilent', 'fetchTab', 'fetchTabs', 'fetchConfig', 'formatUnitLabel', 'tenantsForDispatch', 'isTenantNotifiable', 'smsGateEvalFor', 'woJobLabel', 'smsShort', 'shouldNotifyOwner', 'SMS_MSG'];
+const NAMES = ['findWO', 'woIsSilent', 'woMutes', 'fetchTab', 'fetchTabs', 'fetchConfig', 'formatUnitLabel', 'tenantsForDispatch', 'isTenantNotifiable', 'smsGateEvalFor', 'woJobLabel', 'smsShort', 'shouldNotifyOwner', 'SMS_MSG'];
 function makePlan(world) {
   const w = Object.assign({
-    findWO: (l, id) => l.find(x => x.ID === id) || null, woIsSilent: (wo) => !!wo && wo.Notify_Mode === 'silent',
+    findWO: (l, id) => l.find(x => x.ID === id) || null, woIsSilent: (wo) => !!wo && wo.Notify_Mode === 'silent', woMutes: (wo, who) => String((wo && wo.Notify_Mute) || '').split(',').includes(who),
     fetchTab: async () => world.wos, fetchTabs: async () => [world.units, world.tenants, world.properties, world.owners],
     fetchConfig: async () => world.config, formatUnitLabel: (x) => String(x), tenantsForDispatch: (t) => t, isTenantNotifiable: () => true,
     smsGateEvalFor: () => ({ sendOk: world.gateOpen !== false }), woJobLabel: () => 'plumbing job', smsShort: (s) => s, shouldNotifyOwner: async () => true,
