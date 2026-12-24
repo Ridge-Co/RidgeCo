@@ -1,0 +1,171 @@
+{
+ "pr": "828",
+ "head_ref": "feat/queue-458-contact-collision",
+ "base_ref": "main",
+ "base_sha": "ccac61a07d5d9961cfcc0e34ae1e3de5ff5beec7",
+ "head_sha": "a4e20bb118e706a4587a53409875fd098198a4e0",
+ "merge_base": "ccac61a07d5d9961cfcc0e34ae1e3de5ff5beec7",
+ "files": [
+  {
+   "path": "context/notes/20261223-queue-458-contact-collision.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/contact-role-collision.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/owner-nte.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-doc-expiry.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1522
+     ],
+     "new_lines": [
+      222,
+      1522
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1044,
+       "end": 1045
+      },
+      {
+       "side": "new",
+       "start": 1044,
+       "end": 1045
+      },
+      {
+       "side": "old",
+       "start": 1049,
+       "end": 1049
+      },
+      {
+       "side": "new",
+       "start": 1049,
+       "end": 1049
+      },
+      {
+       "side": "old",
+       "start": 1067,
+       "end": 1067
+      },
+      {
+       "side": "new",
+       "start": 1067,
+       "end": 1067
+      },
+      {
+       "side": "old",
+       "start": 1075,
+       "end": 1076
+      },
+      {
+       "side": "new",
+       "start": 1075,
+       "end": 1076
+      }
+     ]
+    },
+    {
+     "qualified": "contactCollisionsIn",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36888,
+      36913
+     ]
+    },
+    {
+     "qualified": "contactRoleCollision",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36914,
+      36917
+     ]
+    },
+    {
+     "qualified": "ownerOnboardSubmit",
+     "kind": "function",
+     "old_lines": [
+      36883,
+      37032
+     ],
+     "new_lines": [
+      36936,
+      37103
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 36894,
+       "end": 36896
+      },
+      {
+       "side": "new",
+       "start": 36947,
+       "end": 36950
+      },
+      {
+       "side": "old",
+       "start": 36939,
+       "end": 36939
+      },
+      {
+       "side": "new",
+       "start": 36994,
+       "end": 37010
+      }
+     ]
+    },
+    {
+     "qualified": "withContactCollisions",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36920,
+      36935
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 826,
+   "head_sha": "8e5ab687d6cf10e9822551f1e63624e2685cad52",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-24T03:42:17.613Z"
+}
