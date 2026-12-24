@@ -103,6 +103,39 @@ t('a green comment is green', /green/.test(C.renderComment({ result: ev(bodyWith
   t('nothing can be written without a token or a readable diff: red, never green (exit 1)', noToken.status === 1, noToken.stderr);
 }
 
+// ── the GitHub calls (fake fetch): one comment edited in place, exactly one danger label, failures are loud ──
+{
+  const G = await import(new URL('../scripts/pr-body-check-github.mjs', import.meta.url));
+  const realFetch = globalThis.fetch;
+  const mk = (state) => async (url, o) => {
+    const u = url.replace('https://api.github.com', ''); const m = o.method; state.calls.push(m + ' ' + u);
+    const ok = (b, status = 200) => ({ ok: status < 400, status, text: async () => (b === undefined ? '' : JSON.stringify(b)) });
+    if (state.failOn && state.failOn.test(m + ' ' + u)) return { ok: false, status: 500, text: async () => 'boom' };
+    if (m === 'GET' && /\/comments/.test(u)) return ok(state.comments);
+    if (m === 'GET' && /\/labels/.test(u)) return ok(state.labels.map(name => ({ name })));
+    if (m === 'POST' && /\/labels$/.test(u) && !/issues/.test(u)) return state.exists ? ok({ message: 'already_exists' }, 422) : ok({});
+    return ok({});
+  };
+  const args = { repo: 'o/r', pr: 7, token: 'x', level: 'HIGH', comment: C.MARKER + ' new', marker: C.MARKER, labelColors: C.LABEL_COLORS };
+  let st = { calls: [], comments: [{ id: 5, body: C.MARKER + ' old' }, { id: 6, body: 'someone else' }], labels: ['danger:low', 'bug'], exists: true };
+  globalThis.fetch = mk(st); await G.publish(args);
+  t('an existing bot comment is edited in place, not duplicated', st.calls.includes('PATCH /repos/o/r/issues/comments/5') && !st.calls.some(c => c === 'POST /repos/o/r/issues/7/comments'), st.calls);
+  t('the other danger label is removed, the wanted one added, unrelated labels untouched', st.calls.includes('DELETE /repos/o/r/issues/7/labels/danger%3Alow') && st.calls.includes('POST /repos/o/r/issues/7/labels') && !st.calls.some(c => /DELETE.*bug/.test(c)), st.calls);
+  st = { calls: [], comments: [], labels: ['danger:high'], exists: true };
+  globalThis.fetch = mk(st); await G.publish(args);
+  t('first run creates the comment; the right label already there is left alone', st.calls.includes('POST /repos/o/r/issues/7/comments') && !st.calls.some(c => /DELETE/.test(c)) && !st.calls.includes('POST /repos/o/r/issues/7/labels'), st.calls);
+  st = { calls: [], comments: [], labels: [], exists: true, failOn: /POST \/repos\/o\/r\/issues\/7\/comments/ };
+  globalThis.fetch = mk(st); let err = ''; try { await G.publish(args); } catch (e) { err = e.message; }
+  t('a failed comment write throws with the status (the check goes red)', /500/.test(err), err);
+  st = { calls: [], comments: [], labels: [], exists: false, failOn: /POST \/repos\/o\/r\/labels/ };
+  globalThis.fetch = mk(st); err = ''; try { await G.publish(args); } catch (e) { err = e.message; }
+  t('a failed label create (not "already exists") throws', /500/.test(err), err);
+  st = { calls: [], comments: [], labels: [], exists: true };
+  globalThis.fetch = mk(st); await G.publish(Object.assign({}, args, { level: null }));
+  t('no level (exempt) writes the comment and touches no label', st.calls.some(c => /POST .*comments/.test(c)) && !st.calls.some(c => /labels/.test(c)), st.calls);
+  globalThis.fetch = realFetch;
+}
+
 // ── workflow, template, CLAUDE.md, rules ──
 const wf = read('.github/workflows/pr-body-check.yml');
 const wfCode = wf.split('\n').filter(l => !/^\s*#/.test(l)).join('\n');
