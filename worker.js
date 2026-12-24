@@ -1064,7 +1064,7 @@ const _hubWorkerCore = {
         if (path === '/owner/property-toggle-preview') return await ownerToggleApplyHandler(env, body, false);
         if (path === '/owner/property-toggle-apply')   return await ownerToggleApplyHandler(env, body, true);
         if (path === '/owner/held-contact-note') return await setOwnerHeldContactNote(env, body);
-        if (path === '/owner/billing')            return await updateOwnerBilling(env, body);
+        if (path === '/owner/billing')            return await withContactCollisions(env, await updateOwnerBilling(env, body), { role: 'owner', id: body && body.owner_id, phones: [body && body.Billing_Phone], emails: [body && body.Billing_Email], where: '/owner/billing' }, callerRole);
         if (path === '/owner/get-billing')        return await getOwnerBilling(env, url);
         // B-227 Phase 1: Vendor_Type (labor/materials_store/materials_hybrid) + Payment_Address
         // are new Vendors columns — addRow/updateRow map fields by existing header only, so a
