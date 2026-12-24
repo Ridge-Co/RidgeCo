@@ -36880,6 +36880,59 @@ async function ownerOnboardCheckPin(env, body) {
 
 // POST /owner-onboard/submit (public) — {token, owner, properties, sms_consent}. clientIP is recorded
 // with the SMS consent as evidence of opt-in.
+// ---- Cross-role contact collision check (queue #458 Item 1, Dec 23 2026) ----
+// The same phone or email landing in two roles (owner, owner user, tenant, vendor) is how an owner's own number ended up on an
+// invented tenant (Owner 29, WO-1289). Pure part first so it can be tested without a Sheet.
+// tabs = { Owners, Owner_Users, Tenants, Vendors } (arrays of rows); q = { phones: [], emails: [], excludeRole, excludeId }.
+// Active AND inactive rows count. Returns [{ role, id, name, field: 'phone'|'email', active }].
+function contactCollisionsIn(tabs, q) {
+  q = q || {};
+  const phones = (q.phones || []).map(p => normalizePhone(p)).filter(p => p.replace(/\D/g, '').length >= 10);
+  const emails = (q.emails || []).map(e => String(e || '').trim().toLowerCase()).filter(e => /^[^@\s]+@[^@\s]+$/.test(e));
+  if (!phones.length && !emails.length) return [];
+  const spec = [
+    ['Owners', 'owner', ['Phone', 'Billing_Phone'], ['Email', 'Billing_Email']],
+    ['Owner_Users', 'owner_user', ['Phone'], ['Email']],
+    ['Tenants', 'tenant', ['Phone'], ['Email']],
+    ['Vendors', 'vendor', ['Phone'], ['Email']],
+  ];
+  const out = [];
+  for (const [tab, role, phoneCols, emailCols] of spec) {
+    for (const r of (tabs && tabs[tab]) || []) {
+      if (q.excludeRole === role && String(q.excludeId == null ? '' : q.excludeId) === String(r.ID)) continue;
+      const hitPhone = phones.length && phoneCols.some(c => r[c] && phones.includes(normalizePhone(r[c])));
+      const hitEmail = emails.length && emailCols.some(c => r[c] && emails.includes(String(r[c]).trim().toLowerCase()));
+      if (!hitPhone && !hitEmail) continue;
+      const name = (String(r.Name || '') || (String(r.First_Name || '') + ' ' + String(r.Last_Name || '')).trim() || String(r.Company || r.Business_Name || '')).trim().slice(0, 80);
+      const active = String(r.Active || '').toUpperCase() !== 'FALSE';
+      if (hitPhone) out.push({ role, id: String(r.ID), name, field: 'phone', active });
+      if (hitEmail) out.push({ role, id: String(r.ID), name, field: 'email', active });
+    }
+  }
+  return out;
+}
+async function contactRoleCollision(env, q) {
+  const [owners, ownerUsers, tenants, vendors] = await fetchTabs(env, ['Owners', 'Owner_Users', 'Tenants', 'Vendors']);
+  return contactCollisionsIn({ Owners: owners, Owner_Users: ownerUsers, Tenants: tenants, Vendors: vendors }, q);
+}
+// Admin-side wrapper: adds `collisions` to a successful save response, never blocks the save, never hides a failed check.
+// Hub (admin) callers only: the list names other people, so a portal session must never see it.
+async function withContactCollisions(env, resp, spec, callerRole) {
+  if (callerRole) return resp;
+  if (!resp || resp.status >= 400) return resp;
+  let j = null;
+  try { j = await resp.clone().json(); } catch (e) { return resp; }
+  if (!j || j.error) return resp;
+  try {
+    const collisions = await contactRoleCollision(env, { phones: spec.phones || [], emails: spec.emails || [], excludeRole: spec.role, excludeId: spec.id != null ? spec.id : j.id });
+    if (!collisions.length) return resp;
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'contact_role_collision', Skill_Or_Endpoint: spec.where || '', Success: 'FALSE', Notes: (spec.role + ' ' + (spec.id != null ? spec.id : (j.id || '')) + ' shares a phone or email with ' + collisions.map(c => c.role + ' ' + c.id + ' (' + c.field + (c.active ? '' : ', inactive') + ')').join(', ')).slice(0, 480) });
+    return json(Object.assign({}, j, { collisions }), resp.status);
+  } catch (e) {
+    await softFail(env, 'contactRoleCollision:' + (spec.where || spec.role), e, { severity: 'P1', ref: String(spec.id != null ? spec.id : (j.id || '')), source: 'read', context: 'the save worked but the check for the same phone or email in another role did not run' });
+    return json(Object.assign({}, j, { collision_check_failed: true }), resp.status);
+  }
+}
 async function ownerOnboardSubmit(env, body, clientIP) {
   body = body || {};
   const inv = await ooFindInvite(env, body.token);
