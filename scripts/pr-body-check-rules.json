@@ -1,0 +1,55 @@
+{
+  "_about": "Rules for scripts/pr-body-check.mjs (queue #510, Dec 23 2026). The Hub's own risk guard (queueRiskGuard in worker.js, the same one the Build Queue merge helper uses) already decides what is HIGH for money, QuickBooks, sign-in, texts and email, contact details, sheet columns, scripts and workflows. This file only adds what that guard does not cover. A floor, not proof: authors still pick the level; the check only refuses a level that is too low. Patterns are globs: ** crosses folders, * does not. New secret or environment names are found in code (env.NAME in an added line that the base worker.js never mentions), not by a pattern here.",
+  "cutoff_note": "PRs opened before the date this check's workflow file was first added to main are exempt (read from git by the script, no constant to update).",
+  "checker_self_high": [
+    "scripts/pr-body-check*",
+    ".github/workflows/pr-body-check.yml",
+    "context/PR_BODY_TEMPLATE_*"
+  ],
+  "high": [
+    "hub-invoice-v2.js",
+    "vendor-invoice.js",
+    "apps-script/**",
+    "wrangler.toml"
+  ],
+  "medium": [
+    "vendor*.html",
+    "vendor*.js",
+    "tenant*.html",
+    "tenant*.js",
+    "owner*.html",
+    "owner*.js",
+    "index.html",
+    "submit.html",
+    "customer*.html",
+    "wo.html",
+    "scope-proposal.html",
+    "intake.html"
+  ],
+  "medium_diff_signals": [
+    {
+      "why": "changes the Hub scheduler job table (JOBS / SCHED_JOBS)",
+      "pattern": "\\b(SCHED_JOBS|JOBS)\\b"
+    }
+  ],
+  "undo_paths": [
+    "apps-script/**",
+    "wrangler.toml"
+  ],
+  "undo_diff_signals": [
+    {
+      "why": "adds or changes a Sheet column or tab (ensureColumns / ensureTab / *_COLS)",
+      "pattern": "\\bensureColumns\\s*\\(|\\bensureTab\\s*\\(|(?<![A-Za-z])[A-Z][A-Z0-9]*_COLS\\b"
+    },
+    {
+      "why": "writes a Config value",
+      "pattern": "\\bsetConfig\\w*\\s*\\(|['\"`]Config['\"`]"
+    }
+  ],
+  "skip_paths": [
+    "**/*.md",
+    "**/*.txt",
+    "test/**",
+    "touches/**"
+  ]
+}
