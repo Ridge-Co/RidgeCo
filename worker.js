@@ -1041,12 +1041,12 @@ const _hubWorkerCore = {
         if (path === '/property/update')          return await propertyUpdate(env, body);
         if (path === '/unit/add')                 return await unitAddWithDupeCheck(env, body);
         if (path === '/unit/update')              return await updateRow(env, 'Units', body.id, body.fields);
-        if (path === '/tenant/add')               return await tenantAddGuarded(env, body);
-        if (path === '/tenant/update')            return await tenantUpdateGuarded(env, body);
+        if (path === '/tenant/add')               return await withContactCollisions(env, await tenantAddGuarded(env, body), { role: 'tenant', phones: [body && body.Phone], emails: [body && body.Email], where: '/tenant/add' }, callerRole);
+        if (path === '/tenant/update')            return await withContactCollisions(env, await tenantUpdateGuarded(env, body), { role: 'tenant', id: body && body.id, phones: [body && body.fields && body.fields.Phone], emails: [body && body.fields && body.fields.Email], where: '/tenant/update' }, callerRole);
         if (path === '/tenant/insurance-cert')    return await tenantInsuranceCert(env, body);   // queue #136, ADMIN-ONLY (in no ROLE_SCOPES list)
         // Billing_* already exist on the live sheet; ensureColumns keeps a fresh/staging sheet from silently dropping them (addRow/updateRow map by existing header only).
         if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await addOwnerWithQBSync(env, body); }
-        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'], OWNER_NTE_COLS)); return await ownerUpdateWithNte(env, body); }
+        if (path === '/owner/update')             { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'], OWNER_NTE_COLS)); return await withContactCollisions(env, await ownerUpdateWithNte(env, body), { role: 'owner', id: body && body.id, phones: [body && body.fields && body.fields.Phone, body && body.fields && body.fields.Billing_Phone], emails: [body && body.fields && body.fields.Email, body && body.fields && body.fields.Billing_Email], where: '/owner/update' }, callerRole); }
         if (path === '/owner/tenant-wo-toggle')   return await setOwnerTenantWOToggle(env, body);
         if (path === '/demo/add')                 return await demoAddProspect(env, body);      // demo portals: admin only (in no role scope)
         if (path === '/demo/reset')               return await demoResetEndpoint(env, body);
@@ -1064,7 +1064,7 @@ const _hubWorkerCore = {
         if (path === '/owner/property-toggle-preview') return await ownerToggleApplyHandler(env, body, false);
         if (path === '/owner/property-toggle-apply')   return await ownerToggleApplyHandler(env, body, true);
         if (path === '/owner/held-contact-note') return await setOwnerHeldContactNote(env, body);
-        if (path === '/owner/billing')            return await updateOwnerBilling(env, body);
+        if (path === '/owner/billing')            return await withContactCollisions(env, await updateOwnerBilling(env, body), { role: 'owner', id: body && body.owner_id, phones: [body && body.Billing_Phone], emails: [body && body.Billing_Email], where: '/owner/billing' }, callerRole);
         if (path === '/owner/get-billing')        return await getOwnerBilling(env, url);
         // B-227 Phase 1: Vendor_Type (labor/materials_store/materials_hybrid) + Payment_Address
         // are new Vendors columns — addRow/updateRow map fields by existing header only, so a
@@ -1072,8 +1072,8 @@ const _hubWorkerCore = {
         // hit on Vendor_Bills). ensureColumns first, every time, so it's a no-op once the header exists.
         // VENDOR_ONBOARDING_COLS (Sep 23 2026, Phase 1) folded into the same ensureColumns call
         // every vendor add/update already makes — additive, no-op once the headers exist.
-        if (path === '/vendor/add')               { await ensureColumns(env, 'Vendors', ['Vendor_Type', 'Payment_Address', 'Language'].concat(VENDOR_ONBOARDING_COLS, VENDOR_DOC_COLS)); if (body.Bank_Info_Status === undefined || body.Bank_Info_Status === '') body.Bank_Info_Status = 'not_started'; const _addRes = await addRow(env, 'Vendors', body); try { const _nv = await _addRes.clone().json(); if (_nv && _nv.id) await autoMatchVendorToQbo(env, _nv.id, '/vendor/add'); } catch (e) { /* never blocks vendor creation */ } return _addRes; }
-        if (path === '/vendor/update')            { await ensureColumns(env, 'Vendors', ['Vendor_Type', 'Payment_Address', 'Language'].concat(VENDOR_ONBOARDING_COLS, VENDOR_DOC_COLS)); return await vendorUpdateLoggingDocs(env, body); }
+        if (path === '/vendor/add')               { await ensureColumns(env, 'Vendors', ['Vendor_Type', 'Payment_Address', 'Language'].concat(VENDOR_ONBOARDING_COLS, VENDOR_DOC_COLS)); if (body.Bank_Info_Status === undefined || body.Bank_Info_Status === '') body.Bank_Info_Status = 'not_started'; const _addRes = await addRow(env, 'Vendors', body); try { const _nv = await _addRes.clone().json(); if (_nv && _nv.id) await autoMatchVendorToQbo(env, _nv.id, '/vendor/add'); } catch (e) { /* never blocks vendor creation */ } return await withContactCollisions(env, _addRes, { role: 'vendor', phones: [body && body.Phone], emails: [body && body.Email], where: '/vendor/add' }, callerRole); }
+        if (path === '/vendor/update')            { await ensureColumns(env, 'Vendors', ['Vendor_Type', 'Payment_Address', 'Language'].concat(VENDOR_ONBOARDING_COLS, VENDOR_DOC_COLS)); return await withContactCollisions(env, await vendorUpdateLoggingDocs(env, body), { role: 'vendor', id: body && body.id, phones: [body && body.fields && body.fields.Phone], emails: [body && body.fields && body.fields.Email], where: '/vendor/update' }, callerRole); }
         if (path === '/vendor/complete-onboarding') return await vendorCompleteOnboarding(env, body);
         // Contact-card upload (Sept 2 2026) — business-card/contact-photo OCR shared by the
         // Add Tenant / Add Owner / Add Vendor contact-card buttons in index.html. Admin-gated
@@ -36880,6 +36880,59 @@ async function ownerOnboardCheckPin(env, body) {
 
 // POST /owner-onboard/submit (public) — {token, owner, properties, sms_consent}. clientIP is recorded
 // with the SMS consent as evidence of opt-in.
+// ---- Cross-role contact collision check (queue #458 Item 1, Dec 23 2026) ----
+// The same phone or email landing in two roles (owner, owner user, tenant, vendor) is how an owner's own number ended up on an
+// invented tenant (Owner 29, WO-1289). Pure part first so it can be tested without a Sheet.
+// tabs = { Owners, Owner_Users, Tenants, Vendors } (arrays of rows); q = { phones: [], emails: [], excludeRole, excludeId }.
+// Active AND inactive rows count. Returns [{ role, id, name, field: 'phone'|'email', active }].
+function contactCollisionsIn(tabs, q) {
+  q = q || {};
+  const phones = (q.phones || []).map(p => normalizePhone(p)).filter(p => p.replace(/\D/g, '').length >= 10);
+  const emails = (q.emails || []).map(e => String(e || '').trim().toLowerCase()).filter(e => /^[^@\s]+@[^@\s]+$/.test(e));
+  if (!phones.length && !emails.length) return [];
+  const spec = [
+    ['Owners', 'owner', ['Phone', 'Billing_Phone'], ['Email', 'Billing_Email']],
+    ['Owner_Users', 'owner_user', ['Phone'], ['Email']],
+    ['Tenants', 'tenant', ['Phone'], ['Email']],
+    ['Vendors', 'vendor', ['Phone'], ['Email']],
+  ];
+  const out = [];
+  for (const [tab, role, phoneCols, emailCols] of spec) {
+    for (const r of (tabs && tabs[tab]) || []) {
+      if (q.excludeRole === role && String(q.excludeId == null ? '' : q.excludeId) === String(r.ID)) continue;
+      const hitPhone = phones.length && phoneCols.some(c => r[c] && phones.includes(normalizePhone(r[c])));
+      const hitEmail = emails.length && emailCols.some(c => r[c] && emails.includes(String(r[c]).trim().toLowerCase()));
+      if (!hitPhone && !hitEmail) continue;
+      const name = (String(r.Name || '') || (String(r.First_Name || '') + ' ' + String(r.Last_Name || '')).trim() || String(r.Company || r.Business_Name || '')).trim().slice(0, 80);
+      const active = String(r.Active || '').toUpperCase() !== 'FALSE';
+      if (hitPhone) out.push({ role, id: String(r.ID), name, field: 'phone', active });
+      if (hitEmail) out.push({ role, id: String(r.ID), name, field: 'email', active });
+    }
+  }
+  return out;
+}
+async function contactRoleCollision(env, q) {
+  const [owners, ownerUsers, tenants, vendors] = await fetchTabs(env, ['Owners', 'Owner_Users', 'Tenants', 'Vendors']);
+  return contactCollisionsIn({ Owners: owners, Owner_Users: ownerUsers, Tenants: tenants, Vendors: vendors }, q);
+}
+// Admin-side wrapper: adds `collisions` to a successful save response, never blocks the save, never hides a failed check.
+// Hub (admin) callers only: the list names other people, so a portal session must never see it.
+async function withContactCollisions(env, resp, spec, callerRole) {
+  if (callerRole) return resp;
+  if (!resp || resp.status >= 400) return resp;
+  let j = null;
+  try { j = await resp.clone().json(); } catch (e) { return resp; }
+  if (!j || j.error) return resp;
+  try {
+    const collisions = await contactRoleCollision(env, { phones: spec.phones || [], emails: spec.emails || [], excludeRole: spec.role, excludeId: spec.id != null ? spec.id : j.id });
+    if (!collisions.length) return resp;
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'contact_role_collision', Skill_Or_Endpoint: spec.where || '', Success: 'FALSE', Notes: (spec.role + ' ' + (spec.id != null ? spec.id : (j.id || '')) + ' shares a phone or email with ' + collisions.map(c => c.role + ' ' + c.id + ' (' + c.field + (c.active ? '' : ', inactive') + ')').join(', ')).slice(0, 480) });
+    return json(Object.assign({}, j, { collisions }), resp.status);
+  } catch (e) {
+    await softFail(env, 'contactRoleCollision:' + (spec.where || spec.role), e, { severity: 'P1', ref: String(spec.id != null ? spec.id : (j.id || '')), source: 'read', context: 'the save worked but the check for the same phone or email in another role did not run' });
+    return json(Object.assign({}, j, { collision_check_failed: true }), resp.status);
+  }
+}
 async function ownerOnboardSubmit(env, body, clientIP) {
   body = body || {};
   const inv = await ooFindInvite(env, body.token);
@@ -36891,9 +36944,10 @@ async function ownerOnboardSubmit(env, body, clientIP) {
 
   // Uniqueness checks BEFORE claiming the invite, so a fixable problem never burns the link.
   if (await ooPinTaken(env, c.owner.pin)) return json({ error: 'Please fix the highlighted items.', errors: [{ field: 'owner.pin', message: 'That PIN is already taken — please try a different one.' }] }, 422);
-  const owners = await fetchTab(env, 'Owners');
-  const phoneNorm = normalizePhone(c.owner.phone);
-  if (owners.some(o => o.Active !== 'FALSE' && normalizePhone(o.Phone) === phoneNorm)) {
+  // #458 Item 1: one read of Owners, Owner_Users, Tenants, Vendors. An ACTIVE owner with the same phone still refuses (409, invite not burned);
+  // every other overlap (tenant, vendor, owner user, inactive owner, same email) is written to the invite's warnings after the save.
+  const contactHits = await contactRoleCollision(env, { phones: [c.owner.phone], emails: [c.owner.billing_email] });
+  if (contactHits.some(h => h.role === 'owner' && h.active && h.field === 'phone')) {
     return json({ error: 'We already have an account with that phone number. Please contact us and we\'ll get you set up — no need to fill this out again.' }, 409);
   }
 
@@ -36937,6 +36991,23 @@ async function ownerOnboardSubmit(env, body, clientIP) {
     return json({ error: 'We couldn\'t save your information just now. Nothing was submitted — please try again in a minute.' }, 500);
   }
 
+  // #458 Item 1: contact overlaps that did not refuse the submission. They go on the invite (Needs_Review + Result_Summary), never to the owner.
+  const roleWord = { owner: 'owner', owner_user: 'owner user', tenant: 'tenant', vendor: 'vendor' };
+  summary.collisions = contactHits.map(h => ({ role: h.role, id: h.id, field: h.field, active: h.active }));
+  for (const h of contactHits) {
+    warnings.push(`Same ${h.field} as ${h.active ? '' : 'inactive '}${roleWord[h.role] || h.role} ${h.name || ('ID ' + h.id)} (ID ${h.id}) — check this is the same person and not a typo or a made-up contact.`);
+  }
+  for (const p of c.properties) {
+    for (const u of p.units) {
+      if (u.status !== 'tenant' || !u.tenant) continue;
+      const samePhone = u.tenant.phone && normalizePhone(u.tenant.phone) === normalizePhone(c.owner.phone);
+      const sameEmail = u.tenant.email && String(u.tenant.email).trim().toLowerCase() === String(c.owner.billing_email || '').trim().toLowerCase();
+      if (samePhone || sameEmail) {
+        summary.collisions.push({ role: 'tenant_in_form', id: '', field: samePhone ? 'phone' : 'email', active: true });
+        warnings.push(`${p.address}${u.label ? ' unit ' + u.label : ''}: the tenant's ${samePhone ? 'phone' : 'email'} is the owner's own — the owner may have invented a tenant. Check before any tenant text goes out.`);
+      }
+    }
+  }
   for (const p of c.properties) {
     const rec = { address: p.address, property_id: '', action: '', unit_ids: [], tenant_ids: [] };
     summary.properties.push(rec);
