@@ -37,7 +37,7 @@ eq(nteDecision({ nte: 'abc', amount: 10 }).state, 'no_limit', 'junk limit never 
 { const m = mk([{ ID: '1' }]); const r = await m.ownerUpdateWithNte({}, { id: '9', fields: { NTE_Amount: '300' } }); eq(r.status, 404, 'unknown owner'); }
 { const m = mk([{ ID: '1', Phone: 'a' }]); await m.ownerUpdateWithNte({}, { id: '1', fields: { Phone: 'b' } }); eq(m.calls.plain.length, 1, 'no NTE key = exactly the old updateRow path'); }
 // where NTE may appear (admin only)
-ok(/ensureColumns\(env, 'Owners', OWNER_BILLING_COLS\.concat\(\['Monthly_Summary'\], OWNER_NTE_COLS\)\); return await ownerUpdateWithNte/.test(worker), '/owner/update creates the columns and uses the history path');
+ok(/ensureColumns\(env, 'Owners', OWNER_BILLING_COLS\.concat\(\['Monthly_Summary'\], OWNER_NTE_COLS\)\); return await withContactCollisions\(env, await ownerUpdateWithNte/.test(worker), '/owner/update creates the columns and uses the history path');
 const lines = worker.split('\n'); const hits = lines.map((l, i) => [i, l]).filter(([, l]) => /NTE_/.test(l) && !/^\s*(\/\/|\*)/.test(l)).map(([i]) => i);
 const allowed = (i) => { const near = lines.slice(Math.max(0, i - 80), i + 1).join('\n'); return /OWNER_NTE_COLS|nteParse|ownerUpdateWithNte|owner_nte_changed/.test(near); };
 ok(hits.every(allowed), 'NTE_ appears in worker.js only in the owner limit code');
