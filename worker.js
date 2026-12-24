@@ -36944,9 +36944,10 @@ async function ownerOnboardSubmit(env, body, clientIP) {
 
   // Uniqueness checks BEFORE claiming the invite, so a fixable problem never burns the link.
   if (await ooPinTaken(env, c.owner.pin)) return json({ error: 'Please fix the highlighted items.', errors: [{ field: 'owner.pin', message: 'That PIN is already taken — please try a different one.' }] }, 422);
-  const owners = await fetchTab(env, 'Owners');
-  const phoneNorm = normalizePhone(c.owner.phone);
-  if (owners.some(o => o.Active !== 'FALSE' && normalizePhone(o.Phone) === phoneNorm)) {
+  // #458 Item 1: one read of Owners, Owner_Users, Tenants, Vendors. An ACTIVE owner with the same phone still refuses (409, invite not burned);
+  // every other overlap (tenant, vendor, owner user, inactive owner, same email) is written to the invite's warnings after the save.
+  const contactHits = await contactRoleCollision(env, { phones: [c.owner.phone], emails: [c.owner.billing_email] });
+  if (contactHits.some(h => h.role === 'owner' && h.active && h.field === 'phone')) {
     return json({ error: 'We already have an account with that phone number. Please contact us and we\'ll get you set up — no need to fill this out again.' }, 409);
   }
 
