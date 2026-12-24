@@ -1,0 +1,50 @@
+# PR body check (queue #510, Dec 23 2026). Every PR into main ends its description in the shape of context/PR_BODY_TEMPLATE_v1.0.md
+# (What changed / Proof / Merge danger / Brett's steps after merge). This job reads the description, works out the least danger level the changed
+# files allow, sets ONE label (danger:low, danger:medium or danger:high) from the Level line, keeps ONE comment up to date, and goes red when the
+# description is wrong, the Level is too low, or the check itself cannot run.
+# Nothing here runs on a clock: it runs when a PR is opened, edited, updated or reopened. NOT a required check (Brett can make it one later in GitHub settings).
+# It runs the checker from the BASE commit, so a PR cannot rewrite the check and pass on its own edit. The PR head is fetched only as git data for the diff.
+# One exception, said out loud in the PR comment: while the checker is not on main yet (the PR that adds it), the head copy is used once.
+# The PR description is untrusted text: the script reads it from the event file; it is never put in a shell command or an expression here.
+# Rollback: revert the PR that added this file. Old PRs (opened before this file was first added to main) are exempt.
+name: PR body check
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+concurrency:
+  group: pr-body-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+jobs:
+  check:
+    name: Check the PR description
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Fetch the PR head as git data (never checked out)
+        env:
+          PR: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/${PR}/head:refs/remotes/pr/head"
+      - name: Check the description
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/pr-body-check.mjs ]; then
+            # bootstrap: the checker is not on main yet (this is the PR that adds it), so use the head copy once
+            git show refs/remotes/pr/head:scripts/pr-body-check.mjs > scripts/pr-body-check.mjs
+            git show refs/remotes/pr/head:scripts/pr-body-check-rules.json > scripts/pr-body-check-rules.json
+            export PR_BODY_CHECK_BOOTSTRAP=1
+          fi
+          node scripts/pr-body-check.mjs
