@@ -1042,7 +1042,7 @@ const _hubWorkerCore = {
         if (path === '/unit/add')                 return await unitAddWithDupeCheck(env, body);
         if (path === '/unit/update')              return await updateRow(env, 'Units', body.id, body.fields);
         if (path === '/tenant/add')               return await withContactCollisions(env, await tenantAddGuarded(env, body), { role: 'tenant', phones: [body && body.Phone], emails: [body && body.Email], where: '/tenant/add' }, callerRole);
-        if (path === '/tenant/update')            return await tenantUpdateGuarded(env, body);
+        if (path === '/tenant/update')            return await withContactCollisions(env, await tenantUpdateGuarded(env, body), { role: 'tenant', id: body && body.id, phones: [body && body.fields && body.fields.Phone], emails: [body && body.fields && body.fields.Email], where: '/tenant/update' }, callerRole);
         if (path === '/tenant/insurance-cert')    return await tenantInsuranceCert(env, body);   // queue #136, ADMIN-ONLY (in no ROLE_SCOPES list)
         // Billing_* already exist on the live sheet; ensureColumns keeps a fresh/staging sheet from silently dropping them (addRow/updateRow map by existing header only).
         if (path === '/owner/add')                { await ensureColumns(env, 'Owners', OWNER_BILLING_COLS.concat(['Monthly_Summary'])); return await addOwnerWithQBSync(env, body); }
