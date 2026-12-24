@@ -36991,6 +36991,23 @@ async function ownerOnboardSubmit(env, body, clientIP) {
     return json({ error: 'We couldn\'t save your information just now. Nothing was submitted — please try again in a minute.' }, 500);
   }
 
+  // #458 Item 1: contact overlaps that did not refuse the submission. They go on the invite (Needs_Review + Result_Summary), never to the owner.
+  const roleWord = { owner: 'owner', owner_user: 'owner user', tenant: 'tenant', vendor: 'vendor' };
+  summary.collisions = contactHits.map(h => ({ role: h.role, id: h.id, field: h.field, active: h.active }));
+  for (const h of contactHits) {
+    warnings.push(`Same ${h.field} as ${h.active ? '' : 'inactive '}${roleWord[h.role] || h.role} ${h.name || ('ID ' + h.id)} (ID ${h.id}) — check this is the same person and not a typo or a made-up contact.`);
+  }
+  for (const p of c.properties) {
+    for (const u of p.units) {
+      if (u.status !== 'tenant' || !u.tenant) continue;
+      const samePhone = u.tenant.phone && normalizePhone(u.tenant.phone) === normalizePhone(c.owner.phone);
+      const sameEmail = u.tenant.email && String(u.tenant.email).trim().toLowerCase() === String(c.owner.billing_email || '').trim().toLowerCase();
+      if (samePhone || sameEmail) {
+        summary.collisions.push({ role: 'tenant_in_form', id: '', field: samePhone ? 'phone' : 'email', active: true });
+        warnings.push(`${p.address}${u.label ? ' unit ' + u.label : ''}: the tenant's ${samePhone ? 'phone' : 'email'} is the owner's own — the owner may have invented a tenant. Check before any tenant text goes out.`);
+      }
+    }
+  }
   for (const p of c.properties) {
     const rec = { address: p.address, property_id: '', action: '', unit_ids: [], tenant_ids: [] };
     summary.properties.push(rec);
