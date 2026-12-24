@@ -2,9 +2,9 @@
  "pr": "826",
  "head_ref": "feat/wo-who-gets-messages",
  "base_ref": "main",
- "base_sha": "ccac61a07d5d9961cfcc0e34ae1e3de5ff5beec7",
- "head_sha": "8e5ab687d6cf10e9822551f1e63624e2685cad52",
- "merge_base": "ccac61a07d5d9961cfcc0e34ae1e3de5ff5beec7",
+ "base_sha": "def89e572cd05444aaff312ac61d7d23b1fa463d",
+ "head_sha": "ae43575036bf39997a75f9402900b06073989ac7",
+ "merge_base": "def89e572cd05444aaff312ac61d7d23b1fa463d",
  "files": [
   {
    "path": "context/notes/20261223-wo-who-gets-messages.md",
@@ -635,7 +635,16 @@
   }
  ],
  "conflicts_with_main": [],
- "trial_merges": [],
+ "trial_merges": [
+  {
+   "number": 829,
+   "head_sha": "0d6dfd807d35114319d221bc8eba7c317ec4c7ce",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
  "skipped_prs": [],
- "built_at": "2026-12-23T19:15:27.814Z"
+ "built_at": "2026-12-24T14:26:55.928Z"
 }
