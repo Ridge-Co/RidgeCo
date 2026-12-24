@@ -112,7 +112,7 @@ test('/vendor/update: a failed log is reported in the answer, the save stands', 
 });
 test('wiring: routes, columns and digest', () => {
   assert.ok(/if \(path === '\/assign'\)\s+return await assignVendorWithDocCheck\(env, body\);/.test(wsrc));
-  assert.ok(/path === '\/vendor\/update'\)\s+\{ await ensureColumns\(env, 'Vendors', .*VENDOR_DOC_COLS\)\); return await vendorUpdateLoggingDocs\(env, body\); \}/.test(wsrc));
+  assert.ok(/path === '\/vendor\/update'\)\s+\{ await ensureColumns\(env, 'Vendors', .*VENDOR_DOC_COLS\)\); return await withContactCollisions\(env, await vendorUpdateLoggingDocs\(env, body\), .*\); \}/.test(wsrc));
   assert.ok(/vendorDocs: vendorDocDigestLines\(activeRows\(vendors\), today\),/.test(wsrc));
   assert.ok(/▶ VENDOR DOCUMENTS/.test(wsrc));
   const assign = grabFn('async function assignVendor(');
