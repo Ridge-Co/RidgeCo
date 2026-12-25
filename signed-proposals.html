@@ -151,6 +151,7 @@ var cur=null;
 var curMs=null; // {sigId, ids} — the milestone-billing counterpart to `cur` (legacy book/book-final)
 var modalMode='book'; // 'book' | 'milestones' — which confirm handler the shared modal dispatches to
 var msSelections={}; // sigId -> array of currently-checked milestone ids
+var lastRows=[]; // the rows the list last drew (queue 459: Resend and Bill vendor share look milestones up here)
 
 function api(method,path,body){
   var opts={method:method,headers:{'Content-Type':'application/json','X-Auth-Token':AUTH_TOKEN}};
