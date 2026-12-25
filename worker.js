@@ -18530,6 +18530,19 @@ async function processDepositPaidSweep(env) {
     try {
       const { sig, first, invoiceId, source } = await scopeDepositInvoiceId(env, sc.ID, tabs);
       if (!invoiceId) {
+        // Queue 459: catch-up net. A signing older than 10 minutes whose upfront invoice was never made (QuickBooks was down, a retry is due) is billed here, on the
+        // existing scheduler job (no new job, no cron). Only while Config scope_auto_bill_enabled is TRUE, never for a skip-listed scope, demo records or a spent lock
+        // (scopeAutoBillUpfront decides those). Anything it cannot fix falls through to the 24h "cannot find the deposit invoice" alarm below, unchanged.
+        if (sig && String(cfg.scope_auto_bill_enabled || '').trim().toUpperCase() === 'TRUE' && !skipScopes.has(String(sc.ID))) {
+          const signedMs = Date.parse(sig.Signed_TS || sig.Signed_Date || '');
+          const hasUpfront = tabs.milestones.some(m => m.Signature_ID === String(sig.ID) && String(m.Active || '').toUpperCase() !== 'FALSE' && m.Trigger === 'upfront' && (m.Status || 'pending') === 'pending' && !String(m.QB_Invoice_ID || '').trim() && String(m.Auto_Bill_State || '') !== 'skipped_demo');
+          if (hasUpfront && !isNaN(signedMs) && Date.now() - signedMs > 10 * 60000) {
+            try {
+              const ab = await scopeAutoBillUpfront(env, { scope: sc, signatureId: sig.ID, source: 'sweep' });
+              if (ab && /^invoiced/.test(String(ab.state || ''))) { out.awaiting_invoice.push(Object.assign({}, base, { reason: 'deposit invoice auto-created this run; the next sweep checks whether it is paid' })); continue; }
+            } catch (e) { await depositSweepSurface(env, out, cfg, 'error', Object.assign({}, base, { stage: 'auto_bill', error: String((e && e.message) || e).slice(0, 200) })); }
+          }
+        }
         const k = classifyMissingDeposit(sig, first, Date.now());
         if (k.alarm && skipScopes.has(String(sc.ID))) out.skipped.push(Object.assign({}, base, { reason: 'on the DEPOSIT_SWEEP_SKIP_SCOPES list: ' + k.reason }));
         else if (k.alarm) await depositSweepSurface(env, out, cfg, 'not_found', Object.assign({}, base, { reason: k.reason }));
