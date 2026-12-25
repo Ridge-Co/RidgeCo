@@ -1,0 +1,455 @@
+{
+ "pr": "830",
+ "head_ref": "feat/queue-459-auto-deposit-invoice",
+ "base_ref": "main",
+ "base_sha": "d757f00b252a4d294171e02150e272edbad1a109",
+ "head_sha": "b2723ebde8e412411f75376e94b3e5deb753de04",
+ "merge_base": "d757f00b252a4d294171e02150e272edbad1a109",
+ "files": [
+  {
+   "path": "context/AUTONOMY_GUARDRAILS_v1.0.md",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "context/notes/20261224-queue-459-scope-auto-deposit-invoice.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "signed-proposals.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "confirmMilestoneBill",
+     "kind": "function",
+     "old_lines": [
+      548,
+      575
+     ],
+     "new_lines": [
+      615,
+      644
+     ]
+    },
+    {
+     "qualified": "confirmModalAction",
+     "kind": "function",
+     "old_lines": [
+      398,
+      398
+     ],
+     "new_lines": [
+      401,
+      401
+     ]
+    },
+    {
+     "qualified": "confirmVendorShare",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      577,
+      589
+     ]
+    },
+    {
+     "qualified": "load",
+     "kind": "function",
+     "old_lines": [
+      199,
+      328
+     ],
+     "new_lines": [
+      200,
+      331
+     ]
+    },
+    {
+     "qualified": "milestonesOnSameInvoice",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      544,
+      549
+     ]
+    },
+    {
+     "qualified": "msStatusHtml",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      529,
+      543
+     ]
+    },
+    {
+     "qualified": "previewMilestoneBill",
+     "kind": "function",
+     "old_lines": [
+      525,
+      547
+     ],
+     "new_lines": [
+      590,
+      614
+     ]
+    },
+    {
+     "qualified": "previewVendorShare",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      558,
+      576
+     ]
+    },
+    {
+     "qualified": "resendInvoice",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      550,
+      555
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 154,
+     "end": 154
+    }
+   ]
+  },
+  {
+   "path": "test/deposit-paid-who-to-pay.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/manual-verify-milestone-billing-ui.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/money-proposals-qb-link-failure-reports.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/scope-addons.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/scope-auto-bill.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "processDepositPaidSweep",
+     "kind": "function",
+     "old_lines": [
+      18319,
+      18378
+     ],
+     "new_lines": [
+      18573,
+      18645
+     ]
+    },
+    {
+     "qualified": "qbSendInvoiceEmail",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      18374,
+      18385
+     ]
+    },
+    {
+     "qualified": "scopeAutoBillGuarded",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      18387,
+      18398
+     ]
+    },
+    {
+     "qualified": "scopeAutoBillMarkerDecision",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      18365,
+      18371
+     ]
+    },
+    {
+     "qualified": "scopeAutoBillParseMarker",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      18358,
+      18362
+     ]
+    },
+    {
+     "qualified": "scopeAutoBillUpfront",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      18402,
+      18518
+     ]
+    },
+    {
+     "qualified": "scopeProposalBillMilestones",
+     "kind": "function",
+     "old_lines": [
+      9292,
+      9522
+     ],
+     "new_lines": [
+      9303,
+      9604
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 9306,
+       "end": 9307
+      },
+      {
+       "side": "new",
+       "start": 9317,
+       "end": 9345
+      },
+      {
+       "side": "old",
+       "start": 9314,
+       "end": 9314
+      },
+      {
+       "side": "new",
+       "start": 9352,
+       "end": 9352
+      },
+      {
+       "side": "old",
+       "start": 9355,
+       "end": 9356
+      },
+      {
+       "side": "new",
+       "start": 9393,
+       "end": 9402
+      },
+      {
+       "side": "old",
+       "start": 9373,
+       "end": 9373
+      },
+      {
+       "side": "new",
+       "start": 9419,
+       "end": 9419
+      },
+      {
+       "side": "old",
+       "start": 9407,
+       "end": 9407
+      },
+      {
+       "side": "new",
+       "start": 9453,
+       "end": 9454
+      },
+      {
+       "side": "old",
+       "start": 9415,
+       "end": 9415
+      },
+      {
+       "side": "new",
+       "start": 9462,
+       "end": 9465
+      },
+      {
+       "side": "old",
+       "start": 9418,
+       "end": 9418
+      },
+      {
+       "side": "new",
+       "start": 9469,
+       "end": 9470
+      },
+      {
+       "side": "old",
+       "start": 9422,
+       "end": 9422
+      },
+      {
+       "side": "new",
+       "start": 9474,
+       "end": 9474
+      },
+      {
+       "side": "old",
+       "start": 9430,
+       "end": 9430
+      },
+      {
+       "side": "new",
+       "start": 9482,
+       "end": 9482
+      },
+      {
+       "side": "old",
+       "start": 9433,
+       "end": 9433
+      },
+      {
+       "side": "new",
+       "start": 9485,
+       "end": 9485
+      },
+      {
+       "side": "old",
+       "start": 9436,
+       "end": 9436
+      },
+      {
+       "side": "new",
+       "start": 9489,
+       "end": 9489
+      },
+      {
+       "side": "old",
+       "start": 9439,
+       "end": 9439
+      },
+      {
+       "side": "new",
+       "start": 9493,
+       "end": 9494
+      },
+      {
+       "side": "old",
+       "start": 9446,
+       "end": 9446
+      },
+      {
+       "side": "new",
+       "start": 9501,
+       "end": 9501
+      },
+      {
+       "side": "old",
+       "start": 9475,
+       "end": 9475
+      },
+      {
+       "side": "new",
+       "start": 9531,
+       "end": 9536
+      },
+      {
+       "side": "old",
+       "start": 9477,
+       "end": 9480
+      },
+      {
+       "side": "new",
+       "start": 9538,
+       "end": 9559
+      },
+      {
+       "side": "old",
+       "start": 9481,
+       "end": 9481
+      },
+      {
+       "side": "new",
+       "start": 9561,
+       "end": 9561
+      },
+      {
+       "side": "old",
+       "start": 9507,
+       "end": 9507
+      },
+      {
+       "side": "new",
+       "start": 9587,
+       "end": 9587
+      },
+      {
+       "side": "old",
+       "start": 9521,
+       "end": 9521
+      },
+      {
+       "side": "new",
+       "start": 9601,
+       "end": 9603
+      }
+     ]
+    },
+    {
+     "qualified": "scopeProposalSign",
+     "kind": "function",
+     "old_lines": [
+      8782,
+      8916
+     ],
+     "new_lines": [
+      8782,
+      8924
+     ]
+    },
+    {
+     "qualified": "scopeProposalSignedList",
+     "kind": "function",
+     "old_lines": [
+      8970,
+      9029
+     ],
+     "new_lines": [
+      8978,
+      9040
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 829,
+   "head_sha": "0d6dfd807d35114319d221bc8eba7c317ec4c7ce",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-25T03:55:48.893Z"
+}
