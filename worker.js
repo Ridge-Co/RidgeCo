@@ -9594,7 +9594,9 @@ async function scopeProposalBillMilestones(env, body) {
     } catch (e) { warnings.push('Invoice/bill succeeded, but updating the linked Work Order (' + s.WO_ID + ') failed: ' + (e.message || e)); }
   }
 
-  return json({ ok: true, invoice_id: invoiceId, invoice_number: invoiceNumber, bill_id: billId, bill_number: billNumber, milestone_ids: picked.map(m => m.ID), vendor_billed: vendTotal, vendor_fee: adj.fee, vendor_send_amount: adj.bill_total, warnings });
+  return json({ ok: true, invoice_id: invoiceId, invoice_number: invoiceNumber, bill_id: billId, bill_number: billNumber, milestone_ids: picked.map(m => m.ID), vendor_billed: vendTotal, vendor_fee: adj.fee, vendor_send_amount: adj.bill_total, warnings,
+    ...(sendEmail ? { invoice_email_status: emailStatus, send_failed: !!invoiceId && emailStatus !== 'sent' && emailStatus !== 'no_email' && emailStatus !== '', no_email: emailStatus === 'no_email' } : {}),
+    ...(vendorDefer ? { vendor_bill_deferred: true } : {}) });
 }
 
 async function scopeProposalBook(env, body) {
