@@ -9412,7 +9412,7 @@ async function scopeProposalBillMilestones(env, body) {
   // Oct 26 2026: a vendor deposit recorded on the linked work order (paid by hand in QuickBooks, never a Vendor_Bills row or a milestone) comes off the
   // FINAL vendor bill as its own visible line. An interim bill leaves it alone; the final one that cannot cover it is refused rather than sent short.
   let depCredit = null;
-  if (vendor && !vendorInHouse && vendTotal > 0 && s.WO_ID) {
+  if (vendor && !vendorInHouse && vendTotal > 0 && s.WO_ID && !vendorDefer) {   // queue 459: a deferred vendor share is billed later (vendor_only), where this check runs
     let woDep = null;
     try { woDep = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID); }
     catch (e) {
