@@ -9478,7 +9478,7 @@ async function scopeProposalBillMilestones(env, body) {
         Description: (safeHead + ' — ' + safeLabel(m.Label) + ' (' + addr + ')' + ((safeWork && mi === picked.length - 1) ? '\n' + safeWork : '')).slice(0, 4000),
         SalesItemLineDetail: { ItemRef: { value: trade.item }, Qty: 1, UnitPrice: +(+m.Customer_Amount || 0).toFixed(2) } })),
       CustomerRef: { value: customerId }, TxnDate: txnDate,
-      CustomerMemo: { value: ('Scope proposal ' + row.Scope_ID + ' — ' + labelList + ' — accepted ' + (row.Signed_Date || '') + ' by ' + row.Signer_Name).slice(0, 1000) },
+      CustomerMemo: { value: ('Scope proposal ' + row.Scope_ID + ' — ' + safeLabelList + ' — accepted ' + (row.Signed_Date || '') + ' by ' + row.Signer_Name).slice(0, 1000) },
     };
     const billEmail = (owner && (owner.Billing_Email || owner.Email) || '').trim();
     if (billEmail && billEmail.length <= 100 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(billEmail)) invoicePayload.BillEmail = { Address: billEmail };
