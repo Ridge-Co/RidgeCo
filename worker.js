@@ -9346,7 +9346,7 @@ async function scopeProposalBillMilestones(env, body) {
   // silently. previewOnly is allowed through either way so the checkbox/preview can show the
   // flag; only the real write (below) is gated.
   const flaggedPending = picked.filter(m => String(m.Pending_Info || '').toUpperCase() === 'TRUE');
-  if (flaggedPending.length && !body.preview_only && !body.override_pending_info) {
+  if (!vendorOnly && flaggedPending.length && !body.preview_only && !body.override_pending_info) {
     return json({
       error: `${flaggedPending.length} selected milestone(s) are flagged "Invoiced — Pending Info": ` +
         flaggedPending.map(m => `${m.Label}${m.Pending_Info_Note ? ' (' + m.Pending_Info_Note + ')' : ''}`).join(', ') +
