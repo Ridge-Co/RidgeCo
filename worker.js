@@ -18366,7 +18366,7 @@ function scopeAutoBillMarkerDecision(value, nowMs) {
   if (!String(value || '').trim()) return { go: true, tries: 0 };
   const m = scopeAutoBillParseMarker(value);
   if (m.state === 'retry') return m.tries >= SCOPE_AUTO_BILL_MAX_TRIES ? { go: false, why: 'gave up after ' + m.tries + ' tries', tries: m.tries } : { go: true, tries: m.tries };
-  if (m.state === 'claimed') { const at = Date.parse(m.at); return (!isNaN(at) && nowMs - at > SCOPE_AUTO_BILL_STALE_MS) ? { go: false, stale: true, why: 'a run claimed this and never finished', tries: 0 } : { go: false, why: 'another run is billing this now', tries: 0 }; }
+  if (m.state === 'claimed') { const at = Date.parse(m.at); return (!isNaN(at) && nowMs - at > SCOPE_AUTO_BILL_STALE_MS) ? { go: false, claimStale: true, why: 'a run claimed this and never finished', tries: 0 } : { go: false, why: 'another run is billing this now', tries: 0 }; }
   return { go: false, why: 'marker is ' + (m.state || 'unreadable'), tries: 0 };
 }
 // Confirms a QuickBooks invoice email. Same send call as arRemind (bodyless POST, octet-stream) but stricter: needs HTTP 2xx, an Invoice in
