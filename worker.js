@@ -18469,7 +18469,7 @@ async function scopeAutoBillUpfront(env, args) {
       res = (resp && typeof resp.json === 'function') ? await resp.json() : resp;
     } catch (e) {
       const msg = clean(e && e.message);
-      if (trace.stage === 'invoice_call' || trace.stage === 'invoice_created') {
+      if (trace.stage && trace.stage !== 'start' && trace.stage !== 'invoice_refused') {   // invoice_call / invoice_created / persisted: QuickBooks may hold an invoice
         // QuickBooks may or may not have made the invoice. Never retry on a guess.
         await softMarker(new Date().toISOString() + '|unknown|' + msg);
         await fail('scopeAutoBill:unknown', e, 'QuickBooks may or may not have created the deposit invoice: check QuickBooks before billing it by hand');
