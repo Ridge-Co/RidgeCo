@@ -209,6 +209,7 @@ function load(){
     }
     var rows=legacy.map(function(r){r.kind='legacy';return r;}).concat(scoped.map(function(r){r.kind='scope';return r;}));
     rows.sort(function(a,b){return String(b.signed_ts||'').localeCompare(String(a.signed_ts||''));});
+    lastRows=rows;
     document.getElementById('count').textContent=rows.length+' total';
     if(!rows.length){document.getElementById('list').innerHTML='<p class="muted" style="padding:20px 0">No signed proposals yet. When a customer signs a proposal, it appears here.</p>';return;}
     var html='';
