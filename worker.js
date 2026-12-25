@@ -8914,7 +8914,13 @@ async function scopeProposalSign(env, body, ip, ua) {
     await sendTemplatedSms(env, { type: 'admin_proposal_signed', kind: 'admin', wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { Signer: signer, Job: job, Address: c.address } });
     if (c.vendor && c.vendor.Phone) await sendTemplatedSms(env, { type: 'vendor_proposal_signed', kind: 'vendor', vendor: c.vendor, wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { FirstName: vendorFirstName(c.vendor), Job: job } });
   } catch (e) { await softFail(env, 'scopeProposalSign:texts', e, { severity: 'P0', ref: String(s.ID || ''), source: 'sms', context: 'the proposal was signed but the admin or vendor text was not sent' }); }
-  return json({ ok: true, subtotal, deposit, schedule: milestones });
+  // Queue 459 (Dec 24 2026): create and email the upfront (deposit) invoice right away. It starts switched off (Config scope_auto_bill_enabled).
+  // The signature is already saved above, so nothing in here may fail the signing or hold it up past 20 seconds. The Config lock makes a late finish harmless.
+  let billing = { state: 'not_attempted' };
+  if (signatureId) {
+    billing = await scopeAutoBillGuarded(env, s, signatureId);
+  }
+  return json({ ok: true, subtotal, deposit, schedule: milestones, billing: { state: String((billing && billing.state) || '') } });
 }
 
 // ── Vendor-bill gap tracking (Aug 24 2026) ──────────────────────────────────
