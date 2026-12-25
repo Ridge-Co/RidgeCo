@@ -9018,6 +9018,9 @@ async function scopeProposalSignedList(env, url) {
         // setMilestonePendingInfo / scopeProposalBillMilestones).
         pending_info: String(m.Pending_Info || '').toUpperCase() === 'TRUE',
         pending_info_note: m.Pending_Info_Note || '',
+        // Queue 459: what the auto-biller did. Hub-only page; none of this is ever shown in a vendor, tenant or owner view.
+        vendor_bill_status: m.Vendor_Bill_Status || '', invoice_email_status: m.Invoice_Email_Status || '', invoice_sent_at: m.Invoice_Sent_At || '',
+        auto_bill_state: m.Auto_Bill_State || '', auto_bill_error: m.Auto_Bill_Error || '',
       }));
     return {
       id: r.ID, scope_id: r.Scope_ID, wo_id: sc.WO_ID || '', property: p.Address || ('Property ' + sc.Property_ID),
