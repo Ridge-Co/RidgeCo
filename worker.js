@@ -9524,12 +9524,37 @@ async function scopeProposalBillMilestones(env, body) {
   // together) and flips to 'billed'. Nothing here is undo-able yet (no bill-milestones equivalent
   // of unbook/unbook-final) — flagged as a known gap, not silently missing.
   const now = new Date().toISOString();
-  for (const m of picked) {
-    await updateRow(env, 'Payment_Milestones', m.ID, {
-      Status: 'billed', QB_Invoice_ID: invoiceId, QB_Invoice_Number: invoiceNumber,
-      QB_Bill_ID: billId, QB_Bill_Number: billNumber, Billed_Date: now,
-    });
+  if (vendorOnly) {
+    // Queue 459: vendor share only. The invoice and its email are left alone, and nothing changes unless QuickBooks made the bill.
+    if (!billId) return json({ ok: false, error: billSkipReason || 'QB bill failed: unknown error', warnings });
+    for (const m of picked) await updateRow(env, 'Payment_Milestones', m.ID, { QB_Bill_ID: billId, QB_Bill_Number: billNumber, Vendor_Bill_Status: 'billed' });
+    return json({ ok: true, vendor_only: true, bill_id: billId, bill_number: billNumber, milestone_ids: picked.map(m => m.ID), vendor_billed: vendTotal, vendor_fee: adj.fee, vendor_send_amount: adj.bill_total, warnings });
   }
+  for (const m of picked) {
+    const f = { Status: 'billed', QB_Invoice_ID: invoiceId, QB_Invoice_Number: invoiceNumber, QB_Bill_ID: billId, QB_Bill_Number: billNumber, Billed_Date: now };
+    // Queue 459: with the vendor share deferred, each milestone says whether a vendor share is now waiting for the deposit to be paid.
+    if (vendorDefer) f.Vendor_Bill_Status = (!!vendor && !vendorInHouse && (payableById[m.ID] || 0) > 0) ? 'waits_for_deposit' : 'none';
+    await updateRow(env, 'Payment_Milestones', m.ID, f);
+  }
+  // Queue 459: email the invoice through QuickBooks (only when asked). A failed or impossible send NEVER undoes the invoice: it is recorded on the
+  // milestones, logged in AR_Reminders, and returned as a warning plus send_failed / no_email so the caller can report it.
+  let emailStatus = '', emailRes = null;
+  if (sendEmail && invoiceId) {
+    if (!emailOnInvoice) { emailStatus = 'no_email'; warnings.push('⚠ No email address is on file for ' + custDisplay + ', so the invoice was created but NOT emailed.'); }
+    else {
+      emailRes = await qbSendInvoiceEmail(env, invoiceId, token);
+      emailStatus = emailRes.sent ? 'sent' : ('failed: ' + emailRes.reason).slice(0, 200);
+      if (!emailRes.sent) warnings.push('⚠ The invoice was created but NOT emailed: ' + emailRes.reason);
+    }
+    try {
+      for (const m of picked) await updateRow(env, 'Payment_Milestones', m.ID, { Invoice_Email_Status: emailStatus, Invoice_Sent_At: (emailRes && emailRes.sent) ? new Date().toISOString() : '' });
+    } catch (e) {
+      warnings.push('⚠ The invoice was created, but its email status could not be saved on the milestone(s): ' + String((e && e.message) || e).slice(0, 120));
+      await softFail(env, 'scopeProposalBillMilestones:emailStatus', e, { severity: 'P1', ref: 'sig=' + String(sigId) + ' invoice=' + invoiceId, source: 'write', context: 'the invoice email status was not saved, so Signed Proposals may not show whether it was sent' });
+    }
+    await arReminderLog(env, { Invoice_ID: invoiceId, Doc: invoiceNumber, Customer: custDisplay, Amount: custTotal.toFixed(2), Email: (emailRes && emailRes.email) || (owner && (owner.Billing_Email || owner.Email) || '').trim(), Result: (emailRes && emailRes.sent) ? 'sent' : emailStatus, By: billBy }, {});
+  }
+  trace.stage = 'persisted';
 
   // 4) WO writeback (Sep 18 2026) — after a successful customer invoice, roll the running billed
   // total and a timestamped note onto the linked Work_Orders row (Scopes.WO_ID is the link; a
