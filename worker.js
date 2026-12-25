@@ -18437,7 +18437,7 @@ async function scopeAutoBillUpfront(env, args) {
     }
     // 3) The once-only lock (Config). Written, then read back; a second run that finds a claim, a done, an unknown or a spent retry does nothing.
     const dec = scopeAutoBillMarkerDecision(await readMarker(), Date.now());
-    if (dec.stale) {
+    if (dec.claimStale) {
       await softMarker(new Date().toISOString() + '|unknown|a claim was never finished');
       await fail('scopeAutoBill:stale', new Error('auto-billing was started for this deposit and never finished'), 'check QuickBooks for an invoice on this deposit before billing it by hand');
       await safeMark({ Auto_Bill_State: 'failed', Auto_Bill_Error: 'auto-billing started but never finished; check QuickBooks before billing by hand' });
