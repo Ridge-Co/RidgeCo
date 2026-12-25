@@ -89,8 +89,8 @@ const where = (w) => w.failures.map(f => f.where);
 {
   const { api } = world(); const d = api.scopeAutoBillMarkerDecision, now = Date.parse('2026-12-24T22:00:00Z');
   ok(d('', now).go === true, 'no marker: go');
-  ok(d('2026-12-24T21:59:00Z|claimed|abc', now).go === false && !d('2026-12-24T21:59:00Z|claimed|abc', now).stale, 'fresh claim belongs to another run');
-  ok(d('2026-12-24T21:30:00Z|claimed|abc', now).stale === true, 'claim older than 15 minutes is stale (reported, not retried)');
+  ok(d('2026-12-24T21:59:00Z|claimed|abc', now).go === false && !d('2026-12-24T21:59:00Z|claimed|abc', now).claimStale, 'fresh claim belongs to another run');
+  ok(d('2026-12-24T21:30:00Z|claimed|abc', now).claimStale === true, 'claim older than 15 minutes is stale (reported, not retried)');
   ok(d('2026-12-24T21:59:00Z|done|INV1', now).go === false, 'done never retries');
   ok(d('2026-12-24T21:59:00Z|unknown|x', now).go === false, 'unknown never retries');
   ok(d('2026-12-24T21:59:00Z|blocked|x', now).go === false, 'blocked never retries');
