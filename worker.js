@@ -8900,6 +8900,8 @@ async function scopeProposalSign(env, body, ip, ua) {
       // Hub can still bill off Scope_Signatures' own Subtotal/Deposit_Amount via the legacy
       // book/book-final path as a fallback if this ever happens; not silently swallowed either,
       // since the empty `milestones` array itself is the visible signal (no schedule shown yet).
+      // Queue 459 (Dec 24 2026): this catch used to be empty. The auto-biller below depends on these rows, so a failure here is a P0 now.
+      await softFail(env, 'scopeProposalSign:milestones', e, { severity: 'P0', ref: 'scope=' + String(s.ID || '') + ' sig=' + String(signatureId || ''), source: 'write', context: 'the proposal was signed but its payment milestone rows were not all saved, so no deposit invoice can be created automatically; bill it by hand from Signed Proposals' });
     }
   }
 
