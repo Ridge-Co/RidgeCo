@@ -18270,6 +18270,58 @@ async function logAndCollectError(env, sink, jobType, endpoint, ref, e) {
   catch (le) { sink.push({ stage: 'telemetry', ref: ref || '', error: 'could not write Ops_Telemetry: ' + String((le && le.message) || le).slice(0, 200) }); }
   return entry;
 }
+// ── Queue 459 (Dec 24 2026): a signed scope proposal creates and emails its own upfront (deposit) invoice ──────────────────────────────
+// Brett's Dec 19 rule: the ONLY thing done without a click is the upfront milestone customer invoice (create + email). Vendor bills, payments,
+// voids, edits and combined invoices stay manual (context/AUTONOMY_GUARDRAILS_v1.0.md addendum). It starts SWITCHED OFF: Config
+// `scope_auto_bill_enabled` must be TRUE. Config lock `scope_autobill_<signatureId>` = '<ISO>|claimed|<nonce>' | '<ISO>|done|<invoiceId>' |
+// '<ISO>|retry|<tries>|<reason>' | '<ISO>|unknown|<reason>' | '<ISO>|blocked|<reason>'. New functions live HERE, never inside the
+// scopeProposalBillMilestones slice that test/pending-info.test.mjs and test/milestone-amount-and-deposit-link.test.mjs read.
+const SCOPE_AUTO_BILL_MAX_TRIES = 3;
+const SCOPE_AUTO_BILL_STALE_MS = 15 * 60000;
+const SCOPE_AUTO_BILL_DEMO_ADDR = /\b(?:test st|demoville|sample demo properties)\b/i;
+const _scopeAutoBillInFlight = new Set();
+// Pure. One Config lock value -> { at, state, tries, note }.
+function scopeAutoBillParseMarker(v) {
+  const p = String(v || '').split('|');
+  const state = p[1] || '';
+  return { at: p[0] || '', state, tries: state === 'retry' ? (parseInt(p[2], 10) || 1) : 0, note: state === 'retry' ? p.slice(3).join('|') : p.slice(2).join('|') };
+}
+// Pure. May this run bill? done / unknown / blocked never retry; a retry stops after SCOPE_AUTO_BILL_MAX_TRIES; a fresh claim belongs to
+// another run; a claim older than 15 minutes means that run died, so nobody knows whether QuickBooks made the invoice (stale: report it, do not retry).
+function scopeAutoBillMarkerDecision(value, nowMs) {
+  if (!String(value || '').trim()) return { go: true, tries: 0 };
+  const m = scopeAutoBillParseMarker(value);
+  if (m.state === 'retry') return m.tries >= SCOPE_AUTO_BILL_MAX_TRIES ? { go: false, why: 'gave up after ' + m.tries + ' tries', tries: m.tries } : { go: true, tries: m.tries };
+  if (m.state === 'claimed') { const at = Date.parse(m.at); return (!isNaN(at) && nowMs - at > SCOPE_AUTO_BILL_STALE_MS) ? { go: false, stale: true, why: 'a run claimed this and never finished', tries: 0 } : { go: false, why: 'another run is billing this now', tries: 0 }; }
+  return { go: false, why: 'marker is ' + (m.state || 'unreadable'), tries: 0 };
+}
+// Confirms a QuickBooks invoice email. Same send call as arRemind (bodyless POST, octet-stream) but stricter: needs HTTP 2xx, an Invoice in
+// the answer AND EmailStatus === 'EmailSent'. Never throws; { sent:false, reason } is the failure answer.
+async function qbSendInvoiceEmail(env, invoiceId, token) {
+  const id = String(invoiceId || '').trim();
+  if (!id) return { sent: false, reason: 'no invoice id to send' };
+  try {
+    const rr = await fetch(`${qbBase(env)}/${env.QB_REALM_ID}/invoice/${encodeURIComponent(id)}/send?minorversion=73`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json', 'Content-Type': 'application/octet-stream' } });
+    const sres = await rr.json().catch(() => null);   // silent-ok: an unreadable answer is "send not confirmed" on the next line
+    if (!rr.ok || !sres || sres.Fault || !sres.Invoice) return { sent: false, reason: ('send not confirmed (HTTP ' + rr.status + '): ' + JSON.stringify((sres && sres.Fault) || sres || '')).slice(0, 150) };
+    const es = sres.Invoice.EmailStatus;
+    if (es !== 'EmailSent') return { sent: false, reason: 'QuickBooks did not send (EmailStatus=' + (es || 'missing') + ')', email_status: es || '' };
+    return { sent: true, email: (sres.Invoice.BillEmail && sres.Invoice.BillEmail.Address) || '', email_status: es };
+  } catch (e) { return { sent: false, reason: String((e && e.message) || e).slice(0, 150) }; }
+}
+// Called from scopeProposalSign. Never throws and never waits past 20 seconds; a late finish is harmless because the Config lock makes a second run a no-op.
+async function scopeAutoBillGuarded(env, s, signatureId) {
+  const ref = 'scope=' + String((s && s.ID) || '') + ' sig=' + String(signatureId || '');
+  try {
+    const timer = new Promise(r => setTimeout(() => r({ state: 'timeout' }), 20000));
+    const res = await Promise.race([scopeAutoBillUpfront(env, { scope: s, signatureId, source: 'sign' }), timer]);
+    if (res && res.state === 'timeout') await softFail(env, 'scopeAutoBill:timeout', new Error('auto-billing was still running 20 seconds after signing'), { severity: 'P0', ref, source: 'write', context: 'check Signed Proposals and QuickBooks before billing this deposit by hand: the auto-biller may still finish' });
+    return res || { state: 'failed' };
+  } catch (e) {
+    await softFail(env, 'scopeAutoBill:sign', e, { severity: 'P0', ref, source: 'write', context: 'the proposal was signed but auto-billing its deposit hit an error' });
+    return { state: 'failed' };
+  }
+}
 // Surfaces one sweep problem: pushes it on out.not_found / out.errors; writes Ops_Telemetry (not_found: once per scope
 // per day via marker <key>_tel so a 15-min cron does not flood the sheet; errors: every time); and texts the admin phone
 // once per scope per day. The SMS marker (deposit_sweep_alert_<kind>_<scope>) is set ONLY when a real send happened:
