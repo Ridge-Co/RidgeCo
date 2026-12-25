@@ -9482,9 +9482,12 @@ async function scopeProposalBillMilestones(env, body) {
     };
     const billEmail = (owner && (owner.Billing_Email || owner.Email) || '').trim();
     if (billEmail && billEmail.length <= 100 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(billEmail)) invoicePayload.BillEmail = { Address: billEmail };
+    trace.stage = 'invoice_call';   // from here until QuickBooks answers, a thrown error means "may or may not have been created"
     let r = await qbApi(env, 'invoice?minorversion=73', 'POST', invoicePayload, token);
     invoiceId = (r && r.Invoice && r.Invoice.Id) || '';
     if (!invoiceId && invoicePayload.BillEmail) { delete invoicePayload.BillEmail; r = await qbApi(env, 'invoice?minorversion=73', 'POST', invoicePayload, token); invoiceId = (r && r.Invoice && r.Invoice.Id) || ''; }
+    trace.stage = invoiceId ? 'invoice_created' : 'invoice_refused';
+    emailOnInvoice = !!invoicePayload.BillEmail;
     if (!invoiceId) return json({ ok: false, error: 'QB invoice failed: ' + (qbFault(r) || 'unknown error'), warnings });
     invoiceNumber = (r.Invoice && r.Invoice.DocNumber) || '';
   }
