@@ -616,6 +616,8 @@ function confirmMilestoneBill(btn,overridePendingInfo){
   if(!curMs)return;
   btn.disabled=true;btn.innerHTML='<span class="spin"></span> Creating…';
   var payload={signature_id:curMs.sigId,milestone_ids:curMs.ids};
+  var _tick=document.getElementById('m-sendemail');
+  if(_tick&&_tick.checked)payload.send_email=true;   // queue 459: ticked by default; unticked = the old behaviour, nothing is emailed
   if(overridePendingInfo)payload.override_pending_info=true;
   api('POST','/scope-proposal/bill-milestones',payload).then(function(r){
     if(r&&r.ok){
