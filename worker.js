@@ -9311,8 +9311,35 @@ async function scopeProposalBillMilestones(env, body) {
 
   const picked = milestoneIds.map(id => allMilestones.find(m => m.ID === id && m.Signature_ID === String(sigId) && String(m.Active || '').toUpperCase() !== 'FALSE')).filter(Boolean);
   if (picked.length !== milestoneIds.length) return json({ error: 'One or more milestone_ids were not found on this signature.' }, 404);
-  const notPending = picked.filter(m => (m.Status || 'pending') !== 'pending');
-  if (notPending.length) return json({ error: 'Milestone(s) already billed: ' + notPending.map(m => m.Label).join(', ') }, 400);
+  // Queue 459 (Dec 24 2026): optional body flags. With none of them this function behaves exactly as it did before.
+  const vendorDefer = body.vendor_bill === 'defer';   // customer invoice only; the vendor's share waits until the deposit is paid
+  const sendEmail = body.send_email === true || body.send_email === 'true';   // email the new invoice through QuickBooks
+  const vendorOnly = body.vendor_only === true;   // vendor bill only, for a milestone that was invoiced with its vendor share deferred
+  const resendEmail = body.resend_email === true;   // send the email again for an invoice that already exists
+  const billBy = body.by === 'scope-auto-bill' ? 'scope-auto-bill' : 'signed-proposals';
+  const trace = (body.trace && typeof body.trace === 'object') ? body.trace : {};   // the auto-biller reads how far a failed run got
+  trace.stage = 'start';
+  if ((vendorOnly || resendEmail) && (vendorDefer || sendEmail)) return json({ error: 'vendor_only and resend_email cannot be combined with vendor_bill or send_email' }, 400);
+  if (vendorOnly && resendEmail) return json({ error: 'vendor_only and resend_email cannot be combined' }, 400);
+  if (resendEmail) {
+    const invIds = [...new Set(picked.map(m => String(m.QB_Invoice_ID || '').trim()))];
+    if (picked.some(m => (m.Status || '') !== 'billed') || invIds.length !== 1 || !invIds[0]) return json({ error: 'Resend works on billed milestones that share one invoice.' }, 400);
+    const rsTok = await qbAccessToken(env);
+    const rs = await qbSendInvoiceEmail(env, invIds[0], rsTok);
+    const rsStatus = rs.sent ? 'sent' : ('failed: ' + rs.reason).slice(0, 200);
+    await ensureColumns(env, 'Payment_Milestones', ['Invoice_Sent_At', 'Invoice_Email_Status']);
+    for (const m of picked) await updateRow(env, 'Payment_Milestones', m.ID, { Invoice_Email_Status: rsStatus, Invoice_Sent_At: rs.sent ? new Date().toISOString() : String(m.Invoice_Sent_At || '') });
+    await arReminderLog(env, { Invoice_ID: invIds[0], Doc: picked[0].QB_Invoice_Number || '', Customer: '', Amount: custTotalOf(picked).toFixed(2), Email: rs.email || '', Result: rs.sent ? 'sent' : rsStatus, By: 'signed-proposals' }, {});
+    if (!rs.sent) return json({ ok: false, error: 'The invoice was not emailed: ' + rs.reason, invoice_email_status: rsStatus });
+    return json({ ok: true, resent: true, invoice_id: invIds[0], invoice_email_status: rsStatus, milestone_ids: picked.map(m => m.ID) });
+  }
+  if (vendorOnly) {
+    const notWaiting = picked.filter(m => (m.Status || '') !== 'billed' || !String(m.QB_Invoice_ID || '').trim() || String(m.QB_Bill_ID || '').trim() || String(m.Vendor_Bill_Status || '') !== 'waits_for_deposit');
+    if (notWaiting.length) return json({ error: 'Vendor share is not waiting on: ' + notWaiting.map(m => m.Label).join(', ') + ' (already billed, or not set aside for later).' }, 400);
+  } else {
+    const notPending = picked.filter(m => (m.Status || 'pending') !== 'pending');
+    if (notPending.length) return json({ error: 'Milestone(s) already billed: ' + notPending.map(m => m.Label).join(', ') }, 400);
+  }
 
   // CAP-036 #14: soft block, not a hard one — a flagged milestone can still be billed with
   // explicit override_pending_info:true (Brett's own words: "I can be blocked by me"), but never
