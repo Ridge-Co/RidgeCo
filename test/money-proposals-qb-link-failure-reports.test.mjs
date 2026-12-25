@@ -16,6 +16,11 @@ has(sev('scopeProposalSign:items', 'P1'), 'unreadable proposal items reported P1
 has(sev('scopeProposalSign:sigAnswer', 'P1'), 'unreadable signature answer reported P1');
 has(sev('scopeProposalSign:milestoneAnswer', 'P1'), 'unreadable milestone answer reported P1');
 has(sev('scopeProposalSign:texts', 'P0'), 'a failed signed-proposal text reported P0 (the signature stays saved)');
+has(sev('scopeProposalSign:milestones', 'P0'), 'queue 459: a milestone-row write failure at signing is reported P0 (it used to be an empty catch)');
+has(/softFail\(env, 'scopeAutoBill:timeout', new Error\([^)]*\), \{[^}]*severity: 'P0'/, 'queue 459: auto-billing still running after 20s is reported P0');
+has(sev('scopeAutoBill:sign', 'P0'), 'queue 459: an error escaping the auto-biller at signing is reported P0 (signing still returns ok)');
+for (const w of ['bill', 'unknown', 'send', 'noEmail', 'columns', 'demoCheck', 'pendingInfo', 'stale', 'marker', 'run']) has(new RegExp("fail\\('scopeAutoBill:" + w + "'"), 'queue 459: scopeAutoBill:' + w + ' goes through the P0 fail() helper');
+has(/const fail = \(where, e, context\) => softFail\(env, where, e, \{ severity: 'P0'/, 'queue 459: the auto-biller fail() helper is severity P0');
 has(/where: 'scopeParsePaymentSchedule'[^}]*severity: 'P1'/, 'an unreadable payment schedule reported P1 before the default split is used');
 ok(!/scopeParsePaymentSchedule\(s\)/.test(src), 'no caller leaves out env, so the report can always be sent');
 
