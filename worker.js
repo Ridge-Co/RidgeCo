@@ -9467,7 +9467,7 @@ async function scopeProposalBillMilestones(env, body) {
 
   // 1) Customer invoice — one line per milestone, so the itemization stays visible even when
   // several are billed together in one shot.
-  if (custTotal > 0) {
+  if (!vendorOnly && custTotal > 0) {
     let customerId = (billTo.level !== 'owner' && billTo.qb_id) ? billTo.qb_id : '';
     if (!customerId) {
       try { customerId = await qbFindOrCreateCustomer(env, owner || {}, custDisplay, token); }
