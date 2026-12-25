@@ -59,6 +59,7 @@
   .item{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 8px;align-items:start;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;box-shadow:var(--shadow);min-width:0}
   .item.sel{border-color:var(--blue);box-shadow:0 0 0 2px var(--bluebg)}
   .item.pinned{border-left:5px solid var(--amber)}
+  .item.listening{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
   .item>.pick{grid-column:1;grid-row:1}
   .imain{grid-column:2;grid-row:1;min-width:0}
   .iact{grid-column:2;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
@@ -305,6 +306,7 @@
   <div class="row"><button type="button" class="btn primary" data-act="copymodal">Copy to clipboard</button></div>
 </div></div>
 
+<script src="rc-listen.js?v=20261225"></script>
 <script>
 // ── Build Queue (queue v3, Dec 17 2026; Queue v2 Nov 16 2026) ───────────────────────────────────────────────────────────────────────
 // Every change to a row goes to POST /ops-queue-stage (one narrow route, re-read after every write). The page never calls any AI
@@ -781,7 +783,7 @@ function cardItem(c){
   if(c.created) dd+='<span class="lbl">Opened</span><p>'+h(String(c.created).slice(0,10))+'</p>';
   dd+='<span class="lbl">Group</span><p>'+h(bizOf(c))+' · '+h(impOf(c))+'. Decision cards take their group from the inbox; ask Claude to move one.</p>';
   if(c.steps_error) dd+='<div class="flag red">'+h(c.steps_error)+'</div>';
-  a+='<details class="dd"><summary>Details</summary>'+dd+'</details></div></article>';
+  a+='<details class="dd"><summary>Details</summary>'+dd+'</details></div><div class="iact">'+listenBtn(c.ID)+'</div></article>';
   return a;
 }
 // Collapsible Business > Impact groups on every list. Collapsed groups are remembered on this device; a collapsed header still shows its count and stuck count.
@@ -823,7 +825,7 @@ function item(x){
     +'<div class="imain"><button type="button" class="ctitle" data-act="open" aria-expanded="'+(open?'true':'false')+'"><span class="impact">'+lead+h(pi||title)+'</span>'+howLine(x)
     +'<span class="isub">#'+h(x.ID)+(pi?'<span class="ttl"> · '+h(title)+'</span>':'')+'</span></button>'
     +'<div class="chips">'+chipsOf(x)+'</div>'+flagsOf(x)+gatedLine(x)+clearExtras(x)+'</div>'
-    +(btn?'<div class="iact">'+btn+'</div>':'')
+    +'<div class="iact">'+btn+listenBtn(x.ID)+'</div>'
     +(open?detail(x,true):'')
     +'</article>';
 }
@@ -941,7 +943,88 @@ function render(){
     main+='</details>';
   }
   body.innerHTML='<div class="layout"><div class="main" role="tabpanel" aria-labelledby="tab-'+TAB+'">'+main+'</div><aside class="pane" id="pane" aria-label="Details of the selected item">'+(BYID[SEL]?detail(BYID[SEL],false):'<div class="empty">Select an item to see its details and controls here.</div>')+'</aside></div>';
-  bulkBar();
+  bulkBar(); markListening();
+}
+
+// ── Listen (Dec 25 2026): reads one item aloud; the player and its buttons live in rc-listen.js ──────────────────
+let LISTEN_ORDER=[];
+function listenBtn(id){ return '<button type="button" class="btn" data-act="listen" data-lid="'+h(id)+'" aria-pressed="false">Listen</button>'; }
+function markListening(){
+  const cur=window.RCListen?RCListen.current():'';
+  document.querySelectorAll('#body [data-act="listen"]').forEach(function(b){ const on=!!cur&&b.getAttribute('data-lid')===cur; b.textContent=on?'Stop':'Listen'; b.setAttribute('aria-pressed',on?'true':'false'); b.closest('.item').classList.toggle('listening',on); });
+  if(window.RCListen) RCListen.place();
+}
+function sayable(label,v){ v=String(v||'').trim(); return v?label+': '+v:''; }
+function listenSteps(x){ const st=stepsOf(x); return st.length?['Steps.'].concat(st.map(function(s,i){return 'Step '+(i+1)+(s.done?', already done: ':': ')+s.text;})):[]; }
+// Same facts and the same order as the open card, minus history, links and the build brief.
+function listenParts(x){
+  if(x._card) return ['Decision '+x.id+'. '+(x.title||''),x.why,x.blocked?sayable('Blocked by',x.blocked):'',x.answer_waiting?'You already said '+x.answer+'.':''].concat(listenSteps(x),[sayable('Claude recommends',x.recommend),x.class_c&&x.status==='open'?'This one is about money, personal data or a login, so answer it on its card.':'']);
+  const pi=plainImpact(x), ds=String(x.Detail||'').trim(), ended=(x._stage==='live'||x._stage==='done'||x._stage==='dropped'), ef=effortParts(x.Effort), mr=String(x.Merge_Result||'').trim(), ch=chainOf(x);
+  const out=[(x._stage==='pr_open'&&hasPr(x)?'PR '+x.PR_Number+', item ':'Item ')+x.ID+'. '+String(x.Title||'').trim(),
+    sayable(x._stage==='pr_open'?'What changes when you merge':'What changes',pi), sayable('How',howText(x))];
+  if(ds) out.push(ds); else out.push(sayable('Why',x.Problem),String(x.Impact||'').trim()!==pi?sayable('What it is worth',x.Impact):'',sayable('First step',x.First_Step));
+  if(heldBy(x).length) out.push('Waiting on: '+heldBy(x).map(function(b){return b.name;}).join(', '));
+  else if(x._stage==='blocked') out.push(sayable('Blocked',x.Blocked_Reason||x.Held_Note||'no reason was given'));
+  else if(x._kind==='switch_on') out.push(sayable('What is left',x.Blocked_Reason||x.Held_Note));
+  out.push.apply(out,listenSteps(x));
+  if(mr) out.push('The merge did not go through: '+mr);
+  if(x._stage==='pr_open'&&ch) out.push('Merge PR '+ch.pr+' before this one.');
+  if(!ended){
+    out.push(String(x.Overlap_Verdict||'').trim());
+    if(String(x.Requires_Spend||'').toUpperCase()==='TRUE') out.push('This costs money. '+String(x.Spend_Note||''));
+    if(unchecked(x)) out.push('The safety check has not run on this PR yet.');
+    else if(String(x.Risk_Class||'').trim()&&!isSafe(x)) out.push('It is gated. '+riskReason(x));
+    if(ef.l) out.push('Effort: '+EFFORT_WORD[ef.l]+'.');
+    out.push(sayable('Your note',x.Brett_Note));
+  }
+  return out.filter(Boolean);
+}
+// Player saves share the page's double-tap guard, and throw on failure so the player can say so out loud.
+async function listenSave(key,fn){ if(BUSY[key]) throw new Error('The last tap is still saving.'); BUSY[key]=true; try{ return await fn(); } finally{ BUSY[key]=false; } }
+function listenActions(id){
+  const x=BYID[id]||CARDBYID[id]; if(!x) return [];
+  const again=function(){ return listenActions(id); };
+  const undo=function(label,body,words,key){ return {label:label,run:function(){ return listenSave(key+id,async function(){ await setStage(id,body,words); return {say:words,actions:again()}; }); }}; };
+  if(x._card){
+    if(x.status!=='open'||x.class_c) return [];
+    const send=function(a){ return function(){ return listenSave('card'+x.id,async function(){ const d=await postJSON('/decision-inbox/answer',{id:x.id,answer:a}); await load(); return {say:'You said '+a+'. '+(d.merge||'Claude carries it out on the next hourly run.')}; }); }; };
+    return [{label:'Yes',kind:'go',confirm:'Tap again for yes',run:send('yes')},{label:'No',confirm:'Tap again for no',run:send('no')}];
+  }
+  if(heldBy(x).length) return [];
+  if(x._stage==='review') return [
+    {label:'Approve',kind:'go',run:function(){ return listenSave('stage'+id,async function(){
+      const box=document.querySelector((wide()?'#pane':'.item')+' .detail[data-id="'+CSS.escape(id)+'"]'), sel=box&&box.querySelector('select.risk'); let r=null;
+      await saveNoteIfChanged(box,id);
+      await setStage(id,{stage:'approved',risk_class:sel?sel.value:'SAFE'},function(d){ r=d; return 'Approved as '+riskWords(d)+'.'; });
+      return {say:'Approved as '+riskWords(r)+'.',actions:[undo('Undo approve',{stage:'review'},'Sent back to review.','stage')]};
+    }); }},
+    {label:'Snooze',run:function(){ return listenSave('stage'+id,async function(){
+      await setStage(id,{stage:'snoozed',snooze_days:DEFAULT_SNOOZE,note:'snoozed while listening'},'Snoozed for '+DEFAULT_SNOOZE+' days.');
+      return {say:'Snoozed for '+DEFAULT_SNOOZE+' days.',actions:[undo('Undo snooze',{stage:'review'},'Brought back to review.','stage')]};
+    }); }}];
+  if(x._stage==='pr_open'&&hasPr(x)){
+    if(mergeRequested(x)) return [undo('Cancel merge',{merge_requested:false},'Merge request cancelled.','merge')];
+    if(chainOf(x)) return [];
+    return [{label:'Merge',kind:'go',confirm:'Tap again to merge',run:function(){ return listenSave('merge'+id,async function(){ await setStage(id,{merge_requested:true},'Merge requested. It goes through once the merge helper runs.'); return {say:'Merge requested.',actions:again()}; }); }}];
+  }
+  return [];
+}
+function listenVisible(){ const seen=new Set(); document.querySelectorAll('#body .item[data-id]').forEach(function(el){ if(!el.closest('details.fold:not([open])')) seen.add(el.getAttribute('data-id')); }); return Array.from(seen); }
+function listenTo(id){
+  const x=BYID[id]||CARDBYID[id]; if(!x) throw new Error('That item is no longer on the page.');
+  LISTEN_ORDER=listenVisible();
+  RCListen.play({ id:id, title:(x._card?x.id:'#'+x.ID)+' '+String((x._card?x.title:x.Title)||''), parts:listenParts(x), actions:listenActions(id),
+    onNext:function(){
+      const now=listenVisible(), order=now.indexOf(id)>=0?now:LISTEN_ORDER, n=order.slice(order.indexOf(id)+1).find(function(k){return now.indexOf(k)>=0&&(BYID[k]||CARDBYID[k]);});
+      if(!n) return false;
+      listenTo(n); const c=document.querySelector('#body .item.listening'); if(c) c.scrollIntoView({block:'start'}); return true;
+    },
+    // heard to the end and moved on = looked at, so the same new proposals are not read again on the next drive
+    onLeave:function(finished){
+      const r=BYID[id]; if(!finished||!r||r._stage!=='review'||!isNew(r)) return;
+      postJSON('/ops-queue-stage',{ids:[id],seen:true}).then(function(d){ const bad=(d.results||[]).find(function(y){return !y.ok;}); if(bad) throw new Error(bad.error); if(BYID[id]) BYID[id].Seen_At=new Date().toISOString(); })
+        .catch(function(e){ report('listen-seen',e); toast('#'+id+' was read to you but could not be marked as looked at. '+String((e&&e.message)||e)); });
+    } });
 }
 
 // ── duplicate matching for the weekly list (same algorithm as the Hub's queueSimilarity) ─────────
@@ -972,6 +1055,10 @@ function blockerSave(el,body,msg){
   guarded('blocker'+id,el,async function(){ await postJSON('/ops-queue/blockers',Object.assign({id:id},body)); await load(); toast(msg(b,n),'ok'); });
 }
 const ACT={
+  listen:function(el,id){
+    if(!window.RCListen){ report('listen','rc-listen.js did not load'); toast('Listen did not load. Refresh the page and try again.'); return; }
+    if(RCListen.current()===id) RCListen.close(); else listenTo(id);
+  },
   open:function(el,id){ SEL=(SEL===id&&!wide())?'':id; render(); if(SEL&&!wide()){ const c=document.querySelector('.item.sel'); if(c&&c.scrollIntoView) c.scrollIntoView({block:'nearest'}); } },
   approve:function(el,id,box){ guarded('stage'+id,el,async function(){
     await saveNoteIfChanged(box,id);
@@ -1193,6 +1280,7 @@ function bulkBar(){
   ['bsafe','bgated','bpin','bseen','bblock','bdropask'].forEach(function(a){ only(a,s.rows.length>0); });
   const bs=document.getElementById('bulkBlk'), cur=bs.value; bs.innerHTML='<option value="">Blocked by…</option>'+BLOCKERS.filter(function(b){return b.active;}).map(function(b){return '<option value="'+h(b.id)+'"'+(b.id===cur?' selected':'')+'>'+h(b.name)+'</option>';}).join(''); bs.style.display=s.rows.length&&BLOCKERS.length?'':'none';
   if(!n) document.getElementById('bulkDrop').classList.remove('on');
+  if(window.RCListen) RCListen.place();
 }
 function weekCount(){ const n=document.querySelectorAll('#sec-week input.wkbox:checked').length, g=document.getElementById('wkGo'); if(g){ g.disabled=!n; g.textContent=n?('Approve '+n+' selected'):'Approve selected'; } }
 
@@ -1265,6 +1353,7 @@ function copyText(text){
     navigator.clipboard.writeText(text).then(function(){ if(m)m.textContent='Copied to the clipboard.'; },function(){ if(m)m.textContent='Could not copy by itself. Select the text below and copy it.'; });
   } else if(m) m.textContent='Select the text below and copy it.';
 }
+if(window.RCListen) RCListen.config({above:['#bulkbar.on','#mh-upd-banner'],onChange:markListening});
 load();
 </script>
 <!-- B-093 auto-refresh: poll /version, refresh onto new code (idle=auto, mid-entry=tap banner). A failed check is counted and,
@@ -1302,6 +1391,7 @@ load();
       misses = 0;
       if (!d || !d.version) return;
       if (booted === null){ booted = d.version; return; }
+      if (d.version !== booted && window.RCListen && RCListen.isOpen()) return;   // never reload while an item is being read; checked again in a minute
       if (d.version !== booted){ dirty() ? banner() : location.reload(); }
     }).catch(function(e){
       misses++;

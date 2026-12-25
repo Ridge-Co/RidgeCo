@@ -1,6 +1,6 @@
 {
  "_about": "Counts recorded by scripts/ui-check.mjs --update-baseline. A PR fails only when a number gets worse. Never raise a number without saying so in the PR and getting Brett's OK.",
- "recorded": "2026-11-24",
+ "recorded": "2026-12-25",
  "detector_version": "4.9.2",
  "pages": {
   "action-center.html": {"static":{"small_font":4,"fixed_column":1},"detector":{"tiny-text":1},"overflow":[]},
@@ -38,7 +38,7 @@
   "privacy.html": {"static":{"fixed_column":1},"detector":{"low-contrast":1},"overflow":[]},
   "proposal-3101gibbons-8fk3q2.html": {"static":{"small_font":13},"detector":{"low-contrast":1,"tiny-text":15,"tight-leading":2,"undersized-ui-text":4,"skipped-heading":1},"overflow":[]},
   "proposal-inspection-pricing-82676e.html": {"static":{"small_font":5},"detector":{"tiny-text":3,"tight-leading":1},"overflow":[]},
-  "proposals.html": {"static":{"small_font":4,"fixed_column":1,"nowrap_chip":1},"detector":{},"overflow":[]},
+  "proposals.html": {"static":{},"detector":{},"overflow":[]},
   "qb-email-backfill.html": {"static":{"small_font":12,"native_dialog":4},"detector":{"low-contrast":1,"tiny-text":8,"undersized-ui-text":1},"overflow":[]},
   "qb-invoice-email-backfill.html": {"static":{"small_font":9,"native_dialog":1},"detector":{"tiny-text":4,"undersized-ui-text":1},"overflow":[]},
   "read-meter.html": {"static":{"small_font":2,"fixed_column":1},"detector":{},"overflow":[]},
