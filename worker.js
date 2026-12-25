@@ -18400,7 +18400,7 @@ async function scopeAutoBillGuarded(env, s, signatureId) {
 // invoiced_sent | invoiced_send_failed | invoiced_no_email. Every failure is a P0 failure row (texted, on Needs Attention) AND shows on the Signed Proposals milestone.
 async function scopeAutoBillUpfront(env, args) {
   args = args || {};
-  const sc = args.scope || {}, sigId = String(args.signatureId || '');
+  const sc = args.scope || {}, sigId = String(args.signatureId || ''), source = args.source === 'sweep' ? 'sweep' : 'sign';
   const ref = 'scope=' + String(sc.ID || '') + ' sig=' + sigId;
   const fail = (where, e, context) => softFail(env, where, e, { severity: 'P0', ref, source: 'write', context });
   const clean = x => String(x == null ? '' : x).replace(/\|/g, '/').slice(0, 150);
