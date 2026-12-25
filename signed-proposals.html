@@ -607,6 +607,7 @@ function previewMilestoneBill(sigId){
     if(p.bill){h+='<div class="line"><span>Vendor bill → '+esc(p.bill.vendor)+' <span class="muted">('+esc(p.bill.trade)+')</span></span><span>'+money(p.bill.amount)+'</span></div>';}
     else {h+='<div class="line muted"><span>No vendor bill</span><span>—</span></div>';}
     if(p.warnings&&p.warnings.length){h+='<div class="warn">⚠ '+p.warnings.map(esc).join('<br>⚠ ')+'</div>';}
+    h+='<label class="row" style="gap:8px;margin-top:10px"><input type="checkbox" id="m-sendemail" checked><span>Email the invoice to the customer</span></label>';
     document.getElementById('m-body').innerHTML=h;
     var b=document.getElementById('m-confirm');b.classList.remove('hide');b.textContent='Confirm — bill in QuickBooks';b.disabled=false;
   }).catch(function(e){document.getElementById('m-body').innerHTML='<div class="warn">'+esc(e.message)+'</div>';});
