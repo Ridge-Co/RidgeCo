@@ -9329,7 +9329,7 @@ async function scopeProposalBillMilestones(env, body) {
     const rsStatus = rs.sent ? 'sent' : ('failed: ' + rs.reason).slice(0, 200);
     await ensureColumns(env, 'Payment_Milestones', ['Invoice_Sent_At', 'Invoice_Email_Status']);
     for (const m of picked) await updateRow(env, 'Payment_Milestones', m.ID, { Invoice_Email_Status: rsStatus, Invoice_Sent_At: rs.sent ? new Date().toISOString() : String(m.Invoice_Sent_At || '') });
-    await arReminderLog(env, { Invoice_ID: invIds[0], Doc: picked[0].QB_Invoice_Number || '', Customer: '', Amount: custTotalOf(picked).toFixed(2), Email: rs.email || '', Result: rs.sent ? 'sent' : rsStatus, By: 'signed-proposals' }, {});
+    await arReminderLog(env, { Invoice_ID: invIds[0], Doc: picked[0].QB_Invoice_Number || '', Customer: '', Amount: picked.reduce((t, m) => t + (+m.Customer_Amount || 0), 0).toFixed(2), Email: rs.email || '', Result: rs.sent ? 'sent' : rsStatus, By: 'signed-proposals' }, {});
     if (!rs.sent) return json({ ok: false, error: 'The invoice was not emailed: ' + rs.reason, invoice_email_status: rsStatus });
     return json({ ok: true, resent: true, invoice_id: invIds[0], invoice_email_status: rsStatus, milestone_ids: picked.map(m => m.ID) });
   }
