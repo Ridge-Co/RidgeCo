@@ -9494,7 +9494,7 @@ async function scopeProposalBillMilestones(env, body) {
 
   // 2) Vendor bill — one line per milestone, wrapped so a failure can never hide/roll back the
   // invoice already created above. Same skip-reason discipline as scopeProposalBook.
-  if (invoiceId && !billSkipReason) {
+  if (invoiceId && !billSkipReason && !vendorDefer) {   // queue 459: vendor_bill 'defer' = no vendor bill now; the vendor's share waits for the deposit
     try {
       const vendorQbId = await qbFindOrCreateVendor(env, vendor, vendDisplay, token);
       if (vendorQbId) {
