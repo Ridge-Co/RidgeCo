@@ -9390,7 +9390,8 @@ async function scopeProposalBillMilestones(env, body) {
   // Nov 2 2026 (invoice 1774): only the FINAL round lists the work completed; deposits/interim invoices stay as they are.
   const _pickedIdsWd = new Set(picked.map(m => m.ID));
   const isFinalRound = !sigMilestones.some(m => !_pickedIdsWd.has(m.ID) && (m.Status || 'pending') === 'pending');
-  const workDone = (isFinalRound && !vendorOnly) ? await scopeWorkDoneForInvoice(env, s) : { block: '', warnings: [] };
+  const workDoneRaw = isFinalRound ? await scopeWorkDoneForInvoice(env, s) : { block: '', warnings: [] };
+  const workDone = vendorOnly ? { block: '', warnings: [] } : workDoneRaw;
   // Queue 459: every free-text part of what the CUSTOMER reads (job label, milestone label, work-done lines) goes through sanitizeCustomerText, so a lockbox or door code
   // typed into a title can never reach the invoice. A part that is nothing but an access detail is replaced by a plain word, never left to leak. The address is the
   // property's own address, not free text, so it is left as it is.
