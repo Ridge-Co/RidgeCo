@@ -9455,10 +9455,15 @@ async function scopeProposalBillMilestones(env, body) {
   if (body.preview_only) return json({ ok: true, preview });
 
   // ---- COMMIT ----
-  if (!owner && !(billTo.qb_id || '')) return json({ ok: false, error: 'Owner not resolved for ' + addr + ' — refusing to create a QuickBooks invoice on a fallback customer. Fix the property/owner link first.', warnings });
+  if (!vendorOnly && !owner && !(billTo.qb_id || '')) return json({ ok: false, error: 'Owner not resolved for ' + addr + ' — refusing to create a QuickBooks invoice on a fallback customer. Fix the property/owner link first.', warnings });
+  if (vendorOnly && billSkipReason) return json({ ok: false, error: 'No vendor bill can be made: ' + billSkipReason, warnings });
+  // Queue 459: the columns the new modes write (ensureColumns only, never ensureTab; the tab is live).
+  if (vendorDefer || sendEmail || vendorOnly) await ensureColumns(env, 'Payment_Milestones', ['Vendor_Bill_Status', 'Invoice_Sent_At', 'Invoice_Email_Status', 'Auto_Bill_State', 'Auto_Bill_Error']);
   const token = await qbAccessToken(env);
   const txnDate = new Date().toISOString().slice(0, 10);
   let invoiceId = '', invoiceNumber = '', billId = '', billNumber = '';
+  let emailOnInvoice = false;
+  if (vendorOnly) { invoiceId = String(picked[0].QB_Invoice_ID || ''); invoiceNumber = String(picked[0].QB_Invoice_Number || ''); }
 
   // 1) Customer invoice — one line per milestone, so the itemization stays visible even when
   // several are billed together in one shot.
