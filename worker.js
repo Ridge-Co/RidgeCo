@@ -18496,6 +18496,9 @@ async function scopeAutoBillUpfront(env, args) {
       return { state: 'unknown' };
     }
     await softMarker(new Date().toISOString() + '|done|' + invId);
+    // AUTONOMY_GUARDRAILS: every autonomous action is logged to Ops_Telemetry so the reviewer can see what the loop did.
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'scope_auto_bill', Skill_Or_Endpoint: 'scopeAutoBillUpfront', Success: 'TRUE', Notes: (ref + ' invoice=' + invId + ' num=' + clean(res.invoice_number) + ' email=' + clean(res.invoice_email_status) + ' source=' + source).slice(0, 480) }); }
+    catch (le) { await fail('scopeAutoBill:telemetry', le, 'the deposit invoice was created, but its Ops_Telemetry row could not be written'); }
     const es = String(res.invoice_email_status || '');
     let state = 'invoiced_sent';
     if (es === 'no_email') {
