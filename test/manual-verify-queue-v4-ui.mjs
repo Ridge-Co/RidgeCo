@@ -493,7 +493,7 @@ const counts = (page) => page.locator('.layout .main .grp > .colhead .count').al
   for (const w of [900, 1366, 1920]) {
     const { ctx, page, st, errors } = await open(browser, { w, h: w === 1920 ? 1080 : 800, rows: V4ROWS(), cards: V4CARDS() });
     if (w === 1366) {
-      ok((await item(page, '211').locator('.iact button').textContent()) === 'Merge #810 first' && await item(page, '211').locator('.iact button').isDisabled(), 'the later PR in a chain is locked: "Merge #810 first"');
+      ok((await item(page, '211').locator('.iact button:not([data-act=listen])').textContent()) === 'Merge #810 first' && await item(page, '211').locator('.iact button:not([data-act=listen])').isDisabled(), 'the later PR in a chain is locked: "Merge #810 first"');
       ok(/Merge #810 first \(Phase 0 of 4\)\. Select both and press Merge/.test(await item(page, '211').textContent()), 'the chain is described on the card');
       await item(page, '211').locator('input.bulk').check();
       await page.locator('#bulkbar [data-act=bmerge]').click();
