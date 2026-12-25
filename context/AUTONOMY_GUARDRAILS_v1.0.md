@@ -73,3 +73,10 @@ try to "fix" it by planting a token in a headless run; the hand-off IS the guard
 Ship order, highest-leverage first: (1) this policy [DONE]; (2) the Rung-1 Prepare overnight agent
 (prepares + validates, never deploys) — the real "improve while I sleep" engine; (3) turn on Rung 2
 auto-ship for ONE narrow safe class only after the validator has earned it. Do not skip to (3).
+
+## Addendum, Dec 24 2026 (queue 459): the ONE autonomous QuickBooks action
+Brett's Dec 19 2026 decision allows exactly one thing to happen without a click: when an owner signs a scope proposal, the Hub creates the **upfront (deposit) milestone customer invoice** in QuickBooks and emails it through QuickBooks (`scopeAutoBillUpfront`).
+- Still gated, never autonomous: vendor bills, payments, voids, edits to an invoice, `/qb/pay-bills`, combined invoices, anything after the first deposit invoice. The vendor's share of the deposit waits until the customer has paid; Phase 2 (automatic vendor bill) needs Brett's own yes first.
+- It starts OFF. Config `scope_auto_bill_enabled` must be TRUE (Brett sets it after merge and after a staging check). FALSE is the instant rollback.
+- Guards: once-only Config lock `scope_autobill_<signatureId>`; never twice on a QuickBooks invoice id; an error after the QuickBooks call started is "unknown" and is never retried (Brett is told to check QuickBooks); demo and test records and `DEPOSIT_SWEEP_SKIP_SCOPES` are never billed; if the Hub cannot tell whether a record is demo, it bills nothing.
+- Every failure is a P0 failure row and is visible on the Signed Proposals milestone. Every success writes an `Ops_Telemetry` row (`scope_auto_bill`) and an `AR_Reminders` row.

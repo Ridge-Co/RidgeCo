@@ -8900,6 +8900,8 @@ async function scopeProposalSign(env, body, ip, ua) {
       // Hub can still bill off Scope_Signatures' own Subtotal/Deposit_Amount via the legacy
       // book/book-final path as a fallback if this ever happens; not silently swallowed either,
       // since the empty `milestones` array itself is the visible signal (no schedule shown yet).
+      // Queue 459 (Dec 24 2026): this catch used to be empty. The auto-biller below depends on these rows, so a failure here is a P0 now.
+      await softFail(env, 'scopeProposalSign:milestones', e, { severity: 'P0', ref: 'scope=' + String(s.ID || '') + ' sig=' + String(signatureId || ''), source: 'write', context: 'the proposal was signed but its payment milestone rows were not all saved, so no deposit invoice can be created automatically; bill it by hand from Signed Proposals' });
     }
   }
 
@@ -8912,7 +8914,13 @@ async function scopeProposalSign(env, body, ip, ua) {
     await sendTemplatedSms(env, { type: 'admin_proposal_signed', kind: 'admin', wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { Signer: signer, Job: job, Address: c.address } });
     if (c.vendor && c.vendor.Phone) await sendTemplatedSms(env, { type: 'vendor_proposal_signed', kind: 'vendor', vendor: c.vendor, wo_id: s.WO_ID || '', unit_id: s.Unit_ID || '', property: c.property, tokens: { FirstName: vendorFirstName(c.vendor), Job: job } });
   } catch (e) { await softFail(env, 'scopeProposalSign:texts', e, { severity: 'P0', ref: String(s.ID || ''), source: 'sms', context: 'the proposal was signed but the admin or vendor text was not sent' }); }
-  return json({ ok: true, subtotal, deposit, schedule: milestones });
+  // Queue 459 (Dec 24 2026): create and email the upfront (deposit) invoice right away. It starts switched off (Config scope_auto_bill_enabled).
+  // The signature is already saved above, so nothing in here may fail the signing or hold it up past 20 seconds. The Config lock makes a late finish harmless.
+  let billing = { state: 'not_attempted' };
+  if (signatureId) {
+    billing = await scopeAutoBillGuarded(env, s, signatureId);
+  }
+  return json({ ok: true, subtotal, deposit, schedule: milestones, billing: { state: String((billing && billing.state) || '') } });
 }
 
 // ── Vendor-bill gap tracking (Aug 24 2026) ──────────────────────────────────
@@ -9010,6 +9018,9 @@ async function scopeProposalSignedList(env, url) {
         // setMilestonePendingInfo / scopeProposalBillMilestones).
         pending_info: String(m.Pending_Info || '').toUpperCase() === 'TRUE',
         pending_info_note: m.Pending_Info_Note || '',
+        // Queue 459: what the auto-biller did. Hub-only page; none of this is ever shown in a vendor, tenant or owner view.
+        vendor_bill_status: m.Vendor_Bill_Status || '', invoice_email_status: m.Invoice_Email_Status || '', invoice_sent_at: m.Invoice_Sent_At || '',
+        auto_bill_state: m.Auto_Bill_State || '', auto_bill_error: m.Auto_Bill_Error || '',
       }));
     return {
       id: r.ID, scope_id: r.Scope_ID, wo_id: sc.WO_ID || '', property: p.Address || ('Property ' + sc.Property_ID),
@@ -9303,15 +9314,42 @@ async function scopeProposalBillMilestones(env, body) {
 
   const picked = milestoneIds.map(id => allMilestones.find(m => m.ID === id && m.Signature_ID === String(sigId) && String(m.Active || '').toUpperCase() !== 'FALSE')).filter(Boolean);
   if (picked.length !== milestoneIds.length) return json({ error: 'One or more milestone_ids were not found on this signature.' }, 404);
-  const notPending = picked.filter(m => (m.Status || 'pending') !== 'pending');
-  if (notPending.length) return json({ error: 'Milestone(s) already billed: ' + notPending.map(m => m.Label).join(', ') }, 400);
+  // Queue 459 (Dec 24 2026): optional body flags. With none of them this function behaves exactly as it did before.
+  const vendorDefer = body.vendor_bill === 'defer';   // customer invoice only; the vendor's share waits until the deposit is paid
+  const sendEmail = body.send_email === true || body.send_email === 'true';   // email the new invoice through QuickBooks
+  const vendorOnly = body.vendor_only === true;   // vendor bill only, for a milestone that was invoiced with its vendor share deferred
+  const resendEmail = body.resend_email === true;   // send the email again for an invoice that already exists
+  const billBy = body.by === 'scope-auto-bill' ? 'scope-auto-bill' : 'signed-proposals';
+  const trace = (body.trace && typeof body.trace === 'object') ? body.trace : {};   // the auto-biller reads how far a failed run got
+  trace.stage = 'start';
+  if ((vendorOnly || resendEmail) && (vendorDefer || sendEmail)) return json({ error: 'vendor_only and resend_email cannot be combined with vendor_bill or send_email' }, 400);
+  if (vendorOnly && resendEmail) return json({ error: 'vendor_only and resend_email cannot be combined' }, 400);
+  if (resendEmail) {
+    const invIds = [...new Set(picked.map(m => String(m.QB_Invoice_ID || '').trim()))];
+    if (picked.some(m => (m.Status || '') !== 'billed') || invIds.length !== 1 || !invIds[0]) return json({ error: 'Resend works on billed milestones that share one invoice.' }, 400);
+    const rsTok = await qbAccessToken(env);
+    const rs = await qbSendInvoiceEmail(env, invIds[0], rsTok);
+    const rsStatus = rs.sent ? 'sent' : ('failed: ' + rs.reason).slice(0, 200);
+    await ensureColumns(env, 'Payment_Milestones', ['Invoice_Sent_At', 'Invoice_Email_Status']);
+    for (const m of picked) await updateRow(env, 'Payment_Milestones', m.ID, { Invoice_Email_Status: rsStatus, Invoice_Sent_At: rs.sent ? new Date().toISOString() : String(m.Invoice_Sent_At || '') });
+    await arReminderLog(env, { Invoice_ID: invIds[0], Doc: picked[0].QB_Invoice_Number || '', Customer: '', Amount: picked.reduce((t, m) => t + (+m.Customer_Amount || 0), 0).toFixed(2), Email: rs.email || '', Result: rs.sent ? 'sent' : rsStatus, By: 'signed-proposals' }, {});
+    if (!rs.sent) return json({ ok: false, error: 'The invoice was not emailed: ' + rs.reason, invoice_email_status: rsStatus });
+    return json({ ok: true, resent: true, invoice_id: invIds[0], invoice_email_status: rsStatus, milestone_ids: picked.map(m => m.ID) });
+  }
+  if (vendorOnly) {
+    const notWaiting = picked.filter(m => (m.Status || '') !== 'billed' || !String(m.QB_Invoice_ID || '').trim() || String(m.QB_Bill_ID || '').trim() || String(m.Vendor_Bill_Status || '') !== 'waits_for_deposit');
+    if (notWaiting.length) return json({ error: 'Vendor share is not waiting on: ' + notWaiting.map(m => m.Label).join(', ') + ' (already billed, or not set aside for later).' }, 400);
+  } else {
+    const notPending = picked.filter(m => (m.Status || 'pending') !== 'pending');
+    if (notPending.length) return json({ error: 'Milestone(s) already billed: ' + notPending.map(m => m.Label).join(', ') }, 400);
+  }
 
   // CAP-036 #14: soft block, not a hard one — a flagged milestone can still be billed with
   // explicit override_pending_info:true (Brett's own words: "I can be blocked by me"), but never
   // silently. previewOnly is allowed through either way so the checkbox/preview can show the
   // flag; only the real write (below) is gated.
   const flaggedPending = picked.filter(m => String(m.Pending_Info || '').toUpperCase() === 'TRUE');
-  if (flaggedPending.length && !body.preview_only && !body.override_pending_info) {
+  if (!vendorOnly && flaggedPending.length && !body.preview_only && !body.override_pending_info) {
     return json({
       error: `${flaggedPending.length} selected milestone(s) are flagged "Invoiced — Pending Info": ` +
         flaggedPending.map(m => `${m.Label}${m.Pending_Info_Note ? ' (' + m.Pending_Info_Note + ')' : ''}`).join(', ') +
@@ -9352,8 +9390,16 @@ async function scopeProposalBillMilestones(env, body) {
   // Nov 2 2026 (invoice 1774): only the FINAL round lists the work completed; deposits/interim invoices stay as they are.
   const _pickedIdsWd = new Set(picked.map(m => m.ID));
   const isFinalRound = !sigMilestones.some(m => !_pickedIdsWd.has(m.ID) && (m.Status || 'pending') === 'pending');
-  const workDone = isFinalRound ? await scopeWorkDoneForInvoice(env, s) : { block: '', warnings: [] };
-  const invoiceDesc = (invHead + ' — ' + labelList + ' (' + addr + ')' + (workDone.block ? '\n' + workDone.block : '')).slice(0, 4000);
+  const workDoneRaw = isFinalRound ? await scopeWorkDoneForInvoice(env, s) : { block: '', warnings: [] };
+  const workDone = vendorOnly ? { block: '', warnings: [] } : workDoneRaw;
+  // Queue 459: every free-text part of what the CUSTOMER reads (job label, milestone label, work-done lines) goes through sanitizeCustomerText, so a lockbox or door code
+  // typed into a title can never reach the invoice. A part that is nothing but an access detail is replaced by a plain word, never left to leak. The address is the
+  // property's own address, not free text, so it is left as it is.
+  const safeHead = sanitizeCustomerText(invHead) || sanitizeCustomerText(tradeName) || 'Scope proposal';
+  const safeLabel = (l) => sanitizeCustomerText(l) || 'Payment';
+  const safeLabelList = picked.map(m => safeLabel(m.Label)).join(' + ');
+  const safeWork = workDone.block ? sanitizeCustomerText(workDone.block) : '';
+  const invoiceDesc = (safeHead + ' — ' + safeLabelList + ' (' + addr + ')' + (safeWork ? '\n' + safeWork : '')).slice(0, 4000);
   const warnings = [];
   workDone.warnings.forEach(w => warnings.push(w));
   if (!owner) warnings.push('Owner not resolved from the property — the invoice would create/land on a fallback QB customer.');
@@ -9370,7 +9416,7 @@ async function scopeProposalBillMilestones(env, body) {
   // Oct 26 2026: a vendor deposit recorded on the linked work order (paid by hand in QuickBooks, never a Vendor_Bills row or a milestone) comes off the
   // FINAL vendor bill as its own visible line. An interim bill leaves it alone; the final one that cannot cover it is refused rather than sent short.
   let depCredit = null;
-  if (vendor && !vendorInHouse && vendTotal > 0 && s.WO_ID) {
+  if (vendor && !vendorInHouse && vendTotal > 0 && s.WO_ID && !vendorDefer) {   // queue 459: a deferred vendor share is billed later (vendor_only), where this check runs
     let woDep = null;
     try { woDep = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID); }
     catch (e) {
@@ -9404,7 +9450,8 @@ async function scopeProposalBillMilestones(env, body) {
       vendor_paid_this_milestone: String(m.Vendor_Paid_At_This_Milestone || 'TRUE').toUpperCase() !== 'FALSE',
       pending_info: String(m.Pending_Info || '').toUpperCase() === 'TRUE', pending_info_note: m.Pending_Info_Note || '',
     })),
-    invoice: { customer: custDisplay, level: billTo.level, amount: custTotal, item: tradeName, desc: invoiceDesc },
+    vendor_only: vendorOnly, vendor_deferred: vendorDefer,
+    invoice: vendorOnly ? null : { customer: custDisplay, level: billTo.level, amount: custTotal, item: tradeName, desc: invoiceDesc },
     bill: (vendor && !vendorInHouse && vendTotal > 0) ? { vendor: vendDisplay, amount: vendTotal, trade: tradeName, deposit_credit: depCredit ? depCredit.amount : 0, fee: adj.fee, send_amount: adj.bill_total,
       fee_on: feeOn, fee_default_on: feeDefaultOn, fee_if_on: mkAdj(true).fee } : null,
     warnings,
@@ -9412,14 +9459,19 @@ async function scopeProposalBillMilestones(env, body) {
   if (body.preview_only) return json({ ok: true, preview });
 
   // ---- COMMIT ----
-  if (!owner && !(billTo.qb_id || '')) return json({ ok: false, error: 'Owner not resolved for ' + addr + ' — refusing to create a QuickBooks invoice on a fallback customer. Fix the property/owner link first.', warnings });
+  if (!vendorOnly && !owner && !(billTo.qb_id || '')) return json({ ok: false, error: 'Owner not resolved for ' + addr + ' — refusing to create a QuickBooks invoice on a fallback customer. Fix the property/owner link first.', warnings });
+  if (vendorOnly && billSkipReason) return json({ ok: false, error: 'No vendor bill can be made: ' + billSkipReason, warnings });
+  // Queue 459: the columns the new modes write (ensureColumns only, never ensureTab; the tab is live).
+  if (vendorDefer || sendEmail || vendorOnly) await ensureColumns(env, 'Payment_Milestones', ['Vendor_Bill_Status', 'Invoice_Sent_At', 'Invoice_Email_Status', 'Auto_Bill_State', 'Auto_Bill_Error']);
   const token = await qbAccessToken(env);
   const txnDate = new Date().toISOString().slice(0, 10);
   let invoiceId = '', invoiceNumber = '', billId = '', billNumber = '';
+  let emailOnInvoice = false;
+  if (vendorOnly) { invoiceId = String(picked[0].QB_Invoice_ID || ''); invoiceNumber = String(picked[0].QB_Invoice_Number || ''); }
 
   // 1) Customer invoice — one line per milestone, so the itemization stays visible even when
   // several are billed together in one shot.
-  if (custTotal > 0) {
+  if (!vendorOnly && custTotal > 0) {
     let customerId = (billTo.level !== 'owner' && billTo.qb_id) ? billTo.qb_id : '';
     if (!customerId) {
       try { customerId = await qbFindOrCreateCustomer(env, owner || {}, custDisplay, token); }
@@ -9427,23 +9479,26 @@ async function scopeProposalBillMilestones(env, body) {
     }
     const invoicePayload = {
       Line: picked.map((m, mi) => ({ DetailType: 'SalesItemLineDetail', Amount: +(+m.Customer_Amount || 0).toFixed(2),
-        Description: (invHead + ' — ' + m.Label + ' (' + addr + ')' + ((workDone.block && mi === picked.length - 1) ? '\n' + workDone.block : '')).slice(0, 4000),
+        Description: (safeHead + ' — ' + safeLabel(m.Label) + ' (' + addr + ')' + ((safeWork && mi === picked.length - 1) ? '\n' + safeWork : '')).slice(0, 4000),
         SalesItemLineDetail: { ItemRef: { value: trade.item }, Qty: 1, UnitPrice: +(+m.Customer_Amount || 0).toFixed(2) } })),
       CustomerRef: { value: customerId }, TxnDate: txnDate,
-      CustomerMemo: { value: ('Scope proposal ' + row.Scope_ID + ' — ' + labelList + ' — accepted ' + (row.Signed_Date || '') + ' by ' + row.Signer_Name).slice(0, 1000) },
+      CustomerMemo: { value: ('Scope proposal ' + row.Scope_ID + ' — ' + safeLabelList + ' — accepted ' + (row.Signed_Date || '') + ' by ' + row.Signer_Name).slice(0, 1000) },
     };
     const billEmail = (owner && (owner.Billing_Email || owner.Email) || '').trim();
     if (billEmail && billEmail.length <= 100 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(billEmail)) invoicePayload.BillEmail = { Address: billEmail };
+    trace.stage = 'invoice_call';   // from here until QuickBooks answers, a thrown error means "may or may not have been created"
     let r = await qbApi(env, 'invoice?minorversion=73', 'POST', invoicePayload, token);
     invoiceId = (r && r.Invoice && r.Invoice.Id) || '';
     if (!invoiceId && invoicePayload.BillEmail) { delete invoicePayload.BillEmail; r = await qbApi(env, 'invoice?minorversion=73', 'POST', invoicePayload, token); invoiceId = (r && r.Invoice && r.Invoice.Id) || ''; }
+    trace.stage = invoiceId ? 'invoice_created' : 'invoice_refused';
+    emailOnInvoice = !!invoicePayload.BillEmail;
     if (!invoiceId) return json({ ok: false, error: 'QB invoice failed: ' + (qbFault(r) || 'unknown error'), warnings });
     invoiceNumber = (r.Invoice && r.Invoice.DocNumber) || '';
   }
 
   // 2) Vendor bill — one line per milestone, wrapped so a failure can never hide/roll back the
   // invoice already created above. Same skip-reason discipline as scopeProposalBook.
-  if (invoiceId && !billSkipReason) {
+  if (invoiceId && !billSkipReason && !vendorDefer) {   // queue 459: vendor_bill 'defer' = no vendor bill now; the vendor's share waits for the deposit
     try {
       const vendorQbId = await qbFindOrCreateVendor(env, vendor, vendDisplay, token);
       if (vendorQbId) {
@@ -9473,12 +9528,37 @@ async function scopeProposalBillMilestones(env, body) {
   // together) and flips to 'billed'. Nothing here is undo-able yet (no bill-milestones equivalent
   // of unbook/unbook-final) — flagged as a known gap, not silently missing.
   const now = new Date().toISOString();
-  for (const m of picked) {
-    await updateRow(env, 'Payment_Milestones', m.ID, {
-      Status: 'billed', QB_Invoice_ID: invoiceId, QB_Invoice_Number: invoiceNumber,
-      QB_Bill_ID: billId, QB_Bill_Number: billNumber, Billed_Date: now,
-    });
+  if (vendorOnly) {
+    // Queue 459: vendor share only. The invoice and its email are left alone, and nothing changes unless QuickBooks made the bill.
+    if (!billId) return json({ ok: false, error: billSkipReason || 'QB bill failed: unknown error', warnings });
+    for (const m of picked) await updateRow(env, 'Payment_Milestones', m.ID, { QB_Bill_ID: billId, QB_Bill_Number: billNumber, Vendor_Bill_Status: 'billed' });
+    return json({ ok: true, vendor_only: true, bill_id: billId, bill_number: billNumber, milestone_ids: picked.map(m => m.ID), vendor_billed: vendTotal, vendor_fee: adj.fee, vendor_send_amount: adj.bill_total, warnings });
   }
+  for (const m of picked) {
+    const f = { Status: 'billed', QB_Invoice_ID: invoiceId, QB_Invoice_Number: invoiceNumber, QB_Bill_ID: billId, QB_Bill_Number: billNumber, Billed_Date: now };
+    // Queue 459: with the vendor share deferred, each milestone says whether a vendor share is now waiting for the deposit to be paid.
+    if (vendorDefer) f.Vendor_Bill_Status = (!!vendor && !vendorInHouse && (payableById[m.ID] || 0) > 0) ? 'waits_for_deposit' : 'none';
+    await updateRow(env, 'Payment_Milestones', m.ID, f);
+  }
+  // Queue 459: email the invoice through QuickBooks (only when asked). A failed or impossible send NEVER undoes the invoice: it is recorded on the
+  // milestones, logged in AR_Reminders, and returned as a warning plus send_failed / no_email so the caller can report it.
+  let emailStatus = '', emailRes = null;
+  if (sendEmail && invoiceId) {
+    if (!emailOnInvoice) { emailStatus = 'no_email'; warnings.push('⚠ No email address is on file for ' + custDisplay + ', so the invoice was created but NOT emailed.'); }
+    else {
+      emailRes = await qbSendInvoiceEmail(env, invoiceId, token);
+      emailStatus = emailRes.sent ? 'sent' : ('failed: ' + emailRes.reason).slice(0, 200);
+      if (!emailRes.sent) warnings.push('⚠ The invoice was created but NOT emailed: ' + emailRes.reason);
+    }
+    try {
+      for (const m of picked) await updateRow(env, 'Payment_Milestones', m.ID, { Invoice_Email_Status: emailStatus, Invoice_Sent_At: (emailRes && emailRes.sent) ? new Date().toISOString() : '' });
+    } catch (e) {
+      warnings.push('⚠ The invoice was created, but its email status could not be saved on the milestone(s): ' + String((e && e.message) || e).slice(0, 120));
+      await softFail(env, 'scopeProposalBillMilestones:emailStatus', e, { severity: 'P1', ref: 'sig=' + String(sigId) + ' invoice=' + invoiceId, source: 'write', context: 'the invoice email status was not saved, so Signed Proposals may not show whether it was sent' });
+    }
+    await arReminderLog(env, { Invoice_ID: invoiceId, Doc: invoiceNumber, Customer: custDisplay, Amount: custTotal.toFixed(2), Email: (emailRes && emailRes.email) || (owner && (owner.Billing_Email || owner.Email) || '').trim(), Result: (emailRes && emailRes.sent) ? 'sent' : emailStatus, By: billBy }, {});
+  }
+  trace.stage = 'persisted';
 
   // 4) WO writeback (Sep 18 2026) — after a successful customer invoice, roll the running billed
   // total and a timestamped note onto the linked Work_Orders row (Scopes.WO_ID is the link; a
@@ -9504,7 +9584,7 @@ async function scopeProposalBillMilestones(env, body) {
         const priorCharge = parseFloat(woRow.Customer_Charge) || 0;
         const newCharge = +(priorCharge + custTotal).toFixed(2);
         const ts = new Date().toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-        const vendorNote = vendTotal > 0
+        const vendorNote = vendorDefer ? 'vendor share waits until the deposit is paid' : vendTotal > 0
           ? ('vendor paid $' + vendTotal.toFixed(2) + ' this round' + (depCredit ? ' (less the $' + depCredit.amount.toFixed(2) + ' deposit already paid)' : '') + (adj.fee > 0 ? ' (send $' + adj.bill_total.toFixed(2) + ' after the $' + adj.fee.toFixed(2) + ' instant-pay fee)' : ''))
           : ('vendor not paid this round' + (billSkipReason ? (' — ' + billSkipReason) : ''));
         const noteLine = '[' + ts + '] Scope Proposal billed — ' + labelList + ' — $' + custTotal.toFixed(2) + ' invoiced (' + (invoiceNumber || invoiceId) + '); ' + vendorNote + '.';
@@ -9518,7 +9598,9 @@ async function scopeProposalBillMilestones(env, body) {
     } catch (e) { warnings.push('Invoice/bill succeeded, but updating the linked Work Order (' + s.WO_ID + ') failed: ' + (e.message || e)); }
   }
 
-  return json({ ok: true, invoice_id: invoiceId, invoice_number: invoiceNumber, bill_id: billId, bill_number: billNumber, milestone_ids: picked.map(m => m.ID), vendor_billed: vendTotal, vendor_fee: adj.fee, vendor_send_amount: adj.bill_total, warnings });
+  return json({ ok: true, invoice_id: invoiceId, invoice_number: invoiceNumber, bill_id: billId, bill_number: billNumber, milestone_ids: picked.map(m => m.ID), vendor_billed: vendTotal, vendor_fee: adj.fee, vendor_send_amount: adj.bill_total, warnings,
+    ...(sendEmail ? { invoice_email_status: emailStatus, send_failed: !!invoiceId && emailStatus !== 'sent' && emailStatus !== 'no_email' && emailStatus !== '', no_email: emailStatus === 'no_email' } : {}),
+    ...(vendorDefer ? { vendor_bill_deferred: true } : {}) });
 }
 
 async function scopeProposalBook(env, body) {
@@ -18262,6 +18344,178 @@ async function logAndCollectError(env, sink, jobType, endpoint, ref, e) {
   catch (le) { sink.push({ stage: 'telemetry', ref: ref || '', error: 'could not write Ops_Telemetry: ' + String((le && le.message) || le).slice(0, 200) }); }
   return entry;
 }
+// ── Queue 459 (Dec 24 2026): a signed scope proposal creates and emails its own upfront (deposit) invoice ──────────────────────────────
+// Brett's Dec 19 rule: the ONLY thing done without a click is the upfront milestone customer invoice (create + email). Vendor bills, payments,
+// voids, edits and combined invoices stay manual (context/AUTONOMY_GUARDRAILS_v1.0.md addendum). It starts SWITCHED OFF: Config
+// `scope_auto_bill_enabled` must be TRUE. Config lock `scope_autobill_<signatureId>` = '<ISO>|claimed|<nonce>' | '<ISO>|done|<invoiceId>' |
+// '<ISO>|retry|<tries>|<reason>' | '<ISO>|unknown|<reason>' | '<ISO>|blocked|<reason>'. New functions live HERE, never inside the
+// scopeProposalBillMilestones slice that test/pending-info.test.mjs and test/milestone-amount-and-deposit-link.test.mjs read.
+const SCOPE_AUTO_BILL_MAX_TRIES = 3;
+const SCOPE_AUTO_BILL_STALE_MS = 15 * 60000;
+const SCOPE_AUTO_BILL_DEMO_ADDR = /\b(?:test st|demoville|sample demo properties)\b/i;
+const _scopeAutoBillInFlight = new Set();
+// Pure. One Config lock value -> { at, state, tries, note }.
+function scopeAutoBillParseMarker(v) {
+  const p = String(v || '').split('|');
+  const state = p[1] || '';
+  return { at: p[0] || '', state, tries: state === 'retry' ? (parseInt(p[2], 10) || 1) : 0, note: state === 'retry' ? p.slice(3).join('|') : p.slice(2).join('|') };
+}
+// Pure. May this run bill? done / unknown / blocked never retry; a retry stops after SCOPE_AUTO_BILL_MAX_TRIES; a fresh claim belongs to
+// another run; a claim older than 15 minutes means that run died, so nobody knows whether QuickBooks made the invoice (stale: report it, do not retry).
+function scopeAutoBillMarkerDecision(value, nowMs) {
+  if (!String(value || '').trim()) return { go: true, tries: 0 };
+  const m = scopeAutoBillParseMarker(value);
+  if (m.state === 'retry') return m.tries >= SCOPE_AUTO_BILL_MAX_TRIES ? { go: false, why: 'gave up after ' + m.tries + ' tries', tries: m.tries } : { go: true, tries: m.tries };
+  if (m.state === 'claimed') { const at = Date.parse(m.at); return (!isNaN(at) && nowMs - at > SCOPE_AUTO_BILL_STALE_MS) ? { go: false, claimStale: true, why: 'a run claimed this and never finished', tries: 0 } : { go: false, why: 'another run is billing this now', tries: 0 }; }
+  return { go: false, why: 'marker is ' + (m.state || 'unreadable'), tries: 0 };
+}
+// Confirms a QuickBooks invoice email. Same send call as arRemind (bodyless POST, octet-stream) but stricter: needs HTTP 2xx, an Invoice in
+// the answer AND EmailStatus === 'EmailSent'. Never throws; { sent:false, reason } is the failure answer.
+async function qbSendInvoiceEmail(env, invoiceId, token) {
+  const id = String(invoiceId || '').trim();
+  if (!id) return { sent: false, reason: 'no invoice id to send' };
+  try {
+    const rr = await fetch(`${qbBase(env)}/${env.QB_REALM_ID}/invoice/${encodeURIComponent(id)}/send?minorversion=73`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/json', 'Content-Type': 'application/octet-stream' } });
+    const sres = await rr.json().catch(() => null);   // silent-ok: an unreadable answer is "send not confirmed" on the next line
+    if (!rr.ok || !sres || sres.Fault || !sres.Invoice) return { sent: false, reason: ('send not confirmed (HTTP ' + rr.status + '): ' + JSON.stringify((sres && sres.Fault) || sres || '')).slice(0, 150) };
+    const es = sres.Invoice.EmailStatus;
+    if (es !== 'EmailSent') return { sent: false, reason: 'QuickBooks did not send (EmailStatus=' + (es || 'missing') + ')', email_status: es || '' };
+    return { sent: true, email: (sres.Invoice.BillEmail && sres.Invoice.BillEmail.Address) || '', email_status: es };
+  } catch (e) { return { sent: false, reason: String((e && e.message) || e).slice(0, 150) }; }
+}
+// Called from scopeProposalSign. Never throws and never waits past 20 seconds; a late finish is harmless because the Config lock makes a second run a no-op.
+async function scopeAutoBillGuarded(env, s, signatureId) {
+  const ref = 'scope=' + String((s && s.ID) || '') + ' sig=' + String(signatureId || '');
+  try {
+    const timer = new Promise(r => setTimeout(() => r({ state: 'timeout' }), 20000));
+    const res = await Promise.race([scopeAutoBillUpfront(env, { scope: s, signatureId, source: 'sign' }), timer]);
+    if (res && res.state === 'timeout') await softFail(env, 'scopeAutoBill:timeout', new Error('auto-billing was still running 20 seconds after signing'), { severity: 'P0', ref, source: 'write', context: 'check Signed Proposals and QuickBooks before billing this deposit by hand: the auto-biller may still finish' });
+    return res || { state: 'failed' };
+  } catch (e) {
+    await softFail(env, 'scopeAutoBill:sign', e, { severity: 'P0', ref, source: 'write', context: 'the proposal was signed but auto-billing its deposit hit an error' });
+    return { state: 'failed' };
+  }
+}
+// Creates and emails the upfront (deposit) invoice for one signature. Called by scopeProposalSign (source 'sign') and by the deposit sweep as a catch-up
+// (source 'sweep'). NEVER throws. Returns { state, ... }: disabled | skipped_list | no_upfront | skipped_demo | already_claimed | failed | unknown |
+// invoiced_sent | invoiced_send_failed | invoiced_no_email. Every failure is a P0 failure row (texted, on Needs Attention) AND shows on the Signed Proposals milestone.
+async function scopeAutoBillUpfront(env, args) {
+  args = args || {};
+  const sc = args.scope || {}, sigId = String(args.signatureId || ''), source = args.source === 'sweep' ? 'sweep' : 'sign';
+  const ref = 'scope=' + String(sc.ID || '') + ' sig=' + sigId;
+  const fail = (where, e, context) => softFail(env, where, e, { severity: 'P0', ref, source: 'write', context });
+  const clean = x => String(x == null ? '' : x).replace(/\|/g, '/').slice(0, 150);
+  if (!sigId) return { skipped: 'no signature', state: 'no_signature' };
+  if (_scopeAutoBillInFlight.has(sigId)) return { skipped: 'already running here', state: 'already_claimed' };
+  _scopeAutoBillInFlight.add(sigId);
+  const key = 'scope_autobill_' + sigId;
+  let upfront = [];
+  const mark = async (fields) => { for (const m of upfront) await updateRow(env, 'Payment_Milestones', m.ID, fields); };
+  const safeMark = async (fields, where) => { try { await mark(fields); return true; } catch (e) { await fail(where || 'scopeAutoBill:mark', e, 'the deposit milestone could not be updated, so Signed Proposals may not show what happened; check QuickBooks before billing by hand'); return false; } };
+  const readMarker = async () => { const d = await sheetsRequest(env, 'GET', '/values/Config'); const row = ((d && d.values) || []).find(r => (r[0] || '').trim() === key); return row ? String(row[1] || '').trim() : ''; };
+  const writeMarker = async (value) => { const w = await setConfigKey(env, { key, value }); if (w && w.status && w.status >= 400) throw new Error('Config write refused (HTTP ' + w.status + ')'); };
+  const softMarker = async (value) => { try { await writeMarker(value); } catch (e) { await fail('scopeAutoBill:marker', e, 'the once-only lock for this deposit could not be written; check Signed Proposals and QuickBooks before billing by hand'); } };
+  try {
+    // 1) Kill switch, skip list, which milestones.
+    const cfg = await fetchConfig(env);
+    if (String(cfg.scope_auto_bill_enabled || '').trim().toUpperCase() !== 'TRUE') return { skipped: 'disabled', state: 'disabled' };
+    if (depositSweepSkipSet(cfg).has(String(sc.ID))) return { skipped: 'on the DEPOSIT_SWEEP_SKIP_SCOPES list', state: 'skipped_list' };
+    invalidateTabCache('Payment_Milestones');
+    const all = await fetchTab(env, 'Payment_Milestones');
+    upfront = all.filter(m => m.Signature_ID === sigId && String(m.Active || '').toUpperCase() !== 'FALSE' && m.Trigger === 'upfront' && (m.Status || 'pending') === 'pending' && (+m.Customer_Amount || 0) > 0 && !String(m.QB_Invoice_ID || '').trim());
+    if (!upfront.length) return { skipped: 'no upfront milestone', state: 'no_upfront' };
+    try { await ensureColumns(env, 'Payment_Milestones', ['Vendor_Bill_Status', 'Invoice_Sent_At', 'Invoice_Email_Status', 'Auto_Bill_State', 'Auto_Bill_Error']); }
+    catch (e) { await fail('scopeAutoBill:columns', e, 'the billing columns could not be added, so nothing was billed; the sweep will try again, or bill it by hand'); return { state: 'failed', error: clean(e && e.message) }; }
+    // 2) Demo and test records are never billed. If that cannot be checked, nothing is billed.
+    let prop = {}, reg = null;
+    try { prop = (await fetchTab(env, 'Properties')).find(p => String(p.ID) === String(sc.Property_ID)) || {}; reg = await demoRegistry(env); }
+    catch (e) { await fail('scopeAutoBill:demoCheck', e, 'could not tell whether this is a demo or test property, so nothing was billed; bill it by hand if it is real'); await safeMark({ Auto_Bill_State: 'failed', Auto_Bill_Error: 'could not check demo/test status' }); return { state: 'failed', error: clean(e && e.message) }; }
+    const addr = String(prop.Address || '').trim(), pname = String(prop.Name || '').trim();
+    if (demoIsDemoRow(sc) || demoIsDemoRow(prop) || demoRefersToDemo(reg, addr, sc.WO_ID) || SCOPE_AUTO_BILL_DEMO_ADDR.test(addr) || /^ridge co$/i.test(addr) || /^ridge co$/i.test(pname)) {
+      await safeMark({ Auto_Bill_State: 'skipped_demo', Auto_Bill_Error: '' });
+      return { skipped: 'demo or test record', state: 'skipped_demo' };
+    }
+    // 3) The once-only lock (Config). Written, then read back; a second run that finds a claim, a done, an unknown or a spent retry does nothing.
+    const dec = scopeAutoBillMarkerDecision(await readMarker(), Date.now());
+    if (dec.claimStale) {
+      await softMarker(new Date().toISOString() + '|unknown|a claim was never finished');
+      await fail('scopeAutoBill:stale', new Error('auto-billing was started for this deposit and never finished'), 'check QuickBooks for an invoice on this deposit before billing it by hand');
+      await safeMark({ Auto_Bill_State: 'failed', Auto_Bill_Error: 'auto-billing started but never finished; check QuickBooks before billing by hand' });
+      return { state: 'unknown' };
+    }
+    if (!dec.go) return { skipped: dec.why || 'already claimed', state: 'already_claimed' };
+    const claimVal = new Date().toISOString() + '|claimed|' + Math.random().toString(36).slice(2, 10);
+    await writeMarker(claimVal);
+    if ((await readMarker()) !== claimVal) return { skipped: 'another run claimed it first', state: 'already_claimed' };
+    const tries = (dec.tries || 0) + 1;
+    // Failure BEFORE QuickBooks made an invoice: record it, let the sweep retry (3 tries in all), and say so everywhere.
+    const failBefore = async (reason, e) => {
+      const why = clean(reason);
+      await softMarker(new Date().toISOString() + '|retry|' + tries + '|' + why);
+      await fail('scopeAutoBill:bill', e || new Error(why), 'no deposit invoice was created (try ' + tries + ' of ' + SCOPE_AUTO_BILL_MAX_TRIES + '); ' + (tries < SCOPE_AUTO_BILL_MAX_TRIES ? 'the sweep will try again, or bill it by hand' : 'bill it by hand from Signed Proposals'));
+      await safeMark({ Auto_Bill_State: 'failed', Auto_Bill_Error: why + (tries < SCOPE_AUTO_BILL_MAX_TRIES ? ' (will retry)' : ' (gave up, needs billing by hand)') });
+      return { state: 'failed', error: why, tries };
+    };
+    // 4) Pending Info flag on the deposit: Brett's own "hold this" stays honored (default: skip, no retry).
+    if (upfront.some(m => String(m.Pending_Info || '').toUpperCase() === 'TRUE')) {
+      const why = 'a deposit milestone is flagged Invoiced - Pending Info';
+      await softMarker(new Date().toISOString() + '|blocked|' + why);
+      await fail('scopeAutoBill:pendingInfo', new Error(why), 'nothing was billed; clear the flag and bill it from Signed Proposals');
+      await safeMark({ Auto_Bill_State: 'failed', Auto_Bill_Error: why });
+      return { state: 'failed', error: why };
+    }
+    // 5) Bill: ONE invoice for all upfront milestones, customer side only, emailed through QuickBooks.
+    const trace = {};
+    let res = null, status = 200;
+    try {
+      const resp = await scopeProposalBillMilestones(env, { signature_id: sigId, milestone_ids: upfront.map(m => m.ID), vendor_bill: 'defer', send_email: true, by: 'scope-auto-bill', trace });
+      status = (resp && resp.status) || 200;
+      res = (resp && typeof resp.json === 'function') ? await resp.json() : resp;
+    } catch (e) {
+      const msg = clean(e && e.message);
+      if (trace.stage && trace.stage !== 'start' && trace.stage !== 'invoice_refused') {   // invoice_call / invoice_created / persisted: QuickBooks may hold an invoice
+        // QuickBooks may or may not have made the invoice. Never retry on a guess.
+        await softMarker(new Date().toISOString() + '|unknown|' + msg);
+        await fail('scopeAutoBill:unknown', e, 'QuickBooks may or may not have created the deposit invoice: check QuickBooks before billing it by hand');
+        await safeMark({ Auto_Bill_State: 'failed', Auto_Bill_Error: 'unknown: check QuickBooks before billing by hand (' + msg + ')' });
+        return { state: 'unknown', error: msg };
+      }
+      return await failBefore(msg, e);
+    }
+    if (res && res.ok !== true && res.invoice_id) {
+      await softMarker(new Date().toISOString() + '|unknown|answer said not ok but an invoice id exists');
+      await fail('scopeAutoBill:unknown', new Error('billing answered not-ok but an invoice id exists (' + res.invoice_id + ')'), 'check QuickBooks before billing this deposit by hand');
+      await safeMark({ Auto_Bill_State: 'failed', Auto_Bill_Error: 'unknown: check QuickBooks before billing by hand' });
+      return { state: 'unknown' };
+    }
+    if (!res || res.ok !== true) return await failBefore((res && res.error) || ('billing refused (HTTP ' + status + ')'));
+    const invId = String(res.invoice_id || '');
+    if (!invId) {
+      await softMarker(new Date().toISOString() + '|unknown|billing said ok with no invoice id');
+      await fail('scopeAutoBill:unknown', new Error('billing said ok but returned no invoice id'), 'check QuickBooks before billing this deposit by hand');
+      await safeMark({ Auto_Bill_State: 'failed', Auto_Bill_Error: 'unknown: check QuickBooks before billing by hand' });
+      return { state: 'unknown' };
+    }
+    await softMarker(new Date().toISOString() + '|done|' + invId);
+    // AUTONOMY_GUARDRAILS: every autonomous action is logged to Ops_Telemetry so the reviewer can see what the loop did.
+    try { await logTelemetry(env, { Source: 'worker', Job_Type: 'scope_auto_bill', Skill_Or_Endpoint: 'scopeAutoBillUpfront', Success: 'TRUE', Notes: (ref + ' invoice=' + invId + ' num=' + clean(res.invoice_number) + ' email=' + clean(res.invoice_email_status) + ' source=' + source).slice(0, 480) }); }
+    catch (le) { await fail('scopeAutoBill:telemetry', le, 'the deposit invoice was created, but its Ops_Telemetry row could not be written'); }
+    const es = String(res.invoice_email_status || '');
+    let state = 'invoiced_sent';
+    if (es === 'no_email') {
+      state = 'invoiced_no_email';
+      await fail('scopeAutoBill:noEmail', new Error('deposit invoice ' + clean(res.invoice_number || invId) + ' was created but the owner has no email address, so it was not sent'), 'add an email to the owner, then press Resend on Signed Proposals');
+    } else if (res.send_failed === true || es.indexOf('failed') === 0) {
+      state = 'invoiced_send_failed';
+      await fail('scopeAutoBill:send', new Error('deposit invoice ' + clean(res.invoice_number || invId) + ' exists in QuickBooks but was not emailed: ' + clean(es)), 'press Resend on Signed Proposals');
+    }
+    await safeMark({ Auto_Bill_State: state, Auto_Bill_Error: state === 'invoiced_sent' ? '' : clean(es) }, 'scopeAutoBill:markDone');
+    return { state, invoice_id: invId, invoice_number: String(res.invoice_number || ''), email_status: es };
+  } catch (e) {
+    await fail('scopeAutoBill:run', e, 'auto-billing hit an unexpected error; check Signed Proposals and QuickBooks before billing this deposit by hand');
+    return { state: 'failed', error: clean(e && e.message) };
+  } finally { _scopeAutoBillInFlight.delete(sigId); }
+}
 // Surfaces one sweep problem: pushes it on out.not_found / out.errors; writes Ops_Telemetry (not_found: once per scope
 // per day via marker <key>_tel so a 15-min cron does not flood the sheet; errors: every time); and texts the admin phone
 // once per scope per day. The SMS marker (deposit_sweep_alert_<kind>_<scope>) is set ONLY when a real send happened:
@@ -18353,6 +18607,19 @@ async function processDepositPaidSweep(env) {
     try {
       const { sig, first, invoiceId, source } = await scopeDepositInvoiceId(env, sc.ID, tabs);
       if (!invoiceId) {
+        // Queue 459: catch-up net. A signing older than 10 minutes whose upfront invoice was never made (QuickBooks was down, a retry is due) is billed here, on the
+        // existing scheduler job (no new job, no cron). Only while Config scope_auto_bill_enabled is TRUE, never for a skip-listed scope, demo records or a spent lock
+        // (scopeAutoBillUpfront decides those). Anything it cannot fix falls through to the 24h "cannot find the deposit invoice" alarm below, unchanged.
+        if (sig && String(cfg.scope_auto_bill_enabled || '').trim().toUpperCase() === 'TRUE' && !skipScopes.has(String(sc.ID))) {
+          const signedMs = Date.parse(sig.Signed_TS || sig.Signed_Date || '');
+          const hasUpfront = tabs.milestones.some(m => m.Signature_ID === String(sig.ID) && String(m.Active || '').toUpperCase() !== 'FALSE' && m.Trigger === 'upfront' && (m.Status || 'pending') === 'pending' && !String(m.QB_Invoice_ID || '').trim() && String(m.Auto_Bill_State || '') !== 'skipped_demo');
+          if (hasUpfront && !isNaN(signedMs) && Date.now() - signedMs > 10 * 60000) {
+            try {
+              const ab = await scopeAutoBillUpfront(env, { scope: sc, signatureId: sig.ID, source: 'sweep' });
+              if (ab && /^invoiced/.test(String(ab.state || ''))) { out.awaiting_invoice.push(Object.assign({}, base, { reason: 'deposit invoice auto-created this run; the next sweep checks whether it is paid' })); continue; }
+            } catch (e) { await depositSweepSurface(env, out, cfg, 'error', Object.assign({}, base, { stage: 'auto_bill', error: String((e && e.message) || e).slice(0, 200) })); }
+          }
+        }
         const k = classifyMissingDeposit(sig, first, Date.now());
         if (k.alarm && skipScopes.has(String(sc.ID))) out.skipped.push(Object.assign({}, base, { reason: 'on the DEPOSIT_SWEEP_SKIP_SCOPES list: ' + k.reason }));
         else if (k.alarm) await depositSweepSurface(env, out, cfg, 'not_found', Object.assign({}, base, { reason: k.reason }));
