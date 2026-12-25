@@ -35,7 +35,7 @@ function makeWorld(opts = {}) {
     invoices: { '7901': { Id: '7901', TotalAmt: 500, Balance: 0 }, '7902': { Id: '7902', TotalAmt: 500, Balance: 500 } },
     cfg: { admin_phone: '+15550001111' }, telemetry: [], sms: [], templated: [], cfgWrites: [], qbCalls: [],
     failTelemetry: false, qbThrow: false, tokenThrow: false, smsResult: { sid: 'x' }, templatedResult: { sent: true }, ctxThrow: false,
-    cfgWriteFails: false, scopeReads: 0, ...opts,
+    cfgWriteFails: false, scopeReads: 0, autoBillCalls: [], autoBillResult: null, ...opts,
   };
   const env = {};
   const ctx = {
@@ -55,6 +55,7 @@ function makeWorld(opts = {}) {
     estimateSmsContext: async () => { if (w.ctxThrow) throw new Error('ctx boom'); return { property: 'P', address: 'A', vendor: { Phone: '+1555' } }; },
     sendTemplatedSms: async (e, o) => { w.templated.push(o.type); return typeof w.templatedResult === 'function' ? w.templatedResult(o) : w.templatedResult; },
     vendorFirstName: () => 'V',
+    scopeAutoBillUpfront: async (e, a) => { w.autoBillCalls.push(a); if (w.autoBillThrows) throw new Error('autobill boom'); return w.autoBillResult || { state: 'disabled' }; },   // queue 459: the catch-up net calls it; its own tests are test/scope-auto-bill.test.mjs
     logTelemetry: async (e, rec) => { if (w.failTelemetry) throw new Error('sheet down'); w.telemetry.push(rec); },
     sendSMS: async (e, to, msg) => { w.sms.push(msg); return w.smsResult; },
     ESTIMATE_SMS_DEFAULT_SINCE: '2026-09-29T00:00:00.000Z',
@@ -323,6 +324,56 @@ for (const [label, res] of [['sent:false gate-blocked', { sent: false, gate_snap
   t('happy path: a normal sweep is not quota_busy and files nothing as quota', !r5.quota_busy && !w5.w.telemetry.some(x => x.Job_Type === 'sheets_quota_busy'));
   // money / scope-11 behaviour is not touched: the classification and not_found code do not know about quota
   t('deposit classification (classifyMissingDeposit) and the not_found surface are unchanged by this fix', !/sheets_quota_busy/.test(grab(wsrc, 'function classifyMissingDeposit(')) && !/quota_busy/.test(grab(wsrc, 'async function depositSweepSurface(')) && !/quota_busy/.test(grab(wsrc, 'async function scopeDepositPaidTransition(')));
+}
+
+// ── queue 459: catch-up net for a signing whose upfront deposit invoice was never auto-created ────────────────
+const UPFRONT_PENDING = [{ ID: 'M1', Scope_ID: '8', Signature_ID: 'S8', Sequence: '1', Trigger: 'upfront', Status: 'pending', QB_Invoice_ID: '', Active: 'TRUE' }];
+const ON = { admin_phone: '+15550001111', scope_auto_bill_enabled: 'TRUE' };
+{
+  const { api, w, env } = makeWorld({ milestones: UPFRONT_PENDING, cfg: { ...ON } });
+  const r = await api.processDepositPaidSweep(env);
+  t('catch-up: switch on, old signing, upfront milestone pending -> the auto-biller is called once, as the sweep', w.autoBillCalls.length === 1 && w.autoBillCalls[0].source === 'sweep' && w.autoBillCalls[0].signatureId === 'S8' && w.autoBillCalls[0].scope.ID === '8');
+  t('catch-up: when it could not bill, the 24h alarm still fires (unchanged safety net)', r.not_found.length === 1 && r.ok === false);
+}
+{
+  const { api, w, env } = makeWorld({ milestones: UPFRONT_PENDING, cfg: { ...ON }, autoBillResult: { state: 'invoiced_sent' } });
+  const r = await api.processDepositPaidSweep(env);
+  t('catch-up: invoiced this run -> no alarm, listed as awaiting (next sweep checks payment)', !r.not_found.length && r.awaiting_invoice.length === 1 && r.ok === true && !r.errors.length);
+}
+{
+  const { api, w, env } = makeWorld({ milestones: UPFRONT_PENDING, cfg: { admin_phone: '+15550001111' } });
+  await api.processDepositPaidSweep(env);
+  t('catch-up: switch off (default) -> never called, behaviour identical to before', w.autoBillCalls.length === 0);
+}
+{
+  const { api, w, env } = makeWorld({ milestones: UPFRONT_PENDING, cfg: { ...ON }, signedTS: new Date(Date.now() - 60000).toISOString() });
+  await api.processDepositPaidSweep(env);
+  t('catch-up: a signing under 10 minutes old is left to the signing call itself', w.autoBillCalls.length === 0);
+}
+{
+  const { api, w, env } = makeWorld({ milestones: UPFRONT_PENDING, cfg: { ...ON, DEPOSIT_SWEEP_SKIP_SCOPES: '8' } });
+  await api.processDepositPaidSweep(env);
+  t('catch-up: a scope on DEPOSIT_SWEEP_SKIP_SCOPES is never auto-billed', w.autoBillCalls.length === 0);
+}
+{
+  const { api, w, env } = makeWorld({ milestones: [{ ...UPFRONT_PENDING[0], Auto_Bill_State: 'skipped_demo' }], cfg: { ...ON } });
+  await api.processDepositPaidSweep(env);
+  t('catch-up: a milestone already flagged skipped_demo is not tried every tick', w.autoBillCalls.length === 0);
+}
+{
+  const { api, w, env } = makeWorld({ milestones: [{ ...UPFRONT_PENDING[0], Trigger: 'completion' }], cfg: { ...ON } });
+  await api.processDepositPaidSweep(env);
+  t('catch-up: no upfront milestone (100% at completion) -> never called', w.autoBillCalls.length === 0);
+}
+{
+  const { api, w, env } = makeWorld({ milestones: UPFRONT_PENDING, cfg: { ...ON }, autoBillThrows: true });
+  const r = await api.processDepositPaidSweep(env);
+  t('catch-up: if the auto-biller throws, the sweep reports it (never swallowed) and carries on to the normal alarm', r.errors.some(e => e.stage === 'auto_bill' && /autobill boom/.test(e.error)) && r.not_found.length === 1 && r.ok === false);
+}
+{
+  const { api, w, env } = makeWorld({ cfg: { ...ON } });
+  await api.processDepositPaidSweep(env);
+  t('catch-up: a scope that already has a deposit invoice never reaches the auto-biller', w.autoBillCalls.length === 0);
 }
 
 // ── wiring tripwires on the real source ─────────────────────────────────────────
