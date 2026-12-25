@@ -602,6 +602,7 @@ function previewMilestoneBill(sigId){
     var p=r.preview,h='';
     h+='<div class="sub" style="margin-bottom:8px">'+esc(p.property)+' · '+esc(p.signer)+'</div>';
     (p.milestones||[]).forEach(function(m){h+='<div class="line"><span>'+esc(m.label)+' ('+m.percent+'%)</span><span>'+money(m.customer_amount)+'</span></div>';});
+    if(!p.invoice){h+='<div class="warn">Nothing to invoice for these milestones.</div>';document.getElementById('m-body').innerHTML=h;return;}
     h+='<div class="line" style="font-weight:700"><span>Invoice → '+esc(p.invoice.customer)+' <span class="muted">('+esc(p.invoice.level)+')</span></span><span>'+money(p.invoice.amount)+'</span></div>';
     if(p.bill){h+='<div class="line"><span>Vendor bill → '+esc(p.bill.vendor)+' <span class="muted">('+esc(p.bill.trade)+')</span></span><span>'+money(p.bill.amount)+'</span></div>';}
     else {h+='<div class="line muted"><span>No vendor bill</span><span>—</span></div>';}
