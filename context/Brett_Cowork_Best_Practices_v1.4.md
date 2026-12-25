@@ -1,17 +1,20 @@
 # Cowork Session Best Practices — Brett's Guide
-*Last updated: Aug 8 2026 v1.4 | Reference at the start of every session*
+*Last updated: Dec 25 2026 v1.4 | Reference at the start of every session*
 
 ---
 
-## ⭐ STANDING RULE — NO CLICKABLE QUESTION FORMS ON MOBILE (Aug 8, 2026)
+## ⭐ STANDING RULE — DECISIONS COME AS TAPPABLE MULTIPLE CHOICE, ON EVERY DEVICE (Dec 25, 2026)
 
-**Never use the `AskUserQuestion` clickable-form / multiple-choice widget when Brett is on the
-mobile app.** It hangs on mobile pretty much every time — to the point it blocks him from working.
-Check the session `<env>` block: **`Client: mobile app` → do NOT call `AskUserQuestion`.** Instead
-ask the SAME question in **plain text with lettered options (A/B/C)** he can reply to by letter — he
-still wants multiple-choice, just delivered as text, not the widget. On **desktop / laptop** the
-widget is great — keep using it there. When in doubt about the client, default to plain-text
-lettered options. This is the MO for all Cowork chats going forward, per Brett's explicit request.
+Replaces the Aug 8 2026 "no clickable question forms on mobile" rule. That one existed because the Claude app hung on the
+question card; Brett says the app works now, and a four-question card went through on his phone the same day.
+- **Information first, then the choice.** Everything he needs to review goes in normal text or in the question's own description
+  (the card may be all he sees). The decision itself is always a clear multiple choice.
+- **Use the question card (`AskUserQuestion`)**, phone included: 2 to 4 options, the recommended one first and marked
+  "(Recommended)", one line on what each option means. Let him pick several when they can combine.
+- **Room to add.** End each batch with one optional text question ("Anything to add or change?") so he can approve an option and
+  adjust it in the same go. Read that answer before acting; it overrides the option he tapped.
+- **Fallback only if the card is missing in that session or fails:** the same questions as lettered options in plain text, and say why.
+- A tap on a card is his answer, but money, QuickBooks, personal data and login actions still get their separate confirm.
 
 ## SECTION 1: HOW TO START EVERY SESSION
 
@@ -40,7 +43,7 @@ Also say: "Load my Brett AI Context from Google Drive before we start."
 
 ### 2.2 Use Multiple-Choice, Not Open Questions
 
-Per PAT-012: ask for lettered options. If the AI asks something open-ended, redirect: "Give me 3 options, lettered A/B/C." **Delivery matters (see the ⭐ standing rule at the top): on mobile, lettered options go in PLAIN TEXT, never the `AskUserQuestion` clickable widget (it hangs on mobile). Widget is fine on desktop/laptop.**
+Per PAT-012: ask for lettered options. If the AI asks something open-ended, redirect: "Give me 3 options, lettered A/B/C." **Delivery: the tappable question card on every device (see the ⭐ standing rule at the top).**
 
 ### 2.3 One Deliverable at a Time
 
