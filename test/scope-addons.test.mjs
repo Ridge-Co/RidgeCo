@@ -98,6 +98,7 @@ async function sign(selections, schedule) {
     scopeComputeMilestoneAmounts: H.scopeComputeMilestoneAmounts,
     addRow: async (env, tab, row) => { if (tab === 'Scope_Signatures') signedRow = row; else mil.push(row); return { json: async () => ({ id: 'x' + (added.push(1)) }) }; },
     updateRow: async () => {}, setApprovalStage: async () => {}, estimateSmsContext: async () => ({}), sendTemplatedSms: async () => {}, vendorFirstName: () => 'V',
+    scopeAutoBillGuarded: async () => ({ state: 'disabled' }),   // queue 459: signing calls the guarded deposit auto-biller; its own tests are test/scope-auto-bill.test.mjs
     json: (o) => o,
   };
   const fn = new Function(...Object.keys(stubs), JOB_LABEL_SRC + grab('scopeProposalSign', true) + '\nreturn scopeProposalSign;')(...Object.values(stubs));
