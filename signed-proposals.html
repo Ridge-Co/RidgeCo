@@ -525,6 +525,68 @@ function confirmMsAmount(btn){
     }
   }).catch(function(e){btn.disabled=false;btn.textContent='Confirm - change the amount';toast('Error: '+e.message);});
 }
+// Queue 459 (Dec 24 2026): what happened to a milestone's invoice after signing. Hub-only page: vendor, tenant and owner views never get these fields.
+function msStatusHtml(r,m){
+  var line=function(txt,bad){return '<div class="sub" style="margin:-2px 0 6px 24px;'+(bad?'color:var(--red);font-weight:700':'')+'">'+txt+'</div>';};
+  var s='',ies=String(m.invoice_email_status||''),abs=String(m.auto_bill_state||'');
+  if(m.status!=='billed'){
+    if(abs==='failed') s+=line('⚠ Auto-billing failed: '+esc(m.auto_bill_error||'unknown reason')+' — needs billing. Tick it and press Bill selected.',true);
+    else if(abs==='skipped_demo') s+=line('Test or demo record: not auto-billed.',false);
+    return s;
+  }
+  var resend=' <a href="#" onclick="resendInvoice(\''+esc(r.id)+'\',\''+esc(m.id)+'\');return false;" style="color:var(--blue);font-weight:700;text-decoration:none">Resend</a>';
+  if(ies==='sent') s+=line('✉ Emailed '+esc(String(m.invoice_sent_at||'').slice(0,10)),false);
+  else if(ies==='no_email') s+=line('⚠ Invoice created, email NOT sent: no email address on the owner.'+resend,true);
+  else if(ies.indexOf('failed')===0) s+=line('⚠ Invoice created, email NOT sent: '+esc(ies.replace(/^failed:\s*/,''))+resend,true);
+  if(m.vendor_bill_status==='waits_for_deposit') s+=line('Vendor share waits for the deposit to be paid. <a href="#" onclick="previewVendorShare(\''+esc(r.id)+'\',\''+esc(m.id)+'\');return false;" style="color:var(--blue);font-weight:700;text-decoration:none">Bill vendor share</a>',false);
+  return s;
+}
+function milestonesOnSameInvoice(sigId,msId){
+  var row=lastRows.filter(function(x){return String(x.id)===String(sigId)&&x.milestones;})[0];
+  var ms=row?row.milestones.filter(function(x){return String(x.id)===String(msId);})[0]:null;
+  if(!ms||!ms.qb_invoice_id) return [msId];
+  return row.milestones.filter(function(x){return x.qb_invoice_id===ms.qb_invoice_id&&x.status==='billed';}).map(function(x){return x.id;});
+}
+function resendInvoice(sigId,msId){
+  toast('Sending the invoice email...');
+  api('POST','/scope-proposal/bill-milestones',{signature_id:sigId,milestone_ids:milestonesOnSameInvoice(sigId,msId),resend_email:true}).then(function(r){
+    toast(r&&r.ok?'Invoice emailed':('Not emailed: '+((r&&r.error)||'failed')));load();
+  }).catch(function(e){toast('Error: '+e.message);});
+}
+// Bill vendor share: the vendor's bill for a deposit that was invoiced with the vendor share set aside. Preview first, then confirm. Same fee and deposit-credit rules as Bill selected.
+var curVs=null;
+function previewVendorShare(sigId,msId){
+  curVs={sigId:sigId,ids:[msId]}; modalMode='vendorshare';
+  document.getElementById('m-title').textContent='Preview — bill the vendor share';
+  document.getElementById('m-body').innerHTML='<p class="muted"><span class="spin"></span> Building preview…</p>';
+  document.getElementById('m-confirm').classList.add('hide');
+  var mc=document.getElementById('m-cancel');mc.textContent='Cancel';mc.classList.remove('hide');
+  var mu=document.getElementById('m-undo');mu.classList.add('hide');
+  document.getElementById('modal').classList.add('open');
+  api('POST','/scope-proposal/bill-milestones',{signature_id:sigId,milestone_ids:[msId],vendor_only:true,preview_only:true}).then(function(r){
+    if(!r||!r.ok||!r.preview){document.getElementById('m-body').innerHTML='<div class="warn">'+esc((r&&r.error)||'Could not build preview')+'</div>';return;}
+    var p=r.preview,h='<div class="sub" style="margin-bottom:8px">'+esc(p.property)+' · '+esc(p.signer)+'</div>';
+    (p.milestones||[]).forEach(function(m){h+='<div class="line"><span>'+esc(m.label)+'</span><span>'+money(m.vendor_payable_now)+'</span></div>';});
+    if(p.bill){h+='<div class="line" style="font-weight:700"><span>Vendor bill → '+esc(p.bill.vendor)+'</span><span>'+money(p.bill.amount)+'</span></div>';}
+    else {h+='<div class="line muted"><span>No vendor bill can be made</span><span>—</span></div>';}
+    if(p.warnings&&p.warnings.length){h+='<div class="warn">⚠ '+p.warnings.map(esc).join('<br>⚠ ')+'</div>';}
+    document.getElementById('m-body').innerHTML=h;
+    if(p.bill){var b=document.getElementById('m-confirm');b.classList.remove('hide');b.textContent='Confirm — create the vendor bill';b.disabled=false;}
+  }).catch(function(e){document.getElementById('m-body').innerHTML='<div class="warn">'+esc(e.message)+'</div>';});
+}
+function confirmVendorShare(btn){
+  if(!curVs)return;
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span> Creating…';
+  api('POST','/scope-proposal/bill-milestones',{signature_id:curVs.sigId,milestone_ids:curVs.ids,vendor_only:true}).then(function(r){
+    if(r&&r.ok){
+      document.getElementById('m-body').innerHTML='<p style="font-weight:700;color:var(--green)">✓ Vendor bill'+(r.bill_number?(' #'+esc(r.bill_number)):'')+' created</p>'+((r.warnings&&r.warnings.length)?('<div class="warn">⚠ '+r.warnings.map(esc).join('<br>⚠ ')+'</div>'):'');
+      btn.classList.add('hide');document.getElementById('m-cancel').textContent='Close';toast('Vendor bill created');curVs=null;load();
+    } else {
+      btn.disabled=false;btn.textContent='Confirm — create the vendor bill';
+      document.getElementById('m-body').innerHTML+='<div class="warn">⚠ '+esc((r&&r.error)||'Failed')+'</div>';
+    }
+  }).catch(function(e){btn.disabled=false;btn.textContent='Confirm — create the vendor bill';toast('Error: '+e.message);});
+}
 function previewMilestoneBill(sigId){
   var ids=msSelections[sigId]||[];
   if(!ids.length) return;
