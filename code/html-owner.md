@@ -1,0 +1,76 @@
+# html-owner - owner.html lines 490-1695
+One line per function: name, line range, kind, tabs, calls (top-level names), tests that mention it. Slice code: node scripts/slice.mjs <file> <name>
+
+api  L490-523  function  tests: after-photo-skip, asset-outlook, asset-recall, cap-036-batch2-ui (+85)
+sortPropsNumeric  L525-531  function
+document.getElementById('pinInput').addEventListener('keydown')  L535-535  callback  calls: doLogin
+document.getElementById('pinInput').addEventListener('input')  L536-536  callback
+doLogin  L538-567  function  calls: showLoginMsg, api, onLoginSuccess  tests: client-quota-resilience, message-queue-page
+demoBanner  L570-578  function  calls: demoTestPanel  tests: demo-hub-screen, demo-test-send, push-a2hs-card
+demoTestPanel  L581-614  function  calls: api, refresh  tests: demo-hub-screen, demo-test-send
+onLoginSuccess  L615-628  function  calls: demoBanner, show, loadDashboard  tests: demo-test-send, portal-admin-view
+doLogout  L634-645  function  calls: demoBanner, showLoginMsg, show  tests: demo-hub-screen
+showLoginMsg  L647-650  function  calls: esc
+loadDashboard  L654-703  function  calls: api, sortPropsNumeric, buildSubmitDD, renderWOs, oaLoad, esc
+switchTab  L707-721  function  calls: loadNotifyPrefs, openTenantsTab, oaLoad  tests: message-queue-page, pending-info, vendor-paid-tab
+oaT  L738-738  function  tests: owner-approvals
+oaShowTab  L740-747  function  calls: oaT
+oaWhen  L748-754  function  calls: oaT
+oaDay  L755-755  function
+oaMoney  L756-756  function
+oaLoad  L758-773  function  calls: oaT, api, oaShowTab, oaRender
+oaCardHtml  L774-795  function  calls: esc, oaT, oaMoney, oaDay, oaWhen
+oaRender  L796-809  function  calls: esc, oaT
+oaOpenBox  L810-821  function  calls: oaT, esc
+oaSubmit  L822-842  function  calls: oaT, api, oaLoad, esc
+openTenantsTab  L845-852  function  calls: api
+renderWOs  L854-911  function  calls: esc  tests: vendor-paid-tab
+toggleWO  L913-923  function  calls: loadWODetail
+loadWODetail  L925-944  function  calls: api, buildWODetail, loadPortalAttachments
+buildWODetail  L946-1030  function  calls: row, esc, renderDescription, buildPhotoSection, editableRow, ownerTvToggle, truncate
+renderDescription  L1032-1052  function  calls: esc  tests: tenant-held-display
+ownerTvToggle  L1054-1060  function
+toggleOwnerTvField  L1062-1068  function  calls: api, refreshWOInList
+toggleManagedBy  L1075-1087  function  calls: api, refreshWOInList  tests: tenant-wo-settings-ui
+editableRow  L1089-1094  function  calls: esc
+row  L1096-1098  function  tests: access-code-visibility, activity-log, admin-share-attachments-smoke, ai-bench (+237)
+openDescUpdate  L1102-1102  function  calls: openModal
+submitDescUpdate  L1103-1119  function  calls: api, closeModal, refreshWOInList, esc
+openNote  L1123-1123  function  calls: openModal  tests: tenant-held-display
+submitNote  L1124-1136  function  calls: api, closeModal, refreshWOInList, esc
+openEditField  L1141-1159  function  calls: esc, openModal
+submitFieldEdit  L1160-1172  function  calls: api, closeModal, refreshWOInList, esc
+refreshWOInList  L1174-1191  function  calls: api, renderWOs, toggleWO
+buildSubmitDD  L1194-1196  function
+filterSubmitProps  L1197-1206  function  calls: renderSubmitDD
+openSubmitDD  L1207-1207  function  calls: renderSubmitDD
+renderSubmitDD  L1208-1216  function
+selectSubmitProp  L1217-1231  function
+document.addEventListener('click')  L1232-1232  callback
+submitRequest  L1234-1267  function  calls: api, esc, loadDashboard, switchTab  tests: intake-flow-i18n
+openModal  L1270-1270  function  tests: cap-036-batch2-ui, nearby-wos, vendor-additional-work-ui, wo-checklist-entry
+closeModal  L1271-1271  function  tests: cap-036-batch2-ui, wo-checklist-entry
+document.querySelectorAll('.modal-overlay').forEach#0  L1272-1274  callback
+show  L1275-1275  function  tests: client-quota-resilience, delivery-email-intake, delivery-rsvp-ui, delivery-ui (+46)
+esc  L1276-1276  function  tests: asset-outlook, asset-warranty, bg-upload-queue, client-quota-resilience (+27)
+truncate  L1277-1277  function
+loadNotifyPrefs  L1301-1314  function  calls: api, notifyPrefsLoadFailed
+notifyPrefsLoadFailed  L1315-1317  function
+saveNotifyPrefs  L1318-1339  function  calls: notifyPrefsLoadFailed, api
+openFeedback  L1341-1341  function  calls: openModal
+submitFeedback  L1342-1358  function  calls: closeModal
+_uploadOneFile  L1372-1424  function  calls: api, esc  tests: bg-upload-queue, vendor-additional-work-ui
+portalUploadFiles  L1427-1450  function  calls: _uploadOneFile  tests: bg-upload-queue, vendor-additional-work-ui
+ownerFileUrl  L1458-1460  function
+attachmentsFailed  L1464-1470  function
+loadPortalAttachments  L1471-1498  function  calls: api, attachmentsFailed, ownerFileUrl  tests: bg-upload-queue, vendor-home
+buildPhotoSection  L1501-1546  function  calls: esc
+noteEdit  L1556-1556  function
+dirty  L1560-1567  function  tests: deploy-reload-no-stampede, door-watchdog, fi-billed-collapse, fi-match-originals (+5)
+reloadFresh  L1568-1577  function  tests: deploy-reload-no-stampede
+autoReload  L1584-1592  function  calls: banner, reloadFresh  tests: deploy-reload-no-stampede
+banner  L1593-1601  function  calls: reloadFresh  tests: asset-outlook, asset-warranty, delivery-rsvp-ui, deploy-reload-no-stampede (+17)
+check  L1602-1619  function  calls: dirty, banner, reloadFresh, autoReload  tests: admin-items-summarize-test, after-photo-skip, agent-permissions, ai-bench (+161)
+document.addEventListener('visibilitychange')  L1622-1622  callback  calls: check
+attach  L1638-1691  function  tests: attachments-scope, bg-upload-queue, bg-upload-server, crew-checklist (+18)
+scan  L1692-1695  function  calls: attach  tests: agent-permissions, ai-house-facts, fi-attach-drive-originals, house-style-lint (+15)
