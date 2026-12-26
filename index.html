@@ -581,7 +581,8 @@ window.addEventListener('pageshow', function(e){
   <div class="page" id="page-vendors">
     <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
       <button class="btn" onclick="openAddVendorModal()">+ Add Vendor</button>
-      <button class="btn secondary" onclick="window.open('vendor-setup.html','_blank')" title="Opens a full page with a contact-card upload — same link you can send to a new vendor">+ Add Vendor (full page / shareable link)</button>
+      <button class="btn secondary" onclick="window.open('vendor-setup.html','_blank')" title="Opens a full page with a contact-card upload — same link you can send to a new vendor">+ Add Vendor (full page, for you)</button>
+      <button class="btn secondary" id="vendor-invite-btn" onclick="copyVendorSetupLink()" title="Makes a one-time link (good for 14 days) to send to a new vendor, so they can fill in their own details">Copy a setup link for a new vendor</button>
     </div>
     <div id="vendors-pending-section"></div>
     <div id="vendors-w9-section"></div>
