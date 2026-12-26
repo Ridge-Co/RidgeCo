@@ -164,6 +164,13 @@ const later = read('context/LATER_PLAN_POCOCK_v1.0.md');
 t('later plan: B1 to B5 are there with a trigger each, and the already-covered line', ['B1', 'B2', 'B3', 'B4', 'B5'].every(b => new RegExp('\\| ' + b + ' \\|').test(later)) && /Already covered, no action/.test(later));
 // a real workflow file parse sanity: every workflow still has a name and an on:
 t('the new workflow has name and on', /^name: PR body check$/m.test(wf) && /^on:$/m.test(wf));
+// Dec 25 2026: the first real run died because the first-run step copied two of the three files. Every file the checker needs must be copied.
+{
+  const src = read('scripts/pr-body-check.mjs');
+  const need = ['pr-body-check.mjs', ...[...src.matchAll(/['"]\.\/(pr-body-check[\w-]*\.(?:mjs|json))['"]/g)].map(m => m[1])];
+  t('the checker needs three files', new Set(need).size === 3, need);
+  for (const f of new Set(need)) t('the first-run step copies ' + f, wfCode.includes('git show refs/remotes/pr/head:scripts/' + f + ' > scripts/' + f));
+}
 t('node --check on the script', (() => { try { execFileSync(process.execPath, ['--check', root + 'scripts/pr-body-check.mjs']); return true; } catch (e) { return false; } })());
 
 console.log(`\n${pass} passed, ${fail} failed`);

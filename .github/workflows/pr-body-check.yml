@@ -44,6 +44,7 @@ jobs:
           if [ ! -f scripts/pr-body-check.mjs ]; then
             # bootstrap: the checker is not on main yet (this is the PR that adds it), so use the head copy once
             git show refs/remotes/pr/head:scripts/pr-body-check.mjs > scripts/pr-body-check.mjs
+            git show refs/remotes/pr/head:scripts/pr-body-check-github.mjs > scripts/pr-body-check-github.mjs
             git show refs/remotes/pr/head:scripts/pr-body-check-rules.json > scripts/pr-body-check-rules.json
             export PR_BODY_CHECK_BOOTSTRAP=1
           fi
