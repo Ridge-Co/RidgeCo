@@ -100,6 +100,9 @@
 var WORKER = 'https://maintenance-hub.brett-2f8.workers.dev';
 var ADMIN_TOKEN = (function(){ try { return localStorage.getItem('mh_auth') || ''; } catch(e){ return ''; } })();
 var IS_ADMIN = !!ADMIN_TOKEN;
+// Queue #390: a new vendor reaches this page through a one-time link from Ridge Co (?t=...). Brett, signed in, needs no link.
+var INVITE_T = (function(){ try { return new URLSearchParams(location.search).get('t') || ''; } catch(e){ return ''; /* silent-ok: unreadable address means no link, and the page then says so */ } })();
+var NO_LINK_MSG = 'This page needs the link Ridge Co sent you. Please ask Ridge Co for a new link. / Esta página necesita el enlace que le envió Ridge Co. Por favor, pídale un enlace nuevo a Ridge Co.';
 
 (function initMode(){
   if (IS_ADMIN) {
