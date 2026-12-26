@@ -18153,6 +18153,14 @@ function copyText(text, okMsg) {
   function fallback(){ var t=document.createElement('textarea'); t.value=text; t.style.position='fixed'; t.style.opacity='0'; document.body.appendChild(t); t.select(); try{document.execCommand('copy');toast(okMsg||'Copied','success');}catch(e){toast('Copy failed — select and copy the link manually','error');} document.body.removeChild(t); }
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function(){ toast(okMsg||'Copied','success'); }).catch(fallback); else fallback();
 }
+function copyVendorSetupLink() {
+  var btn = document.getElementById('vendor-invite-btn'); if (btn) btn.disabled = true;
+  api('POST','/vendor-setup/invite/create',{ days: 14 }).then(function(res){
+    if (btn) btn.disabled = false;
+    if (!res || res.error || !res.link) { toast((res && res.error) || 'Could not make the link', 'error'); return; }
+    copyText(res.link, 'Vendor setup link copied. It works once, for 14 days.');
+  }).catch(function(e){ if (btn) btn.disabled = false; toast((e && e.message) || 'Could not make the link', 'error'); });
+}
 function createOwnerInvite() {
   var btn = document.getElementById('oi-create-btn'); btn.disabled = true;
   document.getElementById('oi-msg').innerHTML='';
