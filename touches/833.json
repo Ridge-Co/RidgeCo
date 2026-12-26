@@ -1,0 +1,230 @@
+{
+ "pr": "833",
+ "head_ref": "fix/queue-390-vendor-setup-invite-v2",
+ "base_ref": "main",
+ "base_sha": "b4b8ecd8e1e5accf3700a1ff197bbc63bb7425f2",
+ "head_sha": "d0516a07fba4aeb0e5ab0c7002322b96a3c1ebc4",
+ "merge_base": "b4b8ecd8e1e5accf3700a1ff197bbc63bb7425f2",
+ "files": [
+  {
+   "path": "context/notes/20261225-queue-390-vendor-setup-invite.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "copyVendorSetupLink",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      18156,
+      18163
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 584,
+     "end": 585
+    }
+   ]
+  },
+  {
+   "path": "test/vendor-setup-invite.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "vendor-setup.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "api",
+     "kind": "function",
+     "old_lines": [
+      114,
+      118
+     ],
+     "new_lines": [
+      123,
+      128
+     ]
+    },
+    {
+     "qualified": "onCardUpload",
+     "kind": "function",
+     "old_lines": [
+      157,
+      180
+     ],
+     "new_lines": [
+      167,
+      190
+     ]
+    },
+    {
+     "qualified": "submitVendor",
+     "kind": "function",
+     "old_lines": [
+      182,
+      217
+     ],
+     "new_lines": [
+      192,
+      227
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 103,
+     "end": 105
+    },
+    {
+     "side": "new",
+     "start": 113,
+     "end": 119
+    }
+   ]
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1522
+     ],
+     "new_lines": [
+      222,
+      1524
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1083,
+       "end": 1083
+      },
+      {
+       "side": "new",
+       "start": 1083,
+       "end": 1083
+      },
+      {
+       "side": "old",
+       "start": 1084,
+       "end": 1084
+      },
+      {
+       "side": "new",
+       "start": 1085,
+       "end": 1086
+      }
+     ]
+    },
+    {
+     "qualified": "vendorInviteFind",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36884,
+      36890
+     ]
+    },
+    {
+     "qualified": "vendorInviteGate",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36892,
+      36902
+     ]
+    },
+    {
+     "qualified": "vendorInviteProblem",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36876,
+      36881
+     ]
+    },
+    {
+     "qualified": "vendorInviteState",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36866,
+      36874
+     ]
+    },
+    {
+     "qualified": "vendorInviteTab",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36883,
+      36883
+     ]
+    },
+    {
+     "qualified": "vendorSetupContactExtract",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36934,
+      36947
+     ]
+    },
+    {
+     "qualified": "vendorSetupInviteCreate",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36905,
+      36920
+     ]
+    },
+    {
+     "qualified": "vendorSetupInviteRevoke",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      36923,
+      36931
+     ]
+    },
+    {
+     "qualified": "vendorSetupSubmit",
+     "kind": "function",
+     "old_lines": [
+      36858,
+      36868
+     ],
+     "new_lines": [
+      36950,
+      36980
+     ]
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [],
+ "skipped_prs": [],
+ "built_at": "2026-12-26T03:39:11.589Z"
+}
