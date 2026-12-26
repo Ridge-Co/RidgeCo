@@ -581,7 +581,8 @@ window.addEventListener('pageshow', function(e){
   <div class="page" id="page-vendors">
     <div style="display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap">
       <button class="btn" onclick="openAddVendorModal()">+ Add Vendor</button>
-      <button class="btn secondary" onclick="window.open('vendor-setup.html','_blank')" title="Opens a full page with a contact-card upload — same link you can send to a new vendor">+ Add Vendor (full page / shareable link)</button>
+      <button class="btn secondary" onclick="window.open('vendor-setup.html','_blank')" title="Opens a full page with a contact-card upload — same link you can send to a new vendor">+ Add Vendor (full page, for you)</button>
+      <button class="btn secondary" id="vendor-invite-btn" onclick="copyVendorSetupLink()" title="Makes a one-time link (good for 14 days) to send to a new vendor, so they can fill in their own details">Copy a setup link for a new vendor</button>
     </div>
     <div id="vendors-pending-section"></div>
     <div id="vendors-w9-section"></div>
@@ -18151,6 +18152,14 @@ function openOwnerInviteModal() {
 function copyText(text, okMsg) {
   function fallback(){ var t=document.createElement('textarea'); t.value=text; t.style.position='fixed'; t.style.opacity='0'; document.body.appendChild(t); t.select(); try{document.execCommand('copy');toast(okMsg||'Copied','success');}catch(e){toast('Copy failed — select and copy the link manually','error');} document.body.removeChild(t); }
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function(){ toast(okMsg||'Copied','success'); }).catch(fallback); else fallback();
+}
+function copyVendorSetupLink() {
+  var btn = document.getElementById('vendor-invite-btn'); if (btn) btn.disabled = true;
+  api('POST','/vendor-setup/invite/create',{ days: 14 }).then(function(res){
+    if (btn) btn.disabled = false;
+    if (!res || res.error || !res.link) { toast((res && res.error) || 'Could not make the link', 'error'); return; }
+    copyText(res.link, 'Vendor setup link copied. It works once, for 14 days.');
+  }).catch(function(e){ if (btn) btn.disabled = false; toast((e && e.message) || 'Could not make the link', 'error'); });
 }
 function createOwnerInvite() {
   var btn = document.getElementById('oi-create-btn'); btn.disabled = true;
