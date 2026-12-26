@@ -177,7 +177,7 @@ function onCardUpload(fileInput){
       });
   p.then(function(data){
     data = data || {};
-    if (data.error) throw new Error(data.error);
+    if (data.error) throw new Error(data.message || data.error);
     var full = [data.first_name, data.last_name].filter(Boolean).join(' ').trim();
     setIfEmpty('f-name', full || data.company || '');
     setIfEmpty('f-company', data.company);
