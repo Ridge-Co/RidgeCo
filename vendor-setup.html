@@ -123,6 +123,7 @@ var NO_LINK_MSG = 'This page needs the link Ridge Co sent you. Please ask Ridge 
 function api(path, body){
   var headers = {'Content-Type':'application/json'};
   if (IS_ADMIN) headers['X-Auth-Token'] = ADMIN_TOKEN;
+  else { body = Object.assign({}, body || {}, {t: INVITE_T}); }
   return fetch(WORKER + path, {method:'POST', headers:headers, body:JSON.stringify(body||{})}).then(function(r){ return r.json(); });
 }
 
