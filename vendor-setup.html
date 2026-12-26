@@ -184,8 +184,8 @@ function onCardUpload(fileInput){
     setIfEmpty('f-phone', data.phone);
     setIfEmpty('f-email', data.email);
     statusEl.textContent = (data._error||data._parse_error) ? 'Could not read the card — enter details manually' : 'Filled from contact card — double-check before submitting';
-  }).catch(function(){
-    statusEl.textContent = 'Could not read the card — enter details manually';
+  }).catch(function(e){
+    statusEl.textContent = (e && e.message && !IS_ADMIN && /\/ /.test(e.message)) ? e.message : 'Could not read the card — enter details manually / No se pudo leer la tarjeta — escriba los datos';
   }).finally(function(){ fileInput.value=''; });
 }
 
