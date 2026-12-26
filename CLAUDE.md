@@ -87,6 +87,12 @@ actions included). After the first delivery, anything Brett still asks for goes 
 or a changed default. Purpose: ~85% complete on the first build, fewer questions every month. `test/pre-build-gate.test.mjs` enforces the
 file and the note heading (notes dated 20261104 or later).
 
+## MANDATORY: PR body format (Brett, Dec 21 2026)
+Every PR into `main` ends its description in the shape of `context/PR_BODY_TEMPLATE_v1.0.md`: What changed, Proof, Merge danger (fill in `Level:` LOW, MEDIUM or HIGH,
+plus Touches, Could break, Who would notice, How to undo, Merge order), Brett's steps after merge. The check `.github/workflows/pr-body-check.yml` sets the label
+`danger:low|medium|high` from `Level:` and goes red with one comment when a line is missing, the level is below what the changed files allow, or "How to undo"
+says only "revert this PR" while the diff changes something a revert does not undo. It is not a required check; remove it by reverting queue #510's PR.
+
 ## Stack (non-negotiable)
 - Frontend: single `index.html` + `vendor.html` on GitHub Pages. No subfolders, no build tools.
 - Backend: `worker.js` — Cloudflare Worker, auto-deploys on push to `main`. **Never Wrangler CLI.**
