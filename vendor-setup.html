@@ -110,7 +110,13 @@ var NO_LINK_MSG = 'This page needs the link Ridge Co sent you. Please ask Ridge 
     document.getElementById('admin-badge-wrap').innerHTML = '<div class="admin-badge">✓ Admin — adds live immediately</div>';
     document.getElementById('back-link').style.display = 'inline-block';
   } else {
-    document.getElementById('subtitle').textContent = 'NEW VENDOR REQUEST';
+    document.getElementById('subtitle').textContent = 'NEW VENDOR REQUEST / NUEVO PROVEEDOR';
+    if (!INVITE_T) {
+      var fv = document.getElementById('form-view'); if (fv) fv.style.display = 'none';
+      var dv = document.getElementById('done-view'); if (dv) dv.style.display = 'none';
+      var nl = document.createElement('div'); nl.className = 'msg err'; nl.id = 'no-link-msg'; nl.textContent = NO_LINK_MSG;
+      fv.parentNode.insertBefore(nl, fv);
+    }
   }
 })();
 
