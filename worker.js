@@ -36857,16 +36857,126 @@ async function contactCardExtractFromBody(env, body) {
 // /vendor/update — no new approval endpoint needed. The Hub's own admin quick-add path (same
 // vendor-setup.html page, opened while already logged in) goes through the normal /vendor/add
 // instead, which leaves Status unset/'active' — see vendor-setup.html for the branch.
+// Queue #390: the two public vendor-setup routes need a single-use invite link that Brett makes from the Hub (same pattern as owner onboarding,
+// Owner_Invites). Without a valid link neither route writes a row or calls the paid AI. The logged-in Hub path (/vendor/add, /contact-card/extract) is unchanged.
+const VENDOR_INVITE_HEADERS = ['ID','Token','Status','Created_Date','Expires_Date','Prefill_Name','Prefill_Phone','Note','Extract_Uses','Used_Date','Vendor_ID','Active'];
+const VENDOR_INVITE_EXTRACT_CAP = 5;          // contact-card reads allowed per invite
+const VENDOR_EXTRACT_MAX_B64 = 8000000;       // about 6 MB decoded; checked before any decode or AI call
+const VENDOR_SETUP_TRY_AGAIN = 'Something went wrong on our side. Please try again in a few minutes. / Algo salió mal de nuestro lado. Por favor, inténtelo de nuevo en unos minutos.';
+function vendorInviteState(inv, now) {
+  if (!inv) return 'invalid';
+  if (inv.Active === 'FALSE') return 'revoked';
+  const st = String(inv.Status || 'pending');
+  if (st === 'used' || st === 'revoked' || st === 'processing') return st;
+  const exp = Date.parse(inv.Expires_Date || '');
+  if (Number.isFinite(exp) && exp < (now || Date.now())) return 'expired';
+  return 'pending';
+}
+// Plain wording in English and Spanish (vendor-facing).
+function vendorInviteProblem(state) {
+  if (state === 'used' || state === 'processing') return 'This link has already been used. Please contact Ridge Co if you need to change something. / Este enlace ya fue usado. Por favor, comuníquese con Ridge Co si necesita cambiar algo.';
+  if (state === 'expired') return 'This link has expired. Please ask Ridge Co for a new one. / Este enlace venció. Por favor, pídale uno nuevo a Ridge Co.';
+  if (state === 'revoked') return 'This link is no longer active. Please ask Ridge Co for a new one. / Este enlace ya no está activo. Por favor, pídale uno nuevo a Ridge Co.';
+  return 'This link is not valid. Please check that you copied the whole link, or ask Ridge Co for a new one. / Este enlace no es válido. Revise que copió el enlace completo, o pídale uno nuevo a Ridge Co.';
+}
+// The ONE place the brand-new Vendor_Invites tab is created (an isolated tab nothing else reads; never a live one).
+async function vendorInviteTab(env) { await ensureTab(env, 'Vendor_Invites', VENDOR_INVITE_HEADERS); }
+async function vendorInviteFind(env, token) {
+  const t = String(token || '').trim();
+  if (!/^[A-Za-z0-9_-]{20,40}$/.test(t)) return null;   // junk never touches the sheet
+  await vendorInviteTab(env);
+  const rows = await fetchTab(env, 'Vendor_Invites');
+  return rows.find(r => r.Token === t) || null;
+}
+// Returns { inv } for a pending invite, or { res } (the answer to send) for anything else. A sheet error is a P1 and a 503, never "valid".
+async function vendorInviteGate(env, body, where) {
+  let inv = null;
+  try { inv = await vendorInviteFind(env, body && body.t); }
+  catch (e) {
+    await softFail(env, where + ':invite', e, { severity: 'P1', ref: '', source: 'read', context: 'a vendor-setup request could not check its invite link, so it was refused' });
+    return { res: json({ error: 'try_again', message: VENDOR_SETUP_TRY_AGAIN }, 503) };
+  }
+  const state = vendorInviteState(inv, Date.now());
+  if (state !== 'pending') return { res: json({ error: 'invite_' + state, message: vendorInviteProblem(state) }, 403) };
+  return { inv };
+}
+
+// POST /vendor-setup/invite/create (admin) — {name?, phone?, note?, days?} -> a one-use link for a new vendor.
+async function vendorSetupInviteCreate(env, body) {
+  body = body || {};
+  await vendorInviteTab(env);
+  const days = Math.min(60, Math.max(1, parseInt(body.days, 10) || 14));
+  const now = new Date();
+  const token = ooToken();
+  const row = {
+    Token: token, Status: 'pending', Created_Date: now.toISOString(),
+    Expires_Date: new Date(now.getTime() + days * 86400000).toISOString(),
+    Prefill_Name: ooClean(body.name, 120), Prefill_Phone: ooDigits(body.phone).slice(-10), Note: ooClean(body.note, 300),
+    Extract_Uses: '0', Active: 'TRUE',
+  };
+  const r = await addRow(env, 'Vendor_Invites', row);
+  let id = ''; try { id = (await r.clone().json()).id || ''; } catch (e) { await softFail(env, 'vendorSetupInviteCreate:newId', e, { severity: 'P2', ref: '', source: 'parse', context: 'the vendor invite was saved but its id could not be read back (the link still works)' }); }
+  return json({ success: true, id, link: `${PORTAL_BASE}/vendor-setup.html?t=${token}`, expires: row.Expires_Date });
+}
+
+// POST /vendor-setup/invite/revoke (admin) — {id}
+async function vendorSetupInviteRevoke(env, body) {
+  if (!body || !body.id) return json({ error: 'id required' }, 400);
+  const rows = await fetchTab(env, 'Vendor_Invites');
+  const inv = rows.find(r => String(r.ID) === String(body.id));
+  if (!inv) return json({ error: 'Invite not found' }, 404);
+  if (inv.Status === 'used' || inv.Status === 'processing') return json({ error: 'That invite was already used — nothing to revoke.' }, 409);
+  await updateRowVerified(env, 'Vendor_Invites', inv.ID, { Status: 'revoked', Active: 'FALSE' });
+  return json({ success: true });
+}
+
+// POST /vendor-setup/contact-extract (public, invite required) — counts a use on the invite (cap per invite) and caps the upload size before any AI call.
+async function vendorSetupContactExtract(env, body) {
+  const g = await vendorInviteGate(env, body, 'vendorSetupContactExtract');
+  if (g.res) return g.res;
+  if (!body || !body.base64) return json({ error: 'base64 required' }, 400);
+  if (String(body.base64).length > VENDOR_EXTRACT_MAX_B64) return json({ error: 'too_big', message: 'That file is too big. Please use a smaller photo (under 6 MB). / Ese archivo es muy grande. Por favor use una foto más pequeña (menos de 6 MB).' }, 413);
+  const uses = parseInt(g.inv.Extract_Uses, 10) || 0;
+  if (uses >= VENDOR_INVITE_EXTRACT_CAP) return json({ error: 'too_many_reads', message: 'The contact card reader has been used too many times on this link. Please type your details in. / El lector de tarjetas se usó demasiadas veces con este enlace. Por favor escriba sus datos.' }, 429);
+  try { await updateRowVerified(env, 'Vendor_Invites', g.inv.ID, { Extract_Uses: String(uses + 1) }); }
+  catch (e) {   // the use could not be counted: refuse the paid call rather than let it run uncapped
+    await softFail(env, 'vendorSetupContactExtract:count', e, { severity: 'P1', ref: String(g.inv.ID), source: 'write', context: 'a contact-card read could not be counted on its invite, so the AI call was refused' });
+    return json({ error: 'try_again', message: VENDOR_SETUP_TRY_AGAIN }, 503);
+  }
+  return await contactCardExtractFromBody(env, body);
+}
+
+// Public, invite required: one submit per invite. The invite is claimed ('processing') BEFORE the row is written so two taps cannot make two vendors.
 async function vendorSetupSubmit(env, body) {
-  if (!body || !String(body.Name || '').trim()) return json({ error: 'Name required' }, 400);
-  await ensureColumns(env, 'Vendors', ['Vendor_Type', 'Payment_Address', 'Status']);
+  const g = await vendorInviteGate(env, body, 'vendorSetupSubmit');
+  if (g.res) return g.res;
+  if (!body || !ooClean(body.Name, 120)) return json({ error: 'Name required' }, 400);
+  try { await updateRowVerified(env, 'Vendor_Invites', g.inv.ID, { Status: 'processing' }); }
+  catch (e) {
+    await softFail(env, 'vendorSetupSubmit:claim', e, { severity: 'P1', ref: String(g.inv.ID), source: 'write', context: 'a vendor submitted a setup request but its invite could not be claimed, so nothing was saved' });
+    return json({ error: 'try_again', message: VENDOR_SETUP_TRY_AGAIN }, 503);
+  }
   const fields = {
-    Name: body.Name || '', First_Name: body.First_Name || '', Company: body.Company || '',
-    Phone: body.Phone || '', Email: body.Email || '', Vendor_Type: body.Vendor_Type || 'labor',
-    Markets: body.Markets || '', Rate_Notes: body.Rate_Notes || '',
+    Name: ooClean(body.Name, 120), First_Name: ooClean(body.First_Name, 60), Company: ooClean(body.Company, 120),
+    Phone: ooDigits(body.Phone).slice(-10), Email: ooClean(body.Email, 120), Vendor_Type: ooClean(body.Vendor_Type, 30) || 'labor',
+    Markets: ooClean(body.Markets, 300), Rate_Notes: ooClean(body.Rate_Notes, 300),
     Status: 'pending_review', Active: 'TRUE',
   };
-  return await addRow(env, 'Vendors', fields);
+  let res, vid = '';
+  try {
+    await ensureColumns(env, 'Vendors', ['Vendor_Type', 'Payment_Address', 'Status']);
+    res = await addRow(env, 'Vendors', fields);
+    try { vid = String((await res.clone().json()).id || ''); } catch (pe) { await softFail(env, 'vendorSetupSubmit:newId', pe, { severity: 'P2', ref: String(g.inv.ID), source: 'parse', context: 'the vendor row was saved but its id could not be read back for the invite' }); }
+    if (!res.ok) throw new Error('Vendors write answered ' + res.status);
+  } catch (e) {   // give the invite back so the vendor can try again; the failure is loud
+    await softFail(env, 'vendorSetupSubmit:write', e, { severity: 'P1', ref: String(g.inv.ID), source: 'write', context: 'a vendor setup request could not be saved; the invite was given back' });
+    try { await updateRowVerified(env, 'Vendor_Invites', g.inv.ID, { Status: 'pending' }); }
+    catch (re) { await softFail(env, 'vendorSetupSubmit:release', re, { severity: 'P1', ref: String(g.inv.ID), source: 'write', context: 'the invite could not be given back after a failed save; Brett must make a new link' }); }
+    return json({ error: 'try_again', message: VENDOR_SETUP_TRY_AGAIN }, 503);
+  }
+  try { await updateRowVerified(env, 'Vendor_Invites', g.inv.ID, { Status: 'used', Used_Date: new Date().toISOString(), Vendor_ID: vid }); }
+  catch (e) { await softFail(env, 'vendorSetupSubmit:markUsed', e, { severity: 'P1', ref: String(g.inv.ID), source: 'write', context: 'the vendor was saved but its invite could not be marked used (it stays closed as processing)' }); }
+  return res;
 }
 
 // ── OWNER SELF-SERVE ONBOARDING (Sep 26 2026) ────────────────────────────────────────────
