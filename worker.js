@@ -1080,8 +1080,10 @@ const _hubWorkerCore = {
         // (not in PUBLIC_PATHS) since it's called from already-authenticated Hub forms. The
         // public equivalent for a brand-new vendor with no login yet is /vendor-setup/contact-extract.
         if (path === '/contact-card/extract')     return await contactCardExtractFromBody(env, body);
-        if (path === '/vendor-setup/contact-extract') return await contactCardExtractFromBody(env, body);
+        if (path === '/vendor-setup/contact-extract') return await vendorSetupContactExtract(env, body);
         if (path === '/vendor-setup/submit')      return await vendorSetupSubmit(env, body);
+        if (path === '/vendor-setup/invite/create') return await vendorSetupInviteCreate(env, body);
+        if (path === '/vendor-setup/invite/revoke') return await vendorSetupInviteRevoke(env, body);
         if (path === '/owner-onboard/check-pin')  return await ownerOnboardCheckPin(env, body);
         if (path === '/owner-onboard/submit')     return await ownerOnboardSubmit(env, body, _clientIP);
         if (path === '/owner-onboard/invite/create') return await ownerOnboardInviteCreate(env, body);
