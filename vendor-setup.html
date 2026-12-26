@@ -210,7 +210,7 @@ function submitVendor(){
   if (IS_ADMIN) body.Active = 'TRUE';
   api(path, body).then(function(res){
     btn.disabled = false; btn.textContent = 'Submit';
-    if (res.error) { msgEl.className='msg err'; msgEl.textContent='Error: '+res.error; return; }
+    if (res.error) { msgEl.className='msg err'; msgEl.textContent = res.message || ('Error: '+res.error); return; }
     document.getElementById('form-view').style.display = 'none';
     document.getElementById('done-view').style.display = 'block';
     if (IS_ADMIN) {
