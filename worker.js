@@ -3856,7 +3856,7 @@ function vendorOwnsWO(wo, vendorId) {
 // vendorOwnsWO is NOT loosened: it still means "primary", other callers rely on that.
 const HELPER_WO_COLUMNS = ['Helper_Vendor_IDs', 'Helper_Vendor_IDs_Removed'];
 const HELPER_WRITE_PATHS = ['/time-entry/add', '/time-entry/delete', '/receipt/add', '/receipt/delete', '/wo/checklist',
-  '/upload-photo', '/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach',
+  '/upload-photo', '/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach', '/upload/issue', '/upload/issue-resolve', '/upload/issues',
   '/vendor-bill/add', '/vendor-bill/replace', '/vendor-bill/withdraw'];
 const HELPER_READ_DENIED_PATHS = ['/estimates', '/wo-audit', '/nearby-wos'];
 const HELPER_REFUSE_MSG = 'You are a helper on this job, so only Brett or the main vendor can change this. / Usted es ayudante en este trabajo; solo Brett o el contratista principal pueden cambiar esto.';
