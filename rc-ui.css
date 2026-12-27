@@ -7,7 +7,7 @@
 
 /* ===== Tokens (DESIGN.md sections 2 to 4). The only place a hex value may be written. ===== */
 :root {
-  --rc-ui-version: "1";
+  --rc-ui-version: "2";
   --rc-bg: #eceef1;
   --rc-surface: #ffffff;
   --rc-surface2: #f3f5f8;
@@ -51,6 +51,91 @@
   --rc-z-toast: 1100;
   --rc-z-banner: 1200;
 }
+
+/* ===== Dark tokens (DESIGN.md v2, section 2b; queue #521 D0). The second and last place a hex value may be written. =====
+   Dark applies ONLY to a page whose <html> has class "rc-dark-ok" (added per page when its raw-color count reaches 0), so loading this
+   file changes no page today. Auto follows the device; rc-theme.js sets data-theme="light" or "dark" when a person forces a choice.
+   .rc-theme-dark is for a panel inside a page (the demo page shows both modes side by side). */
+/* dark-tokens:start */
+@media screen and (prefers-color-scheme: dark) {
+  html.rc-dark-ok:not([data-theme="light"]) {
+    --rc-bg: #0f141a;
+    --rc-surface: #171e26;
+    --rc-surface2: #1e2731;
+    --rc-border: #3a4856;
+    --rc-text: #e8ecf1;
+    --rc-muted: #a3afbd;
+    --rc-accent: #8ab0ff;
+    --rc-success: #5fd08a;
+    --rc-warn: #f0a548;
+    --rc-warn-text: #f6bd6e;
+    --rc-danger: #ff8f84;
+    --rc-purple: #bda3ff;
+    --rc-info-bg: #1a2a47;
+    --rc-success-bg: #14301f;
+    --rc-warn-bg: #3a2a10;
+    --rc-danger-bg: #40201e;
+    --rc-purple-bg: #2c2249;
+    --rc-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 1px 8px rgba(0, 0, 0, .35);
+    --rc-scrim: rgba(0, 0, 0, .65);
+    color-scheme: dark;
+  }
+}
+@media screen {
+  html.rc-dark-ok[data-theme="dark"],
+  .rc-theme-dark {
+    --rc-bg: #0f141a;
+    --rc-surface: #171e26;
+    --rc-surface2: #1e2731;
+    --rc-border: #3a4856;
+    --rc-text: #e8ecf1;
+    --rc-muted: #a3afbd;
+    --rc-accent: #8ab0ff;
+    --rc-success: #5fd08a;
+    --rc-warn: #f0a548;
+    --rc-warn-text: #f6bd6e;
+    --rc-danger: #ff8f84;
+    --rc-purple: #bda3ff;
+    --rc-info-bg: #1a2a47;
+    --rc-success-bg: #14301f;
+    --rc-warn-bg: #3a2a10;
+    --rc-danger-bg: #40201e;
+    --rc-purple-bg: #2c2249;
+    --rc-shadow: 0 1px 2px rgba(0, 0, 0, .5), 0 1px 8px rgba(0, 0, 0, .35);
+    --rc-scrim: rgba(0, 0, 0, .65);
+    color-scheme: dark;
+  }
+}
+/* dark-tokens:end */
+.rc-theme-dark { background: var(--rc-bg); color: var(--rc-text); }
+/* light-panel:start */
+/* A panel that stays light on a dark page (the side-by-side demo, and the "stays light" tiles in DESIGN.md 2b). Same values as :root above. */
+.rc-theme-light {
+  --rc-bg: #eceef1;
+  --rc-surface: #ffffff;
+  --rc-surface2: #f3f5f8;
+  --rc-border: #dce0e6;
+  --rc-text: #1b1f24;
+  --rc-muted: #5c6672;
+  --rc-accent: #1d4ed8;
+  --rc-success: #166534;
+  --rc-warn: #b45309;
+  --rc-warn-text: #8a4b00;
+  --rc-danger: #b42318;
+  --rc-purple: #6d28d9;
+  --rc-info-bg: #e8f0fb;
+  --rc-success-bg: #eaf6ee;
+  --rc-warn-bg: #fdf2e2;
+  --rc-danger-bg: #fdecea;
+  --rc-purple-bg: #f1ebfd;
+  --rc-shadow: 0 1px 2px rgba(16, 23, 32, .08), 0 1px 8px rgba(16, 23, 32, .04);
+  --rc-scrim: rgba(16, 23, 32, .5);
+  color-scheme: light;
+  background: var(--rc-bg); color: var(--rc-text);
+}
+/* light-panel:end */
+
+/* Printing is always light: both dark blocks above are screen-only, so print gets the light tokens (DESIGN.md 2b "stays light"). */
 
 /* The DESIGN.md token names, for a page that has none of its own (the demo page). Pages with their own :root block keep it. */
 .rc-app {

@@ -1,6 +1,6 @@
 # RidgeCo design standard (DESIGN.md)
 
-**Version 1, Nov 16 2026.** Applies to every page in this repo: the Hub (`index.html`), the vendor, tenant and owner portals, and every tool page. Public marketing pages (cabin site, BarrelCo, landing pages) are the one exception: see the `public-site-taste` skill.
+**Version 2, Dec 27 2026.** Applies to every page in this repo: the Hub (`index.html`), the vendor, tenant and owner portals, and every tool page. Public marketing pages (cabin site, BarrelCo, landing pages) are the one exception: see the `public-site-taste` skill.
 
 This file does not invent a look. It writes the locked standard (`context/HUB_UX_DESIGN_FOUNDATION_v1.1.md`, Brett, July 21 2026) and the Nov 11 UI plan as exact rules, using the values the pages already use. Where today's pages differ from a rule below, the page is the debt, not the rule.
 
@@ -20,7 +20,7 @@ This file does not invent a look. It writes the locked standard (`context/HUB_UX
 7. **Looks follow structure.** Fix how the screen is organized first, then apply the tokens.
 
 ## 2. Color tokens
-Use the token, never the hex, in markup and scripts. Light theme only; there is no dark theme.
+Use the token, never the hex, in markup and scripts. Two themes since v2: light (this table) and dark (section 2b). Dark applies only to a page marked `rc-dark-ok`; every other page is light in both device modes.
 
 | Token | Hex | Role | Contrast |
 |---|---|---|---|
@@ -46,6 +46,36 @@ Use the token, never the hex, in markup and scripts. Light theme only; there is 
 - `#66707c` (the `--muted` in `tenant.html`, `owner.html`, `index.html` today) is 4.3:1 on the page background and fails. Move to `#5c6672` when you touch those pages.
 - The accent is for the main action, links and the current selection. It is not decoration.
 - Never gray text on a colored tint: use that tint's own text color.
+
+## 2b. Dark theme (v2, Dec 27 2026, queue #521)
+Brett approved dark mode on Dec 18 2026 ("use your recommendations"): every page follows the person's device (Auto), with a per-device **Appearance: Auto / Light / Dark** choice kept in `localStorage` key `rc_theme` ("Saved on this device"). Dark tokens live in `rc-ui.css` (the only other place a hex may be written) and apply only when `<html>` has class `rc-dark-ok`, added per page once its raw-color count is 0. `rc-theme.js` (first script in `<head>`, blocking) sets `data-theme` only when a choice is forced; kill switch `RC_DARK_ENABLED` at its top. The Tasks page keeps its own 7pm to 6am rule (Brett, Dec 1).
+
+| Token | Dark hex | Check (computed by `node scripts/rc-contrast-check.mjs`) |
+|---|---|---|
+| `--bg` | `#0f141a` | |
+| `--surface` | `#171e26` | button text on accent 7.8:1 |
+| `--surface2` | `#1e2731` | |
+| `--border` | `#3a4856` | |
+| `--text` | `#e8ecf1` | main text on page 15.6:1 |
+| `--muted` | `#a3afbd` | secondary text on page 8.3:1 |
+| `--accent` | `#8ab0ff` | links and accent text on card 7.8:1 |
+| `--success` | `#5fd08a` | success on green tint 7.4:1 |
+| `--warn` | `#f0a548` | |
+| `--warn-text` | `#f6bd6e` | warn-text on amber tint 8.2:1 |
+| `--danger` | `#ff8f84` | danger on red tint 6.6:1 |
+| `--purple` | `#bda3ff` | purple on purple tint 6.9:1 |
+| `--info-bg` | `#1a2a47` | |
+| `--success-bg` | `#14301f` | |
+| `--warn-bg` | `#3a2a10` | |
+| `--danger-bg` | `#40201e` | |
+| `--purple-bg` | `#2c2249` | |
+
+- Every pair in the light table and every chip kind in section 7 has a passing dark version (4.5:1 text and chips, 3:1 icons and focus rings). The script exits non-zero on any miss, and the unit tests run it.
+- Dark is a deep blue-gray, never pure black; raised surfaces are a step lighter; the accent is lightened so button text (`--surface`) on it stays 4.5:1 or better.
+- The chip map is the same map as section 7 (one map for both themes); only the token values change, so neighbouring statuses stay visibly different (checked in the script).
+- **Stays light on purpose:** photos (no CSS filter, ever), print (`@media screen` holds both dark blocks), generated PDFs and emails, signature pads (white with dark ink), QR codes and barcodes (on a white tile), maps and third-party widgets, a logo with no dark version (on a light rounded tile, never recolored).
+- Pages with their own `:root` block point their names at the shared tokens with the light value as the fallback: `--bg: var(--rc-bg, #eceef1)`. A page counts as converted only when `scripts/ui-check.mjs` reports 0 raw colors outside the token blocks for it.
+- The vendor job page (Web Awesome, not built yet) plugs in through class `wa-dark`, which `rc-theme.js` toggles on `<html>`.
 
 ## 3. Type
 - **One family:** `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif` (`--font`). A fixed-width font (`--font-mono`) only for codes and raw logs.
@@ -197,4 +227,5 @@ Each of these has shipped more than once. Check for them by name.
 `node scripts/ui-check.mjs <pages>` counts, per page: text under the minimum, browser pop-up calls, label-wrapped file inputs, narrow page columns with no desktop rule, chips that cannot wrap, and a viewport that blocks zoom. It runs the Impeccable detector when installed, and takes screenshots at 412, 1366 and 1920, failing on sideways scroll. Today's counts are recorded in `scripts/ui-check-baseline.json`; a change fails only when it makes a number worse, and a page that is not in the baseline (a new page) must be clean. The "UI check" workflow runs the same command on every pull request that touches an `.html` or `.css` file. What a script cannot judge (one main action, where am I, what next, Spanish, the back button) is the checklist in the `ridgeco-ui-review` skill.
 
 ## Changes
+- v2, Dec 27 2026 (queue #521, D0): added the dark theme (section 2b), the dark column computed by `scripts/rc-contrast-check.mjs`, the stays-light list and the `rc-dark-ok` rule; line 23 no longer says "Light theme only". No page changes look different yet: D1 to D5 convert pages one phase at a time. Brett approved dark mode Dec 18 2026.
 - v1, Nov 16 2026: first version. Choices made while writing it (one radius of 8px, `--muted` `#5c6672`, the chip map, `--purple-bg`) are listed in the PR that added this file for Brett to confirm or change.
