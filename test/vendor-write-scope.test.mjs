@@ -277,7 +277,7 @@ for (const [target, why] of [['WO-2', 'assigned to another vendor'], ['WO-3', 'a
   const isPost = (p) => postBlock.includes(`path === '${p}'`);
   const GATED = REQUIRED.concat(OPTIONAL, ['/upload-photo', '/time-entry/delete', '/receipt/delete']);
   // Routes that check the vendor inside their own handler, or touch no work order (see the comment above vendorWriteScopeDenied).
-  const SELF_CHECKED = ['/wo/additional-work/start', '/wo/additional-work/submit', '/wo/additional-work/withdraw', '/vendor-task-request/mark-done', '/vendor/update-contact',
+  const SELF_CHECKED = ['/wo/additional-work/start', '/wo/additional-work/submit', '/wo/additional-work/withdraw', '/vendor-task-request/mark-done', '/vendor/update-contact', '/upload/issue', '/upload/issue-resolve', '/upload/issues',
     '/vendor-bill/add-standalone', '/vendor/request-property-access', '/workorder/self-serve', '/vendor-bill/extract', '/wishlist/add', '/push/vapid-key', '/push/devices', '/push/subscribe', '/push/device', '/push/remove', '/push/test'];   // push: a session manages only its own devices (identity from the session inside pushRoute)
   const unclassified = scope.filter(isPost).filter(p => !GATED.includes(p) && !SELF_CHECKED.includes(p));
   t('every POST route a vendor session can reach is either gated here or listed as self-checked', unclassified.length === 0, unclassified);
