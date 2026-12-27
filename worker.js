@@ -13345,6 +13345,7 @@ async function woUnvoid(env, body) {
   await updateWOFields(env, woId, { Voided: 'FALSE' });
   const changedBy = body.updated_by || 'admin', changedByRole = body.updated_by_role || 'admin';
   await logWOAudit(env, woId, changedBy, changedByRole, 'Voided', 'TRUE', 'FALSE', 'Restored');
+  await uploadIssuesSyncWO(env, woId, false);   // Dec 26 2026 (queue #454): the warnings that closed because of the void come back
   return json({ success: true });
 }
 
