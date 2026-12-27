@@ -27326,6 +27326,7 @@ const SCHED_PF_WHAT = {
   crew_daily_summary: 'emails Brett at 6 PM ET the day\'s crew-page changes (codes opened, PIN lockouts, admin changes) and work days 2 days out; sends nothing when there is nothing to report; never texts',
   asset_recall_check: 'compares the brand and model of every appliance in the registry with the U.S. CPSC recall list and puts any match on Needs Attention (Brett only; nothing is sent to owners or tenants)',
   plate_read_drain: 'reads the plate photos of work orders that reached Complete (and published inspections) and files the appliance details in the equipment registry; at most the daily paid-read limit; unsure readings wait on Plates to review',
+  upload_intent_watch: 'opens a warning for any phone photo still not uploaded 6 hours after it was queued, drops trash-visit drafts nobody saved after 24 hours (nothing in Drive is touched), and closes or reopens photo warnings when their work order is voided, cancelled or restored; never sends a text or email',
   review_wed: 'runs the Wednesday weekly review (logged only)',
   ar_report_mon: 'builds and delivers the Monday AR aging report',
   hub_impr_mon: 'pulls new items from the Google Tasks list "RidgeCo Hub Improvements" into the Optimizer queue as proposed, then updates the ledger',
