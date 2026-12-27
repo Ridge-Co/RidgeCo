@@ -13292,6 +13292,7 @@ async function woVoid(env, body) {
       try { await updateWOFields(env, combinedInto, { Notes: merged }); } catch (e) {}
     }
   }
+  await uploadIssuesSyncWO(env, woId, true);   // Dec 26 2026 (queue #454): a voided job's open photo warnings close
   return json({ success: true });
 }
 
