@@ -21753,7 +21753,7 @@ async function uploadAttachRoute(env, body, role, sid) {
       it = { ID: id, Client_Row_ID: f.client_row_id, Record_Type: f.record_type, Record_ID: f.record_id, Draft_ID: f.draft_id, File_Name: f.file_name, File_Type: f.file_type, Status: 'pending', File_ID: '' };
     }
     if (it.Status === 'uploaded_unbound') { const rb = await uploadRaceRebind(env, it); return uploadIntentJson(rb || it, { already: true }); }
-    if (it.Status === 'done') return uploadIntentJson(it, { already: true });
+    if (it.Status === 'done') { const w0 = await uploadIssueCloseOnAttach(env, it, b, role, sid); return uploadIntentJson(it, Object.assign({ already: true }, w0.length ? { warnings: w0 } : {})); }
     // Claim the Drive file on the intent first: from here a retry (even from a different file id) attaches THIS file and nothing else.
     if (!it.File_ID) {
       await updateRowVerified(env, 'Upload_Intents', it.ID, { File_ID: fileId, File_URL: uploadClean(b.file_url, 500), Mime_Type: f.mime_type || '' });
