@@ -1,0 +1,291 @@
+{
+ "pr": "835",
+ "head_ref": "queue-521-dark-mode-d0",
+ "base_ref": "main",
+ "base_sha": "b4b8ecd8e1e5accf3700a1ff197bbc63bb7425f2",
+ "head_sha": "80e894ae66bfe04862452a4d628edfc1f5128476",
+ "merge_base": "b4b8ecd8e1e5accf3700a1ff197bbc63bb7425f2",
+ "files": [
+  {
+   "path": "DESIGN.md",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "command-center.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 11,
+     "end": 12
+    }
+   ]
+  },
+  {
+   "path": "context/notes/20261227-dark-mode-d0.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "crew-admin.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 10,
+     "end": 10
+    },
+    {
+     "side": "new",
+     "start": 62,
+     "end": 62
+    }
+   ]
+  },
+  {
+   "path": "intake.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 8,
+     "end": 9
+    }
+   ]
+  },
+  {
+   "path": "owner.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 194,
+     "end": 195
+    }
+   ]
+  },
+  {
+   "path": "rc-theme.js",
+   "status": "A",
+   "level": "file",
+   "note": "file added"
+  },
+  {
+   "path": "rc-ui-demo.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 2,
+     "end": 2
+    },
+    {
+     "side": "new",
+     "start": 4,
+     "end": 7
+    },
+    {
+     "side": "new",
+     "start": 16,
+     "end": 17
+    },
+    {
+     "side": "new",
+     "start": 44,
+     "end": 68
+    },
+    {
+     "side": "new",
+     "start": 142,
+     "end": 142
+    }
+   ]
+  },
+  {
+   "path": "rc-ui.css",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "rc-ui.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "RC.appearanceControl",
+     "kind": "function-expr",
+     "old_lines": null,
+     "new_lines": [
+      468,
+      490
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 2,
+     "end": 2
+    },
+    {
+     "side": "new",
+     "start": 26,
+     "end": 26
+    },
+    {
+     "side": "new",
+     "start": 75,
+     "end": 76
+    }
+   ]
+  },
+  {
+   "path": "scripts/rc-contrast-check.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "scripts/ui-check-baseline.json",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "scripts/ui-check.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "tasks.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 11,
+     "end": 11
+    }
+   ]
+  },
+  {
+   "path": "tenant-i18n.js",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 10,
+     "end": 11
+    }
+   ]
+  },
+  {
+   "path": "tenant.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 154,
+     "end": 155
+    }
+   ]
+  },
+  {
+   "path": "test/command-center-aging.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/rc-theme.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/rc-ui.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/sms-intake-ui.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/ui-check.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "vendor-i18n.js",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 12,
+     "end": 17
+    }
+   ]
+  },
+  {
+   "path": "vendor.html",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 212,
+     "end": 213
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 834,
+   "head_sha": "cfd09ed17920d79850d1b74edaa4e945188a6431",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
+   "number": 833,
+   "head_sha": "d0516a07fba4aeb0e5ab0c7002322b96a3c1ebc4",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-27T20:34:31.154Z"
+}
