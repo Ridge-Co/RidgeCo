@@ -112,6 +112,7 @@ function build(db) {
     cacheSrc, srSrc, ensureSrc, idcSrc, colSrc, jsonSrc, fetchTabSrc, findWOSrc,
     updateWOFieldsSrc, nextSafeIdSrc, logAuditSrc, logAuditManySrc,
     reasonsSrc, columnsSrc, woVoidSrc, moneyBlockSrc, woBulkVoidSrc,
+    'async function uploadIssuesSyncWO() { return []; }',   // queue #454: photo-warning sweep is not under test here (test/bg-upload-issues.test.mjs covers it)
     'return { woVoid, woBulkVoid };',
   ].join('\n');
   return new Function('getAccessToken', 'fetch', 'setTimeout',
