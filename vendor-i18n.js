@@ -9,6 +9,12 @@
 // later (cards, modals, toasts). alert/confirm/prompt are translated too. Only exact dictionary
 // matches are touched, so work-order text, names and addresses are never altered.
 var ES_EXTRA = {
+// ── Appearance: Auto / Light / Dark (dark mode D0, Dec 27 2026). Not checked by a native speaker. ──
+"Appearance": "Apariencia",
+"Auto": "Automático",
+"Light": "Claro",
+"Dark": "Oscuro",
+"Saved on this device": "Guardado en este dispositivo",
 // ── Helper vendors on a work order (Dec 18 2026). Not checked by a native speaker. ──
 "Helper": "Ayudante",
 "You are a helper on this job. Log your own hours, photos, receipts and invoice here. Brett or the main vendor handles the status and schedule.": "Usted es ayudante en este trabajo. Registre aquí sus propias horas, fotos, recibos de compra y factura. Brett o el contratista principal manejan el estado y el horario.",
