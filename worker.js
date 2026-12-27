@@ -25077,6 +25077,7 @@ const FAIL_SEVERITY_BY_WHERE = [
   [/^(receipt_parse|invoice_parse|fi_read_label|fi_route_error|receipt_recon_scan)/, 'P2'],
   [/^failure_ledger/, 'P1'],
   [/^asset_recall_match/, 'P1'],           // Dec 11 2026 (#257): a registered appliance matches a CPSC recall; Needs Attention + morning digest, never a text
+  [/^upload_issue/, 'P2'],                  // Dec 26 2026 (queue #454): a background photo failed or never arrived; Needs Attention, never a text
   [/^plate_read_drain/, 'P2'],             // Dec 21 2026: the plate reader's queue could not be worked (a job failed 3 times, or the run errored); Needs Attention, never a text
   [/^asset_recall_check/, 'P2'],           // Dec 11 2026 (#257): CPSC could not be reached for some brands; they are retried next run
   [/^crew_daily_summary/, 'P2'],          // Dec 17 2026: the 6 PM crew email failed; nothing is lost (items stay unsent and go out next run)
