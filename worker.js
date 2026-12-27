@@ -26123,6 +26123,7 @@ const SCHED_JOBS = [
   { name: 'queue_sync',         kind: 'interval', every_min: 14, run: (env) => schedRunQueueSync(env) },
   { name: 'activity_flush',     kind: 'interval', every_min: 14, run: (env) => schedRunActivityFlush(env) },   // queue #283: Activity Log buffer -> sheet (one batched append, read back before clearing)
   { name: 'plate_read_drain',   kind: 'interval', every_min: 14, run: (env) => schedRunPlateDrain(env) },   // Dec 21 2026: plate photos -> registry. One budgeted slice (6 photos) per tick; at most Config plate_read_daily_cap (60) paid reads a day; exits after one read when the queue is empty
+  { name: 'upload_intent_watch', kind: 'interval', every_min: 14, run: (env) => schedRunUploadIntentWatch(env) },   // Dec 26 2026 (queue #454): a photo still pending after 6 hours opens a warning; unsaved trash drafts expire after 24 hours; warnings follow void / cancel
   { name: 'daily_digest',       kind: 'daily',    at: '07:00', run: (env) => schedRunDailyDigest(env) },
   { name: 'daily_receipts',     kind: 'daily',    at: '07:00', run: (env) => schedRunDailyReceipts(env) },
   { name: 'daily_receipts_post', kind: 'daily',   at: '00:00', run: (env) => schedRunDailyReceiptsPost(env) },
