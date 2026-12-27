@@ -30,7 +30,7 @@ export const PORTAL_PAGES = new Set(['vendor.html', 'tenant.html', 'owner.html',
   'submit.html', 'fix-check.html', 'rsvp.html', 'owner-submit.html', 'owner-setup.html', 'owner-onboard.html', 'customer.html',
   'scope-proposal.html', 'ar-report.html', 'inspection-report.html', 'inspection-photos.html', 'inspect-book.html', 'inspect-change.html']);
 export const minFontFor = file => (PORTAL_PAGES.has(path.basename(file)) ? 13 : 12);
-export const STATIC_KEYS = ['small_font', 'native_dialog', 'label_file_input', 'fixed_column', 'nowrap_chip', 'no_zoom'];
+export const STATIC_KEYS = ['small_font', 'native_dialog', 'label_file_input', 'fixed_column', 'nowrap_chip', 'no_zoom', 'raw_color'];
 export const LABELS = {
   small_font: 'text smaller than the minimum',
   native_dialog: 'browser alert / confirm / prompt calls',
@@ -38,6 +38,7 @@ export const LABELS = {
   fixed_column: 'narrow fixed page column with no desktop rule',
   nowrap_chip: 'chips that cannot wrap',
   no_zoom: 'viewport blocks pinch-zoom',
+  raw_color: 'raw colors outside the token block (dark mode, queue #521)',
 };
 
 // ---------- static checks (pure; unit-tested in test/ui-check.test.mjs) ----------
@@ -122,6 +123,40 @@ export function countNoZoom(src) {
   return vp && /maximum-scale\s*=\s*1(\.0)?(?!\d)|user-scalable\s*=\s*(no|0)/i.test(vp[0]) ? 1 : 0;
 }
 
+// Raw colors outside the token blocks (dark mode, queue #521). A page can only get class rc-dark-ok when this is 0.
+// Counted: hex (3/4/6/8 digits), rgb(), rgba(), hsl(), hsla() and the names white black red green blue gray grey, in CSS blocks, inline style="", SVG
+// fill/stroke/stop-color attributes, and quoted color strings in <script> and the page's own .js (e.g. '#b42318'). NOT counted: custom-property definitions
+// (--x: #fff, the token blocks), :root blocks, @media print blocks, comments, theme-color meta tags, href="#anchor" and url(#id) references, a
+// "rc-allow-color" comment on the same line (the "stays light" tiles: signature pad, QR tile, logo tile). Heuristic and deterministic: the same text always gives the same number.
+const COLOR_WORDS = 'white|black|red|green|blue|gray|grey';
+export function countRawColors(src) {
+  let s = String(src);
+  s = s.replace(/<!--[\s\S]*?-->/g, m => /rc-allow-color/.test(m) ? m : m.replace(/[^\n]/g, ' ')).replace(/(?<![^\s;{}>])\/\*[\s\S]*?\*\//g, m => /rc-allow-color/.test(m) ? m : m.replace(/[^\n]/g, ' '));
+  s = s.replace(/<meta[^>]*name\s*=\s*["']theme-color["'][^>]*>/gi, m => m.replace(/[^\n]/g, ' '));
+  const blank = re => { s = s.replace(re, m => m.replace(/[^\n]/g, ' ')); };
+  blank(/:root\s*\{[^}]*\}/g);                       // token block
+  blank(/@media\s+print\s*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g);   // print blocks stay light on purpose
+  blank(/--[\w-]+\s*:[^;}\n]*[;}]?/g);                // custom property definitions
+  blank(/href\s*=\s*["']#[^"']*["']/gi); blank(/url\(\s*["']?#[^)]*\)/gi);
+  const seen = new Set(); let n = 0;
+  const hit = (idx, line) => { if (/rc-allow-color/.test(line)) return; if (!seen.has(idx)) { seen.add(idx); n++; } };
+  const lineAt = idx => { const a = s.lastIndexOf('\n', idx) + 1; let b = s.indexOf('\n', idx); if (b < 0) b = s.length; return s.slice(a, b); };
+  // 1) declarations: prop: value (CSS blocks, inline style, JS style strings)
+  for (const m of s.matchAll(/(?:^|[;{\s"'`])([a-z-]+)\s*:\s*([^;{}\n"`]*)/gi)) {
+    const prop = m[1].toLowerCase(); if (prop.startsWith('--') || !/color|background|border|outline|fill|stroke|shadow|gradient|caret|accent|text-decoration|filter|column-rule|mask/.test(prop)) continue;
+    const base = m.index + m[0].indexOf(m[2], m[1].length);
+    for (const c of m[2].matchAll(new RegExp('#[0-9a-fA-F]{3,8}\\b|\\brgba?\\(|\\bhsla?\\(|(?<![\\w-])(?:' + COLOR_WORDS + ')(?![\\w-])', 'g'))) hit(base + c.index, lineAt(base + c.index));
+  }
+  // 2) SVG / HTML attributes
+  for (const m of s.matchAll(/\b(?:fill|stroke|stop-color|bgcolor|color)\s*=\s*["']([^"']*)["']/gi)) {
+    const base = m.index + m[0].indexOf(m[1]);
+    for (const c of m[1].matchAll(new RegExp('#[0-9a-fA-F]{3,8}\\b|\\brgba?\\(|\\bhsla?\\(|^(?:' + COLOR_WORDS + ')$', 'g'))) hit(base + c.index, lineAt(base + c.index));
+  }
+  // 3) quoted color strings anywhere (scripts)
+  for (const m of s.matchAll(/(["'`])(#[0-9a-fA-F]{3,8}|rgba?\([^"'`)]*\)|hsla?\([^"'`)]*\))\1/g)) hit(m.index + 1, lineAt(m.index));
+  return n;
+}
+
 export function staticCounts(src, file) {
   return {
     small_font: countSmallFonts(src, minFontFor(file)),
@@ -130,6 +165,7 @@ export function staticCounts(src, file) {
     fixed_column: countFixedColumns(src),
     nowrap_chip: countNowrapChips(src),
     no_zoom: countNoZoom(src),
+    raw_color: countRawColors(src),
   };
 }
 
@@ -244,8 +280,11 @@ async function takeShots(pages, outDir, mocks) {
   let browser;
   try {
     browser = await chromium.launch();
-    for (const vp of VIEWPORTS) {
-      const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 1, isMobile: vp.mobile, hasTouch: vp.mobile, serviceWorkers: 'block' });
+    // Light for every page; dark too for a page marked rc-dark-ok (any other page is identical in dark by design, test/rc-theme.test.mjs pins that).
+    const darkPages = pages.filter(p => { try { return /<html[^>]*\brc-dark-ok\b/.test(fs.readFileSync(path.join(ROOT, p), 'utf8')); } catch (e) { return false; } });   // unreadable page: the light pass reports it
+    for (const [mode, vp] of VIEWPORTS.flatMap(v => [['light', v], ['dark', v]])) {
+      const modePages = mode === 'dark' ? darkPages : pages; if (!modePages.length) continue;
+      const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, deviceScaleFactor: 1, isMobile: vp.mobile, hasTouch: vp.mobile, serviceWorkers: 'block', colorScheme: mode });
       await ctx.addInitScript(sess => { for (const k in sess) { try { localStorage.setItem(k, sess[k]); } catch (e) { /* storage blocked: page shows its login */ } } }, DEFAULT_SESSIONS);
       await ctx.route('**/*', async route => {
         const r = route.request(); const u = new URL(r.url());
@@ -259,7 +298,7 @@ async function takeShots(pages, outDir, mocks) {
         // Nothing else leaves the machine, except passive assets a page may load (fonts, images, styles).
         return ['font', 'image', 'stylesheet'].includes(r.resourceType()) ? route.continue() : route.abort();
       });
-      for (const p of pages) {
+      for (const p of modePages) {
         const page = await ctx.newPage();
         const errors = [];
         page.on('pageerror', e => errors.push(String(e).slice(0, 200)));
@@ -269,8 +308,8 @@ async function takeShots(pages, outDir, mocks) {
           await page.goto(origin + '/' + p, { waitUntil: 'load', timeout: 30000 });
           await page.waitForTimeout(1200);
           const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
-          rec.overflow[vp.name] = m.sw > m.iw + 1;
-          const shot = path.join(outDir, p.replace(/[\\/]/g, '_').replace(/\.html$/, '') + '-' + vp.name + '.png');
+          if (mode === 'light') rec.overflow[vp.name] = m.sw > m.iw + 1; else if (m.sw > m.iw + 1) rec.failed = (rec.failed || []).concat('dark ' + vp.name + ': sideways scroll');
+          const shot = path.join(outDir, p.replace(/[\\/]/g, '_').replace(/\.html$/, '') + '-' + vp.name + (mode === 'dark' ? '-dark' : '') + '.png');
           await page.screenshot({ path: shot, fullPage: true });
           rec.shots.push(path.basename(shot));
         } catch (e) { rec.failed = (rec.failed || []).concat(vp.name + ': ' + String(e.message || e).split('\n')[0]); }
