@@ -1187,6 +1187,10 @@ const _hubWorkerCore = {
         if (path === '/log-attachment')           return await logAttachment(env, body);
         if (path === '/upload/intent')            return await uploadIntentRoute(env, body, callerRole, callerSessionId);   // Dec 2 2026: background photo uploads, Phase 1
         if (path === '/upload/attach')            return await uploadAttachRoute(env, body, callerRole, callerSessionId);
+        if (path === '/upload/issue')             return await uploadIssueRoute(env, body, callerRole, callerSessionId);   // Dec 26 2026 (queue #454): background photo uploads, Phase 2
+        if (path === '/upload/issue-resolve')     return await uploadIssueResolveRoute(env, body, callerRole, callerSessionId);
+        if (path === '/upload/issues')            return await uploadIssuesRoute(env, body, callerRole, callerSessionId);
+        if (path === '/upload/watch')             return json(Object.assign({ ok: true }, await uploadIntentWatch(env)));   // admin only (in no role list): the scheduler job upload_intent_watch by hand
         if (path === '/vendor-bill/add')          return await addVendorBill(env, await invoiceTextEnglishOnWrite(env, path, body));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
         if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, await invoiceTextEnglishOnWrite(env, path, body));     // vendor invoice v2: edit a sent invoice in place
         if (path === '/vendor-bill/withdraw')     return await invoiceV2Withdraw(env, body);    // vendor invoice v2: withdraw a declined invoice
