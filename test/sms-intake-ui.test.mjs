@@ -9,7 +9,7 @@ let pass = 0, fail = 0;
 const t = (n, c, got) => { if (c) pass++; else { fail++; console.log('FAIL:', n, got !== undefined ? JSON.stringify(got).slice(0, 300) : ''); } };
 const p = read('intake.html'), idx = read('index.html'), ac = read('action-center.html');
 
-t('loads the shared parts at the version the files declare', /rc-ui\.css\?v=1/.test(p) && /rc-ui\.js\?v=1/.test(p) && /data-rc-ui-guard/.test(p));
+t('loads the shared parts at the version the files declare', /rc-ui\.css\?v=2/.test(p) && /rc-ui\.js\?v=2/.test(p) && /data-rc-ui-guard/.test(p));
 t('the three states: loading, empty, and an error with Retry', /RC\.loading\(/.test(p) && /RC\.empty\(/.test(p) && /RC\.error\(\$\('body'\), \{[^}]*onRetry: load/.test(p));
 t('a failed load is reported and shown as an error, never as an empty list', /catch \(e\) \{\s*report\('load', e\);\s*RC\.error/.test(p));
 t('banner when text intake is switched OFF', /Text intake is switched OFF\. Tenant texts are not being turned into drafts\./.test(p) && /!DATA\.enabled/.test(p));
