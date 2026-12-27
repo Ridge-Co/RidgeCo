@@ -2897,6 +2897,120 @@ function _upRedrawQueued() {
     _upQueuedCards(document.getElementById('uploads-' + r.file_type + '-' + r.record_id), r.record_id, r.file_type);
   });
 }
+// ── Photo warnings (Dec 26 2026, queue #454: background photo uploads, Phase 2) ──────────────────────────────────────────────
+// A photo that failed for good, or never finished uploading from a phone, stays on this list until it is replaced, marked Not needed, or its job is voided / cancelled.
+// The list comes from the Worker (POST /upload/issues: only this vendor's own uploads on their own jobs). Nothing here shows money. Words are in vendor-i18n.js (Spanish).
+var _upIssues = [];
+var _UP_REASONS = ['Duplicate / already uploaded', 'Wrong photo', 'Not needed for this job', 'Other'];
+var _UP_TYPE_LABEL = { before: 'Before photo', after: 'After photo', photo: 'Photo', receipt: 'Receipt', report: 'Report photo', video: 'Video', document: 'Document' };
+function loadUploadIssues() {
+  if (!session) return;
+  api('POST', '/upload/issues', {}).then(function(d) {
+    if (!d || d.ok !== true || !Array.isArray(d.issues)) throw new Error((d && d.error) || 'Unexpected answer');
+    _upIssues = d.issues;
+    renderUploadIssues();
+    if (window.RCUpload) RCUpload.ready.then(function() { return RCUpload.reconcile(_upIssues.map(function(i) { return i.intent_id; })); })
+      .catch(function(e) { console.error('[upload warnings reconcile]', e); if (window.hubReportFailure) window.hubReportFailure('vendor_upload_issue_reconcile', String((e && e.message) || e), {}); });
+  }).catch(function(e) {
+    console.error('[loadUploadIssues]', e);
+    if (!session) return;
+    showLoadFailed('upIssueBanner', 'your photo warnings', (e && e.message) || e, loadUploadIssues, 'upload_issues');
+  });
+}
+function _upIssueById(id) { for (var k = 0; k < _upIssues.length; k++) if (String(_upIssues[k].id) === String(id)) return _upIssues[k]; return null; }
+function _upIssueHtml(i) {
+  var kind = _UP_TYPE_LABEL[i.file_type] || 'Photo';
+  return '<div id="upIssue-' + esc(i.id) + '" style="background:var(--surface);border:1px solid var(--warn);border-radius:6px;padding:10px 12px;margin-bottom:8px">' +
+    '<div style="font-size:13px;font-weight:bold;color:var(--warn);margin-bottom:2px">' + esc(i.record_label || i.record_id || '') + ' — ' + esc(t(kind)) + '</div>' +
+    '<div style="font-size:13px;color:var(--text);margin-bottom:2px;overflow-wrap:anywhere">' + esc(i.file_name || '') + '</div>' +
+    '<div style="font-size:13px;color:var(--muted);margin-bottom:8px;overflow-wrap:anywhere">' + esc(t(i.error || 'The upload failed.')) + '</div>' +
+    '<div style="display:flex;flex-wrap:wrap;gap:8px">' +
+      '<button type="button" class="btn btn-sm" style="min-height:44px" onclick="upIssuePick(\'' + esc(i.id) + '\')">' + esc(t('Upload replacement')) + '</button>' +
+      '<button type="button" class="btn btn-sm" style="min-height:44px" onclick="upIssueNotNeededOpen(\'' + esc(i.id) + '\')">' + esc(t('Not needed')) + '</button>' +
+    '</div>' +
+    '<input type="file" id="upIssueFile-' + esc(i.id) + '" accept="image/*,video/*,application/pdf" style="display:none" onchange="upIssueReplace(\'' + esc(i.id) + '\', this)">' +
+    '<div id="upIssueForm-' + esc(i.id) + '" style="display:none;margin-top:8px"></div>' +
+    '</div>';
+}
+function renderUploadIssues() {
+  var el = document.getElementById('upIssueBanner');
+  if (el) {
+    if (!_upIssues.length) el.innerHTML = '';
+    else el.innerHTML = '<div style="background:#fdf2e2;border:2px solid var(--warn);border-radius:8px;padding:12px;margin-bottom:14px">' +
+      '<div style="font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--warn);font-weight:bold;margin-bottom:8px">' + esc(t('PHOTOS NOT UPLOADED')) + ' (' + _upIssues.length + ')</div>' +
+      _upIssues.map(_upIssueHtml).join('') + '</div>';
+  }
+  _UP_NOTE_TYPES.forEach(function(type) {   // the job cards already on screen get their notice now; later renders add it as they draw
+    var seen = {};
+    _upIssues.forEach(function(i) { if (i.file_type === type && !seen[i.record_id]) { seen[i.record_id] = 1; _upIssueNotes(document.getElementById('uploads-' + type + '-' + i.record_id), i.record_id, type); } });
+  });
+  Array.prototype.slice.call(document.querySelectorAll('[data-up-issue-note]')).forEach(function(n) { if (!_upIssues.some(function(i) { return String(i.id) === n.getAttribute('data-up-issue-note'); })) n.remove(); });
+}
+var _UP_NOTE_TYPES = ['before', 'after', 'report', 'receipt', 'other'];
+// Draws (or refreshes) the notice on a job card's photo box: one line per open warning of that kind on that job.
+function _upIssueNotes(el, woId, type) {
+  if (!el) return;
+  Array.prototype.slice.call(el.querySelectorAll('[data-up-issue-note]')).forEach(function(n) { n.remove(); });
+  _upIssues.forEach(function(i) {
+    if (String(i.record_id) !== String(woId) || i.file_type !== type) return;
+    var c = document.createElement('div');
+    c.setAttribute('data-up-issue-note', String(i.id));
+    c.style.cssText = _UP_CARD_CSS + ';border-color:var(--warn);color:var(--warn);cursor:pointer';
+    c.textContent = '⚠ ' + t('This photo did not upload. Tap to fix it.') + ' ' + String(i.file_name || '').substring(0, 18);
+    c.onclick = function(ev) { ev.stopPropagation(); var card = document.getElementById('upIssue-' + i.id); if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' }); };
+    el.appendChild(c);
+  });
+}
+function upIssuePick(id) { var f = document.getElementById('upIssueFile-' + id); if (f) f.click(); }
+function upIssueReplace(id, input) {
+  var i = _upIssueById(id), files = input && input.files ? Array.from(input.files) : [];
+  if (!i || !files.length) return;
+  if (!window.RCUpload) { toast(t('The upload tool did not load. Reload the page and try again.'), 'error'); return; }
+  input.value = '';
+  RCUpload.enqueue(files, {
+    record_type: i.record_type, record_id: i.record_id, file_type: i.file_type, replaces_issue_id: i.id, uploader_role: 'vendor',
+    uploader_id: (window.session && session.vendor_id) ? String(session.vendor_id) : '', label: i.record_label || i.record_id,
+  }).then(function() { toast(t('Saved on this phone. Uploading…'), 'success'); })
+    .catch(function(e) { toast(t('Could not save this photo. Pick it again.'), 'error'); if (window.hubReportFailure) window.hubReportFailure('vendor_upload_replacement_not_queued', String((e && e.message) || e), { issue_id: i.id }); });
+}
+function upIssueNotNeededOpen(id) {
+  var box = document.getElementById('upIssueForm-' + id); if (!box) return;
+  if (box.style.display !== 'none') { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = '';
+  box.innerHTML = '<label style="font-size:13px;display:block;margin-bottom:4px" for="upIssueWhy-' + esc(id) + '">' + esc(t('Why is this photo not needed?')) + '</label>' +
+    '<select id="upIssueWhy-' + esc(id) + '" style="width:100%;min-height:44px;margin-bottom:6px" onchange="upIssueWhyChanged(\'' + esc(id) + '\')">' +
+      _UP_REASONS.map(function(r) { return '<option value="' + esc(r) + '">' + esc(t(r)) + '</option>'; }).join('') + '</select>' +
+    '<input type="text" id="upIssueDetail-' + esc(id) + '" maxlength="200" placeholder="' + esc(t('Say why (at least 5 characters)')) + '" style="display:none;width:100%;min-height:44px;margin-bottom:6px">' +
+    '<button type="button" class="btn btn-sm" style="min-height:44px" id="upIssueSave-' + esc(id) + '" onclick="upIssueNotNeededSave(\'' + esc(id) + '\')">' + esc(t('Save')) + '</button>';
+}
+function upIssueWhyChanged(id) {
+  var s = document.getElementById('upIssueWhy-' + id), d = document.getElementById('upIssueDetail-' + id);
+  if (s && d) d.style.display = s.value === 'Other' ? '' : 'none';
+}
+function upIssueNotNeededSave(id) {
+  var i = _upIssueById(id), s = document.getElementById('upIssueWhy-' + id), d = document.getElementById('upIssueDetail-' + id), b = document.getElementById('upIssueSave-' + id);
+  if (!i || !s || !b || b.disabled) return;
+  var reason = s.value, detail = d ? d.value.trim() : '';
+  if (reason === 'Other' && detail.length < 5) { toast(t('Please write at least 5 characters for "Other".'), 'error'); return; }
+  b.disabled = true;   // before the await: a double tap saves once
+  api('POST', '/upload/issue-resolve', { issue_id: i.id, reason: reason, detail: detail }).then(function(r) {
+    if (!r || r.ok !== true) throw new Error((r && r.error) || 'The change was not saved.');
+    _upIssues = _upIssues.filter(function(x) { return String(x.id) !== String(i.id); });
+    if (window.RCUpload) RCUpload.list({ intent_id: i.intent_id }).forEach(function(row) { if (row.state === 'failed') RCUpload.dismiss(row.id); });
+    renderUploadIssues();
+    toast(t('Saved.'), 'success');
+  }).catch(function(e) {
+    b.disabled = false;
+    toast(t(String((e && e.message) || e)), 'error');
+    console.error('[upIssueNotNeededSave]', e);
+  });
+}
+if (window.RCUpload) {   // a photo failed for good (its warning posts a moment later) or finished: refresh the list
+  RCUpload.onChange(function(ev) {
+    var r = ev && ev.row; if (!r) return;
+    if ((ev.type === 'state' && r.issue_posted && r.issue_id && !_upIssueById(r.issue_id)) || (ev.type === 'done' && (r.replaces_issue_id || r.issue_id))) setTimeout(loadUploadIssues, 800);
+  });
+}
 function portalUploadFiles(input, woId, propAddr, fileType, containerId) {
   var files = Array.from(input.files);
   if (!files.length) return;
