@@ -27,7 +27,7 @@ ok(new RegExp('--rc-ui-version:\\s*"' + V + '"').test(css), 'rc-ui.css declares 
 const pages = fs.readdirSync(new URL('..', import.meta.url)).filter(f => f.endsWith('.html'));
 for (const f of pages) {
   const s = read(f);
-  for (const m of s.matchAll(/(?:src|href)="rc-ui\.(css|js)([^"]*)"/g)) ok(m[2] === '?v=' + V, f + ': rc-ui.' + m[1] + ' is loaded with ?v=' + V + ' (found "' + m[0] + '")');
+  for (const m of s.matchAll(/(?:src|href)="rc-(?:ui|theme)\.(css|js)([^"]*)"/g)) ok(m[2] === '?v=' + V, f + ': rc-ui/rc-theme.' + m[1] + ' is loaded with ?v=' + V + ' (found "' + m[0] + '")');
 }
 ok(/<link rel="stylesheet" href="rc-ui\.css\?v=/.test(demo) && /<script src="rc-ui\.js\?v=/.test(demo), 'the demo page loads both files with a version');
 ok(/data-rc-css-failed/.test(demo) && /data-rc-ui-guard/.test(demo), 'the demo page has the load-failure guards (visible warning if a shared file fails)');
@@ -35,7 +35,7 @@ ok(/data-rc-css-failed/.test(demo) && /data-rc-ui-guard/.test(demo), 'the demo p
 // ---- 2. tokens equal DESIGN.md section 2, value for value
 const rootBlock = /:root\s*\{([\s\S]*?)\n\}/.exec(css)[1];
 const tok = {}; for (const m of rootBlock.matchAll(/--rc-([\w-]+):\s*(#[0-9a-fA-F]{6})\s*;/g)) tok['--rc-' + m[1]] = m[2].toLowerCase();
-const doc = {}; for (const m of design.matchAll(/^\| `(--[\w-]+)` \| `(#[0-9a-fA-F]{6})`/gm)) doc[m[1]] = m[2].toLowerCase();
+const doc = {}; for (const m of design.split('## 2b.')[0].matchAll(/^\| `(--[\w-]+)` \| `(#[0-9a-fA-F]{6})`/gm)) doc[m[1]] = m[2].toLowerCase();
 ok(Object.keys(doc).length >= 17, 'read the colour table from DESIGN.md (' + Object.keys(doc).length + ' tokens)');
 for (const [name, hex] of Object.entries(doc)) ok(tok['--rc-' + name.slice(2)] === hex, name + ' = ' + hex + ' in rc-ui.css (--rc-' + name.slice(2) + ' is ' + tok['--rc-' + name.slice(2)] + ')');
 ok(/--rc-radius:\s*8px/.test(css) && /--rc-shadow:\s*0 1px 2px rgba\(16, 23, 32, \.08\), 0 1px 8px rgba\(16, 23, 32, \.04\)/.test(css), 'one radius (8px) and the one shadow from DESIGN.md section 4');
@@ -44,7 +44,7 @@ for (const [k, v] of [[1, 4], [2, 8], [3, 12], [4, 16], [5, 24], [6, 32]]) ok(ne
 ok(/--rc-font:\s*-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif/.test(css), 'the one font family');
 
 // ---- 3. below the token block the stylesheet writes no colour, size, radius or spacing of its own
-const below = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/:root\s*\{[\s\S]*?\n\}/, '');
+const below = css.replace(/\/\* light-panel:start \*\/[\s\S]*?\/\* light-panel:end \*\//, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/:root\s*\{[\s\S]*?\n\}/, '').replace(/@media screen and \(prefers-color-scheme: dark\) \{[\s\S]*?\n\}\n@media screen \{[\s\S]*?\n\}\n/, '');   // queue #521: the dark token blocks are the second place a hex may be written
 ok(!/#[0-9a-fA-F]{3,8}\b/.test(below), 'no raw hex colour outside the token block');
 ok(!/rgba?\(/.test(below), 'no raw rgb()/rgba() colour outside the token block');
 const SCALE_FS = new Set([13, 15, 16, 17, 20, 24]);
