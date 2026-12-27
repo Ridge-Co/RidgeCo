@@ -1,0 +1,710 @@
+{
+ "pr": "834",
+ "head_ref": "feat/queue-454-upload-issues",
+ "base_ref": "main",
+ "base_sha": "b4b8ecd8e1e5accf3700a1ff197bbc63bb7425f2",
+ "head_sha": "cfd09ed17920d79850d1b74edaa4e945188a6431",
+ "merge_base": "b4b8ecd8e1e5accf3700a1ff197bbc63bb7425f2",
+ "files": [
+  {
+   "path": "apps-script/hub-scheduler/HubScheduler.gs",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 106,
+     "end": 106
+    }
+   ]
+  },
+  {
+   "path": "context/notes/20261226-queue-454-upload-issues.md",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "index.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_loadAllFinish",
+     "kind": "function",
+     "old_lines": [
+      2525,
+      2534
+     ],
+     "new_lines": [
+      2526,
+      2536
+     ]
+    },
+    {
+     "qualified": "loadUploadIssues",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      7792,
+      7802
+     ]
+    },
+    {
+     "qualified": "openWODetail",
+     "kind": "function",
+     "old_lines": [
+      3011,
+      3501
+     ],
+     "new_lines": [
+      3013,
+      3505
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 3426,
+       "end": 3426
+      },
+      {
+       "side": "new",
+       "start": 3429,
+       "end": 3430
+      }
+     ]
+    },
+    {
+     "qualified": "renderDetailUploadIssues",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      7823,
+      7827
+     ]
+    },
+    {
+     "qualified": "renderUploadIssuesBanner",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      7815,
+      7822
+     ]
+    },
+    {
+     "qualified": "upiAge",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      7803,
+      7803
+     ]
+    },
+    {
+     "qualified": "upiById",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      7828,
+      7828
+     ]
+    },
+    {
+     "qualified": "upiNotNeededOpen",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      7829,
+      7836
+     ]
+    },
+    {
+     "qualified": "upiNotNeededSave",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      7838,
+      7850
+     ]
+    },
+    {
+     "qualified": "upiRowHtml",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      7804,
+      7814
+     ]
+    },
+    {
+     "qualified": "upiWhyChanged",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      7837,
+      7837
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 407,
+     "end": 407
+    }
+   ]
+  },
+  {
+   "path": "rc-upload-queue.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "dismiss",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      294,
+      298
+     ]
+    },
+    {
+     "qualified": "enqueue",
+     "kind": "function",
+     "old_lines": [
+      143,
+      170
+     ],
+     "new_lines": [
+      147,
+      175
+     ]
+    },
+    {
+     "qualified": "fail",
+     "kind": "function",
+     "old_lines": [
+      254,
+      258
+     ],
+     "new_lines": [
+      259,
+      263
+     ]
+    },
+    {
+     "qualified": "issuesOn",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      265,
+      265
+     ]
+    },
+    {
+     "qualified": "postAttach",
+     "kind": "function",
+     "old_lines": [
+      244,
+      250
+     ],
+     "new_lines": [
+      249,
+      255
+     ]
+    },
+    {
+     "qualified": "postIssue",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      266,
+      277
+     ]
+    },
+    {
+     "qualified": "postMissingIssues",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      279,
+      286
+     ]
+    },
+    {
+     "qualified": "reconcile",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      288,
+      292
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 23,
+     "end": 26
+    },
+    {
+     "side": "new",
+     "start": 517,
+     "end": 517
+    },
+    {
+     "side": "new",
+     "start": 522,
+     "end": 522
+    }
+   ]
+  },
+  {
+   "path": "test/bg-upload-issues.test.mjs",
+   "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/bg-upload-queue.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/no-cron-anywhere.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/scheduler.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-invoice-v2-hub.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/vendor-write-scope.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/wo-bulk-void.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/wo-combine.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/wo-split.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/wo-void.test.mjs",
+   "status": "M",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "vendor-i18n.js",
+   "status": "M",
+   "level": "function",
+   "functions": [],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 635,
+     "end": 658
+    }
+   ]
+  },
+  {
+   "path": "vendor.html",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_upIssueById",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2920,
+      2920
+     ]
+    },
+    {
+     "qualified": "_upIssueHtml",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2921,
+      2934
+     ]
+    },
+    {
+     "qualified": "_upIssueNotes",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2951,
+      2963
+     ]
+    },
+    {
+     "qualified": "loadPortalAttachments",
+     "kind": "function",
+     "old_lines": [
+      2961,
+      3048
+     ],
+     "new_lines": [
+      3077,
+      3165
+     ]
+    },
+    {
+     "qualified": "loadUploadIssues",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2906,
+      2919
+     ]
+    },
+    {
+     "qualified": "onLoginSuccess",
+     "kind": "function",
+     "old_lines": [
+      555,
+      584
+     ],
+     "new_lines": [
+      556,
+      586
+     ]
+    },
+    {
+     "qualified": "renderUploadIssues",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2935,
+      2948
+     ]
+    },
+    {
+     "qualified": "upIssueNotNeededOpen",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2976,
+      2985
+     ]
+    },
+    {
+     "qualified": "upIssueNotNeededSave",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2990,
+      3007
+     ]
+    },
+    {
+     "qualified": "upIssuePick",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2964,
+      2964
+     ]
+    },
+    {
+     "qualified": "upIssueReplace",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2965,
+      2975
+     ]
+    },
+    {
+     "qualified": "upIssueWhyChanged",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      2986,
+      2989
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 310,
+     "end": 310
+    }
+   ]
+  },
+  {
+   "path": "worker.js",
+   "status": "M",
+   "level": "function",
+   "functions": [
+    {
+     "qualified": "_hubWorkerCore.fetch",
+     "kind": "method",
+     "old_lines": [
+      222,
+      1522
+     ],
+     "new_lines": [
+      222,
+      1526
+     ],
+     "large": true,
+     "windows": [
+      {
+       "side": "old",
+       "start": 1189,
+       "end": 1189
+      },
+      {
+       "side": "new",
+       "start": 1190,
+       "end": 1193
+      }
+     ]
+    },
+    {
+     "qualified": "ensureUploadIssueTab",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21855,
+      21863
+     ]
+    },
+    {
+     "qualified": "schedRunUploadIntentWatch",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      22102,
+      22107
+     ]
+    },
+    {
+     "qualified": "uploadAttachRoute",
+     "kind": "function",
+     "old_lines": [
+      21729,
+      21792
+     ],
+     "new_lines": [
+      21735,
+      21799
+     ]
+    },
+    {
+     "qualified": "uploadIntentWatch",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      22068,
+      22101
+     ]
+    },
+    {
+     "qualified": "uploadIssueCloseOnAttach",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      22019,
+      22043
+     ]
+    },
+    {
+     "qualified": "uploadIssueLedgerClose",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21901,
+      21912
+     ]
+    },
+    {
+     "qualified": "uploadIssueLedgerOpen",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21893,
+      21899
+     ]
+    },
+    {
+     "qualified": "uploadIssueOpenFor",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21915,
+      21941
+     ]
+    },
+    {
+     "qualified": "uploadIssueResolvePlan",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21870,
+      21876
+     ]
+    },
+    {
+     "qualified": "uploadIssueResolveRoute",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21967,
+      21984
+     ]
+    },
+    {
+     "qualified": "uploadIssueRoute",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21944,
+      21964
+     ]
+    },
+    {
+     "qualified": "uploadIssueRows",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21888,
+      21891
+     ]
+    },
+    {
+     "qualified": "uploadIssuesRoute",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21987,
+      22014
+     ]
+    },
+    {
+     "qualified": "uploadIssuesSyncWO",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      22047,
+      22064
+     ]
+    },
+    {
+     "qualified": "uploadIssueView",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21878,
+      21887
+     ]
+    },
+    {
+     "qualified": "uploadIssueWoInactive",
+     "kind": "function",
+     "old_lines": null,
+     "new_lines": [
+      21865,
+      21868
+     ]
+    },
+    {
+     "qualified": "woUnvoid",
+     "kind": "function",
+     "old_lines": [
+      13332,
+      13344
+     ],
+     "new_lines": [
+      13337,
+      13350
+     ]
+    },
+    {
+     "qualified": "woVoid",
+     "kind": "function",
+     "old_lines": [
+      13249,
+      13292
+     ],
+     "new_lines": [
+      13253,
+      13297
+     ]
+    }
+   ],
+   "outside_functions": [
+    {
+     "side": "new",
+     "start": 3859,
+     "end": 3859
+    },
+    {
+     "side": "new",
+     "start": 25356,
+     "end": 25356
+    },
+    {
+     "side": "new",
+     "start": 26402,
+     "end": 26402
+    },
+    {
+     "side": "new",
+     "start": 27605,
+     "end": 27605
+    },
+    {
+     "side": "new",
+     "start": 39621,
+     "end": 39621
+    }
+   ]
+  }
+ ],
+ "conflicts_with_main": [],
+ "trial_merges": [
+  {
+   "number": 833,
+   "head_sha": "d0516a07fba4aeb0e5ab0c7002322b96a3c1ebc4",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  }
+ ],
+ "skipped_prs": [],
+ "built_at": "2026-12-27T04:08:28.815Z"
+}
