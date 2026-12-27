@@ -3426,6 +3426,8 @@ function openWODetail(woId) {
   document.getElementById('detail-body').insertAdjacentHTML('beforeend', vtrSection);
   if (wo.Vendor_ID) loadVendorTaskRequestsForWO(woId);
   // Helper vendors (Dec 18 2026): its own section and insert, filled by loadWOHelpers (hidden while Config helper_vendors_enabled is FALSE).
+  document.getElementById('detail-body').insertAdjacentHTML('beforeend', '<div id="detail-upload-issues"></div>');   // queue #454: photo upload problems on this job
+  _upiDetailWo = woId; renderDetailUploadIssues(woId); loadUploadIssues();
   document.getElementById('detail-body').insertAdjacentHTML('beforeend', '<div id="helpers-sec-' + esc(woId) + '" class="hub-helpers" style="display:none;margin-top:12px;padding:12px;background:var(--surface2);border-radius:var(--radius);border:1px solid var(--border)"></div>');
   loadWOHelpers(woId);
   // Additional work: child add-on WOs link back to their parent (own insert, not part of addBtn(...)).
