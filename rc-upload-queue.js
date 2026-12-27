@@ -20,6 +20,10 @@
  * Draft binding: a record that does not exist yet (a trash visit) enqueues with { record_type:'trash_visit', draft_id:<uuid> } and no record_id; the record's own
  * save call sends the same draft_id and the server binds the already-uploaded files to it.
  *
+ * Dec 26 2026 (queue #454, Phase 2): a terminal failure ALSO opens a lasting warning on the server (POST /upload/issue, idempotent per photo) that stays open until the photo is
+ * replaced (enqueue with replaces_issue_id), marked Not needed, or its work order is voided / cancelled. A failed row that never got its warning (phone was offline) posts it on
+ * the next load. RCUpload.reconcile(openIntentIds) drops failed rows whose warning has since closed. The crew page (custom paths, no sign-in) never posts warnings.
+ *
  * Rules this file follows (CLAUDE.md): nothing fails silently. A terminal failure goes to window.hubReportFailure once and stays on screen as "failed" until Retry.
  * One persisted try counter per row covers session + PUT + attach. A Drive upload session is single use, so once the PUT succeeded the Drive file id is stored on the row
  * and a failed attach is retried alone (the bytes are never uploaded twice). 401 / 403 never burn tries: the row waits for a sign-in. beforeunload prompts only
@@ -157,7 +161,8 @@
         property: String(ctx.property || ''), property_id: String(ctx.property_id || ''), session_wo_id: String(ctx.session_wo_id || ''), visit_date: String(ctx.visit_date || ''),
         file_name: String(f.name || 'photo'), mime: String(f.type || 'application/octet-stream'), size: Number(f.size) || 0,
         state: 'pending', tries: 0, busy_rounds: 0, err: '', created_at: new Date().toISOString(), next_at: 0, intent_id: '', file_id: '', file_url: '',
-        folder_id: '', folder_url: '', drive_name: '', reported: false, auth: false, scope: cfg.scope
+        folder_id: '', folder_url: '', drive_name: '', reported: false, auth: false, scope: cfg.scope,
+        replaces_issue_id: String(ctx.replaces_issue_id || ''), issue_posted: false, issue_id: ''
       };
     });
     render();
@@ -245,7 +250,7 @@
     return post(cfg.paths.attach, {
       client_row_id: row.id, intent_id: row.intent_id, record_type: row.record_type, record_id: row.record_id, draft_id: row.draft_id, wo_id: row.record_type === 'wo' ? row.record_id : '',
       file_id: row.file_id, file_url: row.file_url, file_name: row.file_name, file_type: row.file_type, mime_type: row.mime, size: row.size, drive_name: row.drive_name,
-      wo_folder_id: row.folder_id, wo_folder_url: row.folder_url, property_id: row.property_id, visit_date: row.visit_date
+      wo_folder_id: row.folder_id, wo_folder_url: row.folder_url, property_id: row.property_id, visit_date: row.visit_date, replaces_issue_id: row.replaces_issue_id || ''
     }).then(function (r) { var c = classify(r, 'attach'); if (c.kind === 'ok') c.status = r.json && r.json.status; return c; });
   }
 
@@ -254,7 +259,42 @@
   function fail(row, text, why) {
     row.lease_until = 0; row.state = 'failed'; row.err = text; row.auth = false; row.next_at = 0;
     if (!row.reported) { row.reported = true; report('background photo upload failed (' + why + ')', text, { row_id: row.id, record_type: row.record_type, record_id: row.record_id || row.draft_id, file_name: row.file_name }); }
-    return saveRow(row).then(function () { emit('failed', row); });
+    return saveRow(row).then(function () { emit('failed', row); return postIssue(row); });
+  }
+  // Phase 2: the lasting warning on the server. Never rejects. Only for pages that sign in to the Hub (not the crew page) and only for this person's own rows.
+  function issuesOn() { return !!cfg.signin && cfg.paths.intent === '/upload/intent'; }
+  function postIssue(row) {
+    if (!issuesOn() || row.state !== 'failed' || row.issue_posted) return Promise.resolve();
+    var who = currentWho(); if (who && row.uploader_id && String(row.uploader_id) !== who) return Promise.resolve();
+    return post('/upload/issue', {
+      client_row_id: row.id, record_type: row.record_type, record_id: row.record_id, draft_id: row.draft_id, wo_id: row.record_type === 'wo' ? row.record_id : '',
+      file_name: row.file_name, file_type: row.file_type, size: row.size, mime_type: row.mime, property_id: row.property_id, visit_date: row.visit_date, error: row.err
+    }).then(function (r) {
+      var c = classify(r, 'issue');
+      if (c.kind === 'ok') { row.issue_posted = true; row.issue_id = String(r.json && r.json.issue && r.json.issue.id || ''); return saveRow(row).then(function () { emit('state', row); }); }
+      if (!row.issue_reported) { row.issue_reported = true; report('background photo warning could not be opened', c.text, { row_id: row.id, record_id: row.record_id || row.draft_id, file_name: row.file_name }); return saveRow(row); }
+    }).catch(function (e) { report('background photo warning threw', String((e && e.message) || e), { row_id: row.id }); });
+  }
+  // Failed rows whose warning is not on the server yet (the phone was offline when they failed, or they failed before this feature shipped). Idempotent on the server.
+  function postMissingIssues() {
+    return ready().then(function () {
+      var todo = Object.keys(rows).map(function (id) { return rows[id]; }).filter(function (r) { return r.state === 'failed' && !r.issue_posted && (!cfg.scope || r.scope === cfg.scope); });
+      var i = 0;
+      function next() { if (i >= todo.length) return Promise.resolve(); return postIssue(todo[i++]).then(next); }
+      return next();
+    });
+  }
+  // The server's list of OPEN warnings (intent ids). A failed row whose warning was posted but is no longer open (replaced, marked Not needed, job voided) is dropped from this phone.
+  function reconcile(openIntentIds) {
+    var open = {}; (openIntentIds || []).forEach(function (x) { open[String(x)] = 1; });
+    var gone = Object.keys(rows).map(function (id) { return rows[id]; }).filter(function (r) { return r.state === 'failed' && r.issue_posted && r.intent_id && !open[String(r.intent_id)]; });
+    return Promise.all(gone.map(function (r) { return dismiss(r.id); })).then(function () { return gone.length; });
+  }
+  // Drops one FAILED row and its stored photo from this phone (Not needed, or replaced). A row still pending or done is left alone.
+  function dismiss(id) {
+    var r = rows[id]; if (!r || r.state !== 'failed') return Promise.resolve(false);
+    return (noIdb ? Promise.resolve() : idb([ROWS], 'readwrite', function (tx) { tx.objectStore(ROWS).delete(id); })).then(function () { return dropBlob(id); }).then(function () { delete rows[id]; delete memBlobs[id]; render(); return true; },
+      function (e) { report('upload queue: could not drop a photo from this phone', String((e && e.message) || e), { row_id: id }); return false; });
   }
   // Returns 'next' (carry on with the next row) or 'stop' (the cause is shared by every row: end this pass)
   function handle(row, c) {
@@ -474,12 +514,12 @@
     Object.keys(rows).forEach(function (id) { var r = rows[id]; if (r.state === 'uploading') r.state = 'pending'; });
     render();
   });
-  var startP = readyP.then(function () { return pump({ retryAuth: true }); });   // RCUpload.ready = rows loaded AND the first pass finished
+  var startP = readyP.then(function () { return pump({ retryAuth: true }); }).then(function () { return postMissingIssues(); });   // RCUpload.ready = rows loaded AND the first pass finished
   window.addEventListener('online', function () { pump({ force: true }); });
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') pump(); });
 
   window.RCUpload = {
-    enqueue: enqueue, pump: pump, status: status, list: list, retry: retry,
+    enqueue: enqueue, pump: pump, status: status, list: list, retry: retry, reconcile: reconcile, dismiss: dismiss, postIssues: postMissingIssues,
     configure: function (o) {
       o = o || {}; ['worker', 'token', 'uploader', 't', 'extra'].forEach(function (k) { if (typeof o[k] === 'function') cfg[k] = o[k]; });
       if (o.paths && typeof o.paths === 'object') ['intent', 'session', 'attach'].forEach(function (k) { if (typeof o.paths[k] === 'string' && o.paths[k].charAt(0) === '/') cfg.paths[k] = o.paths[k]; });
