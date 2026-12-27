@@ -21793,6 +21793,7 @@ async function uploadAttachRoute(env, body, role, sid) {
       try { await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields)); }
       catch (e) { await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_dupe_done_retry', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `intent=${dupe.ID} ${String((e && e.message) || e).slice(0, 300)}` }); await updateRowVerified(env, 'Upload_Intents', dupe.ID, Object.assign({ File_ID: theFile }, fields)); }   // once more; a second failure throws to the route (500, the phone retries)
     }
+    warnings = warnings.concat(await uploadIssueCloseOnAttach(env, it, b, role, sid));   // Phase 2: this intent's own warning (arrived after all) and the one a replacement names
     return uploadIntentJson(Object.assign({}, it, { Status: 'done', Record_ID: recordId || it.Record_ID }), Object.assign({ already: false }, warnings.length ? { warnings } : {}));
   } catch (e) { return await uploadFail(env, PATH, e, body, e && (e.status === 404 || e.status === 409) ? e.status : 500); }
 }
