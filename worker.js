@@ -21830,6 +21830,282 @@ async function uploadAttachWO(env, it, b, fileId) {
   return { warnings: [] };
 }
 
+// ═══ BACKGROUND PHOTO UPLOADS, PHASE 2 (Dec 26 2026, queue #454): a photo that fails or never arrives opens a WARNING that stays open ═══════════════
+// Brief: context/BACKGROUND_PHOTO_UPLOADS_BUILD_BRIEF_v1.0.md + queue row 454. Phase 1 (above) only reported a terminal failure once to the failure ledger, so a photo that
+// never arrived left nothing open anywhere. Now: tab Upload_Issues (self-provisioned like Upload_Intents; a NEW tab only, ensureColumns after), one row per intent.
+//   POST /upload/issue          open the warning for an intent (idempotent per intent; the phone calls it on a terminal failure)
+//   POST /upload/issue-resolve  "Not needed" with a reason (list in UPLOAD_ISSUE_REASONS; "Other" needs 5+ characters); who, when and why are stored
+//   POST /upload/issues         the open warnings the caller may see (Brett: all; a vendor: only their own uploads on work orders that are theirs)
+//   a successful attach with replaces_issue_id closes that warning as 'replaced'; an attach of the SAME intent closes its own warning (auto_closed)
+//   a voided or cancelled work order closes its warnings (auto_closed); un-void / reinstate reopens them (also swept by the scheduler job upload_intent_watch)
+//   scheduler job upload_intent_watch: an intent still pending after 6 hours opens a warning; a trash draft never saved is dropped after 24 hours (status only, Drive files stay)
+// Every open warning files ONE P2 Failure_Events row (where upload_issue, ref UI-<id>); when the last open warning closes, the grouped ledger row is marked fixed.
+// No texts, emails, QuickBooks or money anywhere here (Brett D7). No amounts in any row or response.
+const UPLOAD_ISSUE_TAB = 'Upload_Issues';
+const UPLOAD_ISSUE_HEADERS = ['ID', 'Intent_ID', 'Record_Type', 'Record_ID', 'Record_Label', 'File_Name', 'File_Type', 'Uploader_Role', 'Uploader_ID', 'Error', 'Opened_At', 'Status', 'Resolution_Reason', 'Resolved_By', 'Resolved_At', 'Replacement_Intent_ID'];
+const UPLOAD_ISSUE_REASONS = ['Duplicate / already uploaded', 'Wrong photo', 'Not needed for this job', 'Other'];
+const UPLOAD_ISSUE_PENDING_MS = 6 * 60 * 60 * 1000;
+const UPLOAD_ISSUE_NEVER_MSG = 'Never finished uploading from the phone (phone off, browser closed for good, or browser data cleared).';
+const UPLOAD_ISSUE_WHY_WO = 'Work order voided or cancelled';
+const UPLOAD_ISSUE_WHY_LATE = 'The photo uploaded after all';
+const UPLOAD_ISSUE_WHY_REPLACED = 'Replaced by a new upload';
+const UPLOAD_ISSUE_WATCH_MAX = 25;   // warnings opened per scheduler tick; the rest wait for the next tick
+const __uploadIssueTabReady = new Set();
+
+async function ensureUploadIssueTab(env) {
+  const key = String((env && env.SHEET_ID) || '');
+  if (__uploadIssueTabReady.has(key)) return;
+  const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
+  const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
+  if (!titles.includes(UPLOAD_ISSUE_TAB)) await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: UPLOAD_ISSUE_TAB } } }] });
+  await ensureColumns(env, UPLOAD_ISSUE_TAB, UPLOAD_ISSUE_HEADERS);
+  __uploadIssueTabReady.add(key);
+}
+// PURE. A voided or cancelled work order no longer needs its photos.
+function uploadIssueWoInactive(wo) {
+  if (!wo) return false;
+  return String(wo.Voided || '').toUpperCase() === 'TRUE' || /^cancel+ed$/i.test(String(wo.Status || '').trim());
+}
+// PURE. Validates a "Not needed" request. Returns { error } (English / Spanish) or { reason } (the text stored).
+function uploadIssueResolvePlan(reason, detail) {
+  const r = String(reason == null ? '' : reason).trim();
+  const d = String(detail == null ? '' : detail).replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!UPLOAD_ISSUE_REASONS.includes(r)) return { error: 'Pick a reason. / Elija un motivo.' };
+  if (r === 'Other' && d.length < 5) return { error: 'Please write at least 5 characters for "Other". / Escriba al menos 5 caracteres para "Otro".' };
+  return { reason: r === 'Other' ? 'Other: ' + d : r };
+}
+// PURE. What a caller may see of one warning row. No money, no other vendor's id for a vendor caller.
+function uploadIssueView(i, admin, now) {
+  const opened = Date.parse(i.Opened_At || '');
+  const o = {
+    id: String(i.ID), intent_id: String(i.Intent_ID || ''), record_type: i.Record_Type || '', record_id: i.Record_ID || '', record_label: i.Record_Label || '',
+    file_name: i.File_Name || '', file_type: i.File_Type || '', error: i.Error || '', opened_at: i.Opened_At || '', status: i.Status || '',
+    resolution_reason: i.Resolution_Reason || '', age_hours: isFinite(opened) ? Math.max(0, Math.round(((now || Date.now()) - opened) / 360000) / 10) : null,
+  };
+  if (admin) { o.uploader_role = i.Uploader_Role || ''; o.uploader_id = i.Uploader_ID || ''; }
+  return o;
+}
+async function uploadIssueRows(env, fresh) {
+  if (fresh) invalidateTabCache(UPLOAD_ISSUE_TAB);
+  return await fetchTab(env, UPLOAD_ISSUE_TAB);
+}
+// One P2 failure-ledger event per open warning (Needs Attention; never a text). reportFailure never throws.
+async function uploadIssueLedgerOpen(env, issue, intent) {
+  await reportFailure(env, {
+    system: 'hub', source: 'worker', where: 'upload_issue', ref: 'UI-' + issue.ID, severity: 'P2',
+    message: `Photo ${issue.File_Name || '(unnamed)'} on ${issue.Record_Label || issue.Record_ID || '?'} did not upload: ${String(issue.Error || '').slice(0, 160)}`,
+    context: { issue_id: String(issue.ID), intent_id: String(issue.Intent_ID || ''), uploader: `${issue.Uploader_Role || ''}:${issue.Uploader_ID || ''}` },
+  });
+}
+// When the LAST open warning closes, the grouped ledger row(s) for upload_issue are marked fixed. Never throws; a failure here is reported, not hidden.
+async function uploadIssueLedgerClose(env) {
+  try {
+    const open = (await uploadIssueRows(env, true)).filter(r => r.Status === 'open');
+    if (open.length) return;
+    const vals = (await sheetsRequest(env, 'GET', `/values/${FAIL_LEDGER_TAB}`)).values || [];
+    const rows = failRowsToObjects(vals.slice(1), FAIL_LEDGER_COLS, 2).filter(r => r.Where === 'upload_issue' && FAIL_OPEN.includes(r.Status));
+    for (const r of rows) {
+      const res = await failUpdate(env, { id: r.ID, status: 'fixed', notes: 'every photo-upload warning is closed' });
+      if (!res.ok) await softFail(env, 'upload_issue_ledger_close', 'ledger row ' + r.ID + ' did not close (HTTP ' + res.status + ')');
+    }
+  } catch (e) { await softFail(env, 'upload_issue_ledger_close', e); }
+}
+// Opens the warning for one intent row. Idempotent per intent: a second call returns the first warning, whatever its status (a closed one is NOT reopened by a repeat).
+// A work order that is already voided / cancelled opens it as auto_closed (nothing to chase).
+async function uploadIssueOpenFor(env, it, errorText) {
+  const have = (await uploadIssueRows(env, true)).filter(r => String(r.Intent_ID) === String(it.ID));
+  if (have.length) return { issue: have[0], already: true };
+  const wo = it.Record_Type === 'wo' ? findWO(await fetchTab(env, 'Work_Orders'), String(it.Record_ID)) : null;
+  const inactive = uploadIssueWoInactive(wo);
+  const now = new Date().toISOString();
+  const row = {
+    Intent_ID: String(it.ID), Record_Type: it.Record_Type || '', Record_ID: it.Record_ID || '',
+    Record_Label: it.Record_Type === 'wo' ? String(it.Record_ID) : ('Trash visit ' + (it.Record_ID || it.Draft_ID || '')),
+    File_Name: it.File_Name || '', File_Type: it.File_Type || '', Uploader_Role: it.Uploader_Role || '', Uploader_ID: it.Uploader_ID || '',
+    Error: uploadClean(errorText, 300) || 'The upload failed.', Opened_At: now,
+    Status: inactive ? 'auto_closed' : 'open', Resolution_Reason: inactive ? UPLOAD_ISSUE_WHY_WO : '', Resolved_By: inactive ? 'system' : '', Resolved_At: inactive ? now : '', Replacement_Intent_ID: '',
+  };
+  const r = await addRow(env, UPLOAD_ISSUE_TAB, row);
+  let j = null; try { j = await r.clone().json(); } catch (e) { throw new Error('the upload warning write returned no id (' + ((e && e.message) || e) + ')'); }
+  if (!r.ok || !j || !j.id) throw new Error('the upload warning was not saved: ' + ((j && j.error) || r.status));
+  const mine = Object.assign({ ID: String(j.id) }, row);
+  // Two callers at once (the phone and the scheduler) can both pass the check above: the lowest id stays, the other closes itself.
+  const all = (await uploadIssueRows(env, true)).filter(x => String(x.Intent_ID) === String(it.ID)).sort((a, b) => (parseInt(a.ID, 10) || 0) - (parseInt(b.ID, 10) || 0));
+  if (all.length > 1 && String(all[0].ID) !== String(mine.ID)) {
+    await updateRowVerified(env, UPLOAD_ISSUE_TAB, mine.ID, { Status: 'auto_closed', Resolution_Reason: 'Duplicate warning (the first one stays)', Resolved_By: 'system', Resolved_At: now });
+    return { issue: all[0], already: true };
+  }
+  await updateRowVerified(env, 'Upload_Intents', it.ID, { Issue_ID: mine.ID });
+  if (!inactive) await uploadIssueLedgerOpen(env, mine, it);
+  return { issue: mine, already: false };
+}
+
+// POST /upload/issue  { client_row_id, record_type, record_id | draft_id, file_name, file_type, size, mime_type, error }
+async function uploadIssueRoute(env, body, role, sid) {
+  const PATH = '/upload/issue';
+  try {
+    const v = uploadFields(body); if (v.error) return json({ ok: false, error: v.error, code: 'bad_request' }, 400);
+    const f = v.f;
+    const denied = await uploadCallerGuard(env, PATH, role, sid, f.record_type, f.record_id); if (denied) return denied;
+    if (f.record_type === 'wo' && !findWO(await fetchTab(env, 'Work_Orders'), f.record_id)) return json({ ok: false, error: 'work order not found', code: 'not_found' }, 404);
+    await ensureUploadTabs(env); await ensureUploadIssueTab(env);
+    let it = (await fetchTab(env, 'Upload_Intents')).find(r => r.Client_Row_ID === f.client_row_id);
+    if (it) {
+      if (it.Record_Type !== f.record_type) return json({ ok: false, error: 'this upload was registered for a different kind of record', code: 'mismatch' }, 409);
+      if (role && String(it.Uploader_ID) !== String(sid)) return await uploadDeny(env, PATH, role, sid, 'client_row_id belongs to another uploader');
+    } else {   // the intent call never arrived (phone offline at the time): create it now, so the warning has something to point at
+      const id = await uploadIntentCreate(env, f, role, sid);
+      it = { ID: id, Client_Row_ID: f.client_row_id, Record_Type: f.record_type, Record_ID: f.record_id, Draft_ID: f.draft_id, File_Name: f.file_name, File_Type: f.file_type, Status: 'pending', Uploader_Role: role || 'admin', Uploader_ID: role ? String(sid || '') : 'admin', Issue_ID: '' };
+    }
+    if (it.Status === 'done') return json({ ok: true, success: true, skipped: 'already_uploaded', intent_id: String(it.ID) });   // it arrived after all: nothing to warn about
+    const r = await uploadIssueOpenFor(env, it, (body && body.error) || '');
+    return json({ ok: true, success: true, already: !!r.already, issue: uploadIssueView(r.issue, !role) });
+  } catch (e) { return await uploadFail(env, PATH, e, body); }
+}
+
+// POST /upload/issue-resolve  { issue_id, reason, detail? }  "Not needed". Brett any warning; a vendor only their own.
+async function uploadIssueResolveRoute(env, body, role, sid) {
+  const PATH = '/upload/issue-resolve';
+  try {
+    const id = uploadClean(body && body.issue_id, 40); if (!id) return json({ ok: false, error: 'issue_id required', code: 'bad_request' }, 400);
+    const plan = uploadIssueResolvePlan(body && body.reason, body && body.detail); if (plan.error) return json({ ok: false, error: plan.error, code: 'bad_request' }, 400);
+    await ensureUploadIssueTab(env);
+    const iss = (await uploadIssueRows(env, true)).find(r => String(r.ID) === id);
+    if (!iss) return json({ ok: false, error: 'warning not found', code: 'not_found' }, 404);
+    if (role) {
+      if (role !== 'vendor' || iss.Uploader_Role !== 'vendor' || String(iss.Uploader_ID) !== String(sid)) return await uploadDeny(env, PATH, role, sid, 'warning belongs to another uploader');
+      const denied = await uploadCallerGuard(env, PATH, role, sid, iss.Record_Type, iss.Record_ID); if (denied) return denied;
+    }
+    if (iss.Status !== 'open') return json({ ok: true, success: true, already: true, issue: uploadIssueView(iss, !role) });
+    const back = await updateRowVerified(env, UPLOAD_ISSUE_TAB, iss.ID, { Status: 'not_needed', Resolution_Reason: plan.reason, Resolved_By: role ? 'vendor:' + sid : 'admin', Resolved_At: new Date().toISOString() });
+    await uploadIssueLedgerClose(env);
+    return json({ ok: true, success: true, already: false, issue: uploadIssueView(Object.assign({}, iss, back || {}, { Status: 'not_needed', Resolution_Reason: plan.reason }), !role) });
+  } catch (e) { return await uploadFail(env, PATH, e, body); }
+}
+
+// POST /upload/issues  {}  the OPEN warnings this caller may see. A warning on a voided / cancelled work order is left out (it closes itself on the next sweep).
+async function uploadIssuesRoute(env, body, role, sid) {
+  const PATH = '/upload/issues';
+  try {
+    if (role && role !== 'vendor') return await uploadDeny(env, PATH, role, sid, 'role may not use /upload/* yet');
+    await ensureUploadIssueTab(env);
+    const open = (await uploadIssueRows(env, false)).filter(r => r.Status === 'open');
+    const out = [];
+    if (open.length) {
+      const wos = await fetchTab(env, 'Work_Orders');
+      let propBy = null;
+      if (!role) { const props = await fetchTab(env, 'Properties'); propBy = new Map(props.map(p => [String(p.ID), p.Address || ''])); }
+      const now = Date.now();
+      for (const i of open) {
+        const wo = i.Record_Type === 'wo' ? findWO(wos, String(i.Record_ID)) : null;
+        if (uploadIssueWoInactive(wo)) continue;
+        if (role) {
+          if (i.Uploader_Role !== 'vendor' || String(i.Uploader_ID) !== String(sid)) continue;
+          if (!wo || !(vendorOwnsWO(wo, sid) || vendorWasHelperOn(wo, sid))) continue;
+        }
+        const v = uploadIssueView(i, !role, now);
+        if (!role) { v.property = wo ? (propBy.get(String(wo.Property_ID)) || '') : ''; v.uploader_label = i.Uploader_Role === 'vendor' ? 'Vendor ' + i.Uploader_ID : (i.Uploader_Role || 'admin'); }
+        out.push(v);
+      }
+      out.sort((a, b) => String(a.opened_at).localeCompare(String(b.opened_at)));
+    }
+    return json({ ok: true, success: true, count: out.length, issues: out });
+  } catch (e) { return await uploadFail(env, PATH, e, body); }
+}
+
+// Called by /upload/attach after a file is attached (also on a repeat of a finished attach). Closes this intent's OWN warning (the photo arrived after all) and the warning named in
+// replaces_issue_id (the vendor uploaded a replacement). Cheap when there is nothing to close: no read unless the intent carries an Issue_ID or the call names one.
+// Returns warnings (strings) for the caller to hand back; never throws.
+async function uploadIssueCloseOnAttach(env, it, b, role, sid) {
+  const warns = [];
+  try {
+    const rep = uploadClean(b && b.replaces_issue_id, 40), own = String(it.Issue_ID || '');
+    if (!rep && !own) return warns;
+    await ensureUploadIssueTab(env);
+    const issues = await uploadIssueRows(env, true);
+    const now = new Date().toISOString();
+    if (own) {
+      const o = issues.find(r => String(r.ID) === own);
+      if (o && o.Status === 'open') await updateRowVerified(env, UPLOAD_ISSUE_TAB, o.ID, { Status: 'auto_closed', Resolution_Reason: UPLOAD_ISSUE_WHY_LATE, Resolved_By: 'system', Resolved_At: now });
+    }
+    if (rep && rep !== own) {
+      const x = issues.find(r => String(r.ID) === rep);
+      if (!x) warns.push('The photo was saved, but the warning it replaces (' + rep + ') was not found, so it was not closed.');
+      else if (x.Record_Type !== it.Record_Type || String(x.Record_ID) !== String(it.Record_ID) || (role && String(x.Uploader_ID) !== String(sid))) warns.push('The photo was saved, but warning ' + rep + ' belongs to a different job or uploader, so it was left open.');
+      else if (x.Status === 'open') await updateRowVerified(env, UPLOAD_ISSUE_TAB, x.ID, { Status: 'replaced', Resolution_Reason: UPLOAD_ISSUE_WHY_REPLACED, Replacement_Intent_ID: String(it.ID), Resolved_By: role ? 'vendor:' + sid : 'admin', Resolved_At: now });
+    }
+    await uploadIssueLedgerClose(env);
+  } catch (e) {
+    await logTelemetry(env, { Source: 'worker', Job_Type: 'upload_issue_close_failed', Skill_Or_Endpoint: '/upload/attach', Success: 'FALSE', Notes: `intent=${it && it.ID} ${String((e && e.message) || e).slice(0, 300)}` });
+    warns.push('The photo was saved, but its warning could not be closed (' + String((e && e.message) || e).slice(0, 120) + ').');
+  }
+  return warns;
+}
+
+// Void / cancel closes a work order's open warnings; un-void / reinstate reopens the ones that closed for that reason. Never throws (a void must not fail because of this).
+// Returns { closed, reopened }. A missing Upload_Issues tab means nothing was ever opened: nothing to do.
+async function uploadIssuesSyncWO(env, woId, inactive) {
+  const res = { closed: 0, reopened: 0 };
+  try {
+    let rows;
+    try { rows = await uploadIssueRows(env, true); } catch (e) { if (isMissingTabError(e)) return res; throw e; }
+    const now = new Date().toISOString();
+    const mine = rows.filter(r => r.Record_Type === 'wo' && String(r.Record_ID) === String(woId));
+    for (const r of mine) {
+      if (inactive && r.Status === 'open') { await updateRowVerified(env, UPLOAD_ISSUE_TAB, r.ID, { Status: 'auto_closed', Resolution_Reason: UPLOAD_ISSUE_WHY_WO, Resolved_By: 'system', Resolved_At: now }); res.closed++; }
+      else if (!inactive && r.Status === 'auto_closed' && r.Resolution_Reason === UPLOAD_ISSUE_WHY_WO) {
+        await updateRowVerified(env, UPLOAD_ISSUE_TAB, r.ID, { Status: 'open', Resolution_Reason: '', Resolved_By: '', Resolved_At: '' }); res.reopened++;
+        await uploadIssueLedgerOpen(env, Object.assign({}, r, { Status: 'open' }), null);
+      }
+    }
+    if (res.closed) await uploadIssueLedgerClose(env);
+  } catch (e) { await softFail(env, 'upload_issue_wo_sync', e, { ref: String(woId) }); }
+  return res;
+}
+
+// Scheduler job upload_intent_watch (a Hub scheduler job, no cron). One pass: (1) a pending intent older than 6 hours opens a warning; (2) a trash draft that was never saved is dropped after
+// 24 hours (status 'draft_expired' only; nothing in Drive is touched); (3) warnings follow their work order: voided / cancelled closes, back to normal reopens.
+async function uploadIntentWatch(env) {
+  const out = { opened: 0, expired_drafts: 0, closed: 0, reopened: 0, errors: [] };
+  await ensureUploadTabs(env); await ensureUploadIssueTab(env);
+  const intents = await fetchTab(env, 'Upload_Intents');
+  const nowMs = Date.now(), nowIso = new Date(nowMs).toISOString();
+  for (const it of intents) {
+    if (String(it.Client_Row_ID || '').startsWith('draft:') || it.Status !== 'pending') continue;
+    const age = nowMs - Date.parse(it.Created_At || '');
+    if (!isFinite(age)) continue;
+    try {
+      if (it.Record_Type === 'trash_visit' && !it.Record_ID && it.Draft_ID) {   // a draft nobody ever saved as a visit
+        if (age > UPLOAD_DRAFT_TTL_MS) { await updateRowVerified(env, 'Upload_Intents', it.ID, { Status: 'draft_expired', Done_At: nowIso }); out.expired_drafts++; }
+        continue;
+      }
+      if (age < UPLOAD_ISSUE_PENDING_MS || it.Issue_ID) continue;
+      if (out.opened >= UPLOAD_ISSUE_WATCH_MAX) continue;   // the rest wait for the next tick
+      const r = await uploadIssueOpenFor(env, it, UPLOAD_ISSUE_NEVER_MSG);
+      if (!r.already) out.opened++;
+    } catch (e) { out.errors.push({ step: 'intent ' + it.ID, error: String((e && e.message) || e).slice(0, 200) }); }
+  }
+  const issues = await uploadIssueRows(env, true);
+  const wos = (issues.some(r => r.Record_Type === 'wo' && (r.Status === 'open' || (r.Status === 'auto_closed' && r.Resolution_Reason === UPLOAD_ISSUE_WHY_WO)))) ? await fetchTab(env, 'Work_Orders') : [];
+  const seen = new Set();
+  for (const r of issues) {
+    if (r.Record_Type !== 'wo' || seen.has(r.Record_ID)) continue;
+    const wo = findWO(wos, String(r.Record_ID)); if (!wo) continue;
+    const inactive = uploadIssueWoInactive(wo);
+    const needs = inactive ? issues.some(x => x.Record_ID === r.Record_ID && x.Record_Type === 'wo' && x.Status === 'open') : issues.some(x => x.Record_ID === r.Record_ID && x.Record_Type === 'wo' && x.Status === 'auto_closed' && x.Resolution_Reason === UPLOAD_ISSUE_WHY_WO);
+    if (!needs) continue;
+    seen.add(r.Record_ID);
+    const s = await uploadIssuesSyncWO(env, r.Record_ID, inactive); out.closed += s.closed; out.reopened += s.reopened;
+  }
+  return out;
+}
+async function schedRunUploadIntentWatch(env) {
+  const errors = [];
+  const r = await schedStep('upload_intent_watch', () => uploadIntentWatch(env), errors);
+  // a non-empty r.errors already makes schedStep push a failure for this step (schedBadness), so they are not pushed twice
+  return { ok: !errors.length, errors, detail: r ? { opened: r.opened, expired_drafts: r.expired_drafts, closed: r.closed, reopened: r.reopened } : null };
+}
+
 // One-time backfill: share every existing job-media attachment anyone-with-link so photos/videos on
 // past work orders open in the portal without a Google login. Skips vendor cost docs (receipt/bill/
 // invoice — FEATURE_LOG rule 13). Idempotent: re-sharing an already-public file is harmless.
