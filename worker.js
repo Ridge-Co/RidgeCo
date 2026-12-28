@@ -239,6 +239,7 @@ const _hubWorkerCore = {
     // (Aug 20, 2026) to tell "Brett/admin creating a WO from the Hub" (always allowed) apart
     // from "a tenant creating their own WO via submit.html" (gated).
     let callerRole = null;
+    let schedRecheckToken = '';
     let _idEmail = '';   // set when POST /intake/delivery-email was signed in with a verified Google identity token
     // The verified session's own id (Tenant.ID / Owner.ID / Vendor.ID, matching whichever
     // role was issued) — set alongside callerRole below. Session-identity hardening (Sep 16
@@ -586,6 +587,7 @@ const _hubWorkerCore = {
           const _schedAuth = _hubTestOk ? { ok: false } : await schedAuthCheck(env, _tok, request.method, path);
           if (_schedAuth.error) return json({ error: 'scheduler auth unavailable: could not read the Config sheet (' + _schedAuth.error + ')' }, 503);
           const _schedOk = _schedAuth.ok;
+          if (_schedAuth.recheck) schedRecheckToken = _tok;   // approved from a remembered copy: schedRunNext must confirm it live
           if (!_syncOk && !_nudgeOk && !_opsQueueOk && !_signOk && !_cronSweepOk && !_alertPushOk && !_intakeOk && !_idOk && !_hubTestOk && !_scoutOk && !_prodRoOk && !_prodWriteOk && !_qbRoOk && !_schedOk) {
           const _session = await verifySessionToken(_tok, env.WORKER_SECRET);
           if (!_session || !isPathAllowedForRole(path, _session.role))
@@ -1027,7 +1029,7 @@ const _hubWorkerCore = {
         if (path === '/wo/tenant-update-manual')  return await tenantManualUpdate(env, body);
         if (path === '/message/send-custom')      return await sendCustomMessage(env, body);
         if (path === '/cron/sweep')                return await cronSweep(env);
-        if (path === '/cron/run')                  return await schedRunHandler(env, ctx, body);
+        if (path === '/cron/run')                  return await schedRunHandler(env, ctx, body, schedRecheckToken);
         if (path === '/admin-notify')              return await adminNotify(env, body);
         if (path === '/vendor-request/create')     return await createVendorRequest(env, body);
         if (path === '/vendor-task-request/create')       return await createVendorTaskRequest(env, body);
@@ -1246,6 +1248,7 @@ const _hubWorkerCore = {
         if (path === '/wishlist/delete')          return await updateRow(env, 'Wishlist', body.id, { Active: 'FALSE' });
         if (path === '/wishlist/status')          return await setWishlistStatus(env, body);
         if (path === '/config/set')               return await setConfigKey(env, body);
+        if (path === '/config/flush')             return await configFlush(env);   // queue #419: admin only (in no PUBLIC_PATHS / ROLE_SCOPES list)
         // Narrow, single-purpose alternative to /config/set (Sep 24 2026, Queue #14/#10 opt-in
         // build): /config/set requires the full WORKER_SECRET, which no session or UI ever
         // solicits (see CLAUDE.md's security note), so there was previously NO way for Brett to
@@ -1565,6 +1568,12 @@ export class ReadMeterStore {
         await this._prune(now);
         const all = Array.from((await st.list({ prefix: 'i:' + tag + ':' })).values()).filter(r => r && r.id !== exclude && r.t >= since).sort((a, b) => b.t - a.t);
         return new Response(JSON.stringify({ in_store: all.length, truncated: Math.max(0, all.length - limit), instances: all.slice(0, limit) }), { headers: { 'content-type': 'application/json' } });
+      }
+      // Queue #419: the shared "settings changed" number. Lives in its OWN instance of this class (idFromName 'config-v1'), never in the meter's.
+      if (url.pathname === '/config-epoch' && (request.method === 'GET' || request.method === 'POST')) {
+        let e = Number(await st.get('config_epoch')) || 0;
+        if (request.method === 'POST') { e = Math.max(now, e + 1); await st.put('config_epoch', e); }
+        return new Response(JSON.stringify({ epoch: e }), { headers: { 'content-type': 'application/json' } });
       }
       return new Response('not found', { status: 404 });
     } catch (e) { return new Response('store error: ' + String((e && e.message) || e).slice(0, 200), { status: 500 }); }
@@ -3092,7 +3101,7 @@ async function stampPinSend(env, type, id, verdict) {
 // GET /portal-access — every active tenant / vendor / owner / owner sub-user with welcome + link&PIN + login state,
 // worst follow-up first. Thresholds: Config PORTAL_FOLLOWUP_AMBER_DAYS (14) / PORTAL_FOLLOWUP_RED_DAYS (30).
 async function portalAccessList(env, url) {
-  const cfg = await fetchConfig(env);
+  const cfg = await fetchConfig(env, { cached: true });
   const opt = { amberDays: parseInt(cfg.PORTAL_FOLLOWUP_AMBER_DAYS, 10) || 14, redDays: parseInt(cfg.PORTAL_FOLLOWUP_RED_DAYS, 10) || 30 };
   const [tenants0, vendors, owners0, ownerUsers] = await fetchTabs(env, ['Tenants', 'Vendors', 'Owners', 'Owner_Users']);
   const tenants = demoHide(tenants0), owners = demoHide(owners0);   // demo prospects are never on the follow-up list
@@ -5220,7 +5229,7 @@ function receiptSuggestCore(input, properties, workorders, receipts, custCards, 
 // never has to touch the Cloudflare dashboard, a Config sheet row 'receipt_customer_cards' —
 // either works, comma-separated last-4s.
 async function receiptCustomerCards(env) {
-  const cfg = await fetchConfig(env).catch(() => ({}));   // silent-ok: fetchConfig never throws, this is a spare fallback
+  const cfg = await fetchConfig(env, { cached: true }).catch(() => ({}));   // silent-ok: fetchConfig never throws, this is a spare fallback
   return String(env.RECEIPT_CUSTOMER_CARDS || cfg.receipt_customer_cards || '').split(',').map(s => s.replace(/\D/g,'').slice(-4)).filter(Boolean);
 }
 
@@ -5234,7 +5243,7 @@ async function receiptAccuracyCtx(env, cfgIn, opts) {
   opts = opts || {};
   const ctx = { units: [], myCards: [], custCards: [], labels: {}, vendorInvoiceNames: RECEIPT_VENDOR_INVOICE_NAMES_DEFAULT, errors: [] };
   let cfg = cfgIn;
-  if (!cfg) { try { cfg = await fetchConfig(env); } catch (e) { cfg = {}; ctx.errors.push('Config: ' + schedErrText(e)); } }
+  if (!cfg) { try { cfg = await fetchConfig(env, { cached: true }); } catch (e) { cfg = {}; ctx.errors.push('Config: ' + schedErrText(e)); } }
   ctx.myCards = receiptCardListFromCfg(cfg.receipt_my_cards);
   ctx.custCards = String(env.RECEIPT_CUSTOMER_CARDS || cfg.receipt_customer_cards || '').split(',').map(s => s.replace(/\D/g, '').slice(-4)).filter(Boolean);
   ctx.labels = receiptCardLabelsFromCfg(cfg.receipt_card_labels, env);
@@ -7250,7 +7259,7 @@ async function scopeGet(env, url) {
 
 // GET /scope/drive-list?folder= — list image/pdf files in the handwriting scan folder to pick from.
 async function scopeDriveList(env, url) {
-  const cfg = await fetchConfig(env).catch(() => ({}));   // silent-ok: fetchConfig never throws, this is a spare fallback
+  const cfg = await fetchConfig(env, { cached: true }).catch(() => ({}));   // silent-ok: fetchConfig never throws, this is a spare fallback
   const folder = (url && url.searchParams.get('folder')) || cfg.scope_scan_folder_id || env.SCOPE_SCAN_FOLDER_ID || SCOPE_SCAN_FOLDER_DEFAULT;
   try {
     const tok = await getAccessToken(env);
@@ -11366,7 +11375,7 @@ async function woTriageSet(env, body) {
 }
 // POST /wo/triage-preview {text, trade} (ADMIN ONLY): shows what the rules would say. Writes nothing.
 async function woTriagePreview(env, body) {
-  const cfg = await fetchConfig(env), kw = triageParseKeywords(triageCfgGet(cfg, 'Triage_Keywords'));
+  const cfg = await fetchConfig(env, { cached: true }), kw = triageParseKeywords(triageCfgGet(cfg, 'Triage_Keywords'));
   const r = triageByRules(body && body.text, body && body.trade, new Date(), (kw && !kw.error) ? kw : null);
   return json({ success: true, ...r, due_in_hours: triageSla(cfg, env)[r.tier], enabled: triageEnabled(cfg), keywords_error: kw && kw.error ? kw.error : '' });
 }
@@ -16363,12 +16372,15 @@ const LOAN_LEDGER_TAB = 'Vendor_Loan_Ledger';
 const LOAN_LEDGER_HEADERS = ['ID','Vendor_ID','Vendor_Name','Entry_Type','Direction','Amount','Balance_After','Labor_Amount','Bill_ID','WO_ID','Date','Notes','Entered_By','Created_Date','Active'];
 
 async function ensureLoanLedgerTab(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureLoanLedgerTab|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   if (!titles.includes(LOAN_LEDGER_TAB)) {
     await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: LOAN_LEDGER_TAB } } }] });
   }
   await ensureColumns(env, LOAN_LEDGER_TAB, LOAN_LEDGER_HEADERS);
+  _seen.add(_rk);
 }
 
 // Sum of every active entry's signed Amount for one vendor = the current balance.
@@ -19697,7 +19709,7 @@ async function listNearbyWOs(env, url) {
   const [wos, props, tenants, vendors] = await fetchTabs(env, ['Work_Orders','Properties','Tenants','Vendors']);
   const wo = wos.find(w => w.ID === woId); if (!wo) return json({ error: 'WO not found' }, 404);
   const prop = props.find(p => String(p.ID) === String(wo.Property_ID)); if (!prop) return json({ nearby: [], message: 'Property not found' });
-  const cfg = await fetchConfig(env), radiusKm = nearbyRadiusKm(cfg);   // queue #166
+  const cfg = await fetchConfig(env, { cached: true }), radiusKm = nearbyRadiusKm(cfg);   // queue #166
   const primary = (prop.Location_Cluster||'').trim(), overlap = (prop.Location_Overlap||'').split(',').map(s=>s.trim()).filter(Boolean), allTags = [primary, ...overlap].filter(Boolean);
   // Queue #166: jobs at the SAME property always count (same building); other properties match by area tag, or by map distance when this property has no tag.
   const myLat = parseFloat(prop.Lat), myLng = parseFloat(prop.Lng), haveCoords = Number.isFinite(myLat) && Number.isFinite(myLng) && !(myLat === 0 && myLng === 0);
@@ -21561,6 +21573,9 @@ const UPLOAD_RECORD_TYPES = ['wo', 'trash_visit'];
 const UPLOAD_FILE_TYPES = ['photo', 'before', 'after', 'receipt', 'report', 'video', 'document'];   // canonical (brief section 2); bill / invoice / tax_id_doc are NOT queue types in this build
 const UPLOAD_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 const __uploadTabsReady = new Set();
+// Queue #419: tab checks that already passed on this instance, so each helper asks Google for the tab list once, not on every call.
+// Marked only AFTER the tabs and columns are confirmed: a failed check runs again next time.
+const __tabsReady = new Set();
 
 async function ensureUploadTabs(env) {
   const key = String((env && env.SHEET_ID) || '');
@@ -26042,7 +26057,12 @@ function schedCell(rows, key) { const i = schedFindRow(rows, key); return i < 0 
 async function schedAuthCheck(env, tok, method, path) {
   const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255
   if (!routeOk || typeof tok !== 'string' || !tok) return { ok: false };
-  try { return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) }; }
+  try {
+    // Queue #419: this cost a Sheets read on every scheduler tick. For /cron/run the remembered copy may say YES, because schedRunNext checks the token
+    // again on the live read it always makes, before any job starts. Every other route, and every NO, is decided on a live read here.
+    if (path === '/cron/run' && typeof configCachedRows === 'function' && schedTokenOk(schedCell(await configCachedRows(env), SCHED_TOKEN_KEY), tok, method, path)) return { ok: true, recheck: true };
+    return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) };
+  }
   catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 300) }; }
 }
 // Pure. Parse the state cell. Blank = first run; invalid JSON is an ERROR (never silently "empty").
@@ -27475,6 +27495,10 @@ async function schedRunNext(env, ctx, opts) {
   let rows, parsed;
   try { rows = await schedReadConfigRows(env, true); parsed = schedParseState(schedCell(rows, SCHED_STATE_KEY)); }
   catch (e) { return await infraFail('could not read Config (scheduler state): ' + schedErrText(e)); }
+  if (opts.recheckToken && !schedTokenOk(schedCell(rows, SCHED_TOKEN_KEY), opts.recheckToken, 'POST', '/cron/run')) {
+    if (typeof __cfgDrop === 'function') __cfgDrop();
+    return { status: 401, body: { ok: false, error: 'Unauthorized' } };
+  }
   if (parsed.error) return await infraFail(parsed.error);
   let st = parsed.state;
   // The schedule in force: the map the caller just sent (the Apps Script JOBS table), else the last one remembered in state, else the defaults.
@@ -27684,10 +27708,10 @@ async function schedRunNext(env, ctx, opts) {
   return { status: 200, body: done };
 }
 
-async function schedRunHandler(env, ctx, body) {
+async function schedRunHandler(env, ctx, body, recheckToken) {
   body = body || {};
   const only = Array.isArray(body.only) ? body.only : (typeof body.only === 'string' && body.only ? [body.only] : []);
-  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule });
+  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule, recheckToken });
   return json(r.body, r.status);
 }
 async function schedStatusHandler(env) {
@@ -29147,6 +29171,7 @@ async function aiCreditWriteKeys(env, kv) {
   }
   if (updates.length) await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: updates });
   if (appends.length) await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: appends });
+  if (typeof configChanged === 'function') await configChanged(env);
   const back = await schedReadConfigRows(env, true);
   const bad = Object.keys(kv).filter(k => schedCell(back, k) !== String(kv[k]));
   return bad.length ? { ok: false, error: 'the Config write did not land for: ' + bad.join(', ') } : { ok: true };
@@ -34158,7 +34183,7 @@ async function w9QbQueryAll(env, token, sql, key) {
 async function w9Check(env, year) {
   const y = /^\d{4}$/.test(String(year || '')) ? String(year) : etDateString(new Date()).slice(0, 4);
   try {
-    const cfg = await fetchConfig(env);
+    const cfg = await fetchConfig(env, { cached: true });
     const threshold = w9Threshold(cfg, y);
     if (!w9Enabled(cfg)) return { ok: true, enabled: false, year: y, threshold, rows: [], over_count: 0, close_count: 0, not_linked: [], as_of: new Date().toISOString() };
     const vendors = await fetchTab(env, 'Vendors');
@@ -36064,7 +36089,7 @@ function aiHouseFactsText(data) {
 async function aiHouseFacts(env) {
   if (_aiHouseFactsMemo && Date.now() - _aiHouseFactsMemo.at < AI_HOUSE_FACTS_TTL_MS) return { text: _aiHouseFactsMemo.text, memo: true };
   const [properties, units, vendors] = await fetchTabs(env, ['Properties', 'Units', 'Vendors']);
-  const cfg = await fetchConfig(env);
+  const cfg = await fetchConfig(env, { cached: true });
   const text = aiHouseFactsText({ properties, units, vendors, policy: cfg && cfg.AI_House_Policy });
   const hits = aiHouseFactsHits(text);
   if (hits.length) throw new Error('house facts refused: the text contains ' + hits.join(', ') + ' (check AI_House_Policy and the property / vendor names)');
@@ -40419,7 +40444,7 @@ async function geminiContext(env, url) {
   if (!env.GEMINI_CONTEXT_TOKEN || tok !== env.GEMINI_CONTEXT_TOKEN) {
     return new Response('Not found', { status: 404 });
   }
-  const config = await fetchConfig(env);
+  const config = await fetchConfig(env, { cached: true });
   const content = config.Gemini_Context_Snapshot || 'No snapshot has been published yet.';
   return new Response(content, {
     headers: { ...CORS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -40541,8 +40566,89 @@ function configFromValues(values) {
 // A failed Config read makes every setting read as unset until the next good read, so it is reported (P1). At most once per isolate per 5 minutes:
 // during a Sheets outage every call fails, and the report itself is a Sheets write.
 let _cfgFailAt = 0;
-async function fetchConfig(env) {
+// ── Remembered settings (queue #419, Dec 28 2026) ──
+// fetchConfig(env) is LIVE (the ~6 s tab cache), exactly as before. fetchConfig(env, { cached: true }) may reuse a copy up to 5 minutes old and is ONLY for
+// display-style reads. On/off switches, anything that sends, bills or dedupes, and anything that reads a value to write it back must stay live;
+// test/config-cache.test.mjs holds the list of allowed callers and fails when a new one appears.
+// A settings change made through the Hub bumps a shared number (configChanged) that every Worker instance re-checks at most every 10 s. An edit typed straight
+// into the Sheet tells nobody: it lands within 5 minutes, or within ~10 s after POST /config/flush. If the shared store is down, the 5 minutes still apply.
+const CONFIG_CACHE_MS = 5 * 60 * 1000;
+const CONFIG_EPOCH_CHECK_MS = 10 * 1000;
+const CONFIG_EPOCH_TIMEOUT_MS = 1500;
+// Machine bookkeeping rows that jobs rewrite all day. No cached reader uses them, so writing one does not make every instance re-read the tab.
+const CONFIG_STATE_KEY_RE = /^(Scheduler_State|QB_REFRESH_TOKEN|heartbeat_last|door_watchdog_state|admin_notify_daily_count|sms_delivery_check_state|unexpected_cron_last_logged|estimate_reminder_last_date|STR_GUARD_FAIL_SINCE|STR_GUARD_NOTIFIED|.*_progress|.*_cursor|receipt_(recon|intake)_failures|failure_alert_last_sent_.*|deposit_(sweep_alert|paid_text)_.*)$/;
+let __cfgCache = null;      // { values, at }: raw rows of the Config tab
+let __cfgFill = null;       // the one read in progress that will fill it
+let __cfgGen = 0;           // goes up when the copy is dropped, so a read that started before the change can never be remembered after it
+let __cfgEpoch = null;      // last shared number seen
+let __cfgEpochAt = 0;
+let __cfgEpochFaultAt = 0;
+function __cfgDrop() { __cfgCache = null; __cfgFill = null; __cfgGen++; invalidateTabCache('Config'); }
+// Read (GET) or raise (POST) the shared number. Throws when the store cannot be reached or does not answer in time.
+async function configEpochCall(env, method) {
+  const ns = env && env.READ_METER_STORE;
+  if (!ns || typeof ns.idFromName !== 'function') throw new Error('READ_METER_STORE is not connected to this Worker');
+  let timer;
   try {
+    return await Promise.race([
+      (async () => {
+        const r = await ns.get(ns.idFromName('config-v1')).fetch('https://config-store/config-epoch', { method });
+        if (!r.ok) throw new Error('settings store HTTP ' + r.status + ': ' + (await r.text()).slice(0, 120));
+        const e = Number((await r.json()).epoch);
+        if (!isFinite(e)) throw new Error('settings store returned no number');
+        return e;
+      })(),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('settings store did not answer in ' + CONFIG_EPOCH_TIMEOUT_MS + ' ms')), CONFIG_EPOCH_TIMEOUT_MS); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+async function configEpochFault(env, stage, e) {
+  const n = Date.now();
+  if (__cfgEpochFaultAt && n - __cfgEpochFaultAt < 3600000) return;   // at most one row an hour from each instance
+  __cfgEpochFaultAt = n;
+  await softFail(env, 'configEpoch:' + stage, e, { severity: 'P2', source: stage === 'bump' ? 'write' : 'read', context: 'settings still work, but a change can take up to 5 minutes to reach display screens' });
+}
+// Call after ANY settings write. Never throws: the write itself already landed.
+async function configChanged(env, key) {
+  __cfgDrop();
+  if (key && CONFIG_STATE_KEY_RE.test(key)) return { ok: true, skipped: 'bookkeeping row' };
+  try { const e = await configEpochCall(env, 'POST'); __cfgEpoch = e; __cfgEpochAt = Date.now(); return { ok: true, epoch: e }; }
+  catch (e) { await configEpochFault(env, 'bump', e); return { ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
+}
+// POST /config/flush (admin only): "I edited the Config tab by hand, use it now". Says plainly when the other instances could not be told.
+async function configFlush(env) {
+  const r = await configChanged(env);
+  if (!r.ok) return json({ ok: false, error: 'The change could not be announced to the rest of the Hub (' + r.error + '). It will be picked up on its own within 5 minutes.' }, 503);
+  return json({ ok: true, epoch: r.epoch, note: 'Every part of the Hub uses the new settings within about 10 seconds.' });
+}
+// Raw Config rows, at most 5 minutes old. Throws when a needed read fails.
+async function configCachedRows(env) {
+  const now = Date.now();
+  if (now - __cfgEpochAt >= CONFIG_EPOCH_CHECK_MS) {
+    __cfgEpochAt = now;   // set first: a burst makes one check, not one each
+    try { const e = await configEpochCall(env, 'GET'); if (e !== __cfgEpoch) { __cfgEpoch = e; __cfgDrop(); } }
+    catch (e) { await configEpochFault(env, 'check', e); }
+  }
+  if (__cfgCache && Date.now() - __cfgCache.at < CONFIG_CACHE_MS) { __meterSaved(env, 'hit'); return __cfgCache.values; }
+  const fill = async () => {
+    const gen = __cfgGen, at = Date.now();
+    invalidateTabCache('Config');   // never remember a tab copy that may predate the change we were just told about
+    const data = await sheetsRequest(env, 'GET', '/values/Config', undefined, undefined, true);
+    const values = (data && data.values) || [];
+    if (gen === __cfgGen && values.length) __cfgCache = { values, at };
+    return values;
+  };
+  if (env.__CRON__) return await fill();   // background reads are paced, so a person must never wait on one
+  if (__cfgFill) {
+    __meterSaved(env, 'join');
+    try { return await __cfgFill; } catch (e) { if (__isCrossRequestPromiseError(e)) return await fill(); throw e; }
+  }
+  const p = __cfgFill = fill();
+  try { return await p; } finally { if (__cfgFill === p) __cfgFill = null; }
+}
+async function fetchConfig(env, opts) {
+  try {
+    if (opts && opts.cached) return configFromValues(await configCachedRows(env));
     const data=await sheetsRequest(env,'GET',`/values/Config`); if(!data.values) return {};
     const config={}; data.values.forEach(([k,v])=>{if(k)config[k]=v||'';}); return config;
   } catch(e){
@@ -40572,6 +40678,7 @@ async function setConfigKey(env, body) {
       values: [[key, value||'']],
     });
   }
+  if (typeof configChanged === 'function') await configChanged(env, key);   // typeof: tests slice this function out of module scope
   return json({ success: true });
 }
 
@@ -40609,6 +40716,7 @@ async function setAlertFlags(env, body) {
   for (const row of appends) {
     await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [row] });
   }
+  if (typeof configChanged === 'function') await configChanged(env);
   return json({ success: true, updated: updates });
 }
 
@@ -41584,6 +41692,7 @@ async function hubTestWriteAllowed(env, path, body) {
   // Sep 30 2026: lets a session mirror PRODUCTION business-rule Config rows onto staging (read from prod via
   // hub_prod_get /config, written here) so staging tests produce the same prices. Non-secret keys only;
   // anything else (passwords, tokens, phone/email routing, QB keys) stays denied.
+  if (path === '/config/flush') return true;   // takes no input, writes no row: only tells every instance to re-read its settings
   if (path === '/config/set') {
     const _k = String(_b.key || '');
     // Clear-only: the staging Config sheet can hold a stale token copied from another environment, and the
@@ -42752,7 +42861,7 @@ async function qbPayables(env, url) {
 
     // Oct 14 2026: customer-payment clearing indicator context (see paymentClearDaysMap above). fetchConfig() itself returns {}
     // on a Sheets failure, so an empty/short result is reported below instead of quietly dropping bank holidays.
-    const cfg = await fetchConfig(env);
+    const cfg = await fetchConfig(env, { cached: true });
     const holidayMap = parseHolidayMap(cfg.US_HOLIDAYS);
     const today = etDateString(new Date());
     if (!holidayMap.size) {
@@ -46065,6 +46174,8 @@ const RECEIPT_AUDIT_HEADERS = ['ID', 'Receipt_ID', 'WO_ID', 'Store', 'Receipt_Da
 const RECEIPT_AUDIT_STATUSES = ['pending', 'real_duplicate', 'not_duplicate'];
 
 async function ensureReceiptDuplicateAuditTabs(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureReceiptDuplicateAuditTabs|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   const need = [];
@@ -46075,6 +46186,7 @@ async function ensureReceiptDuplicateAuditTabs(env) {
   }
   await ensureColumns(env, 'QB_Invoice_Line_Cache', QB_INV_CACHE_HEADERS);
   await ensureColumns(env, 'Receipt_Duplicate_Audit', RECEIPT_AUDIT_HEADERS);
+  _seen.add(_rk);
 }
 
 // PURE — one raw QuickBooks Invoice object (as returned by GET invoice/{id}) into flat cache
@@ -47500,10 +47612,13 @@ function instantPayEnabled(vendor, cfg, override) {
 const FEE_CREDIT_TAB = 'Instant_Fee_Credit';
 const FEE_CREDIT_HEADERS = ['ID','Vendor_ID','Vendor_Name','Entry_Type','Amount','Balance_After','IR_ID','QB_Bill_ID','WO_ID','Statement_Ref','Period','Date','Notes','Entered_By','Created_Date','Active'];
 async function ensureFeeCreditTab(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureFeeCreditTab|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(x => x.properties && x.properties.title).filter(Boolean);
   if (!titles.includes(FEE_CREDIT_TAB)) await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: FEE_CREDIT_TAB } } }] });
   await ensureColumns(env, FEE_CREDIT_TAB, FEE_CREDIT_HEADERS);
+  _seen.add(_rk);
 }
 // Credit still owed to the vendor. A missing tab means none yet; ANY other read failure throws (never a quiet "no credit").
 async function feeCreditRows(env) {
@@ -49234,12 +49349,15 @@ const DELIVERY_HEADERS = ['ID','Order_Number','Store','Item_Type','New_Make_Mode
   'Calendar_Event_ID','Calendar_Status'];
 
 async function ensureDeliveryTab(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureDeliveryTab|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   if (!titles.includes('Deliveries')) {
     await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: 'Deliveries' } } }] });
   }
   await ensureColumns(env, 'Deliveries', DELIVERY_HEADERS);
+  _seen.add(_rk);
 }
 
 // GET /deliveries — every active delivery, enriched with property/unit/tenant labels,
@@ -51134,6 +51252,8 @@ async function trashDefaultItem(env, token) {
 // staging sheets, so this provisions each environment on first write — no
 // sheet-op round trip, no cross-account sharing to remember.
 async function ensureTrashTabs(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureTrashTabs|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   const need = [];
@@ -51146,6 +51266,7 @@ async function ensureTrashTabs(env) {
   await ensureColumns(env, 'Trash_Properties', TRASH_PROP_HEADERS);
   await ensureColumns(env, 'Trash_Visits', TRASH_VISIT_HEADERS);
   await ensureColumns(env, 'Trash_Skips', TRASH_SKIP_HEADERS);
+  _seen.add(_rk);
 }
 
 // PURE — was inlined twice (trashWeek + trashUnbilled); one predicate, one place to get it
@@ -51521,6 +51642,8 @@ const INSP_DOW = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 // no manual sheet-ops step, no separate service-account share needed (same RidgeCo
 // Main sheet, already shared with the maintenance-hub-498819 runtime SA).
 async function ensureInspTabs(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureInspTabs|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   const need = Object.keys(INSP_TABS).filter(t => !titles.includes(t));
@@ -51530,6 +51653,7 @@ async function ensureInspTabs(env) {
   for (const [tab, headers] of Object.entries(INSP_TABS)) {
     await ensureColumns(env, tab, headers);
   }
+  _seen.add(_rk);
 }
 
 // ── Customers (a "customer" here is a whole inspection line — the new PM rental
@@ -52017,12 +52141,15 @@ function proposalRegistry(env) {
 }
 
 async function ensureProposalTab(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureProposalTab|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   if (!titles.includes('Proposal_Signatures')) {
     await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: 'Proposal_Signatures' } } }] });
   }
   await ensureColumns(env, 'Proposal_Signatures', PROPOSAL_SIG_HEADERS);
+  _seen.add(_rk);
 }
 
 // POST /proposal/sign { proposal_id, option, signer_name, signed_date, signature_png, signed_ts }
@@ -60351,7 +60478,7 @@ async function assetOutlook(env, url, now) {
     if (!isMissingTabError(e)) throw e;
     assets = []; [props, units] = await fetchTabs(env, ['Properties', 'Units']);
   }
-  const cfg = await fetchConfig(env);
+  const cfg = await fetchConfig(env, { cached: true });
   const life = assetLifeTable(cfg[ASSET_LIFE_CONFIG_KEY]);
   const warnings = [];
   if (life.bad.length) {
