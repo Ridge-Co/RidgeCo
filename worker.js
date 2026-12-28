@@ -40566,8 +40566,89 @@ function configFromValues(values) {
 // A failed Config read makes every setting read as unset until the next good read, so it is reported (P1). At most once per isolate per 5 minutes:
 // during a Sheets outage every call fails, and the report itself is a Sheets write.
 let _cfgFailAt = 0;
-async function fetchConfig(env) {
+// ── Remembered settings (queue #419, Dec 28 2026) ──
+// fetchConfig(env) is LIVE (the ~6 s tab cache), exactly as before. fetchConfig(env, { cached: true }) may reuse a copy up to 5 minutes old and is ONLY for
+// display-style reads. On/off switches, anything that sends, bills or dedupes, and anything that reads a value to write it back must stay live;
+// test/config-cache.test.mjs holds the list of allowed callers and fails when a new one appears.
+// A settings change made through the Hub bumps a shared number (configChanged) that every Worker instance re-checks at most every 10 s. An edit typed straight
+// into the Sheet tells nobody: it lands within 5 minutes, or within ~10 s after POST /config/flush. If the shared store is down, the 5 minutes still apply.
+const CONFIG_CACHE_MS = 5 * 60 * 1000;
+const CONFIG_EPOCH_CHECK_MS = 10 * 1000;
+const CONFIG_EPOCH_TIMEOUT_MS = 1500;
+// Machine bookkeeping rows that jobs rewrite all day. No cached reader uses them, so writing one does not make every instance re-read the tab.
+const CONFIG_STATE_KEY_RE = /^(Scheduler_State|QB_REFRESH_TOKEN|heartbeat_last|door_watchdog_state|admin_notify_daily_count|sms_delivery_check_state|unexpected_cron_last_logged|estimate_reminder_last_date|STR_GUARD_FAIL_SINCE|STR_GUARD_NOTIFIED|.*_progress|.*_cursor|receipt_(recon|intake)_failures|failure_alert_last_sent_.*|deposit_(sweep_alert|paid_text)_.*)$/;
+let __cfgCache = null;      // { values, at }: raw rows of the Config tab
+let __cfgFill = null;       // the one read in progress that will fill it
+let __cfgGen = 0;           // goes up when the copy is dropped, so a read that started before the change can never be remembered after it
+let __cfgEpoch = null;      // last shared number seen
+let __cfgEpochAt = 0;
+let __cfgEpochFaultAt = 0;
+function __cfgDrop() { __cfgCache = null; __cfgFill = null; __cfgGen++; invalidateTabCache('Config'); }
+// Read (GET) or raise (POST) the shared number. Throws when the store cannot be reached or does not answer in time.
+async function configEpochCall(env, method) {
+  const ns = env && env.READ_METER_STORE;
+  if (!ns || typeof ns.idFromName !== 'function') throw new Error('READ_METER_STORE is not connected to this Worker');
+  let timer;
   try {
+    return await Promise.race([
+      (async () => {
+        const r = await ns.get(ns.idFromName('config-v1')).fetch('https://config-store/config-epoch', { method });
+        if (!r.ok) throw new Error('settings store HTTP ' + r.status + ': ' + (await r.text()).slice(0, 120));
+        const e = Number((await r.json()).epoch);
+        if (!isFinite(e)) throw new Error('settings store returned no number');
+        return e;
+      })(),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('settings store did not answer in ' + CONFIG_EPOCH_TIMEOUT_MS + ' ms')), CONFIG_EPOCH_TIMEOUT_MS); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+async function configEpochFault(env, stage, e) {
+  const n = Date.now();
+  if (__cfgEpochFaultAt && n - __cfgEpochFaultAt < 3600000) return;   // at most one row an hour from each instance
+  __cfgEpochFaultAt = n;
+  await softFail(env, 'configEpoch:' + stage, e, { severity: 'P2', source: stage === 'bump' ? 'write' : 'read', context: 'settings still work, but a change can take up to 5 minutes to reach display screens' });
+}
+// Call after ANY settings write. Never throws: the write itself already landed.
+async function configChanged(env, key) {
+  __cfgDrop();
+  if (key && CONFIG_STATE_KEY_RE.test(key)) return { ok: true, skipped: 'bookkeeping row' };
+  try { const e = await configEpochCall(env, 'POST'); __cfgEpoch = e; __cfgEpochAt = Date.now(); return { ok: true, epoch: e }; }
+  catch (e) { await configEpochFault(env, 'bump', e); return { ok: false, error: String((e && e.message) || e).slice(0, 200) }; }
+}
+// POST /config/flush (admin only): "I edited the Config tab by hand, use it now". Says plainly when the other instances could not be told.
+async function configFlush(env) {
+  const r = await configChanged(env);
+  if (!r.ok) return json({ ok: false, error: 'The change could not be announced to the rest of the Hub (' + r.error + '). It will be picked up on its own within 5 minutes.' }, 503);
+  return json({ ok: true, epoch: r.epoch, note: 'Every part of the Hub uses the new settings within about 10 seconds.' });
+}
+// Raw Config rows, at most 5 minutes old. Throws when a needed read fails.
+async function configCachedRows(env) {
+  const now = Date.now();
+  if (now - __cfgEpochAt >= CONFIG_EPOCH_CHECK_MS) {
+    __cfgEpochAt = now;   // set first: a burst makes one check, not one each
+    try { const e = await configEpochCall(env, 'GET'); if (e !== __cfgEpoch) { __cfgEpoch = e; __cfgDrop(); } }
+    catch (e) { await configEpochFault(env, 'check', e); }
+  }
+  if (__cfgCache && Date.now() - __cfgCache.at < CONFIG_CACHE_MS) { __meterSaved(env, 'hit'); return __cfgCache.values; }
+  const fill = async () => {
+    const gen = __cfgGen, at = Date.now();
+    invalidateTabCache('Config');   // never remember a tab copy that may predate the change we were just told about
+    const data = await sheetsRequest(env, 'GET', '/values/Config', undefined, undefined, true);
+    const values = (data && data.values) || [];
+    if (gen === __cfgGen && values.length) __cfgCache = { values, at };
+    return values;
+  };
+  if (env.__CRON__) return await fill();   // background reads are paced, so a person must never wait on one
+  if (__cfgFill) {
+    __meterSaved(env, 'join');
+    try { return await __cfgFill; } catch (e) { if (__isCrossRequestPromiseError(e)) return await fill(); throw e; }
+  }
+  const p = __cfgFill = fill();
+  try { return await p; } finally { if (__cfgFill === p) __cfgFill = null; }
+}
+async function fetchConfig(env, opts) {
+  try {
+    if (opts && opts.cached) return configFromValues(await configCachedRows(env));
     const data=await sheetsRequest(env,'GET',`/values/Config`); if(!data.values) return {};
     const config={}; data.values.forEach(([k,v])=>{if(k)config[k]=v||'';}); return config;
   } catch(e){
