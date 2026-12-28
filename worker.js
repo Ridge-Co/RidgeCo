@@ -21570,6 +21570,9 @@ const UPLOAD_RECORD_TYPES = ['wo', 'trash_visit'];
 const UPLOAD_FILE_TYPES = ['photo', 'before', 'after', 'receipt', 'report', 'video', 'document'];   // canonical (brief section 2); bill / invoice / tax_id_doc are NOT queue types in this build
 const UPLOAD_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 const __uploadTabsReady = new Set();
+// Queue #419: tab checks that already passed on this instance, so each helper asks Google for the tab list once, not on every call.
+// Marked only AFTER the tabs and columns are confirmed: a failed check runs again next time.
+const __tabsReady = new Set();
 
 async function ensureUploadTabs(env) {
   const key = String((env && env.SHEET_ID) || '');
