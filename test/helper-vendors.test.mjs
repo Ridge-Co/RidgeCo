@@ -239,7 +239,7 @@ const sentTo = (from) => twilio().slice(from).map(m => m.To);
   t('#3 the helper sees WO-1 marked as a helper job', job && job.is_helper === true && job.helper_locked === false, job);
   const ALLOWED = ['ID', 'WO_ID', 'Property_ID', 'Unit_ID', 'Trade', 'Room', 'Priority', 'Status', 'Description', 'Description_EN', 'Checklist', 'Scheduled_Date', 'Created_Date', 'Completed_Date',
     'property_address', 'property_city', 'unit_label', 'lockboxes', 'legacy_lockbox', 'access_notes', 'vendor_has_access', 'access_gated', 'is_helper', 'helper_removed', 'helper_locked', 'helper_lock_reason',
-    'invoice_v2', 'contact_sms'];   // the helper's OWN v2 switch and Brett's contact number (added to every job in the list, primary or helper)
+    'invoice_v2', 'contact_sms', 'bill_draft_at'];   // the helper's OWN v2 switch and Brett's contact number (added to every job in the list, primary or helper)
   const extra = job ? Object.keys(job).filter(k => !ALLOWED.includes(k)) : ['(no job)'];
   t('#3 the helper copy carries ONLY allow-listed fields', extra.length === 0, extra);
   const flat = JSON.stringify(job || {});
@@ -377,6 +377,8 @@ const WRITE_BODIES = {
   '/vendor-bill/add': () => ({ WO_ID: 'WO-1', Vendor_ID: 'V2', Bill_Type: 'flat', Flat_Rate: '10.00', Total: '10.00', Status: 'submitted', Invoice_Description: 'x helped' }),
   '/vendor-bill/replace': () => ({ WO_ID: 'WO-1', Vendor_ID: 'V2', bill_id: 'NOPE', invoice_v2: true }),
   '/vendor-bill/withdraw': () => ({ WO_ID: 'WO-1', Vendor_ID: 'V2', bill_id: 'NOPE' }),
+  '/vendor-bill/draft': () => ({ WO_ID: 'WO-1', Vendor_ID: 'V2', draft: { desc: 'x helped' } }),
+  '/vendor-bill/draft/delete': () => ({ WO_ID: 'WO-1', Vendor_ID: 'V2' }),
   '/time-entry/delete': () => ({ id: (rowsOf('Time_Entries').find(e => e.Entered_By_ID === 'V2' && e.Active !== 'FALSE') || {}).ID }),
   '/receipt/delete': () => ({ id: (rowsOf('Receipts').find(e => e.Added_By_ID === 'V2' && e.Active !== 'FALSE') || {}).ID }),
 };
