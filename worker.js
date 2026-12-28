@@ -41602,6 +41602,7 @@ async function hubTestWriteAllowed(env, path, body) {
   // Sep 30 2026: lets a session mirror PRODUCTION business-rule Config rows onto staging (read from prod via
   // hub_prod_get /config, written here) so staging tests produce the same prices. Non-secret keys only;
   // anything else (passwords, tokens, phone/email routing, QB keys) stays denied.
+  if (path === '/config/flush') return true;   // takes no input, writes no row: only tells every instance to re-read its settings
   if (path === '/config/set') {
     const _k = String(_b.key || '');
     // Clear-only: the staging Config sheet can hold a stale token copied from another environment, and the
