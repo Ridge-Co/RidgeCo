@@ -42774,7 +42774,7 @@ async function qbPayables(env, url) {
 
     // Oct 14 2026: customer-payment clearing indicator context (see paymentClearDaysMap above). fetchConfig() itself returns {}
     // on a Sheets failure, so an empty/short result is reported below instead of quietly dropping bank holidays.
-    const cfg = await fetchConfig(env);
+    const cfg = await fetchConfig(env, { cached: true });
     const holidayMap = parseHolidayMap(cfg.US_HOLIDAYS);
     const today = etDateString(new Date());
     if (!holidayMap.size) {
