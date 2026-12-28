@@ -10548,7 +10548,7 @@ function hubDraftNoticeHtml(k, woId, wo) {
     if (m.side === 'portal') return '<div style="font-size:12px;color:var(--muted);margin-bottom:8px">📝 ' + who + ' has an invoice draft they have not sent (' + when + ').</div>';
     return '<div style="background:#f6f1e3;border:1px solid var(--warn);color:#7a5b00;border-radius:6px;padding:10px;margin-bottom:8px;font-size:13px">📝 <b>Unfinished bill for ' + who + '</b>, saved ' + when + '. Not billed yet.' +
       '<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn small" style="flex:1;min-height:44px" onclick="hubDraftOpen(\'' + k + '\',\'' + esc(m.vendor) + '\')">Continue</button>' +
-      '<button type="button" class="btn small secondary" style="min-height:44px" onclick="hubDraftDiscard(\'' + k + '\',\'' + esc(String(woId)) + '\',\'' + esc(m.vendor) + '\')">Delete draft</button></div></div>';
+      '<button type="button" class="btn small secondary" style="min-height:44px" onclick="hubDraftDiscard(\'' + k + '\',\'' + esc(String(woId)) + '\',\'' + esc(m.vendor) + '\',this)">Delete draft</button></div></div>';
   }).join('');
 }
 // Keep the loaded work order and the notice in step with what was just saved or cleared (at = '' clears it).
@@ -10629,10 +10629,11 @@ function hubDraftAutoLoad(k, force) {
     hubDraftSay(k, '<b>⚠ ' + esc((e && e.message) || 'Your saved draft could not be read.') + '</b> <button type="button" class="btn small" style="min-height:44px" onclick="hubDraftAutoLoad(\'' + k + '\',true)">Try again</button>', 'var(--danger)');
   });
 }
-function hubDraftDiscard(k, woId, vendorId) {
-  if (!confirm('Delete this unfinished bill? What was typed in it is gone.')) return;
+function hubDraftDiscard(k, woId, vendorId, btn) {
+  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = 'Tap again to delete'; setTimeout(function() { btn.dataset.armed = ''; btn.textContent = 'Delete draft'; }, 4000); return; }
+  btn.disabled = true;
   RCBillDraft.discard(woId, vendorId).then(function() { hubDraftMark(k, woId, vendorId, ''); toast('Draft deleted', 'info'); })
-    .catch(function(e) { toast('Error: ' + ((e && e.message) || 'the draft was not deleted'), 'error'); });
+    .catch(function(e) { btn.disabled = false; toast('Error: ' + ((e && e.message) || 'the draft was not deleted'), 'error'); });
 }
 
 function hubBillMarkComplete(k, woId) {
@@ -21065,89 +21066,8 @@ function submitScheduleMoveOut() {
 })();
 </script>
 
-<!-- Voice-to-text on every text block, now and going forward (Brett, Aug 18 2026): attaches
-     a 🎤 button to every <textarea> — on load AND any added later (modals, dynamically-built
-     forms) via MutationObserver, so a future textarea needs zero extra wiring. Web Speech API
-     (Chrome/Android — Brett's primary device); feature-detected, so it silently does nothing
-     on browsers without support (iOS Safari) rather than breaking typing. Tap mic → speak →
-     tap again (or pause) to stop; the final transcript appends to whatever was already typed. -->
-<script>
-(function(){
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return;
-  var seen = (typeof WeakSet !== 'undefined') ? new WeakSet() : { has:function(){return false;}, add:function(){} };
-  function attach(ta){
-    if (!ta || ta.tagName !== 'TEXTAREA' || seen.has(ta) || ta.disabled || ta.readOnly) return;
-    if (ta.parentNode && ta.parentNode.classList && ta.parentNode.classList.contains('rc-voice-wrap')) return;
-    seen.add(ta);
-    var wrap = document.createElement('span');
-    wrap.className = 'rc-voice-wrap';
-    wrap.style.cssText = 'position:relative;display:block;width:100%';
-    ta.parentNode.insertBefore(wrap, ta);
-    wrap.appendChild(ta);
-    var pr = parseInt(getComputedStyle(ta).paddingRight) || 0;
-    if (pr < 32) ta.style.paddingRight = '32px';
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.title = 'Voice to text';
-    btn.textContent = '🎤';
-    btn.style.cssText = 'position:absolute;right:6px;bottom:6px;z-index:5;width:24px;height:24px;border-radius:50%;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-size:12px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:0 1px 3px rgba(0,0,0,.15)';
-    var rec = null, listening = false, base = '', userStopped = false;
-    function stopUI(){
-      listening = false; btn.textContent = '🎤';
-      btn.style.background = 'var(--surface)'; btn.style.color = 'var(--muted)';
-    }
-    function armRec(){
-      rec = new SR();
-      rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = true;
-      rec.onresult = function(e){
-        var txt = '';
-        for (var i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
-        ta.value = (base && !/\s$/.test(base) ? base + ' ' : base) + txt;
-        ta.dispatchEvent(new Event('input', {bubbles:true}));
-      };
-      // Chrome/Android ends a recognition session after a few seconds of
-      // silence and there's no cross-browser API to extend that window — so
-      // instead of stopping dictation on every pause, silently restart the
-      // recognizer underneath the user. Only an explicit tap (or a fatal
-      // permission error) actually ends it now.
-      rec.onend = function(){
-        base = ta.value;
-        if (!userStopped) { try { rec.start(); return; } catch (e) {} }
-        stopUI();
-      };
-      rec.onerror = function(e){
-        if (e && (e.error === 'not-allowed' || e.error === 'service-not-allowed')) userStopped = true;
-      };
-      rec.start();
-    }
-    btn.onclick = function(ev){
-      ev.preventDefault(); ev.stopPropagation();
-      if (listening) { userStopped = true; rec && rec.stop(); return; }
-      base = ta.value; userStopped = false;
-      try { armRec(); listening = true; btn.textContent = '⏺'; btn.style.background = 'var(--danger)'; btn.style.color = '#fff'; }
-      catch (e) { stopUI(); }
-    };
-    wrap.appendChild(btn);
-  }
-  function scan(root){
-    var list = (root || document).querySelectorAll('textarea');
-    for (var i = 0; i < list.length; i++) attach(list[i]);
-  }
-  scan();
-  new MutationObserver(function(muts){
-    for (var i = 0; i < muts.length; i++) {
-      var added = muts[i].addedNodes;
-      for (var j = 0; j < added.length; j++) {
-        var n = added[j];
-        if (n.nodeType !== 1) continue;
-        if (n.tagName === 'TEXTAREA') attach(n);
-        else if (n.querySelectorAll) scan(n);
-      }
-    }
-  }).observe(document.body, { childList: true, subtree: true });
-})();
-</script>
+<!-- Voice to text: a microphone on every text box (rc-voice.js, Dec 28 2026; replaces the copy that lost words at every pause). -->
+<script src="rc-voice.js" defer></script>
 <script>
 // Queue #109 (Nov 28 2026): "Requests to review (N)" on the Daily work tile. The count only shows when N > 0. A failed count is shown as a warning mark and reported, never hidden.
 (function () {

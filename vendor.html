@@ -4097,9 +4097,12 @@ function billDraftOpen(woId) {
   RCBillDraft.load(woId, session.vendor_id).then(function(r) {
     if (String(_billWOId) !== String(woId)) return;   // the window was closed or another job opened meanwhile
     if (!r.draft) { billDraftSay(''); billDraftMark(woId, ''); return; }
-    if (JSON.stringify(billDraftCollect()) !== at0 && !confirm(t('Replace what you just typed with your saved draft?'))) { billDraftSay(''); return; }
-    billDraftFill(r.draft);
-    billDraftSay(t('Your saved draft is filled in. It has not been sent.'));
+    var ask = JSON.stringify(billDraftCollect()) !== at0 ? rcConfirm({ title: t('Replace what you just typed with your saved draft?'), okLabel: t('Replace it') }) : Promise.resolve(true);
+    return ask.then(function(yes) {
+      if (!yes || String(_billWOId) !== String(woId)) { billDraftSay(''); return; }
+      billDraftFill(r.draft);
+      billDraftSay(t('Your saved draft is filled in. It has not been sent.'));
+    });
   }).catch(function(e) { if (String(_billWOId) === String(woId)) billDraftSay('⚠ ' + ((e && e.message) || t('Your saved draft could not be read.')), true, woId); });
 }
 // quiet = the vendor tapped Submit with something missing: the red list says what, this line says nothing was lost
@@ -5250,88 +5253,7 @@ function isVendorBusy(){
 })();
 </script>
 
-<!-- Voice-to-text on every text block, now and going forward (Brett, Aug 18 2026): attaches
-     a 🎤 button to every <textarea> — on load AND any added later (modals, dynamically-built
-     forms) via MutationObserver, so a future textarea needs zero extra wiring. Web Speech API
-     (Chrome/Android — Brett's primary device); feature-detected, so it silently does nothing
-     on browsers without support (iOS Safari) rather than breaking typing. Tap mic → speak →
-     tap again (or pause) to stop; the final transcript appends to whatever was already typed. -->
-<script>
-(function(){
-  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return;
-  var seen = (typeof WeakSet !== 'undefined') ? new WeakSet() : { has:function(){return false;}, add:function(){} };
-  function attach(ta){
-    if (!ta || ta.tagName !== 'TEXTAREA' || seen.has(ta) || ta.disabled || ta.readOnly) return;
-    if (ta.parentNode && ta.parentNode.classList && ta.parentNode.classList.contains('rc-voice-wrap')) return;
-    seen.add(ta);
-    var wrap = document.createElement('span');
-    wrap.className = 'rc-voice-wrap';
-    wrap.style.cssText = 'position:relative;display:block;width:100%';
-    ta.parentNode.insertBefore(wrap, ta);
-    wrap.appendChild(ta);
-    var pr = parseInt(getComputedStyle(ta).paddingRight) || 0;
-    if (pr < 32) ta.style.paddingRight = '32px';
-    var btn = document.createElement('button');
-    btn.type = 'button';
-    btn.title = 'Voice to text';
-    btn.textContent = '🎤';
-    btn.style.cssText = 'position:absolute;right:6px;bottom:6px;z-index:5;width:24px;height:24px;border-radius:50%;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-size:12px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;box-shadow:0 1px 3px rgba(0,0,0,.15)';
-    var rec = null, listening = false, base = '', userStopped = false;
-    function stopUI(){
-      listening = false; btn.textContent = '🎤';
-      btn.style.background = 'var(--surface)'; btn.style.color = 'var(--muted)';
-    }
-    function armRec(){
-      rec = new SR();
-      rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = true;
-      rec.onresult = function(e){
-        var txt = '';
-        for (var i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
-        ta.value = (base && !/\s$/.test(base) ? base + ' ' : base) + txt;
-        ta.dispatchEvent(new Event('input', {bubbles:true}));
-      };
-      // Chrome/Android ends a recognition session after a few seconds of
-      // silence and there's no cross-browser API to extend that window — so
-      // instead of stopping dictation on every pause, silently restart the
-      // recognizer underneath the user. Only an explicit tap (or a fatal
-      // permission error) actually ends it now.
-      rec.onend = function(){
-        base = ta.value;
-        if (!userStopped) { try { rec.start(); return; } catch (e) {} }
-        stopUI();
-      };
-      rec.onerror = function(e){
-        if (e && (e.error === 'not-allowed' || e.error === 'service-not-allowed')) userStopped = true;
-      };
-      rec.start();
-    }
-    btn.onclick = function(ev){
-      ev.preventDefault(); ev.stopPropagation();
-      if (listening) { userStopped = true; rec && rec.stop(); return; }
-      base = ta.value; userStopped = false;
-      try { armRec(); listening = true; btn.textContent = '⏺'; btn.style.background = 'var(--danger)'; btn.style.color = '#fff'; }
-      catch (e) { stopUI(); }
-    };
-    wrap.appendChild(btn);
-  }
-  function scan(root){
-    var list = (root || document).querySelectorAll('textarea');
-    for (var i = 0; i < list.length; i++) attach(list[i]);
-  }
-  scan();
-  new MutationObserver(function(muts){
-    for (var i = 0; i < muts.length; i++) {
-      var added = muts[i].addedNodes;
-      for (var j = 0; j < added.length; j++) {
-        var n = added[j];
-        if (n.nodeType !== 1) continue;
-        if (n.tagName === 'TEXTAREA') attach(n);
-        else if (n.querySelectorAll) scan(n);
-      }
-    }
-  }).observe(document.body, { childList: true, subtree: true });
-})();
-</script>
+<!-- Voice to text: a microphone on every text box (rc-voice.js, Dec 28 2026; replaces the copy that lost words at every pause). -->
+<script src="rc-voice.js" defer></script>
 </body>
 </html>

@@ -7,6 +7,11 @@ var TENANT_LANG_KEY = 'ridgeco_tenant_lang';
 try { TLANG = (localStorage.getItem(TENANT_LANG_KEY) === 'es') ? 'es' : 'en'; }
 catch (e) { console.error('tenant language choice could not be read; using English', e); }   // silent-ok: storage blocked, English and the page keeps working
 var TENANT_ES = {
+  // voice to text, rc-voice.js (Dec 28 2026; not checked by a native speaker)
+  "The microphone is blocked. Allow it for this site in your browser, or use the microphone key on your keyboard.": "El micrófono está bloqueado. Permítalo para este sitio en su navegador, o use la tecla del micrófono de su teclado.",
+  "No microphone was found. Use the microphone key on your keyboard.": "No se encontró un micrófono. Use la tecla del micrófono de su teclado.",
+  "Voice typing lost its connection and stopped. Your words are still here. Tap the microphone to go on.": "El dictado perdió la conexión y se detuvo. Sus palabras siguen aquí. Toque el micrófono para continuar.",
+  "Voice to text": "Dictar por voz",
   // login
   'RIDGE CO': 'RIDGE CO', 'TENANT PORTAL': 'PORTAL DE INQUILINOS', 'Ridge Co — Tenant Portal': 'Ridge Co — Portal de Inquilinos',
   'FIRST NAME': 'PRIMER NOMBRE', '(e.g. Janice, Troy)': '(p. ej., Janice, Troy)', 'Your first name': 'Su primer nombre',
