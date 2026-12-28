@@ -36083,7 +36083,7 @@ function aiHouseFactsText(data) {
 async function aiHouseFacts(env) {
   if (_aiHouseFactsMemo && Date.now() - _aiHouseFactsMemo.at < AI_HOUSE_FACTS_TTL_MS) return { text: _aiHouseFactsMemo.text, memo: true };
   const [properties, units, vendors] = await fetchTabs(env, ['Properties', 'Units', 'Vendors']);
-  const cfg = await fetchConfig(env);
+  const cfg = await fetchConfig(env, { cached: true });
   const text = aiHouseFactsText({ properties, units, vendors, policy: cfg && cfg.AI_House_Policy });
   const hits = aiHouseFactsHits(text);
   if (hits.length) throw new Error('house facts refused: the text contains ' + hits.join(', ') + ' (check AI_House_Policy and the property / vendor names)');
