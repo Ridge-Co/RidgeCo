@@ -60,7 +60,7 @@ t('empty / null input is safe', model.agingModel([], NOW).total === 0 && model.a
 
 // 6. the page wiring
 t('wo-status.js loaded before use, with a guard', /<script src="wo-status\.js"><\/script>/.test(src) && /data-wo-status-guard/.test(src));
-t('rc-ui.css and rc-ui.js loaded at ?v=1 with a guard', /rc-ui\.css\?v=1/.test(src) && /rc-ui\.js\?v=1/.test(src) && /data-rc-ui-guard/.test(src));
+t('rc-ui.css and rc-ui.js loaded at ?v=2 with a guard', /rc-ui\.css\?v=2/.test(src) && /rc-ui\.js\?v=2/.test(src) && /data-rc-ui-guard/.test(src));
 t('population comes from WOStatus.sets.OPEN_WORK', /WOStatus\.sets\.OPEN_WORK/.test(grab(src, 'function renderAging(')));
 t('card goes right after the stuck-work card', src.includes("html+=staleCard(d.stale);\n  html+='<div id=\"aging-slot\"></div>';"));
 t('renderAging runs after the page body is written', src.includes("document.getElementById('body').innerHTML=html;\n  renderAging(d,addr);"));

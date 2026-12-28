@@ -4,7 +4,7 @@
 // Run: node test/ui-check.test.mjs
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { countSmallFonts, countNativeDialogs, countLabelFileInputs, countFixedColumns, countNowrapChips, countNoZoom, cssRules,
+import { countSmallFonts, countNativeDialogs, countLabelFileInputs, countFixedColumns, countNowrapChips, countNoZoom, countRawColors, cssRules,
   staticCounts, compare, expandFiles, minFontFor, STATIC_KEYS, VIEWPORTS } from '../scripts/ui-check.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 let pass = 0, fail = 0;
@@ -111,6 +111,25 @@ if (fs.existsSync(wf)) {
   const y = fs.readFileSync(wf, 'utf8');
   t('ui-check.yml: pull_request trigger only, no timer', /^on:\s*\n\s+pull_request:/m.test(y) && !/^\s*schedule:/m.test(y) && !/^\s*-?\s*cron:/m.test(y) && !/^\s*(push|workflow_dispatch|pull_request_target):/m.test(y));
   t('ui-check.yml: read-only token and pinned detector', /permissions:\s*\n\s+contents: read/.test(y) && /impeccable@\d+\.\d+\.\d+/.test(y) && /--ignore-scripts/.test(y));
+}
+// ---- raw colors outside the token block (dark mode, queue #521, D0). All pages invented.
+{
+  const c = countRawColors;
+  t('raw color: a hex in a style block counts', c('<style>.a{color:#fff;background:#123456}</style>') === 2);
+  t('raw color: rgb(), rgba(), hsl() and the named colors count', c('<style>.a{color:rgb(1,2,3);border:1px solid rgba(0,0,0,.2);background:hsl(1,2%,3%);outline:2px solid red}</style>') === 4);
+  t('raw color: inline style, SVG attributes and script strings count', c('<div style="background:#fdf2e2"></div><svg><path fill="#123" stroke="black"/></svg><script>var a = "#b42318"; el.style.color = \'#fff\';</script>') === 5);
+  t('raw color: the :root token block does not count', c('<style>:root{--bg:#eceef1;--text:#1b1f24}.a{color:var(--text)}</style>') === 0);
+  t('raw color: a custom-property definition does not count, a var() fallback in a declaration does not either', c('<style>.a{--x:#fff;color:var(--rc-text,#1b1f24)}</style>') === 1);
+  t('raw color: print blocks and comments do not count', c('<style>/* color:#fff */.a{color:var(--text)}@media print{.a{color:#000;background:#fff}}</style><!-- background:#fff -->') === 0);
+  t('raw color: theme-color meta, href anchors and url(#id) do not count', c('<meta name="theme-color" content="#eceef1"><a href="#abc">x</a><svg><use style="fill:url(#abc)"/></svg>') === 0);
+  t('raw color: image/* in an accept attribute is not a comment that hides colors', c('<input accept="image/*,application/pdf"><style>.a{color:#fff}</style>') === 1);
+  t('raw color: a line marked rc-allow-color (a stays-light tile) does not count', c('<canvas style="background:#fff"></canvas> <!-- rc-allow-color -->\n<div style="background:#fff">x</div>') === 1);
+  t('raw color: words inside text and class names are not colors', c('<p class="red-flag">Green light, black and white photos</p><style>.blue-box{padding:1px}</style>') === 0);
+  t('raw color: the same text always gives the same number', c('<style>.a{color:#fff}</style>') === c('<style>.a{color:#fff}</style>'));
+  t('raw_color is a ratchet key, and a page that gets worse fails', STATIC_KEYS.includes('raw_color') && compare({ static: { raw_color: 3 } }, { static: { raw_color: 2 } }).worse.some(w => w.key === 'raw_color') && compare({ static: { raw_color: 1 } }, { static: { raw_color: 2 } }).better.length === 1);
+  t('a new page starts at zero raw colors', compare({ static: { raw_color: 1 } }, null).worse.some(w => w.key === 'raw_color'));
+  const src = fs.readFileSync(root + 'scripts/ui-check.mjs', 'utf8');
+  t('ui-check takes dark screenshots (colorScheme) for pages marked rc-dark-ok', /colorScheme: mode/.test(src) && /rc-dark-ok/.test(src) && /'-dark'/.test(src));
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

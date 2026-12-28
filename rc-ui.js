@@ -1,5 +1,5 @@
 /* rc-ui.js - the shared RidgeCo parts, written from DESIGN.md (v1, Nov 16 2026). UI plan Phase 0. Pair of rc-ui.css.
-   Load with the version in the tag:  <script src="rc-ui.js?v=1"></script>   (test/rc-ui.test.mjs keeps ?v= equal to RC_UI_VERSION below).
+   Load with the version in the tag:  <script src="rc-ui.js?v=2"></script>   (test/rc-ui.test.mjs keeps ?v= equal to RC_UI_VERSION below).
    Interface only. It never talks to the Worker, never reads a PIN or token, never sends a text. A page that fails to load it keeps working:
    pages call these parts only after checking `typeof RC !== 'undefined'`, and the guard snippet in rc-ui-demo.html (copy it into a page) shows a visible warning.
 
@@ -23,7 +23,7 @@
   }
 })(typeof window !== 'undefined' ? window : globalThis, function (root) {
   'use strict';
-  var RC_UI_VERSION = '1';
+  var RC_UI_VERSION = '2';
   var RC = { version: RC_UI_VERSION, problems: [] };
 
   // ===================================================================== config: brand, logo, Worker (DESIGN.md section 14)
@@ -72,7 +72,8 @@
       'Un archivo de estilos compartido (rc-ui.css) no cargó, así que algunas partes de esta página pueden verse mal. Recargue la página. Si sigue igual, avise a Brett.',
     'The shared files on this page are from two different versions. Tap Reload to fix it.':
       'Los archivos compartidos de esta página son de dos versiones distintas. Toque Recargar para arreglarlo.',
-    'Reload': 'Recargar'
+    'Reload': 'Recargar',
+    'Appearance': 'Apariencia', 'Auto': 'Automático', 'Light': 'Claro', 'Dark': 'Oscuro', 'Saved on this device': 'Guardado en este dispositivo'
   };
   RC.lang = function () { try { return RC.config.lang() === 'es' ? 'es' : 'en'; } catch (e) { RC.report('lang', e); return 'en'; } };
   RC.t = function (s) {
@@ -461,6 +462,33 @@
     if (s.cssVersion !== s.jsVersion) return 'The shared files on this page are from two different versions. Tap Reload to fix it.';
     return '';
   };
+  // ===================================================================== Appearance: Auto / Light / Dark (queue #521, D0; rc-theme.js holds the choice)
+  // Mount it in a page's header menu. It shows ONLY on a page marked rc-dark-ok (a page that has not been converted has nothing to switch),
+  // and returns null otherwise. Choice is per device ("Saved on this device"). One-task pages (rsvp, fix-check, ...) simply never mount it.
+  RC.appearanceControl = function (mountEl) {
+    try {
+      var d = root.document;
+      if (!mountEl || !d || !d.documentElement.classList.contains('rc-dark-ok')) return null;
+      if (!root.RcTheme) { RC.report('appearance', 'rc-theme.js is not loaded on a page marked rc-dark-ok'); return null; }
+      var cur = root.RcTheme.get(), opts = ['auto', 'light', 'dark'];
+      var wrap = h('div', { class: 'rc-appearance', role: 'group', 'aria-label': RC.t('Appearance') });
+      wrap.appendChild(h('div', { class: 'rc-section-label', text: RC.t('Appearance') }));
+      var row = h('div', { class: 'rc-btn-row' });
+      opts.forEach(function (o) {
+        var b = h('button', { type: 'button', class: 'rc-btn ' + (o === cur ? 'rc-btn--primary' : 'rc-btn--secondary'), 'aria-pressed': o === cur ? 'true' : 'false', 'data-rc-theme-pref': o, text: RC.t(o === 'auto' ? 'Auto' : o === 'light' ? 'Light' : 'Dark'),
+          onclick: function () {
+            root.RcTheme.set(o);
+            [].forEach.call(row.children, function (x) { var on = x.getAttribute('data-rc-theme-pref') === o; x.setAttribute('aria-pressed', on ? 'true' : 'false'); x.className = 'rc-btn ' + (on ? 'rc-btn--primary' : 'rc-btn--secondary'); });
+          } });
+        row.appendChild(b);
+      });
+      wrap.appendChild(row);
+      wrap.appendChild(h('p', { class: 'rc-field__hint', text: RC.t('Saved on this device') }));
+      mountEl.appendChild(wrap);
+      return wrap;
+    } catch (e) { RC.report('appearance', e); return null; }
+  };
+
   // The banner is styled inline on purpose: it is shown when rc-ui.css itself may be missing.
   RC.warn = function (message, withReload) {
     if (!root || !root.document || !root.document.body || root.document.getElementById('rc-ui-banner')) return null;

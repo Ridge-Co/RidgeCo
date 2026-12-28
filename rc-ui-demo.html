@@ -1,6 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="rc-dark-ok">
 <head>
+<script src="rc-theme.js?v=2"></script>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#eceef1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f141a" media="(prefers-color-scheme: dark)">
 <script src="test-login.js"></script>
 <script src="failure-reporter.js"></script>
 <meta charset="utf-8">
@@ -9,8 +13,8 @@
 <meta name="robots" content="noindex">
 <!-- The only page that loads rc-ui yet (UI plan Phase 0, PR A). Shows every part at phone and desktop width.
      The ?v= number must equal RC_UI_VERSION in rc-ui.js (test/rc-ui.test.mjs checks). -->
-<link rel="stylesheet" href="rc-ui.css?v=1" onerror="document.documentElement.setAttribute('data-rc-css-failed','1')">
-<script src="rc-ui.js?v=1"></script>
+<link rel="stylesheet" href="rc-ui.css?v=2" onerror="document.documentElement.setAttribute('data-rc-css-failed','1')">
+<script src="rc-ui.js?v=2"></script>
 <script data-rc-ui-guard>if (typeof RC === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div role="alert" style="background:#b42318;color:#fff;padding:12px 16px;font:600 15px sans-serif;position:relative;z-index:99999">A shared file (rc-ui.js) did not load, so this page cannot run. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <style>
   .demo-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 24px; }
@@ -36,6 +40,31 @@
     <button type="button" class="rc-btn rc-btn--secondary" id="lang-es" aria-pressed="false">Español</button>
   </div>
 </header>
+
+<section class="demo-sec" aria-labelledby="h-theme">
+  <h2 class="rc-card-title" id="h-theme">Light and dark side by side (queue #521, dark mode D0)</h2>
+  <p class="rc-section-label">Brett: this is the palette to approve. The left panel is the light tokens, the right panel the dark tokens, on any device setting.</p>
+  <div class="rc-card">
+    <div id="appearance-slot"></div>
+    <div style="display:flex;flex-wrap:wrap;gap:16px;margin-top:16px">
+    <div class="rc-theme-light" style="flex:1 1 280px;padding:16px;border:1px solid var(--rc-border);border-radius:var(--rc-radius)">
+      <p class="rc-card-title">Light</p>
+      <div class="rc-btn-row" style="margin:12px 0"><button type="button" class="rc-btn rc-btn--primary">Primary</button><button type="button" class="rc-btn rc-btn--secondary">Secondary</button><button type="button" class="rc-btn rc-btn--danger">Danger</button></div>
+      <div class="rc-btn-row" style="margin:12px 0"><span class="rc-chip rc-chip--info">New</span><span class="rc-chip rc-chip--assigned">Assigned</span><span class="rc-chip rc-chip--accepted">Accepted</span><span class="rc-chip rc-chip--active">In progress</span><span class="rc-chip rc-chip--hold">On hold</span><span class="rc-chip rc-chip--done">Complete</span><span class="rc-chip rc-chip--billing">Pending invoice</span><span class="rc-chip rc-chip--invoiced">Invoiced</span><span class="rc-chip rc-chip--paid">Paid</span><span class="rc-chip rc-chip--declined">Declined</span><span class="rc-chip rc-chip--cancelled">Cancelled</span></div>
+      <label class="rc-field"><span class="rc-field__label">Field label</span><input type="text" value="Typed text" aria-label="Field"><span class="rc-field__hint">A hint under the field</span></label>
+      <p class="rc-muted">Secondary text on this surface. <a href="#top" style="color:var(--rc-accent)">A link</a></p>
+    </div>
+    <div class="rc-theme-dark" style="flex:1 1 280px;padding:16px;border:1px solid var(--rc-border);border-radius:var(--rc-radius)">
+      <p class="rc-card-title">Dark</p>
+      <div class="rc-btn-row" style="margin:12px 0"><button type="button" class="rc-btn rc-btn--primary">Primary</button><button type="button" class="rc-btn rc-btn--secondary">Secondary</button><button type="button" class="rc-btn rc-btn--danger">Danger</button></div>
+      <div class="rc-btn-row" style="margin:12px 0"><span class="rc-chip rc-chip--info">New</span><span class="rc-chip rc-chip--assigned">Assigned</span><span class="rc-chip rc-chip--accepted">Accepted</span><span class="rc-chip rc-chip--active">In progress</span><span class="rc-chip rc-chip--hold">On hold</span><span class="rc-chip rc-chip--done">Complete</span><span class="rc-chip rc-chip--billing">Pending invoice</span><span class="rc-chip rc-chip--invoiced">Invoiced</span><span class="rc-chip rc-chip--paid">Paid</span><span class="rc-chip rc-chip--declined">Declined</span><span class="rc-chip rc-chip--cancelled">Cancelled</span></div>
+      <label class="rc-field"><span class="rc-field__label">Field label</span><input type="text" value="Typed text" aria-label="Field"><span class="rc-field__hint">A hint under the field</span></label>
+      <p class="rc-muted">Secondary text on this surface. <a href="#top" style="color:var(--rc-accent)">A link</a></p>
+    </div>
+    </div>
+    <p class="rc-small rc-muted" style="margin-top:12px">Only this page is marked <code>rc-dark-ok</code> so far: it follows your device and the Appearance buttons above. Every other page stays light until its own phase.</p>
+  </div>
+</section>
 
 <section class="demo-sec" aria-labelledby="h-btn">
   <h2 class="rc-card-title" id="h-btn">Buttons</h2>
@@ -110,6 +139,7 @@
   var out = function (t) { $('sheet-out').textContent = t; };
   function btn(label, kind, fn, big) { return RC.button({ label: label, kind: kind, big: big, onClick: fn }); }
   function clear(e) { e.textContent = ''; }
+  RC.appearanceControl($('appearance-slot'));
   var logo = document.createElement('img'); logo.setAttribute('data-rc-logo', ''); logo.alt = ''; logo.width = 44; logo.height = 44; $('logo-slot').appendChild(logo);
 
   function build() {
