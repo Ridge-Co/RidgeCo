@@ -708,7 +708,7 @@ const _hubWorkerCore = {
         if (path === '/owner-by-pin')           return await ownerByPin(env, url, pinCallerIp(request));
         if (path === '/owner-onboard/info')     return await ownerOnboardInfo(env, url);
         if (path === '/owner-onboard/invites')  return await ownerOnboardInvites(env);
-        if (path === '/vendor-by-pin')          return await vendorByPin(env, url);
+        if (path === '/vendor-by-pin')          return await vendorByPin(env, url, pinCallerIp(request));
         if (path === '/owner-properties')       return await ownerProperties(env, url, callerRole);
         if (path === '/owner/tenant-roster')    return await ownerRosterList(env, callerRole, callerSessionId, url);   // owner session (own id) or admin ?owner_id=
         if (path === '/owner/approvals')        return await ownerApprovals(env, callerRole, callerSessionId, url);   // queue #138: owner session (own id) or admin ?owner_id=; behind Config owner_approvals_enabled
