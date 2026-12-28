@@ -35,7 +35,7 @@ const FNS = ['queueBlockerIds', 'queueHeldBy', 'queueApplyBlockers', 'queueCanHo
   'queueLogAppend', 'queueRiskGuard', 'queueRiskGuardText', 'queueRowText', 'queueResolveRisk', 'queueStagePlan', 'queueActorOf', 'opsQueueStage',
   'opsQueueRiskCheck', 'queueSyncStageFields', 'queueDeployVerdict', 'queueDeployStep', 'opsQueueSync', 'updateQueueRowOrThrow', 'opsQueueRead',
   'schedRunQueueSync', 'idColIndex', 'col',
-  'queueOrphanPrItems', 'findQueuePrMatch', 'buildPrQueueRow'];   // Build Queue v4 (Dec 21 2026): the scheduler tick files open PRs with no row in the first 15 minutes of each hour
+  'queueOrphanPrItems', 'queueAttachPrItems', 'findQueuePrMatch', 'buildPrQueueRow'];   // Build Queue v4 (Dec 21 2026): the scheduler tick files open PRs with no row in the first 15 minutes of each hour
 const S = { rows: [], gets: 0, posts: 0, failVerify: false, loseWrite: false, ensureTab: 0, ensureCols: 0, fails: [], gh: { '/pulls?state=open&base=main&per_page=100': [] }, ghCalls: [], version: { stamped: false, deployed_at: null, version_id: null } };
 const json = (o, s) => ({ status: s || 200, body: o });
 let COLS = null, colOf = null;
