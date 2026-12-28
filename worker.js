@@ -3271,7 +3271,7 @@ async function tenantByPin(env, url, ip) {
       token:            await makeSessionToken({ role: 'tenant', id: tenant.ID, ...demoTokenClaim(tenant) }, env.WORKER_SECRET),
       ...(demoTrue(tenant.Is_Demo) ? { demo: true } : {}),   // the tenant page shows its DEMO banner from this
     });
-  });
+  }, ip);
 }
 // The tenant portal's session fields. Shared by the PIN login and the admin "Open as tenant" view (Nov 24 2026) so the two never drift.
 async function tenantSessionFields(env, tenant) {
