@@ -35645,10 +35645,11 @@ function redactConfigForToken(obj, ctx) { // eslint-disable-line no-unused-vars
   }
   return out;
 }
-// Defense in depth for the READ-ONLY PRODUCTION token (HUB_PROD_RO_TOKEN): its GETs also reach
+// Defense in depth for the two narrow READ tokens: the READ-ONLY PRODUCTION token (HUB_PROD_RO_TOKEN) and, since queue #394,
+// the contacts-sync token (CONTACTS_SYNC_TOKEN). Their GETs also reach
 // every sheet-backed list (/vendors, /tenants, /owners, /owner-users, /hub-bootstrap, ...), whose
 // rows carry the plaintext login PIN. Deep-scrub those and any named Config secret from JSON
-// responses to that token only. Session, admin-secret and staging-test callers are unaffected.
+// responses to those tokens only. Session, admin-secret and staging-test callers are unaffected.
 function scrubSecretsDeep(node, depth) {
   if (depth > 12 || node == null) return node;
   if (Array.isArray(node)) return node.map(n => scrubSecretsDeep(n, depth + 1));
