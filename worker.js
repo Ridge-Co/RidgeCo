@@ -3216,22 +3216,37 @@ async function portalBackfillApply(env) {
   return json({ ok: errors.length === 0, written, errors });
 }
 
-async function pinLookup(env, pin, finder) {
+// Queue #391: `ip` is the caller address. A wrong PIN counts against that address (10 failures in an hour lock it for 15 minutes) and the per-PIN
+// row counts only a PIN that belongs to a real account (finder sets _meta.pin_matched). An unreadable lockout sheet refuses the sign-in (503), never lets it through.
+async function pinLookup(env, pin, finder, ip) {
   if (!pin || pin.length < 5) return json({ error: 'Invalid PIN' }, 400);
-  const lock = await checkPinLockout(env, pin);
+  const lock = await checkPinLockout(env, pin, ip ? ['ip:' + String(ip).trim().toLowerCase()] : []);
+  if (lock.unavailable) return json({ error: 'Sign-in is busy right now. Please try again in a minute.', busy: true }, 503);
   if (lock.locked) return json({ error: 'Too many failed attempts', locked: true, minutes_remaining: lock.minutes_remaining }, 429);
   const _meta = {};   // the finder fills _meta.login = { tab, id, row } for the person who matched (portal login tracking)
   const result = await finder(pin, _meta);
   if (!result) {
-    const fail = await recordPinFailure(env, pin);
-    const left = PIN_MAX_ATTEMPTS - fail.fail_count;
-    if (fail.locked) return json({ error: `Too many failed attempts. Locked for ${PIN_LOCKOUT_MIN} minutes.`, locked: true, minutes_remaining: PIN_LOCKOUT_MIN }, 429);
-    return json({ error: `PIN not found. ${left} attempt${left !== 1 ? 's' : ''} remaining.` }, 404);
+    const fail = await recordPinFailure(env, pin, { ip: ip || '', pinMatched: !!_meta.pin_matched || !ip });
+    if (fail.locked) { const mins = fail.ip_locked && !(fail.pin_counted && fail.fail_count >= PIN_MAX_ATTEMPTS) ? PIN_IP_LOCKOUT_MIN : PIN_LOCKOUT_MIN; return json({ error: `Too many failed attempts. Locked for ${mins} minutes.`, locked: true, minutes_remaining: mins }, 429); }
+    const left = fail.pin_counted ? PIN_MAX_ATTEMPTS - fail.fail_count : (fail.ip_tracked ? PIN_IP_MAX_ATTEMPTS - fail.ip_count : 0);
+    return json({ error: left > 0 ? `PIN not found. ${left} attempt${left !== 1 ? 's' : ''} remaining.` : 'PIN not found.' }, 404);
   }
   await clearPinLockout(env, pin);
   if (_meta.login) await stampPortalLogin(env, _meta.login);   // first/last login + count; never blocks the login, failures go to Ops_Telemetry
   return result;
 }
+
+// Queue #391: first-name check shared by the tenant, owner and vendor sign-ins. Exact match, or a prefix of at least 3 letters ("Alb" for "Albert",
+// never "A"). A blank stored name never matches (the owner branch handles an owner with no name at all, on purpose, with a failure report).
+function pinNameMatches(stored, entered) {
+  const s = String(stored == null ? '' : stored).trim().toLowerCase(), e = String(entered == null ? '' : entered).trim().toLowerCase();
+  if (!s || !e) return false;
+  if (s === e) return true;
+  return e.length >= 3 && s.startsWith(e);
+}
+// The caller's address as Cloudflare saw it ('' when absent: then no 'ip:' row is used, same as before queue #391).
+function pinCallerIp(request) { return String((request && request.headers && request.headers.get('CF-Connecting-IP')) || '').trim(); }
+
 
 // ── PIN LOOKUPS ──────────────────────────────────────────────
 
