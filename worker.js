@@ -49271,6 +49271,7 @@ async function ensureDeliveryTab(env) {
     await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: 'Deliveries' } } }] });
   }
   await ensureColumns(env, 'Deliveries', DELIVERY_HEADERS);
+  _seen.add(_rk);
 }
 
 // GET /deliveries — every active delivery, enriched with property/unit/tenant labels,
