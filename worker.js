@@ -705,7 +705,7 @@ const _hubWorkerCore = {
         // (callerSessionId), never a client-supplied id -- same identity-hardening pattern as
         // the /workorder tenant path above.
         if (path === '/tenant-session-refresh') return await tenantSessionRefresh(env, callerRole, callerSessionId);
-        if (path === '/owner-by-pin')           return await ownerByPin(env, url);
+        if (path === '/owner-by-pin')           return await ownerByPin(env, url, pinCallerIp(request));
         if (path === '/owner-onboard/info')     return await ownerOnboardInfo(env, url);
         if (path === '/owner-onboard/invites')  return await ownerOnboardInvites(env);
         if (path === '/vendor-by-pin')          return await vendorByPin(env, url);
