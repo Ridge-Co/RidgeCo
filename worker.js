@@ -16372,6 +16372,8 @@ const LOAN_LEDGER_TAB = 'Vendor_Loan_Ledger';
 const LOAN_LEDGER_HEADERS = ['ID','Vendor_ID','Vendor_Name','Entry_Type','Direction','Amount','Balance_After','Labor_Amount','Bill_ID','WO_ID','Date','Notes','Entered_By','Created_Date','Active'];
 
 async function ensureLoanLedgerTab(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureLoanLedgerTab|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   if (!titles.includes(LOAN_LEDGER_TAB)) {
