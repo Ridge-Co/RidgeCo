@@ -3372,7 +3372,7 @@ async function ownerByPin(env, url, ip) {
       token: await makeSessionToken({ role: 'owner', id: owner.ID, ...demoTokenClaim(owner) }, env.WORKER_SECRET),
       ...(demoTrue(owner.Is_Demo) ? { demo: true } : {}),   // the owner page shows its DEMO banner from this
     });
-  });
+  }, ip);
 }
 // The owner portal's session fields for a main owner login. Shared by the PIN login and the admin "Open as owner" view.
 function ownerSessionFields(owner) {
