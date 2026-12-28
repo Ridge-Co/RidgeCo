@@ -249,9 +249,9 @@ test('vendor.html loads the component after vendor-job-order.js, and the Spanish
   assert.ok(!/web-awesome|webawesome|wa-button/i.test(visrc + vsrc.slice(vsrc.indexOf('function viWO('), vsrc.indexOf('function viWO(') + 4000)), 'no Web Awesome in this build');
 });
 
-// ── 6. non-v2 vendors: today's card and invoice window are byte-identical (snapshot of main at 3f8ac6e4) ──
+// ── 6. non-v2 vendors: today's card and invoice window are pinned (main at 3f8ac6e4; the five parts that carry invoice drafts re-pinned Dec 28 2026) ──
 const MAIN = {
-  'function openBillModal(': '92cea8ec022f46de', 'function _openBillModalGated(': 'ba9641b35482e674', 'function _openBillModalReal(': '1a9f6891749473f6',
+  'function openBillModal(': '42df4d4c2f487685', 'function _openBillModalGated(': 'ba9641b35482e674', 'function _openBillModalReal(': '8bd9504e6a41c15f',
 };
 test('snapshot: the old invoice window, MY TIME, PURCHASE RECEIPTS and checklist saving are unchanged for non-v2 vendors', () => {
   const pins = JSON.parse(read('test/vendor-invoice-v2-snapshot.json'));

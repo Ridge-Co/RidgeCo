@@ -649,6 +649,7 @@ const _hubWorkerCore = {
         if (path === '/backcharges')            return await backchargeList(env, url);          // Oct 11 2026 — admin-only
         if (path === '/receipts')               return await listReceipts(env, url, callerRole);
         if (path === '/receipts-billed')        return await listBilledReceipts(env, url);
+        if (path === '/vendor-bill/draft')      return await billDraftGet(env, url, callerRole);
         if (path === '/invoices')               return await getSheet(env, 'Invoices');
         if (path === '/templates')              return await getSheet(env, 'Recurring_Templates');
         if (path === '/smslog')                 return await getSheet(env, 'SMS_Logs');
@@ -1191,7 +1192,9 @@ const _hubWorkerCore = {
         if (path === '/log-attachment')           return await logAttachment(env, body);
         if (path === '/upload/intent')            return await uploadIntentRoute(env, body, callerRole, callerSessionId);   // Dec 2 2026: background photo uploads, Phase 1
         if (path === '/upload/attach')            return await uploadAttachRoute(env, body, callerRole, callerSessionId);
-        if (path === '/vendor-bill/add')          return await addVendorBill(env, await invoiceTextEnglishOnWrite(env, path, body));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
+        if (path === '/vendor-bill/draft')        return await billDraftSave(env, body, callerRole);     // Dec 28 2026: keep an unfinished invoice; bills nothing, changes no status, texts nobody
+        if (path === '/vendor-bill/draft/delete') return await billDraftDelete(env, body, callerRole);
+        if (path === '/vendor-bill/add')          return await addVendorBill(env, await invoiceTextEnglishOnWrite(env, path, body)).then(res => billDraftDone(env, body, callerRole, res));   // Dec 20 2026: vendor Spanish stored as [ES]/[EN]
         if (path === '/vendor-bill/replace')      return await invoiceV2Replace(env, await invoiceTextEnglishOnWrite(env, path, body));     // vendor invoice v2: edit a sent invoice in place
         if (path === '/vendor-bill/withdraw')     return await invoiceV2Withdraw(env, body);    // vendor invoice v2: withdraw a declined invoice
         if (path === '/vendor-bill/review')       return await invoiceV2Review(env, body);      // ADMIN-ONLY (in no ROLE_SCOPES list): approve / decline a waiting invoice
@@ -3729,7 +3732,7 @@ function attachmentScopeAllows(role, sessionId, wo, tenants, properties, helpers
 // POST bodies are validated when the id is present; per-record write checks (e.g. /status on a WO id)
 // are a separate layer and are listed in BACKLOG.
 const SESSION_IDENTITY_PARAM = { vendor: 'vendor_id', owner: 'owner_id', tenant: 'tenant_id' };
-const WO_KEYED_READ_PATHS = ['/estimates', '/time-entries', '/receipts', '/vendor-bills', '/nearby-wos', '/wo-audit'];
+const WO_KEYED_READ_PATHS = ['/estimates', '/time-entries', '/receipts', '/vendor-bills', '/vendor-bill/draft', '/nearby-wos', '/wo-audit'];
 
 function sessionIdentityMismatch(role, sessionId, url, body) {
   if (!role) return null;                                   // admin secret / internal token
@@ -3852,7 +3855,7 @@ async function ownerWriteScopeDenied(env, path, body, ownerId) {
 // Every refusal is a 4xx with a plain reason (English / Spanish, the portal shows it as is) plus a FAILED Ops_Telemetry row
 // (`vendor_write_scope_denied`) - never silent. Routes that check the vendor themselves are left alone: additional work,
 // /vendor-task-request/mark-done, /vendor/update-contact, bill-with-no-job, self-serve work orders, property-access requests.
-const VENDOR_WO_WRITE_PATHS = ['/estimate', '/status', '/wo/checklist', '/schedule', '/wo/en-route', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/vendor-bill/replace', '/vendor-bill/withdraw', '/wo/after-photo-skip'];   // a work order is REQUIRED
+const VENDOR_WO_WRITE_PATHS = ['/estimate', '/status', '/wo/checklist', '/schedule', '/wo/en-route', '/time-entry/add', '/receipt/add', '/vendor-bill/add', '/vendor-bill/replace', '/vendor-bill/withdraw', '/vendor-bill/draft', '/vendor-bill/draft/delete', '/wo/after-photo-skip'];   // a work order is REQUIRED
 const VENDOR_WO_OPTIONAL_PATHS = ['/upload-photo', '/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach', '/vendor-bill/reconcile-receipts'];          // checked when a work order is named
 const VENDOR_OWN_ROW_DELETE_PATHS = { '/time-entry/delete': { tab: 'Time_Entries', by: 'Entered_By_ID', what: 'time entry' }, '/receipt/delete': { tab: 'Receipts', by: 'Added_By_ID', what: 'receipt' } };
 const VENDOR_NOT_YOURS_MSG = 'This work order is not assigned to you, so nothing was saved. Contact Ridge Co if this is a mistake. / Esta orden de trabajo no está asignada a usted, así que no se guardó nada. Comuníquese con Ridge Co si es un error.';
@@ -3875,7 +3878,7 @@ function vendorOwnsWO(wo, vendorId) {
 const HELPER_WO_COLUMNS = ['Helper_Vendor_IDs', 'Helper_Vendor_IDs_Removed'];
 const HELPER_WRITE_PATHS = ['/time-entry/add', '/time-entry/delete', '/receipt/add', '/receipt/delete', '/wo/checklist',
   '/upload-photo', '/create-upload-session', '/log-attachment', '/upload/intent', '/upload/attach',
-  '/vendor-bill/add', '/vendor-bill/replace', '/vendor-bill/withdraw'];
+  '/vendor-bill/add', '/vendor-bill/replace', '/vendor-bill/withdraw', '/vendor-bill/draft', '/vendor-bill/draft/delete'];
 const HELPER_READ_DENIED_PATHS = ['/estimates', '/wo-audit', '/nearby-wos'];
 const HELPER_REFUSE_MSG = 'You are a helper on this job, so only Brett or the main vendor can change this. / Usted es ayudante en este trabajo; solo Brett o el contratista principal pueden cambiar esto.';
 const HELPER_LOCKED_MSG = 'This job is closed for changes. Message Brett if something is wrong. / Este trabajo está cerrado para cambios. Escríbale a Brett si algo está mal.';
@@ -4150,7 +4153,7 @@ async function vendorWriteScopeDenied(env, path, body, vendorId) {
   }
   // The identity is the session's, never the client's: no bill "from" another vendor, no status change "as admin".
   if (b.Vendor_ID !== undefined && b.Vendor_ID !== null && b.Vendor_ID !== '' && String(b.Vendor_ID) !== sid) return await vendorWriteDeny(env, path, sid, 403, 'Forbidden', `sent Vendor_ID=${String(b.Vendor_ID).slice(0, 40)}`);
-  if (path === '/vendor-bill/add' || path === '/vendor-bill/replace' || path === '/vendor-bill/withdraw') { b.Vendor_ID = sid; if (String(b.Entered_By || '').toLowerCase() === 'hub') delete b.Entered_By; }   // 'hub' is how the Hub marks its own bills (it skips the vendor checklist gate); a vendor session cannot claim it
+  if (path === '/vendor-bill/add' || path === '/vendor-bill/replace' || path === '/vendor-bill/withdraw' || path === '/vendor-bill/draft' || path === '/vendor-bill/draft/delete') { b.Vendor_ID = sid; if (String(b.Entered_By || '').toLowerCase() === 'hub') delete b.Entered_By; }   // 'hub' is how the Hub marks its own bills (it skips the vendor checklist gate); a vendor session cannot claim it
   if (path === '/estimate' || path === '/status' || path === '/schedule' || path === '/wo/en-route') b.vendor_id = sid;
   if (path === '/status' || path === '/schedule' || path === '/wo/en-route' || path === '/wo/checklist' || path === '/wo/after-photo-skip') b.updated_by_role = 'vendor';
   if (path === '/time-entry/add') { b.role = 'vendor'; b.entered_by_id = sid; }
@@ -15469,6 +15472,7 @@ async function vendorWorkorders(env, url, callerRole, callerSessionId) {
   helperWos.forEach(h => enriched.push(helperJobView(h.e, h.w, vendorId, { helperInHouse: h.inHouse })));
   const _v2on = invoiceV2Listed(config && config.vendor_invoice_v2, vendorId);   // Dec 1 2026: the per-vendor switch rides on each job (D10); the login response is not touched
   enriched.forEach(w => { w.invoice_v2 = _v2on; });
+  { const _inh = vendorIsInHouse(vendorRow); enriched.forEach(w => { const _raw = findWO(workorders, w.ID); w.bill_draft_at = billDraftAt(_raw && _raw.Bill_Drafts, vendorId, billDraftScope('vendor', _inh)); }); }   // Dec 28 2026: "Draft saved" on the job card
   // Dec 15 2026 (Brett): the number behind "Message Brett" / "Call Brett" on a v2 job, from Config vendor_contact_sms (blank = the office default).
   if (_v2on) { const _sms = vendorContactSms(config); enriched.forEach(w => { w.contact_sms = _sms; }); }
   return json(enriched);
@@ -15744,6 +15748,7 @@ function enrichWO(wo, properties, units, tenants, keys, opts={}, masterKeys=[], 
   // and only the vendor portal view (vendorView) keeps it — tenant, owner and shared-link views never carry it.
   if (!opts.vendorView) delete base.Max_Price;
   delete base.Notify_Mode; delete base.Notify_Mute; delete base.Owner_Visible;   // Silent work orders (Nov 30 2026): Brett's switch, never shown to a tenant, owner or vendor
+  delete base.Bill_Drafts;   // Dec 28 2026: which vendors have an unfinished invoice is Brett's; vendorWorkorders adds back only this vendor's own date
   delete base.Helper_Vendor_IDs; delete base.Helper_Vendor_IDs_Removed;   // Helper vendors (Dec 18 2026): who helps on a job is Brett's; never on a tenant, owner, shared-link or vendor view
   // After-photo skip (Nov 30 2026): the reason is for Brett and the vendor only; tenant, owner and shared-link views never carry it.
   if (opts.tenantView || opts.ownerView || opts.sharedView) { delete base.After_Photo_Skip; delete base.After_Photo_Skip_Reason; delete base.After_Photo_Skip_At; }
@@ -17123,6 +17128,132 @@ async function addVendorBill(env, body) {
   // Config.VENDOR_INVOICE_EMAIL_TEST_VENDOR_IDS. Never blocks or slows the bill itself.
   try { await autoMatchVendorToQbo(env, body.Vendor_ID || body.vendor_id, '/vendor-bill/add'); } catch (e) { await softFail(env, 'addVendorBill:qboMatch', e, { severity: 'P1', ref: String(body.Vendor_ID || body.vendor_id || ''), source: 'qbo', context: 'the bill saved but the vendor could not be matched to QuickBooks, so a later pay or bill-push may fail' }); }   // never blocks the bill
   try { await sendVendorInvoiceConfirmationEmail(env, body); } catch (e) { /* silent-ok: the confirmation email reports its own failure at P0 */ }
+  return res;
+}
+
+// ── INVOICE DRAFTS (Dec 28 2026, Brett: "We should be able to save it as a draft to come back to it later. Where it would be not marked as invoiced, it would
+// not change the status.") ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// A draft is NOT a bill: it lives in its own tab (Bill_Drafts), so nothing that prices, pays, invoices or counts Vendor_Bills can ever pick it up. Saving one
+// changes no status, links no hours and sends nothing. Everything a real invoice needs (Complete, photos, description) is still checked when it is sent.
+//   GET  /vendor-bill/draft?wo_id=&vendor_id=                          -> { success, draft|null, saved_at }
+//   POST /vendor-bill/draft { WO_ID, Vendor_ID, draft, seen_at, force } -> { success, saved_at } | 409 { conflict, saved_at } when another device saved a newer one
+//   POST /vendor-bill/draft/delete { WO_ID, Vendor_ID }
+// One draft per job + vendor + side. What Brett types in the Hub for a vendor is never shown to that vendor (his private notes are in it), and a vendor's own
+// draft is not overwritten by the Hub. Brett's own jobs (In_House vendor) share one draft, so he can start on the desktop and finish on his phone either way.
+// Work_Orders.Bill_Drafts ("<vendor>:<side>@<time>", comma list) says a draft exists, so a screen reads the drafts tab only when there is one.
+const BILL_DRAFT_TAB = 'Bill_Drafts';
+const BILL_DRAFT_COLS = ['ID', 'WO_ID', 'Vendor_ID', 'Side', 'Draft_JSON', 'Saved_At', 'Active'];
+const BILL_DRAFT_MAX = 20000;
+const BILL_DRAFT_TEXT = ['type', 'hours', 'rate', 'flat', 'truck', 'truck_desc', 'inv_no', 'inv_date', 'pay_method', 'notes', 'desc', 'reason', 'file_url', 'file_id'];
+const BILL_DRAFT_LISTS = ['receipts', 'time_ids', 'visits', 'receipt_ids', 'est_done', 'skips'];
+function vendorIsInHouse(v) { return String((v && v.In_House) || '').toUpperCase() === 'TRUE'; }
+function billDraftScope(role, inHouse) { return inHouse ? 'shared' : (role === 'vendor' ? 'portal' : 'hub'); }
+function billDraftMarks(v) { return String(v == null ? '' : v).split(',').map(x => x.trim()).filter(Boolean).map(x => { const m = /^([^@]*)@?(.*)$/.exec(x); return { key: m[1], at: m[2] }; }); }
+function billDraftAt(v, vendorId, side) { const m = billDraftMarks(v).find(x => x.key === String(vendorId) + ':' + side); return m ? m.at : ''; }
+function billDraftMarkSet(v, vendorId, side, at) { const key = String(vendorId) + ':' + side, rest = billDraftMarks(v).filter(x => x.key !== key); if (at) rest.push({ key, at }); return rest.map(x => x.key + '@' + x.at).join(','); }
+// PURE. Keeps only the known fields; returns { draft } or { error }.
+function billDraftClean(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return { error: 'There is nothing to save yet.' };
+  const out = {};
+  for (const k of BILL_DRAFT_TEXT) if (d[k] !== undefined && d[k] !== null && String(d[k]) !== '') out[k] = String(d[k]);
+  for (const k of BILL_DRAFT_LISTS) if (Array.isArray(d[k]) && d[k].length) out[k] = d[k];
+  if (!Object.keys(out).some(k => !['type', 'rate', 'pay_method'].includes(k))) return { error: 'There is nothing to save yet.', error_es: 'Todavía no hay nada que guardar.' };
+  if (JSON.stringify(out).length > BILL_DRAFT_MAX) return { error: 'This draft is too long to save. Shorten the description or notes.', error_es: 'Este borrador es demasiado largo. Acorte la descripción o las notas.' };
+  return { draft: out };
+}
+async function billDraftCtx(env, woId, vendorId, role) {
+  if (!woId || !vendorId) return { res: json({ error: 'wo_id and vendor_id required' }, 400) };
+  const [wos, vendors] = await fetchTabs(env, ['Work_Orders', 'Vendors']);
+  const wo = findWO(wos, woId), vendor = vendors.find(v => String(v.ID) === vendorId);
+  if (!wo) return { res: json({ error: 'Work order ' + woId + ' not found' }, 404) };
+  if (!vendor) return { res: json({ error: 'Vendor not found' }, 404) };
+  return { wo, woId: String(wo.ID), vendorId, side: billDraftScope(role, vendorIsInHouse(vendor)) };
+}
+async function billDraftRow(env, c) {
+  let rows = [];
+  try { invalidateTabCache(BILL_DRAFT_TAB); rows = await fetchTab(env, BILL_DRAFT_TAB); } catch (e) { if (!isMissingTabError(e)) throw e; }
+  const mine = rows.filter(r => String(r.WO_ID) === c.woId && String(r.Vendor_ID) === c.vendorId && String(r.Side) === c.side);
+  return { row: mine.find(r => String(r.Active).toUpperCase() !== 'FALSE') || mine[0] || null };
+}
+function billDraftLive(row) { return !!row && String(row.Active).toUpperCase() !== 'FALSE'; }
+async function billDraftMark(env, c, at) {
+  await ensureColumns(env, 'Work_Orders', ['Bill_Drafts']);
+  invalidateTabCache('Work_Orders');
+  const now = findWO(await fetchTab(env, 'Work_Orders'), c.woId) || c.wo;
+  const next = billDraftMarkSet(now.Bill_Drafts, c.vendorId, c.side, at);
+  if (String(now.Bill_Drafts || '') === next) return;
+  await updateWOFields(env, c.woId, { Bill_Drafts: next });
+  invalidateTabCache('Work_Orders');
+  const back = findWO(await fetchTab(env, 'Work_Orders'), c.woId);
+  if (billDraftAt(back && back.Bill_Drafts, c.vendorId, c.side) !== at) throw new Error('the draft marker on the work order did not save');
+}
+const BILL_DRAFT_FAIL = { error: 'The draft was NOT saved. Keep this screen open and try again.', error_es: 'El borrador NO se guardó. Deje esta pantalla abierta e intente de nuevo.', code: 'draft_not_saved' };
+async function billDraftGet(env, url, role) {
+  const woId = String(url.searchParams.get('wo_id') || '').trim(), vendorId = String(url.searchParams.get('vendor_id') || '').trim();
+  try {
+    const c = await billDraftCtx(env, woId, vendorId, role); if (c.res) return c.res;
+    const { row } = await billDraftRow(env, c);
+    if (!billDraftLive(row)) return json({ success: true, draft: null, saved_at: '' });
+    return json({ success: true, draft: JSON.parse(row.Draft_JSON), saved_at: String(row.Saved_At || '') });
+  } catch (e) {
+    if (sheetsQuotaBusyError(e)) throw e;
+    await softFail(env, 'billDraftGet', e, { severity: 'P1', ref: woId, source: 'read', context: 'a saved invoice draft for vendor ' + vendorId + ' could not be read' });
+    return json({ error: 'Your saved draft could not be read. Try again before typing it over.', error_es: 'No se pudo leer su borrador guardado. Intente de nuevo antes de escribirlo otra vez.', code: 'draft_unreadable' }, 500);
+  }
+}
+async function billDraftSave(env, body, role) {
+  const b = body || {}, woId = String(b.WO_ID || b.wo_id || '').trim(), vendorId = String(b.Vendor_ID || b.vendor_id || '').trim();
+  const clean = billDraftClean(b.draft);
+  if (clean.error) return json(clean, 400);
+  try {
+    const c = await billDraftCtx(env, woId, vendorId, role); if (c.res) return c.res;
+    await ensureTab(env, BILL_DRAFT_TAB, BILL_DRAFT_COLS);   // house-ok: a brand new tab made only by this code; a later column needs ensureColumns
+    const { row } = await billDraftRow(env, c);
+    if (billDraftLive(row) && !b.force && String(row.Saved_At || '') !== String(b.seen_at || ''))
+      return json({ error: 'A newer draft of this invoice was saved somewhere else.', error_es: 'Se guardó un borrador más nuevo de esta factura en otro lugar.', code: 'draft_conflict', conflict: true, saved_at: String(row.Saved_At || '') }, 409);
+    const at = new Date().toISOString(), fields = { Draft_JSON: JSON.stringify(clean.draft), Saved_At: at, Active: 'TRUE' };
+    if (row) await updateRowVerified(env, BILL_DRAFT_TAB, row.ID, fields);
+    else {
+      const res = await addRow(env, BILL_DRAFT_TAB, Object.assign({ WO_ID: c.woId, Vendor_ID: c.vendorId, Side: c.side }, fields));
+      if (!res.ok) throw new Error('the draft row was refused: ' + (await res.clone().text()).slice(0, 160));
+      const back = (await billDraftRow(env, c)).row;
+      if (!back || String(back.Saved_At) !== at || String(back.Draft_JSON) !== fields.Draft_JSON) throw new Error('the draft did not read back after saving');
+    }
+    await billDraftMark(env, c, at);
+    return json({ success: true, saved_at: at });
+  } catch (e) {
+    if (sheetsQuotaBusyError(e)) throw e;
+    await softFail(env, 'billDraftSave', e, { severity: 'P1', ref: woId, source: 'write', context: 'an invoice draft for vendor ' + vendorId + ' was not saved; the person was told' });
+    return json(BILL_DRAFT_FAIL, 500);
+  }
+}
+async function billDraftClear(env, woId, vendorId, role) {
+  const c = await billDraftCtx(env, woId, vendorId, role); if (c.res) return { res: c.res };
+  const { row } = await billDraftRow(env, c);
+  if (billDraftLive(row)) await updateRowVerified(env, BILL_DRAFT_TAB, row.ID, { Active: 'FALSE' });
+  if (billDraftAt(c.wo.Bill_Drafts, c.vendorId, c.side)) await billDraftMark(env, c, '');
+  return { ok: true };
+}
+async function billDraftDelete(env, body, role) {
+  const b = body || {}, woId = String(b.WO_ID || b.wo_id || '').trim(), vendorId = String(b.Vendor_ID || b.vendor_id || '').trim();
+  try { const r = await billDraftClear(env, woId, vendorId, role); return r.res || json({ success: true }); }
+  catch (e) {
+    if (sheetsQuotaBusyError(e)) throw e;
+    await softFail(env, 'billDraftDelete', e, { severity: 'P2', ref: woId, source: 'write', context: 'an invoice draft was not deleted' });
+    return json({ error: 'The draft was not deleted. Try again.', error_es: 'El borrador no se eliminó. Intente de nuevo.' }, 500);
+  }
+}
+// After a real invoice is saved its draft is finished with. Reads the job only when it carries a draft marker; a failure here never fails the invoice.
+async function billDraftDone(env, body, role, res) {
+  const b = body || {}, woId = String(b.WO_ID || b.wo_id || '').trim(), vendorId = String(b.Vendor_ID || b.vendor_id || '').trim();
+  if (!woId || !vendorId || !res || !res.ok) return res;
+  try {
+    const j = await res.clone().json();
+    if (!j || j.error || !(j.success || j.id)) return res;
+    const wo = findWO(await fetchTab(env, 'Work_Orders'), woId);
+    if (!wo || !billDraftMarks(wo.Bill_Drafts).some(m => m.key.startsWith(vendorId + ':'))) return res;
+    await billDraftClear(env, woId, vendorId, role);
+  } catch (e) { await softFail(env, 'billDraftDone', e, { severity: 'P2', ref: woId, source: 'write', context: 'the invoice saved, but its old draft is still showing on the job' }); }
   return res;
 }
 
@@ -39480,7 +39611,7 @@ async function smsGatePreviewHandler(env, url) {
 }
 
 const ROLE_SCOPES = {
-  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/replace','/vendor-bill/withdraw','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/wo/after-photo-skip','/upload-photo','/wishlist/add','/schedule','/wo/en-route','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/upload/intent','/upload/attach','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
+  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/replace','/vendor-bill/withdraw','/vendor-bill/draft','/vendor-bill/draft/delete','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/wo/after-photo-skip','/upload-photo','/wishlist/add','/schedule','/wo/en-route','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/upload/intent','/upload/attach','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
     // Vendor Additional Work (Sep 30 2026): ownership of the parent / child WO is re-checked server-side in each handler.
     '/wo/additional-work','/wo/additional-work/start','/wo/additional-work/submit','/wo/additional-work/withdraw',
     // Vendor Standalone Billing + Self-Serve Work Orders (Sep 24 2026 build brief §2-4):
@@ -41531,7 +41662,7 @@ async function hubTestWriteAllowed(env, path, body) {
     if (!wo) return false;
     return await isTestRecord(env, 'Properties', wo.Property_ID);
   }
-  if (path === '/vendor-bill/add') {
+  if (path === '/vendor-bill/add' || path === '/vendor-bill/draft' || path === '/vendor-bill/draft/delete') {
     // A brand-new Vendor_Bills row targets an existing Work_Orders row (never creates one),
     // same shape as /status and /schedule: gate on that WO's own Property being a TEST- fixture.
     const wos = await fetchTab(env, 'Work_Orders');

@@ -322,6 +322,7 @@ label,.detail-label,.action-title{text-transform:none;letter-spacing:normal;font
 <script src="vendor-i18n.js"></script>
 <script src="vendor-job-order.js"></script>
 <script src="vendor-invoice.js"></script>
+<script src="rc-bill-draft.js"></script>
 <script src="vendor-home.js"></script>
 <script src="rc-upload-queue.js"></script>
 <script>
@@ -1568,7 +1569,7 @@ function renderWOs(wos, opts) {
           '<div class="wo-trade">' + esc(wo.Trade || '—') + '</div>' +
           '<div class="wo-desc">' + esc(descShort) + '</div>' +
           (isPaidWO(wo) ? '<div class="wo-paid-date">' + (paidDateOf(wo) ? '💵 ' + t('Paid') + ' ' + esc(fmtPaidDate(paidDateOf(wo))) : '💵 ' + t('Paid')) + '</div>' : '') +
-          '<div id="bill-badge-' + idx + '"></div>' +
+          '<div id="bill-badge-' + idx + '">' + billDraftBadgeHtml(wo) + '</div>' +
         '</div>' +
         '<div class="wo-header-right">' +
           '<span class="badge badge-' + pri + '">' + pri + '</span>' +
@@ -2164,8 +2165,9 @@ function loadVendorBillSummary(woId, idx) {
     if (viOn(woId) && viShowBills(woId, idx, bills, wrap, badge, btn)) return;   // Dec 15 2026: a v2 invoice shows Waiting on Brett / Declined / Approved (vendor-invoice.js)
     if (!bills.length) {
       wrap.innerHTML = '';
-      if (badge) badge.innerHTML = '';
-      if (btn) btn.textContent = t('💰 Submit Invoice');
+      var _dw = viWO(woId), _hasDraft = !!(_dw && _dw.bill_draft_at);   // Dec 28 2026: an unfinished invoice shows on the card until it is sent
+      if (badge) badge.innerHTML = billDraftBadgeHtml(_dw);
+      if (btn) btn.textContent = _hasDraft ? t('📝 Finish my invoice draft') : t('💰 Submit Invoice');
       window._vendorBillCache = window._vendorBillCache || {};
       delete window._vendorBillCache[woId];
       if (window.JobOrder) JobOrder.cardNeeds(woId, idx);   // Nov 17 2026: a Complete job with no invoice yet says so, in red
@@ -2544,7 +2546,7 @@ function vendorHelperCardHtml(wo, idx, pri, statusClass, addrLine, descShort, lb
         '<div class="wo-address">' + esc(addrLine) + '</div>' +
         '<div class="wo-trade">' + esc(wo.Trade || '—') + '</div>' +
         '<div class="wo-desc">' + esc(descShort) + '</div>' +
-        '<div id="bill-badge-' + idx + '"></div>' +
+        '<div id="bill-badge-' + idx + '">' + billDraftBadgeHtml(wo) + '</div>' +
       '</div>' +
       '<div class="wo-header-right">' + helperChip +
         '<span class="badge ' + statusClass + '">' + esc(wo.Status) + '</span>' +
@@ -3783,6 +3785,8 @@ function submitVendorSched(modalId) {
 
     <div id="bill-msg"></div>
     <div id="bill-flow-panel" style="display:none"></div>
+    <div id="bill-draft-msg"></div>
+    <button type="button" id="bill-draft-btn" data-i18n="Save draft" onclick="billDraftSave()" style="width:100%;min-height:44px;margin-bottom:8px;background:var(--surface);border:1px solid var(--accent);color:var(--accent);font-family:var(--font);font-size:14px;font-weight:bold;border-radius:6px;cursor:pointer">Save draft</button>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button onclick="closeBillModal()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:var(--font);font-size:13px;padding:10px 16px;border-radius:6px;cursor:pointer">Cancel</button>
       <button id="bill-submit-btn" data-i18n="SUBMIT INVOICE" onclick="submitVendorBill()" style="background:var(--accent2);color:#fff;border:none;border-radius:6px;font-family:var(--font);font-size:13px;font-weight:bold;padding:10px 20px;cursor:pointer">SUBMIT INVOICE</button>
@@ -3939,7 +3943,7 @@ function openBillModal(woId, vendorName) {
     var _items = window._checklists[_ci];
     if (!_items) { try { _items = JSON.parse(_list[_ci].Checklist || '[]') || []; } catch (e) { _items = []; } }
     var _open = (_items || []).filter(function(it) { return !it.done && !it.code; }).length;
-    if (_open) { showActionMsg(_ci, checklistBlockMsg(_open, 'invoice'), 'error'); var _am = document.getElementById('action-msg-' + _ci); if (_am && _am.scrollIntoView) _am.scrollIntoView({block:'center'}); return; }
+    if (_open) { showActionMsg(_ci, checklistBlockMsg(_open, 'invoice') + '<div style="margin-top:8px"><button type="button" class="btn btn-sm" style="min-height:44px" onclick="_openBillModalReal(\'' + esc(String(woId)) + '\')">' + esc(t('Write a draft for now')) + '</button></div>', 'error'); var _am = document.getElementById('action-msg-' + _ci); if (_am && _am.scrollIntoView) _am.scrollIntoView({block:'center'}); return; }
     if (window._checklists[_ci] && window._checklists[_ci].length) {
       persistChecklist(_ci).then(function(saved) {
         if (!saved) { showActionMsg(_ci, checklistFailMsg(_ci), 'error'); return; }
@@ -4040,6 +4044,80 @@ function _openBillModalReal(woId, vendorName) {
 
   document.getElementById('modal-vendor-bill').style.display = 'flex';
   if (window.JobOrder) JobOrder.refreshBillPanel();
+  billDraftOpen(woId);
+}
+
+// ── Invoice drafts (Dec 28 2026): save what is written, send it later from any phone or computer. rc-bill-draft.js talks to the Worker. A draft is not an
+// invoice: the job's status does not change and Ridge Co is not told. Complete, the after photo and the checklist are still needed to send it.
+function billDraftBadgeHtml(wo) {
+  if (!wo || !wo.bill_draft_at || !window.RCBillDraft) return '';
+  return '<span class="badge" style="margin-top:4px;display:inline-block;background:#fff3cd;color:#6b5200;border:1px solid var(--warn)">📝 ' + esc(t('Invoice draft, not sent')) + ' · ' + esc(RCBillDraft.when(wo.bill_draft_at)) + '</span>';
+}
+function billDraftMark(woId, at) {
+  var w = viWO(woId), idx = viIdx(woId); if (w) w.bill_draft_at = at || '';
+  var badge = idx >= 0 ? document.getElementById('bill-badge-' + idx) : null, btn = idx >= 0 ? document.getElementById('bill-btn-' + idx) : null;
+  if ((window._vendorBillCache || {})[woId]) return;   // an invoice was already sent: its own badge stays
+  if (badge) badge.innerHTML = billDraftBadgeHtml(w);
+  if (btn) btn.textContent = at ? t('📝 Finish my invoice draft') : t('💰 Submit Invoice');
+}
+function billDraftSay(text, bad, retry) {
+  var el = document.getElementById('bill-draft-msg'); if (!el) return;
+  el.innerHTML = text ? '<div role="status" style="font-size:13px;font-weight:bold;line-height:1.5;border-radius:6px;padding:10px;margin-bottom:8px;' + (bad ? 'background:#fdecea;color:#b42318' : 'background:#eaf6ee;color:#166534') + '">' + esc(text) +
+    (retry ? ' <button type="button" class="btn btn-sm" style="min-height:44px" onclick="billDraftOpen(\'' + esc(String(retry)) + '\')">' + esc(t('Try again')) + '</button>' : '') + '</div>' : '';
+}
+function billDraftCollect() {
+  var val = function(id) { return (document.getElementById(id) || {}).value || ''; }, receipts = [];
+  for (var i = 1; i <= _receiptCount; i++) {
+    if (!document.getElementById('r-amt-' + i)) continue;
+    var a = val('r-amt-' + i), ds = val('r-desc-' + i), u = _uploadedPhotos[i] || '';
+    if (parseFloat(a) > 0 || ds.trim() || u) receipts.push({ amount: a, desc: ds, pay: _receiptPay[i] === 'account' ? 'account' : 'reimburse', url: u });
+  }
+  var truck = document.getElementById('bill-truck-toggle').checked;
+  return { type: _billType, hours: val('bill-hours'), flat: val('bill-flat'), truck: truck ? val('bill-truck-amt') : '', truck_desc: truck ? val('bill-truck-desc') : '', receipts: receipts,
+    inv_no: val('bill-invoice-no'), inv_date: val('bill-invoice-date'), notes: val('bill-notes'), desc: val('bill-invdesc'), file_url: _invoiceFileURL, file_id: _invoiceFileId };
+}
+function billDraftFill(d) {
+  var set = function(id, v) { var e = document.getElementById(id); if (e) e.value = v || ''; };
+  setBillType(d.type === 'flat' ? 'flat' : 'hourly', true);
+  set('bill-hours', d.hours); set('bill-flat', d.flat); set('bill-invoice-no', d.inv_no); set('bill-invoice-date', d.inv_date); set('bill-notes', d.notes); set('bill-invdesc', d.desc);
+  document.getElementById('bill-truck-toggle').checked = !!(d.truck || d.truck_desc); toggleTruckSection(); set('bill-truck-amt', d.truck); set('bill-truck-desc', d.truck_desc);
+  document.getElementById('bill-receipts-list').innerHTML = ''; _receiptCount = 0; _uploadedPhotos = {};
+  (Array.isArray(d.receipts) ? d.receipts : []).forEach(function(r) {
+    addReceiptRow(); var n = _receiptCount; set('r-amt-' + n, r.amount); set('r-desc-' + n, r.desc); setReceiptPay(n, r.pay === 'account' ? 'account' : 'reimburse');
+    if (r.url) { _uploadedPhotos[n] = r.url; var st = document.getElementById('r-photo-status-' + n); if (st) { st.textContent = '✓ ' + t('Uploaded'); st.style.color = 'var(--accent2)'; } }
+  });
+  if (d.file_url) { _invoiceFileURL = d.file_url; _invoiceFileId = d.file_id || ''; _invUploadState = 'ok'; renderInvoiceFileStatus(); }
+  calcBillTotal();
+}
+function billDraftOpen(woId) {
+  billDraftSay('');
+  var w = viWO(woId); if (!w || !w.bill_draft_at) return;
+  var at0 = JSON.stringify(billDraftCollect());
+  billDraftSay(t('Opening your saved draft…'));
+  RCBillDraft.load(woId, session.vendor_id).then(function(r) {
+    if (String(_billWOId) !== String(woId)) return;   // the window was closed or another job opened meanwhile
+    if (!r.draft) { billDraftSay(''); billDraftMark(woId, ''); return; }
+    var ask = JSON.stringify(billDraftCollect()) !== at0 ? rcConfirm({ title: t('Replace what you just typed with your saved draft?'), okLabel: t('Replace it') }) : Promise.resolve(true);
+    return ask.then(function(yes) {
+      if (!yes || String(_billWOId) !== String(woId)) { billDraftSay(''); return; }
+      billDraftFill(r.draft);
+      billDraftSay(t('Your saved draft is filled in. It has not been sent.'));
+    });
+  }).catch(function(e) { if (String(_billWOId) === String(woId)) billDraftSay('⚠ ' + ((e && e.message) || t('Your saved draft could not be read.')), true, woId); });
+}
+// quiet = the vendor tapped Submit with something missing: the red list says what, this line says nothing was lost
+function billDraftSave(quiet) {
+  var woId = _billWOId, d = billDraftCollect(), btn = document.getElementById('bill-draft-btn');
+  if (!woId) return Promise.resolve(false);
+  if (!RCBillDraft.hasWork(d)) { if (!quiet) billDraftSay(t('There is nothing to save yet.'), true); return Promise.resolve(false); }
+  if (btn) { btn.disabled = true; btn.textContent = t('Saving…'); }
+  return RCBillDraft.save(woId, session.vendor_id, d).then(function(r) {
+    if (!r) { billDraftSay(t('Not saved: the newer draft was kept. Close this window and open it again to see it.'), true); return false; }
+    billDraftMark(woId, r.saved_at);
+    if (String(_billWOId) === String(woId)) billDraftSay('✓ ' + t('Draft saved. It has NOT been sent. Come back to it on any phone or computer.'));
+    return true;
+  }).catch(function(e) { billDraftSay('⚠ ' + ((e && e.message) || t('The draft was NOT saved. Keep this screen open and try again.')), true); return false; })
+    .then(function(ok) { if (btn) { btn.disabled = false; btn.textContent = t('Save draft'); } return ok; });
 }
 
 function closeBillModal() {
@@ -4398,12 +4476,13 @@ function submitVendorBill() {
   if (_billSubmitting) return; // guard: ignore double-tap
   var total = parseFloat(document.getElementById('bill-grand-total').textContent.replace('$','')) || 0;
   var msgEl = document.getElementById('bill-msg');
-  if (total <= 0) { msgEl.innerHTML = '<div style="color:var(--danger);font-size:12px">Enter at least one billable item.</div>'; return; }
+  if (total <= 0) { msgEl.innerHTML = '<div style="color:var(--danger);font-size:12px">Enter at least one billable item.</div>'; billDraftSave(true); return; }
   // Nov 17 2026 (Brett): a bill needs what was done, an after photo, and a picture of every receipt to be paid back. The red list above says exactly what is missing.
   var _need = window.JobOrder ? JobOrder.billMissing() : [];
   if (_need.length) {
     JobOrder.refreshBillPanel();
     msgEl.innerHTML = '<div style="color:#b42318;font-size:13px;font-weight:bold">⚠ ' + esc(t('Your invoice is missing items. Fix the red list above, then tap Submit again.')) + '</div>';
+    billDraftSave(true);   // Dec 28 2026: tapping Submit too early never loses what was written
     var _np = document.getElementById('bill-needs-panel'); if (_np && _np.scrollIntoView) _np.scrollIntoView({block:'center'});
     return;
   }
@@ -4670,6 +4749,7 @@ async function doActualBillSubmit() {
       // more tap posts the identical bill a second time. The guard stays claimed until
       // closeBillModal() runs; only the error paths below hand the button back.
       if (panel) panel.style.display = 'none';
+      billDraftSay(''); billDraftMark(body.WO_ID, '');   // the Worker retires the draft with the sent invoice
       msgEl.innerHTML = '<div style="color:var(--accent2);font-size:13px;padding:8px;background:#eaf6ee;border-radius:6px">✓ Bill submitted! Total: $' + total.toFixed(2) + '</div>';
       btn.textContent = '✓ SUBMITTED';
       setTimeout(function(){ closeBillModal(); loadWorkOrders(); }, 2000);
@@ -4678,6 +4758,7 @@ async function doActualBillSubmit() {
       btn.disabled = false; btn.textContent = t('SUBMIT INVOICE');
       if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = '✓ Confirm & Submit'; }
       msgEl.innerHTML = '<div style="color:var(--danger);font-size:12px">⚠ ' + (res.error||'Error submitting') + '</div>';
+      billDraftSave(true);
     }
   }).catch(function(e){
     // A dropped connection AFTER the append committed looks identical to a failure from

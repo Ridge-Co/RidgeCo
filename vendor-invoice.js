@@ -627,7 +627,7 @@ var VendorInvoice = (function () {
       pickedVisits: null, pickedReceipts: null, estDone: [], flat: '', reason: editing ? String(editing.Increase_Reason || '') : '',
       skips: {}, skipOpen: '', photoTries: 0, photoCheckFailed: false, description: editing ? ownText(editing.Invoice_Description) : '', notes: editing ? String(editing.Notes || '') : '',
       truckManual: { desc: editing ? ownText(editing.Truck_Desc) : '', amount: editing ? String(parseFloat(editing.Truck_Stock) > 0 ? r2(editing.Truck_Stock) : '') : '' },
-      sending: false, result: null, serverMissing: null, msg: ''
+      sending: false, result: null, serverMissing: null, msg: '', draftMsg: '', draftBad: false, draftBusy: false, draftTried: false
     };
     if (editing) {
       var oldSk = []; try { var j = JSON.parse(editing.Photo_Skip_JSON || '[]'); oldSk = Array.isArray(j) ? j : (j ? [j] : []); } catch (e) { oldSk = []; }   // silent-ok: a bad old value only means the vendor picks the skip again
@@ -663,9 +663,49 @@ var VendorInvoice = (function () {
         var taken = takenReceipts(s.data.bills, editId);
         var inBill = editing ? (function () { var ids = idList(editing.Receipt_IDs); try { (JSON.parse(editing.Receipts_JSON || '[]') || []).forEach(function (x) { if (x && x.id && ids.indexOf(String(x.id)) < 0) ids.push(String(x.id)); }); } catch (e) { ids = ids.slice(); } return ids; })() : null;   // silent-ok: an unreadable old list means the vendor re-ticks receipts
         s.pickedReceipts = s.data.receipts.filter(function (x) { return !taken[String(x.ID)] && (!inBill || inBill.indexOf(String(x.ID)) >= 0); }).map(function (x) { return String(x.ID); });
-        loadPhotos();
+        loadPhotos(); openDraft();
       }).catch(function (e) { s.loadErr = (e && e.message) || T('no connection'); draw(); });
     }
+    // Drafts (Dec 28 2026, rc-bill-draft.js): keep the unfinished invoice, open it again on any device. Only for a new invoice, never for one already sent.
+    function openDraft() {
+      var D = E('RCBillDraft'); if (editing || !D || !wo.bill_draft_at || s.draftTried) return;
+      s.draftTried = true; s.draftBad = false; s.draftMsg = T('Opening your saved draft…'); draw();
+      D.load(wo.ID, vendorId()).then(function (r) {
+        s.draftMsg = ''; if (!r.draft) { wo.bill_draft_at = ''; draw(); return; }
+        var d = r.draft, free = freeVisits(s.data.entries, '').map(function (v) { return v.id; }), taken = takenReceipts(s.data.bills, '');
+        if (d.type) s.type = d.type === 'flat' ? 'flat' : 'hourly';
+        if (Array.isArray(d.visits)) s.pickedVisits = free.filter(function (id) { return d.visits.map(String).indexOf(String(id)) >= 0; });
+        if (Array.isArray(d.receipt_ids)) s.pickedReceipts = s.data.receipts.map(function (x) { return String(x.ID); }).filter(function (id) { return !taken[id] && d.receipt_ids.map(String).indexOf(id) >= 0; });
+        if (Array.isArray(d.est_done) && d.est_done.length === s.estDone.length) s.estDone = d.est_done.map(Boolean);
+        if (d.flat) s.flat = String(d.flat);
+        s.description = d.desc || s.description; s.notes = d.notes || s.notes; s.reason = d.reason || s.reason;
+        (Array.isArray(d.skips) ? d.skips : []).forEach(function (x) { if (x && (x.side === 'before' || x.side === 'after')) s.skips[x.side] = { side: x.side, reason: x.reason, note: x.note }; });
+        var got = truckLoad(truckKey(vendorId(), wo.ID));
+        if (got.ok && !got.items.length && (r2(d.truck) > 0 || d.truck_desc)) truckSave(truckKey(vendorId(), wo.ID), [{ desc: String(d.truck_desc || ''), amount: r2(d.truck) }]);   // truck stock lives on the phone; bring it over
+        else if (!got.ok) s.truckManual = { desc: String(d.truck_desc || ''), amount: String(d.truck || '') };
+        s.draftMsg = T('Your saved draft is filled in. It has not been sent.'); draw();
+      }).catch(function (e) { s.draftTried = false; s.draftBad = true; s.draftMsg = (e && e.message) || T('Your saved draft could not be read.'); draw(); });
+    }
+    function draftHtml() {
+      if (editing || !E('RCBillDraft')) return '';
+      return (s.draftMsg ? '<div class="' + (s.draftBad ? 'vi-red' : 'vi-ok') + '" role="status"><div>' + esc(s.draftMsg) + '</div>' + (s.draftBad && wo.bill_draft_at && !s.draftTried ? '<div class="vi-btns">' + btn(T('Try again'), 'draftretry', 'secondary') + '</div>' : '') + '</div>' : '') +
+        '<div class="vi-btns">' + btn(s.draftBusy ? T('Saving…') : T('Save draft'), 'draft', 'secondary', s.draftBusy ? ' disabled' : '') + '</div>';
+    }
+    function saveDraft() {
+      var D = E('RCBillDraft'); if (!D || editing || s.draftBusy) return;
+      var tr = truck();
+      s.draftBusy = true; s.draftMsg = ''; draw();
+      D.save(wo.ID, vendorId(), { type: s.type, flat: s.type === 'flat' ? s.flat : '', truck: tr.amount ? String(tr.amount) : '', truck_desc: tr.desc, desc: s.description, notes: s.notes, reason: s.reason,
+        visits: s.pickedVisits.length ? s.pickedVisits : ['none'], receipt_ids: s.pickedReceipts.length ? s.pickedReceipts : ['none'], est_done: s.estDone, skips: ['before', 'after'].map(function (k) { return s.skips[k]; }).filter(Boolean) }).then(function (r) {
+        s.draftBusy = false;
+        if (!r) { s.draftBad = true; s.draftMsg = T('Not saved: the newer draft was kept. Close this window and open it again to see it.'); draw(); return; }
+        wo.bill_draft_at = r.saved_at; s.draftTried = true; s.draftBad = false; s.draftMsg = '✓ ' + T('Draft saved. It has NOT been sent. Come back to it on any phone or computer.');
+        var mark = E('billDraftMark'); if (typeof mark === 'function') mark(wo.ID, r.saved_at);
+        draw();
+      }).catch(function (e) { s.draftBusy = false; s.draftBad = true; s.draftMsg = (e && e.message) || T('The draft was NOT saved. Keep this screen open and try again.'); draw(); });
+    }
+    // What still stops this invoice from being sent (step 1's list). A draft may be written before these are done; sending may not.
+    function notReady() { var ps = photoState(); return !isDone() || openChecklist() > 0 || !!ps.loading || (ps.missing || []).length > 0; }
     function loadPhotos() {
       call('GET', '/attachments?wo_id=' + encodeURIComponent(wo.ID)).then(function (items) {
         if (!Array.isArray(items)) throw new Error('unreadable');
@@ -748,8 +788,11 @@ var VendorInvoice = (function () {
         (skipped ? '<div class="vi-box">' + skipped + '</div>' : '') +
         (ps.bothSkipped ? '<div class="vi-warn">' + esc(T('Both photos skipped. Brett will review this invoice before it is paid.')) + '</div>' : '') +
         (s.photoCheckFailed ? '<div class="vi-warn">' + esc(T('Your photos could not be checked. Brett will see that on the invoice.')) + '</div>' : '') +
-        '<div class="vi-btns">' + btn(T('Next'), 'next', 'primary', lines.length ? ' disabled' : '') + btn(T('Close'), 'close', 'ghost') + '</div>';
+        '<div class="vi-btns">' + btn(T('Next'), 'next', 'primary', lines.length ? ' disabled' : '') + (lines.length && !editing ? btn(T('Write a draft for now'), 'writedraft', 'secondary') : '') + btn(T('Close'), 'close', 'ghost') + '</div>' +
+        (s.draftMsg ? draftHtml() : '');
       bind(body, {
+        draft: saveDraft, draftretry: openDraft,
+        writedraft: function () { s.step = 2; s.msg = ''; draw(); },
         next: function () { if (!lines.length) { s.step = 2; s.msg = ''; draw(); } },
         close: function () { sh.close(); },
         complete: function (b) { markComplete(b); },
@@ -809,10 +852,11 @@ var VendorInvoice = (function () {
           ok = !undone.length && parseFloat(s.flat) > 0;
         }
       }
-      html += '<div class="vi-btns">' + btn(T('Back'), 'back', 'ghost') + btn(T('Next'), 'next', 'primary', ok ? '' : ' disabled') + '</div>';
+      html += '<div class="vi-btns">' + btn(T('Back'), 'back', 'ghost') + btn(T('Next'), 'next', 'primary', ok ? '' : ' disabled') + '</div>' + draftHtml();
       body.innerHTML = html;
       var fl = q(body, '[data-f="flat"]'); if (fl) fl.onchange = function () { s.flat = fl.value; draw(); };
       bind(body, {
+        draft: function () { if (fl) s.flat = fl.value; saveDraft(); }, draftretry: openDraft,
         type: function (b) { s.type = b.getAttribute('data-type'); draw(); },
         visit: function (b) { toggle(s.pickedVisits, b.getAttribute('data-id')); draw(); },
         estdone: function (b) { var i = +b.getAttribute('data-i'); s.estDone[i] = !s.estDone[i]; if (fl) s.flat = fl.value; draw(); },
@@ -843,7 +887,7 @@ var VendorInvoice = (function () {
       if (noPic.length) html += '<div class="vi-red" role="alert"><div>✗ ' + esc(T('Upload the receipt picture for a receipt you paid yourself, or untick it.')) + '</div></div>';
       var waiting = pendingAll().filter(function (p) { return String(p.wo_id) === String(wo.ID); }).length;
       if (waiting) html += '<div class="vi-warn">' + esc(tf('{n} receipt photos are still uploading. Wait for them, or send without them.', { n: waiting })) + '</div>';
-      html += '<div class="vi-btns">' + btn(T('Back'), 'back', 'ghost') + btn(T('Next'), 'next', 'primary', noPic.length ? ' disabled' : '') + '</div>';
+      html += '<div class="vi-btns">' + btn(T('Back'), 'back', 'ghost') + btn(T('Next'), 'next', 'primary', noPic.length ? ' disabled' : '') + '</div>' + draftHtml();
       body.innerHTML = html;
       var slotR = q(body, '[data-slot="rc"]'), slotT = q(body, '[data-slot="truck"]');
       var refresh = function (ev) {   // a receipt added here: reload the list and tick the new one
@@ -860,6 +904,7 @@ var VendorInvoice = (function () {
       if (slotT) renderTruckStock(slotT, wo, {});
       var saveManual = function () { if (!tr.device) { s.truckManual.desc = val(body, 'tmd'); s.truckManual.amount = val(body, 'tma'); } };
       bind(body, {
+        draft: function () { saveManual(); saveDraft(); }, draftretry: openDraft,
         rcpt: function (b) { saveManual(); toggle(s.pickedReceipts, b.getAttribute('data-id')); draw(); },
         back: function () { saveManual(); s.step = 2; draw(); },
         next: function () { saveManual(); if (!noPic.length) { s.step = 4; draw(); } }
@@ -894,13 +939,14 @@ var VendorInvoice = (function () {
       html += '<label for="vi-desc">' + esc(T('What you did (the customer reads this)')) + '</label><textarea id="vi-desc" data-f="desc">' + esc(s.description) + '</textarea>' +
         '<label for="vi-notes">' + esc(T('Private note for Ridge Co (optional)')) + '</label><textarea id="vi-notes" data-f="notes">' + esc(s.notes) + '</textarea>' +
         '<div class="vi-btns">' + btn(T('Back'), 'back', 'ghost') + '</div>' +
-        '<button type="button" class="rc-btn rc-btn--primary rc-btn--big" data-vi="send" style="margin-top:8px"' + (s.sending ? ' disabled aria-busy="true"' : '') + '>' + esc(s.sending ? T('Sending…') : (editing ? T('Send the changed invoice') : T('Send invoice'))) + '</button>';
+        '<button type="button" class="rc-btn rc-btn--primary rc-btn--big" data-vi="send" style="margin-top:8px"' + (s.sending ? ' disabled aria-busy="true"' : '') + '>' + esc(s.sending ? T('Sending…') : (editing ? T('Send the changed invoice') : T('Send invoice'))) + '</button>' + draftHtml();
       body.innerHTML = html;
       var grab = function () { s.description = val(body, 'desc'); s.notes = val(body, 'notes'); var r = q(body, '[data-f="reason"]'); if (r) s.reason = r.value; };
       bind(body, {
         back: function () { grab(); s.step = 3; s.serverMissing = null; s.msg = ''; draw(); },
         lower: function () { grab(); s.flat = String(r2(tt.ceiling - c.reimburse - c.truck)); draw(); },
-        send: function (b) { grab(); send(b, tt); }
+        draft: function () { grab(); saveDraft(); }, draftretry: openDraft,
+        send: function (b) { grab(); if (!editing && notReady()) { s.step = 1; s.msg = ''; saveDraft(); return; } send(b, tt); }   // not ready: keep the work, show what is missing
       });
     }
     function send(b, tt) {
@@ -920,11 +966,12 @@ var VendorInvoice = (function () {
         s.sending = false;
         if (res && res.success) {
           if (tr.device && !editing) truckSave(truckKey(vendorId(), wo.ID), []);
+          wo.bill_draft_at = '';   // the Worker retires the draft with the sent invoice
           s.result = res; changed('bill', wo, opts); changed('visits', wo, opts); changed('receipts', wo, opts); draw(); return;
         }
         if (res && Array.isArray(res.missing) && res.missing.length) s.serverMissing = res.missing;
         else s.msg = serverMsg(res, 'Not sent. Try again.');
-        draw();
+        draw(); saveDraft();
       }).catch(function () { s.sending = false; s.msg = T('Not sent. Check your signal and try again.'); draw(); });
     }
     function drawResult() {
