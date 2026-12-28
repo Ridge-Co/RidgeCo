@@ -691,7 +691,7 @@ const _hubWorkerCore = {
         if (path === '/wo-audit')               return await getWOAudit(env, url, callerRole);
         if (path === '/wo/helpers')             return await woHelpersGet(env, url);   // ADMIN-ONLY (not in ROLE_SCOPES): Dec 18 2026 helper vendors
         if (path === '/wo/bid-group')           return await woBidGroupGet(env, url);
-        if (path === '/tenant-by-pin')          return await tenantByPin(env, url);
+        if (path === '/tenant-by-pin')          return await tenantByPin(env, url, pinCallerIp(request));
         if (path === '/demo/slots')             return await demoListSlots(env);   // admin only (in no role scope)
         if (path === '/demo/test-status')       return await demoTestStatus(env, callerRole, callerSessionId, callerDemoSlot);   // demo owner / demo tenant sessions only (the handler refuses anything else)
         if (path === '/portal-access')          return await portalAccessList(env, url);
