@@ -46105,6 +46105,7 @@ async function ensureReceiptDuplicateAuditTabs(env) {
   }
   await ensureColumns(env, 'QB_Invoice_Line_Cache', QB_INV_CACHE_HEADERS);
   await ensureColumns(env, 'Receipt_Duplicate_Audit', RECEIPT_AUDIT_HEADERS);
+  _seen.add(_rk);
 }
 
 // PURE — one raw QuickBooks Invoice object (as returned by GET invoice/{id}) into flat cache
