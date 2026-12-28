@@ -1248,6 +1248,7 @@ const _hubWorkerCore = {
         if (path === '/wishlist/delete')          return await updateRow(env, 'Wishlist', body.id, { Active: 'FALSE' });
         if (path === '/wishlist/status')          return await setWishlistStatus(env, body);
         if (path === '/config/set')               return await setConfigKey(env, body);
+        if (path === '/config/flush')             return await configFlush(env);   // queue #419: admin only (in no PUBLIC_PATHS / ROLE_SCOPES list)
         // Narrow, single-purpose alternative to /config/set (Sep 24 2026, Queue #14/#10 opt-in
         // build): /config/set requires the full WORKER_SECRET, which no session or UI ever
         // solicits (see CLAUDE.md's security note), so there was previously NO way for Brett to
