@@ -46093,6 +46093,8 @@ const RECEIPT_AUDIT_HEADERS = ['ID', 'Receipt_ID', 'WO_ID', 'Store', 'Receipt_Da
 const RECEIPT_AUDIT_STATUSES = ['pending', 'real_duplicate', 'not_duplicate'];
 
 async function ensureReceiptDuplicateAuditTabs(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureReceiptDuplicateAuditTabs|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   const need = [];
