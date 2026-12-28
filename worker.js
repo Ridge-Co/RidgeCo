@@ -11375,7 +11375,7 @@ async function woTriageSet(env, body) {
 }
 // POST /wo/triage-preview {text, trade} (ADMIN ONLY): shows what the rules would say. Writes nothing.
 async function woTriagePreview(env, body) {
-  const cfg = await fetchConfig(env), kw = triageParseKeywords(triageCfgGet(cfg, 'Triage_Keywords'));
+  const cfg = await fetchConfig(env, { cached: true }), kw = triageParseKeywords(triageCfgGet(cfg, 'Triage_Keywords'));
   const r = triageByRules(body && body.text, body && body.trade, new Date(), (kw && !kw.error) ? kw : null);
   return json({ success: true, ...r, due_in_hours: triageSla(cfg, env)[r.tier], enabled: triageEnabled(cfg), keywords_error: kw && kw.error ? kw.error : '' });
 }
