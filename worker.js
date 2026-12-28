@@ -60373,7 +60373,7 @@ async function assetOutlook(env, url, now) {
     if (!isMissingTabError(e)) throw e;
     assets = []; [props, units] = await fetchTabs(env, ['Properties', 'Units']);
   }
-  const cfg = await fetchConfig(env);
+  const cfg = await fetchConfig(env, { cached: true });
   const life = assetLifeTable(cfg[ASSET_LIFE_CONFIG_KEY]);
   const warnings = [];
   if (life.bad.length) {
