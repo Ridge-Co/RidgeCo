@@ -208,8 +208,38 @@ var HubInvoiceV2 = (function () {
         var est = vi.newestApproved(p.estimates, p.woId); p.lines = vi.estimateLines(est); p.estTotal = vi.estimateTotal(est); p.hasEst = !!est;
         p.estDone = p.lines.map(function () { return false; }); p.flat = est ? String(p.estTotal) : '';
         p.type = p.type || (p.free.length ? 'hourly' : (est ? 'flat' : 'hourly'));
-        drawPanel(k);
+        drawPanel(k); openDraft(k, false);
       }).catch(function (e) { host.innerHTML = '<div style="color:#b42318;font-size:13px">Could not load the vendor\'s Job Log: ' + esc((e && e.message) || 'no connection') + ' <button type="button" class="btn small" data-hv="reload">Retry</button></div>'; host.onclick = function (ev) { if (ev.target.getAttribute('data-hv') === 'reload') loadPanel(k); }; });
+  }
+  // Drafts (Dec 28 2026): the same Bill_Drafts store as the plain form (rc-bill-draft.js). A refused save keeps a draft too.
+  function red(m) { return '<span style="color:#b42318;font-weight:700">' + esc(m) + '</span>'; }
+  function openDraft(k, force) {
+    var p = panels[k], D = G('RCBillDraft'), find = G('hubDraftFor'), m = D && typeof find === 'function' ? find(p.woId, p.vendorId) : null;
+    if (!m || (!force && p.draftAt === m.at)) return;
+    p.draftAt = m.at;
+    D.load(p.woId, p.vendorId).then(function (r) {
+      if (panels[k] !== p || !r.draft) return;
+      var d = r.draft, keep = function (list, want) { return Array.isArray(want) ? list.filter(function (id) { return want.map(String).indexOf(id) >= 0; }) : list; };
+      p.type = d.type === 'flat' ? 'flat' : 'hourly'; p.flat = d.flat || p.flat; p.truck = d.truck || ''; p.truckDesc = d.truck_desc || ''; p.desc = d.desc || p.desc; p.reason = d.reason || ''; p.notes = d.notes || '';
+      p.visits = keep(p.free.map(function (x) { return String(x.id); }), d.visits); p.receipts = keep(p.avail.map(function (x) { return String(x.ID); }), d.receipt_ids);
+      if (Array.isArray(d.est_done) && d.est_done.length === p.lines.length) p.estDone = d.est_done.map(Boolean);
+      p.msg = '<span style="color:#1d4ed8">Your draft from ' + esc(D.when(r.saved_at)) + ' is filled in. Check it, then save.</span>'; drawPanel(k);
+    }).catch(function (e) { p.draftAt = ''; p.msg = red((e && e.message) || 'Your saved draft could not be read.'); drawPanel(k); });
+  }
+  function reloadDraft(k, force) {
+    var form = typeof document !== 'undefined' ? document.getElementById('hubbill-form-' + k) : null;
+    if (!form || !form.classList.contains('hubv2-on') || !panels[k] || !panels[k].entries) return false;
+    openDraft(k, force); return true;
+  }
+  function saveDraft(k, why) {
+    var p = panels[k], D = G('RCBillDraft'); if (!D) return;
+    // empty lists are sent as "none ticked"
+    var d = { type: p.type, flat: p.type === 'flat' ? p.flat : '', truck: p.truck, truck_desc: p.truckDesc, desc: p.desc, reason: p.reason, notes: p.notes, visits: p.visits.length ? p.visits : ['none'], receipt_ids: p.receipts.length ? p.receipts : ['none'], est_done: p.estDone };
+    D.save(p.woId, p.vendorId, d).then(function (r) {
+      if (!r) { p.msg = (why || '') + red(' Not saved: the newer draft was kept.'); drawPanel(k); return; }
+      p.draftAt = r.saved_at; var mark = G('hubDraftMark'); if (typeof mark === 'function') mark(k, p.woId, p.vendorId, r.saved_at);
+      p.msg = (why || '') + ' <span style="color:#166534;font-weight:700">✓ Saved as a draft, ' + esc(D.when(r.saved_at)) + '. Nothing was billed and the status did not change.</span>'; drawPanel(k);
+    }).catch(function (e) { p.msg = (why || '') + ' ' + red((e && e.message) || 'The draft was NOT saved.'); drawPanel(k); });
   }
   function panelTotals(p) {
     var vi = VI(), ents = p.entries.filter(function (e) { return p.visits.indexOf(String(e.ID)) >= 0; }), rc = p.allReceipts.filter(function (x) { return p.receipts.indexOf(String(x.ID)) >= 0; });
@@ -241,6 +271,7 @@ var HubInvoiceV2 = (function () {
       (p.missing && p.missing.length ? '<div style="color:#b42318;font-weight:700;margin-top:6px">' + p.missing.map(function (m) { return '<div>✗ ' + esc(m.en || m.key) + (m.desc ? ' (' + esc(m.desc) + ')' : '') + '</div>'; }).join('') + '</div>' : '') +
       (p.msg ? '<div style="margin-top:6px">' + p.msg + '</div>' : '') +
       '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn" data-hv="save" style="flex:1 1 160px;min-height:44px;background:#1d4ed8;color:#fff">Save this invoice</button>' +
+      '<button type="button" class="btn secondary" data-hv="draft" style="flex:1 1 160px;min-height:44px">Save draft, finish later</button>' +
       (p.missing && p.missing.length ? '<button type="button" class="btn" data-hv="anyway" style="flex:1 1 160px;min-height:44px;background:#b45309;color:#fff">Save anyway</button>' : '') + '</div></div>';
     host.innerHTML = h;
     var grab = function () { ['flat', 'truck', 'truckdesc', 'desc', 'reason'].forEach(function (f) { var e = host.querySelector('[data-hv="' + f + '"]'); if (e) p[{ truckdesc: 'truckDesc' }[f] || f] = e.value; }); };
@@ -249,6 +280,7 @@ var HubInvoiceV2 = (function () {
       if (a === 'type') { grab(); p.type = t.getAttribute('data-type'); p.desc = ''; drawPanel(k); }
       else if (a === 'visit' || a === 'rc') { grab(); var list = a === 'visit' ? p.visits : p.receipts, id = t.getAttribute('data-id'), i = list.indexOf(id); if (i >= 0) list.splice(i, 1); else list.push(id); if (a === 'visit') p.desc = ''; drawPanel(k); }
       else if (a === 'est') { grab(); p.estDone[+t.getAttribute('data-i')] = t.checked; drawPanel(k); }
+      else if (a === 'draft') { grab(); t.disabled = true; t.textContent = 'Saving draft…'; saveDraft(k); }
       else if (a === 'save' || a === 'anyway') { grab(); save(k, a === 'anyway', t); }
     };
     host.onchange = function (ev) { var a = ev.target && ev.target.getAttribute('data-hv'); if (a === 'flat' || a === 'truck') { grab(); drawPanel(k); } };
@@ -263,14 +295,14 @@ var HubInvoiceV2 = (function () {
     api('POST', '/vendor-bill/add', body).then(function (res) {
       if (res && res.success) {
         p.missing = null; p.msg = '<span style="color:#166534;font-weight:700">Saved as invoice ' + esc(res.id) + ' (' + esc(money(res.total)) + ').' + (res.duplicate ? ' It was already saved.' : '') + '</span>';
-        toast('Vendor invoice saved', 'success'); p.desc = ''; p.reason = ''; p.truck = ''; p.truckDesc = ''; loadPanel(k);
+        toast('Vendor invoice saved', 'success'); { var mark = G('hubDraftMark'); if (typeof mark === 'function') mark(k, p.woId, p.vendorId, ''); } p.desc = ''; p.reason = ''; p.truck = ''; p.truckDesc = ''; loadPanel(k);
         return;
       }
       p.missing = res && Array.isArray(res.missing) ? res.missing : null;
       p.msg = '<span style="color:#b42318;font-weight:700">Not saved: ' + esc((res && res.error) || 'no answer') + '</span>';
-      drawPanel(k);
+      drawPanel(k); saveDraft(k, p.msg);
     }).catch(function (e) { p.msg = '<span style="color:#b42318;font-weight:700">Not saved: ' + esc((e && e.message) || 'no connection') + '</span>'; drawPanel(k); });
   }
 
-  return { mountWO: mountWO, mountList: mountList, mountBillPanel: mountBillPanel, panelShown: panelShown, reviewCardHtml: reviewCardHtml, reviewResultHtml: reviewResultHtml, waitingReasons: waitingReasons, skipsOf: skipsOf, billPickable: billPickable, isWaiting: isWaiting, listed: listed, needsV2: needsV2 };
+  return { mountWO: mountWO, mountList: mountList, mountBillPanel: mountBillPanel, panelShown: panelShown, reloadDraft: reloadDraft, reviewCardHtml: reviewCardHtml, reviewResultHtml: reviewResultHtml, waitingReasons: waitingReasons, skipsOf: skipsOf, billPickable: billPickable, isWaiting: isWaiting, listed: listed, needsV2: needsV2 };
 })();

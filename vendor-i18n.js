@@ -9,6 +9,25 @@
 // later (cards, modals, toasts). alert/confirm/prompt are translated too. Only exact dictionary
 // matches are touched, so work-order text, names and addresses are never altered.
 var ES_EXTRA = {
+// ── Invoice drafts (Dec 28 2026). Not checked by a native speaker. ──
+"Save draft": "Guardar borrador",
+"Write a draft for now": "Escribir un borrador por ahora",
+"Invoice draft, not sent": "Borrador de factura, no enviado",
+"📝 Finish my invoice draft": "📝 Terminar mi borrador de factura",
+"Opening your saved draft…": "Abriendo su borrador guardado…",
+"Your saved draft is filled in. It has not been sent.": "Su borrador guardado ya está en el formulario. No se ha enviado.",
+"Your saved draft could not be read.": "No se pudo leer su borrador guardado.",
+"Replace what you just typed with your saved draft?": "¿Reemplazar lo que acaba de escribir con su borrador guardado?",
+"There is nothing to save yet.": "Todavía no hay nada que guardar.",
+"Not saved: the newer draft was kept. Close this window and open it again to see it.": "No se guardó: se conservó el borrador más nuevo. Cierre esta ventana y ábrala de nuevo para verlo.",
+"Draft saved. It has NOT been sent. Come back to it on any phone or computer.": "Borrador guardado. NO se ha enviado. Puede terminarlo en cualquier teléfono o computadora.",
+"The draft was NOT saved. Keep this screen open and try again.": "El borrador NO se guardó. Deje esta pantalla abierta e intente de nuevo.",
+"The draft was not deleted. Try again.": "El borrador no se eliminó. Intente de nuevo.",
+"A newer draft of this invoice was saved on another device": "Se guardó un borrador más nuevo de esta factura en otro dispositivo",
+"Replace it with what is on this screen?": "¿Reemplazarlo con lo que está en esta pantalla?",
+"Replace the newer draft?": "¿Reemplazar el borrador más nuevo?",
+"Replace it": "Reemplazarlo",
+"Uploaded": "Subido",
 // ── Helper vendors on a work order (Dec 18 2026). Not checked by a native speaker. ──
 "Helper": "Ayudante",
 "You are a helper on this job. Log your own hours, photos, receipts and invoice here. Brett or the main vendor handles the status and schedule.": "Usted es ayudante en este trabajo. Registre aquí sus propias horas, fotos, recibos de compra y factura. Brett o el contratista principal manejan el estado y el horario.",
