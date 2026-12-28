@@ -3345,8 +3345,8 @@ async function ownerByPin(env, url, ip) {
     if (!enteredName) return null;
     const user = ownerUsers.find(u => u.PIN && u.PIN.toLowerCase() === p.toLowerCase() && u.Active !== 'FALSE');
     if (user) {
-      const uFirst = (user.First_Name||'').toLowerCase();
-      if (uFirst !== enteredName && !uFirst.startsWith(enteredName)) return null;
+      _m.pin_matched = true;   // queue #391
+      if (!pinNameMatches(user.First_Name, enteredName)) return null;
       _m.login = { tab: 'Owner_Users', id: user.ID, row: user };
       const owner = owners.find(o => o.ID === user.Owner_ID);
       return json({
