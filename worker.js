@@ -51570,6 +51570,7 @@ async function ensureInspTabs(env) {
   for (const [tab, headers] of Object.entries(INSP_TABS)) {
     await ensureColumns(env, tab, headers);
   }
+  _seen.add(_rk);
 }
 
 // ── Customers (a "customer" here is a whole inspection line — the new PM rental
