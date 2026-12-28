@@ -112,6 +112,7 @@
   .table-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 }
 </style>
+<script src="rc-voice.js" data-auto="off"></script>
 </head>
 <body>
 <!-- RC-NAV: shared back-to-Hub + tools jump bar (Aug 20, 2026) -->
@@ -953,13 +954,11 @@ function toggleDictate(){
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if(!SR){ setStatus('ingest-status','Voice dictation is not supported in this browser — type instead.','warn'); return; }
   if(dictating){ recognizer && recognizer.stop(); return; }
-  recognizer=new SR(); recognizer.lang='en-US'; recognizer.interimResults=true; recognizer.continuous=true;
-  var base=document.getElementById('note-text').value;
-  recognizer.onresult=function(ev){ var txt=''; for(var i=ev.resultIndex;i<ev.results.length;i++){ txt+=ev.results[i][0].transcript; } document.getElementById('note-text').value=(base?base+' ':'')+txt; };
-  recognizer.onend=function(){ dictating=false; document.getElementById('mic-btn').textContent='🎤 Dictate'; base=document.getElementById('note-text').value; };
-  recognizer.onerror=function(e){ setStatus('ingest-status','Mic error: '+e.error,'err'); };
-  recognizer.start(); dictating=true; document.getElementById('mic-btn').textContent='⏹ Stop';
-  setStatus('ingest-status','Listening… speak your notes, then Stop.','info');
+  // Dec 28 2026: rc-voice.js keeps every phrase; this page's own copy kept only the last one after a pause.
+  recognizer=RCVoice.start(document.getElementById('note-text'),{
+    onState:function(on){ dictating=on; document.getElementById('mic-btn').textContent=on?'⏹ Stop':'🎤 Dictate'; if(!on) setStatus('ingest-status','Stopped. Check the notes, then add them.','info'); },
+    onError:function(msg){ setStatus('ingest-status','⚠ '+msg,'err'); } });
+  if(recognizer) setStatus('ingest-status','Listening… speak your notes, then Stop.','info');
 }
 function uploadHandwriting(input){
   var f=input.files[0]; if(!f) return;
