@@ -47532,6 +47532,7 @@ async function ensureFeeCreditTab(env) {
   const titles = (meta.sheets || []).map(x => x.properties && x.properties.title).filter(Boolean);
   if (!titles.includes(FEE_CREDIT_TAB)) await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: FEE_CREDIT_TAB } } }] });
   await ensureColumns(env, FEE_CREDIT_TAB, FEE_CREDIT_HEADERS);
+  _seen.add(_rk);
 }
 // Credit still owed to the vendor. A missing tab means none yet; ANY other read failure throws (never a quiet "no credit").
 async function feeCreditRows(env) {
