@@ -35666,7 +35666,10 @@ function scrubSecretsDeep(node, depth) {
 }
 async function scrubResponseForProdReadToken(request, env, res) {
   const tok = request.headers.get('X-Auth-Token') || '';
-  if (request.method !== 'GET' || !tok || !env.HUB_PROD_RO_TOKEN || tok !== env.HUB_PROD_RO_TOKEN || tok === env.WORKER_SECRET) return res;
+  // Queue #394: the contacts-sync token reads the same PIN-bearing lists (/tenants /owners /vendors ...), so it gets the same scrub. Both tokens are inert when unset.
+  const isRo = !!env.HUB_PROD_RO_TOKEN && tok === env.HUB_PROD_RO_TOKEN;
+  const isSync = !!env.CONTACTS_SYNC_TOKEN && tok === env.CONTACTS_SYNC_TOKEN;
+  if (request.method !== 'GET' || !tok || !(isRo || isSync) || tok === env.WORKER_SECRET) return res;
   if (!/json/i.test(res.headers.get('Content-Type') || '')) return res;
   try {
     const data = JSON.parse(await res.clone().text());
