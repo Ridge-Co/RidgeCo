@@ -43,7 +43,7 @@ const S = {
   telemetry: grabConst(wsrc, "const TELEMETRY_TAB") + '\n' + grabConst(wsrc, 'const TELEMETRY_COLS') + '\nlet _telemetryTabReady = false;\n' + grab(wsrc, 'async function logTelemetry('),
   nonShare: grabConst(wsrc, 'const NON_SHARE_FILE_TYPES'),
   block: grabRange(wsrc, 'const WO_DUP_ALLOWED_STATUSES', 'async function assignVendor('),
-  assign: grab(wsrc, 'async function assignVendor('), updateStatus: grab(wsrc, 'async function updateStatus('),
+  assign: grab(wsrc, 'async function assignVendor('), updateStatus: grab(wsrc, 'async function updateStatus(') + '\n' + grab(wsrc, 'function adminCompleteTextWanted(') + '\n' + grab(wsrc, 'function woAnywaySet('),
   addonLive: grab(wsrc, 'function addonLiveChildren(') + '\n' + grab(wsrc, 'function addonLiveChildrenMessage('),
   isTenantCurrent: grab(wsrc, 'function isTenantCurrent('), currentTenant: grab(wsrc, 'function currentTenantForDispatch('), tenantsFor: grab(wsrc, 'function tenantsForDispatch('),
   isBackground: grab(wsrc, 'function isBackgroundWO('), isNotifiable: grab(wsrc, 'function isTenantNotifiable('),
