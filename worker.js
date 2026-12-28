@@ -3499,7 +3499,7 @@ async function vendorUpdateContact(env, body) {
   });
 }
 
-async function vendorByPin(env, url) {
+async function vendorByPin(env, url, ip) {
   const pin  = url.searchParams.get('pin')  || '';
   const name = (url.searchParams.get('name') || '').trim().toLowerCase();
   if (!name) return json({ error: 'Name is required', name_required: true }, 400);
