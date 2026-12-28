@@ -3258,6 +3258,7 @@ async function tenantByPin(env, url, ip) {
     const tenants = await fetchTab(env, 'Tenants');
     const tenant = tenants.find(t => t.PIN && t.PIN.toLowerCase() === p.toLowerCase() && t.Active !== 'FALSE');
     if (!tenant) return null;
+    _m.pin_matched = true;   // queue #391: a real account has this PIN, so a wrong name counts against the PIN as well as the address
     if (tenant.Move_Out_Date) {
       const moveOut = new Date(tenant.Move_Out_Date + 'T23:59:59');
       if (moveOut < new Date()) return null;
