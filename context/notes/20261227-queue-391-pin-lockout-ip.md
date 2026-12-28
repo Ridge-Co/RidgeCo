@@ -15,7 +15,9 @@
 5. If `PIN_Lockout` cannot be read, the sign-in is refused with 503 "Sign-in is busy right now" (P0 report kept) instead of being let through.
 
 **Targets:** `worker.js` `checkPinLockout`, `recordPinFailure`, `pinLookup`, `pinNameMatches`, `pinCallerIp`, `tenantByPin`, `ownerByPin`, `vendorByPin`, the three router lines; `vendor.html` (busy message in English and Spanish).
-**Tests:** new `test/pin-lockout-ip.test.mjs` (37 checks, real router over a fake Sheets); `test/auth-session-pin-failure-reports.test.mjs` assertion changed on purpose (fail closed).
+**Tests:** new `test/pin-lockout-ip.test.mjs` (37 checks, real router over a fake Sheets); `test/auth-session-pin-failure-reports.test.mjs` assertion changed on purpose (fail closed). Fixture-only updates: `test/_demo-world.mjs`, `test/demo-hub-screen.test.mjs`, `test/demo-slots.test.mjs` gained an empty `PIN_Lockout` tab (their fake Sheets had none, which used to be let through and is now a 503).
+**Missing tab:** a Sheet with no `PIN_Lockout` tab now refuses portal sign-in (503 busy) instead of letting it through. The live Sheet has the tab; a brand-new or staging Sheet without it would show "busy" until the tab exists (the first wrong PIN also needs it to count).
+**Vendor page:** the Worker's 503 carries `error_es`; vendor.html shows both (no English literal in the page, so `test/vendor-spanish.test.mjs` stays green).
 
 ## Pre-build gate
 Shapes: `endpoint` `role` `write` `external` (no job, no message, no money).
