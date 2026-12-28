@@ -3,7 +3,7 @@
  "head_ref": "feat/invoice-drafts",
  "base_ref": "main",
  "base_sha": "484f149bab7f8d37c0278dec1a169737a54a7eec",
- "head_sha": "0e280047623bd9f2b16ea96e49877728b672ce1a",
+ "head_sha": "2317f2407cf280ad6ae0626c5f90aee00848b6cf",
  "merge_base": "484f149bab7f8d37c0278dec1a169737a54a7eec",
  "files": [
   {
@@ -955,6 +955,14 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
+   "number": 848,
+   "head_sha": "4c1c3f1f5e40ccec49c29741cc804a7d05ab093e",
+   "conflicted_files": [],
+   "conflicted_with_main": [],
+   "result": "clean",
+   "caused_by_this_pr": []
+  },
+  {
    "number": 843,
    "head_sha": "af57c33b5cab33cf7acefb3da7d4df6a8d5b06af",
    "conflicted_files": [],
@@ -1016,5 +1024,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-28T21:28:10.789Z"
+ "built_at": "2026-12-28T23:40:47.845Z"
 }
