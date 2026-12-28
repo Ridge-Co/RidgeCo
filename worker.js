@@ -29165,6 +29165,7 @@ async function aiCreditWriteKeys(env, kv) {
   }
   if (updates.length) await sheetsRequest(env, 'POST', '/values:batchUpdate', { valueInputOption: 'RAW', data: updates });
   if (appends.length) await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: appends });
+  if (typeof configChanged === 'function') await configChanged(env);
   const back = await schedReadConfigRows(env, true);
   const bad = Object.keys(kv).filter(k => schedCell(back, k) !== String(kv[k]));
   return bad.length ? { ok: false, error: 'the Config write did not land for: ' + bad.join(', ') } : { ok: true };
