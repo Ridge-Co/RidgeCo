@@ -2174,8 +2174,14 @@ function ownerOptionsHtml(selectedId, firstOptionHtml) {
 var assignWOId = null;
 
 // ── Numeric address sort ───────────────────────────────────────────
+// Opens the Work Orders page on ONE work order. Every filter left over from the last visit is cleared first and the status filter is
+// set to All (Dec 28 2026: the page kept "open" plus the old property or vendor, so an invoiced job from Who To Pay never showed up).
 function goToWorkOrder(woId) {
   navigateTo('workorders');
+  clearWOFilters();
+  var wo = safeArray(state.workorders).find(function(w) { return String(w.ID) === String(woId); });
+  var status = document.getElementById('wo-filter');
+  if (status) status.value = (wo && wo.Voided === 'TRUE') ? 'voided' : 'all';
   var search = document.getElementById('wo-search');
   if (search) { search.value = String(woId); renderWOPage(); search.scrollIntoView({block:'center'}); }
 }
