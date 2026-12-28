@@ -1857,7 +1857,7 @@ window.addEventListener('pageshow', function(e){
     <div id="newwo-safety-fields" style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px">
       <label id="safety-silent-row" style="display:flex;align-items:center;gap:10px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text);min-height:44px;background:#f6f1e3;border:1px solid var(--warn);border-radius:6px;padding:8px 10px">
         <input type="checkbox" id="safety-silent" style="width:auto;padding:0;font-size:16px" onchange="newWoSilentChanged()">
-        <div><div style="font-size:13px;font-weight:600">Silent work order</div><div style="color:var(--muted);font-size:12px">Job is already done. Nobody is told: no texts or emails to the tenant, owner or vendor, now or later. Messages you type yourself and the QuickBooks invoice still go out.</div></div>
+        <div><div style="font-size:13px;font-weight:600">Silent work order</div><div style="color:var(--muted);font-size:12px">Job is already done. Nobody is told: no texts or emails to the tenant, owner or vendor, now or later. When you mark it Complete you can still tick someone to tell. Messages you type yourself and the QuickBooks invoice still go out.</div></div>
       </label>
       <label class="msg-choice" style="margin-top:0"><input type="checkbox" id="safety-mute-vendor"><span>Never message the vendor about this job<small>No assignment text or email, and no reminders. The tenant and owner are not affected.</small></span></label>
       <label class="msg-choice" style="margin-top:0"><input type="checkbox" id="safety-mute-owner"><span>Never message the owner about this job<small>Estimates and invoices you send still go out.</small></span></label>
@@ -3990,6 +3990,9 @@ function statusWithPopup(payload) {
     var go = function(skip){ return api('POST','/status',Object.assign({}, payload, { notify_skip: skip||[] })); };
     if (!res || res.error) { return new Promise(function(resolve){ notifyPopShow([], (res && res.error) || 'no answer from the server.', function(skip){ resolve(go(skip)); }, 'CHANGE STATUS'); }); }
     if (!safeArray(res.items).length) return go([]);
+    if (res.silent) return new Promise(function(resolve){   // Dec 28 2026 (Brett): a Silent job asks too, with nobody ticked. "texting the owner that the job is complete might still be relevant"
+      notifyPopShow(res.items, '', function(skip, ticked){ resolve(api('POST','/status',Object.assign({}, payload, { notify_anyway: ticked }))); }, 'CHANGE STATUS', true);
+    });
     return new Promise(function(resolve){ notifyPopShow(res.items, '', function(skip){ resolve(go(skip)); }, 'CHANGE STATUS + SEND TICKED'); });
   });
 }
@@ -4655,15 +4658,18 @@ function notifyPopGo() {
   if (_npop.busy) return;
   var skip = _npop.items.filter(function(it){ var c = document.getElementById('npop-' + it.id); return c && !c.checked; }).map(function(it){ return it.id; });
   var go = _npop.onGo; notifyPopCancel(); closeModal('modal-notify-pop');
-  if (go) go(skip);
+  if (go) go(skip, _npop.items.map(function(it){ return it.id; }).filter(function(id){ return skip.indexOf(id) < 0; }));
 }
-function notifyPopShow(items, errMsg, onGo, goText) {
+// silent = a Silent job: nothing is ticked, so going ahead tells nobody unless Brett ticks them.
+function notifyPopShow(items, errMsg, onGo, goText, silent) {
+  document.getElementById('notify-pop-title').textContent = silent ? 'SILENT JOB: TELL ANYONE?' : 'THESE MESSAGES WILL GO OUT';
+  document.getElementById('notify-pop-intro').textContent = silent ? 'Nobody is told about this job. Tick anyone you do want to tell about this change, or just go ahead.' : 'Everything is ticked. Untick any message you do not want sent, then go ahead.';
   _npop.items = items || []; _npop.busy = false; _npop.onGo = onGo || submitNewWOGo;
   var list = document.getElementById('notify-pop-list'), err = document.getElementById('notify-pop-error'), go = document.getElementById('notify-pop-go');
   list.innerHTML = _npop.items.map(function(it){
     return '<label style="display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;cursor:pointer;text-transform:none;letter-spacing:0;color:var(--text)">' +
-      '<input type="checkbox" id="npop-' + esc(it.id) + '" checked style="width:22px;height:22px;flex:none;margin-top:2px">' +
-      '<div style="min-width:0"><div style="font-size:13px;font-weight:600">' + esc(it.recipient_type) + ': ' + esc(it.name || '') + ' <span style="font-weight:normal;color:var(--muted)">(' + esc(it.channel) + ', ' + esc(it.when) + ')</span></div>' +
+      '<input type="checkbox" id="npop-' + esc(it.id) + '"' + (silent ? '' : ' checked') + ' style="width:22px;height:22px;flex:none;margin-top:2px">' +
+      '<div style="min-width:0"><div style="font-size:13px;font-weight:600">' + esc(it.recipient_type) + ': ' + esc(it.name || '') + ' <span style="font-weight:normal;color:var(--muted)">(' + esc(it.channel) + (it.when ? ', ' + esc(it.when) : '') + ')</span></div>' +
       '<div style="font-size:12px;color:var(--muted);line-height:1.45;word-break:break-word">' + esc(it.text) + '</div></div></label>';
   }).join('');
   if (errMsg) { err.style.display = ''; err.textContent = 'Could not work out which messages this would send: ' + errMsg + ' Going ahead may send the usual messages.'; go.textContent = 'GO AHEAD ANYWAY'; }
@@ -10525,7 +10531,7 @@ function hubBillShowNeeds(k, woId, missing) {
 }
 
 function hubBillMarkComplete(k, woId) {
-  api('POST', '/status', { wo_id: woId, status: 'Complete', updated_by: 'Admin', updated_by_role: 'admin' }).then(function(res) {
+  statusWithPopup({ wo_id: woId, status: 'Complete', updated_by: 'Admin', updated_by_role: 'admin' }).then(function(res) {
     if (res && (res.success || res.id)) {
       toast('Marked complete. Check the list, then save the bill.', 'success');
       loadAll().then(function() { hubBillSubmit(k, woId); });
