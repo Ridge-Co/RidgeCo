@@ -1602,9 +1602,16 @@ export class ReadMeterStore {
     if (now - this.lastPrune < 60000) return;
     this.lastPrune = now;
     const dead = [];
+    // Dec 28 2026: the 'f:' markers live 8 days (one per Worker instance, so thousands), and listing them all on every prune used up Cloudflare's free
+    // daily rows-read limit (Dec 26: every Durable Object failed until the 00:00 UTC reset). The slow sweep now runs once per METER_SWEEP_GAP_MS. Its time is
+    // STORED, because this object is unloaded when idle and an in-memory time would start over on each wake.
+    const swept = await this.state.storage.get('meta:swept');
+    if (typeof swept !== 'number' || now - swept >= METER_SWEEP_GAP_MS || swept > now) {
     const oldest = new Date(now - METER_DAILY_KEEP_DAYS * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     for (const [k, v] of await this.state.storage.list({ prefix: 'd:' })) { if (!v || typeof v.date !== 'string' || v.date < oldest) dead.push(k); }
     for (const [k, v] of await this.state.storage.list({ prefix: 'f:' })) { if (!v || typeof v.seen !== 'number' || now - v.seen > METER_DAILY_KEEP_DAYS * 86400000) dead.push(k); }
+    await this.state.storage.put('meta:swept', now);
+    }
     for (const [k, v] of await this.state.storage.list({ prefix: 'i:' })) if (!v || typeof v.t !== 'number' || now - v.t > METER_STORE_TTL_S * 1000) dead.push(k);
     for (let i = 0; i < dead.length; i += 128) await this.state.storage.delete(dead.slice(i, i + 128));
   }
