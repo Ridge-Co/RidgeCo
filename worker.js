@@ -3359,7 +3359,12 @@ async function ownerByPin(env, url, ip) {
     }
     const owner = owners.find(o => o.PIN && o.PIN.toLowerCase() === p.toLowerCase() && o.Active !== 'FALSE');
     if (!owner) return null;
-    if (demoTrue(owner.Is_Demo)) { const _f = String(owner.First_Name || '').toLowerCase(); if (_f !== enteredName && !_f.startsWith(enteredName)) return null; }   // demo owners log in with first name + PIN like tenants do
+    _m.pin_matched = true;   // queue #391: a real owner has this PIN
+    // Queue #391: every main owner signs in with PIN + first name (before, only demo owners did). The name is First_Name, or the first word of Company when First_Name is blank.
+    // An owner with neither is let in on the PIN alone and reported (P2) so Brett fills the name in; never silent.
+    const _ownerLoginName = String(owner.First_Name || '').trim() || String(owner.Company || '').trim().split(/\s+/)[0] || '';
+    if (_ownerLoginName) { if (!pinNameMatches(_ownerLoginName, enteredName)) return null; }
+    else await softFail(env, 'ownerByPin:noName', `Owner ${owner.ID} has no first name or company`, { severity: 'P2', ref: String(owner.ID || ''), source: 'read', context: `Owner ${owner.ID} has no first name or company, so the sign-in name check was skipped for them. Fill in the owner's First_Name so the check can run.` });
     { const _dg = await demoLoginGate(env, 'Owners', owner); if (_dg) return _dg; }   // demo login: refuses after the 10 days, starts the clock on the first login
     _m.login = { tab: 'Owners', id: owner.ID, row: owner };
     return json({
