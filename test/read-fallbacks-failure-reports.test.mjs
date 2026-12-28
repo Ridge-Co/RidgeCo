@@ -19,9 +19,9 @@ has(/softFail\(env, 'receiptsImageCheck:Receipt_Recon_Queue', e, \{ severity: 'P
 has(/softFail\(env, 'arReportSetOptIn:AR_Report_OptIn', e, \{ severity: 'P1', source: 'read', ref: ownerId[^\n]*\.then\(\(\) => \[\]\)/, 'AR opt-in: an unreadable opt-in tab is P1 (a second row could be added), still []');
 
 console.log('fetchConfig fallbacks say why they are spare');
-const cfgLines = src.split('\n').filter(l => /fetchConfig\(env\)\.catch\(\(\) => \(\{\}\)\);/.test(l));
+const cfgLines = src.split('\n').filter(l => /fetchConfig\(env(?:, \{ cached: true \})?\)\.catch\(\(\) => \(\{\}\)\);/.test(l));
 ok(cfgLines.length === 3 && cfgLines.every(l => /silent-ok: fetchConfig never throws/.test(l)), 'all 3 spare fetchConfig catches carry a silent-ok reason (' + cfgLines.length + ')');
-has(/async function fetchConfig\(env\) \{\n  try \{/, 'fetchConfig itself still swallows its own errors, so the spare catch cannot fire');
+has(/async function fetchConfig\(env, opts\) \{\n  try \{/, 'fetchConfig itself still swallows its own errors, so the spare catch cannot fire');
 
 console.log('Runs of the real helpers');
 const grab = (kw, name) => { const i = src.indexOf(kw + ' ' + name + '('); let d = 0, j = src.indexOf('{', i); for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
