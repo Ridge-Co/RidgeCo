@@ -27686,10 +27686,10 @@ async function schedRunNext(env, ctx, opts) {
   return { status: 200, body: done };
 }
 
-async function schedRunHandler(env, ctx, body) {
+async function schedRunHandler(env, ctx, body, recheckToken) {
   body = body || {};
   const only = Array.isArray(body.only) ? body.only : (typeof body.only === 'string' && body.only ? [body.only] : []);
-  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule });
+  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule, recheckToken });
   return json(r.body, r.status);
 }
 async function schedStatusHandler(env) {
