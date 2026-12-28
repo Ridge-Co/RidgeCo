@@ -83,7 +83,7 @@ const noBill = grab(hsrc, 'function invNoBillHtml(');
 t('the no-bill message says materials + your time can still be invoiced (a bill is only for owing a vendor)',
   /invoice the customer for materials and your logged time/.test(noBill) &&
   /a vendor bill is only needed when you actually owe a vendor/.test(noBill));
-t('offers the logged hours as a bill when there are any', /hubBillUseLoggedTime/.test(noBill));
+t('offers the logged hours as a bill when there are any', /invHoursBillBtn/.test(noBill) && /hubBillUseLoggedTime/.test(grab(hsrc, 'function invHoursBillBtn(')));
 t('offers hand entry as well — not every bill comes from logged time',
   /hubBillOpen/.test(noBill));
 t('only offers either where the bill panel actually exists',

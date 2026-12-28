@@ -18,7 +18,7 @@ function harness({ smsThrows = false } = {}) {
   const deps = {
     json: (o, s) => ({ body: o, status: s || 200 }),
     fetchTabs: async () => [[{ ID: 'E1', WO_ID: 'WO-1', Version: '1', Status: 'Pending', Vendor_ID: '3', Active: 'TRUE' }], [{ ID: 'WO-1' }]],
-    addonEstimateActionBlock: () => '',
+    addonEstimateActionBlock: () => '', WOStatus: { inSet: () => false },
     findWO: (rows, id) => rows.find(r => r.ID === id),
     sheetsRequest: async (env, method, path, body) => { if (method === 'GET') return { values: [['ID', 'Status', 'Approved_By', 'Approved_Date', 'Approval_Note'], ['E1', 'Pending']] }; calls.writes.push(body); return {}; },
     setApprovalStage: async (env, a) => { calls.stage.push(a); },
