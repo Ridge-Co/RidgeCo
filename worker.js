@@ -5243,7 +5243,7 @@ async function receiptAccuracyCtx(env, cfgIn, opts) {
   opts = opts || {};
   const ctx = { units: [], myCards: [], custCards: [], labels: {}, vendorInvoiceNames: RECEIPT_VENDOR_INVOICE_NAMES_DEFAULT, errors: [] };
   let cfg = cfgIn;
-  if (!cfg) { try { cfg = await fetchConfig(env); } catch (e) { cfg = {}; ctx.errors.push('Config: ' + schedErrText(e)); } }
+  if (!cfg) { try { cfg = await fetchConfig(env, { cached: true }); } catch (e) { cfg = {}; ctx.errors.push('Config: ' + schedErrText(e)); } }
   ctx.myCards = receiptCardListFromCfg(cfg.receipt_my_cards);
   ctx.custCards = String(env.RECEIPT_CUSTOMER_CARDS || cfg.receipt_customer_cards || '').split(',').map(s => s.replace(/\D/g, '').slice(-4)).filter(Boolean);
   ctx.labels = receiptCardLabelsFromCfg(cfg.receipt_card_labels, env);
