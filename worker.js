@@ -49263,6 +49263,8 @@ const DELIVERY_HEADERS = ['ID','Order_Number','Store','Item_Type','New_Make_Mode
   'Calendar_Event_ID','Calendar_Status'];
 
 async function ensureDeliveryTab(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureDeliveryTab|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   if (!titles.includes('Deliveries')) {
