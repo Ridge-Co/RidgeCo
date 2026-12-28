@@ -1569,6 +1569,12 @@ export class ReadMeterStore {
         const all = Array.from((await st.list({ prefix: 'i:' + tag + ':' })).values()).filter(r => r && r.id !== exclude && r.t >= since).sort((a, b) => b.t - a.t);
         return new Response(JSON.stringify({ in_store: all.length, truncated: Math.max(0, all.length - limit), instances: all.slice(0, limit) }), { headers: { 'content-type': 'application/json' } });
       }
+      // Queue #419: the shared "settings changed" number. Lives in its OWN instance of this class (idFromName 'config-v1'), never in the meter's.
+      if (url.pathname === '/config-epoch' && (request.method === 'GET' || request.method === 'POST')) {
+        let e = Number(await st.get('config_epoch')) || 0;
+        if (request.method === 'POST') { e = Math.max(now, e + 1); await st.put('config_epoch', e); }
+        return new Response(JSON.stringify({ epoch: e }), { headers: { 'content-type': 'application/json' } });
+      }
       return new Response('not found', { status: 404 });
     } catch (e) { return new Response('store error: ' + String((e && e.message) || e).slice(0, 200), { status: 500 }); }
   }
