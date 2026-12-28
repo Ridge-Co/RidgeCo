@@ -51559,6 +51559,8 @@ const INSP_DOW = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 // no manual sheet-ops step, no separate service-account share needed (same RidgeCo
 // Main sheet, already shared with the maintenance-hub-498819 runtime SA).
 async function ensureInspTabs(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureInspTabs|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   const need = Object.keys(INSP_TABS).filter(t => !titles.includes(t));
