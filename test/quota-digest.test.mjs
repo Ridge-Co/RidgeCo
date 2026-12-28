@@ -10,7 +10,7 @@ function grab(src, sig) {
   for (; i < src.length; i++) { if (src[i] === '{') d++; else if (src[i] === '}') { d--; if (!d) break; } }
   return src.slice(st, i + 1);
 }
-const consts = 'const METER_STORE_TTL_S = 2 * 60 * 60; const METER_DAILY_KEEP_DAYS = 8; const METER_DAILY_BUSY_READS = 40;';
+const consts = 'const METER_STORE_TTL_S = 2 * 60 * 60; const METER_DAILY_KEEP_DAYS = 8; const METER_DAILY_BUSY_READS = 40; const METER_SWEEP_GAP_MS = 6 * 60 * 60 * 1000;';
 const api = new Function('console', 'Response', 'URL', 'reportFailure', consts + '\n' + grab(W, 'export class ReadMeterStore').replace('export class', 'class') + '\n' + grab(W, 'function __digestSrcLabel') + '\n' + grab(W, 'function quotaDigestLine') + '\nreturn { ReadMeterStore, __digestSrcLabel, quotaDigestLine };')(console, Response, URL, async () => ({ ok: true }));
 function fakeStorage() {
   const m = new Map();
