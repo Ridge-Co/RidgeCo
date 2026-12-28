@@ -1602,9 +1602,16 @@ export class ReadMeterStore {
     if (now - this.lastPrune < 60000) return;
     this.lastPrune = now;
     const dead = [];
+    // Dec 28 2026: the 'f:' markers live 8 days (one per Worker instance, so thousands), and listing them all on every prune used up Cloudflare's free
+    // daily rows-read limit (Dec 26: every Durable Object failed until the 00:00 UTC reset). The slow sweep now runs once per METER_SWEEP_GAP_MS. Its time is
+    // STORED, because this object is unloaded when idle and an in-memory time would start over on each wake.
+    const swept = await this.state.storage.get('meta:swept');
+    if (typeof swept !== 'number' || now - swept >= METER_SWEEP_GAP_MS || swept > now) {
     const oldest = new Date(now - METER_DAILY_KEEP_DAYS * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     for (const [k, v] of await this.state.storage.list({ prefix: 'd:' })) { if (!v || typeof v.date !== 'string' || v.date < oldest) dead.push(k); }
     for (const [k, v] of await this.state.storage.list({ prefix: 'f:' })) { if (!v || typeof v.seen !== 'number' || now - v.seen > METER_DAILY_KEEP_DAYS * 86400000) dead.push(k); }
+    await this.state.storage.put('meta:swept', now);
+    }
     for (const [k, v] of await this.state.storage.list({ prefix: 'i:' })) if (!v || typeof v.t !== 'number' || now - v.t > METER_STORE_TTL_S * 1000) dead.push(k);
     for (let i = 0; i < dead.length; i += 128) await this.state.storage.delete(dead.slice(i, i + 128));
   }
@@ -1767,9 +1774,13 @@ export class ActivityBuffer {
         const seq = ((await st.get('meta:seq')) || 0) + 1;
         await st.put('meta:seq', seq);
         await st.put('r:' + String(seq).padStart(12, '0'), row);
-        const keys = Array.from((await st.list({ prefix: 'r:', limit: ACTIVITY_BUFFER_CAP + 50 })).keys());
-        if (keys.length > ACTIVITY_BUFFER_CAP) {                       // over the cap: drop the oldest and count it, the flush reports the number
-          const drop = keys.slice(0, keys.length - ACTIVITY_BUFFER_CAP);
+        // Dec 28 2026: read ONE row, not the whole buffer, on every push (rows read are limited per day on the free plan). Rows are numbered and are
+        // flushed oldest first, so newest number minus oldest number is the most that can be waiting.
+        const first = Array.from((await st.list({ prefix: 'r:', limit: 1 })).keys())[0];
+        const waiting = first ? seq - Number(first.slice(2)) + 1 : 0;
+        if (waiting > ACTIVITY_BUFFER_CAP) {                       // over the cap: drop the oldest and count it, the flush reports the number
+          const floor = 'r:' + String(seq - ACTIVITY_BUFFER_CAP).padStart(12, '0');
+          const drop = Array.from((await st.list({ prefix: 'r:', limit: Math.min(100, waiting - ACTIVITY_BUFFER_CAP) })).keys()).filter(k => k <= floor);
           await st.delete(drop);
           await st.put('meta:dropped', ((await st.get('meta:dropped')) || 0) + drop.length);
         }
@@ -39720,6 +39731,7 @@ const METER_ALARM_GAP_MS = 10 * 60 * 1000;
 const METER_PERSIST_MIN = 60;               // minutes of history each instance saves
 const METER_PERSIST_GAP_MS = 60 * 1000;     // save at most this often per instance
 const METER_STORE_TTL_S = 2 * 60 * 60;      // a saved instance record disappears after 2h
+const METER_SWEEP_GAP_MS = 6 * 60 * 60 * 1000;   // Dec 28 2026: the daily tallies and instance markers are swept at most this often (each sweep reads every one of them)
 const METER_DAILY_KEEP_DAYS = 8;            // queue #233: per-day tallies live this long, then the store drops them
 const METER_DAILY_BUSY_READS = 40;          // a minute with this many reads (or any refusal from Google) is 'busy' (same level as the per-minute alarm)
 const METER_MAX_REMOTE = 30;                // most other instances read per view (bounds the size/CPU of one view; truncation is reported)
