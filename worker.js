@@ -40628,6 +40628,7 @@ async function setAlertFlags(env, body) {
   for (const row of appends) {
     await sheetsRequest(env, 'POST', '/values/Config:append?valueInputOption=RAW', { values: [row] });
   }
+  if (typeof configChanged === 'function') await configChanged(env);
   return json({ success: true, updated: updates });
 }
 
