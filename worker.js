@@ -3507,8 +3507,9 @@ async function vendorByPin(env, url, ip) {
     const vendors = await fetchTab(env, 'Vendors');
     const vendor = vendors.find(v => v.PIN && v.PIN.toLowerCase() === p.toLowerCase() && v.Active !== 'FALSE');
     if (!vendor) return null;
+    _m.pin_matched = true;   // queue #391
     const loginName = ((vendor.First_Name||'').trim() || (vendor.Name||'').split(' ')[0]).toLowerCase();
-    if (loginName !== name && !loginName.startsWith(name)) return null;
+    if (!pinNameMatches(loginName, name)) return null;
     _m.login = { tab: 'Vendors', id: vendor.ID, row: vendor };
     return json({ ...vendorSessionFields(vendor), token: await makeSessionToken({ role: 'vendor', id: vendor.ID }, env.WORKER_SECRET) });
   });
