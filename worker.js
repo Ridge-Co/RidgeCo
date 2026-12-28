@@ -40590,6 +40590,7 @@ async function setConfigKey(env, body) {
       values: [[key, value||'']],
     });
   }
+  if (typeof configChanged === 'function') await configChanged(env, key);   // typeof: tests slice this function out of module scope
   return json({ success: true });
 }
 
