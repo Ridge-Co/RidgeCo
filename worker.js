@@ -40438,7 +40438,7 @@ async function geminiContext(env, url) {
   if (!env.GEMINI_CONTEXT_TOKEN || tok !== env.GEMINI_CONTEXT_TOKEN) {
     return new Response('Not found', { status: 404 });
   }
-  const config = await fetchConfig(env);
+  const config = await fetchConfig(env, { cached: true });
   const content = config.Gemini_Context_Snapshot || 'No snapshot has been published yet.';
   return new Response(content, {
     headers: { ...CORS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
