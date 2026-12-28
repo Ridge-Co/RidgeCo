@@ -2282,7 +2282,7 @@ function buildAddressAliases(address) {
 
 // ── PIN LOCKOUT ──────────────────────────────────────────────
 
-async function checkPinLockout(env, pin) {
+async function checkPinLockout(env, pin, extraKeys) {
   try {
     const data = await sheetsRequest(env, 'GET', `/values/PIN_Lockout`);
     const rows = data.values || [];
@@ -2290,37 +2290,79 @@ async function checkPinLockout(env, pin) {
     const [headers, ...dataRows] = rows;
     const iP = headers.indexOf('PIN'), iF = headers.indexOf('Fail_Count'), iL = headers.indexOf('Locked_Until');
     const row = dataRows.find(r => (r[iP]||'').toLowerCase() === pin.toLowerCase());
-    if (!row) return { locked: false, fail_count: 0 };
-    const failCount = parseInt(row[iF]||'0');
-    const lockedUntil = row[iL] ? new Date(row[iL]) : null;
-    if (lockedUntil && lockedUntil > new Date())
-      return { locked: true, minutes_remaining: Math.ceil((lockedUntil - Date.now()) / 60000), fail_count: failCount };
+    const failCount = row ? parseInt(row[iF]||'0') : 0;
+    // Queue #391: the PIN's own row AND each extra key row (the caller's 'ip:<address>' row) can hold the lock.
+    let minutes = 0;
+    for (const k of [pin].concat(extraKeys || [])) {
+      const kr = dataRows.find(r => (r[iP]||'').toLowerCase() === String(k).toLowerCase());
+      const lu = kr && kr[iL] ? new Date(kr[iL]) : null;
+      if (lu && lu > new Date()) minutes = Math.max(minutes, Math.ceil((lu - Date.now()) / 60000));
+    }
+    if (minutes) return { locked: true, minutes_remaining: minutes, fail_count: failCount };
     return { locked: false, fail_count: failCount };
-  } catch(e) { await softFail(env, 'checkPinLockout', e, { severity: 'P0', ref: '', source: 'read', context: 'the PIN lockout sheet could not be read, so this sign-in was let through without a lockout check' }); return { locked: false, fail_count: 0 }; }
+  } catch(e) { await softFail(env, 'checkPinLockout', e, { severity: 'P0', ref: '', source: 'read', context: 'the PIN lockout sheet could not be read, so this sign-in was refused (busy message) instead of being let through unchecked' }); return { locked: false, fail_count: 0, unavailable: true }; }
 }
 
-async function recordPinFailure(env, pin) {
+// Queue #391: a stored 'ip:' Fail_Count cell reads "<count>@<window start, ISO>" ("3@2026-12-28T03:10:00.000Z"). parseInt of the cell still gives the count.
+// A window older than PIN_IP_WINDOW_MIN, or a lock that already ended, starts the count over, so one shared address (a phone carrier, an office) is not
+// locked by typos spread over days. A cell with no "@" (nothing writes one) counts as a fresh window.
+function pinIpCount(cell, now) {
+  const m = /^(\d+)@(.+)$/.exec(String(cell || ''));
+  if (!m) return { count: 0, start: now };
+  const start = Date.parse(m[2]);
+  if (!(start > 0) || now - start > PIN_IP_WINDOW_MIN * 60000) return { count: 0, start: now };
+  return { count: parseInt(m[1]), start };
+}
+
+// opts (queue #391): { ip, pinMatched }. The per-PIN row counts only when the PIN belongs to a real account (pinMatched true) or the caller passes no opts
+// (the share-link lock); the 'ip:<address>' row counts every failure with its own limit. One read, one batchUpdate, at most one append.
+async function recordPinFailure(env, pin, opts) {
   try {
+    const o = opts || null;
+    const ip = o && o.ip ? String(o.ip).trim().toLowerCase() : '';
+    const countPin = !o || o.pinMatched !== false;
     const data = await sheetsRequest(env, 'GET', `/values/PIN_Lockout`);
     const rows = data.values || [];
     const headers = rows.length ? rows[0] : ['PIN','Fail_Count','Locked_Until'];
     const dataRows = rows.slice(1);
     const iP = headers.indexOf('PIN'), iF = headers.indexOf('Fail_Count'), iL = headers.indexOf('Locked_Until');
-    const rowIndex = dataRows.findIndex(r => (r[iP]||'').toLowerCase() === pin.toLowerCase());
-    const existing = rowIndex >= 0 ? parseInt(dataRows[rowIndex][iF]||'0') : 0;
-    const newCount = existing + 1;
-    const lockedUntil = newCount >= PIN_MAX_ATTEMPTS ? new Date(Date.now() + PIN_LOCKOUT_MIN * 60000).toISOString() : '';
-    if (rowIndex >= 0) {
-      const sr = rowIndex + 2;
-      await sheetsRequest(env, 'POST', `/values:batchUpdate`, { valueInputOption: 'RAW', data: [
-        { range: `PIN_Lockout!${col(iF)}${sr}`, values: [[String(newCount)]] },
-        { range: `PIN_Lockout!${col(iL)}${sr}`, values: [[lockedUntil]] },
-      ]});
-    } else {
-      const newRow = headers.map(h => ({ PIN: pin, Fail_Count: String(newCount), Locked_Until: lockedUntil }[h] || ''));
-      await sheetsRequest(env, 'POST', `/values/PIN_Lockout:append?valueInputOption=RAW`, { values: [newRow] });
+    const now = Date.now();
+    const updates = [], appends = [];
+    const out = { fail_count: 0, locked: false, pin_counted: countPin, ip_count: 0, ip_locked: false, ip_tracked: !!ip };
+    if (countPin) {
+      const rowIndex = dataRows.findIndex(r => (r[iP]||'').toLowerCase() === pin.toLowerCase());
+      const existing = rowIndex >= 0 ? parseInt(dataRows[rowIndex][iF]||'0') : 0;
+      const newCount = existing + 1;
+      const lockedUntil = newCount >= PIN_MAX_ATTEMPTS ? new Date(now + PIN_LOCKOUT_MIN * 60000).toISOString() : '';
+      if (rowIndex >= 0) {
+        const sr = rowIndex + 2;
+        updates.push({ range: `PIN_Lockout!${col(iF)}${sr}`, values: [[String(newCount)]] }, { range: `PIN_Lockout!${col(iL)}${sr}`, values: [[lockedUntil]] });
+      } else {
+        appends.push(headers.map(h => ({ PIN: pin, Fail_Count: String(newCount), Locked_Until: lockedUntil }[h] || '')));
+      }
+      out.fail_count = newCount; out.locked = newCount >= PIN_MAX_ATTEMPTS;
     }
-    return { fail_count: newCount, locked: newCount >= PIN_MAX_ATTEMPTS };
+    if (ip) {
+      const key = 'ip:' + ip;
+      const rowIndex = dataRows.findIndex(r => (r[iP]||'').toLowerCase() === key);
+      const prev = rowIndex >= 0 ? dataRows[rowIndex] : null;
+      const lockEnded = !!(prev && prev[iL] && new Date(prev[iL]) <= new Date(now));   // the 15 minutes are over: start counting again
+      const st = prev && !lockEnded ? pinIpCount(prev[iF], now) : { count: 0, start: now };
+      const newCount = st.count + 1;
+      const lockedUntil = newCount >= PIN_IP_MAX_ATTEMPTS ? new Date(now + PIN_IP_LOCKOUT_MIN * 60000).toISOString() : '';
+      const cell = newCount + '@' + new Date(st.start).toISOString();
+      if (rowIndex >= 0) {
+        const sr = rowIndex + 2;
+        updates.push({ range: `PIN_Lockout!${col(iF)}${sr}`, values: [[cell]] }, { range: `PIN_Lockout!${col(iL)}${sr}`, values: [[lockedUntil]] });
+      } else {
+        appends.push(headers.map(h => ({ PIN: key, Fail_Count: cell, Locked_Until: lockedUntil }[h] || '')));
+      }
+      out.ip_count = newCount; out.ip_locked = newCount >= PIN_IP_MAX_ATTEMPTS;
+      if (out.ip_locked) out.locked = true;
+    }
+    if (updates.length) await sheetsRequest(env, 'POST', `/values:batchUpdate`, { valueInputOption: 'RAW', data: updates });
+    if (appends.length) await sheetsRequest(env, 'POST', `/values/PIN_Lockout:append?valueInputOption=RAW`, { values: appends });
+    return out;
   } catch(e) { await softFail(env, 'recordPinFailure', e, { severity: 'P0', ref: '', source: 'write', context: 'a wrong PIN could not be counted toward the lockout, so repeated guesses are not being limited' }); return { fail_count: 0, locked: false }; }
 }
 
