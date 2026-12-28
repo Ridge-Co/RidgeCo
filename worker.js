@@ -1774,9 +1774,13 @@ export class ActivityBuffer {
         const seq = ((await st.get('meta:seq')) || 0) + 1;
         await st.put('meta:seq', seq);
         await st.put('r:' + String(seq).padStart(12, '0'), row);
-        const keys = Array.from((await st.list({ prefix: 'r:', limit: ACTIVITY_BUFFER_CAP + 50 })).keys());
-        if (keys.length > ACTIVITY_BUFFER_CAP) {                       // over the cap: drop the oldest and count it, the flush reports the number
-          const drop = keys.slice(0, keys.length - ACTIVITY_BUFFER_CAP);
+        // Dec 28 2026: read ONE row, not the whole buffer, on every push (rows read are limited per day on the free plan). Rows are numbered and are
+        // flushed oldest first, so newest number minus oldest number is the most that can be waiting.
+        const first = Array.from((await st.list({ prefix: 'r:', limit: 1 })).keys())[0];
+        const waiting = first ? seq - Number(first.slice(2)) + 1 : 0;
+        if (waiting > ACTIVITY_BUFFER_CAP) {                       // over the cap: drop the oldest and count it, the flush reports the number
+          const floor = 'r:' + String(seq - ACTIVITY_BUFFER_CAP).padStart(12, '0');
+          const drop = Array.from((await st.list({ prefix: 'r:', limit: Math.min(100, waiting - ACTIVITY_BUFFER_CAP) })).keys()).filter(k => k <= floor);
           await st.delete(drop);
           await st.put('meta:dropped', ((await st.get('meta:dropped')) || 0) + drop.length);
         }
