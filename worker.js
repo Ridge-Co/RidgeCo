@@ -51169,6 +51169,8 @@ async function trashDefaultItem(env, token) {
 // staging sheets, so this provisions each environment on first write — no
 // sheet-op round trip, no cross-account sharing to remember.
 async function ensureTrashTabs(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureTrashTabs|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   const need = [];
