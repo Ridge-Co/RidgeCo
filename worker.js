@@ -3101,7 +3101,7 @@ async function stampPinSend(env, type, id, verdict) {
 // GET /portal-access — every active tenant / vendor / owner / owner sub-user with welcome + link&PIN + login state,
 // worst follow-up first. Thresholds: Config PORTAL_FOLLOWUP_AMBER_DAYS (14) / PORTAL_FOLLOWUP_RED_DAYS (30).
 async function portalAccessList(env, url) {
-  const cfg = await fetchConfig(env);
+  const cfg = await fetchConfig(env, { cached: true });
   const opt = { amberDays: parseInt(cfg.PORTAL_FOLLOWUP_AMBER_DAYS, 10) || 14, redDays: parseInt(cfg.PORTAL_FOLLOWUP_RED_DAYS, 10) || 30 };
   const [tenants0, vendors, owners0, ownerUsers] = await fetchTabs(env, ['Tenants', 'Vendors', 'Owners', 'Owner_Users']);
   const tenants = demoHide(tenants0), owners = demoHide(owners0);   // demo prospects are never on the follow-up list
