@@ -51183,6 +51183,7 @@ async function ensureTrashTabs(env) {
   await ensureColumns(env, 'Trash_Properties', TRASH_PROP_HEADERS);
   await ensureColumns(env, 'Trash_Visits', TRASH_VISIT_HEADERS);
   await ensureColumns(env, 'Trash_Skips', TRASH_SKIP_HEADERS);
+  _seen.add(_rk);
 }
 
 // PURE — was inlined twice (trashWeek + trashUnbilled); one predicate, one place to get it
