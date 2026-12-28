@@ -3,7 +3,7 @@
  "head_ref": "fix/read-meter-prune-rows",
  "base_ref": "main",
  "base_sha": "50c0e0edce9e743cf503381afafb52e03c4be95a",
- "head_sha": "8a4c15b65a6593082fd9b767feb86ddb7cf276fc",
+ "head_sha": "b11cd2054e1b4c2c32d8949c3455be0203de3a33",
  "merge_base": "50c0e0edce9e743cf503381afafb52e03c4be95a",
  "files": [
   {
@@ -15,6 +15,12 @@
   {
    "path": "test/do-rows-read.test.mjs",
    "status": "A",
+   "level": "file",
+   "note": "not an indexed code file (compared at file level)"
+  },
+  {
+   "path": "test/queue-v2.test.mjs",
+   "status": "M",
    "level": "file",
    "note": "not an indexed code file (compared at file level)"
   },
@@ -72,8 +78,8 @@
  "conflicts_with_main": [],
  "trial_merges": [
   {
-   "number": 838,
-   "head_sha": "d758cf6f53c303881b51c8578d070de03f4e0457",
+   "number": 840,
+   "head_sha": "f9f58c8d37fb082c09e2723cef9041a242e5dec7",
    "conflicted_files": [],
    "conflicted_with_main": [],
    "result": "clean",
@@ -113,5 +119,5 @@
   }
  ],
  "skipped_prs": [],
- "built_at": "2026-12-28T19:06:02.875Z"
+ "built_at": "2026-12-28T19:09:39.140Z"
 }
