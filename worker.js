@@ -3247,7 +3247,6 @@ function pinNameMatches(stored, entered) {
 // The caller's address as Cloudflare saw it ('' when absent: then no 'ip:' row is used, same as before queue #391).
 function pinCallerIp(request) { return String((request && request.headers && request.headers.get('CF-Connecting-IP')) || '').trim(); }
 
-
 // ── PIN LOOKUPS ──────────────────────────────────────────────
 
 async function tenantByPin(env, url, ip) {
