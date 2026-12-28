@@ -34177,7 +34177,7 @@ async function w9QbQueryAll(env, token, sql, key) {
 async function w9Check(env, year) {
   const y = /^\d{4}$/.test(String(year || '')) ? String(year) : etDateString(new Date()).slice(0, 4);
   try {
-    const cfg = await fetchConfig(env);
+    const cfg = await fetchConfig(env, { cached: true });
     const threshold = w9Threshold(cfg, y);
     if (!w9Enabled(cfg)) return { ok: true, enabled: false, year: y, threshold, rows: [], over_count: 0, close_count: 0, not_linked: [], as_of: new Date().toISOString() };
     const vendors = await fetchTab(env, 'Vendors');
