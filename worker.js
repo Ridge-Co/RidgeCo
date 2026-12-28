@@ -16380,6 +16380,7 @@ async function ensureLoanLedgerTab(env) {
     await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: LOAN_LEDGER_TAB } } }] });
   }
   await ensureColumns(env, LOAN_LEDGER_TAB, LOAN_LEDGER_HEADERS);
+  _seen.add(_rk);
 }
 
 // Sum of every active entry's signed Amount for one vendor = the current balance.
