@@ -3512,7 +3512,7 @@ async function vendorByPin(env, url, ip) {
     if (!pinNameMatches(loginName, name)) return null;
     _m.login = { tab: 'Vendors', id: vendor.ID, row: vendor };
     return json({ ...vendorSessionFields(vendor), token: await makeSessionToken({ role: 'vendor', id: vendor.ID }, env.WORKER_SECRET) });
-  });
+  }, ip);
 }
 // Fields the vendor portal keeps on its session (display only; every write is re-checked server-side against the live
 // Vendors row). Shared by the PIN login and the admin "Open as vendor" view so the two can never drift apart.
