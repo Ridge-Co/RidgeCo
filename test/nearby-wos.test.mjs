@@ -85,6 +85,7 @@ const WOH = ['ID', 'Property_ID', 'Vendor_ID', 'Tenant_ID', 'Status', 'Voided', 
 const wo = (ID, Property_ID, o = {}) => Object.assign({ ID, Property_ID, Vendor_ID: 'V1', Status: 'Assigned', Trade: 'Plumbing', Description: 'job ' + ID }, o);
 const PH = ['ID', 'Address', 'City', 'Location_Cluster', 'Location_Overlap', 'Lat', 'Lng', 'Active'];
 const setup = (props, wos, cfg = []) => {
+  skew += 6 * 60000;   // the radius setting is remembered for up to 5 minutes (queue #419); each world starts after that
   tab('Properties', PH, props); tab('Work_Orders', WOH, wos);
   tab('Tenants', ['ID', 'Property_ID', 'Active', 'First_Name', 'Last_Name', 'Phone'], []);
   tab('Vendors', ['ID', 'Name', 'Phone', 'Active'], [{ ID: 'V1', Name: 'Vee One', Active: 'TRUE' }, { ID: 'V2', Name: 'Vee Two', Active: 'TRUE' }]);
