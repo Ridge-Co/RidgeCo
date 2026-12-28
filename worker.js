@@ -3263,8 +3263,7 @@ async function tenantByPin(env, url, ip) {
       const moveOut = new Date(tenant.Move_Out_Date + 'T23:59:59');
       if (moveOut < new Date()) return null;
     }
-    const tFirst = (tenant.First_Name||'').toLowerCase();
-    if (tFirst !== name && !tFirst.startsWith(name)) return null;
+    if (!pinNameMatches(tenant.First_Name, name)) return null;
     { const _dg = await demoLoginGate(env, 'Tenants', tenant); if (_dg) return _dg; }   // demo login: refuses after the 10 days, starts the clock on the first login
     _m.login = { tab: 'Tenants', id: tenant.ID, row: tenant };
     return json({
