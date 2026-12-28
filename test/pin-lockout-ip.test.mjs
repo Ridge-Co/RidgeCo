@@ -147,7 +147,7 @@ resetLockout();
 store.failLockoutRead = true;
 const tele0 = rows('Failure_Events').length;
 r = await login('tenant', 'Albert', 'ALB12345', '5.5.5.5');
-t('lockout sheet unreadable: 503 with the busy message and no token', r.status === 503 && r.json && r.json.busy === true && /busy/i.test(r.json.error) && !r.json.token, r);
+t('lockout sheet unreadable: 503 with the busy message and no token', r.status === 503 && r.json && r.json.busy === true && /busy/i.test(r.json.error) && /ocupado/.test(r.json.error_es || '') && !r.json.token, r);
 t('...and the P0 report is filed', rows('Failure_Events').slice(tele0).some(x => /checkPinLockout/.test(JSON.stringify(x)) && /P0/.test(JSON.stringify(x))), rows('Failure_Events').slice(tele0));
 store.failLockoutRead = false;
 r = await login('tenant', 'Albert', 'ALB12345', '5.5.5.5'); t('sheet readable again: signs in', r.status === 200, r);
