@@ -65,7 +65,7 @@ function loadPage(o) {
   const doc = { body, head, documentElement: makeEl('html'), visibilityState: 'visible', createElement: makeEl, addEventListener() {} };
   const state = { token: o.token === undefined ? 'tok-1' : o.token, who: o.who || '' };
   const srv = {
-    attached: new Map(), intents: new Map(), puts: 0, sessions: 0,
+    attached: new Map(), intents: new Map(), issues: new Map(), puts: 0, sessions: 0,
     intent: () => ({ status: 200, json: { ok: true, intent_id: 'I' + (srv.intents.size + 1), status: 'pending' } }),
     session: () => ({ status: 200, json: { success: true, upload_url: 'https://drive.test/put/' + (++srv.sessions), wo_folder_id: 'FOLD', wo_folder_url: 'https://d/fold', drive_name: 'std.jpg' } }),
     put: () => ({ status: 200, json: { id: 'DRV' + (++srv.puts), webViewLink: 'https://d/view' } }),
@@ -79,6 +79,12 @@ function loadPage(o) {
     const u = String(url);
     if (u.startsWith('https://drive.test/put/')) { if (srv.putFail) { const f = srv.putFail(); if (f) return resp(f); } return resp(srv.put()); }
     if (u.endsWith('/upload/intent')) { const r = srv.intentFn ? srv.intentFn(body) : srv.intent(); if (r.status === 200) srv.intents.set(body.client_row_id, r.json.intent_id); return resp(r); }
+    if (u.endsWith('/upload/issue')) {   // Phase 2 (queue #454): the lasting warning; idempotent per client_row_id like the real route
+      const r = srv.issueFn ? srv.issueFn(body) : null;
+      if (r && r.status !== 200) return resp(r);
+      if (!srv.issues.has(body.client_row_id)) srv.issues.set(body.client_row_id, 'ISS' + (srv.issues.size + 1));
+      return resp({ status: 200, json: { ok: true, already: false, issue: { id: srv.issues.get(body.client_row_id), intent_id: srv.intents.get(body.client_row_id) || 'I?' } } });
+    }
     if (u.endsWith('/create-upload-session')) return resp(srv.sessionFn ? srv.sessionFn(body) : srv.session());
     if (u.endsWith('/upload/attach')) {
       const r = srv.attachFn ? srv.attachFn(body) : null;
@@ -455,7 +461,7 @@ const files3 = () => [bytesOf('a.jpg'), bytesOf('b.jpg'), bytesOf('c.jpg')];
   const ib = P.calls[0].body, sb = P.calls.find(c => c.url.endsWith('/create-upload-session')).body, ab = P.calls.find(c => c.url.endsWith('/upload/attach')).body;
   t('default config: intent body has exactly the keys it always had', Object.keys(ib).join() === 'client_row_id,record_type,record_id,draft_id,wo_id,file_name,file_type,size,mime_type,property_id,visit_date', Object.keys(ib));
   t('default config: session body has exactly the keys it always had', Object.keys(sb).join() === 'wo_id,property,property_id,file_name,file_type,mime_type,origin', Object.keys(sb));
-  t('default config: attach body has exactly the keys it always had', Object.keys(ab).join() === 'client_row_id,intent_id,record_type,record_id,draft_id,wo_id,file_id,file_url,file_name,file_type,mime_type,size,drive_name,wo_folder_id,wo_folder_url,property_id,visit_date', Object.keys(ab));
+  t('default config: attach body has exactly the keys it always had', Object.keys(ab).join() === 'client_row_id,intent_id,record_type,record_id,draft_id,wo_id,file_id,file_url,file_name,file_type,mime_type,size,drive_name,wo_folder_id,wo_folder_url,property_id,visit_date,replaces_issue_id', Object.keys(ab));   // queue #454 added replaces_issue_id (blank unless a replacement)
   t('default config: every Worker call carries the X-Auth-Token header', P.calls.filter(c => !/drive\.test/.test(c.url)).every(c => c.token === 'tok-1'));
   const none = loadPage({ token: '' }); await none.RC.ready;
   await none.RC.enqueue([bytesOf('n.jpg')], wo()); await none.RC.pump();
@@ -472,6 +478,72 @@ const files3 = () => [bytesOf('a.jpg'), bytesOf('b.jpg'), bytesOf('c.jpg')];
   t('crew config: no X-Auth-Token header is sent', w.every(c => c.token === undefined), w.map(c => c.token));
   t('crew config: the photo went all the way up without a Hub login', P.RC.list().filter(r => r.scope === 'crew')[0].state === 'done' && P.srv.attached.size === 1, P.RC.list());
   t('crew config: a photo made by a page with another scope is left alone (it waits for its own page)', P.RC.list().filter(r => r.scope === '').every(r => r.state === 'pending') && w.length === 3, P.RC.list().map(r => [r.scope, r.state]));
+}
+
+
+// ── Phase 2 (queue #454): a terminal failure opens a lasting warning on the server ──
+{ // 1. a failed photo posts exactly one warning with the row's own fields and error; a retry that fails again does not post a second
+  const P = loadPage({ who: 'V1' }); await P.RC.ready;
+  P.srv.attachFn = () => ({ status: 400, json: { ok: false, error: 'file_type "bill" is not allowed' } });
+  await P.RC.enqueue([bytesOf('w1.jpg')], wo()); await P.RC.pump(); await settle();
+  const iss = P.calls.filter(c => c.url.endsWith('/upload/issue'));
+  const r = P.RC.list()[0];
+  t('P2 warning: one POST /upload/issue for the failed photo', iss.length === 1 && iss[0].token === 'tok-1', iss.map(c => c.url));
+  t('P2 warning: it carries the record, file name and the error text', iss[0].body.client_row_id === r.id && iss[0].body.record_type === 'wo' && iss[0].body.record_id === 'WO-1' && iss[0].body.file_name === 'w1.jpg' && /not allowed/.test(iss[0].body.error), iss[0].body);
+  t('P2 warning: the row remembers it is posted (and its id), so it is not posted twice', r.issue_posted === true && r.issue_id === 'ISS1', r);
+  await P.RC.retry(); await P.RC.pump({ force: true }); await settle();
+  t('P2 warning: Retry that fails again posts no second warning', P.calls.filter(c => c.url.endsWith('/upload/issue')).length === 1, P.calls.filter(c => c.url.endsWith('/upload/issue')).length);
+}
+{ // 2. the warning could not be posted (server down): reported once, the row stays failed, the NEXT page load posts it exactly once
+  const data = {};
+  const A = loadPage({ data, who: 'V1' }); await A.RC.ready;
+  A.srv.attachFn = () => ({ status: 400, json: { ok: false, error: 'gone wrong' } });
+  A.srv.issueFn = () => ({ status: 500, json: { ok: false, error: 'sheet down' } });
+  await A.RC.enqueue([bytesOf('w2.jpg')], wo()); await A.RC.pump(); await settle();
+  const rA = A.RC.list()[0];
+  t('P2 backfill: the warning post failed, so the row is not marked posted and the failure is reported (not silent)', rA.state === 'failed' && !rA.issue_posted && A.reports.some(x => /warning could not be opened/.test(x.where) && /sheet down/.test(x.msg)), { rA, rep: A.reports });
+  const B = loadPage({ data, who: 'V1', clock: A.now() }); await B.RC.ready; await settle();
+  const post = B.calls.filter(c => c.url.endsWith('/upload/issue'));
+  t('P2 backfill: the next load posts the missing warning for the already-failed row, once', post.length === 1 && post[0].body.client_row_id === rA.id && B.RC.list()[0].issue_posted === true, { n: post.length, row: B.RC.list()[0] });
+  const C = loadPage({ data, who: 'V1', clock: B.now() }); await C.RC.ready; await settle();
+  t('P2 backfill: a third load posts nothing more', C.calls.filter(c => c.url.endsWith('/upload/issue')).length === 0);
+}
+{ // 3. who may post: not the crew page, not another person's row, not a page with no sign-in
+  const P = loadPage({ token: '', configure: false }); await P.RC.ready;
+  P.RC.configure({ uploader: () => 'per_1', token: () => '', signin: false, scope: 'crew', paths: { intent: '/crew/c/upload/intent', session: '/crew/c/create-upload-session', attach: '/crew/c/upload/attach' }, extra: () => ({ k: 'LINK', site_id: 'site_1' }) });
+  P.srv.attachFn = () => ({ status: 400, json: { ok: false, error: 'nope' } });
+  await P.RC.enqueue([bytesOf('c.jpg')], { record_type: 'crew_visit', record_id: 'V1', file_type: 'photo', uploader_role: 'crew', uploader_id: 'per_1' }).catch(() => {});
+  await P.RC.pump({ force: true }); await settle();
+  t('P2 who: setup: the crew photo really did fail', P.RC.list().some(r => r.scope === 'crew' && r.state === 'failed'), P.RC.list().map(r => [r.scope, r.state]));
+  t('P2 who: the crew page (custom paths, no sign-in) never posts a warning', P.calls.filter(c => c.url.endsWith('/upload/issue')).length === 0);
+  const Q = loadPage({ who: 'V2' }); await Q.RC.ready;
+  Q.srv.attachFn = () => ({ status: 400, json: { ok: false, error: 'nope' } });
+  await Q.RC.enqueue([bytesOf('x.jpg')], wo({ uploader_id: 'V1' })); await Q.RC.pump(); await settle();
+  t('P2 who: a row made by another vendor on a shared phone is not posted by this vendor\'s session', Q.calls.filter(c => c.url.endsWith('/upload/issue')).length === 0);
+}
+{ // 4. a replacement carries the warning id on its attach
+  const P = loadPage({ who: 'V1' }); await P.RC.ready;
+  await P.RC.enqueue([bytesOf('rep.jpg')], wo({ replaces_issue_id: 'ISS7' })); await P.RC.pump(); await settle();
+  const ab = P.calls.find(c => c.url.endsWith('/upload/attach')).body;
+  t('P2 replace: the attach for a replacement names the warning it replaces', ab.replaces_issue_id === 'ISS7' && P.RC.list()[0].state === 'done', ab);
+  const P2 = loadPage({ who: 'V1' }); await P2.RC.ready;
+  await P2.RC.enqueue([bytesOf('norep.jpg')], wo()); await P2.RC.pump(); await settle();
+  t('P2 replace: an ordinary photo sends a blank replaces_issue_id', P2.calls.find(c => c.url.endsWith('/upload/attach')).body.replaces_issue_id === '', P2.calls.find(c => c.url.endsWith('/upload/attach')).body);
+}
+{ // 5. reconcile / dismiss: only failed rows whose warning was posted and is no longer open are dropped from the phone
+  const P = loadPage({ who: 'V1' }); await P.RC.ready;
+  P.srv.attachFn = (b) => (/keep|open/.test(b.file_name) || true) ? ({ status: 400, json: { ok: false, error: 'bad' } }) : null;
+  await P.RC.enqueue([bytesOf('gone.jpg'), bytesOf('open.jpg')], wo()); await P.RC.pump(); await settle();
+  const rows = P.RC.list(); const gone = rows.find(r => r.file_name === 'gone.jpg'), open = rows.find(r => r.file_name === 'open.jpg');
+  t('P2 reconcile: setup: two failed rows, both posted, both with an intent id', gone.state === 'failed' && open.state === 'failed' && gone.issue_posted && open.issue_posted && gone.intent_id && open.intent_id, rows);
+  const n = await P.RC.reconcile([open.intent_id]);
+  const after = P.RC.list();
+  t('P2 reconcile: the row whose warning is no longer open is dropped, with its stored photo; the one still open stays', n === 1 && after.length === 1 && after[0].file_name === 'open.jpg' && P.data.blobs.size === 1 && P.data.rows.size === 1, { n, after, blobs: P.data.blobs.size });
+  const n2 = await P.RC.reconcile([]);
+  t('P2 reconcile: an empty open list drops what is left', n2 === 1 && P.RC.list().length === 0);
+  const P3 = loadPage({ who: 'V1', online: false }); await P3.RC.ready;
+  await P3.RC.enqueue([bytesOf('p.jpg')], wo()); await settle();
+  t('P2 reconcile: a pending (not failed) row is never dropped, even when nothing is open', (await P3.RC.reconcile([])) === 0 && P3.RC.list().length === 1 && (await P3.RC.dismiss(P3.RC.list()[0].id)) === false && P3.RC.list().length === 1);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -404,6 +404,7 @@ window.addEventListener('pageshow', function(e){
       <span style="color:var(--warn);font-weight:bold;font-size:13px">⚠ <span id="dashboard-var-count">0</span> vendor access request(s) pending</span>
       <span style="color:var(--muted);font-size:11px;margin-left:6px">— review in Tools &amp; Log</span>
     </div>
+    <div id="upload-issues-banner"></div>
     <div class="section-title">ACTIVE WORK ORDERS</div>
     <div class="wo-list" id="dashboard-wo-list"><div class="loading"><span class="spinner"></span>Loading...</div></div>
     <br>
@@ -2529,6 +2530,7 @@ function _loadAllFinish(loaded) {
   loadWishlist();
   fuLoadList();               // tenant fix-checks (badge + list); a failure is shown on the button, not hidden
   loadVendorAccessRequests(); // keeps the Dashboard tile + Dev Log nav badge populated from app load, not only when Dev Log is opened
+  loadUploadIssues();         // queue #454: photos that failed or never arrived
   setTimeout(function(){ initWOClicks(); initStatClicks(); }, 100);
   processNotificationsBackground();
   toast('Loaded '+loaded+'/8 data sets','success');
@@ -3425,6 +3427,8 @@ function openWODetail(woId) {
   document.getElementById('detail-body').insertAdjacentHTML('beforeend', vtrSection);
   if (wo.Vendor_ID) loadVendorTaskRequestsForWO(woId);
   // Helper vendors (Dec 18 2026): its own section and insert, filled by loadWOHelpers (hidden while Config helper_vendors_enabled is FALSE).
+  document.getElementById('detail-body').insertAdjacentHTML('beforeend', '<div id="detail-upload-issues"></div>');   // queue #454: photo upload problems on this job
+  _upiDetailWo = woId; renderDetailUploadIssues(woId); loadUploadIssues();
   document.getElementById('detail-body').insertAdjacentHTML('beforeend', '<div id="helpers-sec-' + esc(woId) + '" class="hub-helpers" style="display:none;margin-top:12px;padding:12px;background:var(--surface2);border-radius:var(--radius);border:1px solid var(--border)"></div>');
   loadWOHelpers(woId);
   // Additional work: child add-on WOs link back to their parent (own insert, not part of addBtn(...)).
@@ -7780,6 +7784,71 @@ function deleteWishlistItem(id){
 // section here and the Dashboard's pending-count tile (renderDashboard), on purpose — Brett's
 // ask was that these two badges can never drift apart.
 var vendorAccessRequests = [];
+// ── Photo upload problems (Dec 26 2026, queue #454: background photo uploads, Phase 2) ──────────────────────────────────────────
+// A photo that failed for good, or never finished uploading from a phone, stays on this list until it is replaced, marked Not needed, or its job is voided / cancelled.
+// Source: POST /upload/issues (the Worker's own list). The same problems also appear on Needs Attention (failures.html) as one P2 row each. Replace from the Hub waits for Phase 4
+// (the Hub pages are not on the phone queue yet): open the job and add the photo there, or leave it to the vendor, whose portal has the Replace button.
+var _uploadIssues = [], _upiDetailWo = '';
+var UPI_REASONS = ['Duplicate / already uploaded', 'Wrong photo', 'Not needed for this job', 'Other'];
+function loadUploadIssues() {
+  api('POST', '/upload/issues', {}).then(function(d) {
+    if (!d || d.ok !== true || !Array.isArray(d.issues)) throw new Error((d && d.error) || 'unexpected answer from the server');
+    _uploadIssues = d.issues;
+    renderUploadIssuesBanner();
+    if (_upiDetailWo) renderDetailUploadIssues(_upiDetailWo);
+  }).catch(function(e) {
+    console.log('Upload issues load error', e);
+    dlLoadFailed('upload-issues-banner', 'Could not load photo upload problems', 'upload_issues_load', e, 'loadUploadIssues()');
+  });
+}
+function upiAge(h) { if (h == null) return ''; if (h < 1) return 'under an hour ago'; if (h < 48) return Math.round(h) + ' hours ago'; return Math.round(h / 24) + ' days ago'; }
+function upiRowHtml(i, ctx) {
+  var key = ctx + '-' + i.id;
+  var wo = i.record_type === 'wo' ? '<a href="javascript:void(0)" onclick="openWODetail(\'' + esc(i.record_id) + '\')" style="font-weight:bold">' + esc(i.record_label || i.record_id) + '</a>' : '<b>' + esc(i.record_label || '') + '</b>';
+  return '<div style="background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--warn);border-radius:var(--radius);padding:10px 12px;margin-bottom:8px;font-size:13px;line-height:1.5">' +
+    '<div>' + wo + (i.property ? ' · ' + esc(i.property) : '') + '</div>' +
+    '<div style="overflow-wrap:anywhere">' + esc(i.file_name || '(no name)') + ' · ' + esc(i.file_type || 'photo') + ' · from ' + esc(i.uploader_label || 'unknown') + '</div>' +
+    '<div style="color:var(--danger);overflow-wrap:anywhere">' + esc(i.error || '') + '</div>' +
+    '<div style="color:var(--muted)">Opened ' + esc(upiAge(i.age_hours)) + '</div>' +
+    '<div style="margin-top:6px"><button type="button" class="btn small secondary" style="min-height:44px" onclick="upiNotNeededOpen(\'' + key + '\')">Not needed</button></div>' +
+    '<div id="upi-form-' + key + '" style="display:none;margin-top:6px"></div></div>';
+}
+function renderUploadIssuesBanner() {
+  var el = document.getElementById('upload-issues-banner'); if (!el) return;
+  if (!_uploadIssues.length) { el.innerHTML = ''; return; }
+  el.innerHTML = '<div style="background:#fdf2e2;border:1px solid var(--warn);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px">' +
+    '<div style="color:var(--warn);font-weight:bold;font-size:13px;margin-bottom:6px">⚠ ' + _uploadIssues.length + ' photo upload problem' + (_uploadIssues.length === 1 ? '' : 's') + '</div>' +
+    '<div style="font-size:13px;color:var(--muted);margin-bottom:8px">These photos did not reach the job. The vendor sees the same warning with a Replace button. Mark one Not needed to close it.</div>' +
+    _uploadIssues.map(function(i) { return upiRowHtml(i, 'b'); }).join('') + '</div>';
+}
+function renderDetailUploadIssues(woId) {
+  var el = document.getElementById('detail-upload-issues'); if (!el) return;
+  var mine = _uploadIssues.filter(function(i) { return i.record_type === 'wo' && String(i.record_id) === String(woId); });
+  el.innerHTML = mine.length ? '<div style="margin-top:12px"><div style="color:var(--warn);font-weight:bold;font-size:13px;margin-bottom:6px">⚠ Photo upload problem on this job</div>' + mine.map(function(i) { return upiRowHtml(i, 'd'); }).join('') + '</div>' : '';
+}
+function upiById(key) { var id = String(key).replace(/^[a-z]-/, ''); for (var k = 0; k < _uploadIssues.length; k++) if (String(_uploadIssues[k].id) === id) return _uploadIssues[k]; return null; }
+function upiNotNeededOpen(key) {
+  var box = document.getElementById('upi-form-' + key); if (!box) return;
+  if (box.style.display !== 'none') { box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.style.display = '';
+  box.innerHTML = '<select id="upi-why-' + key + '" style="width:100%;min-height:44px;margin-bottom:6px" onchange="upiWhyChanged(\'' + key + '\')">' + UPI_REASONS.map(function(r) { return '<option value="' + esc(r) + '">' + esc(r) + '</option>'; }).join('') + '</select>' +
+    '<input type="text" id="upi-detail-' + key + '" maxlength="200" placeholder="Say why (at least 5 characters)" style="display:none;width:100%;min-height:44px;margin-bottom:6px">' +
+    '<button type="button" class="btn small" style="min-height:44px" id="upi-save-' + key + '" onclick="upiNotNeededSave(\'' + key + '\')">Save</button>';
+}
+function upiWhyChanged(key) { var s = document.getElementById('upi-why-' + key), d = document.getElementById('upi-detail-' + key); if (s && d) d.style.display = s.value === 'Other' ? '' : 'none'; }
+function upiNotNeededSave(key) {
+  var i = upiById(key), s = document.getElementById('upi-why-' + key), d = document.getElementById('upi-detail-' + key), b = document.getElementById('upi-save-' + key);
+  if (!i || !s || !b || b.disabled) return;
+  var reason = s.value, detail = d ? d.value.trim() : '';
+  if (reason === 'Other' && detail.length < 5) { toast('Write at least 5 characters for "Other".', 'error'); return; }
+  b.disabled = true;   // before the await: a double tap saves once
+  api('POST', '/upload/issue-resolve', { issue_id: i.id, reason: reason, detail: detail }).then(function(r) {
+    if (!r || r.ok !== true) throw new Error((r && r.error) || 'the change was not saved');
+    _uploadIssues = _uploadIssues.filter(function(x) { return String(x.id) !== String(i.id); });
+    renderUploadIssuesBanner(); if (_upiDetailWo) renderDetailUploadIssues(_upiDetailWo);
+    toast('Marked not needed', 'success');
+  }).catch(function(e) { b.disabled = false; toast('Not saved: ' + String((e && e.message) || e), 'error'); console.log('upiNotNeededSave', e); });
+}
 function loadVendorAccessRequests(){
   api('GET','/vendor-access-requests?status=pending').then(function(rows){
     // Same as the wishlist: an {error} answer used to look like "No pending requests." Now it is shown as a failure.

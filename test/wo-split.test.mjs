@@ -216,6 +216,7 @@ function build(db, fetchOpts) {
     msgQueueTabSrc, msgQueueColsSrc, smsInfraStateSrc, ensureSmsInfraSrc,
     etHourSrc, nyOffsetMinutesSrc, quietHoursConstsSrc, isQuietHoursSrc, nextQuietHoursSrc, D16_WORLD, updateMsgQueueRowSrc, fetchConfigSrc, smsGatedSendSrc,
     grab(wsrc, 'function woJobLabel('), grab(wsrc, 'function propUnitText('), grab(wsrc, 'function formatUnitLabel('),
+    'async function uploadIssuesSyncWO() { return []; }',   // queue #454: photo-warning sweep is not under test here (test/bg-upload-issues.test.mjs covers it)
     'return { woVoid, woUnvoid, woSplit, createWorkOrder, smsGatedSend };',
   ].join('\n');
   return new Function('getAccessToken', 'fetch', 'setTimeout',
