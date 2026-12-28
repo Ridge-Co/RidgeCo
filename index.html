@@ -5,6 +5,7 @@
 <script src="failure-reporter.js"></script>
 <script src="wo-status.js"></script>
 <script src="vendor-job-order.js"></script>
+<script src="rc-bill-draft.js"></script>
 <script src="vendor-invoice.js"></script>
 <script src="hub-invoice-v2.js"></script>
 <script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
@@ -2775,6 +2776,7 @@ function woCard(w) {
     stageBadgeHTML(w) +
     agingBadge +
     afterSkipBadgeHTML(w, false) +
+    (hubDraftMarks(w).length ? '<span class="badge" title="An unfinished bill is saved on this job" style="background:#f6f1e3;border:1px solid var(--warn);color:#7a5b00;margin-left:4px">📝 draft bill</span>' : '') +
     triChipHTML(w) +
     awExtraBadgeHTML(w) +
     fuBadgeHTML(w.ID) +
@@ -10157,6 +10159,7 @@ function hubBillHtml(k, woId, wo) {
     '<div style="color:var(--muted);font-size:10.5px;line-height:1.45;margin-bottom:8px">' +
       'For your own work, or a vendor who won\'t use the portal. Saves exactly as a portal bill does.' +
     '</div>' +
+    '<div id="hb-draft-' + k + '">' + hubDraftNoticeHtml(k, woId, wo) + '</div>' +
     '<div id="hubbill-form-' + k + '" style="display:none">' +
 
       '<div style="margin-bottom:8px" class="hubv2-keep">' +
@@ -10225,6 +10228,7 @@ function hubBillHtml(k, woId, wo) {
 
       '<button class="btn" id="hb-submit-' + k + '" onclick="hubBillSubmit(\'' + k + '\',\'' + esc(String(woId)) + '\')" ' +
         'style="width:100%;margin-top:10px;background:var(--accent);color:#fff;font-size:13px;font-weight:bold;padding:9px">Save this bill</button>' +
+      '<button type="button" class="btn secondary" id="hb-savedraft-' + k + '" onclick="hubDraftSave(\'' + k + '\',\'' + esc(String(woId)) + '\')" style="width:100%;margin-top:8px;min-height:44px;font-size:13px">Save draft, finish later</button>' +
       '<div id="hb-msg-' + k + '" style="margin-top:6px"></div>' +
     '</div>' +
   '</div>';
@@ -10238,6 +10242,7 @@ function hubBillToggle(k) {
   if (b) b.textContent = showing ? 'Show' : 'Hide';
   if (showing) { hubBillReadReceipts(k); return; }          // keep what was typed before hiding
   hubBillVendorChanged(k); hubBillRenderReceipts(k); hubBillType(k, hubBillState(k).type);
+  hubDraftAutoLoad(k);
   if (window.HubInvoiceV2) HubInvoiceV2.panelShown(k);   // Dec 15 2026: a vendor switched to invoice v2 gets the four-step panel (hub-invoice-v2.js)
 }
 
@@ -10524,6 +10529,113 @@ function hubBillShowNeeds(k, woId, missing) {
     (needsComplete ? '<button type="button" class="btn small" style="margin-top:8px" onclick="hubBillMarkComplete(\'' + k + '\',\'' + esc(String(woId)) + '\')">Mark complete now</button>' : '') + '</div>';
 }
 
+// ── Bill drafts (Dec 28 2026, Brett: "save it as a draft to come back to it later ... it would not change the status") ──────────────────────────
+// Kept by the Worker (/vendor-bill/draft), so a draft typed on the desktop opens on the phone. Not a bill: nothing is billed, no status moves, nobody is told.
+// "Save this bill" with something missing saves the draft too, then lists what is still needed.
+function hubDraftSide(vendorId) {
+  var v = safeArray(state.vendors).find(function(x) { return String(x.ID) === String(vendorId); });
+  return v && String(v.In_House || '').toUpperCase() === 'TRUE' ? 'shared' : 'hub';
+}
+function hubDraftMarks(wo) {
+  return String((wo && wo.Bill_Drafts) || '').split(',').filter(Boolean).map(function(x) { var m = x.trim().match(/^([^:]+):([^@]+)@(.+)$/); return m ? { vendor: m[1], side: m[2], at: m[3] } : null; }).filter(Boolean);
+}
+function hubDraftWo(woId) { return safeArray(state.workorders).find(function(w) { return String(w.ID) === String(woId); }) || null; }
+function hubDraftFor(woId, vendorId) { return hubDraftMarks(hubDraftWo(woId)).find(function(m) { return m.vendor === String(vendorId) && m.side === hubDraftSide(vendorId); }) || null; }
+function hubDraftVendorName(id) { var v = safeArray(state.vendors).find(function(x) { return String(x.ID) === String(id); }); return v ? (v.Name || v.Company || 'Vendor ' + id) : 'Vendor ' + id; }
+function hubDraftNoticeHtml(k, woId, wo) {
+  return hubDraftMarks(wo).map(function(m) {
+    var who = esc(hubDraftVendorName(m.vendor)), when = esc(RCBillDraft.when(m.at));
+    if (m.side === 'portal') return '<div style="font-size:12px;color:var(--muted);margin-bottom:8px">📝 ' + who + ' has an invoice draft they have not sent (' + when + ').</div>';
+    return '<div style="background:#f6f1e3;border:1px solid var(--warn);color:#7a5b00;border-radius:6px;padding:10px;margin-bottom:8px;font-size:13px">📝 <b>Unfinished bill for ' + who + '</b>, saved ' + when + '. Not billed yet.' +
+      '<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn small" style="flex:1;min-height:44px" onclick="hubDraftOpen(\'' + k + '\',\'' + esc(m.vendor) + '\')">Continue</button>' +
+      '<button type="button" class="btn small secondary" style="min-height:44px" onclick="hubDraftDiscard(\'' + k + '\',\'' + esc(String(woId)) + '\',\'' + esc(m.vendor) + '\',this)">Delete draft</button></div></div>';
+  }).join('');
+}
+// Keep the loaded work order and the notice in step with what was just saved or cleared (at = '' clears it).
+function hubDraftMark(k, woId, vendorId, at) {
+  var wo = hubDraftWo(woId), side = hubDraftSide(vendorId);
+  if (wo) wo.Bill_Drafts = hubDraftMarks(wo).filter(function(m) { return !(m.vendor === String(vendorId) && m.side === side); }).concat(at ? [{ vendor: String(vendorId), side: side, at: at }] : []).map(function(m) { return m.vendor + ':' + m.side + '@' + m.at; }).join(',');
+  var el = document.getElementById('hb-draft-' + k);
+  if (el) el.innerHTML = hubDraftNoticeHtml(k, woId, wo);
+}
+function hubDraftCollect(k) {
+  hubBillReadReceipts(k);
+  var st = hubBillState(k), val = function(id) { return (document.getElementById(id + '-' + k) || {}).value || ''; };
+  var d = { type: st.type, flat: val('hb-flatamt'), hours: val('hb-hours'), rate: val('hb-rate'), truck: val('hb-truck'), truck_desc: val('hb-truckdesc'), inv_no: val('hb-invno'), pay_method: val('hb-paymethod'),
+    notes: val('hb-notes'), desc: val('hb-invdesc'), time_ids: safeArray(st.timeIds) };
+  d.receipts = st.receipts.filter(function(r) { return parseFloat(r.amount) > 0 || String(r.desc || '').trim(); }).map(function(r) { return { amount: r.amount, desc: r.desc, pay: r.pay }; });
+  return d;
+}
+function hubDraftFill(k, d) {
+  var st = hubBillState(k), set = function(id, v) { var e = document.getElementById(id + '-' + k); if (e) e.value = v || ''; return e; };
+  set('hb-hours', d.hours); set('hb-flatamt', d.flat); set('hb-truck', d.truck); set('hb-truckdesc', d.truck_desc); set('hb-invno', d.inv_no); set('hb-notes', d.notes); set('hb-invdesc', d.desc);
+  if (d.rate) { var r = set('hb-rate', d.rate); if (r) r.dataset.auto = '0'; }
+  if (d.pay_method) { var pm = set('hb-paymethod', d.pay_method); if (pm) pm.dataset.auto = '0'; }
+  st.receipts = safeArray(d.receipts).map(function(r) { return { amount: r.amount || '', desc: r.desc || '', pay: r.pay === 'account' ? 'account' : 'reimburse' }; });
+  if (!st.receipts.length) st.receipts = [{ amount: '', desc: '', pay: 'reimburse' }];
+  st.timeIds = safeArray(d.time_ids).map(String);
+  hubBillRenderReceipts(k); hubBillType(k, d.type === 'flat' ? 'flat' : 'hourly');
+}
+function hubDraftSay(k, html, color) { var m = document.getElementById('hb-msg-' + k); if (m) m.insertAdjacentHTML('beforeend', '<div class="hb-draftmsg" role="status" style="color:' + color + ';font-size:13px;margin-top:6px">' + html + '</div>'); }
+// auto = the save was "Save this bill" with something missing (its own red list stays on screen above this line)
+function hubDraftSave(k, woId, auto) {
+  var sel = document.getElementById('hb-vendor-' + k), vendorId = sel ? sel.value : '', btn = document.getElementById('hb-savedraft-' + k), msg = document.getElementById('hb-msg-' + k);
+  if (msg) { if (!auto) msg.innerHTML = ''; else msg.querySelectorAll('.hb-draftmsg').forEach(function(x) { x.remove(); }); }
+  if (!vendorId) { hubDraftSay(k, 'Pick which vendor this bill is for, then save the draft.', 'var(--danger)'); return Promise.resolve(false); }
+  var d = hubDraftCollect(k);
+  if (!RCBillDraft.hasWork(d)) { if (!auto) hubDraftSay(k, 'There is nothing to save yet.', 'var(--danger)'); return Promise.resolve(false); }
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving draft…'; }
+  return RCBillDraft.save(woId, vendorId, d).then(function(r) {
+    if (!r) { hubDraftSay(k, 'Not saved: the newer draft was kept. Tap Continue above to open it.', 'var(--warn)'); return false; }
+    hubDraftMark(k, woId, vendorId, r.saved_at);
+    if (window.rcDraftClear) window.rcDraftClear('hubbill-form-' + k);
+    hubDraftSay(k, '<b>✓ Saved as a draft, ' + esc(RCBillDraft.when(r.saved_at)) + '.</b> Nothing was billed and the status did not change. Open this work order on any device to finish.', 'var(--accent2)');
+    return true;
+  }).catch(function(e) { hubDraftSay(k, '<b>⚠ ' + esc((e && e.message) || 'The draft was NOT saved.') + '</b>', 'var(--danger)'); return false; })
+    .then(function(ok) { if (btn) { btn.disabled = false; btn.textContent = 'Save draft, finish later'; } return ok; });
+}
+function hubDraftOpen(k, vendorId) {
+  var sel = document.getElementById('hb-vendor-' + k); if (!sel) return;
+  var f = document.getElementById('hubbill-form-' + k), wasOpen = f && f.style.display !== 'none', changed = sel.value !== String(vendorId);
+  sel.value = String(vendorId);
+  if (sel.value !== String(vendorId)) { toast('This draft is for a vendor who is no longer active.', 'error'); return; }
+  hubBillState(k).draftLoaded = '';
+  if (wasOpen) { if (changed) sel.dispatchEvent(new Event('change')); hubDraftAutoLoad(k, true); hubBillOpen(k); }
+  else hubBillOpen(k);   // opening the form loads the draft
+}
+// Opening the form with a draft waiting fills it in; anything already typed is never replaced unless Brett tapped Continue.
+function hubDraftAutoLoad(k, force) {
+  var sel = document.getElementById('hb-vendor-' + k), vid = sel ? sel.value : '', wo = hubDraftWo(k), m = vid && hubDraftFor(k, vid), st = hubBillState(k);
+  if (!wo || !m || st.draftLoaded === m.at) return;
+  if (window.HubInvoiceV2 && HubInvoiceV2.reloadDraft && HubInvoiceV2.reloadDraft(k, force)) return;   // a v2 vendor's own panel loads it
+  if (!force && RCBillDraft.hasWork(hubDraftCollect(k))) return;
+  var msg = document.getElementById('hb-msg-' + k); if (msg) msg.innerHTML = '';
+  hubDraftSay(k, 'Opening your saved draft…', 'var(--muted)');
+  RCBillDraft.load(k, vid).then(function(r) {
+    if (msg) msg.innerHTML = '';
+    if (!r.draft) { hubDraftMark(k, k, vid, ''); return; }
+    st = hubBillState(k); st.draftLoaded = r.saved_at; hubDraftFill(k, r.draft);
+    hubDraftSay(k, 'Your draft from ' + esc(RCBillDraft.when(r.saved_at)) + ' is filled in. Add what is missing, then tap Save this bill.', 'var(--info)');
+    if (!st.timeIds.length) return;
+    // Hours in the draft may have been billed since: say so rather than charge them twice.
+    return api('GET', '/time-entries?wo_id=' + encodeURIComponent(k)).then(function(rows) {
+      if (!Array.isArray(rows)) throw new Error((rows && rows.error) || 'unreadable');
+      var free = rows.filter(function(e) { return !String(e.Bill_ID || '').trim() && !String(e.Billed_Bill_ID || '').trim(); }).map(function(e) { return String(e.ID); });
+      var left = st.timeIds.filter(function(id) { return free.indexOf(id) >= 0; });
+      if (left.length !== st.timeIds.length) { st.timeIds = left; hubDraftSay(k, '<b>⚠ Some hours in this draft were billed or removed since you saved it. Check the hours before saving.</b>', 'var(--danger)'); }
+    }).catch(function(e) { hubDraftSay(k, '<b>⚠ Could not check whether these hours were billed already (' + esc((e && e.message) || '') + '). Check the hours before saving.</b>', 'var(--danger)'); });
+  }).catch(function(e) {
+    if (msg) msg.innerHTML = '';
+    hubDraftSay(k, '<b>⚠ ' + esc((e && e.message) || 'Your saved draft could not be read.') + '</b> <button type="button" class="btn small" style="min-height:44px" onclick="hubDraftAutoLoad(\'' + k + '\',true)">Try again</button>', 'var(--danger)');
+  });
+}
+function hubDraftDiscard(k, woId, vendorId, btn) {
+  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = 'Tap again to delete'; setTimeout(function() { btn.dataset.armed = ''; btn.textContent = 'Delete draft'; }, 4000); return; }
+  btn.disabled = true;
+  RCBillDraft.discard(woId, vendorId).then(function() { hubDraftMark(k, woId, vendorId, ''); toast('Draft deleted', 'info'); })
+    .catch(function(e) { btn.disabled = false; toast('Error: ' + ((e && e.message) || 'the draft was not deleted'), 'error'); });
+}
+
 function hubBillMarkComplete(k, woId) {
   api('POST', '/status', { wo_id: woId, status: 'Complete', updated_by: 'Admin', updated_by_role: 'admin' }).then(function(res) {
     if (res && (res.success || res.id)) {
@@ -10545,7 +10657,7 @@ function hubBillSubmit(k, woId) {
 
   hubBillReadReceipts(k);
   var total = hubBillCalc(k);
-  if (total <= 0) { say('Enter at least one billable item.', 'var(--danger)'); return; }
+  if (total <= 0) { say('Enter at least one billable item.', 'var(--danger)'); hubDraftSave(k, woId, true); return; }
 
   var st = hubBillState(k);
   var num = function(id) { var e = document.getElementById(id + '-' + k); return e ? (parseFloat(e.value) || 0) : 0; };
@@ -10571,7 +10683,7 @@ function hubBillSubmit(k, woId) {
   if (!_hubBillGate[k]) {
     say('Checking the job…', 'var(--muted)');
     hubBillNeeds(k, woId, receiptItems, function(missing) {
-      if (missing.length) { hubBillShowNeeds(k, woId, missing); return; }
+      if (missing.length) { hubBillShowNeeds(k, woId, missing); hubDraftSave(k, woId, true); return; }   // Dec 28 2026 (Brett): Save always keeps what was typed
       _hubBillGate[k] = true;
       hubBillSubmit(k, woId);
     });
@@ -10622,6 +10734,7 @@ function hubBillSubmit(k, woId) {
     if (res && res.error) { say(res.error, 'var(--danger)'); return; }
     if (res && res.duplicate) { say('That exact bill is already on this job — nothing added.', 'var(--warn)'); }
     else { say('Bill saved.', 'var(--accent2)'); toast('Bill saved for ' + vendorName, 'success'); }
+    hubDraftMark(k, woId, vendorId, '');               // the Worker retires the draft with the real bill
     // Clear the inputs as well as the state. Resetting only the state left a saved flat
     // amount sitting in a now-hidden field, ready to reappear on the next bill.
     _hubBill[k] = null;

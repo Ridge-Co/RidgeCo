@@ -190,10 +190,12 @@ var JobOrder = (function () {
       '<div id="jo-msg"></div>' +
       '<div style="display:flex;flex-direction:column;gap:8px">' +
         '<button type="button" id="jo-yes" style="' + BTN + 'border:none;background:var(--accent2);color:#fff">' + esc(t('Yes, mark it Complete and continue')) + '</button>' +
+        '<button type="button" id="jo-draft" style="' + BTN + 'border:1px solid var(--accent);background:var(--surface);color:var(--accent)">' + esc(t('Write a draft for now')) + '</button>' +
         '<button type="button" id="jo-no" style="' + BTN + 'border:1px solid var(--border);background:var(--surface2);color:var(--muted)">' + esc(t('Not yet')) + '</button>' +
       '</div>');
     document.getElementById('jo-no').onclick = closeOverlay;
     document.getElementById('jo-yes').onclick = function () { doComplete(woId, vendorName); };
+    document.getElementById('jo-draft').onclick = function () { closeOverlay(); _openBillModalReal(woId, vendorName); };   // Dec 28 2026: a draft can be written before the job is Complete; sending still needs it
   }
   function doComplete(woId, vendorName) {
     var yes = document.getElementById('jo-yes'), msg = document.getElementById('jo-msg');
