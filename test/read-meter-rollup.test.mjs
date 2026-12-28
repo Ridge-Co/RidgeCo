@@ -68,6 +68,7 @@ globalThis.fetch = async (url, opts) => {
 };
 class FakeStorage {   // the part of Durable Object storage the class uses
   constructor() { this.m = new Map(); }
+  async get(k) { return this.m.has(k) ? structuredClone(this.m.get(k)) : undefined; }
   async put(k, v) { this.m.set(k, structuredClone(v)); }
   async delete(keys) { for (const k of [].concat(keys)) this.m.delete(k); }
   async list(o) { const out = new Map(); for (const k of Array.from(this.m.keys()).sort()) if (k.startsWith((o && o.prefix) || '')) out.set(k, structuredClone(this.m.get(k))); return out; }
