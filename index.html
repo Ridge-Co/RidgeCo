@@ -15283,7 +15283,7 @@ function renderPayablesList() {
     if (q) {
       var hay = [c.woId, c.vendor, r.invoice_number || '', r.vendor_ref || '', c.propAddr, c.ownerName, c.trade,
                  (c.wo && c.wo.Description) || '', (c.wo && c.wo.Owner_WO_Ref) || ''].join(' ').toLowerCase();
-      if (hay.indexOf(q) === -1) return false;
+      if (!payablesSearchMatch(hay, q)) return false;
     }
     return true;
   });
