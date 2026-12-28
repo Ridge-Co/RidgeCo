@@ -19706,7 +19706,7 @@ async function listNearbyWOs(env, url) {
   const [wos, props, tenants, vendors] = await fetchTabs(env, ['Work_Orders','Properties','Tenants','Vendors']);
   const wo = wos.find(w => w.ID === woId); if (!wo) return json({ error: 'WO not found' }, 404);
   const prop = props.find(p => String(p.ID) === String(wo.Property_ID)); if (!prop) return json({ nearby: [], message: 'Property not found' });
-  const cfg = await fetchConfig(env), radiusKm = nearbyRadiusKm(cfg);   // queue #166
+  const cfg = await fetchConfig(env, { cached: true }), radiusKm = nearbyRadiusKm(cfg);   // queue #166
   const primary = (prop.Location_Cluster||'').trim(), overlap = (prop.Location_Overlap||'').split(',').map(s=>s.trim()).filter(Boolean), allTags = [primary, ...overlap].filter(Boolean);
   // Queue #166: jobs at the SAME property always count (same building); other properties match by area tag, or by map distance when this property has no tag.
   const myLat = parseFloat(prop.Lat), myLng = parseFloat(prop.Lng), haveCoords = Number.isFinite(myLat) && Number.isFinite(myLng) && !(myLat === 0 && myLng === 0);
