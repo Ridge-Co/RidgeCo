@@ -47531,6 +47531,8 @@ function instantPayEnabled(vendor, cfg, override) {
 const FEE_CREDIT_TAB = 'Instant_Fee_Credit';
 const FEE_CREDIT_HEADERS = ['ID','Vendor_ID','Vendor_Name','Entry_Type','Amount','Balance_After','IR_ID','QB_Bill_ID','WO_ID','Statement_Ref','Period','Date','Notes','Entered_By','Created_Date','Active'];
 async function ensureFeeCreditTab(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureFeeCreditTab|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(x => x.properties && x.properties.title).filter(Boolean);
   if (!titles.includes(FEE_CREDIT_TAB)) await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: FEE_CREDIT_TAB } } }] });
