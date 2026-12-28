@@ -3221,7 +3221,7 @@ async function portalBackfillApply(env) {
 async function pinLookup(env, pin, finder, ip) {
   if (!pin || pin.length < 5) return json({ error: 'Invalid PIN' }, 400);
   const lock = await checkPinLockout(env, pin, ip ? ['ip:' + String(ip).trim().toLowerCase()] : []);
-  if (lock.unavailable) return json({ error: 'Sign-in is busy right now. Please try again in a minute.', busy: true }, 503);
+  if (lock.unavailable) return json({ error: 'Sign-in is busy right now. Please try again in a minute.', error_es: 'El inicio de sesión está ocupado. Inténtelo de nuevo en un minuto.', busy: true }, 503);
   if (lock.locked) return json({ error: 'Too many failed attempts', locked: true, minutes_remaining: lock.minutes_remaining }, 429);
   const _meta = {};   // the finder fills _meta.login = { tab, id, row } for the person who matched (portal login tracking)
   const result = await finder(pin, _meta);
