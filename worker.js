@@ -52057,6 +52057,7 @@ async function ensureProposalTab(env) {
     await sheetsRequest(env, 'POST', ':batchUpdate', { requests: [{ addSheet: { properties: { title: 'Proposal_Signatures' } } }] });
   }
   await ensureColumns(env, 'Proposal_Signatures', PROPOSAL_SIG_HEADERS);
+  _seen.add(_rk);
 }
 
 // POST /proposal/sign { proposal_id, option, signer_name, signed_date, signature_png, signed_ts }
