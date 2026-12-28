@@ -27477,6 +27477,10 @@ async function schedRunNext(env, ctx, opts) {
   let rows, parsed;
   try { rows = await schedReadConfigRows(env, true); parsed = schedParseState(schedCell(rows, SCHED_STATE_KEY)); }
   catch (e) { return await infraFail('could not read Config (scheduler state): ' + schedErrText(e)); }
+  if (opts.recheckToken && !schedTokenOk(schedCell(rows, SCHED_TOKEN_KEY), opts.recheckToken, 'POST', '/cron/run')) {
+    if (typeof __cfgDrop === 'function') __cfgDrop();
+    return { status: 401, body: { ok: false, error: 'Unauthorized' } };
+  }
   if (parsed.error) return await infraFail(parsed.error);
   let st = parsed.state;
   // The schedule in force: the map the caller just sent (the Apps Script JOBS table), else the last one remembered in state, else the defaults.
