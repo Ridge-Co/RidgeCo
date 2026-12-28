@@ -15243,6 +15243,20 @@ function payTextVendor(vendorId, billId, suggested) {
   }).catch(function(e) { toast('Could not build the text: ' + (e.message || '?'), 'error'); });
 }
 
+// Who To Pay search (Dec 28 2026). It used to need the exact phrase, so "WO 1251", "invoice 1251" and "#1251" found nothing. Now: plain words like
+// invoice / WO / # are ignored when something else was typed, words must all be there in any order, and several numbers show every job that has any of them.
+function payablesSearchMatch(hay, q) {
+  var norm = function(s) { return String(s || '').toLowerCase().replace(/[#,;:()"\u2013\u2014]/g, ' ').replace(/\bwo[\s-]*(?=\d)/g, 'wo-').replace(/\s+/g, ' ').trim(); };
+  var h = norm(hay), nq = norm(q);
+  if (!nq || h.indexOf(nq) !== -1) return true;
+  var noise = { invoice: 1, invoices: 1, inv: 1, wo: 1, work: 1, order: 1, orders: 1, workorder: 1, bill: 1, bills: 1, number: 1, no: 1, and: 1, the: 1, 'for': 1 };
+  var toks = nq.split(' '), keep = toks.filter(function(t) { return !noise[t]; });
+  if (!keep.length) keep = toks;
+  var nums = keep.filter(function(t) { return /^(wo-)?\d+$/.test(t); }), words = keep.filter(function(t) { return !/^(wo-)?\d+$/.test(t); });
+  var has = function(t) { return h.indexOf(t) !== -1; };
+  return words.every(has) && (!nums.length || (words.length ? nums.every(has) : nums.some(has)));
+}
+
 function renderPayablesList() {
   var el = document.getElementById('payables-body');
   if (!el) return;
