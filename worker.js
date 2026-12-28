@@ -52049,6 +52049,8 @@ function proposalRegistry(env) {
 }
 
 async function ensureProposalTab(env) {
+  const _seen = typeof __tabsReady !== 'undefined' ? __tabsReady : new Set(), _rk = 'ensureProposalTab|' + String((env && env.SHEET_ID) || '');
+  if (_seen.has(_rk)) return;
   const meta = await sheetsRequest(env, 'GET', '?fields=sheets.properties.title');
   const titles = (meta.sheets || []).map(s => s.properties && s.properties.title).filter(Boolean);
   if (!titles.includes('Proposal_Signatures')) {
