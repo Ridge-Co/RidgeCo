@@ -3250,7 +3250,7 @@ function pinCallerIp(request) { return String((request && request.headers && req
 
 // ── PIN LOOKUPS ──────────────────────────────────────────────
 
-async function tenantByPin(env, url) {
+async function tenantByPin(env, url, ip) {
   const pin  = url.searchParams.get('pin')  || '';
   const name = (url.searchParams.get('name') || '').trim().toLowerCase();
   if (!name) return json({ error: 'First name is required', name_required: true }, 400);
