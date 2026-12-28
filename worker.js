@@ -26,6 +26,9 @@ const CORS = {
 };
 const PIN_MAX_ATTEMPTS = 4;
 const PIN_LOCKOUT_MIN  = 5;
+const PIN_IP_MAX_ATTEMPTS = 10;   // queue #391: wrong PINs from ONE caller address before that address is locked
+const PIN_IP_LOCKOUT_MIN  = 15;
+const PIN_IP_WINDOW_MIN   = 60;   // failures older than this stop counting toward the address limit
 // ── Work-order status lists: ONE definition (Ops_Build_Queue #140). Mirror of wo-status.js; the two copies are
 // compared by test/wo-status-ssot.test.mjs. Add or change a status group in BOTH, never write a new status array here.
 /* WO_STATUS_SSOT:BEGIN */
