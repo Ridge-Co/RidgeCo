@@ -9,6 +9,10 @@
 // later (cards, modals, toasts). alert/confirm/prompt are translated too. Only exact dictionary
 // matches are touched, so work-order text, names and addresses are never altered.
 var ES_EXTRA = {
+// ── Voice to text, rc-voice.js (Dec 28 2026). Not checked by a native speaker. ──
+"The microphone is blocked. Allow it for this site in your browser, or use the microphone key on your keyboard.": "El micrófono está bloqueado. Permítalo para este sitio en su navegador, o use la tecla del micrófono de su teclado.",
+"No microphone was found. Use the microphone key on your keyboard.": "No se encontró un micrófono. Use la tecla del micrófono de su teclado.",
+"Voice typing lost its connection and stopped. Your words are still here. Tap the microphone to go on.": "El dictado perdió la conexión y se detuvo. Sus palabras siguen aquí. Toque el micrófono para continuar.",
 // ── Helper vendors on a work order (Dec 18 2026). Not checked by a native speaker. ──
 "Helper": "Ayudante",
 "You are a helper on this job. Log your own hours, photos, receipts and invoice here. Brett or the main vendor handles the status and schedule.": "Usted es ayudante en este trabajo. Registre aquí sus propias horas, fotos, recibos de compra y factura. Brett o el contratista principal manejan el estado y el horario.",
