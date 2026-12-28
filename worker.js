@@ -39727,6 +39727,7 @@ const METER_ALARM_GAP_MS = 10 * 60 * 1000;
 const METER_PERSIST_MIN = 60;               // minutes of history each instance saves
 const METER_PERSIST_GAP_MS = 60 * 1000;     // save at most this often per instance
 const METER_STORE_TTL_S = 2 * 60 * 60;      // a saved instance record disappears after 2h
+const METER_SWEEP_GAP_MS = 6 * 60 * 60 * 1000;   // Dec 28 2026: the daily tallies and instance markers are swept at most this often (each sweep reads every one of them)
 const METER_DAILY_KEEP_DAYS = 8;            // queue #233: per-day tallies live this long, then the store drops them
 const METER_DAILY_BUSY_READS = 40;          // a minute with this many reads (or any refusal from Google) is 'busy' (same level as the per-minute alarm)
 const METER_MAX_REMOTE = 30;                // most other instances read per view (bounds the size/CPU of one view; truncation is reported)
