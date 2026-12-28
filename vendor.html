@@ -623,7 +623,7 @@ function doLogin() {
         } else {
           failCount++;
           updateDots();
-          showLoginMsg(data.error, 'error');
+          showLoginMsg(data.busy ? 'Sign-in is busy right now. Please try again in a minute. / El inicio de sesión está ocupado. Inténtelo de nuevo en un minuto.' : data.error, 'error');   // queue #391: 503 when the lockout check cannot run
         }
         return;
       }
