@@ -100,6 +100,9 @@
 var WORKER = 'https://maintenance-hub.brett-2f8.workers.dev';
 var ADMIN_TOKEN = (function(){ try { return localStorage.getItem('mh_auth') || ''; } catch(e){ return ''; } })();
 var IS_ADMIN = !!ADMIN_TOKEN;
+// Queue #390: a new vendor reaches this page through a one-time link from Ridge Co (?t=...). Brett, signed in, needs no link.
+var INVITE_T = (function(){ try { return new URLSearchParams(location.search).get('t') || ''; } catch(e){ return ''; /* silent-ok: unreadable address means no link, and the page then says so */ } })();
+var NO_LINK_MSG = 'This page needs the link Ridge Co sent you. Please ask Ridge Co for a new link. / Esta página necesita el enlace que le envió Ridge Co. Por favor, pídale un enlace nuevo a Ridge Co.';
 
 (function initMode(){
   if (IS_ADMIN) {
@@ -107,13 +110,20 @@ var IS_ADMIN = !!ADMIN_TOKEN;
     document.getElementById('admin-badge-wrap').innerHTML = '<div class="admin-badge">✓ Admin — adds live immediately</div>';
     document.getElementById('back-link').style.display = 'inline-block';
   } else {
-    document.getElementById('subtitle').textContent = 'NEW VENDOR REQUEST';
+    document.getElementById('subtitle').textContent = 'NEW VENDOR REQUEST / NUEVO PROVEEDOR';
+    if (!INVITE_T) {
+      var fv = document.getElementById('form-view'); if (fv) fv.style.display = 'none';
+      var dv = document.getElementById('done-view'); if (dv) dv.style.display = 'none';
+      var nl = document.createElement('div'); nl.className = 'msg err'; nl.id = 'no-link-msg'; nl.textContent = NO_LINK_MSG;
+      fv.parentNode.insertBefore(nl, fv);
+    }
   }
 })();
 
 function api(path, body){
   var headers = {'Content-Type':'application/json'};
   if (IS_ADMIN) headers['X-Auth-Token'] = ADMIN_TOKEN;
+  else { body = Object.assign({}, body || {}, {t: INVITE_T}); }
   return fetch(WORKER + path, {method:'POST', headers:headers, body:JSON.stringify(body||{})}).then(function(r){ return r.json(); });
 }
 
@@ -167,15 +177,15 @@ function onCardUpload(fileInput){
       });
   p.then(function(data){
     data = data || {};
-    if (data.error) throw new Error(data.error);
+    if (data.error) throw new Error(data.message || data.error);
     var full = [data.first_name, data.last_name].filter(Boolean).join(' ').trim();
     setIfEmpty('f-name', full || data.company || '');
     setIfEmpty('f-company', data.company);
     setIfEmpty('f-phone', data.phone);
     setIfEmpty('f-email', data.email);
     statusEl.textContent = (data._error||data._parse_error) ? 'Could not read the card — enter details manually' : 'Filled from contact card — double-check before submitting';
-  }).catch(function(){
-    statusEl.textContent = 'Could not read the card — enter details manually';
+  }).catch(function(e){
+    statusEl.textContent = (e && e.message && !IS_ADMIN && /\/ /.test(e.message)) ? e.message : 'Could not read the card — enter details manually / No se pudo leer la tarjeta — escriba los datos';
   }).finally(function(){ fileInput.value=''; });
 }
 
@@ -200,7 +210,7 @@ function submitVendor(){
   if (IS_ADMIN) body.Active = 'TRUE';
   api(path, body).then(function(res){
     btn.disabled = false; btn.textContent = 'Submit';
-    if (res.error) { msgEl.className='msg err'; msgEl.textContent='Error: '+res.error; return; }
+    if (res.error) { msgEl.className='msg err'; msgEl.textContent = res.message || ('Error: '+res.error); return; }
     document.getElementById('form-view').style.display = 'none';
     document.getElementById('done-view').style.display = 'block';
     if (IS_ADMIN) {
