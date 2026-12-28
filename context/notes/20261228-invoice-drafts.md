@@ -9,6 +9,7 @@ Brett (Dec 28): he typed a bill on the desktop, tapped Save, and lost it because
 - What Brett types for another vendor is his own draft and that vendor never sees it. On Brett's own jobs (In_House vendor) the Hub and the vendor portal share one draft.
 - Two devices: an older screen cannot overwrite a newer draft without asking. Hours in a draft that were billed since are dropped with a red warning.
 Verified: `test/invoice-drafts.test.mjs` (33, real Worker + fake Sheets) and a browser run of the real pages against it (desktop to phone, Spanish portal, v2 invoice, connection down).
+Staging (twins #847 and #849, TEST work orders 1217 and 1225): saved, read back whole, an older screen refused, no bill made, status unchanged, delete clears it. Main vendor portal session not run on staging (no vendor sign-in there); covered by the fake-Sheets test.
 Overlap: PR #842 also edits the Hub bill area; see the PR body for the merge check.
 ## Pre-build gate
 Shapes: `record ui endpoint write role`. B5 undo: Delete draft. B26 Spanish: yes, not checked by a native speaker. B27 where else: all four invoice screens; NOT the no-work-order invoice ("Bill for work that has no work order"). C4 verified writes: row and marker are read back. C6: owners and tenants never see drafts or the marker. C17: a new tab, `ensureColumns` for the marker.
