@@ -26044,7 +26044,12 @@ function schedCell(rows, key) { const i = schedFindRow(rows, key); return i < 0 
 async function schedAuthCheck(env, tok, method, path) {
   const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255
   if (!routeOk || typeof tok !== 'string' || !tok) return { ok: false };
-  try { return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) }; }
+  try {
+    // Queue #419: this cost a Sheets read on every scheduler tick. For /cron/run the remembered copy may say YES, because schedRunNext checks the token
+    // again on the live read it always makes, before any job starts. Every other route, and every NO, is decided on a live read here.
+    if (path === '/cron/run' && typeof configCachedRows === 'function' && schedTokenOk(schedCell(await configCachedRows(env), SCHED_TOKEN_KEY), tok, method, path)) return { ok: true, recheck: true };
+    return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) };
+  }
   catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 300) }; }
 }
 // Pure. Parse the state cell. Blank = first run; invalid JSON is an ERROR (never silently "empty").
