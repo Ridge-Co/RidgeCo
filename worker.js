@@ -3335,7 +3335,7 @@ async function tenantSessionRefresh(env, callerRole, callerSessionId) {
   });
 }
 
-async function ownerByPin(env, url) {
+async function ownerByPin(env, url, ip) {
   const pin = url.searchParams.get('pin') || '';
   const _ownerName = (url.searchParams.get('name') || '').trim();
   if (!_ownerName) return json({ error: 'First name is required', name_required: true }, 400);
