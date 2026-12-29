@@ -26222,10 +26222,13 @@ async function schedAuthCheck(env, tok, method, path) {
   const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255
   if (!routeOk || typeof tok !== 'string' || !tok) return { ok: false };
   try {
-    // Queue #419: this cost a Sheets read on every scheduler tick. For /cron/run the remembered copy may say YES, because schedRunNext checks the token
-    // again on the live read it always makes, before any job starts. Every other route, and every NO, is decided on a live read here.
-    if (path === '/cron/run' && typeof configCachedRows === 'function' && schedTokenOk(schedCell(await configCachedRows(env), SCHED_TOKEN_KEY), tok, method, path)) return { ok: true, recheck: true };
-    return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) };
+    // Dec 28 2026: always a LIVE read. For /cron/run the same rows are handed on to schedRunNext, so checking the token costs no extra Sheets read.
+    // A wrong token is turned away on the ~6 s tab copy, so a flood of bad calls cannot use up the Sheets limit.
+    const run = path === '/cron/run', held = run && typeof __tabCache !== 'undefined' && __cacheFresh(env, __tabCache.get('Config'));
+    const good = (r) => schedTokenOk(schedCell(r, SCHED_TOKEN_KEY), tok, method, path);
+    let rows = await schedReadConfigRows(env, false);
+    if (held && good(rows)) rows = await schedReadConfigRows(env, true);
+    return { ok: good(rows), rows };
   }
   catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 300) }; }
 }
