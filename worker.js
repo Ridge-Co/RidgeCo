@@ -52779,6 +52779,29 @@ function inspAdjacentDrive(busy, driveMap, s, e, dflt) {
     after: next ? { key: next.key, title: next.title || '', min: (dm[next.key] && dm[next.key].to != null) ? dm[next.key].to : dflt } : null,
   };
 }
+// Added driving for one offered slot (queue #432, ranking only): drive in from the placed stop before it + drive out to the placed stop after it,
+// minus the drive those two stops would have had anyway (haversine estimate). Only stops on the same Eastern date with a known place count.
+// No placed neighbour that day = 'open_day' (nothing to compare; never labelled "far"). Never returns NaN: a missing drive entry uses the default buffer.
+function inspSlotFit(slot, busy, driveMap, dflt, nearMin) {
+  dflt = dflt == null ? INSP_DEFAULT_BUFFER_MIN : dflt;
+  nearMin = Number.isFinite(nearMin) ? nearMin : INSP_NEAR_MIN;
+  const d = inspEtDate(slot.startMs), dm = driveMap || {};
+  const placed = x => Number.isFinite(x.lat) && Number.isFinite(x.lng) && inspEtDate(x.startMs) === d;
+  let prev = null, next = null;
+  for (const x of (busy || [])) {
+    if (!placed(x)) continue;
+    if (x.endMs <= slot.startMs && (!prev || x.endMs > prev.endMs)) prev = x;
+    if (x.startMs >= slot.endMs && (!next || x.startMs < next.startMs)) next = x;
+  }
+  if (!prev && !next) return { kind: 'open_day', added_min: null };
+  const inMin = prev ? ((dm[prev.key] && dm[prev.key].from != null) ? dm[prev.key].from : dflt) : 0;
+  const outMin = next ? ((dm[next.key] && dm[next.key].to != null) ? dm[next.key].to : dflt) : 0;
+  const direct = prev && next ? inspEstimateDriveMin(prev.lat, prev.lng, next.lat, next.lng) : 0;
+  const added = Math.max(0, Math.round((inMin + outMin - direct) / 5) * 5);
+  return { kind: added <= nearMin ? 'near' : 'adds', added_min: added };
+}
+// Config INSP_NEAR_MIN overrides the const (number >= 0, else the const).
+function inspNearMin(cfg) { const raw = String((cfg && cfg.INSP_NEAR_MIN) == null ? '' : cfg.INSP_NEAR_MIN).trim(); const n = raw === '' ? NaN : parseFloat(raw); return Number.isFinite(n) && n >= 0 ? n : INSP_NEAR_MIN; }
 // Google Calendar events.list items -> busy intervals. Skips: cancelled, "free" (transparent),
 // declined-by-me, and events this feature created itself (they are represented by Insp_Bookings).
 function inspEventsToBusy(items) {
