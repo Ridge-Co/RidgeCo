@@ -357,6 +357,7 @@ var VendorHome = (function () {
   function ensureLoaded(idx) {
     var wos = window._wos || [], wo = wos[idx]; if (!wo) return;
     var key = wo.ID + ':' + idx; if (_loaded[key]) return; _loaded[key] = true;
+    if (typeof jobAll === 'function') jobAll(wo.ID);   // Dec 29 2026: one request for all six sections
     loadPortalAttachments(wo.ID); if (!wo.is_helper) { loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); }   // Dec 18 2026: a helper never sees the estimate or nearby jobs
     loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx);
   }

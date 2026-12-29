@@ -748,6 +748,7 @@ const _hubWorkerCore = {
         if (path === '/estimates')              return await listEstimates(env, url);
         if (path === '/wo/additional-work')     return await addonList(env, url, callerRole, callerSessionId);   // vendor (own parent) + admin
         if (path === '/nearby-wos')             return await listNearbyWOs(env, url);
+        if (path === '/vendor-job')             return await vendorJobAll(env, url, callerRole, callerSessionId);   // Dec 29 2026: every section of one job in one request (vendor sessions only)
         if (path === '/stale-wos')              return await staleWos(env, url);
         if (path === '/repeat-units')           return await repeatUnitsResponse(env, url);   // #250 admin only (not in ROLE_SCOPES), read-only
         if (path === '/assets/list')            return await assetRoute(env, 'list', () => assetList(env, url));   // #145 admin only (not in ROLE_SCOPES)
@@ -19852,6 +19853,36 @@ function calcTieredEstimate(rawCost, pc) {
 function haversineKm(lat1,lng1,lat2,lng2) { const R=6371,d2r=Math.PI/180,dLat=(lat2-lat1)*d2r,dLng=(lng2-lng1)*d2r,a=Math.sin(dLat/2)**2+Math.cos(lat1*d2r)*Math.cos(lat2*d2r)*Math.sin(dLng/2)**2; return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a)); }
 function nearbyRadiusKm(cfg) { const v = parseFloat(cfg && cfg.nearby_radius_km); return Number.isFinite(v) && v > 0 ? v : 2.5; }
 
+// GET /vendor-job?wo_id= : what the six sections of one vendor job card ask for, read together (Dec 29 2026).
+// WHY: each section was its own request. Cloudflare spreads those over many copies of the Hub, and every copy re-read the job list to check permission
+// plus its own tab: 15-18 Google reads per job opened, so one vendor tapping through jobs used up the minute's allowance for everybody (Dec 29: 168 reads).
+// Here one batch read fills this copy's cache and the SAME handlers answer from it. No rule is repeated: access is decided by woKeyedReadDenied per
+// section, exactly as for the separate requests, and the money firewall checks this response like any other.
+const VENDOR_JOB_TABS = ['Work_Orders', 'Tenants', 'Properties', 'Vendors', 'Attachments', 'Time_Entries', 'Vendor_Bills', 'Receipts', 'Estimates'];
+async function vendorJobAll(env, url, role, sessionId) {
+  if (role !== 'vendor' || !sessionId) return json({ error: 'Forbidden' }, 403);
+  const woId = url.searchParams.get('wo_id') || '';
+  if (!woId) return json({ error: 'wo_id required' }, 400);
+  await fetchTabs(env, VENDOR_JOB_TABS);   // a busy or failed read throws: the caller gets the usual busy answer, never half a job
+  const sub = p => { const u = new URL(url.origin + p); u.searchParams.set('wo_id', woId); u.searchParams.set('vendor_id', String(sessionId)); return u; };
+  const refused = await woKeyedReadDenied(env, '/time-entries', sub('/time-entries'), role, sessionId);
+  if (refused) return refused;
+  const own = vendorOwnsWO(findWO(await fetchTab(env, 'Work_Orders'), woId), sessionId);
+  const sections = {
+    '/attachments': u => getAttachments(env, u, role, sessionId),
+    '/time-entries': u => listTimeEntries(env, u),
+    '/receipts': u => listReceipts(env, u, role),
+    '/vendor-bills': u => listVendorBills(env, u, role),
+    // Primary vendor only (HELPER_READ_DENIED_PATHS): a helper's page never asks for these, and they are left out here.
+    ...(own ? { '/estimates': u => listEstimates(env, u), '/nearby-wos': u => listNearbyWOs(env, u) } : {}),
+  };
+  const out = {};
+  for (const p of Object.keys(sections)) {
+    const r = await sections[p](sub(p));
+    out[p] = { status: r.status, body: await r.json() };
+  }
+  return json({ ok: true, wo_id: woId, sections: out });
+}
 async function listNearbyWOs(env, url) {
   const woId = url.searchParams.get('wo_id')||'', vendorId = url.searchParams.get('vendor_id')||'';
   if (!woId) return json({ error: 'wo_id required' }, 400);
@@ -39807,7 +39838,7 @@ async function smsGatePreviewHandler(env, url) {
 }
 
 const ROLE_SCOPES = {
-  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-bills','/vendor-bill/add','/vendor-bill/replace','/vendor-bill/withdraw','/vendor-bill/draft','/vendor-bill/draft/delete','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/wo/after-photo-skip','/upload-photo','/wishlist/add','/schedule','/wo/en-route','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/upload/intent','/upload/attach','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
+  vendor: ['/vendor-by-pin','/vendor-workorders','/vendor-job','/vendor-bills','/vendor-bill/add','/vendor-bill/replace','/vendor-bill/withdraw','/vendor-bill/draft','/vendor-bill/draft/delete','/vendor-bill/extract','/vendor-bill/reconcile-receipts','/receipts','/receipt/add','/receipt/delete','/time-entries','/time-entry/add','/time-entry/delete','/status','/wo/checklist','/wo/after-photo-skip','/upload-photo','/wishlist/add','/schedule','/wo/en-route','/attachments','/create-upload-session','/estimate','/estimates','/log-attachment','/upload/intent','/upload/attach','/nearby-wos','/vendor-file/view','/vendor/update-contact','/vendor-task-requests','/vendor-task-request/mark-done',
     // Vendor Additional Work (Sep 30 2026): ownership of the parent / child WO is re-checked server-side in each handler.
     '/wo/additional-work','/wo/additional-work/start','/wo/additional-work/submit','/wo/additional-work/withdraw',
     // Vendor Standalone Billing + Self-Serve Work Orders (Sep 24 2026 build brief §2-4):
