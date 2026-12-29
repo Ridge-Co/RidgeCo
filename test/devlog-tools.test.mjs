@@ -29,6 +29,7 @@ const TOOLS = {
   'brettos-tasks-sheet': "window.open('https://docs.google.com/spreadsheets/d/1X2oYjDfnGzJWDI84e1t4p7cbt9iWxq5qbPmNFI9auuA/edit','_blank')",
   'hub-sheet': "window.open('https://docs.google.com/spreadsheets/d/1KggRJBeJg6WDElisEQmAEsmB0hXtoNBIYWbOMFCd4S4/edit','_blank')",
   'proposals': "window.open('proposals.html','_blank')",
+  'facebook-replies': "window.open('https://claude.ai/artifact/YAW5bCYgEwksRz2oUYEmyE','_blank')", // Dec 28 2026: opens a private Claude page
   'deliveries': "window.open('deliveries.html','_blank')",
   'tenant-wo-access': "window.open('tenant-wo-access.html','_blank')",
   'wo-templates': 'openManageTemplatesModal()',
