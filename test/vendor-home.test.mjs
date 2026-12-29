@@ -102,7 +102,7 @@ test('vendor.html loads the module and the new layout is gated everywhere it cha
   const gated = [
     /if \(window\.VendorHome && VendorHome\.on\(\)\) return VendorHome\.listFor\(currentTab\)/,
     /\(window\.VendorHome && VendorHome\.on\(\)\) \? VendorHome\.actionHtml\(wo, idx\) : ''/,
-    /if \(window\.VendorHome && VendorHome\.on\(\)\) VendorHome\.resetLoaded\(\);[^\n]*\n\s*else wos\.forEach\(function\(wo, idx\) \{ loadPortalAttachments/,
+    /if \(window\.VendorHome && VendorHome\.on\(\)\) VendorHome\.resetLoaded\(\);[^\n]*\n\s*else wos\.forEach\(function\(wo, idx\) \{ jobAll\(wo\.ID\); loadPortalAttachments/,
     /VendorHome\.ensureLoaded\(idx\)/,
     /VendorHome\.regroup\(filtered\)/,
   ];
