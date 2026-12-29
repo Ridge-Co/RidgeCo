@@ -141,7 +141,7 @@ function world({ checklist, failRead, failConfirm, keep = true, missing }) {
     findWO: (a, id) => a.find(x => x.ID === id) || null, updateWOFields: async (e, id, f) => { w.writes++; if (keep) w.cell = f.Checklist; },
     reportFailure: async (e, f) => { w.reports.push(f); }, softFail: async (e, where) => { w.soft.push(where); }, logWOAudit: async (...a) => { w.audits.push(a); },
   };
-  const fn = new Function(...Object.keys(deps), pjc + block + grab(src, 'function parseChecklistItems(') + grab(src, 'async function saveChecklist(') + 'return saveChecklist;')(...Object.values(deps));
+  const fn = new Function(...Object.keys(deps), pjc + block + grab(src, 'function parseChecklistItems(') + grab(src, 'function checklistStampDone(') + grab(src, 'async function saveChecklist(') + 'return saveChecklist;')(...Object.values(deps));
   w.save = (body, role) => fn({}, Object.assign({ wo_id: 'WO-1', updated_by: 'T' }, body), role);
   return w;
 }

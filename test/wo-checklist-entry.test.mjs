@@ -91,7 +91,7 @@ ok(saved.map((i) => i.t).join('|') === 'Replace faucet cartridge|Re-caulk around
 ok(lib.checklistFromText('', prevJson) === '', 'empty textarea still saves as empty (unchanged behaviour)');
 ok(/checklistFromText\(\(document\.getElementById\('ewo-checklist'\)\|\|\{value:''\}\)\.value, _ewoBase\)/.test(html), 'Edit save still goes through checklistFromText(text, existingJson)');
 ok(html.includes("api('POST','/wo/checklist'"), 'Edit save still posts to /wo/checklist');
-ok(/checklist:checklistFromText\(\(document\.getElementById\('wo-checklist'\)/.test(html), 'New WO create still uses checklistFromText');
+ok(/checklist:ClPlan\.tag\('new', checklistFromText\(\(document\.getElementById\('wo-checklist'\)/.test(html), 'New WO create still uses checklistFromText');
 
 // ---- DOM order: checklist block directly follows the description, in both modals ----
 function modalBlock(id) { const s = html.indexOf('id="' + id + '"'); const e = html.indexOf('<!--', s + 10); return html.slice(s, e); }

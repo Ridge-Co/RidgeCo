@@ -8,6 +8,15 @@
 <script src="rc-bill-draft.js"></script>
 <script src="vendor-invoice.js"></script>
 <script src="hub-invoice-v2.js"></script>
+<script src="hub-checklist-plan.js"></script>
+<script data-checklist-plan-guard>
+/* If hub-checklist-plan.js did not load, work orders must still open and save; only the checklist extras are off, and he is told when he reaches for them. */
+if (!window.ClPlan) (function () {
+  var say = function () { toast('Template checklists did not load. Reload the page to use them.', 'error', 9000); return Promise.resolve(); }, quiet = function () {};
+  window.ClPlan = { missing: true, resetNew: say, resetEdit: say, refresh: quiet, ready: function () { return true; }, tag: function (m, j) { return j; }, count: function () { return 0; }, pickNew: say, addToEdit: say, retry: say, addOne: quiet, removeOne: quiet,
+    tplLoad: say, tplFields: function () { return { fields: {} }; }, tplFromDesc: say, tplQuick: say, tplDefaultChanged: quiet, tplSet: quiet, tplDel: quiet, tplPaste: quiet };
+})();
+</script>
 <script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -1278,16 +1287,18 @@ window.addEventListener('pageshow', function(e){
           <option value="">— select a property —</option>
         </select>
       </div>
-      <div class="form-group" id="wo-unit-group" style="display:none"><label>Unit</label><select id="wo-unit"><option value="">Whole property</option></select></div>
+      <div class="form-group" id="wo-unit-group" style="display:none"><label>Unit</label><select id="wo-unit" onchange="ClPlan.refresh()"><option value="">Whole property</option></select></div>
       <div class="form-group"><label>Room / Area <span style="color:var(--muted);font-weight:normal">(optional — vendor-facing)</span></label><input type="text" id="wo-room" placeholder="e.g. Bedroom 2" list="wo-room-list"><datalist id="wo-room-list"></datalist></div>
       <div class="form-group"><label>Trade</label><select id="wo-trade" onchange="woTradeChanged()"></select></div>
       <div class="form-group"><label>Priority</label><select id="wo-priority"><option value="normal">Normal</option><option value="urgent">Urgent</option><option value="low">Low</option></select></div>
-      <div class="form-group"><label>Type</label><select id="wo-type"><option value="manual">Manual</option><option value="tenant">Tenant Request</option><option value="owner">Owner Request</option><option value="recurring">Recurring/Preventive</option></select></div>
+      <div class="form-group"><label>Type</label><select id="wo-type" onchange="ClPlan.refresh()"><option value="manual">Manual</option><option value="tenant">Tenant Request</option><option value="owner">Owner Request</option><option value="recurring">Recurring/Preventive</option></select></div>
       <div class="form-group full"><label>Description</label><textarea id="wo-desc" class="wo-desc-area" oninput="growDescArea(this)" placeholder="Describe the issue..."></textarea></div>
       <div class="form-group full" id="wo-checklist-block"><label>Checklist / line items <span class="cl-count" id="wo-checklist-count"></span> <span style="font-weight:normal;color:var(--muted)">(optional — the vendor checks each off and must resolve every item to complete the job)</span></label>
         <div class="cl-quick"><input type="text" id="wo-checklist-quick" placeholder="Type an item, press Enter — or paste a whole list here" autocomplete="off" onkeydown="clQuickKey(event,'wo-checklist')" onpaste="clQuickPaste(event,'wo-checklist')"><button type="button" class="btn" onclick="clQuickAdd('wo-checklist')">Add</button></div>
         <textarea id="wo-checklist" class="cl-area" oninput="checklistRefresh('wo-checklist')" placeholder="One per line, e.g.&#10;Replace faucet cartridge&#10;Re-caulk around sink&#10;Run water & check for leaks"></textarea>
-        <div class="cl-hint">One item per line. Pasted bullets / numbers / checkboxes are cleaned up; items are added to the end, never replacing what is here.</div></div>
+        <div class="cl-hint">One item per line. Pasted bullets / numbers / checkboxes are cleaned up; items are added to the end, never replacing what is here.</div>
+        <button type="button" class="btn secondary" style="min-height:44px;margin-top:8px" onclick="openTemplateModal('new')">📋 Add from template</button>
+        <div id="wo-cl-plan" style="display:none;margin-top:8px"></div></div>
       <div class="form-group" id="wo-max-price-block"><label>Max price <span style="color:var(--muted);font-weight:normal">(optional — vendor sees it; never on the description or invoice)</span></label><input type="text" inputmode="decimal" id="wo-max-price" placeholder="e.g. 350" autocomplete="off"></div>
       <div class="form-group"><label>Assign Vendor <span style="color:var(--muted);font-weight:normal">(optional)</span></label><select id="wo-vendor-opt" onchange="woVendorOptChanged()" style="width:100%"><option value="">Assign after creation</option></select><div id="wo-vendor-suggest-note" style="display:none;margin-top:6px;color:var(--muted);font-size:13px"></div></div>
       <div class="form-group" id="wo-vendor-notify-group" style="display:none"><label style="cursor:pointer;display:flex;align-items:center;gap:6px;margin-top:22px"><input type="checkbox" id="wo-vendor-notify" checked style="width:auto"> Notify vendor + tenant now</label></div>
@@ -1305,7 +1316,7 @@ window.addEventListener('pageshow', function(e){
       </div>
     </div>
     <div id="wo-prop-preview" style="display:none;margin-top:12px"></div>
-    <div class="modal-actions"><button class="btn secondary" onclick="openTemplateModal()" style="margin-right:auto">📋 From Template</button><button class="btn secondary" onclick="closeModal('modal-new-wo')">Cancel</button><button class="btn" onclick="openTenantSafetyScreen()">Create Work Order →</button></div>
+    <div class="modal-actions"><button class="btn secondary" onclick="openTemplateModal('new')" style="margin-right:auto">📋 From Template</button><button class="btn secondary" onclick="closeModal('modal-new-wo')">Cancel</button><button class="btn" onclick="openTenantSafetyScreen()">Create Work Order →</button></div>
   </div>
 </div>
 
@@ -1715,7 +1726,9 @@ window.addEventListener('pageshow', function(e){
       <div class="form-group full" id="ewo-checklist-block"><label>Checklist / line items <span class="cl-count" id="ewo-checklist-count"></span> <span style="font-weight:normal;color:var(--muted)">(vendor checks each off — items the vendor already ticked stay ticked)</span></label>
         <div class="cl-quick"><input type="text" id="ewo-checklist-quick" placeholder="Type an item, press Enter — or paste a whole list here" autocomplete="off" onkeydown="clQuickKey(event,'ewo-checklist')" onpaste="clQuickPaste(event,'ewo-checklist')"><button type="button" class="btn" onclick="clQuickAdd('ewo-checklist')">Add</button></div>
         <textarea id="ewo-checklist" class="cl-area" oninput="checklistRefresh('ewo-checklist')" placeholder="One per line"></textarea>
-        <div class="cl-hint">One item per line. New items are added to the end; items the vendor already ticked keep their progress as long as the line text is unchanged.</div></div>
+        <div class="cl-hint">One item per line. New items are added to the end; items the vendor already ticked keep their progress as long as the line text is unchanged.</div>
+        <button type="button" class="btn secondary" style="min-height:44px;margin-top:8px" onclick="openTemplateModal('edit')">📋 Add from template</button>
+        <div id="ewo-cl-plan" style="display:none;margin-top:8px"></div></div>
       <div class="form-group full"><label>Notes</label><textarea id="ewo-notes"></textarea></div>
       <div class="form-group full"><label>Owner Ref # <span style="font-weight:normal;color:var(--muted)">(owner's internal tracking number)</span></label><input type="text" id="ewo-owner-ref" placeholder="e.g. PM-4821"></div>
       <div style="grid-column:1/-1;border-top:1px solid var(--border);margin:8px 0;padding-top:10px"><div style="color:var(--muted);font-size:10px;letter-spacing:.1em;text-transform:uppercase;margin-bottom:8px">CONTACT OVERRIDE <span style="font-weight:normal;text-transform:none;letter-spacing:0">— overrides tenant record on this WO only. Edit the tenant record itself in the Tenants tab.</span></div></div>
@@ -2268,8 +2281,10 @@ function woPropertySelected() {
       units.map(function(u){ return '<option value="' + u.ID + '">Unit ' + u.Unit_Label + '</option>'; }).join('');
     document.getElementById('wo-unit-group').style.display = 'flex';
   } else {
+    document.getElementById('wo-unit').innerHTML = '<option value="">Whole property</option>';
     document.getElementById('wo-unit-group').style.display = 'none';
   }
+  ClPlan.refresh();
   // Suggest rooms/areas already on file for this property (from key locations)
   var rl = document.getElementById('wo-room-list');
   if (rl) {
@@ -4452,6 +4467,7 @@ function openNewWOModal() {
   // Populate schedule time window options
   var sw = document.getElementById('wo-sched-window-opt');
   if (sw) sw.innerHTML = buildTimeWindowOpts();
+  ClPlan.resetNew();
   openModal('modal-new-wo');
 }
 
@@ -4463,6 +4479,7 @@ function openNewWOModal() {
 // (this box can text a vendor and the tenant in one tap); "Assign after creation" stays the default. Any failure: the list stays as it was.
 var _woSuggestSeq = 0;
 function woTradeChanged() {
+  if (window.ClPlan) ClPlan.refresh();
   var trade = (document.getElementById('wo-trade') || {}).value || '';
   var seq = ++_woSuggestSeq, vs = document.getElementById('wo-vendor-opt'), note = document.getElementById('wo-vendor-suggest-note');
   if (!vs || !note) return;
@@ -4500,6 +4517,7 @@ function openTenantSafetyScreen() {
   var trade  = document.getElementById('wo-trade').value;
   if (!propId) { toast('Select a property','error'); return; }
   if (!trade)  { toast('Select a trade','error'); return; }
+  if (window.ClPlan && !ClPlan.ready(openTenantSafetyScreen)) return;   // the due items are in the list before the job is created
   // CAP-036 #5 (Sep 24 2026): a whole-property WO (no Unit picked) on a property that actually
   // HAS units is the "common area / whole building" case Brett doesn't want defaulted to
   // texting tenants. A single-family property with zero Units rows isn't multi-unit at all —
@@ -4720,7 +4738,7 @@ function submitNewWOGo(skipIds) {
     description:document.getElementById('wo-desc').value,
     notes:document.getElementById('wo-notes').value,
     room:(document.getElementById('wo-room')||{value:''}).value.trim(),
-    checklist:checklistFromText((document.getElementById('wo-checklist')||{value:''}).value),
+    checklist:ClPlan.tag('new', checklistFromText((document.getElementById('wo-checklist')||{value:''}).value)),
     owner_wo_ref:document.getElementById('wo-owner-ref').value.trim(),
     max_price:((document.getElementById('wo-max-price')||{value:''}).value||'').trim(),
     vendor_needs_access:(document.getElementById('wo-vendor-access')||{value:'auto'}).value,
@@ -6752,6 +6770,7 @@ function openEditWOModal(woId) {
   }, 30);
   document.getElementById('ewo-notes').value = wo.Notes||'';
   var ewoCl = document.getElementById('ewo-checklist'); if (ewoCl) ewoCl.value = checklistToText(wo.Checklist||'');
+  ClPlan.resetEdit();
   window._ewoChecklistBase = wo.Checklist||'';   // the list as it was when this window opened; the Worker merges against it
   var ewoClQ = document.getElementById('ewo-checklist-quick'); if (ewoClQ) ewoClQ.value = '';
   var ewoRoom = document.getElementById('ewo-room'); if (ewoRoom) ewoRoom.value = wo.Room||'';
@@ -6819,6 +6838,7 @@ function submitEditWO() {
   var _woPrev = safeArray(state.workorders).find(function(w){return w.ID===woId;}) || {};
   var _ewoBase = window._ewoChecklistBase !== undefined ? window._ewoChecklistBase : (_woPrev.Checklist||'');
   var checklistVal = checklistFromText((document.getElementById('ewo-checklist')||{value:''}).value, _ewoBase);
+  checklistVal = ClPlan.tag('edit', checklistVal);
   api('POST','/wo/admin-update',{wo_id:woId, fields:fields, admin_name:'Admin'}).then(function(res){
     if(res && res.error){ throw new Error(res.error); }
     // Save the checklist through its own endpoint (ensures the column exists, preserves vendor progress)
@@ -8931,24 +8951,38 @@ var WO_TEMPLATES = [
 // all, so anything added there could never actually be applied when creating a WO. Renders
 // immediately with whatever's cached, then refreshes from the sheet in case a template
 // was added/edited since the last load.
-function openTemplateModal() {
+var _tmplPickMode = 'new';   // which form the picker serves; set on every open, never guessed from what is on screen
+function openTemplateModal(mode) {
+  _tmplPickMode = mode === 'edit' ? 'edit' : 'new';
+  var sub = document.getElementById('tmpl-pick-sub');
+  if (sub) sub.textContent = _tmplPickMode === 'edit' ? 'Adds the items that are due to the end of this checklist. Nothing else on the work order changes, and nothing is saved until you tap Save Changes.' : 'Select a template to pre-fill the new work order form. You can edit any field after applying.';
   renderTemplatePicker();
   openModal('modal-templates');
   refreshTemplates();
 }
 
 function renderTemplatePicker() {
-  var listEl = document.getElementById('template-list');
+  var listEl = document.getElementById('wo-template-list');   // its own id: 'template-list' is the Message Templates page, and sharing it left this picker blank
   if (!listEl) return;
   var itemStyle = 'padding:10px 12px;cursor:pointer;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center';
   var sectionStyle = 'padding:6px 12px;font-size:10px;letter-spacing:.08em;color:var(--muted);background:var(--surface2)';
   var custom = safeArray(_woTemplates).filter(function(t){ return t.Active!=='FALSE'; });
-  var html = '';
+  var html = '', edit = _tmplPickMode === 'edit';
+  if (_tmplLoadError) html += '<div style="padding:12px;color:var(--danger);font-size:13px">Couldn\'t load your templates: ' + esc(_tmplLoadError) + ' <button class="btn small secondary" style="min-height:44px" onclick="refreshTemplates()">Retry</button></div>';
+  else if (!_tmplLoaded) html += '<div style="padding:12px;color:var(--muted);font-size:13px">Loading your templates…</div>';
+  if (edit) {
+    var pr = safeArray(state.properties).find(function(p){ return String(p.ID) === String(document.getElementById('ewo-property').value); }) || {};
+    custom = custom.filter(function(t){ return ClPlan.count(t) && (!t.Owner_ID || String(t.Owner_ID) === String(pr.Owner_ID || '')); });
+    if (_tmplLoaded && !custom.length) html += '<div style="padding:12px;font-size:13px">No templates have checklist items yet.<div style="margin-top:8px"><button class="btn small secondary" style="min-height:44px" onclick="closeModal(\'modal-templates\');openManageTemplatesModal()">Manage templates</button></div></div>';
+    if (custom.length) html += '<div class="template-item" onclick="closeModal(\'modal-templates\');ClPlan.addToEdit([],true,\'the default lists\')" style="' + itemStyle + ';min-height:44px"><div style="font-size:13px;color:var(--text);font-weight:600">Everything due here by default</div><span style="color:var(--accent);font-size:12px">Add →</span></div>' +
+      custom.map(function(t){ return '<div class="template-item" onclick="applySheetTemplate(\'' + t.ID + '\');closeModal(\'modal-templates\')" style="' + itemStyle + ';min-height:44px"><div><div style="font-size:13px;color:var(--text)">' + esc(t.Name||'—') + '</div><div style="font-size:12px;color:var(--muted);margin-top:2px">' + ClPlan.count(t) + ' checklist items</div></div><span style="color:var(--accent);font-size:12px">Add →</span></div>'; }).join('');
+    listEl.innerHTML = html; return;
+  }
   if (custom.length) {
     html += '<div style="' + sectionStyle + '">YOUR TEMPLATES</div>' + custom.map(function(t) {
       return '<div class="template-item" onclick="applySheetTemplate(\'' + t.ID + '\');closeModal(\'modal-templates\')" style="' + itemStyle + '">' +
         '<div><div style="font-size:13px;color:var(--text)">' + esc(t.Name||'—') + '</div>' +
-        '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(t.Trade||'General') + (t.Link_URL?' · has link':'') + '</div></div>' +
+        '<div style="font-size:11px;color:var(--muted);margin-top:2px">' + esc(t.Trade||'General') + (ClPlan.count(t)?' · '+ClPlan.count(t)+' checklist items':'') + (t.Link_URL?' · has link':'') + '</div></div>' +
         '<span style="color:var(--accent);font-size:12px">Use →</span></div>';
     }).join('');
   }
@@ -9597,9 +9631,10 @@ function openManageTemplatesModal() {
   refreshTemplates();
 }
 
-var _tmplLoadError = '';
+var _tmplLoadError = '', _tmplLoaded = false;
 function refreshTemplates() {
-  return api('GET','/wo-templates').then(function(items) {
+  return api('GET','/wo-templates?all=1').catch(function(e){ return { error: (e && e.message) || 'No answer from the Hub' }; }).then(function(items) {
+    _tmplLoaded = Array.isArray(items); if (!_tmplLoaded) delete _getCache['/wo-templates?all=1'];
     _tmplLoadError = Array.isArray(items) ? '' : ((items && items.error) || 'No answer from the Hub');
     _woTemplates = Array.isArray(items) ? items : [];
     renderTemplates();
@@ -9616,7 +9651,7 @@ function renderTemplates() {
     _woTemplates.filter(function(t){ return t.Active!=='FALSE'; }).map(function(t) {
       var owner = safeArray(state.owners).find(function(o){ return o.ID===t.Owner_ID; });
       return '<tr>' +
-        '<td style="font-weight:bold">' + esc(t.Name||'—') + '</td>' +
+        '<td style="font-weight:bold">' + esc(t.Name||'—') + (ClPlan.count(t) ? '<div style="font-weight:normal;font-size:12px;color:var(--muted)">' + ClPlan.count(t) + ' checklist items' + (t.Default_On ? ', added by default' : '') + '</div>' : '') + '</td>' +
         '<td>' + esc(t.Trade||'—') + '</td>' +
         '<td style="color:var(--muted);font-size:11px">' + (owner?esc(owner.First_Name+(owner.Company?' / '+owner.Company:'')):'Global') + '</td>' +
         '<td style="font-size:11px">' + recurSummaryHtml(t) + (t.Link_URL?'<div><a href="'+esc(t.Link_URL)+'" target="_blank" style="color:var(--info)">'+esc(t.Link_Label||'View')+'</a></div>':'') + '</td>' +
@@ -10010,7 +10045,7 @@ function openAddTemplateModal() {
   if (sel) sel.innerHTML = ownerOptionsHtml('', '<option value="">Global (all owners)</option>');
   var trade = document.getElementById('tmpl-trade'); if (trade) trade.value = '';
   var pr = document.getElementById('tmpl-priority'); if (pr) pr.value = 'normal';
-  _tmplTargets = []; recurFillForm({});
+  _tmplTargets = []; recurFillForm({}); ClPlan.tplLoad({});
   var title = document.getElementById('tmpl-modal-title'); if (title) title.textContent = 'ADD WO TEMPLATE';
   var saveBtn = document.getElementById('tmpl-save-btn'); if (saveBtn) saveBtn.textContent = 'SAVE TEMPLATE';
   openModal('modal-add-template');
@@ -10031,7 +10066,7 @@ function openEditTemplateModal(id) {
   document.getElementById('tmpl-link-url').value = t.Link_URL || '';
   document.getElementById('tmpl-link-label').value = t.Link_Label || '';
   document.getElementById('tmpl-max-price').value = t.Max_Price || '';
-  recurFillForm(t);
+  recurFillForm(t); ClPlan.tplLoad(t);
   var title = document.getElementById('tmpl-modal-title'); if (title) title.textContent = 'EDIT WO TEMPLATE';
   var saveBtn = document.getElementById('tmpl-save-btn'); if (saveBtn) saveBtn.textContent = 'SAVE CHANGES';
 }
@@ -10052,14 +10087,18 @@ function submitAddTemplate() {
   var rec = recurReadForm();
   if (rec.error) { toast(rec.error,'error'); return; }
   Object.keys(rec.fields).forEach(function(k){ fields[k] = rec.fields[k]; });
+  var cl = ClPlan.tplFields();
+  if (cl.error) { toast(cl.error,'error'); return; }
+  Object.keys(cl.fields).forEach(function(k){ fields[k] = cl.fields[k]; });
+  var failed = function(res){ var m = (res && (res.error || res.message)) || 'No answer from the Hub'; logError('Save template', m); toast('Template NOT saved: ' + m, 'error', 9000); };   // the editor stays open with everything in it
   if (id) {
     api('POST','/wo-template/update',{id:id, fields:fields}).then(function(res){
       if (res && !res.error) { toast('Template updated','success'); closeModal('modal-add-template'); refreshTemplates(); }
-      else { toast('Update failed','error'); }
-    });
+      else { failed(res); }
+    }).catch(failed);
   } else {
     fields.Active = 'TRUE';
-    api('POST','/wo-template/add',fields).then(function(res){ if(res.id){ toast('Template added','success'); closeModal('modal-add-template'); refreshTemplates(); } });
+    api('POST','/wo-template/add',fields).then(function(res){ if(res && res.id){ toast('Template added','success'); closeModal('modal-add-template'); refreshTemplates(); } else { failed(res); } }).catch(failed);
   }
 }
 
@@ -10069,31 +10108,25 @@ function submitAddTemplate() {
 function createWOFromTemplate(id) {
   closeModal('modal-manage-templates');
   openNewWOModal();
+  _tmplPickMode = 'new';
   applySheetTemplate(id);
 }
 
 function applySheetTemplate(id) {
-  var t = _woTemplates.find(function(x){ return x.ID===id; });
-  if (!t) return;
-  // Check if new WO modal is open. Bug fix (2026-09-17): this used to check for class
-  // 'modal-active', which openModal()/closeModal() never actually set (they use 'open') —
-  // so this branch never matched and a template applied from the "From Template" picker
-  // silently did nothing to the form. Fixed to check the real class.
-  var newModal = document.getElementById('modal-new-wo');
-  var editModal = document.getElementById('modal-edit-wo');
+  var t = _woTemplates.find(function(x){ return String(x.ID)===String(id); });
+  if (!t) { toast('Template not found, reopen the list','error'); return; }
+  // Existing work order: checklist items only. Trade, description and price stay as they are.
+  if (_tmplPickMode === 'edit') { ClPlan.addToEdit([t.ID], false, t.Name || 'the template'); return; }
+  if (!document.getElementById('wo-desc') || !document.getElementById('wo-checklist')) { toast("Couldn't apply the template, reopen the work order",'error'); return; }
   var desc = '';
   if (t.Description) desc += t.Description;
   if (t.Link_URL) desc += (desc?'\n\n':'') + (t.Link_Label||'Link') + ': ' + t.Link_URL;
-
-  if (newModal && newModal.classList.contains('open')) {
-    document.getElementById('wo-trade').value = t.Trade || document.getElementById('wo-trade').value;
-    document.getElementById('wo-priority').value = t.Priority || document.getElementById('wo-priority').value;
-    document.getElementById('wo-desc').value = desc;
-    var _tmx = document.getElementById('wo-max-price'); if (_tmx && t.Max_Price) _tmx.value = t.Max_Price;   // template max price carries onto the new WO
-  } else if (editModal && editModal.classList.contains('open')) {
-    var ta = document.getElementById('ewo-description');
-    if (ta) { ta.value = (ta.value?ta.value+'\n\n':'')+desc; ta.style.height='auto'; ta.style.height=Math.max(140,ta.scrollHeight)+'px'; }
-  }
+  document.getElementById('wo-trade').value = t.Trade || document.getElementById('wo-trade').value;
+  document.getElementById('wo-priority').value = t.Priority || document.getElementById('wo-priority').value;
+  var d = document.getElementById('wo-desc');
+  if (desc) d.value = desc; else if (!d.value.trim()) d.value = t.Name || '';   // a checklist-only template never wipes what was typed
+  var _tmx = document.getElementById('wo-max-price'); if (_tmx && t.Max_Price) _tmx.value = t.Max_Price;   // template max price carries onto the new WO
+  if (ClPlan.count(t)) ClPlan.pickNew(t.ID); else ClPlan.refresh();
   closeModal('modal-add-template');
   toast('Template applied: '+t.Name,'success');
 }
@@ -17297,8 +17330,8 @@ function qbSendRows(rows, btn, statusEl, heldBack) {
       <div class="modal-title">WO TEMPLATES</div>
       <button class="modal-close" onclick="closeModal('modal-templates')">✕</button>
     </div>
-    <p style="color:var(--muted);font-size:12px;margin-bottom:12px">Select a template to pre-fill the new work order form. You can edit any field after applying.</p>
-    <div id="template-list" style="max-height:380px;overflow-y:auto;border:1px solid var(--border);border-radius:6px"></div>
+    <p id="tmpl-pick-sub" style="color:var(--muted);font-size:12px;margin-bottom:12px">Select a template to pre-fill the new work order form. You can edit any field after applying.</p>
+    <div id="wo-template-list" style="max-height:380px;overflow-y:auto;border:1px solid var(--border);border-radius:6px"></div>
     <div class="modal-actions">
       <button class="btn secondary" onclick="closeModal('modal-templates')">Cancel</button>
     </div>
@@ -17513,7 +17546,19 @@ function qbSendRows(rows, btn, statusEl, heldBack) {
       <div class="form-group"><label>Default Priority</label>
         <select id="tmpl-priority"><option value="normal">Normal</option><option value="low">Low</option><option value="urgent">Urgent</option></select>
       </div>
-      <div class="form-group full"><label>Description Template</label><textarea id="tmpl-desc" placeholder="Text to insert into WO description. The link will be appended below this." style="min-height:80px;resize:vertical"></textarea></div>
+      <div class="form-group full"><label>Description Template</label><textarea id="tmpl-desc" placeholder="Text to insert into WO description. The link will be appended below this." style="min-height:80px;resize:vertical"></textarea>
+        <button type="button" class="btn small secondary" style="min-height:44px;margin-top:6px" onclick="ClPlan.tplFromDesc()">Move these lines into the checklist</button></div>
+      <div class="form-group full" id="tmpl-cl-block"><label>Checklist items <span class="cl-count" id="tmpl-cl-count"></span></label>
+        <div class="cl-hint" style="font-size:13px;margin-bottom:6px">Each item goes on a job only when it is due at that unit, based on when a vendor last ticked it.</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><input type="text" id="tmpl-cl-quick" placeholder="Type an item, or paste a whole list" autocomplete="off" style="flex:1 1 200px;min-width:0;min-height:44px" onkeydown="if(event.key==='Enter'){event.preventDefault();ClPlan.tplQuick();}" onpaste="ClPlan.tplPaste(event)">
+          <select id="tmpl-cl-every" aria-label="How often for new items" style="flex:0 1 180px;min-height:44px"><option value="">Every time</option><option value="once">Once, then never again</option><option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="semiannual">Twice a year</option><option value="annual">Yearly</option></select>
+          <button type="button" class="btn" style="min-height:44px" onclick="ClPlan.tplQuick()">Add</button></div>
+        <div id="tmpl-cl-rows" style="margin-top:6px"></div></div>
+      <div class="form-group full"><label>Add this checklist to new work orders</label>
+        <select id="tmpl-default-on" style="min-height:44px" onchange="ClPlan.tplDefaultChanged()"><option value="">Only when I pick it</option><option value="repair">On every repair job</option><option value="trade">On every job in this trade</option></select>
+        <div id="tmpl-default-owners-wrap" style="display:none;margin-top:6px"><div class="cl-hint" style="font-size:13px">Repair jobs skip landscaping, roofing and cleaning, and take at most 3 scheduled items a visit (photos don't count). You can add or remove items on every job.</div>
+          <div style="font-size:13px;margin-top:6px">Which customers? Tick none for all of them.</div>
+          <div id="tmpl-default-owners" style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:0 10px;margin-top:4px"></div></div></div>
       <div class="form-group"><label>Link URL <span style="font-weight:normal;color:var(--muted)">(Google Sheet, doc, checklist)</span></label><input type="url" id="tmpl-link-url" placeholder="https://docs.google.com/…"></div>
       <div class="form-group"><label>Link Label</label><input type="text" id="tmpl-link-label" placeholder="Inspection Checklist"></div>
       <div class="form-group"><label>Max price <span style="font-weight:normal;color:var(--muted)">(optional — vendor sees it; never on the description or invoice)</span></label><input type="text" inputmode="decimal" id="tmpl-max-price" placeholder="e.g. 350" autocomplete="off"></div>
