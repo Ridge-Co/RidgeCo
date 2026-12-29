@@ -27861,14 +27861,17 @@ async function schedRunNext(env, ctx, opts) {
   if (opts.force && !force) return { status: 400, body: Object.assign({}, base, { ok: false, error: 'force requires exactly one job in "only"' }) };
 
   let rows, parsed;
-  try { rows = await schedReadConfigRows(env, true); parsed = schedParseState(schedCell(rows, SCHED_STATE_KEY)); }
+  try { rows = opts.rows || await schedReadConfigRows(env, true); parsed = schedParseState(schedCell(rows, SCHED_STATE_KEY)); }
   catch (e) { return await infraFail('could not read Config (scheduler state): ' + schedErrText(e)); }
-  if (opts.recheckToken && !schedTokenOk(schedCell(rows, SCHED_TOKEN_KEY), opts.recheckToken, 'POST', '/cron/run')) {
-    if (typeof __cfgDrop === 'function') __cfgDrop();
-    return { status: 401, body: { ok: false, error: 'Unauthorized' } };
-  }
-  if (parsed.error) return await infraFail(parsed.error);
-  let st = parsed.state;
+  // Who is in charge of the state, the store or the Sheet (see "Scheduler state outside the Sheet"). A dry run writes nothing, so it only looks at the Sheet copy.
+  let h;
+  try { h = opts.dry ? { on: false, usable: false, state: parsed.state, error: parsed.error || '' } : await schedOpen(env, rows, nowMs(), sleep); }
+  catch (e) { return await infraFail('could not load the scheduler state: ' + schedErrText(e)); }
+  if (h.rows) rows = h.rows;
+  const standAside = () => ({ status: 200, body: Object.assign({}, base, { skipped: 'the scheduler store cannot be reached; nothing was started, the Sheet method takes over at the next tick' }) });
+  if (h.wait) return standAside();
+  if (h.error) return await infraFail(h.error);
+  let st = h.state;
   // The schedule in force: the map the caller just sent (the Apps Script JOBS table), else the last one remembered in state, else the defaults.
   const sentSchedule = opts.schedule !== undefined && opts.schedule !== null;
   const ov = schedApplyOverrides(baseJobs, sentSchedule ? opts.schedule : st.schedule);
