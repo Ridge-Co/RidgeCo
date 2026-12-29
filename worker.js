@@ -27993,12 +27993,14 @@ async function schedRunNext(env, ctx, opts) {
     }
     // Record the outcome: fresh read-modify-write that preserves anyone else's claim, verified by re-read.
     let landed = false, stateErr = null, finalState = null, aiPausedFinal = aiPausedAt;
-    for (let attempt = 0; attempt < 2 && !landed; attempt++) {
+    for (let attempt = 0; attempt < (h.on ? 5 : 2) && !landed; attempt++) {
       try {
-        const r2 = await schedReadConfigRows(env, true);
-        const p2 = schedParseState(schedCell(r2, SCHED_STATE_KEY));
+        // The Sheet copy is needed now for a daily/weekly job, a failed, paused or forced run, or the last job of this tick; otherwise the next call writes it.
+        const othersDue = !force && dueNow.length > 1;
+        const copyNow = job.kind !== 'interval' || jobPaused || !jobOk || !othersDue;
+        const p2 = await schedReload(env, h, rows, copyNow);
         if (p2.error) { stateErr = p2.error; break; }
-        const cur = p2.state;
+        const cur = p2.state, r2 = p2.rows;
         const rec = Object.assign({}, cur.jobs[job.name] || {});
         delete rec.last_seeded; delete rec.seeded_at;   // a real run replaces the first-run seed marker
         aiPausedFinal = aiCreditPausedAtFromRows(r2);
