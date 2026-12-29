@@ -27916,7 +27916,9 @@ async function schedRunNext(env, ctx, opts) {
   if (!dueNow.length && !force) {
     st.last_tick = nowISO; st.claim_until = ''; st.claim_id = ''; st.claim_job = '';
     try {
-      const w = await schedWriteVerified(env, st, rows, sleep, 0);
+      const w = await schedSave(env, h, st, rows, sleep, 0);
+      if (w.unreachable) return standAside();
+      if (!w.landed && h.on) return { status: 200, body: Object.assign({}, base, { skipped: 'another caller wrote the scheduler state first' }) };
       if (!w.landed) return await infraFail('heartbeat write to Scheduler_State did not land (the cell does not hold what was written)');
     } catch (e) { return await infraFail('could not write Scheduler_State heartbeat: ' + schedErrText(e)); }
     return { status: 200, body: base };
