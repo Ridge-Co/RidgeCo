@@ -27937,9 +27937,10 @@ async function schedRunNext(env, ctx, opts) {
     st.jobs[job.name].attempts = { key: dayKey, n: n0 + 1 };
   }
   try {
-    const w = await schedWriteVerified(env, st, rows, sleep, verifyDelay);
+    const w = await schedSave(env, h, st, rows, sleep, verifyDelay, { undo: beforeClaim });
+    if (w.unreachable) return standAside();
     if (w.parsed.error) return await infraFail(w.parsed.error);
-    if (!w.parsed.state.claim_id || w.parsed.state.claim_id !== myId) {
+    if ((h.on && !w.landed) || !w.parsed.state.claim_id || w.parsed.state.claim_id !== myId) {
       return { status: 200, body: Object.assign({}, base, { skipped: 'lost the claim race to another caller', claim_job: w.parsed.state.claim_job || null }) };
     }
   } catch (e) { return await infraFail('could not write the scheduler claim: ' + schedErrText(e)); }
