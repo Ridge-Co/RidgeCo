@@ -3,7 +3,7 @@
  "head_ref": "feat/template-checklists",
  "base_ref": "main",
  "base_sha": "c4fca00cbba6fcd9130ba42d5ea9f33a377fd048",
- "head_sha": "cf5eda938c24876b85dbea1f6847f919a3665ccc",
+ "head_sha": "e76515517c48f381d9c8148d7959d02785546ebf",
  "merge_base": "c4fca00cbba6fcd9130ba42d5ea9f33a377fd048",
  "files": [
   {
@@ -560,11 +560,6 @@
    ]
   }
  ],
- "skipped_prs": [
-  {
-   "number": 859,
-   "reason": "base is staging, not main"
-  }
- ],
- "built_at": "2026-12-29T19:12:14.766Z"
+ "skipped_prs": [],
+ "built_at": "2026-12-29T19:23:18.732Z"
 }
