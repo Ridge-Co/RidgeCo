@@ -197,8 +197,12 @@
   // 2. admin badge
   var token = '';
   try { token = localStorage.getItem(AUTH_KEY) || ''; } catch (e) { token = ''; /* storage blocked: no admin badge, reporting still works */ }
-  if (!token || !realFetch || REPORT_PAGE || CUSTOMER_PAGE || /failures\.html$/.test(location.pathname)) return;
-  var CACHE_KEY = 'hub_fail_badge_v1';
+  // Dec 28 2026: the badge asked the Hub every 2 minutes in EVERY open tab, hidden ones too (1,212 Google Sheets reads on Dec 23). Now only a tab being looked
+  // at asks, and all tabs share one answer for 5 minutes. Opening Needs Attention clears it, so the count is fresh after problems are dealt with.
+  var BADGE_MS = 300000;
+  function cacheKey() { return 'hub_fail_badge_v2' + (hubFor() === STAGING_HUB ? '_stg' : ''); }   // asked each time: the page picks its Worker after this file loads
+  if (/failures\.html$/.test(location.pathname)) { try { localStorage.removeItem('hub_fail_badge_v2'); localStorage.removeItem('hub_fail_badge_v2_stg'); } catch (e) { /* storage blocked: nothing was remembered */ } return; } // silent-ok: nothing to clear
+  if (!token || !realFetch || REPORT_PAGE || CUSTOMER_PAGE) return;
 
   function paint(n, worst) {
     try {
