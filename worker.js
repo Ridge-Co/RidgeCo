@@ -28032,7 +28032,7 @@ async function schedRunNext(env, ctx, opts) {
         }
         cur.jobs[job.name] = rec;
         if (cur.claim_id === myId) { cur.claim_id = ''; cur.claim_until = ''; cur.claim_job = ''; }
-        const w2 = await schedWriteVerified(env, cur, r2, sleep, 0);
+        const w2 = await schedSave(env, h, cur, r2, sleep, 0, { copy: copyNow || !!p2.fresh, seq: p2.seq, result: true });
         landed = w2.landed; finalState = cur;
         if (!landed) stateErr = 'the end-of-run state write did not land (another writer overwrote Scheduler_State)';
       } catch (e) { stateErr = schedErrText(e); }
