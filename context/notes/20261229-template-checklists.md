@@ -18,6 +18,7 @@ Rules: early window 30 / 10 / 1 days (Sep 30). At most 3 scheduled work items pe
 ## Independent review (Dec 29)
 First pass FAILED with 8 findings (recurring items skipping turns after a late tick, copies sharing ids, + Add undone by a later change, a failed check keeping the last unit's items, a picked item capped, typing during the check, no fallback if the new file does not load, Cancel ignored during the check). Second pass found jobs posted ahead of their visit (Lead_Days) still skipping turns, plus two small typing / unit-change cases. All fixed with tests.
 ## Known gaps
+- A monthly item ticked two weeks or more after its job posted can sit out the next visit (it was only just done).
 - Jobs made outside the Hub form (tenant portal, email, text, voice) do not get the default list by themselves. Edit WO, Add from template, "Everything due here by default" adds it in one tap.
 - A one-time item does not come back by itself when the appliance is replaced; use + Add. (#511)
 - No Spanish for template items yet: they show as typed, like hand-typed lines.

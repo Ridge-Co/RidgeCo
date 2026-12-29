@@ -131,7 +131,7 @@ test('a job that posts days before its visit (lead days) does not skip turns eit
       await w.recurPostWO({}, t, { p: '5', u: '50' }, visit); assert.equal(w.reports.length, 0);
       if (w.posts[0].checklist) { got++; jobs.push(wo({ ID: 'J' + m }, [{ t: 'Item', ...tick(add(post, late)) }])); } }
     return got; };
-  for (const [lead, late] of [[7, 3], [7, 12], [14, 14], [0, 3]]) { assert.equal(await run('monthly', 1, lead, late), 24, `monthly lead ${lead} late ${late}`); assert.equal(await run('quarterly', 3, lead, late), 8, `quarterly lead ${lead} late ${late}`); const y = await run('annual', 1, lead, late); assert.ok(y === 2 || y === 3, `annual lead ${lead} late ${late}: ${y}`);   // 3 is right too: a yearly item may come back up to 30 days early (Brett, Sep 30) }
+  for (const [lead, late] of [[7, 3], [7, 12], [14, 14], [0, 3]]) { assert.equal(await run('monthly', 1, lead, late), 24, `monthly lead ${lead} late ${late}`); assert.equal(await run('quarterly', 3, lead, late), 8, `quarterly lead ${lead} late ${late}`); const y = await run('annual', 1, lead, late); assert.ok(y === 2 || y === 3, `annual lead ${lead} late ${late}: ${y}`); }   // 3 is right too: a yearly item may come back up to 30 days early (Brett, Sep 30)
 });
 test('a picked template beats a default list that shares its item', () => {
   const shared = ['A', 'B', 'C', 'D'].map(x => L(x, 'annual'));

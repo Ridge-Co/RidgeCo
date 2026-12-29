@@ -21,6 +21,11 @@
       var n = above.split('\n').filter(function (l) { return l.trim() && keep.indexOf(l.trim()) >= 0; }).length;
       lines.splice(n, 0, ''); at = lines.slice(0, n).join('\n').length + (n ? 1 : 0);
     }
+    else if (on) {   // the cursor keeps its place in the line he is typing, whatever was tidied above it
+      var typed = above.split('\n'), col = typed.pop().replace(/^\s+/, '').length;
+      var k = typed.filter(function (l) { return l.trim() && keep.indexOf(l.trim()) >= 0; }).length;
+      at = lines.slice(0, k).join('\n').length + (k ? 1 : 0) + Math.min(col, (lines[k] || '').length);
+    }
     setLines('new', lines);
     if (on) ta.setSelectionRange(Math.min(at, ta.value.length), Math.min(at, ta.value.length));
   }
