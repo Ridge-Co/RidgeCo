@@ -734,6 +734,7 @@ const _hubWorkerCore = {
         // creation landing.
         if (path === '/master-key/holders')     return await getSheet(env, 'Master_Key_Holders');
         if (path === '/wo-templates')           return await listWOTemplates(env, url);
+        if (path === '/wo-checklist-plan')      return await checklistPlanRoute(env, url);   // queue #467: ADMIN-ONLY (in no PUBLIC_PATHS / ROLE_SCOPES list), read-only: which template items are due at a property or unit
         if (path === '/pm/plans')               return await pmListPlans(env);
         if (path === '/pm/enrollments')         return await pmListEnrollments(env);
         if (path === '/wo-snippets')            return await listWOSnippets(env);
@@ -1225,6 +1226,7 @@ const _hubWorkerCore = {
         if (path === '/master-key/update')        { await ensureColumns(env, 'Master_Keys', ['Code']); return await updateRow(env, 'Master_Keys', body.id, body.fields); }
         if (path === '/master-key/bulk-assign')   return await bulkAssignMasterKey(env, body);
         if (path === '/master-key/set-holder')    return await setMasterKeyHolder(env, body);
+        if (path === '/wo-template/add' || path === '/wo-template/update') { const _tc = tplChecklistFields(path === '/wo-template/add' ? body : body.fields); if (_tc) return json({ error: _tc }, 400); }   // queue #467: cleans the checklist in place, or refuses before anything is written
         if (path === '/wo-template/add')          { await ensureColumns(env, 'WO_Templates', RECUR_TEMPLATE_COLS); return await addRow(env, 'WO_Templates', recurSanitizeTemplateFields(body)); }
         if (path === '/wo-template/update')       { await ensureColumns(env, 'WO_Templates', RECUR_TEMPLATE_COLS); return await updateRow(env, 'WO_Templates', body.id, recurSanitizeTemplateFields(body.fields)); }
         if (path === '/wo-template/post-now')     return await recurPostNow(env, body);
@@ -14068,7 +14070,7 @@ function woDupResetChecklist(raw) {
   if (!Array.isArray(arr)) return { value: s, count: 0, ok: false, error: 'not a list' };
   const out = arr.map(it => (it && typeof it === 'object') ? Object.assign({}, it, { done: false, code: '', why: '' }) : it);
   // A copy never shares line ids, photo proof, answers or a waiting-list link with the original.
-  out.forEach(it => { if (it && typeof it === 'object') ['id', 'ph', 'ans', 'q_id', 'applied_id'].forEach(k => { delete it[k]; }); });
+  out.forEach(it => { if (it && typeof it === 'object') ['id', 'ph', 'at', 'ans', 'q_id', 'applied_id'].forEach(k => { delete it[k]; }); });
   return { value: JSON.stringify(out), count: out.length, ok: true };
 }
 
@@ -15391,6 +15393,7 @@ async function saveChecklist(env, body, role) {
   const m = mergeChecklist({ current, base, incoming, changes: body.changes, role: isVendor ? 'vendor' : 'admin', mode });
   if (m.error) return json({ error: m.error }, isVendor ? 403 : 400);
   if (m.money_keys.length) await reportFailure(env, { system: 'hub', source: 'worker', where: 'checklist_money_key', ref: 'WO ' + woId, severity: 'P1', message: 'A checklist save on ' + woId + ' carried a money field (' + m.money_keys.join(', ') + '). It was removed before saving.' });
+  checklistStampDone(m.lines, current, new Date().toISOString());
   const value = m.lines.length ? JSON.stringify(m.lines) : '';
   const result = { success: true, checklist: value, warnings: m.warnings, conflicts: m.conflicts, dropped_progress: m.dropped_progress, refused: m.refused };
   const answer = () => m.stale ? json({ error: CHECKLIST_MSG.stale, refused: m.refused }, 409) : json(result);
@@ -20649,6 +20652,7 @@ async function setMasterKeyHolder(env, body) {
 async function listWOTemplates(env, url) {
   const ownerId = url.searchParams.get('owner_id')||'';
   const templates = await fetchTab(env, 'WO_Templates');
+  if (url.searchParams.get('all') === '1') return json(templates.filter(t => t.Active !== 'FALSE'));   // the Hub's own list: a template made for one owner used to be missing from it
   return json(templates.filter(t => t.Active!=='FALSE' && (!t.Owner_ID||t.Owner_ID===''||(ownerId&&t.Owner_ID===ownerId))));
 }
 
@@ -27917,7 +27921,7 @@ async function schedUnexpectedCloudflareCron(env, event) {
 //     is the explicit override (default off). Owners are always suppressed (Owner_Notify_Override='off').
 // The date math below is pure (ISO 'YYYY-MM-DD' strings in, out) so test/recurring-wo.test.mjs
 // exercises it directly.
-const RECUR_TEMPLATE_COLS = ['Recurrence_Enabled','Freq_Type','Freq_Interval','Freq_Weekday','Freq_Nth','Freq_Day_Of_Month','Start_Date','End_Date','Season_Enabled','Season_Start','Season_End','Targets','Default_Vendor_ID','Lead_Days','Notify_Tenant','Last_Skips','Last_Posted_Date','Max_Price'];
+const RECUR_TEMPLATE_COLS = ['Recurrence_Enabled','Freq_Type','Freq_Interval','Freq_Weekday','Freq_Nth','Freq_Day_Of_Month','Start_Date','End_Date','Season_Enabled','Season_Start','Season_End','Targets','Default_Vendor_ID','Lead_Days','Notify_Tenant','Last_Skips','Last_Posted_Date','Checklist','Default_On','Default_Owners','Max_Price'];
 const RECUR_WO_COLS = ['Recurring_Template_ID','Recurring_Due','Owner_Notify_Override'];
 const RECUR_CLOSED_STATUSES = WOStatus.sets.RECUR_CLOSED;
 const RECUR_LOOKBACK_DAYS = 3; // a sweep outage of up to 3 days still catches up an occurrence; older ones are dropped, not posted late
@@ -28037,6 +28041,161 @@ async function recurEnsureCols(env) {
 
 // Creates one real WO for (template, target, due). Shared by the sweep and Post Now.
 // opts: { manual, overrides:{description,priority,trade,notes}, now }
+// ── Template checklists with a schedule per item (queue #467, Dec 29 2026) ───────────────────────────────────
+// A template line is { t, rid, every }. rid never changes, so rewording an item keeps its history. The history IS the work orders' own
+// checklists (ticked lines, dated by `at`), so there is no second list to drift. Match is by rid, or by the same words.
+const TPL_EVERY_DAYS = { once: -1, monthly: 30, quarterly: 90, semiannual: 182, annual: 365 };   // '' = every time
+const TPL_VISIT_CAP = 3;                                                     // Brett, Dec 21 2026: at most 3 scheduled work items ride along on a repair job
+const TPL_REPAIR_SKIP = ['landscaping', 'roofing', 'cleaning'];             // trades that never get the "every repair job" list
+function tplItemKey(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').replace(/[.;:,\s]+$/, '').trim(); }
+// raw = array, JSON, or one item per line. strict (a save) refuses what it cannot keep; not strict (a post) trims it. Returns { lines } or { error }.
+function tplChecklistClean(raw, strict) {
+  let arr = raw;
+  if (!Array.isArray(raw)) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!s) return { lines: [] };
+    if (/^\{|^\[\s*[{"\]]/.test(s) || typeof raw === 'object') { try { arr = JSON.parse(s); } catch (e) { arr = null; } }   // silent-ok: null becomes the error below
+    else arr = s.split(/\r\n|\r|\n/).map(t => ({ t }));
+    if (!Array.isArray(arr)) return { error: 'The checklist could not be read. Nothing was saved.' };
+  }
+  const seen = new Set(), rids = new Set(), lines = [];
+  for (const it of arr) {
+    const o = it && typeof it === 'object' ? it : { t: it };
+    let t = String(o.t == null ? '' : o.t).replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    if (t.length > 500) { if (strict) return { error: 'Checklist item too long, max 500 characters: "' + t.slice(0, 50) + '…"' }; t = t.slice(0, 500); }
+    const k = tplItemKey(t) || t;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    let every = String(o.every || '').trim().toLowerCase();
+    if (every && !Object.hasOwn(TPL_EVERY_DAYS, every)) { if (strict) return { error: 'Unknown schedule "' + every.slice(0, 30) + '" on "' + t.slice(0, 50) + '".' }; every = ''; }
+    let rid = /^R[a-z0-9]{6,12}$/.test(String(o.rid || '')) ? String(o.rid) : '';
+    while (!rid || rids.has(rid)) rid = 'R' + Math.random().toString(36).slice(2, 10).padEnd(8, '0');
+    rids.add(rid);
+    lines.push({ t, rid, every });
+  }
+  if (lines.length > 100) { if (strict) return { error: 'A template can hold at most 100 checklist items (this one has ' + lines.length + ').' }; lines.length = 100; }
+  return { lines };
+}
+// Cleans the new template fields in place. Returns '' or the message to refuse the save with.
+function tplChecklistFields(f) {
+  if (!f || typeof f !== 'object') return '';
+  if (f.Checklist !== undefined) {
+    const c = tplChecklistClean(f.Checklist, true);
+    if (c.error) return c.error;
+    f.Checklist = c.lines.length ? JSON.stringify(c.lines) : '';
+  }
+  if (f.Default_On !== undefined) f.Default_On = ['repair', 'trade'].includes(String(f.Default_On)) ? String(f.Default_On) : '';
+  if (f.Default_Owners !== undefined) f.Default_Owners = (Array.isArray(f.Default_Owners) ? f.Default_Owners : String(f.Default_Owners || '').split(',')).map(x => String(x).trim()).filter(Boolean).join(',');
+  return '';
+}
+// Stamps `at` when a line is newly ticked. The date always comes from here, never from a page.
+function checklistStampDone(lines, before, nowISO) {
+  const old = before || [];
+  (lines || []).forEach(l => {
+    if (!l.done) { delete l.at; return; }
+    const was = old.find(x => x.id && x.id === l.id) || old.find(x => !x.id && x.t === l.t);
+    if (was && was.done) { if (was.at) l.at = was.at; else delete l.at; } else l.at = nowISO;
+  });
+  return lines;
+}
+function tplDay(v) { const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(v || '')); return m && Number.isFinite(Date.parse(m[1])) ? m[1] : ''; }
+function tplTickDay(at) { const d = new Date(at || ''); return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : ''; }
+function tplAddDays(day, n) { return new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
+// The one place that decides what goes on a job. Pure. picked = templates Brett chose (or a recurring post); defaults = also use the default lists.
+function checklistPlan({ templates, picked, defaults, workorders, units, property, unit_id, trade, type, wo_id, today }) {
+  const pid = String((property && property.ID) || ''), owner = String((property && property.Owner_ID) || ''), tr = String(trade || '').trim().toLowerCase();
+  const mine = (units || []).filter(u => String(u.Property_ID) === pid && u.Active !== 'FALSE');
+  const home = u => u ? String(u) : (mine.length === 1 ? String(mine[0].ID) : '');   // blank and "the only unit" are the same home
+  const unit = home(unit_id), noUnit = !unit && mine.length > 1;
+  const want = new Set((picked || []).map(String)), out = { add: [], left: [], need_unit: false, templates: [], unreadable: [] };
+  const lists = [];
+  (templates || []).filter(t => t.Active !== 'FALSE').forEach(t => {
+    const isPicked = want.has(String(t.ID));
+    let auto = '';
+    if (!isPicked && defaults && pid) {
+      const owners = String(t.Default_Owners || '').split(',').map(s => s.trim()).filter(Boolean);
+      const ownerOk = (!t.Owner_ID || String(t.Owner_ID) === owner) && (!owners.length || owners.includes(owner));
+      if (ownerOk && t.Default_On === 'trade' && tr && tr === String(t.Trade || '').trim().toLowerCase()) auto = 'trade';
+      if (ownerOk && t.Default_On === 'repair' && tr && !TPL_REPAIR_SKIP.includes(tr) && String(type || '') !== 'estimate') auto = 'repair';
+    }
+    if (!isPicked && !auto) return;
+    const c = tplChecklistClean(t.Checklist, false);
+    if (c.error) { out.unreadable.push({ id: String(t.ID), name: t.Name || '' }); return; }
+    if (!c.lines.length) return;
+    if (auto === 'repair' && noUnit) { out.need_unit = true; return; }
+    lists.push({ t, lines: c.lines, auto });
+  });
+  if (!lists.length) return out;
+  // History at this home: the last time each item was ticked or called "not applicable", and any open job still carrying it.
+  const dead = new Set([...WOStatus.sets.DEAD, 'Canceled', 'Void']), open = new Set(WOStatus.sets.FIELD_OPEN), hist = [];
+  if (pid) (workorders || []).forEach(w => {
+    if (String(w.Property_ID) !== pid || home(w.Unit_ID) !== unit || String(w.ID) === String(wo_id || '')) return;
+    if (dead.has(w.Status) || String(w.Voided || '').toUpperCase() === 'TRUE' || !w.Checklist) return;
+    let ls; try { ls = JSON.parse(w.Checklist); } catch (e) { return; }   // silent-ok: saveChecklist reports an unreadable list; here it only means no history from that job
+    (Array.isArray(ls) ? ls : []).forEach(l => {
+      if (!l || !l.t) return;
+      const done = l.done === true || String(l.done).toLowerCase() === 'true';
+      const kind = done ? 'done' : l.code === 'na' ? 'na' : (!l.code && open.has(w.Status)) ? 'open' : '';
+      if (kind) hist.push({ rid: l.rid || '', k: tplItemKey(l.t), kind, day: (done && tplTickDay(l.at)) || tplDay(w.Completed_Date) || tplDay(w.Created_Date) || tplDay(w.Created_At) || today, wo: String(w.ID) });
+    });
+  });
+  const taken = new Set(), queue = [];
+  lists.forEach(({ t, lines, auto }) => {
+    out.templates.push({ id: String(t.ID), name: t.Name || '', auto });
+    lines.forEach(l => {
+      const k = tplItemKey(l.t);
+      if (taken.has(k) || taken.has(l.rid)) return;
+      taken.add(k); taken.add(l.rid);
+      const item = { t: l.t, rid: l.rid, every: l.every, tpl: String(t.ID) }, gap = TPL_EVERY_DAYS[l.every] || 0;
+      const past = gap ? hist.filter(h => h.rid === l.rid || h.k === k) : [];
+      const held = past.find(h => h.kind === 'open');
+      if (held) { out.left.push({ ...item, why: 'open', wo: held.wo }); return; }
+      const last = past.filter(h => h.kind !== 'open').sort((a, b) => a.day < b.day ? 1 : -1)[0];
+      if (last) {
+        item.last = last.day; item.wo = last.wo;
+        // Early window (Brett, Sep 30 2026): 30 days for long intervals, 10 for quarterly, 1 for monthly. "Not applicable" on a one-time item is asked again after a year.
+        const days = gap < 0 ? (last.kind === 'na' ? 365 : 0) : gap;
+        if (!days) { out.left.push({ ...item, why: 'once' }); return; }
+        const next = tplAddDays(last.day, days);
+        if (today < tplAddDays(next, -(days >= 120 ? 30 : days > 31 ? 10 : 1))) { out.left.push({ ...item, why: last.kind === 'na' ? 'na' : 'not_due', next }); return; }
+        item.next = next;
+      }
+      queue.push({ item, capped: auto === 'repair' && !!gap && !/photo|\bfoto/i.test(l.t) });
+    });
+  });
+  // On a repair job only the 3 most overdue scheduled work items ride along (never done = most overdue). Photo items are not counted.
+  const rides = new Set(queue.filter(q => q.capped).map((q, i) => ({ q, i })).sort((a, b) => { const x = a.q.item.next || '', y = b.q.item.next || ''; return x < y ? -1 : x > y ? 1 : a.i - b.i; }).slice(0, TPL_VISIT_CAP).map(x => x.q));
+  queue.forEach(q => { if (q.capped && !rides.has(q)) out.left.push({ ...q.item, why: 'cap' }); else out.add.push(q.item); });
+  return out;
+}
+async function checklistPlanLoad(env, o) {
+  const [templates, workorders, units, properties] = await Promise.all(['WO_Templates', 'Work_Orders', 'Units', 'Properties'].map(t => fetchTab(env, t)));
+  const property = o.property_id ? properties.find(p => String(p.ID) === String(o.property_id)) : null;
+  if (o.property_id && !property) throw new Error('Property ' + o.property_id + ' was not found');
+  return checklistPlan({ ...o, templates: o.template ? [o.template] : templates, workorders, units, property, today: etTodayISO() });
+}
+async function checklistPlanRoute(env, url) {
+  const g = k => url.searchParams.get(k) || '';
+  try {
+    const plan = await checklistPlanLoad(env, { property_id: g('property_id'), unit_id: g('unit_id'), trade: g('trade'), type: g('type'), wo_id: g('wo_id'), defaults: g('defaults') === '1', picked: g('templates').split(',').filter(Boolean) });
+    for (const u of plan.unreadable) await reportFailure(env, { system: 'hub', source: 'worker', where: 'template_checklist_unreadable', ref: 'Template ' + u.id, severity: 'P2', message: 'The checklist on work order template "' + u.name + '" cannot be read, so none of its items were offered.' });
+    return json({ ok: true, ...plan });
+  } catch (e) {
+    await softFail(env, 'checklistPlan', e, { severity: 'P2', ref: g('property_id'), source: 'read', context: 'the Hub could not work out which checklist items are due' });
+    return json({ error: 'Could not check which checklist items are due. Try again.' }, 503);
+  }
+}
+// The due items for a recurring post. A checklist problem never stops the job from posting.
+async function recurChecklistDue(env, tpl, target) {
+  const c = tplChecklistClean(tpl.Checklist, false), tell = message => reportFailure(env, { system: 'hub', source: 'worker', where: 'recur_template_checklist', ref: 'Template ' + tpl.ID, severity: 'P2', message });
+  if (c.error) { await tell('Recurring template "' + (tpl.Name || '') + '" has a checklist that cannot be read, so its work order was posted without one.'); return []; }
+  if (!c.lines.length) return [];
+  let items = c.lines;
+  try { items = (await checklistPlanLoad(env, { template: tpl, picked: [tpl.ID], property_id: target.p, unit_id: target.u || '' })).add; }
+  catch (e) { await tell('Could not check what is due for recurring template "' + (tpl.Name || '') + '", so its work order was posted with every checklist item: ' + String((e && e.message) || e).slice(0, 160)); }
+  return items.map(l => ({ t: l.t, rid: l.rid, every: l.every, done: false, code: '', why: '' }));
+}
 async function recurPostWO(env, tpl, target, due, opts) {
   opts = opts || {};
   await recurEnsureCols(env);
@@ -28044,7 +28203,9 @@ async function recurPostWO(env, tpl, target, due, opts) {
   const ov = opts.overrides || {};
   const baseDesc = ov.description != null ? String(ov.description) : String(tpl.Description || '');
   const description = [baseDesc, tpl.Link_URL ? `${tpl.Link_Label || 'Link'}: ${tpl.Link_URL}` : ''].filter(Boolean).join('\n\n') || String(tpl.Name || 'Recurring work order');
+  const _due = await recurChecklistDue(env, tpl, target);   // queue #467: only the items due at this property or unit
   const res = await createWorkOrder(env, {
+    ...(_due.length ? { checklist: _due } : {}),
     property_id: target.p, unit_id: target.u || '', trade: ov.trade || tpl.Trade || '', description,
     priority: ov.priority || tpl.Priority || 'normal', type: 'recurring',
     created_by: opts.manual ? 'admin-recurring-manual' : 'recurring-scheduler',
