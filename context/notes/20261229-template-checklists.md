@@ -13,6 +13,10 @@ Rules: early window 30 / 10 / 1 days (Sep 30). At most 3 scheduled work items pe
 ## Decisions made here (Brett can change any)
 - "Not applicable" keeps an item off for its interval (one year for a one-time item). It does not change the property record.
 - Queue #512's separate history tab is not needed for this; #450 / #511 / #512 can build on `rid`, `every`, `at`.
+- On a recurring job an item goes to the visit nearest its due date (never more than a third of its interval early), so a late tick does not skip a turn.
+- A copied template gets new item ids; items with the same words still share history.
+## Independent review (Dec 29)
+First pass FAILED with 8 findings (recurring items skipping turns after a late tick, copies sharing ids, + Add undone by a later change, a failed check keeping the last unit's items, a picked item capped, typing during the check, no fallback if the new file does not load, Cancel ignored during the check). Second pass found jobs posted ahead of their visit (Lead_Days) still skipping turns, plus two small typing / unit-change cases. All fixed with tests.
 ## Known gaps
 - Jobs made outside the Hub form (tenant portal, email, text, voice) do not get the default list by themselves. Edit WO, Add from template, "Everything due here by default" adds it in one tap.
 - A one-time item does not come back by itself when the appliance is replaced; use + Add. (#511)
@@ -24,4 +28,4 @@ Companion actions included: retry on every failed read; item counts in the picke
 ## Late requests
 None yet.
 ## FEATURE_LOG
-**[FL-20261229-template-checklists]** Regression rules: (1) element ids are unique: the picker draws in `wo-template-list`; (2) a one-time item ticked at a unit is never added there again by the Hub; (3) `at` is set only by the server and cleared on copies; (4) a checklist problem never stops a recurring post, and is reported; (5) an item Brett removed stays off that job when the trade changes; (6) adding from a template never touches a vendor's tick or the description.
+**[FL-20261229-template-checklists]** Regression rules: (1) element ids are unique: the picker draws in `wo-template-list`; (2) a one-time item ticked at a unit is never added there again by the Hub; (3) `at` is set only by the server and cleared on copies; (4) a checklist problem never stops a recurring post, and is reported; (5) an item Brett removed stays off that job when the trade changes; (6) adding from a template never touches a vendor's tick or the description; (7) a late tick never makes a recurring item skip a visit; (8) New and Edit Work Order open even if hub-checklist-plan.js fails to load.

@@ -28103,7 +28103,7 @@ function tplDay(v) { const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(v || '')); ret
 function tplTickDay(at) { const d = new Date(at || ''); return Number.isFinite(d.getTime()) ? d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) : ''; }
 function tplAddDays(day, n) { return new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
 // The one place that decides what goes on a job. Pure. picked = templates Brett chose (or a recurring post); defaults = also use the default lists.
-function checklistPlan({ templates, picked, defaults, workorders, units, property, unit_id, trade, type, wo_id, today }) {
+function checklistPlan({ templates, picked, defaults, workorders, units, property, unit_id, trade, type, wo_id, today, next_visit }) {
   const pid = String((property && property.ID) || ''), owner = String((property && property.Owner_ID) || ''), tr = String(trade || '').trim().toLowerCase();
   const mine = (units || []).filter(u => String(u.Property_ID) === pid && u.Active !== 'FALSE');
   const home = u => u ? String(u) : (mine.length === 1 ? String(mine[0].ID) : '');   // blank and "the only unit" are the same home
@@ -28127,6 +28127,9 @@ function checklistPlan({ templates, picked, defaults, workorders, units, propert
     lists.push({ t, lines: c.lines, auto });
   });
   if (!lists.length) return out;
+  lists.sort((a, b) => (a.auto ? 1 : 0) - (b.auto ? 1 : 0));   // a template Brett picked wins over a default list that shares an item, so it is never capped
+  // On a recurring visit an item goes to the visit nearest its due date, so a late tick never makes it skip a turn (never more than a third of its interval early).
+  const half = next_visit ? Math.floor((Date.parse(next_visit) - Date.parse(today)) / 86400000 / 2) : 0;
   // History at this home: the last time each item was ticked or called "not applicable", and any open job still carrying it.
   const dead = new Set([...WOStatus.sets.DEAD, 'Canceled', 'Void']), open = new Set(WOStatus.sets.FIELD_OPEN), hist = [];
   if (pid) (workorders || []).forEach(w => {
@@ -28158,7 +28161,8 @@ function checklistPlan({ templates, picked, defaults, workorders, units, propert
         const days = gap < 0 ? (last.kind === 'na' ? 365 : 0) : gap;
         if (!days) { out.left.push({ ...item, why: 'once' }); return; }
         const next = tplAddDays(last.day, days);
-        if (today < tplAddDays(next, -(days >= 120 ? 30 : days > 31 ? 10 : 1))) { out.left.push({ ...item, why: last.kind === 'na' ? 'na' : 'not_due', next }); return; }
+        const early = Math.max(days >= 120 ? 30 : days > 31 ? 10 : 1, Math.min(half, Math.floor(days / 3)));
+        if (today < tplAddDays(next, -early)) { out.left.push({ ...item, why: last.kind === 'na' ? 'na' : 'not_due', next }); return; }
         item.next = next;
       }
       queue.push({ item, capped: auto === 'repair' && !!gap && !/photo|\bfoto/i.test(l.t) });
@@ -28173,7 +28177,7 @@ async function checklistPlanLoad(env, o) {
   const [templates, workorders, units, properties] = await Promise.all(['WO_Templates', 'Work_Orders', 'Units', 'Properties'].map(t => fetchTab(env, t)));
   const property = o.property_id ? properties.find(p => String(p.ID) === String(o.property_id)) : null;
   if (o.property_id && !property) throw new Error('Property ' + o.property_id + ' was not found');
-  return checklistPlan({ ...o, templates: o.template ? [o.template] : templates, workorders, units, property, today: etTodayISO() });
+  return checklistPlan({ ...o, templates: o.template ? [o.template] : templates, workorders, units, property, today: o.today || etTodayISO() });
 }
 async function checklistPlanRoute(env, url) {
   const g = k => url.searchParams.get(k) || '';
@@ -28187,12 +28191,16 @@ async function checklistPlanRoute(env, url) {
   }
 }
 // The due items for a recurring post. A checklist problem never stops the job from posting.
-async function recurChecklistDue(env, tpl, target) {
+async function recurChecklistDue(env, tpl, target, due) {
   const c = tplChecklistClean(tpl.Checklist, false), tell = message => reportFailure(env, { system: 'hub', source: 'worker', where: 'recur_template_checklist', ref: 'Template ' + tpl.ID, severity: 'P2', message });
   if (c.error) { await tell('Recurring template "' + (tpl.Name || '') + '" has a checklist that cannot be read, so its work order was posted without one.'); return []; }
   if (!c.lines.length) return [];
   let items = c.lines;
-  try { items = (await checklistPlanLoad(env, { template: tpl, picked: [tpl.ID], property_id: target.p, unit_id: target.u || '' })).add; }
+  try {
+    const visit = tplDay(due) || etTodayISO();   // a job can post days before its visit (Lead_Days): everything is measured from the visit itself
+    const next_visit = recurIsTrue(tpl.Recurrence_Enabled) ? recurNextOccurrences(tpl, tplAddDays(visit, 1), 1)[0] : '';
+    items = (await checklistPlanLoad(env, { next_visit, today: visit, template: tpl, picked: [tpl.ID], property_id: target.p, unit_id: target.u || '' })).add;
+  }
   catch (e) { await tell('Could not check what is due for recurring template "' + (tpl.Name || '') + '", so its work order was posted with every checklist item: ' + String((e && e.message) || e).slice(0, 160)); }
   return items.map(l => ({ t: l.t, rid: l.rid, every: l.every, done: false, code: '', why: '' }));
 }
@@ -28203,7 +28211,7 @@ async function recurPostWO(env, tpl, target, due, opts) {
   const ov = opts.overrides || {};
   const baseDesc = ov.description != null ? String(ov.description) : String(tpl.Description || '');
   const description = [baseDesc, tpl.Link_URL ? `${tpl.Link_Label || 'Link'}: ${tpl.Link_URL}` : ''].filter(Boolean).join('\n\n') || String(tpl.Name || 'Recurring work order');
-  const _due = await recurChecklistDue(env, tpl, target);   // queue #467: only the items due at this property or unit
+  const _due = await recurChecklistDue(env, tpl, target, due);   // queue #467: only the items due at this property or unit
   const res = await createWorkOrder(env, {
     ...(_due.length ? { checklist: _due } : {}),
     property_id: target.p, unit_id: target.u || '', trade: ov.trade || tpl.Trade || '', description,
@@ -28319,6 +28327,9 @@ async function recurCopyTemplate(env, body) {
   copy.Active = 'TRUE';
   copy.Targets = Array.isArray(body.targets) ? JSON.stringify(body.targets) : '[]';
   copy.Last_Skips = ''; copy.Last_Posted_Date = '';
+  // New item ids: a copy is usually reworded, and a shared id would let one template's tick hide the other's item. Same words still share history.
+  const _cl = tplChecklistClean(copy.Checklist, false);
+  if (_cl.lines && _cl.lines.length) copy.Checklist = JSON.stringify(tplChecklistClean(_cl.lines.map(l => ({ t: l.t, every: l.every })), false).lines);
   return await addRow(env, 'WO_Templates', copy);
 }
 

@@ -60,6 +60,8 @@ for (const [w, h] of [[412, 900], [1366, 900]]) {
   await page.click('#wo-cl-plan >> text=Remove >> nth=0'); ok(!/Clean filter/.test(await V('#wo-checklist')), 'Remove takes it off');
   await page.selectOption('#wo-trade', 'Electrical'); await page.waitForTimeout(250); ok(!/Clean filter/.test(await V('#wo-checklist')), 'a removed item stays off when the trade changes');
   await page.$eval('#wo-cl-plan details', d => { d.open = true; }); await page.click('#wo-cl-plan div:has(> button):has-text("Seal rodent holes") >> button'); ok(/Seal rodent holes/.test(await V('#wo-checklist')), '+ Add puts a left-off item on');
+  await page.selectOption('#wo-type', 'owner'); await page.waitForTimeout(250); ok(/Seal rodent holes/.test(await V('#wo-checklist')), 'an item added with + Add stays when something else changes');
+  await page.click('#wo-cl-plan div:has(> button):has-text("Seal rodent holes") >> button');
   await page.selectOption('#wo-trade', 'Landscaping'); await page.waitForTimeout(250); ok(await V('#wo-checklist') === 'My own line', 'landscaping gets no repair list: ' + JSON.stringify(await V('#wo-checklist')));
   await page.selectOption('#wo-trade', 'Plumbing'); await page.selectOption('#wo-unit', 'U2'); await page.waitForTimeout(250); ok(/open job WO-2/.test(await page.$eval('#wo-cl-plan', e => e.textContent)) && /Seal rodent holes/.test(await V('#wo-checklist')), 'unit 2: the filter is held by open WO-2, the one-time item is due');
   await page.evaluate(() => openTenantSafetyScreen()); await page.evaluate(() => submitNewWO()); await page.waitForTimeout(300);
@@ -72,6 +74,13 @@ for (const [w, h] of [[412, 900], [1366, 900]]) {
   await page.evaluate(() => { closeModal('modal-tenant-safety'); _getCache = {}; openNewWOModal(); }); failPlan = true;
   await page.selectOption('#wo-trade', 'Plumbing'); await page.selectOption('#wo-property', 'P1'); await page.selectOption('#wo-unit', 'U1'); await page.waitForTimeout(300);
   ok(/Could not check/.test(await X('#wo-cl-plan')), 'a failed check says so'); failPlan = false; await page.click('#wo-cl-plan >> text=Retry'); await page.waitForTimeout(300); ok(/Clean filter/.test(await V('#wo-checklist')), 'Retry really asks again');
+  failPlan = true; await page.evaluate(() => { _getCache = {}; }); await page.selectOption('#wo-unit', 'U2'); await page.waitForTimeout(300); ok(await V('#wo-checklist') === '', 'a failed check takes the last unit\'s items off');
+  failPlan = false; await page.selectOption('#wo-unit', 'U1'); await page.waitForTimeout(300); ok(/Clean filter/.test(await V('#wo-checklist')), 'and they come back when it works');
+  await page.evaluate(() => { openNewWOModal(); }); await page.selectOption('#wo-property', 'P1'); await page.selectOption('#wo-unit', 'U1'); await page.click('#wo-checklist'); await page.keyboard.type('Fix sink\n');
+  await page.evaluate(() => { document.getElementById('wo-trade').value = 'Plumbing'; return ClPlan.refresh(); }); await page.keyboard.type('Paint wall'); ok(/^Fix sink\nPaint wall\nClean filter/.test(await V('#wo-checklist')), 'typing during the check is not garbled: ' + JSON.stringify(await V('#wo-checklist')));
+  await page.evaluate(() => { const t = document.getElementById('wo-checklist'); t.value = 'Fix sink\nPaint wall\n\nClean filter\nCheck thermostat batteries'; t.focus(); t.setSelectionRange(20, 20); document.getElementById('wo-unit').value = 'U2'; return ClPlan.refresh(); }); await page.keyboard.type('Third'); ok(/^Fix sink\nPaint wall\nThird\nSeal rodent holes/.test(await V('#wo-checklist')), 'typing on a blank line above filled-in items is safe: ' + JSON.stringify(await V('#wo-checklist')));
+  await page.evaluate(() => { openNewWOModal(); document.getElementById('wo-property').value = 'P1'; document.getElementById('wo-trade').value = 'HVAC'; openTenantSafetyScreen(); closeModal('modal-new-wo'); }); await page.waitForTimeout(300); ok(!(await page.$eval('#modal-tenant-safety', e => e.classList.contains('open'))), 'Cancel during the check really cancels');
+  await page.evaluate(() => { openNewWOModal(); }); await page.selectOption('#wo-trade', 'Plumbing'); await page.selectOption('#wo-property', 'P1'); await page.selectOption('#wo-unit', 'U1'); await page.waitForTimeout(300);
   await page.fill('#wo-desc', 'Typed by Brett'); await page.click('#wo-checklist-block >> text=Add from template'); await page.waitForTimeout(150); await shot('picker'); await page.click('#wo-template-list >> text=Appliance Service'); await page.waitForTimeout(250);
   ok(await V('#wo-desc') === 'Typed by Brett' && await V('#wo-trade') === 'Appliance' && /Clean filter/.test(await V('#wo-checklist')), 'a checklist-only template keeps the typed description');
   await page.evaluate(() => closeModal('modal-new-wo'));
@@ -84,4 +93,7 @@ for (const [w, h] of [[412, 900], [1366, 900]]) {
   const e = posts.cl[0], ls = JSON.parse(e.checklist); ok(e.mode === 'structure' && e.base_checklist === db.workorders[1].Checklist && ls[0].id === 'L1' && ls[0].done === true && ls.length === 4 && ls[3].every === 'quarterly', 'saved through the merge route with the vendor tick kept');
   ok(!errs.length, 'no script errors ' + errs.join('|')); await page.close();
 }
+{ const page = await browser.newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e))); await page.addInitScript(() => localStorage.setItem('mh_auth', 'T'));
+  await page.route(/hub-checklist-plan\.js/, r => r.abort()); await page.route(/^https?:/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '[]' }));
+  await page.goto('file://' + process.cwd() + '/index.html'); await page.waitForTimeout(600); await page.evaluate(() => openNewWOModal()); ok(!errs.length && await page.$eval('#modal-new-wo', e => e.classList.contains('open')), 'New Work Order still opens if the new file fails to load ' + errs.join('|')); await page.close(); }
 await browser.close(); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

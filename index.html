@@ -9,6 +9,14 @@
 <script src="vendor-invoice.js"></script>
 <script src="hub-invoice-v2.js"></script>
 <script src="hub-checklist-plan.js"></script>
+<script data-checklist-plan-guard>
+/* If hub-checklist-plan.js did not load, work orders must still open and save; only the checklist extras are off, and he is told when he reaches for them. */
+if (!window.ClPlan) (function () {
+  var say = function () { toast('Template checklists did not load. Reload the page to use them.', 'error', 9000); return Promise.resolve(); }, quiet = function () {};
+  window.ClPlan = { missing: true, resetNew: say, resetEdit: say, refresh: quiet, ready: function () { return true; }, tag: function (m, j) { return j; }, count: function () { return 0; }, pickNew: say, addToEdit: say, retry: say, addOne: quiet, removeOne: quiet,
+    tplLoad: say, tplFields: function () { return { fields: {} }; }, tplFromDesc: say, tplQuick: say, tplDefaultChanged: quiet, tplSet: quiet, tplDel: quiet, tplPaste: quiet };
+})();
+</script>
 <script data-wo-status-guard>if (typeof WOStatus === 'undefined') { document.addEventListener('DOMContentLoaded', function () { document.body.insertAdjacentHTML('afterbegin', '<div style="background:#b42318;color:#fff;padding:12px;font:14px sans-serif;position:relative;z-index:99999">The status list (wo-status.js) did not load, so work orders will not show correctly. Reload the page. If this stays, tell Brett.</div>'); }); }</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">

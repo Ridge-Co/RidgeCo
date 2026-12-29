@@ -13,6 +13,19 @@
   function key(t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').replace(/[.;:,\s]+$/, '').trim(); }
   function linesOf(m) { return val(BOX[m]).split('\n').map(function (l) { return l.trim(); }).filter(Boolean); }
   function setLines(m, lines) { var ta = $(BOX[m]); if (!ta) return false; ta.value = lines.join('\n'); checklistRefresh(BOX[m]); return true; }
+  // Auto items go under what he typed. If he is typing in the box, his cursor and the new line he just started stay where they are.
+  function putNew(keep, items) {
+    var ta = $(BOX['new']), on = ta && document.activeElement === ta, at = on ? ta.selectionStart : 0, lines = keep.concat(items);
+    var above = on ? ta.value.slice(0, at) : '', onBlank = on && /(^|\n)[ \t]*$/.test(above) && /^[ \t]*(\n|$)/.test(ta.value.slice(at));
+    if (onBlank) {
+      var n = above.split('\n').filter(function (l) { return l.trim() && keep.indexOf(l.trim()) >= 0; }).length;
+      lines.splice(n, 0, ''); at = lines.slice(0, n).join('\n').length + (n ? 1 : 0);
+    }
+    setLines('new', lines);
+    if (on) ta.setSelectionRange(Math.min(at, ta.value.length), Math.min(at, ta.value.length));
+  }
+  // Items this file filled in (not the ones he added with + Add). Anything he deleted by hand is remembered first.
+  function noteRemoved(s) { var have = {}; linesOf('new').forEach(function (l) { have[key(l)] = 1; }); s.auto.forEach(function (it) { if (!have[key(it.t)]) s.removed[key(it.t)] = 1; }); }
   function fresh() { return { picked: [], known: {}, auto: [], removed: {}, left: [], home: '', sig: null, seq: 0, loading: false, error: '', needUnit: false, names: [], shown: false }; }
   var S = { 'new': fresh(), edit: fresh() };
   function everyName(v) { var e = EVERY.filter(function (x) { return x[0] === (v || ''); })[0]; return e ? e[1] : 'Every time'; }
@@ -52,16 +65,22 @@
       s.loading = false; take(r.add, r.left, r.need_unit, r.templates, r.unreadable);
     }).catch(function (e) {
       if (seq !== s.seq) return;
+      var f2 = form('new'), home = f2.property + '|' + f2.unit;
+      if (home === s.home) noteRemoved(s); else s.auto.forEach(function (it) { it.hand = false; });
+      var mine = {}; s.auto.forEach(function (it) { if (!it.hand) mine[it.t] = 1; });   // the last unit's items must not ride along on a failed check
+      var keep = linesOf('new').filter(function (l) { return !mine[l]; });
+      if (keep.length !== linesOf('new').length) putNew(keep, []);
+      s.auto = s.auto.filter(function (it) { return it.hand; }); s.left = [];
       s.loading = false; s.error = (e && e.message) || 'Could not check the checklist'; render('new');
     });
     return s.wait;
   }
   function take(add, left, needUnit, tpls, bad) {
-    var s = S['new'], f = form('new'), home = f.property + '|' + f.unit, now = linesOf('new'), have = {};
-    now.forEach(function (l) { have[key(l)] = 1; });
-    if (home !== s.home) { s.removed = {}; s.home = home; }
-    else s.auto.forEach(function (it) { if (!have[key(it.t)]) s.removed[key(it.t)] = 1; });
-    var mine = {}; s.auto.forEach(function (it) { mine[it.t] = 1; });
+    var s = S['new'], f = form('new'), home = f.property + '|' + f.unit, now = linesOf('new');
+    if (home !== s.home) { s.removed = {}; s.home = home; s.auto.forEach(function (it) { it.hand = false; }); }   // another unit has its own history: what he added for the last one is looked at afresh
+    else noteRemoved(s);
+    var mine = {}; s.auto.forEach(function (it) { if (!it.hand) mine[it.t] = 1; });
+    var hand = s.auto.filter(function (it) { return it.hand && now.indexOf(it.t) >= 0; });
     var keep = now.filter(function (l) { return !mine[l]; }), kept = {};
     keep.forEach(function (l) { kept[key(l)] = 1; });
     learn(s, add); learn(s, left);
@@ -71,9 +90,10 @@
       if (s.removed[k]) { off.push(Object.assign({}, it, { why: 'removed' })); return false; }
       return !kept[k];
     });
+    var filled = s.auto.map(function (it) { return it.t; }); s.auto = hand.concat(s.auto);
     s.left = off.concat((left || []).filter(function (it) { return !kept[key(it.t)]; }));
     s.needUnit = !!needUnit; s.names = (tpls || []).map(function (t) { return t.name; }); s.bad = (bad || []).map(function (t) { return t.name; });
-    if (s.auto.length || now.length !== keep.length) setLines('new', keep.concat(s.auto.map(function (it) { return it.t; })));
+    if (keep.concat(filled).join('\n') !== now.join('\n')) putNew(keep, filled);
     render('new');
   }
   // Create was tapped: true = go on. Otherwise the check runs first, and Create continues by itself when it added nothing.
@@ -83,6 +103,8 @@
     var before = linesOf('new').join('\n');
     toast('Checking which checklist items are due…', 'info');
     refresh().then(function () {
+      var form1 = $('modal-new-wo');
+      if (s !== S['new'] || (form1 && !form1.classList.contains('open'))) return;   // he cancelled while it was checking
       if (s.error) { toast('Could not check the checklist: ' + s.error + '. Tap Create again to go on without it.', 'error', 9000); return; }
       if (linesOf('new').join('\n') !== before) { toast('Checklist items were just filled in. Look them over, then tap Create again.', 'info', 9000); var b = $('wo-checklist-block'); if (b && b.scrollIntoView) b.scrollIntoView({ block: 'center' }); return; }
       goOn();
@@ -95,7 +117,7 @@
     var s = S[m], it = s.left[i]; if (!it) return;
     s.left.splice(i, 1); delete s.removed[key(it.t)]; learn(s, [it]);
     var now = linesOf(m), dup = now.some(function (l) { return key(l) === key(it.t); });
-    if (!dup) { now.push(it.t); setLines(m, now); s.auto.push(it); }
+    if (!dup) { now.push(it.t); setLines(m, now); s.auto.push(Object.assign({}, it, { hand: true })); }
     render(m);
   }
   function removeOne(m, i) {

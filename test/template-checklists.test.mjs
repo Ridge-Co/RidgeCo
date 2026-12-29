@@ -11,7 +11,7 @@ function grab(name) {
   return src.slice(i, src.indexOf('\n}\n', i) + 2);
 }
 const consts = src.slice(src.indexOf('const TPL_EVERY_DAYS'), src.indexOf('function tplItemKey'));
-const names = ['tplItemKey', 'tplChecklistClean', 'tplChecklistFields', 'checklistStampDone', 'tplDay', 'tplTickDay', 'tplAddDays', 'checklistPlan', 'checklistPlanLoad', 'recurChecklistDue', 'recurPostWO', 'recurSanitizeTemplateFields', 'recurInt', 'recurParseISO', 'recurIsTrue', 'maxPriceNum', 'recurCopyTemplate', 'woDupResetChecklist'];
+const names = ['recurDayNum', 'recurISOFromDayNum', 'recurAddDays', 'recurWeekday', 'recurDaysInMonth', 'recurInSeason', 'recurIsOccurrence', 'recurNextOccurrences', 'tplItemKey', 'tplChecklistClean', 'tplChecklistFields', 'checklistStampDone', 'tplDay', 'tplTickDay', 'tplAddDays', 'checklistPlan', 'checklistPlanLoad', 'recurChecklistDue', 'recurPostWO', 'recurSanitizeTemplateFields', 'recurInt', 'recurParseISO', 'recurIsTrue', 'maxPriceNum', 'recurCopyTemplate', 'woDupResetChecklist'];
 function world(tabs = {}, over = {}) {
   const w = { posts: [], reports: [], added: [] };
   const deps = { fetchTab: async (e, t) => { if (over.fail === t) throw new Error('quota'); return tabs[t] || []; }, etTodayISO: () => over.today || '2026-12-29', recurEnsureCols: async () => {}, json: (o, s) => ({ status: s || 200, json: async () => o }),
@@ -110,6 +110,35 @@ test('recurring post carries only due items; a broken list or a failed read stil
   w = world(tabs, { fail: 'Work_Orders' }); await w.recurPostWO({}, t, { p: '5', u: '50' }, ''); assert.equal(w.posts[0].checklist.length, 2); assert.match(w.reports[0].message, /every checklist item/);
   w = world(tabs); await w.recurPostWO({}, { ...t, Checklist: undefined }, { p: '5', u: '50' }, ''); assert.ok(!('checklist' in w.posts[0]));
 });
+test('a late tick never makes an item skip a recurring visit, and it is not done early either', async () => {
+  const months = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'].map(m => '2026-' + m + '-01');
+  const run = async (every, late) => { const jobs = [], got = [];
+    for (const day of months) { const w = world({ Properties: [base.property], Units: base.units, Work_Orders: jobs }, { today: day });
+      const t = tpl({ Recurrence_Enabled: 'TRUE', Freq_Type: 'monthly_date', Freq_Interval: '1', Freq_Day_Of_Month: '1', Start_Date: '2026-01-01' }, [L('Item', every)]);
+      const due = await w.recurChecklistDue({}, t, { p: '5', u: '50' }); assert.equal(w.reports.length, 0);
+      if (due.length) { got.push(day.slice(5, 7)); jobs.push(wo({ ID: 'J' + day }, [{ t: 'Item', ...tick(new Date(Date.parse(day) + late * 864e5).toISOString().slice(0, 10)) }])); } }
+    return got.join(); };
+  for (const late of [0, 3, 8]) assert.equal(await run('monthly', late), '01,02,03,04,05,06,07,08,09,10,11,12', 'monthly, ticked ' + late + ' days late');
+  for (const late of [0, 3, 12]) assert.equal(await run('quarterly', late), '01,04,07,10', 'quarterly, ticked ' + late + ' days late');
+  assert.equal(await run('once', 3), '01'); assert.equal(await run('semiannual', 5), '01,07');
+});
+test('a job that posts days before its visit (lead days) does not skip turns either', async () => {
+  const add = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+  const run = async (every, months, lead, late) => { const jobs = []; let got = 0;
+    for (let m = 0; m < 24; m += months) { const visit = new Date(Date.UTC(2026, m, 1)).toISOString().slice(0, 10), post = add(visit, -lead);
+      const w = world({ Properties: [base.property], Units: base.units, Work_Orders: jobs }, { today: post });
+      const t = tpl({ Recurrence_Enabled: 'TRUE', Freq_Type: 'monthly_date', Freq_Interval: String(months), Freq_Day_Of_Month: '1', Start_Date: '2026-01-01', Lead_Days: String(lead) }, [L('Item', every)]);
+      await w.recurPostWO({}, t, { p: '5', u: '50' }, visit); assert.equal(w.reports.length, 0);
+      if (w.posts[0].checklist) { got++; jobs.push(wo({ ID: 'J' + m }, [{ t: 'Item', ...tick(add(post, late)) }])); } }
+    return got; };
+  for (const [lead, late] of [[7, 3], [7, 12], [14, 14], [0, 3]]) { assert.equal(await run('monthly', 1, lead, late), 24, `monthly lead ${lead} late ${late}`); assert.equal(await run('quarterly', 3, lead, late), 8, `quarterly lead ${lead} late ${late}`); const y = await run('annual', 1, lead, late); assert.ok(y === 2 || y === 3, `annual lead ${lead} late ${late}: ${y}`);   // 3 is right too: a yearly item may come back up to 30 days early (Brett, Sep 30) }
+});
+test('a picked template beats a default list that shares its item', () => {
+  const shared = ['A', 'B', 'C', 'D'].map(x => L(x, 'annual'));
+  const p = plan({ templates: [tpl({ ID: '1', Default_On: 'repair' }, shared), tpl({ ID: '2' }, [L('D', 'annual')])], picked: ['2'], defaults: true });
+  assert.ok(T(p.add).includes('D')); assert.equal(p.add.length, 4);
+});
+test('a copied template gets its own item ids', async () => { const w = world({ WO_Templates: [tpl({}, [L('A', 'once')])] }); await w.recurCopyTemplate({}, { template_id: '8' }); const c = JSON.parse(w.added[0].Checklist)[0]; assert.notEqual(c.rid, L('A').rid); assert.equal(c.every, 'once'); });
 test('copying a template carries the checklist', async () => { const w = world({ WO_Templates: [tpl({}, [L('A', 'once')])] }); await w.recurCopyTemplate({}, { template_id: '8' }); assert.equal(JSON.parse(w.added[0].Checklist)[0].t, 'A'); });
 test('the due check is admin only and the Hub asks for every template', () => {
   assert.equal(src.split("'/wo-checklist-plan'").length, 2, 'the route is in no portal or public list');
