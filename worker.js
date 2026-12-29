@@ -56243,8 +56243,8 @@ async function inspBookSlots(env, body) {
     if (!c) return json({ ok: false, error: 'invalid_link', message: 'This booking link is not valid.' }, 404);
     const input = inspCleanInput(body);
     const a = await inspAvailability(env, c, input);
-    const slots = a.slots.slice(0, 600).map(inspSlotOut);
-    return json({ ok: true, address: a.geo.formatted, duration_min: a.durationMin, units: input.units, buildings: input.buildings, slots, warnings: a.warnings.filter(w => /partial match/.test(w)), no_blocks: a.blocksCount === 0 });
+    const slots = inspSlotsOut(a);
+    return json({ ok: true, drive_estimated: a.driveSource !== 'routes', address: a.geo.formatted, duration_min: a.durationMin, units: input.units, buildings: input.buildings, slots, warnings: a.warnings.filter(w => /partial match/.test(w)), no_blocks: a.blocksCount === 0 });
   } catch (e) { if (!(e && e.code)) await inspAlert(env, 'slots_internal', String(e && e.message)); return inspHandleErr(e); }
 }
 // Booking-time work order rule (Nov 3 2026): a billed-by-work-order customer must give a valid WO number, EXCEPT one set to "create in QuickBooks only" (Premier),
