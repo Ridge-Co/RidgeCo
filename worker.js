@@ -27887,7 +27887,7 @@ async function schedRunNext(env, ctx, opts) {
   base.disabled = jobs.filter(j => j.disabled).map(j => j.name);
   const t = nowMs(), now = new Date(t), nowISO = now.toISOString();
   // First-ever tick (blank/absent Scheduler_State): seed daily/weekly jobs whose slot already passed today so nothing is re-sent.
-  const firstRun = !schedCell(rows, SCHED_STATE_KEY).trim();
+  const firstRun = !h.on && !schedCell(rows, SCHED_STATE_KEY).trim();   // a blank copy while the store is in charge is NOT a first run
   const seeded = firstRun ? schedSeedFirstRun(st, now, jobs) : [];
   if (firstRun && !opts.dry) { base.first_run = true; base.seeded = seeded; }
   const stamped = schedStampFirstSeen(st, now, jobs);   // Oct 20 2026: new / re-enabled jobs get a grace clock (persisted by the claim or heartbeat write below)
