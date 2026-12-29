@@ -28062,7 +28062,7 @@ async function schedRunNext(env, ctx, opts) {
 async function schedRunHandler(env, ctx, body, rows) {
   body = body || {};
   const only = Array.isArray(body.only) ? body.only : (typeof body.only === 'string' && body.only ? [body.only] : []);
-  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule, recheckToken });
+  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule, rows });
   return json(r.body, r.status);
 }
 async function schedStatusHandler(env) {
