@@ -1578,6 +1578,23 @@ export class ReadMeterStore {
         if (request.method === 'POST') { e = Math.max(now, e + 1); await st.put('config_epoch', e); }
         return new Response(JSON.stringify({ epoch: e }), { headers: { 'content-type': 'application/json' } });
       }
+      // Scheduler state (Dec 28 2026). Its OWN instance of this class (idFromName 'sched-v1'). A write that names the number it read (`expect`) lands only if
+      // nobody wrote in between: the check and the write are one transaction, so exactly one of two racing callers can win.
+      if (url.pathname === '/sched-state' && (request.method === 'GET' || request.method === 'POST')) {
+        const out = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'content-type': 'application/json' } });
+        const read = async (x) => (await x.get('sched_state')) || { seq: 0, text: '', meta: {} };
+        if (request.method === 'GET') return out(await read(st));
+        const b = JSON.parse(await request.text());   // the body is read BEFORE the transaction: waiting for it lets other requests in
+        if (!b || typeof b.text !== 'string' || !b.text) return out({ error: 'text required' }, 400);
+        let res;
+        await st.transaction(async () => {   // on this kind of storage the calls go to the storage object itself
+          const cur = await read(st);
+          if (b.expect !== null && b.expect !== cur.seq) { res = Object.assign({ conflict: true }, cur); return; }
+          await st.put('sched_state', { seq: cur.seq + 1, text: b.text, meta: b.meta && typeof b.meta === 'object' ? b.meta : cur.meta });
+          res = { ok: true, seq: cur.seq + 1 };
+        });
+        return out(res, res.conflict ? 409 : 200);
+      }
       return new Response('not found', { status: 404 });
     } catch (e) { return new Response('store error: ' + String((e && e.message) || e).slice(0, 200), { status: 500 }); }
   }
