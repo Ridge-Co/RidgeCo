@@ -56211,6 +56211,11 @@ async function inspAvailability(env, customer, input) {
   return { geo, durationMin, slots, busy: relevant, driveMap: drive.map, driveSource: drive.source, warnings, cfg, blocksCount: blocks.length, key, bookByHours };
 }
 function inspSlotOut(s) { return { fit_kind: s.fit ? s.fit.kind : undefined, start_iso: new Date(s.startMs).toISOString(), end_iso: new Date(s.endMs).toISOString(), date: inspEtDate(s.startMs), label: inspFmtEtTime(s.startMs) + '–' + inspFmtEtTime(s.endMs), closes_iso: Number.isFinite(s.expiresMs) ? new Date(s.expiresMs).toISOString() : '', closes_label: Number.isFinite(s.expiresMs) ? inspFmtEt(s.expiresMs) : '' }; }
+// Slots for a partner response (queue #432): same list, same order, each tagged with fit_kind only (never minutes, addresses or titles of Brett's other stops).
+function inspSlotsOut(a) {
+  const near = inspNearMin(a.cfg);
+  return a.slots.slice(0, 600).map(sl => inspSlotOut(Object.assign({}, sl, { fit: inspSlotFit(sl, a.busy, a.driveMap, undefined, near) })));
+}
 function inspHandleErr(e) {
   if (e && e.code) return json({ ok: false, error: e.code, message: e.message }, e.status || 500);
   return json({ ok: false, error: 'internal', message: 'Something went wrong. Brett has been notified.' }, 500);
