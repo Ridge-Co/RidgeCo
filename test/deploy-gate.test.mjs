@@ -21,7 +21,7 @@ const constLine = (n) => { const i = src.indexOf('const ' + n + ' = '); return s
 const make = new Function('stubs',
   'const { json, buildVersion, selftestRunOneEndpointCheck, selftestRunGoldenChecks, selftestDeliverDigest, selftestRecordResult, logTelemetry, deployGateRecordStub, SELFTEST_ENDPOINT_CHECKS } = stubs;\n' +
   'const deployGateRecord = deployGateRecordStub;\n' +
-  'const SELFTEST_SLICE_MS = 30 * 1000, SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000, SELFTEST_PROGRESS_KEY = "selftest_progress";\n' +
+  'const SELFTEST_SLICE_MS = 30 * 1000, SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000, SELFTEST_PROGRESS_KEY = "selftest_progress", SELFTEST_SLICE_CALLS = 20; const __cronEnv = (e) => { const c = Object.create(e); c.__CRON__ = true; return c; };\n' +
   ['DEPLOY_GATE_PROGRESS_KEY', 'DEPLOY_GATE_TAB', 'DEPLOY_GATE_COLS', 'DEPLOY_GATE_RETRY_WAIT_MS', 'DEPLOY_GATE_REASON_MAX'].map(constLine).join('\n') + '\n' +
   grab('schedErrText') + '\n' + grab('selftestAggregateResults') + '\n' + grab('selftestComposeDigest') + '\n' + grab('selftestTelemetryNotes') + '\n' +
   grab('selftestFinish', true) + '\n' + grab('selftestRunSlice', true) + '\n' + grab('deployGateIsTransient') + '\n' + grab('deployGateVerdict') + '\n' +
