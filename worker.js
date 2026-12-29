@@ -52591,6 +52591,7 @@ const INSP_PARK_MIN = 5;           // parking + walk to the door, added to every
 const INSP_DRIVE_FACTOR = 1.25;    // Routes returns free-flow time; pad it for real traffic
 const INSP_MAX_UNITS = 60;
 const INSP_PACK_SLACK_MIN = 30;     // back-to-back routing: once a day has a placed stop, offered starts must sit within this many idle minutes (beyond drive time) of a neighbouring stop (Config INSP_PACK_SLACK_MIN; OFF disables)
+const INSP_NEAR_MIN = 10;          // ranking only (queue #432): a slot adds this many minutes of driving or less to Brett's route = "near" / Best fit (Config INSP_NEAR_MIN; display only, never changes which slots are offered)
 const INSP_DEFAULT_BOOK_BY_HOURS = 48; // a block stops accepting bookings this long before it starts (Config INSP_DEFAULT_BOOK_BY_HOURS, or per block)
 const INSP_ACTIVE_BOOKING = ['pending', 'approved'];
 
