@@ -197,8 +197,12 @@
   // 2. admin badge
   var token = '';
   try { token = localStorage.getItem(AUTH_KEY) || ''; } catch (e) { token = ''; /* storage blocked: no admin badge, reporting still works */ }
-  if (!token || !realFetch || REPORT_PAGE || CUSTOMER_PAGE || /failures\.html$/.test(location.pathname)) return;
-  var CACHE_KEY = 'hub_fail_badge_v1';
+  // Dec 28 2026: the badge asked the Hub every 2 minutes in EVERY open tab, hidden ones too (1,212 Google Sheets reads on Dec 23). Now only a tab being looked
+  // at asks, and all tabs share one answer for 5 minutes. Opening Needs Attention clears it, so the count is fresh after problems are dealt with.
+  var BADGE_MS = 300000;
+  function cacheKey() { return 'hub_fail_badge_v2' + (hubFor() === STAGING_HUB ? '_stg' : ''); }   // asked each time: the page picks its Worker after this file loads
+  if (/failures\.html$/.test(location.pathname)) { try { localStorage.removeItem('hub_fail_badge_v2'); localStorage.removeItem('hub_fail_badge_v2_stg'); } catch (e) { /* storage blocked: nothing was remembered */ } return; } // silent-ok: nothing to clear
+  if (!token || !realFetch || REPORT_PAGE || CUSTOMER_PAGE) return;
 
   function paint(n, worst) {
     try {
@@ -223,9 +227,10 @@
 
   function badge() {
     try {
+      if (document.hidden) return;   // asked again the moment the tab is shown
       var cached = null;
-      try { cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || 'null'); } catch (e) { cached = null; /* private mode: just fetch */ }
-      if (cached && Date.now() - cached.t < 60000) { paint(cached.n, cached.w); return; }
+      try { cached = JSON.parse(localStorage.getItem(cacheKey()) || 'null'); } catch (e) { cached = null; /* private mode: just fetch */ }
+      if (cached && Date.now() - cached.t < BADGE_MS && cached.t <= Date.now()) { paint(cached.n, cached.w); return; }
       realFetch(hubFor() + '/failures/open', { headers: { 'X-Auth-Token': token } })
         .then(function (r) {
           if (r.status === 401 || r.status === 403) return null;                       // not an admin token on this device: no badge
@@ -235,7 +240,7 @@
         .then(function (d) {
           if (!d) return;
           var c = d.counts || {}, n = Math.max(0, (c.open || 0) - (c.acknowledged || 0)), w = c.P0 ? 'P0' : (c.P1 ? 'P1' : 'P2');
-          try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), n: n, w: w })); } catch (e) { /* cache is optional */ } // silent-ok: storage blocked or full, the value is just not remembered
+          try { localStorage.setItem(cacheKey(), JSON.stringify({ t: Date.now(), n: n, w: w })); } catch (e) { /* cache is optional */ } // silent-ok: storage blocked or full, the value is just not remembered
           paint(n, w);
         })
         .catch(function (e) { consoleErr('[failure-reporter] badge refresh failed', e); });
@@ -243,4 +248,5 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', badge); else badge();
   setInterval(badge, 120000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) badge(); });
 })();

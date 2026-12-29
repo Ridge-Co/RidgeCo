@@ -20994,10 +20994,10 @@ function submitScheduleMoveOut() {
      every 60s), so a backgrounded tab/app picks up a new deploy the moment Brett comes back
      to it. Never yanks a form mid-entry — shows a tap-to-refresh banner instead when
      something looks unsaved. Mirrors vendor.html's B-093 pattern (the Hub never had it). -->
+<script src="rc-page-fresh.js"></script>
 <script>
 (function(){
   var VER_URL = WORKER + '/version', booted = null;
-  var LAST_KEY = 'rc_build_ver';
   // Dec 2 2026: a deploy reloaded the Hub while an invoice was half built. "Busy" used to mean only "the focused field has text",
   // so tapping a button, or entries held in the page's memory, did not count. Now ANY edit to a field in the last 20 minutes counts,
   // as does an open modal/dialog. Busy means the tap-to-refresh banner shows instead of a reload; nothing is ever reloaded under work in progress.
@@ -21048,21 +21048,16 @@ function submitScheduleMoveOut() {
     b.onclick = function(){ reloadFresh(); };
     document.body.appendChild(b);
   }
+  // Dec 28 2026 (Brett: "when I switch back and forth between pages there is a reload"): every merge changed /version, so every open Hub tab reloaded the next
+  // time it was looked at, sometimes twice, and each reload costs about 10 Google Sheets reads. rc-page-fresh.js now asks whether THIS page really changed.
+  var onVersion = window.RCPageFresh ? RCPageFresh.watcher({ busy: dirty, banner: banner, reload: reloadFresh }) : null;
   function check(){
+    if (document.hidden) return;   // a tab nobody is looking at asks nothing; it checks the moment it is shown
     fetch(VER_URL, {cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
       if (!d || !d.version) return;
-      if (booted === null){
-        booted = d.version;
-        var last = null;
-        try { last = localStorage.getItem(LAST_KEY); } catch(e){} // silent-ok: storage blocked or unavailable, falls back to the default
-        try { localStorage.setItem(LAST_KEY, d.version); } catch(e){} // silent-ok: storage blocked or full, the value is just not remembered
-        // This page already loaded and ran successfully just now (we're executing at the
-        // end of <body>) — if the version we booted with is already behind what the
-        // server has right now, THIS load was a stale cached copy. Catch it here, after
-        // everything already works, instead of gating the page load on it.
-        if (last && last !== d.version) { dirty() ? banner() : reloadFresh(); }
-        return;
-      }
+      if (onVersion) return onVersion(d);
+      // rc-page-fresh.js did not load: the old rule
+      if (booted === null){ booted = d.version; return; }
       if (d.version !== booted){ autoReload(dirty); }
     }).catch(function(){});
   }
