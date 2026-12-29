@@ -56324,6 +56324,7 @@ async function inspBookRequest(env, body) {
     const added = await addRes.json();
     if (!added || !added.success) throw inspErr('booking_save_failed', 'Could not save the booking. Please try again.', 500);
     const id = added.id; rec.ID = id;
+    { const f = inspSlotFit(slot, a.busy, a.driveMap, undefined, inspNearMin(a.cfg)); rec._fit_line = f.kind === 'open_day' ? '' : ('Adds about ' + f.added_min + ' min of driving' + (f.kind === 'near' ? ' (best fit)' : '') + (a.driveSource === 'routes' ? '' : ' (estimate: drive times are not exact today)') + '.'); } // email text only, never saved to the sheet
     const approveUrl = inspBookUrl('a=' + encodeURIComponent(await inspApproveToken(env, id)));
     // 3) Put the approve link + booking id into the calendar event (best effort but never silent).
     const notify = [];
