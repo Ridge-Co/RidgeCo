@@ -56284,8 +56284,8 @@ async function inspBookRequest(env, body) {
     cfgForCleanup.v = a.cfg;
     const slot = a.slots.find(s => s.startMs === startMs);
     if (!slot) {
-      const fresh = a.slots.slice(0, 600).map(inspSlotOut);
-      return json({ ok: false, error: 'slot_taken', message: 'Sorry — that time was just taken or is no longer available. Please pick another.', slots: fresh }, 409);
+      const fresh = inspSlotsOut(a);
+      return json({ ok: false, error: 'slot_taken', message: 'Sorry — that time was just taken or is no longer available. Please pick another.', slots: fresh, drive_estimated: a.driveSource !== 'routes' }, 409);
     }
     const adj = inspAdjacentDrive(a.busy, a.driveMap, slot.startMs, slot.endMs);
     const nowIso = new Date().toISOString();
