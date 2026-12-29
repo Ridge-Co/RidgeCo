@@ -39712,7 +39712,8 @@ async function getAccessToken(env, pick) {
 let __sheetsToken2 = { key: '', token: '', exp: 0 };
 let __sa2Broken = null;        // { until, reason }: after a failure, reads use the main account until `until`
 let __sa2ReportedFor = '';     // the last problem text this instance already reported
-let __readRR = 0;              // alternates the first attempt of each read between the two accounts
+let __readRR = -1;             // alternates the first attempt of each read between the two accounts; -1 = not started. Each instance starts on a RANDOM account (Dec 28 2026):
+                               // starting at 0 sent the first read of every new instance to the main account, so a burst across ~30 instances got little from the second
 const SA2_RETRY_AFTER_MS = 10 * 60 * 1000;
 function sa2Parse(env) {
   const raw = env && env.GOOGLE_SA2_JSON;
