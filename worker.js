@@ -39774,6 +39774,7 @@ async function sa2ReadToken(env, pick) {
   if (p.absent) return null;
   if (!p.ok) { await sa2Report(env, p.reason); return null; }
   if (__sa2Broken && __sa2Broken.until > Date.now()) return null;
+  if (__readRR < 0) __readRR = Math.random() < 0.5 ? 0 : 1;   // here, not at load: Workers do not allow random values outside a request
   if (!sa2PickSecond(__readRR++, pick.prev)) return null;
   try { const tok = await getAccessToken2(env); pick.second = true; return tok; }
   catch (e) {
