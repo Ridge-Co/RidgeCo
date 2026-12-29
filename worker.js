@@ -27926,7 +27926,7 @@ async function schedRunNext(env, ctx, opts) {
   const job = jobs.find(j => j.name === (force ? only[0] : dueNow[0].name));
   const key = force ? 'forced' : dueNow[0].key;
   // Claim: write {claim_id, claim_until, job.last_start}, wait, re-read - only the caller whose claim_id is still there runs.
-  const myId = schedRand();
+  const myId = schedRand(), beforeClaim = JSON.stringify(st);
   st.last_tick = nowISO; st.claim_id = myId; st.claim_job = job.name; st.claim_until = new Date(t + SCHED_CLAIM_TTL_MS).toISOString();
   const prev = st.jobs[job.name] || {};
   st.jobs[job.name] = Object.assign({}, prev, { last_start: nowISO, last_status: 'running' });
