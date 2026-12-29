@@ -20993,10 +20993,10 @@ function submitScheduleMoveOut() {
      every 60s), so a backgrounded tab/app picks up a new deploy the moment Brett comes back
      to it. Never yanks a form mid-entry — shows a tap-to-refresh banner instead when
      something looks unsaved. Mirrors vendor.html's B-093 pattern (the Hub never had it). -->
+<script src="rc-page-fresh.js"></script>
 <script>
 (function(){
   var VER_URL = WORKER + '/version', booted = null;
-  var LAST_KEY = 'rc_build_ver';
   // Dec 2 2026: a deploy reloaded the Hub while an invoice was half built. "Busy" used to mean only "the focused field has text",
   // so tapping a button, or entries held in the page's memory, did not count. Now ANY edit to a field in the last 20 minutes counts,
   // as does an open modal/dialog. Busy means the tap-to-refresh banner shows instead of a reload; nothing is ever reloaded under work in progress.
