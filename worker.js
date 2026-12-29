@@ -28061,15 +28061,17 @@ async function schedRunNext(env, ctx, opts) {
     // write re-reads fresh state so it cannot clobber anyone else's claim) and tell the caller whether more jobs are due.
     const others = dueNow.filter(d => d.name !== job.name).map(d => d.name);
     try {
-      const r3 = await schedReadConfigRows(env, true);
-      const p3 = schedParseState(schedCell(r3, SCHED_STATE_KEY));
-      if (p3.error) throw new Error(p3.error);
-      const cur = p3.state;
-      if (cur.claim_id === myId) {
+      let released = false;
+      for (let a = 0; a < 3 && !released; a++) {
+        const p3 = await schedReload(env, h, rows, true);
+        if (p3.error) throw new Error(p3.error);
+        const cur = p3.state;
+        if (cur.claim_id !== myId) { released = true; break; }
         cur.claim_id = ''; cur.claim_until = ''; cur.claim_job = '';
-        const w3 = await schedWriteVerified(env, cur, r3, sleep, 0);
-        if (!w3.landed) throw new Error('the claim release did not land (another writer overwrote Scheduler_State)');
+        released = (await schedSave(env, h, cur, p3.rows, sleep, 0, { seq: p3.seq, result: true })).landed;
+        if (!h.on) break;
       }
+      if (!released) throw new Error('the claim release did not land (another writer overwrote Scheduler_State)');
       tbody.claim_released = true;
       tbody.more = !force && others.length > 0;
       if (tbody.more) tbody.due = others;
