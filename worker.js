@@ -33971,6 +33971,9 @@ const SELFTEST_PROGRESS_KEY = 'selftest_progress';
 // The Notes on that row now name the slice count, summed check time and slowest three checks (queue #271).
 const SELFTEST_SLICE_MS = 30 * 1000;
 const SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;   // do not START the golden checks with less than this left in the slice
+// Dec 29 2026: Cloudflare allows 50 outside requests per call. A slice stops after this many Google calls (the golden checks and the final writes need the
+// rest) and the next call carries on. Time alone was not enough: when reads got faster, one slice ran all 36 checks, hit the limit, and every deploy read as RED.
+const SELFTEST_SLICE_CALLS = 20;
 async function selftestReadProgress(env, key) {
   key = key || SELFTEST_PROGRESS_KEY;   // queue #57: the deploy gate passes its own key; the daily run passes none and is unchanged
   const raw = schedCell(await schedReadConfigRows(env, true), key).trim();   // fresh read: sheetsRequest caches tab reads
@@ -33993,6 +33996,8 @@ async function selftestRunSlice(env, today, opts) {
   opts = opts || {};
   const now = opts.now || (() => Date.now());
   const t0 = now();
+  const calls = opts.calls || (() => (typeof __sheetsFetchCount === 'number' ? __sheetsFetchCount : 0)), calls0 = calls();
+  const room = () => calls() - calls0 < SELFTEST_SLICE_CALLS;
   const deadline = t0 + (opts.sliceMs != null ? opts.sliceMs : SELFTEST_SLICE_MS);
   const read = (opts.progress && opts.progress.read) || (() => selftestReadProgress(env));
   const write = (opts.progress && opts.progress.write) || ((p) => selftestWriteProgress(env, p));
@@ -34002,13 +34007,14 @@ async function selftestRunSlice(env, today, opts) {
   if (!prog || prog.date !== today) prog = { date: today, started: new Date(t0).toISOString(), endpoint: [], golden: null, complete: false };
   if (prog.complete) return { skipped: true, reason: `already finished today (${today})` };
   prog.slices = (Number(prog.slices) || 0) + 1;   // queue #271: a progress row from the previous version has no `slices`; it just starts counting here
-  while (prog.endpoint.length < checks.length && now() < deadline) prog.endpoint.push(await runOne(checks[prog.endpoint.length]));
+  const from = prog.endpoint.length;
+  while (prog.endpoint.length < checks.length && now() < deadline && (room() || prog.endpoint.length === from)) prog.endpoint.push(await runOne(checks[prog.endpoint.length]));
   if (prog.endpoint.length < checks.length) {
     await write(prog);
     return { ok: true, partial: true, progress: `${prog.endpoint.length}/${checks.length} endpoint checks done; the rest run on the next ticks` };
   }
   if (!prog.golden) {
-    if (deadline - now() < SELFTEST_GOLDEN_MARGIN_MS) {
+    if (deadline - now() < SELFTEST_GOLDEN_MARGIN_MS || (from < checks.length && calls() - calls0 > SELFTEST_SLICE_CALLS / 2)) {
       await write(prog);
       return { ok: true, partial: true, progress: 'all endpoint checks done; the golden checks run on the next tick' };
     }
@@ -34068,6 +34074,8 @@ async function selfTestDeployGate(env, url, body, hooks) {
   let diff = got.length ^ want.length;
   for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
   if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  // Same spacing between Sheets reads as the daily self-test. Unspaced, each deploy spent a whole minute of the read allowance at once (62 reads, Dec 29) and locked vendors out.
+  env = __cronEnv(env);
   body = body || {};
   const runKey = String(body.run_key == null ? '' : body.run_key).trim();
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(runKey)) return json({ error: 'run_key required (the GitHub run id)' }, 400);
