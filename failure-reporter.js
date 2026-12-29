@@ -227,9 +227,10 @@
 
   function badge() {
     try {
+      if (document.hidden) return;   // asked again the moment the tab is shown
       var cached = null;
-      try { cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || 'null'); } catch (e) { cached = null; /* private mode: just fetch */ }
-      if (cached && Date.now() - cached.t < 60000) { paint(cached.n, cached.w); return; }
+      try { cached = JSON.parse(localStorage.getItem(cacheKey()) || 'null'); } catch (e) { cached = null; /* private mode: just fetch */ }
+      if (cached && Date.now() - cached.t < BADGE_MS && cached.t <= Date.now()) { paint(cached.n, cached.w); return; }
       realFetch(hubFor() + '/failures/open', { headers: { 'X-Auth-Token': token } })
         .then(function (r) {
           if (r.status === 401 || r.status === 403) return null;                       // not an admin token on this device: no badge
