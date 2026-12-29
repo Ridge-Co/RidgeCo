@@ -248,4 +248,5 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', badge); else badge();
   setInterval(badge, 120000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) badge(); });
 })();
