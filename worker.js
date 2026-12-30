@@ -48552,7 +48552,7 @@ async function qbSendInvoice(env, body) {
     const trade = QB_TRADE_MAP[tradeName];
 
     const warnings = [];
-    if (!wo.WO_ID && !wo.ID) warnings.push('Work order ' + ir.WO_ID + ' not found — trade defaulted to General.');
+    if (!wo.WO_ID && !wo.ID) warnings.push('Work order ' + ir.WO_ID + ' was not found in the Hub, so its property, owner and trade are unknown and it cannot be sent. It may have been deleted or renumbered.');
     else if (!resolved.matched) warnings.push('WO trade "' + (wo.Trade || 'blank') + '" is not in the QuickBooks map — booking to General. Add it, or pick a listed trade.');
     else if (resolved.via) warnings.push('WO trade "' + resolved.via + '" booked as "' + tradeName + '".');
     // Locks and Pest Control resolve cleanly but share the General repairs account, so
