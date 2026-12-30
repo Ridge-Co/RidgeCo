@@ -351,6 +351,7 @@ function dropRender(){
   const box = document.getElementById('drop-failed');
   if (!dropFailed.length){ box.style.display = 'none'; box.innerHTML = ''; return; }
   box.style.display = 'block';
+  const retryN = dropFailed.filter(x => x.file.size <= DROP_MAX_BYTES).length;
   box.innerHTML = '<div style="font-weight:800;color:#c0242b;margin-bottom:4px">Not uploaded ('+dropFailed.length+')</div>' +
     dropFailed.map(x => '<div style="padding:4px 0;border-top:1px solid #eee"><b>'+esc(x.file.name)+'</b><div>'+esc(x.why)+'</div></div>').join('') +
     (retryN ? '<button class="btn secondary" style="margin-top:6px;min-height:44px" onclick="dropRetry()">Retry these '+retryN+'</button>' : '');
