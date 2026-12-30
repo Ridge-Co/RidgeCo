@@ -40610,10 +40610,13 @@ async function fetchTabs(env, tabs, opts) {
       const readBatch = async () => {
         const d = await sheetsRequest(env,'GET',`/values:batchGet?${qs}`);
         const ranges=d.valueRanges||[];
+        const read = new Map();
         missing.forEach((t,i)=>{
           const values=(ranges[i]&&ranges[i].values)||[];
           const _t = Date.now(); __tabCache.set(t, { data: { values }, exp: _t+TAB_CACHE_MS, at: _t });
+          read.set(t, { values });
         });
+        return read;   // handed to every caller sharing this read, so nobody depends on the cache still holding it
       };
       if (!bp) {
         bp = readBatch();
