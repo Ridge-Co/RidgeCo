@@ -2885,7 +2885,7 @@ function propBillState(w) {
   if (!w || w.Voided === 'TRUE' || WOStatus.sets.DEAD.indexOf(w.Status) > -1) return '';
   var p = propBillFor(w.ID);
   if (!p || !(p.left > 0.005)) return '';
-  if (p.stage === 'none_billed') return WOStatus.sets.INVOICED_OR_LATER.indexOf(w.Status) > -1 ? '' : (propWorkDone(w) ? 'due' : '');
+  if (p.stage === 'none_billed') return propWorkDone(w) ? 'due' : '';
   return propWorkDone(w) ? 'due' : 'running';
 }
 function propBillText(p) {
@@ -14546,7 +14546,7 @@ function renderIRCard(b, i) {
   var propB = (!isStandalone && b.Vendor_ID) ? propBillRows(woId).filter(function(p) { return String(p.vendor_id) === String(b.Vendor_ID); }).sort(function(x, y) { return y.left - x.left; })[0] : null;
   var propLeft = propB ? propB.left > 0.005 : false;
   // "Already handled" must never show while part of the proposal is unbilled: clearing the bill then loses the final invoice.
-  var alreadyHandled = SETTLED_WO_STATUSES.indexOf(woStatus) > -1 && siblingBills === 1 && !propB;
+  var alreadyHandled = SETTLED_WO_STATUSES.indexOf(woStatus) > -1 && siblingBills === 1 && !propB && state.proposal_billing !== null;
   var handledHtml = '';
   if (SETTLED_WO_STATUSES.indexOf(woStatus) > -1 && siblingBills > 1) {
     handledHtml =
@@ -14666,7 +14666,7 @@ function renderIRCard(b, i) {
 
     // Header
     '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;gap:10px">' +
-      (propB ? '' : '<div class="ir-bulk-check-wrap" style="display:'+(_irBulkMode?'':'none')+';padding-top:2px">' +
+      ((propB || (wo && state.proposal_billing === null)) ? '' : '<div class="ir-bulk-check-wrap" style="display:'+(_irBulkMode?'':'none')+';padding-top:2px">' +
         '<input type="checkbox" class="ir-bulk-check" data-i="'+i+'" onchange="irUpdateBulkBar()">' +
       '</div>') +
       '<div style="flex:1">' +
@@ -15115,6 +15115,11 @@ function irProposalHtml(b, i, wo, p, vendorTotal) {
   if (p.left > 0.005) return box(false, '<b>This job is on a signed proposal. Bill it there, not here.</b>' + billed + open + diff +
     '<a class="btn" style="display:inline-flex;align-items:center;min-height:44px;margin-top:10px;text-decoration:none" target="_blank" rel="noopener" href="' + esc(propBillUrl(p, true)) + '">' + esc(propBillAction(p)) + '</a>' +
     '<div style="color:var(--muted);margin-top:6px">Once it is billed there, this bill leaves the list by itself. Tap Refresh here to see it.</div>');
+  // The owner is invoiced but the vendor's share never reached QuickBooks (refused, or waiting for the deposit): clearing this bill would leave him unpaid.
+  var ven = safeArray(state.vendors).find(function(v) { return String(v.ID) === String(p.vendor_id); });
+  if (p.vendor_unbilled > 0.005 && !(ven && String(ven.In_House || '').toUpperCase() === 'TRUE')) return box(true, '<b>The owner is fully invoiced, but ' + propMoney(p.vendor_unbilled) + ' of the vendor\'s share has no QuickBooks bill on record.</b>' + billed + diff +
+    '<div style="margin-top:6px">Leave this bill here until his share is billed on the proposal.</div>' +
+    '<a class="btn" style="display:inline-flex;align-items:center;min-height:44px;margin-top:10px;text-decoration:none" target="_blank" rel="noopener" href="' + esc(propBillUrl(p, false)) + '">Open the proposal</a>');
   return box(false, '<b>This job is fully invoiced on its signed proposal.</b>' + billed + diff +
     '<div style="margin-top:6px">The vendor\'s share was billed with it, so there is nothing to approve here.</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button type="button" onclick="irClearFromQueue(' + i + ')" id="ir-clear-btn-' + i + '" class="btn" style="min-height:44px">Clear from this list</button>' +

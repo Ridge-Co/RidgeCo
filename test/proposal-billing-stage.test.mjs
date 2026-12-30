@@ -55,12 +55,15 @@ function handle(method, path, body) {
 // ── fake QuickBooks (stateful: ids, totals, balances) ──
 const qb = { posts: [], seq: 700, failBill: false, Invoice: new Map(), Bill: new Map() };
 function qbHandle(method, url, body) {
+  if (qb.down) throw new Error('fake QuickBooks is down');
   const path = url.replace(/^https:\/\/[^/]+\/v3\/company\/[^/]+\//, '');
   const mk = (kind, pre) => { const id = String(++qb.seq), TotalAmt = Math.round(body.Line.reduce((a, l) => a + l.Amount, 0) * 100) / 100;
     const o = { Id: id, DocNumber: pre + id, TotalAmt, Balance: TotalAmt }; qb[kind].set(id, o); return { [kind]: o }; };
+  const del = method === 'POST' && /^(invoice|bill)\?operation=delete/.exec(path); if (del) { const k = del[1] === 'bill' ? 'Bill' : 'Invoice'; qb[k].delete(String(body.Id)); return { [k]: { Id: body.Id, status: 'Deleted' } }; }
   if (method === 'POST' && path.startsWith('bill')) { qb.posts.push({ kind: 'bill', body }); return qb.failBill ? { Fault: { Error: [{ Message: 'fake bill failure' }] } } : mk('Bill', ''); }
   if (method === 'POST' && path.startsWith('invoice')) { qb.posts.push({ kind: 'invoice', body }); return mk('Invoice', 'INV-'); }
   if (method === 'POST') { qb.posts.push({ kind: 'other:' + path, body }); return {}; }
+  const one = /^(invoice|bill)\/(\w+)/.exec(path); if (one) { const k = one[1] === 'bill' ? 'Bill' : 'Invoice'; return { [k]: qb[k].get(one[2]) }; }
   const q = /from\s+(Invoice|Bill)\s+where\s+Id\s+in\s*\(([^)]*)\)/i.exec(path.replace(/%20/g, ' '));
   if (q) { const kind = q[1] === 'Bill' ? 'Bill' : 'Invoice'; return { QueryResponse: { [kind]: [...q[2].matchAll(/'([^']+)'/g)].map(m => qb[kind].get(m[1])).filter(Boolean) } }; }
   return { QueryResponse: {} };
@@ -181,8 +184,11 @@ seed({ status: 'Complete', bills: [{ ID: '170', WO_ID: 'WO-1310', Vendor_ID: '4'
 { const r = await billMs(['6', '7']); t("another vendor's invoice on the job is never touched", bill().Status === 'submitted' && !r.json.warnings.some(w => /Review Bills/.test(w)), r.json.warnings); }
 // QuickBooks refuses the vendor bill: customer invoiced, vendor invoice must NOT disappear
 seed({ status: 'Complete' }); qb.failBill = true;
-{ const r = await billMs(['6', '7']); t('vendor bill failed in QuickBooks: his invoice stays on Review Bills and it says so', bill().Status === 'submitted' && r.json.warnings.some(w => /no vendor bill was created/.test(w)), r.json.warnings);
-  const p = await payables(); t('...and Who To Pay flags the missing vendor bill', p.rows.some(x => x.state === 'vendor bill missing'), p.rows); }
+{ const r = await billMs(['6', '7']); t('vendor bill failed in QuickBooks: his invoice stays on Review Bills and it says so', bill().Status === 'submitted' && r.json.warnings.some(w => /has no bill in QuickBooks yet/.test(w)), r.json.warnings);
+  const p = await payables(); t('...and Who To Pay flags the missing vendor bill', p.rows.some(x => x.state === 'vendor bill missing'), p.rows);
+  qb.failBill = false; for (const k of ['6', '7']) { const v = await billMs([k], { vendor_only: true }); t('...and the refused bill can be finished from the proposals page (' + k + ')', v.json.ok === true, v.json); }
+  t('...after which his invoice leaves Review Bills', bill().Status === 'reviewed');
+  const again = await billMs(['7'], { vendor_only: true }); t('...and it cannot be billed twice', again.status === 400, again.json); }
 
 // ═══ 4. 100% up front: billed in full while the job is running ═══
 const one = (trigger) => [{ ID: '6', Scope_ID: '17', Signature_ID: '8', Label: 'Full payment', Percent: '100', Trigger: trigger, Sequence: '1', Customer_Amount: '2450', Vendor_Amount: '1700', Status: 'pending', Active: 'TRUE', Vendor_Paid_At_This_Milestone: 'TRUE' }];
@@ -232,6 +238,51 @@ seed({ status: 'Invoiced', bills: [], irs: [{ ID: '5', Bill_ID: '9', WO_ID: 'WO-
   t('summary read fails: an error, never an empty list', s.status >= 400 && !s.json.rows, s);
   t('Hub load still works and says "could not check" (null)', bs.status === 200 && bs.json.proposal_billing === null && Array.isArray(bs.json.workorders), bs.json.proposal_billing);
 }
+// ═══ 7. findings of the independent review (Dec 30 2026) ═══
+const two = () => [
+  { ID: '6', Scope_ID: '17', Signature_ID: '8', Label: 'Deposit', Percent: '40', Trigger: 'upfront', Sequence: '1', Customer_Amount: '1000', Vendor_Amount: '700', Status: 'pending', Active: 'TRUE', Vendor_Paid_At_This_Milestone: 'TRUE' },
+  { ID: '7', Scope_ID: '17', Signature_ID: '8', Label: 'Materials', Percent: '60', Trigger: 'upfront', Sequence: '2', Customer_Amount: '1450', Vendor_Amount: '1000', Status: 'pending', Active: 'TRUE', Vendor_Paid_At_This_Milestone: 'TRUE' }];
+seed({ status: 'Complete', milestones: two() });
+{
+  await billMs(['6', '7'], { vendor_bill: 'defer' });
+  t('vendor share set aside: his invoice stays on Review Bills', bill().Status === 'submitted' && wo().Status === 'Invoiced', [bill(), wo()]);
+  t('...and the summary says how much of it has no bill', (await summary()).rows[0].vendor_unbilled === 1700);
+  await billMs(['6'], { vendor_only: true }); t('one share billed: still stays', bill().Status === 'submitted');
+  await billMs(['7'], { vendor_only: true }); t('last share billed: now it leaves', bill().Status === 'reviewed', bill());
+  const p = await payables(), rows = p.rows.filter(x => x.wo_id === 'WO-1310');
+  t('one invoice, two vendor bills: BOTH are on Who To Pay with their own amounts', rows.length === 2 && rows.map(x => x.vendor_cost).sort((a, b) => a - b).join() === '700,1000' && new Set(rows.map(x => x.bill_id)).size === 2, rows);
+  pay('Invoice', ms('6').QB_Invoice_ID); pay('Bill', ms('6').QB_Bill_ID); await sync(); t('one of the two bills unpaid: not Paid', wo().Status === 'Invoiced');
+  pay('Bill', ms('7').QB_Bill_ID); await sync(); t('both paid: Paid', wo().Status === 'Paid');
+}
+seed({ status: 'Complete' });
+{ await billMs(['6'], { vendor_bill: 'defer' }); await billMs(['7']);
+  t('deposit share never billed: billing the final does not retire his $1,700 invoice', bill().Status === 'submitted', bill()); }
+const today = new Date().toISOString().slice(0, 10);
+const otherIr = [{ ID: '5', Bill_ID: '9', WO_ID: 'WO-1310', Vendor_ID: '4', Vendor_Cost: '100', Customer_Total: '150', Active: 'TRUE', QB_Invoice_ID: '900', QB_Bill_ID: '901', QB_Invoice_Status: 'sent', Approved_Date: today }];
+const otherPaid = () => { qb.Invoice.set('900', { Id: '900', DocNumber: 'x', TotalAmt: 150, Balance: 0 }); qb.Bill.set('901', { Id: '901', DocNumber: 'y', TotalAmt: 100, Balance: 0 }); };
+seed({ status: 'Complete', irs: otherIr }); otherPaid();
+{ await sync(); t("nothing billed on the proposal: another vendor's paid bill does not close the job", wo().Status === 'Complete', wo()); }
+const S2 = { moreScopes: [{ ID: '18', Property_ID: '121', Title: 'Extra', Status: 'signed', WO_ID: 'WO-1310', Vendor_ID: '3', Active: 'TRUE', Line_Items: '[]' }],
+  moreSigs: [{ ID: '9', Scope_ID: '18', Signer_Name: 'Tyler', Signed_Date: '2026-12-20', Signed_TS: '2026-12-20T00:00:00Z', Subtotal: '500', Deposit_Amount: '250', Vendor_Cost_Total: '300', Selections_JSON: '{}', Status: 'Signed', Active: 'TRUE' }] };
+seed({ status: 'Complete', ...S2 });
+{ await billMs(['6', '7']); t('a second proposal still open: not Invoiced', wo().Status === 'Complete');
+  for (const k of ['6', '7']) { pay('Invoice', ms(k).QB_Invoice_ID); pay('Bill', ms(k).QB_Bill_ID); } await sync(); t('...and not Paid', wo().Status === 'Complete'); }
+seed({ status: 'In Progress', milestones: one('upfront'), bills: [] });
+{ await billMs(['6']); pay('Invoice', ms('6').QB_Invoice_ID); pay('Bill', ms('6').QB_Bill_ID); await sync(); t('paid 100% up front on both sides but still running: not Paid', wo().Status === 'In Progress'); }
+seed({ status: 'Complete', bills: [] });
+{ await billMs(['6', '7']); pay('Invoice', ms('6').QB_Invoice_ID); Object.assign(qb.Bill.get(ms('6').QB_Bill_ID), { TotalAmt: 0, Balance: 0 }); await sync(); t('a voided vendor bill ($0) is not a paid one', wo().Status === 'Invoiced'); }
+seed({ status: 'Complete', bills: [] });
+{ await billMs(['6', '7']); pay('Invoice', ms('6').QB_Invoice_ID); pay('Bill', ms('6').QB_Bill_ID); qb.down = true; const y = await sync(); qb.down = false;
+  t('QuickBooks does not answer: nothing is closed', wo().Status === 'Invoiced', y); }
+// older 50/50 signature: book the final, then undo it
+seed({ status: 'Complete', milestones: [] });
+{
+  const a = await call('POST', '/scope-proposal/book', { id: '8' }); t('older proposals: the deposit does not mark the job Invoiced', a.json.ok && wo().Status === 'Complete', a.json);
+  const f = await call('POST', '/scope-proposal/book-final', { id: '8' }); t('older proposals: the final does, and his invoice leaves', f.json.ok && wo().Status === 'Invoiced' && bill().Status === 'reviewed', [f.json, wo().Status, bill()]);
+  const p = await payables(); t('older proposals: both halves listed once each', p.rows.length === 2 && p.rows.find(x => x.phase === 'final').is_final === true, p.rows);
+  const u = await call('POST', '/scope-proposal/unbook-final', { id: '8' }); t('undoing the final puts the status and his invoice back', u.json.ok && wo().Status === 'Complete' && bill().Status === 'submitted', [u.json, wo().Status, bill()]);
+}
+
 // a regular job with no proposal closes exactly as before: on the vendor bill
 seed({ status: 'Accepted', bills: [], moreWOs: [{ ID: 'WO-1', Property_ID: '121', Vendor_ID: '4', Status: 'Invoiced' }], irs: [{ ID: '5', Bill_ID: '9', WO_ID: 'WO-1', Vendor_ID: '4', Vendor_Cost: '100', Customer_Total: '150', Active: 'TRUE', QB_Invoice_ID: '900', QB_Bill_ID: '901', QB_Invoice_Status: 'sent', Approved_Date: new Date().toISOString().slice(0, 10) }] });
 { qb.Invoice.set('900', { Id: '900', DocNumber: 'x', TotalAmt: 150, Balance: 150 }); qb.Bill.set('901', { Id: '901', DocNumber: 'y', TotalAmt: 100, Balance: 0 }); await sync(); t('regular jobs are unchanged', wo('WO-1').Status === 'Paid', wo('WO-1')); }

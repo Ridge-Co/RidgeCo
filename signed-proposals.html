@@ -359,7 +359,7 @@ function undoBook(id,kind,phase,el){
   var origText = el ? el.textContent : '';
   if(el){el.style.pointerEvents='none';el.style.opacity='.55';el.textContent='Undoing…';}
   api('POST',undoPath(kind,phase),{id:id}).then(function(r){
-    if(r&&r.ok){toast('Undone — invoice and bill deleted in QuickBooks');closeModal();load();}
+    if(r&&r.ok){toast((r.warnings&&r.warnings.length)?('⚠ '+r.warnings.join(' ')):'Undone — invoice and bill deleted in QuickBooks');closeModal();load();}
     else{toast('Could not undo: '+((r&&r.error)||'unknown error'));if(el){el.style.pointerEvents='';el.style.opacity='';el.textContent=origText;}}
   }).catch(function(e){toast('Error: '+e.message);if(el){el.style.pointerEvents='';el.style.opacity='';el.textContent=origText;}});
 }
@@ -552,6 +552,7 @@ function msStatusHtml(r,m){
   else if(ies==='no_email') s+=line('⚠ Invoice created, email NOT sent: no email address on the owner.'+resend,true);
   else if(ies.indexOf('failed')===0) s+=line('⚠ Invoice created, email NOT sent: '+esc(ies.replace(/^failed:\s*/,''))+resend,true);
   if(m.vendor_bill_status==='waits_for_deposit') s+=line('Vendor share waits for the deposit to be paid. <a href="#" onclick="previewVendorShare(\''+esc(r.id)+'\',\''+esc(m.id)+'\');return false;" style="color:var(--blue);font-weight:700;text-decoration:none">Bill vendor share</a>',false);
+  else if(Number(m.vendor_unbilled)>0) s+=line('⚠ The vendor\'s '+money(m.vendor_unbilled)+' has no QuickBooks bill on record. <a href="#" onclick="previewVendorShare(\''+esc(r.id)+'\',\''+esc(m.id)+'\');return false;" style="color:var(--blue);font-weight:700;text-decoration:none">Bill vendor share</a>',true);
   return s;
 }
 function milestonesOnSameInvoice(sigId,msId){

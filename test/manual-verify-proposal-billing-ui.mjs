@@ -8,12 +8,13 @@ const P = (o) => ({ scope_id: '1', signature_id: '8', vendor_id: '3', property_i
 const BILLING = [P({ wo_id: 'WO-1310' }), P({ wo_id: 'WO-1311', signature_id: '9' }),
   P({ wo_id: 'WO-1312', signature_id: '10', stage: 'all_billed', left: 0, billed_total: 2450, billed: [{ label: 'Deposit', amount: 816.83, invoice: '1834' }, { label: 'Final', amount: 1633.17, invoice: '1842' }], open: [] }),
   P({ wo_id: 'WO-1180', signature_id: '3', vendor_id: '5', property_id: 'P2', title: 'Roof Repairs, Stop leaks into front bedroom', stage: 'none_billed', total: 925, billed_total: 0, left: 925, vendor_cost_total: 680, billed: [], open: [{ label: 'Deposit', amount: 462.5 }, { label: 'Final balance', amount: 462.5 }] })];
+BILLING.push(P({ wo_id: 'WO-1500', signature_id: '11', stage: 'all_billed', left: 0, vendor_unbilled: 1700, billed: [{ label: 'Final', amount: 2450, invoice: '1850' }], open: [] }));
 const W = (id, st, x) => ({ ID: id, Property_ID: 'P1', Vendor_ID: '3', Trade: 'Painting', Description: 'Paint', Status: st, Priority: 'normal', Created_Date: '2026-12-18', ...x });
 const DB = { properties: [{ ID: 'P1', Address: '1518 S Hanover St', Owner_ID: '1', Active: 'TRUE' }, { ID: 'P2', Address: '522 E Fort Ave', Owner_ID: '1', Active: 'TRUE' }], units: [], tenants: [], invoices: [], keys: [],
   owners: [{ ID: '1', Company: 'TAF', Active: 'TRUE' }], vendors: [{ ID: '3', Name: 'Cesar Diaz', Trade: 'General', Active: 'TRUE' }, { ID: '5', Name: 'Eddie Smith', Trade: 'General', Active: 'TRUE' }],
-  workorders: [W('WO-1310', 'Complete'), W('WO-1311', 'In Progress'), W('WO-1312', 'Invoiced'), W('WO-1154', 'Complete', { Property_ID: 'P2', Vendor_ID: '5' }), W('WO-1180', 'Cancelled', { Property_ID: 'P2', Vendor_ID: '5' }), W('WO-1400', 'Paid')] };
+  workorders: [W('WO-1310', 'Complete'), W('WO-1311', 'In Progress'), W('WO-1312', 'Invoiced'), W('WO-1154', 'Complete', { Property_ID: 'P2', Vendor_ID: '5' }), W('WO-1180', 'Cancelled', { Property_ID: 'P2', Vendor_ID: '5' }), W('WO-1400', 'Paid'), W('WO-1500', 'Invoiced')] };
 const B = (id, wo, v, n, tot) => ({ ID: id, WO_ID: wo, Vendor_ID: v, Vendor_Name: n, Bill_Type: 'flat', Flat_Rate: tot, Total: tot, Status: 'submitted', Active: 'TRUE', Created_Date: '2026-12-30', Receipts_JSON: '[]' });
-const BILLS = [B('168', 'WO-1310', '3', 'Cesar Diaz', '1700'), B('169', 'WO-1312', '3', 'Cesar Diaz', '1700'), B('96', 'WO-1154', '5', 'Eddie Smith', '680'), B('170', 'WO-1400', '3', 'Cesar Diaz', '90'), B('171', 'WO-1311', '5', 'Eddie Smith', '50')];
+const BILLS = [B('168', 'WO-1310', '3', 'Cesar Diaz', '1700'), B('169', 'WO-1312', '3', 'Cesar Diaz', '1700'), B('96', 'WO-1154', '5', 'Eddie Smith', '680'), B('170', 'WO-1400', '3', 'Cesar Diaz', '90'), B('171', 'WO-1311', '5', 'Eddie Smith', '50'), B('172', 'WO-1500', '3', 'Cesar Diaz', '1700')];
 const SIGNED = [{ id: '8', scope_id: '17', wo_id: 'WO-1310', property: '1518 S Hanover St', title: 'Painting', signer: 'Tyler Frank', signed_date: '2026-12-18', signed_ts: '2026-12-18', subtotal: 2450, deposit: 1225, status: 'Signed', vendor_cost_total: 1700, vendor_bill_amount: 850, materials: { state: 'none' },
   milestones: [{ id: '6', label: 'Deposit', percent: 33.34, trigger: 'upfront', customer_amount: 816.83, vendor_amount: 566.78, status: 'billed', qb_invoice_number: '1834' }, { id: '7', label: 'Final', percent: 66.66, trigger: 'completion', customer_amount: 1633.17, vendor_amount: 1133.22, status: 'pending' }] }];
 const browser = await chromium.launch();
@@ -62,8 +63,9 @@ for (const [w, h] of [[412, 915], [1366, 900]]) {
   const c3 = await X('#ir-card-3'); ok(/Already handled/.test(c3) && !/proposal/i.test(c3.split('VENDOR COST')[0]), 'a regular paid job is unchanged', c3.slice(0, 300));
   const c4 = await X('#ir-card-4'); ok(!/Bill it there/.test(c4) && await page.isVisible('#inv-bill-btn-ir4'), "another vendor's bill on a proposal job bills as always");
   ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'review page does not scroll sideways');
+  const c5 = await X('#ir-card-5'); ok(/\$1,700\.00 of the vendor's share has no QuickBooks bill/.test(c5) && !(await page.$('#ir-clear-btn-5')) && !/nothing to approve/.test(c5), 'owner billed but vendor share not in QuickBooks: says so, no Clear button', c5.slice(0, 300)); await shot('review-novendorbill', '#ir-card-5');
   down = true; await page.evaluate(() => loadInvoiceReview()); await page.waitForTimeout(900);
-  ok(/Could not check for a signed proposal/.test(await X('#ir-card-0')) && /Retry/.test(await X('#ir-card-0')), 'a failed check is said on the card'); await page.evaluate(() => renderWOPage());
+  ok(/Could not check for a signed proposal/.test(await X('#ir-card-0')) && /Retry/.test(await X('#ir-card-0')) && !(await page.$('#ir-card-1 .ir-bulk-check')) && !/Already handled/.test(await X('#ir-card-3')), 'a failed check is said on the card, with no clear button and no bulk approve'); await page.evaluate(() => renderWOPage());
   ok(/could not check/.test(await page.$eval('#finalToBillBtn', e => e.textContent)), 'and on the work orders button'); down = false;
   // proposals page
   const p2 = await ctx.newPage(); p2.on('pageerror', e => errs.push(String(e)));
