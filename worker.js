@@ -40590,7 +40590,12 @@ async function fetchTab(env, tab, opts) {
 async function fetchTabs(env, tabs, opts) {
   if(!tabs||!tabs.length) return [];
   const now = Date.now();
-  const missing = tabs.filter(t => !__cacheFresh(env, __tabCache.get(t)));
+  // Dec 30 2026 (WO-1007): `got` is THIS caller's own copy of every tab. The final map used to go back to the shared cache after the await, so a save
+  // that cleared a tab while the other tabs were still loading turned it into an EMPTY list with no error. The QuickBooks preview then said "Work order
+  // not found, trade defaulted to General" and "No owner found" about records that were fine. Never read __tabCache for the answer after an await.
+  const got = new Map();
+  for (const t of tabs) { const h = __tabCache.get(t); if (__cacheFresh(env, h)) got.set(t, h.data); }
+  const missing = tabs.filter(t => !got.has(t));
   if (tabs.length > missing.length) __meterSaved(env, 'hit', tabs.length - missing.length);
   if (missing.length) {
     const qs=missing.map(t=>`ranges=${encodeURIComponent(t)}`).join('&');
