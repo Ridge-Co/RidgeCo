@@ -239,7 +239,7 @@ const _hubWorkerCore = {
     // (Aug 20, 2026) to tell "Brett/admin creating a WO from the Hub" (always allowed) apart
     // from "a tenant creating their own WO via submit.html" (gated).
     let callerRole = null;
-    let schedRecheckToken = '';
+    let schedRows = null;
     let _idEmail = '';   // set when POST /intake/delivery-email was signed in with a verified Google identity token
     // The verified session's own id (Tenant.ID / Owner.ID / Vendor.ID, matching whichever
     // role was issued) — set alongside callerRole below. Session-identity hardening (Sep 16
@@ -587,7 +587,7 @@ const _hubWorkerCore = {
           const _schedAuth = _hubTestOk ? { ok: false } : await schedAuthCheck(env, _tok, request.method, path);
           if (_schedAuth.error) return json({ error: 'scheduler auth unavailable: could not read the Config sheet (' + _schedAuth.error + ')' }, 503);
           const _schedOk = _schedAuth.ok;
-          if (_schedAuth.recheck) schedRecheckToken = _tok;   // approved from a remembered copy: schedRunNext must confirm it live
+          if (_schedOk && path === '/cron/run') schedRows = _schedAuth.rows;   // the read that checked the token is the job's first read too
           if (!_syncOk && !_nudgeOk && !_opsQueueOk && !_signOk && !_cronSweepOk && !_alertPushOk && !_intakeOk && !_idOk && !_hubTestOk && !_scoutOk && !_prodRoOk && !_prodWriteOk && !_qbRoOk && !_schedOk) {
           const _session = await verifySessionToken(_tok, env.WORKER_SECRET);
           if (!_session || !isPathAllowedForRole(path, _session.role))
@@ -1031,7 +1031,7 @@ const _hubWorkerCore = {
         if (path === '/wo/tenant-update-manual')  return await tenantManualUpdate(env, body);
         if (path === '/message/send-custom')      return await sendCustomMessage(env, body);
         if (path === '/cron/sweep')                return await cronSweep(env);
-        if (path === '/cron/run')                  return await schedRunHandler(env, ctx, body, schedRecheckToken);
+        if (path === '/cron/run')                  return await schedRunHandler(env, ctx, body, schedRows);
         if (path === '/admin-notify')              return await adminNotify(env, body);
         if (path === '/vendor-request/create')     return await createVendorRequest(env, body);
         if (path === '/vendor-task-request/create')       return await createVendorTaskRequest(env, body);
@@ -1579,6 +1579,23 @@ export class ReadMeterStore {
         let e = Number(await st.get('config_epoch')) || 0;
         if (request.method === 'POST') { e = Math.max(now, e + 1); await st.put('config_epoch', e); }
         return new Response(JSON.stringify({ epoch: e }), { headers: { 'content-type': 'application/json' } });
+      }
+      // Scheduler state (Dec 28 2026). Its OWN instance of this class (idFromName 'sched-v1'). A write that names the number it read (`expect`) lands only if
+      // nobody wrote in between: the check and the write are one transaction, so exactly one of two racing callers can win.
+      if (url.pathname === '/sched-state' && (request.method === 'GET' || request.method === 'POST')) {
+        const out = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'content-type': 'application/json' } });
+        const read = async (x) => (await x.get('sched_state')) || { seq: 0, text: '', meta: {} };
+        if (request.method === 'GET') return out(await read(st));
+        const b = JSON.parse(await request.text());   // the body is read BEFORE the transaction: waiting for it lets other requests in
+        if (!b || typeof b.text !== 'string' || !b.text) return out({ error: 'text required' }, 400);
+        let res;
+        await st.transaction(async () => {   // on this kind of storage the calls go to the storage object itself
+          const cur = await read(st);
+          if (b.expect !== null && b.expect !== cur.seq) { res = Object.assign({ conflict: true }, cur); return; }
+          await st.put('sched_state', { seq: cur.seq + 1, text: b.text, meta: b.meta && typeof b.meta === 'object' ? b.meta : cur.meta });
+          res = { ok: true, seq: cur.seq + 1 };
+        });
+        return out(res, res.conflict ? 409 : 200);
       }
       return new Response('not found', { status: 404 });
     } catch (e) { return new Response('store error: ' + String((e && e.message) || e).slice(0, 200), { status: 500 }); }
@@ -26209,10 +26226,13 @@ async function schedAuthCheck(env, tok, method, path) {
   const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255
   if (!routeOk || typeof tok !== 'string' || !tok) return { ok: false };
   try {
-    // Queue #419: this cost a Sheets read on every scheduler tick. For /cron/run the remembered copy may say YES, because schedRunNext checks the token
-    // again on the live read it always makes, before any job starts. Every other route, and every NO, is decided on a live read here.
-    if (path === '/cron/run' && typeof configCachedRows === 'function' && schedTokenOk(schedCell(await configCachedRows(env), SCHED_TOKEN_KEY), tok, method, path)) return { ok: true, recheck: true };
-    return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) };
+    // Dec 28 2026: always a LIVE read. For /cron/run the same rows are handed on to schedRunNext, so checking the token costs no extra Sheets read.
+    // A wrong token is turned away on the ~6 s tab copy, so a flood of bad calls cannot use up the Sheets limit.
+    const run = path === '/cron/run', held = run && typeof __tabCache !== 'undefined' && __cacheFresh(env, __tabCache.get('Config'));
+    const good = (r) => schedTokenOk(schedCell(r, SCHED_TOKEN_KEY), tok, method, path);
+    let rows = await schedReadConfigRows(env, false);
+    if (held && good(rows)) rows = await schedReadConfigRows(env, true);
+    return { ok: good(rows), rows };
   }
   catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 300) }; }
 }
@@ -26241,6 +26261,210 @@ async function schedWriteVerified(env, state, rows, sleep, delayMs) {
   const rows2 = await schedReadConfigRows(env, true);
   const parsed = schedParseState(schedCell(rows2, SCHED_STATE_KEY));
   return { text, rows: rows2, parsed, landed: schedCell(rows2, SCHED_STATE_KEY) === text };
+}
+
+// ── Scheduler state outside the Sheet (Dec 28 2026, step 2 of the Sheets reads plan) ──────────────────────────────────────────────────────────
+// Every job used to cost 4 fresh reads of the whole Config tab (read, verify the claim, read again after the job, verify), about half of all the Hub's
+// Google reads. The state now lives in one Durable Object record; the Config row `Scheduler_State` stays as a COPY.
+//   compare mode (how it starts): the Sheet is in charge exactly as before; every write is also sent to the store, and each call checks that the two agree.
+//     After SCHED_STORE_CLEAN_MS and SCHED_STORE_CLEAN_N calls with no difference it switches itself to `on`. Any difference starts the count again and is filed.
+//   on: the store is in charge. A claim is a write that only lands if nothing changed since it was read, so there is nothing to wait for or re-read.
+//     The copy is written BEFORE a job starts, and again when a daily/weekly job, a failed job or the last job of a tick ends (otherwise the next call,
+//     a second later, writes it). So if the store is ever unreachable, the old Sheet method takes over from a copy that already shows the claim.
+//   When the store cannot be reached, a call does NOT guess: the store may have just let another caller claim a job. It stands aside, and the Sheet method takes
+//     over once the copy has been still for SCHED_TAKEOVER_MS (in practice at the next 15-minute tick). `in_store` on the copy says the store is in charge.
+//   When it is back, the two are merged job by job and the later run wins, so a run recorded only in the Sheet is never forgotten and repeated.
+//   Config `SCHED_STORE` = off puts the Sheet back in charge on the very next call.
+const SCHED_STORE_CLEAN_MS = 24 * 60 * 60 * 1000;
+const SCHED_STORE_CLEAN_N = 200;
+const SCHED_STORE_TIMEOUT_MS = 3000;
+const SCHED_TAKEOVER_MS = 10 * 60 * 1000;
+const SCHED_TAKEOVER_LOOK_MS = 5000;   // look twice before taking over: a caller that did reach the store writes its copy within this time
+const __schedStoreSaid = {};
+async function schedStoreCall(env, body) {
+  const ns = env && env.READ_METER_STORE;
+  let timer;
+  try {
+    return await Promise.race([
+      (async () => {
+        const r = await ns.get(ns.idFromName('sched-v1')).fetch('https://sched-store/sched-state', body ? { method: 'POST', body: JSON.stringify(body) } : { method: 'GET' });
+        if (!r.ok && r.status !== 409) throw new Error('scheduler store HTTP ' + r.status + ': ' + (await r.text()).slice(0, 120));
+        const j = await r.json();
+        if (!j || typeof j.seq !== 'number') throw new Error('scheduler store returned no number');
+        return j;
+      })(),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('scheduler store did not answer in ' + SCHED_STORE_TIMEOUT_MS + ' ms')), SCHED_STORE_TIMEOUT_MS); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+// One report an hour for each kind of trouble. The time is kept in the state itself (`said`), because most calls land on a brand-new instance with no memory.
+async function schedStoreReport(env, state, where, message, severity) {
+  const n = Date.now(), said = (state && state.said) || {};
+  console.error('scheduler store: ' + where + ': ' + message);
+  if (n - Math.max(Number(said[where]) || 0, __schedStoreSaid[where] || 0) < 3600000) return;
+  __schedStoreSaid[where] = n;
+  if (state) state.said = Object.assign({}, said, { [where]: n });
+  try { await reportFailure(env, { system: 'hub', source: 'scheduler', where: 'sched_store_' + where, severity: severity || 'P2', message }); }
+  catch (e) { console.error('scheduler store: the report could not be saved either:', schedErrText(e)); }
+}
+const schedStoreFault = (env, state, e) => schedStoreReport(env, state, 'unreachable', 'The scheduler could not use its fast store (' + schedErrText(e) + '). A job is never started on a guess: this call may stand aside, and the Google Sheet method takes over from the next 15-minute tick until the store is back.');
+// PURE. Is state a newer than state b? last_tick moves on every claim and heartbeat, rev on every write.
+function schedStateNewer(a, b) {
+  const ta = Date.parse(a && a.last_tick || '') || 0, tb = Date.parse(b && b.last_tick || '') || 0;
+  return ta !== tb ? ta > tb : (Number(a && a.rev) || 0) > (Number(b && b.rev) || 0);
+}
+// PURE. a with every job run that b knows about and a does not (the later of last_start / last_end wins, job by job).
+function schedMergeJobs(a, b) {
+  const at = (j) => Math.max(Date.parse(j && j.last_end || '') || 0, Date.parse(j && j.last_start || '') || 0);
+  const out = Object.assign({}, a, { jobs: Object.assign({}, a.jobs) });
+  for (const [k, j] of Object.entries((b && b.jobs) || {})) if (!out.jobs[k] || at(j) > at(out.jobs[k])) out.jobs[k] = j;
+  if (a.said || (b && b.said)) { out.said = Object.assign({}, a.said); for (const [k, v] of Object.entries((b && b.said) || {})) out.said[k] = Math.max(Number(out.said[k]) || 0, Number(v) || 0); }
+  return out;
+}
+// PURE. The store's state and the Sheet's, as one: the newer is the base (claim, schedule), plus every later job run the other knows about.
+function schedCombine(mem, sheet) { return schedStateNewer(sheet, mem) ? schedMergeJobs(sheet, mem) : schedMergeJobs(mem, sheet); }
+// Decide who is in charge for this call and load the state. rows = a fresh Config read. -> h { on, usable, seq, meta, state, error, wait, rows }
+async function schedOpen(env, rows, nowMs, sleep) {
+  const cell = schedCell(rows, SCHED_STATE_KEY), sheet = schedParseState(cell), blank = !cell.trim();
+  const h = { on: false, usable: false, bound: false, seq: 0, meta: { mode: 'compare', clean: 0, since: '' }, state: sheet.state, error: sheet.error || '' };
+  // The copy is written by row number. If a row was inserted or deleted by hand in that instant, it lands on the wrong setting: say which one, loudly.
+  const hit = rows.find(r => r && String(r[0] || '').trim() !== SCHED_STATE_KEY && /^\{"v":1,"claim_until"/.test(String(r[1] || '')));
+  if (hit) await schedStoreReport(env, sheet.state, 'wrong_row', 'The Config setting "' + String(hit[0] || '(blank)').slice(0, 60) + '" was overwritten with the scheduler record (a Config row was probably added or removed at that moment). Put its value back from the Sheet version history.', 'P0');
+  if (!(env && env.READ_METER_STORE && typeof env.READ_METER_STORE.idFromName === 'function')) return h;
+  h.off = schedCell(rows, 'SCHED_STORE').trim().toLowerCase() === 'off'; h.bound = !h.off;
+  // The Sheet method is already running things (its copy is the newest and does not say the store is in charge), so it may simply carry on.
+  h.sheetRuns = !sheet.error && !sheet.state.in_store;
+  let rec;
+  try { rec = await schedStoreCall(env); }
+  catch (e) {
+    await schedStoreFault(env, sheet.state, e);
+    if (h.off || sheet.error || h.sheetRuns) return h;
+    const again = await schedTakeover(env, rows, nowMs, sleep);
+    if (!again) { h.wait = true; return h; }
+    h.rows = again.rows; h.state = again.state;
+    return h;
+  }
+  h.usable = true; h.seq = rec.seq;
+  const meta = Object.assign({}, h.meta, rec.meta || {}), restart = () => ({ mode: 'compare', clean: 0, since: new Date(nowMs).toISOString() });
+  if (!rec.text) { h.meta = restart(); return h; }
+  const mem = schedParseState(rec.text);
+  if (mem.error) { await schedStoreReport(env, sheet.state, 'corrupt', 'The scheduler store held a record that cannot be read; the Sheet copy is in charge again. ' + mem.error, 'P1'); h.meta = restart(); return h; }
+  if (h.off) {   // switched off by hand: the Sheet takes over, with anything only the store had recorded
+    if (meta.mode === 'on') { h.state = sheet.error ? mem.state : schedCombine(mem.state, sheet.state); h.error = ''; }
+    h.meta = restart(); return h;
+  }
+  if (meta.mode !== 'on') {
+    if (rec.text !== cell) {
+      await schedStoreReport(env, sheet.state, 'differs', 'Compare mode: the scheduler store and the Sheet did not match, so the 24-hour count starts again. The Sheet is in charge; nothing ran twice because of this.');
+      h.meta = restart(); return h;
+    }
+    h.meta = { mode: 'compare', clean: (Number(meta.clean) || 0) + 1, since: meta.since || new Date(nowMs).toISOString() };
+    if (h.meta.clean < SCHED_STORE_CLEAN_N || nowMs - Date.parse(h.meta.since) < SCHED_STORE_CLEAN_MS) return h;
+    h.meta = { mode: 'on', clean: h.meta.clean, since: h.meta.since, on_at: new Date(nowMs).toISOString() };
+    h.sheetRuns = false;
+  } else h.meta = meta;
+  h.on = true; h.error = '';
+  const newer = !blank && !sheet.error && schedStateNewer(sheet.state, mem.state);
+  h.sheetRuns = h.sheetRuns && newer;
+  h.state = blank || sheet.error ? mem.state : schedCombine(mem.state, sheet.state);
+  if (newer) await schedStoreReport(env, h.state, 'caught_up', 'The Sheet copy of the scheduler state was newer than the store (normal after a store outage), so the store took it over.');
+  return h;
+}
+// May the Sheet method take over from a store that cannot be used? Only when the copy has been still for SCHED_TAKEOVER_MS, seen twice. -> { rows, state } | null
+async function schedTakeover(env, rows, nowMs, sleep) {
+  const still = (r) => { const p = schedParseState(schedCell(r, SCHED_STATE_KEY)); return !p.error && nowMs - (Date.parse(p.state.last_tick || '') || 0) >= SCHED_TAKEOVER_MS ? p.state : null; };
+  if (!still(rows)) return null;
+  await sleep(SCHED_TAKEOVER_LOOK_MS);
+  const again = await schedReadConfigRows(env, true), state = still(again);
+  if (!state) return null;
+  delete state.in_store;
+  return { rows: again, state };
+}
+// Save the state. -> { landed, parsed, rows }. parsed = what is stored now: ours, or the other caller's when we lost.
+// o.copy === false: skip the Sheet copy (the next call of this tick writes it). o.seq: the number that came with the state being changed (schedReload). It is
+// passed along, never shared through h, because a timed-out job and its caller can both be saving at the same time.
+async function schedSave(env, h, state, rows, sleep, delayMs, o) {
+  const seq = o && o.seq !== undefined ? o.seq : h.seq, result = !!(o && o.result);
+  state.rev = (Number(state.rev) || 0) + 1;
+  if (h.on) {
+    state.in_store = true;
+    const text = JSON.stringify(state);
+    if (text.length > 40000) throw new Error('Scheduler_State grew past 40000 chars (' + text.length + ') - refusing to write');
+    let r = null, failed = null;
+    for (let a = 0; a < (result ? 3 : 1) && !r; a++) {   // a result is worth three tries: the job has already run
+      if (a) await sleep(1000 * a);
+      try { r = await schedStoreCall(env, { text, expect: seq, meta: h.meta }); }
+      catch (e) {
+        failed = e;
+        try { const now = await schedStoreCall(env); r = now.text === text ? { seq: now.seq } : (now.seq !== seq ? { conflict: true, seq: now.seq, text: now.text } : null); }   // it may have landed although the answer was lost
+        catch (e2) { r = null; }   // silent-ok: reported just below as unreachable
+      }
+    }
+    if (r && r.conflict) return { landed: false, parsed: schedParseState(r.text), rows };
+    if (r) {
+      h.seq = r.seq;
+      if (!o || o.copy !== false) {
+        try { await schedWriteState(env, state, rows); }
+        catch (e) {
+          // A claim without its copy must not start a job: if the store then failed, the Sheet method would not know about it. Same outcome as before the store.
+          if (!result) {
+            // The job will not start, so the claim and the try it counted are taken back (three tries a day is all a daily job gets).
+            if (o && o.undo) {
+              const back = Object.assign(JSON.parse(o.undo), { rev: state.rev + 1, in_store: true, said: state.said });
+              try { const u = await schedStoreCall(env, { text: JSON.stringify(back), expect: r.seq, meta: h.meta }); if (!u.conflict) h.seq = u.seq; }
+              catch (e2) { console.error('scheduler store: a claim could not be taken back (it expires by itself):', schedErrText(e2)); }
+            }
+            throw new Error('the Sheet copy of the claim could not be written: ' + schedErrText(e));
+          }
+          await schedStoreReport(env, state, 'copy', 'The Sheet copy of a finished job could not be written (' + schedErrText(e) + '). The store has it; the next call writes the copy again.');
+        }
+      }
+      return { landed: true, parsed: { state }, rows };
+    }
+    await schedStoreFault(env, state, failed);
+    if (result) rows = await schedReadConfigRows(env, true);   // the RESULT of a run that did happen: keep it in the Sheet, the store merges it when it is back
+    else if (!h.sheetRuns) {
+      const again = await schedTakeover(env, rows, Date.parse(state.last_tick || '') || Date.now(), sleep);
+      if (!again) return { landed: false, unreachable: true, parsed: { state }, rows };   // a claim or heartbeat: do not start anything on a guess
+      rows = again.rows;
+    }
+    h.on = false; h.usable = false;
+  }
+  delete state.in_store;
+  const w = await schedWriteVerified(env, state, rows, sleep, delayMs);
+  if (h.usable && w.landed) {
+    // Compare mode. If someone else wrote the store since we looked, leave theirs alone: the next call sees the difference and starts the count again.
+    try { const r = await schedStoreCall(env, { text: w.text, expect: seq, meta: h.meta }); if (!r.conflict) h.seq = r.seq; }
+    catch (e) { await schedStoreFault(env, state, e); h.usable = false; }
+  }
+  return w;
+}
+// The current state, for a change after the job. fresh = also read the Config tab (needed to write the copy, or to see a new AI pause).
+async function schedReload(env, h, rows, fresh) {
+  let seq = h.seq, rec = null, r = null;
+  if (h.bound) {   // asked again even if it was down when the job started
+    try { rec = await schedStoreCall(env); }
+    catch (e) { await schedStoreFault(env, h.state, e); h.on = false; h.usable = false; }
+  }
+  if (rec) {
+    seq = rec.seq;
+    // The store can take charge, or come back, while a long job is running: from then on its record is the complete one.
+    if (!h.on && rec.meta && rec.meta.mode === 'on') { h.on = true; h.usable = true; h.meta = rec.meta; fresh = true; }
+    if (h.on) {
+      const p = schedParseState(rec.text);
+      if (!p.error && rec.text) {
+        if (!fresh) return { rows, state: p.state, seq };
+        r = await schedReadConfigRows(env, true);   // the copy is about to be rewritten: first take in anything only it has (a result saved there while the store was down)
+        const q = schedParseState(schedCell(r, SCHED_STATE_KEY));
+        return { rows: r, state: q.error || !schedCell(r, SCHED_STATE_KEY).trim() ? p.state : schedCombine(p.state, q.state), seq, fresh: true };
+      }
+      await schedStoreReport(env, h.state, 'corrupt', 'The scheduler store held a record that cannot be read; this run went back to the Sheet copy. ' + (p.error || 'It was empty.'), 'P1');
+      h.on = false; h.usable = false;
+    }
+  }
+  r = await schedReadConfigRows(env, true);
+  const p = schedParseState(schedCell(r, SCHED_STATE_KEY));
+  return { rows: r, state: p.state, error: p.error, seq };
 }
 
 // ── Eastern wall-clock helpers (DST-correct via Intl, like etHour/nyOffsetMinutes) ─────────────────
@@ -27644,14 +27868,17 @@ async function schedRunNext(env, ctx, opts) {
   if (opts.force && !force) return { status: 400, body: Object.assign({}, base, { ok: false, error: 'force requires exactly one job in "only"' }) };
 
   let rows, parsed;
-  try { rows = await schedReadConfigRows(env, true); parsed = schedParseState(schedCell(rows, SCHED_STATE_KEY)); }
+  try { rows = opts.rows || await schedReadConfigRows(env, true); parsed = schedParseState(schedCell(rows, SCHED_STATE_KEY)); }
   catch (e) { return await infraFail('could not read Config (scheduler state): ' + schedErrText(e)); }
-  if (opts.recheckToken && !schedTokenOk(schedCell(rows, SCHED_TOKEN_KEY), opts.recheckToken, 'POST', '/cron/run')) {
-    if (typeof __cfgDrop === 'function') __cfgDrop();
-    return { status: 401, body: { ok: false, error: 'Unauthorized' } };
-  }
-  if (parsed.error) return await infraFail(parsed.error);
-  let st = parsed.state;
+  // Who is in charge of the state, the store or the Sheet (see "Scheduler state outside the Sheet"). A dry run writes nothing, so it only looks at the Sheet copy.
+  let h;
+  try { h = opts.dry ? { on: false, usable: false, state: parsed.state, error: parsed.error || '' } : await schedOpen(env, rows, nowMs(), sleep); }
+  catch (e) { return await infraFail('could not load the scheduler state: ' + schedErrText(e)); }
+  if (h.rows) rows = h.rows;
+  const standAside = () => ({ status: 200, body: Object.assign({}, base, { skipped: 'the scheduler store cannot be reached; nothing was started, the Sheet method takes over at the next tick' }) });
+  if (h.wait) return standAside();
+  if (h.error) return await infraFail(h.error);
+  let st = h.state;
   // The schedule in force: the map the caller just sent (the Apps Script JOBS table), else the last one remembered in state, else the defaults.
   const sentSchedule = opts.schedule !== undefined && opts.schedule !== null;
   const ov = schedApplyOverrides(baseJobs, sentSchedule ? opts.schedule : st.schedule);
@@ -27667,7 +27894,7 @@ async function schedRunNext(env, ctx, opts) {
   base.disabled = jobs.filter(j => j.disabled).map(j => j.name);
   const t = nowMs(), now = new Date(t), nowISO = now.toISOString();
   // First-ever tick (blank/absent Scheduler_State): seed daily/weekly jobs whose slot already passed today so nothing is re-sent.
-  const firstRun = !schedCell(rows, SCHED_STATE_KEY).trim();
+  const firstRun = !h.on && !schedCell(rows, SCHED_STATE_KEY).trim();   // a blank copy while the store is in charge is NOT a first run
   const seeded = firstRun ? schedSeedFirstRun(st, now, jobs) : [];
   if (firstRun && !opts.dry) { base.first_run = true; base.seeded = seeded; }
   const stamped = schedStampFirstSeen(st, now, jobs);   // Oct 20 2026: new / re-enabled jobs get a grace clock (persisted by the claim or heartbeat write below)
@@ -27696,7 +27923,9 @@ async function schedRunNext(env, ctx, opts) {
   if (!dueNow.length && !force) {
     st.last_tick = nowISO; st.claim_until = ''; st.claim_id = ''; st.claim_job = '';
     try {
-      const w = await schedWriteVerified(env, st, rows, sleep, 0);
+      const w = await schedSave(env, h, st, rows, sleep, 0);
+      if (w.unreachable) return standAside();
+      if (!w.landed && h.on) return { status: 200, body: Object.assign({}, base, { skipped: 'another caller wrote the scheduler state first' }) };
       if (!w.landed) return await infraFail('heartbeat write to Scheduler_State did not land (the cell does not hold what was written)');
     } catch (e) { return await infraFail('could not write Scheduler_State heartbeat: ' + schedErrText(e)); }
     return { status: 200, body: base };
@@ -27704,7 +27933,7 @@ async function schedRunNext(env, ctx, opts) {
   const job = jobs.find(j => j.name === (force ? only[0] : dueNow[0].name));
   const key = force ? 'forced' : dueNow[0].key;
   // Claim: write {claim_id, claim_until, job.last_start}, wait, re-read - only the caller whose claim_id is still there runs.
-  const myId = schedRand();
+  const myId = schedRand(), beforeClaim = JSON.stringify(st);
   st.last_tick = nowISO; st.claim_id = myId; st.claim_job = job.name; st.claim_until = new Date(t + SCHED_CLAIM_TTL_MS).toISOString();
   const prev = st.jobs[job.name] || {};
   st.jobs[job.name] = Object.assign({}, prev, { last_start: nowISO, last_status: 'running' });
@@ -27715,9 +27944,10 @@ async function schedRunNext(env, ctx, opts) {
     st.jobs[job.name].attempts = { key: dayKey, n: n0 + 1 };
   }
   try {
-    const w = await schedWriteVerified(env, st, rows, sleep, verifyDelay);
+    const w = await schedSave(env, h, st, rows, sleep, verifyDelay, { undo: beforeClaim });
+    if (w.unreachable) return standAside();
     if (w.parsed.error) return await infraFail(w.parsed.error);
-    if (!w.parsed.state.claim_id || w.parsed.state.claim_id !== myId) {
+    if ((h.on && !w.landed) || !w.parsed.state.claim_id || w.parsed.state.claim_id !== myId) {
       return { status: 200, body: Object.assign({}, base, { skipped: 'lost the claim race to another caller', claim_job: w.parsed.state.claim_job || null }) };
     }
   } catch (e) { return await infraFail('could not write the scheduler claim: ' + schedErrText(e)); }
@@ -27770,12 +28000,14 @@ async function schedRunNext(env, ctx, opts) {
     }
     // Record the outcome: fresh read-modify-write that preserves anyone else's claim, verified by re-read.
     let landed = false, stateErr = null, finalState = null, aiPausedFinal = aiPausedAt;
-    for (let attempt = 0; attempt < 2 && !landed; attempt++) {
+    for (let attempt = 0; attempt < (h.on ? 5 : 2) && !landed; attempt++) {
       try {
-        const r2 = await schedReadConfigRows(env, true);
-        const p2 = schedParseState(schedCell(r2, SCHED_STATE_KEY));
+        // The Sheet copy is needed now for a daily/weekly job, a failed, paused or forced run, or the last job of this tick; otherwise the next call writes it.
+        const othersDue = !force && dueNow.length > 1;
+        const copyNow = job.kind !== 'interval' || jobPaused || !jobOk || !othersDue;
+        const p2 = await schedReload(env, h, rows, copyNow);
         if (p2.error) { stateErr = p2.error; break; }
-        const cur = p2.state;
+        const cur = p2.state, r2 = p2.rows;
         const rec = Object.assign({}, cur.jobs[job.name] || {});
         delete rec.last_seeded; delete rec.seeded_at;   // a real run replaces the first-run seed marker
         aiPausedFinal = aiCreditPausedAtFromRows(r2);
@@ -27807,7 +28039,7 @@ async function schedRunNext(env, ctx, opts) {
         }
         cur.jobs[job.name] = rec;
         if (cur.claim_id === myId) { cur.claim_id = ''; cur.claim_until = ''; cur.claim_job = ''; }
-        const w2 = await schedWriteVerified(env, cur, r2, sleep, 0);
+        const w2 = await schedSave(env, h, cur, r2, sleep, 0, { copy: copyNow || !!p2.fresh, seq: p2.seq, result: true });
         landed = w2.landed; finalState = cur;
         if (!landed) stateErr = 'the end-of-run state write did not land (another writer overwrote Scheduler_State)';
       } catch (e) { stateErr = schedErrText(e); }
@@ -27836,15 +28068,17 @@ async function schedRunNext(env, ctx, opts) {
     // write re-reads fresh state so it cannot clobber anyone else's claim) and tell the caller whether more jobs are due.
     const others = dueNow.filter(d => d.name !== job.name).map(d => d.name);
     try {
-      const r3 = await schedReadConfigRows(env, true);
-      const p3 = schedParseState(schedCell(r3, SCHED_STATE_KEY));
-      if (p3.error) throw new Error(p3.error);
-      const cur = p3.state;
-      if (cur.claim_id === myId) {
+      let released = false;
+      for (let a = 0; a < 3 && !released; a++) {
+        const p3 = await schedReload(env, h, rows, true);
+        if (p3.error) throw new Error(p3.error);
+        const cur = p3.state;
+        if (cur.claim_id !== myId) { released = true; break; }
         cur.claim_id = ''; cur.claim_until = ''; cur.claim_job = '';
-        const w3 = await schedWriteVerified(env, cur, r3, sleep, 0);
-        if (!w3.landed) throw new Error('the claim release did not land (another writer overwrote Scheduler_State)');
+        released = (await schedSave(env, h, cur, p3.rows, sleep, 0, { seq: p3.seq, result: true })).landed;
+        if (!h.on) break;
       }
+      if (!released) throw new Error('the claim release did not land (another writer overwrote Scheduler_State)');
       tbody.claim_released = true;
       tbody.more = !force && others.length > 0;
       if (tbody.more) tbody.due = others;
@@ -27859,10 +28093,10 @@ async function schedRunNext(env, ctx, opts) {
   return { status: 200, body: done };
 }
 
-async function schedRunHandler(env, ctx, body, recheckToken) {
+async function schedRunHandler(env, ctx, body, rows) {
   body = body || {};
   const only = Array.isArray(body.only) ? body.only : (typeof body.only === 'string' && body.only ? [body.only] : []);
-  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule, recheckToken });
+  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule, rows });
   return json(r.body, r.status);
 }
 async function schedStatusHandler(env) {
