@@ -256,7 +256,7 @@ for (const [label, res] of [['sent:false gate-blocked', { sent: false, gate_snap
 
 // ── qbPayables: milestone deposit with vendor cost but no vendor bill -> 'vendor bill missing' ──
 {
-  const qbpSrc = ['function qbEscape(', 'async function qbFindLikelyUnlinkedPayment(', 'function depositMilestoneForSignature(', 'function firstMilestoneForSignature(', 'async function logAndCollectError(', 'function parseHolidayMap(', 'function nextBusinessDay(', 'function etDateString(', 'function paymentClearDaysMap(', 'function classifyPaymentMethod(', 'function addBusinessDays(', 'function summarizeInvoicePayments(', 'async function qbLoadInvoicePayments(', 'async function qbPayables(']
+  const qbpSrc = ['function qbEscape(', 'async function qbFindLikelyUnlinkedPayment(', 'function depositMilestoneForSignature(', 'function firstMilestoneForSignature(', 'async function logAndCollectError(', 'function money2(', 'function scopeVendorPayableSchedule(', 'function proposalBillingState(', 'function proposalInvoiceGroups(', 'function proposalPaidVerdict(', 'function parseHolidayMap(', 'function nextBusinessDay(', 'function etDateString(', 'function paymentClearDaysMap(', 'function classifyPaymentMethod(', 'function addBusinessDays(', 'function summarizeInvoicePayments(', 'async function qbLoadInvoicePayments(', 'async function qbPayables(']
     .map(sg => { try { return grab(wsrc, sg); } catch (e) { return grab(wsrc, sg.replace('async ', '')); } }).join('\n');
   const stubs = {
     fetchTabs: async (e, tabs) => tabs.map(x => (x === 'Invoice_Review' ? [] : [])),
@@ -270,7 +270,7 @@ for (const [label, res] of [['sent:false gate-blocked', { sent: false, gate_snap
     qbAccessToken: async () => 't',
     qbApi: async (e, path) => (path.includes('from%20Invoice') ? { QueryResponse: { Invoice: [{ Id: '7901', Balance: 0, DocNumber: '1' }] } } : { QueryResponse: {} }),
     qbVendorDisplayName: () => 'V', vendorTermLabel: () => 'x', json: b => b,
-    scopeSigVendorBillAmount: (vc, dep, sub) => ({ amount: +(vc * dep / sub).toFixed(2) }), scopeSigSkipIsInHouse: () => false,
+    scopeSigVendorBillAmount: (vc, dep, sub) => ({ amount: +(vc * dep / sub).toFixed(2) }), scopeSigSkipIsInHouse: () => false, SCOPE_BILL_SKIP_INHOUSE: 'In-house vendor',
   };
   const names = Object.keys(stubs);
   const qbPayablesFn = new Function(...names, qbpSrc + '\nreturn qbPayables;')(...names.map(n => stubs[n]));
@@ -381,7 +381,7 @@ const ON = { admin_phone: '+15550001111', scope_auto_bill_enabled: 'TRUE' };
 const sched0 = grab(wsrc, 'async function schedRunDailyQbSync(');
 const qbs = grab(wsrc, 'async function qbSyncPayments(');
 const qbp = grab(wsrc, 'async function qbPayables(');
-t('qbPayables uses milestone fallback', qbp.includes('depositMilestoneForSignature(r, allMilestones)') && qbp.includes('warnings,'));
+t('qbPayables uses milestone fallback', qbp.includes('proposalInvoiceGroups(r, allMilestones)') && qbp.includes('warnings,'));
 t('daily_qb_sync job does not run the sweep itself (qbSyncPayments runs it once, in its last slice)', !sched0.includes('processDepositPaidSweep(env)') && qbs.includes('if (sync) sync.sweep_done = true') && qbs.includes('processDepositPaidSweep(env)'));
 t('banner resets on a failed payables read', isrc.includes("errors = [{ stage: 'payables_read'") && isrc.includes('awaiting_invoice'));
 t('qbPayables has no bare swallow in signed-proposal block', !/never break the Invoice_Review-based rows above \*\/ \}/.test(qbp));
