@@ -107,7 +107,7 @@ ok(s.status === 'unknown' && s.count === 2, 'payments without a usable date -> u
 
 // ═════════════════ Part 2: qbPayables integration (fake QuickBooks) ═════════════════
 console.log('\nqbPayables — clearing integration — offline tests\n');
-const qbpSrc = ['function qbEscape(', 'async function qbFindLikelyUnlinkedPayment(', 'function depositMilestoneForSignature(', 'function firstMilestoneForSignature(', 'async function logAndCollectError(', 'function money2(', 'function scopeVendorPayableSchedule(', 'function proposalBillingState(', 'function proposalInvoiceGroups(', 'function proposalPaidVerdict(',
+const qbpSrc = ['function qbEscape(', 'async function qbFindLikelyUnlinkedPayment(', 'function depositMilestoneForSignature(', 'function firstMilestoneForSignature(', 'async function logAndCollectError(', 'function money2(', 'function scopeVendorPayableSchedule(', 'function proposalBillingState(', 'function proposalInvoiceGroups(', 'function proposalPaidVerdict(', 'function proposalBilledElsewhere(', 
   'function parseHolidayMap(', 'function nextBusinessDay(', 'function paymentClearDaysMap(', 'function classifyPaymentMethod(', 'function addBusinessDays(',
   'function summarizeInvoicePayments(', 'function money2(', 'function vendorBillPaymentIds(', 'function vendorBillPaidDate(', 'async function qbLoadInvoicePayments(', 'async function qbPayables(']
   .map(sg => { const isAsync = sg.startsWith('async '); const name = sg.replace('async ', '').replace('function ', '').replace('(', ''); return extractFn(name, isAsync); }).join('\n');

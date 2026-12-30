@@ -9032,6 +9032,9 @@ async function scopeProposalSignedList(env, url) {
   // (signed-proposals.html branches on milestones.length).
   let allMilestones = [];
   try { await paymentMilestonesTab(env); allMilestones = await fetchTab(env, 'Payment_Milestones'); } catch (e) { await softFail(env, 'scopeProposalSignedList:milestones', e, { severity: 'P1', ref: '', source: 'read', context: 'milestones could not be read, so signed proposals show the old deposit and final layout' }); }
+  // A payment closed through Review Bills can have its vendor bill recorded there. null = could not check, so the page offers no "Bill vendor share".
+  let reviewRows = null;
+  try { reviewRows = await fetchTab(env, 'Invoice_Review'); } catch (e) { await softFail(env, 'scopeProposalSignedList:reviews', e, { severity: 'P2', ref: '', source: 'read', context: 'review records could not be read, so a missing vendor bill is not offered on the proposals page' }); }
   // Receipts on each signed scope's work order = the ACTUAL side of Ridge Co materials budget
   // vs actual (Sep 22 2026). null (not []) on a read failure so the page says "couldn't check"
   // instead of a confident $0.
@@ -9067,7 +9070,7 @@ async function scopeProposalSignedList(env, url) {
         vendor_bill_status: m.Vendor_Bill_Status || '', invoice_email_status: m.Invoice_Email_Status || '', invoice_sent_at: m.Invoice_Sent_At || '',
         auto_bill_state: m.Auto_Bill_State || '', auto_bill_error: m.Auto_Bill_Error || '',
         // Dec 30 2026: the vendor's share of this payment that has no QuickBooks bill (refused, or set aside), so the page can offer to bill it.
-        vendor_unbilled: (vendInHouse || !m.QB_Invoice_ID || m.QB_Bill_ID) ? 0 : ((proposalBillingState(r, allMilestones).items.find(i => String(i.id) === String(m.ID)) || {}).vendor_payable || 0),
+        vendor_unbilled: (vendInHouse || !m.QB_Invoice_ID || m.QB_Bill_ID || reviewRows === null || proposalReviewBillId(reviewRows, m.QB_Invoice_ID)) ? 0 : ((proposalBillingState(r, allMilestones).items.find(i => String(i.id) === String(m.ID)) || {}).vendor_payable || 0),
       }));
     return {
       id: r.ID, scope_id: r.Scope_ID, wo_id: sc.WO_ID || '', property: p.Address || ('Property ' + sc.Property_ID),
@@ -9386,6 +9389,10 @@ async function scopeProposalBillMilestones(env, body) {
   if (vendorOnly) {
     const notWaiting = picked.filter(m => (m.Status || '') !== 'billed' || !String(m.QB_Invoice_ID || '').trim() || String(m.QB_Bill_ID || '').trim() || !['', 'waits_for_deposit'].includes(String(m.Vendor_Bill_Status || '')));   // '' = QuickBooks refused the bill when the payment was invoiced; until Dec 30 2026 the Hub had no way to finish it
     if (notWaiting.length) return json({ error: 'Vendor share is not waiting on: ' + notWaiting.map(m => m.Label).join(', ') + ' (already billed, or not set aside for later).' }, 400);
+    // The bill may be on the Review Bills record only. Never make a second one; if that cannot be checked, make none.
+    let irsV; try { irsV = await fetchTab(env, 'Invoice_Review'); } catch (e) { return json({ ok: false, error: 'Could not check whether this vendor share is already billed (' + String((e && e.message) || e).slice(0, 120) + '), so nothing was created. Try again in a minute.' }, 503); }
+    const onReview = picked.map(m => proposalReviewBillId(irsV, m.QB_Invoice_ID)).filter(Boolean);
+    if (onReview.length) return json({ ok: false, error: 'This vendor share already has QuickBooks bill ' + onReview.join(', ') + ' (from Review Bills). Nothing was created.' }, 409);
   } else {
     const notPending = picked.filter(m => (m.Status || 'pending') !== 'pending');
     if (notPending.length) return json({ error: 'Milestone(s) already billed: ' + notPending.map(m => m.Label).join(', ') }, 400);
@@ -10123,7 +10130,11 @@ async function scopeProposalUnbookFinal(env, body) {
     // Dec 30 2026: booking the final marked the job Invoiced and took the vendor's invoice off Review Bills. Undo both.
     if (s && s.WO_ID) {
       const w = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID);
-      if (w && w.Status === 'Invoiced') { await updateWOFields(env, s.WO_ID, { Status: 'Complete' }); await logWOAudit(env, s.WO_ID, 'admin', 'admin', 'Status', 'Invoiced', 'Complete', 'Final invoice undone on the signed proposal'); }
+      if (w && w.Status === 'Invoiced') {
+        const was = (await fetchTab(env, 'WO_Audit')).filter(a => String(a.WO_ID) === String(s.WO_ID) && a.Field === 'Status' && a.New_Value === 'Invoiced' && a.Notes === PROPOSAL_ALL_INVOICED_NOTE).pop();
+        const back = (was && was.Old_Value) || 'Complete';
+        await updateWOFields(env, s.WO_ID, { Status: back }); await logWOAudit(env, s.WO_ID, 'admin', 'admin', 'Status', 'Invoiced', back, 'Final invoice undone on the signed proposal');
+      }
       for (const b of (await fetchTab(env, 'Vendor_Bills')).filter(x => String(x.WO_ID) === String(s.WO_ID) && String(x.Vendor_ID) === String(s.Vendor_ID) && x.Approved_By === 'Billed on the signed proposal'))
         await updateRowVerified(env, 'Vendor_Bills', b.ID, { Status: 'submitted', Approved_By: '', Reviewed_Date: '' });
     }
@@ -40926,8 +40937,8 @@ async function hubBootstrap(env) {
   // Dec 30 2026: what is billed / left on each signed proposal, for the label next to the status. null (never []) = could not be read, and the page says so.
   let proposal_billing = null;
   try {
-    const [scopes, sigs, milestones] = await fetchTabs(env, ['Scopes', 'Scope_Signatures', 'Payment_Milestones']);
-    proposal_billing = proposalBillingSummaryRows({ scopes, sigs, milestones });
+    const [scopes, sigs, milestones, irs] = await fetchTabs(env, ['Scopes', 'Scope_Signatures', 'Payment_Milestones', 'Invoice_Review']);
+    proposal_billing = proposalBillingSummaryRows({ scopes, sigs, milestones, irs });
   } catch (e) { await softFail(env, 'hubBootstrap:proposalBilling', e, { severity: 'P2', ref: '', source: 'read', context: 'the Hub could not read what is billed on signed proposals, so the billing labels are missing' }); }
   return json({ proposal_billing, properties: demoHide(properties), units: demoHide(units), tenants: demoHide(tenants), vendors, workorders: demoHide(workorders.filter(w => String(w.Addon_Status || '') !== 'Draft')), invoices, owners: demoHide(owners), keys });   // demo rows are managed on the Owners page (Demo prospects), not listed with real data
 }
@@ -43544,7 +43555,8 @@ async function qbPayables(env, url) {
         const q = encodeURIComponent(`select * from ${entity} where Id in (${idList}) maxresults 1000`);
         try {
           const r = await qbApi(env, `query?query=${q}&minorversion=73`, 'GET', null, token);
-          const found = (r && r.QueryResponse && r.QueryResponse[entity]) || [];
+          if (!r || !r.QueryResponse) throw new Error('QuickBooks did not answer the ' + entity + ' lookup: ' + String(qbFault(r) || 'no data').slice(0, 160));   // an error arrives as a Fault body, not an exception
+          const found = r.QueryResponse[entity] || [];
           for (const row of found) map.set(String(row.Id), row);
         } catch (e) { await logAndCollectError(env, warnings, 'qb_payables_batch_fetch', '/qb/payables', `${entity} ids=${chunk.length}`, e); qbReadFailed = true; /* this chunk's ids still fall through to null/"unknown" below, but it is now reported */ }
       }
@@ -43689,7 +43701,9 @@ async function qbPayables(env, url) {
             skipReason: r.Final_Bill_Skip_Reason || '', isFinal: true });
         }
         if (!milestonesRead) sigPlans.push({ r, sc, unreadable: true });
-        else { const pg = proposalInvoiceGroups(r, allMilestones); sigPlans.push({ r, sc, fully_billed: pg.fully_billed, all_have_invoice: pg.all_have_invoice }); }
+        // The same proposals the label uses: the newest signature of a live proposal, unless its price already went out as a normal invoice.
+        else if (String(sc.Active || '').toUpperCase() !== 'FALSE' && !sigRows.some(x => x.Scope_ID === r.Scope_ID && String(x.Active || '').toUpperCase() !== 'FALSE' && (+x.ID || 0) > (+r.ID || 0))
+          && !proposalBilledElsewhere(proposalBillingState(r, allMilestones), sc, irs)) { const pg = proposalInvoiceGroups(r, allMilestones); sigPlans.push({ r, sc, fully_billed: pg.fully_billed, all_have_invoice: pg.all_have_invoice }); }
       }
       const seenSigBill = new Set();
       if (sigCandidates.length) {
@@ -48387,6 +48401,20 @@ function proposalBillingState(sig, milestonesAll) {
 // treated it as finished, the vendor's Complete was lost, and Review Bills offered "already handled, clear" before the final was billed.
 // Now the work status keeps moving and this summary says what is billed and what is left. ONE definition, used by the Hub's label,
 // filter and Review Bills card. Totals come from the payments themselves (an edited amount counts), not the signed subtotal.
+// PURE. A signed proposal nothing was billed on, whose whole price already went out as a normal invoice for the same job and vendor (sent through Review
+// Bills as "not part of a proposal", or before the Hub linked the two). It is settled: no label, no "bill it" button, and the job closes like any other.
+// A SMALLER invoice is extra work and leaves the proposal open.
+function proposalBilledElsewhere(state, scope, irs) {
+  if (!state.items.length || state.items.some(i => i.billed) || !(state.signed_total > 0)) return false;
+  return (irs || []).some(r => String(r.Active || '').toUpperCase() !== 'FALSE' && String(r.WO_ID) === String(scope.WO_ID) && String(r.Vendor_ID || '') === String(scope.Vendor_ID || '')
+    && String(r.QB_Invoice_ID || '').trim() && String(r.Proposal_Applied || '').toUpperCase() !== 'TRUE' && money2(+r.Customer_Total || 0) >= state.signed_total - 0.01);
+}
+// PURE. The vendor bill the Hub has on record for a payment's invoice when it is not on the payment itself (billed through Review Bills, or linked there by hand).
+function proposalReviewBillId(irs, invoiceId) {
+  const inv = String(invoiceId || '').trim();
+  const r = inv && (irs || []).find(x => String(x.Active || '').toUpperCase() !== 'FALSE' && String(x.QB_Invoice_ID || '').trim() === inv && String(x.QB_Bill_ID || '').trim());
+  return r ? String(r.QB_Bill_ID).trim() : '';
+}
 function proposalBillingSummaryRows(o) {
   const out = [];
   for (const scope of (o.scopes || [])) {
@@ -48395,13 +48423,14 @@ function proposalBillingSummaryRows(o) {
       .sort((a, b) => (+b.ID || 0) - (+a.ID || 0))[0];
     if (!sig) continue;
     const state = proposalBillingState(sig, o.milestones);
+    if (proposalBilledElsewhere(state, scope, o.irs)) continue;
     const billed = state.items.filter(i => i.billed), open = state.items.filter(i => !i.billed);
     const sum = (arr) => money2(arr.reduce((t, i) => t + i.customer_amount, 0));
     out.push({
       wo_id: String(scope.WO_ID), scope_id: String(scope.ID), signature_id: String(sig.ID), vendor_id: String(scope.Vendor_ID || ''), property_id: String(scope.Property_ID || ''), title: scope.Title || '', mode: state.mode,
       stage: !billed.length ? 'none_billed' : (open.length ? 'part_billed' : 'all_billed'),
       total: sum(state.items), billed_total: sum(billed), left: sum(open), vendor_cost_total: state.vendor_cost_total,
-      vendor_unbilled: money2(billed.reduce((t, i) => t + (String(i.bill_id || '').trim() ? 0 : i.vendor_payable), 0)),   // owner invoiced, vendor share not in QuickBooks
+      vendor_unbilled: money2(billed.reduce((t, i) => t + ((String(i.bill_id || '').trim() || proposalReviewBillId(o.irs, i.invoice_id)) ? 0 : i.vendor_payable), 0)),   // owner invoiced, vendor share not in QuickBooks
       billed: billed.map(i => ({ label: i.label, amount: i.customer_amount, invoice: i.invoice_number || i.invoice_id })),
       open: open.map(i => ({ label: i.label, amount: i.customer_amount })),
     });
@@ -48410,8 +48439,8 @@ function proposalBillingSummaryRows(o) {
 }
 // GET /scope-proposal/billing-summary (admin only; carries vendor cost). A failed read is an error, never an empty list.
 async function scopeProposalBillingSummary(env) {
-  const [scopes, sigs, milestones] = await fetchTabs(env, ['Scopes', 'Scope_Signatures', 'Payment_Milestones']);
-  return json({ ok: true, rows: proposalBillingSummaryRows({ scopes, sigs, milestones }) });
+  const [scopes, sigs, milestones, irs] = await fetchTabs(env, ['Scopes', 'Scope_Signatures', 'Payment_Milestones', 'Invoice_Review']);
+  return json({ ok: true, rows: proposalBillingSummaryRows({ scopes, sigs, milestones, irs }) });
 }
 // PURE. What the work order's status becomes once NOTHING is left to bill on its proposal ('' = leave it alone). A job billed 100% up front is
 // still running, so it only moves when the work is done or the payment just billed was the completion one.
@@ -48440,14 +48469,15 @@ async function proposalSettleVendorBill(env, o) {
 }
 // After a proposal's LAST payment is billed: the job becomes Invoiced and the vendor's waiting invoice leaves Review Bills. The QuickBooks invoice
 // already exists, so nothing here can fail the call: each problem is reported to the ledger AND returned as a warning.
+const PROPOSAL_ALL_INVOICED_NOTE = 'Every payment on the signed proposal is invoiced';
 async function proposalFullyBilledFollowUp(env, o) {
   const { woId, woStatus, billedCompletion, warnings, where } = o;
   // Read back what is billed now: another proposal on the same job may still have money left, and an EARLIER payment's vendor share may have no bill yet.
   let mine = null, othersOpen = false;
   try {
     for (const tab of ['Scopes', 'Scope_Signatures', 'Payment_Milestones']) invalidateTabCache(tab);
-    const [scopes, sigs, milestones] = await fetchTabs(env, ['Scopes', 'Scope_Signatures', 'Payment_Milestones']);
-    const rows = proposalBillingSummaryRows({ scopes, sigs, milestones }).filter(r => r.wo_id === String(woId));
+    const [scopes, sigs, milestones, irs] = await fetchTabs(env, ['Scopes', 'Scope_Signatures', 'Payment_Milestones', 'Invoice_Review']);
+    const rows = proposalBillingSummaryRows({ scopes, sigs, milestones, irs }).filter(r => r.wo_id === String(woId));
     mine = rows.find(r => r.scope_id === String(o.scopeId)) || null;
     othersOpen = rows.some(r => r.scope_id !== String(o.scopeId) && r.left > 0.005);
     if (!mine) throw new Error('proposal ' + o.scopeId + ' was not found for ' + woId);
@@ -48465,7 +48495,7 @@ async function proposalFullyBilledFollowUp(env, o) {
       invalidateTabCache('Work_Orders');
       const back = findWO(await fetchTab(env, 'Work_Orders'), woId);
       if (!back || String(back.Status) !== st) throw new Error('status read back as "' + (back ? back.Status : 'no row') + '"');
-      await logWOAudit(env, woId, 'system', 'system', 'Status', String(woStatus || ''), st, 'Every payment on the signed proposal is invoiced');
+      await logWOAudit(env, woId, 'system', 'system', 'Status', String(woStatus || ''), st, PROPOSAL_ALL_INVOICED_NOTE);
     }
   } catch (e) {
     warnings.push('⚠ Everything is billed, but the work order could not be marked Invoiced (' + String((e && e.message) || e).slice(0, 140) + '). Set it by hand on ' + woId + '.');

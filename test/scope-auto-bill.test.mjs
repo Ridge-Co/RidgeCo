@@ -21,7 +21,7 @@ const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); n++; };
 const REAL = [
   line('const SCOPE_AUTO_BILL_MAX_TRIES'), line('const SCOPE_AUTO_BILL_STALE_MS'), line('const SCOPE_AUTO_BILL_DEMO_ADDR'), line('const _scopeAutoBillInFlight'),
   grab('scopeAutoBillParseMarker', false), grab('scopeAutoBillMarkerDecision', false), grab('qbSendInvoiceEmail'), grab('scopeAutoBillGuarded'), grab('scopeAutoBillUpfront'),
-  grab('scopeProposalBillMilestones'), grab('scopeVendorPayableSchedule', false), grab('sanitizeCustomerText', false), grab('looksLikeAccessDetail', false), grab('depositSweepSkipSet', false),
+  grab('scopeProposalBillMilestones'), grab('scopeVendorPayableSchedule', false), grab('proposalReviewBillId', false), grab('sanitizeCustomerText', false), grab('looksLikeAccessDetail', false), grab('depositSweepSkipSet', false),
 ].join('\n');
 
 function world(o = {}) {

@@ -65,6 +65,7 @@ function qbHandle(method, url, body) {
   if (method === 'POST') { qb.posts.push({ kind: 'other:' + path, body }); return {}; }
   const one = /^(invoice|bill)\/(\w+)/.exec(path); if (one) { const k = one[1] === 'bill' ? 'Bill' : 'Invoice'; return { [k]: qb[k].get(one[2]) }; }
   const q = /from\s+(Invoice|Bill)\s+where\s+Id\s+in\s*\(([^)]*)\)/i.exec(path.replace(/%20/g, ' '));
+  if (q && qb.fault && path.includes(qb.fault)) return { Fault: { Error: [{ Message: 'Throttled' }] } };
   if (q) { const kind = q[1] === 'Bill' ? 'Bill' : 'Invoice'; return { QueryResponse: { [kind]: [...q[2].matchAll(/'([^']+)'/g)].map(m => qb[kind].get(m[1])).filter(Boolean) } }; }
   return { QueryResponse: {} };
 }
@@ -114,7 +115,7 @@ function seed(o) {
     { ID: '6', Scope_ID: '17', Signature_ID: '8', Label: 'Deposit', Percent: '33.34', Trigger: 'upfront', Sequence: '1', Customer_Amount: '816.83', Vendor_Amount: '566.78', Status: 'pending', Active: 'TRUE', Vendor_Paid_At_This_Milestone: 'TRUE' },
     { ID: '7', Scope_ID: '17', Signature_ID: '8', Label: 'Final', Percent: '66.66', Trigger: 'completion', Sequence: '2', Customer_Amount: '1633.17', Vendor_Amount: '1133.22', Status: 'pending', Active: 'TRUE', Vendor_Paid_At_This_Milestone: 'TRUE' }]);
   tab('Vendor_Bills', ['ID', 'WO_ID', 'Vendor_ID', 'Vendor_Name', 'Active', 'Total', 'Status', 'Approved_By', 'Reviewed_Date', 'Pending_Info'], o.bills || [{ ID: '168', WO_ID: 'WO-1310', Vendor_ID: '3', Vendor_Name: 'Cesar Diaz', Active: 'TRUE', Total: '1700.00', Status: 'submitted' }]);
-  tab('Invoice_Review', ['ID', 'Bill_ID', 'WO_ID', 'Vendor_ID', 'Vendor_Name', 'Vendor_Cost', 'Customer_Total', 'Active', 'QB_Invoice_ID', 'QB_Bill_ID', 'QB_Invoice_Status', 'Approved_Date', 'Customer_Paid', 'Vendor_Paid', 'Payable_State', 'Payment_Checked'], o.irs || []);
+  tab('Invoice_Review', ['ID', 'Bill_ID', 'WO_ID', 'Vendor_ID', 'Vendor_Name', 'Vendor_Cost', 'Customer_Total', 'Active', 'QB_Invoice_ID', 'QB_Bill_ID', 'QB_Invoice_Status', 'Approved_Date', 'Proposal_Applied', 'Customer_Paid', 'Vendor_Paid', 'Payable_State', 'Payment_Checked'], o.irs || []);
   tab('WO_Audit', ['ID', 'WO_ID', 'Changed_By', 'Changed_By_Role', 'Field', 'Old_Value', 'New_Value', 'Timestamp', 'Notes'], []);
   for (const n of ['Time_Entries', 'Receipts', 'Instant_Fee_Credit', 'Vendor_Backcharges', 'Tenants', 'Invoices', 'Keys', 'AR_Reminders', 'Payments']) tab(n, ['ID', 'WO_ID', 'Vendor_ID', 'Scope_ID', 'Active'], []);
 }
@@ -272,15 +273,30 @@ seed({ status: 'In Progress', milestones: one('upfront'), bills: [] });
 seed({ status: 'Complete', bills: [] });
 { await billMs(['6', '7']); pay('Invoice', ms('6').QB_Invoice_ID); Object.assign(qb.Bill.get(ms('6').QB_Bill_ID), { TotalAmt: 0, Balance: 0 }); await sync(); t('a voided vendor bill ($0) is not a paid one', wo().Status === 'Invoiced'); }
 seed({ status: 'Complete', bills: [] });
-{ await billMs(['6', '7']); pay('Invoice', ms('6').QB_Invoice_ID); pay('Bill', ms('6').QB_Bill_ID); qb.down = true; const y = await sync(); qb.down = false;
-  t('QuickBooks does not answer: nothing is closed', wo().Status === 'Invoiced', y); }
+{ await billMs(['6', '7']); pay('Invoice', ms('6').QB_Invoice_ID); pay('Bill', ms('6').QB_Bill_ID); for (const k of ['6', '7']) { pay('Invoice', ms(k).QB_Invoice_ID); pay('Bill', ms(k).QB_Bill_ID); }
+  tabs.get('Invoice_Review').push(['5', '9', 'WO-1310', '4', 'Other', '100', '150', 'TRUE', '900', '901', 'sent', today]);
+  qb.fault = '900'; const y = await sync(); qb.fault = '';
+  t('a QuickBooks error body on another bill: not Paid, and reported', wo().Status === 'Invoiced' && y.warnings.some(w => /batch_fetch/.test(JSON.stringify(w))), y.warnings); }
+// billed the normal way in full ("not part of a proposal"): no label, no second invoice, closes like any job
+for (const [total, settled] of [['2450', true], ['150', false]]) {
+  seed({ status: 'Invoiced', bills: [], irs: [{ ID: '5', Bill_ID: '9', WO_ID: 'WO-1310', Vendor_ID: '3', Vendor_Cost: '100', Customer_Total: total, Active: 'TRUE', QB_Invoice_ID: '900', QB_Bill_ID: '901', QB_Invoice_Status: 'sent', Approved_Date: today, Proposal_Applied: 'SKIPPED' }] }); otherPaid();
+  const s = await summary(); await sync();
+  t(settled ? 'whole price invoiced the normal way: no label, and it closes' : 'a small extra-work invoice leaves the proposal open', (s.rows.length === 0) === settled && wo().Status === (settled ? 'Paid' : 'Invoiced'), [s.rows, wo().Status]);
+}
+// the vendor bill is on the review record only
+seed({ status: 'Complete', bills: [] });
+{ qb.failBill = true; await billMs(['6', '7']); qb.failBill = false; const inv = ms('6').QB_Invoice_ID, n = qb.posts.length;
+  tabs.get('Invoice_Review').push(['5', '9', 'WO-1310', '3', 'Cesar', '1700', '2450', 'TRUE', inv, '901', 'sent', today]);
+  const v = await billMs(['6'], { vendor_only: true }); t('a share already billed on the review record is refused, nothing sent', v.status === 409 && qb.posts.length === n, v.json);
+  t('...and is not called unbilled', (await summary()).rows[0].vendor_unbilled === 0); }
+
 // older 50/50 signature: book the final, then undo it
-seed({ status: 'Complete', milestones: [] });
+seed({ status: 'In Progress', milestones: [] });
 {
-  const a = await call('POST', '/scope-proposal/book', { id: '8' }); t('older proposals: the deposit does not mark the job Invoiced', a.json.ok && wo().Status === 'Complete', a.json);
+  const a = await call('POST', '/scope-proposal/book', { id: '8' }); t('older proposals: the deposit does not mark the job Invoiced', a.json.ok && wo().Status === 'In Progress', a.json);
   const f = await call('POST', '/scope-proposal/book-final', { id: '8' }); t('older proposals: the final does, and his invoice leaves', f.json.ok && wo().Status === 'Invoiced' && bill().Status === 'reviewed', [f.json, wo().Status, bill()]);
   const p = await payables(); t('older proposals: both halves listed once each', p.rows.length === 2 && p.rows.find(x => x.phase === 'final').is_final === true, p.rows);
-  const u = await call('POST', '/scope-proposal/unbook-final', { id: '8' }); t('undoing the final puts the status and his invoice back', u.json.ok && wo().Status === 'Complete' && bill().Status === 'submitted', [u.json, wo().Status, bill()]);
+  const u = await call('POST', '/scope-proposal/unbook-final', { id: '8' }); t('undoing the final puts the status and his invoice back', u.json.ok && wo().Status === 'In Progress' && bill().Status === 'submitted', [u.json, wo().Status, bill()]);
 }
 
 // a regular job with no proposal closes exactly as before: on the vendor bill

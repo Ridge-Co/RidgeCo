@@ -2882,7 +2882,7 @@ function propMoney(n) { return '$' + (Number(n) || 0).toLocaleString('en-US', { 
 function propWorkDone(w) { return WOStatus.sets.DONE_THROUGH_PAID.indexOf(String((w && w.Status) || '')) > -1; }
 // '' | 'running' (part billed, work going on) | 'due' (work done, money left to bill)
 function propBillState(w) {
-  if (!w || w.Voided === 'TRUE' || WOStatus.sets.DEAD.indexOf(w.Status) > -1) return '';
+  if (!w || w.Voided === 'TRUE' || w.Status === 'Paid' || WOStatus.sets.DEAD.indexOf(w.Status) > -1) return '';   // Paid = closed by hand or by the sync; never invite a second invoice
   var p = propBillFor(w.ID);
   if (!p || !(p.left > 0.005)) return '';
   if (p.stage === 'none_billed') return propWorkDone(w) ? 'due' : '';
