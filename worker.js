@@ -48500,6 +48500,16 @@ async function qbProposalRevert(env, ir) {
   return out;
 }
 
+// Dec 30 2026 (WO-1007). A core list that comes back with no rows at all is a failed read, not "this property has no owner": those tabs are never
+// empty on a live Hub. Returns the 503 to send back (reported to the failure ledger), or null when every list has rows. Nothing is written first.
+async function qbCoreListsUnread(env, where, ref, lists) {
+  const empty = Object.keys(lists).filter(k => !(lists[k] && lists[k].length));
+  if (!empty.length) return null;
+  const names = empty.map(k => k.replace('_', ' ').toLowerCase()).join(' and ');
+  await softFail(env, where + ':coreListsUnread', new Error('Read 0 rows from ' + empty.join(', ')), { severity: 'P1', ref: String(ref || ''), source: 'read', context: 'the QuickBooks preview or send was stopped before it could show a wrong owner or trade; nothing was sent' });
+  return json({ ok: false, code: 'core_lists_unread', error: 'The Hub could not load the ' + names + ' list just now, so nothing was sent to QuickBooks. Your records are fine. Close this and open the preview again.' }, 503);
+}
+
 async function qbSendInvoice(env, body) {
   try {
     const previewOnly = !!body.preview_only;
