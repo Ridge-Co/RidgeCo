@@ -32,7 +32,7 @@ const sync = grab('async function qbSyncPayments(', w);
 ok(/Vendor_Paid_Date/.test(sync) && /updateRowVerified\(env, 'Work_Orders'/.test(sync), 'sync saves Vendor_Paid_Date on the work order with a read-back');
 ok(/qb_sync_vendor_paid_date/.test(sync), 'a failed date save is logged + returned');
 ok(/r\.vendor_paid === true && r\.vendor_paid_date/.test(sync), 'only saved when QuickBooks positively says paid and a date exists');
-ok(/!\(r\.source === 'scope_signature' && r\.phase !== 'final'\)/.test(sync.slice(sync.indexOf('qb_sync_vendor_paid_date') - 1200)), 'a proposal DEPOSIT payment never stamps the work order paid date');
+ok(/!\(r\.source === 'scope_signature' && r\.phase !== 'final' && r\.is_final !== true\)/.test(sync.slice(sync.indexOf('qb_sync_vendor_paid_date') - 1200)), 'a proposal DEPOSIT payment never stamps the work order paid date');
 
 // ---------- vendor.html pure helpers ----------
 const helpers = ['isPaidWO', 'isCancelledWO', 'paidDateOf', 'localDateStr', 'paidWithinDays', 'comparePaidDate', 'fmtPaidDate', 'partitionPaidCancelled'].map(f => grab('function ' + f + '(', html)).join('\n');

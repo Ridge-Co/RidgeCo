@@ -115,8 +115,9 @@ test('Enter a vendor bill: only a v2 vendor gets the four steps; the save is a h
 test('PR #738 overlap: openWODetail, renderIRCard, voidVendorBill, invRefreshMemoDefault match #738 as merged (Dec 17); v2 work must not change them', () => {
   // Dec 18 2026 (helper vendors build, not v2 work): openWODetail gained the Helpers section insert and renderIRCard the "Helper on WO-x" label;
   // Dec 23 2026 (who gets messages, not v2 work): openWODetail gained one "Who gets messages" button.
+  // Dec 30 2026 (deposit is not Invoiced, not v2 work): openWODetail gained the Proposal row and renderIRCard the signed-proposal box; test/manual-verify-proposal-billing-ui.mjs drives both.
   // both re-pinned on purpose. test/helper-vendors.test.mjs pins what those two additions do.
-  const pins = { 'function openWODetail(': 'ec625d47a8a4e8b1', 'function renderIRCard(': 'da3ce9f272e93764', 'function voidVendorBill(': '4ef96cc5e0fe6ad2', 'function invRefreshMemoDefault(': 'f5ed80e2e3f4f1fb' };
+  const pins = { 'function openWODetail(': 'a0680b1e00046ffa', 'function renderIRCard(': '5d1012e26e12ed3f', 'function voidVendorBill(': '4ef96cc5e0fe6ad2', 'function invRefreshMemoDefault(': 'f5ed80e2e3f4f1fb' };
   for (const [sig, h] of Object.entries(pins)) assert.equal(crypto.createHash('sha256').update(grab(idx, sig)).digest('hex').slice(0, 16), h, sig);
 });
 test('the Hub review card never puts customer price, markup or margin on screen', () => {
