@@ -5658,6 +5658,61 @@ function receiptReconIsConfigError(msg) {
   return /not configured|api[_ ]?key|missing .*(key|secret|token)|unauthori[sz]ed|invalid x-api-key|authentication_error/i.test(String(msg == null ? '' : msg));
 }
 
+// POST /receipt-recon/inbox-upload-session { file_name, mime_type, size?, origin? } — queue #461 (Dec 30 2026).
+// ADMIN-ONLY (not in PUBLIC_PATHS, ROLE_SCOPES or HUB_PROD_WRITE_PATHS). Opens a Drive resumable upload straight into
+// the same "Receipts and Invoices" inbox folder receiptReconScan reads, so "Drop many receipts" on the Reconciler page
+// needs no Drive detour. It writes nothing to any Sheet: the scan that follows does that, in its existing batches.
+// The folder pick below is the SAME three-way order as the `const folder =` line in receiptReconScan (test/receipt-inbox-upload.test.mjs
+// compares the two lines), so an upload can never land in a folder the scan does not read.
+const RECEIPT_INBOX_MAX_BYTES = 20 * 1024 * 1024;
+function receiptReconInboxFolder(cfg, env) {
+  return (cfg && cfg.receipt_recon_folder_id) || (env && env.RECEIPT_RECON_FOLDER_ID) || RECEIPT_RECON_FOLDER_ID_DEFAULT;
+}
+// Pure check of one file: image or PDF only, 20 MB at most. A blank browser mime type is worked out from the extension.
+function receiptInboxUploadCheck(body) {
+  const rawName = String((body && body.file_name) || '').replace(/[\u0000-\u001f\u007f\\/]/g, '_').trim().slice(0, 150);
+  if (!rawName) return { ok: false, error: 'file_name is required' };
+  let mime = String((body && body.mime_type) || '').trim().toLowerCase();
+  if (!mime || mime === 'application/octet-stream') {
+    const ext = (rawName.match(/\.([a-z0-9]+)$/i) || [])[1];
+    const byExt = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', heic: 'image/heic', heif: 'image/heif', webp: 'image/webp', gif: 'image/gif' };
+    mime = byExt[String(ext || '').toLowerCase()] || mime;
+  }
+  if (!(mime === 'application/pdf' || /^image\/[a-z0-9.+-]+$/.test(mime))) return { ok: false, error: rawName + ': only photos (images) and PDF files can be dropped here.' };
+  const size = Number(body && body.size);
+  if (Number.isFinite(size) && size > RECEIPT_INBOX_MAX_BYTES) return { ok: false, error: rawName + ' is over 20 MB, too big to read. Shrink it or drop it in the Drive folder by hand.' };
+  return { ok: true, name: rawName, mime };
+}
+async function receiptReconInboxUploadSession(env, body) {
+  const chk = receiptInboxUploadCheck(body || {});
+  if (!chk.ok) return json({ ok: false, error: chk.error }, 400);
+  let cfg;
+  try { cfg = await fetchConfig(env); }
+  catch (e) {
+    await softFail(env, 'receiptReconInboxUploadSession:config', e, { severity: 'P2', source: 'read', context: 'settings could not be read, so no bulk receipt upload was started (the inbox folder is a setting)' });
+    return json({ ok: false, error: 'Settings could not be read, so the upload was not started. Try again in a minute.' }, 500);
+  }
+  const folder = receiptReconInboxFolder(cfg, env);
+  try {
+    const tok = await getAccessToken(env);
+    const resp = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json', 'X-Upload-Content-Type': chk.mime, Origin: (body && body.origin) || 'https://ridge-co.github.io' },
+      body: JSON.stringify({ name: chk.name, parents: [folder] }),
+    });
+    const uploadUrl = resp.headers.get('Location');
+    if (!uploadUrl) {
+      const detail = (await resp.text()).slice(0, 300);
+      await softFail(env, 'receiptReconInboxUploadSession:drive', new Error('Drive did not return an upload URL (HTTP ' + resp.status + '): ' + detail), { severity: 'P2', source: 'write', context: 'a bulk receipt upload could not start for ' + chk.name });
+      return json({ ok: false, error: 'Drive did not start the upload (HTTP ' + resp.status + ').', status: resp.status, detail }, 502);
+    }
+    return json({ ok: true, success: true, upload_url: uploadUrl, folder_id: folder, file_name: chk.name, mime_type: chk.mime });
+  } catch (e) {
+    await softFail(env, 'receiptReconInboxUploadSession:drive', e, { severity: 'P2', source: 'write', context: 'a bulk receipt upload could not start for ' + chk.name });
+    return json({ ok: false, error: 'Could not start the upload: ' + schedErrText(e).slice(0, 200) }, 502);
+  }
+}
+
 // POST /receipt-recon/import-statement { vendor, rows:[{date,amount,description,ref}], source_file_id?,
 // source_file_name?, source_file_url? } OR { vendor, file_id, mime_type, source_file_name? } —
 // Statement importer Phase 1 (Sep 24 2026, STATEMENT_RECEIPT_RECONCILIATION_BUILD_BRIEF_v1.0).
