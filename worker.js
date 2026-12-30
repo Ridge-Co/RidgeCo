@@ -48527,6 +48527,8 @@ async function qbSendInvoice(env, body) {
     const [wos, props, owners, vendors, bills, units, allTimeEntries, estRowsAll] = await fetchTabs(env, [
       'Work_Orders','Properties','Owners','Vendors','Vendor_Bills','Units','Time_Entries','Estimates',
     ]);
+    const unread = await qbCoreListsUnread(env, 'qbSendInvoice', ir.ID, { Work_Orders: wos, Properties: props, Owners: owners, Vendors: vendors });
+    if (unread) return unread;
     const billRowEarly = bills.find(b => String(b.ID) === String(ir.Bill_ID)) || {};
     if (['waiting_review', 'declined'].includes(String(billRowEarly.Status || '').toLowerCase())) return json({ ok: false, error: 'Bill ' + ir.Bill_ID + ' is ' + billRowEarly.Status + ': nothing is sent to QuickBooks for it.', code: 'bill_not_sendable' }, 409);   // Dec 1 2026, invoice v2
     if (String(billRowEarly.Standalone || '').toUpperCase() === 'TRUE') {
