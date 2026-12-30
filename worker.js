@@ -40626,26 +40626,30 @@ async function fetchTabs(env, tabs, opts) {
           bp.then(clear, clear);
         }
       }
-      try { await bp; }
+      let read;
+      try { read = await bp; }
       catch (e) {
         // Nov 17 2026 (Needs Attention F-1794619593801-52rc, -r8hm, -ljf6, -gvl8): PR #549 only taught the single-tab read (sheetsRequest) to
         // survive this. A joiner of a shared BATCH read whose leader's request ended first got "This promise was created by a request that has
         // since ended" thrown at it, which became a 500 on /hub-bootstrap, /vendor-workorders and the vendor/owner lists. Do our own read instead.
-        if (joined && __isCrossRequestPromiseError(e)) await readBatch();
+        if (joined && __isCrossRequestPromiseError(e)) read = await readBatch();
         else throw e;
       }
+      read.forEach((data, t) => got.set(t, data));
     }
     catch (e) {
       // Opt-in, read-only callers only: if EVERY tab we still need has a recent good copy,
-      // keep serving it (the final map below reads __tabCache regardless of expiry).
-      if (opts && opts.stale && missing.every(t => __staleTab(t))) {
+      // keep serving it.
+      const old = (opts && opts.stale) ? missing.map(t => __staleTab(t)) : [];
+      if (old.length && old.every(Boolean)) {
+        missing.forEach((t, i) => got.set(t, old[i]));
         console.warn('[stale-serve] batchGet failed, serving last good copy of ' + missing.join(',') + ': ' + (e && e.message));
       } else { throw e; }
     }
   }
   return tabs.map(t=>{
-    const hit = __tabCache.get(t);
-    const values = (hit && hit.data && hit.data.values) || [];
+    const data = got.get(t);
+    const values = (data && data.values) || [];
     if(values.length<2) return [];
     const [headers,...rows]=values; return rows.map(row=>{const o={};headers.forEach((h,idx)=>o[h]=row[idx]||'');return o;});
   });
