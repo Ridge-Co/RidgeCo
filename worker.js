@@ -48561,7 +48561,8 @@ async function qbSendInvoice(env, body) {
     if (trade && String(trade.expense) === '68' && tradeName !== 'General') {
       warnings.push(tradeName + ' has no dedicated QuickBooks account yet — booking to General repairs.');
     }
-    if (!owner) warnings.push('No owner found for this property — set the property owner before sending.');
+    // One cause, one message: with no work order there is no property to look an owner up from, so do not blame the property.
+    if (!owner && (wo.ID || wo.WO_ID)) warnings.push(prop.ID ? ('No owner is set on ' + (qbPropertyDisplayName(prop) || 'this property') + '. Set the property owner before sending.') : 'This work order is not linked to a property, so there is no owner to bill. Set the property on the work order before sending.');
     const billToNote = qbBillToNote(billTo, prop, unit);
     if (billToNote) warnings.push(billToNote);
     // CAP-036 #14: "Invoiced — Pending Info" — surfaced as a warning in every preview; the
