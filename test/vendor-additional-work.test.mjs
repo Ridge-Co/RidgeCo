@@ -413,7 +413,7 @@ t('qbSendInvoice reads Estimates for the gate', /'Time_Entries','Estimates',\s*\
   const findWO = (l, id) => l.find(w => w.ID === id) || null;
   const blk = new Function(grab('addonRollsIntoParent') + grab('addonStandaloneBlock') + '\nreturn addonStandaloneBlock;')();
   const mkSend = new Function('json', 'fetchTab', 'fetchTabs', 'findWO', 'qbResolveBillTo', 'resolveTrade', 'QB_TRADE_MAP', 'qbBillToNote', 'qbGroupOpenRows', 'qbSendCombinedInvoice', 'qbSendStandaloneInvoice', 'addonStandaloneBlock', 'scopeCoveringSignatureForWO',
-    grabAsync('qbSendInvoice') + '\nreturn qbSendInvoice;');
+    "const softFail = async () => {}; const qbPropertyDisplayName = p => (p && p.Address) || '';\n" + grabAsync('qbCoreListsUnread') + '\n' + grabAsync('qbSendInvoice') + '\nreturn qbSendInvoice;');
   const mkCall = (wos, ests) => {
     const seen = { combined: 0, warnings: null };
     const IR = [{ ID: 'IR1', WO_ID: 'WO-11', Bill_ID: 'B1', Active: 'TRUE', Vendor_ID: 'V1', QB_Invoice_ID: '', QB_Bill_ID: '' }, { ID: 'IR2', WO_ID: 'WO-11', Bill_ID: 'B2', Active: 'TRUE', Vendor_ID: 'V1' }];
