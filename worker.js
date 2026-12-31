@@ -30924,7 +30924,12 @@ async function agentWrite(env, body) {
 //   - Stage 'approved' or 'queued' (Brett approved it, or pinned / moved it to queued) — D-35, Dec 11 2026:
 //     ONLY the brief is saved; Status, Build_State, Stage and Pinned are not touched, so the nightly runner
 //     (which picks pinned / queued rows that have a brief) still picks it up. Such a row that already has a
-//     brief is refused (409) so a saved brief is never replaced behind Brett's back.
+//     brief is refused (409) so a saved brief is never replaced behind Brett's back. A "real" brief is
+//     50+ characters and does not start with "sha256:" (queue #619): a broken saved value (a file reference
+//     that never resolved, or a stub under 50 characters) counts as empty and is replaced, and the answer says
+//     replaced_broken so the Prepare agent can report it. A NEW brief that itself starts with "sha256:" is refused (400).
+//   - A row labelled Kind 'plan' is refused only while it waits for Brett (stage review); once he approves it
+//     (stage approved or queued) it gets its brief like any other row. Kind is never changed.
 //   - Everything else (review, building, pr_open, merged, live, done, blocked, snoozed, dropped) is refused (409).
 // It can never move a row to building or done, and never drop anything; those stay behind
 // /ops-queue-stage and the full admin secret. SAFE class: internal Ops_Build_Queue metadata only —
