@@ -30986,7 +30986,7 @@ async function opsQueuePrepare(env, body) {
     await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_prepare_write_lost', ref: 'queue#' + id, severity: 'P1', message: 'Queue row #' + id + ' brief could not be confirmed as saved: ' + msg });
     return json({ ok: false, error: 'the brief could not be confirmed as saved (' + msg + '). Re-read the queue before trying again: a retry on a row that now has a brief is refused, so nothing is written twice.' }, 500);
   }
-  return json({ success: true, ok: true, id: String(id), stage: plan.stage, status: plan.fields.Status || String(row.Status || ''), brief_chars: plan.fields.Build_Brief.length });
+  return json({ success: true, ok: true, id: String(id), stage: plan.stage, status: plan.fields.Status || String(row.Status || ''), brief_chars: plan.fields.Build_Brief.length, replaced_broken: !!plan.replaced_broken });
 }
 
 // POST /ops-queue-status {id, status, note?} — the narrow per-item callback a Start-Build-fired
