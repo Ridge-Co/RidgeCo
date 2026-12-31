@@ -36360,10 +36360,11 @@ function redactConfigForToken(obj, ctx) { // eslint-disable-line no-unused-vars
   }
   return out;
 }
-// Defense in depth for the READ-ONLY PRODUCTION token (HUB_PROD_RO_TOKEN): its GETs also reach
+// Defense in depth for the two narrow READ tokens: the READ-ONLY PRODUCTION token (HUB_PROD_RO_TOKEN) and, since queue #394,
+// the contacts-sync token (CONTACTS_SYNC_TOKEN). Their GETs also reach
 // every sheet-backed list (/vendors, /tenants, /owners, /owner-users, /hub-bootstrap, ...), whose
 // rows carry the plaintext login PIN. Deep-scrub those and any named Config secret from JSON
-// responses to that token only. Session, admin-secret and staging-test callers are unaffected.
+// responses to those tokens only. Session, admin-secret and staging-test callers are unaffected.
 function scrubSecretsDeep(node, depth) {
   if (depth > 12 || node == null) return node;
   if (Array.isArray(node)) return node.map(n => scrubSecretsDeep(n, depth + 1));
@@ -36381,7 +36382,10 @@ function scrubSecretsDeep(node, depth) {
 }
 async function scrubResponseForProdReadToken(request, env, res) {
   const tok = request.headers.get('X-Auth-Token') || '';
-  if (request.method !== 'GET' || !tok || !env.HUB_PROD_RO_TOKEN || tok !== env.HUB_PROD_RO_TOKEN || tok === env.WORKER_SECRET) return res;
+  // Queue #394: the contacts-sync token reads the same PIN-bearing lists (/tenants /owners /vendors ...), so it gets the same scrub. Both tokens are inert when unset.
+  const isRo = !!env.HUB_PROD_RO_TOKEN && tok === env.HUB_PROD_RO_TOKEN;
+  const isSync = !!env.CONTACTS_SYNC_TOKEN && tok === env.CONTACTS_SYNC_TOKEN;
+  if (request.method !== 'GET' || !tok || !(isRo || isSync) || tok === env.WORKER_SECRET) return res;
   if (!/json/i.test(res.headers.get('Content-Type') || '')) return res;
   try {
     const data = JSON.parse(await res.clone().text());
