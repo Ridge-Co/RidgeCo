@@ -691,6 +691,7 @@ window.addEventListener('pageshow', function(e){
       <div id="ir-bulk-status"></div>
     </div>
     <div id="ir-filters"></div>
+    <div id="ir-handled"></div>
     <div id="ir-list"><div class="loading"><span class="spinner"></span>Loading bills…</div></div>
   </div>
 
@@ -10379,10 +10380,25 @@ function hubBillOpen(k) {
 // same way a vendor's bill is, and he reprices jobs after seeing them. Saving is still a
 // deliberate press of "Save this bill", and the ids ride along so the hours are marked as
 // spent and can't also be charged on top as supervision.
-function hubBillUseLoggedTime(k) {
+// Dec 28 2026: one bill = one person's hours. ownerId '' = your own, an id = that vendor's; not given = yours if you logged any, else the first vendor's.
+function hubBillUseLoggedTime(k, ownerId) {
   if (!hubBillOpen(k)) { toast('Open the work order to enter a bill.', 'error'); return; }
-  var free = safeArray(_invTime[k]);
+  var groups = invHoursByOwner(_invTime[k]);
+  var grp = ownerId == null ? groups[0] : groups.find(function(g) { return g.vendorId === String(ownerId); });
+  var free = grp ? grp.entries : [];
   if (!free.length) { toast('No unbilled time logged on this job.', 'info'); return; }
+  if (grp.vendorId) {
+    var vSel = document.getElementById('hb-vendor-' + k);
+    if (vSel) vSel.value = grp.vendorId;
+    if (!vSel || vSel.value !== grp.vendorId) { toast(grp.name + ' is not in the vendor list, so nothing was filled in. Pick the vendor by hand.', 'error'); return; }
+    vSel.dispatchEvent(new Event('change'));   // same as picking him by hand: his rate, and the invoice-v2 panel if he uses it
+  } else {
+    // Your own hours: never leave the job's outside vendor picked, or your time would be saved as his bill.
+    var mSel = document.getElementById('hb-vendor-' + k);
+    var me = safeArray(state.vendors).find(function(v) { return String(v.In_House || '').toUpperCase() === 'TRUE'; });
+    if (mSel && me) { mSel.value = String(me.ID); mSel.dispatchEvent(new Event('change')); }
+    if (!mSel || !me || mSel.value !== String(me.ID)) { toast('No in-house vendor is set up for your own hours, so nothing was filled in. Mark yourself in-house on the Vendors page.', 'error'); return; }
+  }
 
   var mins = free.reduce(function(s, e) { return s + (parseFloat(e.Duration_Minutes) || 0); }, 0);
   var amt  = free.reduce(function(s, e) { return s + invTimeAmount(e); }, 0);
@@ -11315,7 +11331,32 @@ function invRefreshTimeForWO(woId) {
   });
 }
 
+// Dec 28 2026 (WO-1224): an outside vendor's hours are never YOUR time. Ticking them saved $250 owed to Oscar as Brett's own wage and no vendor
+// bill was made. They can only reach an invoice through that vendor's bill. In-house vendors (you) are not locked. An unknown vendor is locked.
+function invVendorHoursLocked(e) {
+  if (String((e && e.Role) || '').toLowerCase() !== 'vendor') return false;
+  var v = safeArray(state.vendors).find(function(x) { return String(x.ID) === String(e.Entered_By_ID); });
+  return !(v && String(v.In_House || '').toUpperCase() === 'TRUE');
+}
+// Unbilled hours split by whose they are: [{ vendorId: '' (yours) | id, name, entries, hours, amount }], yours first.
+function invHoursByOwner(entries) {
+  var out = [], idx = {};
+  safeArray(entries).forEach(function(e) {
+    var id = invVendorHoursLocked(e) ? String(e.Entered_By_ID || '?') : '';
+    if (!idx[id]) { idx[id] = { vendorId: id, name: id ? (e.Entered_By || 'Vendor') : 'you', entries: [], hours: 0, amount: 0 }; out.push(idx[id]); }
+    idx[id].entries.push(e); idx[id].hours += (parseFloat(e.Duration_Minutes) || 0) / 60; idx[id].amount += invTimeAmount(e);
+  });
+  return out.sort(function(a, b) { return a.vendorId === b.vendorId ? 0 : (a.vendorId ? 1 : -1); });
+}
+function invHoursBillBtn(k, g) {
+  var label = g.vendorId ? ("Create " + g.name + "'s bill: ") : 'Bill my ';
+  return '<button type="button" class="btn small" onclick="hubBillUseLoggedTime(\'' + esc(String(k)) + '\',\'' + esc(g.vendorId) + '\')" style="background:var(--accent);color:#fff;font-size:11px;padding:4px 10px">⏱ ' +
+    esc(label + g.hours.toFixed(2) + 'h ($' + g.amount.toFixed(2) + ')') + '</button>';
+}
+
 function invToggleTime(k, id) {
+  var _locked = safeArray(_invTime[k]).find(function(e) { return String(e.ID) === String(id); });
+  if (_locked && invVendorHoursLocked(_locked)) { toast('Those are ' + (_locked.Entered_By || 'the vendor') + "'s hours. They go on the vendor's bill, not on yours.", 'error'); invRenderTime(k); return; }
   if (!_invTimePicked[k]) _invTimePicked[k] = {};
   var key = String(id);
   if (_invTimePicked[k][key]) delete _invTimePicked[k][key]; else _invTimePicked[k][key] = true;
@@ -11343,7 +11384,7 @@ function invTimeAmount(e) {
 function invTimeTotal(k) {
   var picked = _invTimePicked[k] || {};
   return safeArray(_invTime[k]).reduce(function(sum, e) {
-    return picked[String(e.ID)] ? sum + invTimeAmount(e) : sum;
+    return picked[String(e.ID)] && !invVendorHoursLocked(e) ? sum + invTimeAmount(e) : sum;
   }, 0);
 }
 
@@ -11379,18 +11420,23 @@ function invRenderTime(k) {
       '</div>' +
       (_invTimeMulti[k] ? '<div style="color:var(--warn);font-size:10.5px;line-height:1.45;margin-bottom:6px">⚠ This job has more than one bill being invoiced. Nothing is ticked by default — put each block of time on ONE invoice only.</div>' : '') +
       list.map(function(e) {
-        var on = !!picked[String(e.ID)];
+        var locked = invVendorHoursLocked(e);
+        var on = !locked && !!picked[String(e.ID)];
         var mins = parseFloat(e.Duration_Minutes) || 0;
         var amt = invTimeAmount(e);
         var isVendor = String(e.Role || '').toLowerCase() === 'vendor';
-        return '<label style="display:flex;align-items:center;gap:8px;padding:5px 0;cursor:pointer;font-size:11.5px;border-top:1px solid var(--border)">' +
-          '<input type="checkbox"' + (on ? ' checked' : '') + ' onchange="invToggleTime(\'' + k + '\',\'' + esc(String(e.ID)) + '\')" style="width:auto;padding:0">' +
+        return '<label style="display:flex;align-items:center;gap:8px;padding:5px 0;cursor:' + (locked ? 'default' : 'pointer') + ';font-size:11.5px;border-top:1px solid var(--border)">' +
+          '<input type="checkbox"' + (on ? ' checked' : '') + (locked ? ' disabled' : '') + ' onchange="invToggleTime(\'' + k + '\',\'' + esc(String(e.ID)) + '\')" style="width:auto;padding:0">' +
           '<span style="color:var(--text);white-space:nowrap">' + (mins / 60).toFixed(2) + 'h × $' + ((parseFloat(e.Hourly_Rate) || 0) || (isVendor ? 0 : HUB_HOURLY_RATE)).toFixed(0) + '</span>' +
           '<span style="color:var(--muted);font-size:10.5px">' + esc(e.Entered_By || (isVendor ? 'Vendor' : 'You')) +
             (e.Notes ? ' · ' + esc(String(e.Notes).substring(0, 40)) : '') + '</span>' +
-          (isVendor ? '<span style="color:var(--warn);font-size:9.5px;white-space:nowrap">in vendor bill</span>' : '') +
+          (locked ? '<span style="color:var(--warn);font-size:9.5px">not billed yet: needs a vendor bill</span>' : '') +
           '<span style="margin-left:auto;color:' + (on ? 'var(--accent2)' : 'var(--muted)') + ';font-weight:bold;white-space:nowrap">$' + amt.toFixed(2) + '</span>' +
         '</label>';
+      }).join('') +
+      invHoursByOwner(list).filter(function(g) { return g.vendorId; }).map(function(g) {
+        return '<div style="color:var(--muted);font-size:10.5px;line-height:1.45;margin-top:7px">' + esc(g.name) + "'s hours are owed to " + esc(g.name) + ', so they go on a vendor bill, never on your own time. ' +
+          (document.getElementById('hubbill-form-' + k) ? invHoursBillBtn(k, g) : 'Open the work order to create it.') + '</div>';
       }).join('') +
     '</div>';
 }
@@ -11401,18 +11447,13 @@ function invRenderTime(k) {
 // what it blocks and puts the way through it right here.
 function invNoBillHtml(k, headline) {
   var canEnter = !!document.getElementById('hubbill-form-' + k);
-  var free = safeArray(_invTime[k]);
-  var hrs = free.reduce(function(s, e) { return s + (parseFloat(e.Duration_Minutes) || 0) / 60; }, 0);
-  var amt = free.reduce(function(s, e) { return s + invTimeAmount(e); }, 0);
+  var groups = invHoursByOwner(_invTime[k]).filter(function(g) { return g.hours > 0; });   // yours and each vendor's apart (Dec 28 2026)
 
   return '<div style="color:var(--muted);font-size:11.5px;line-height:1.5">' + esc(headline) +
     ' You can still invoice the customer for materials and your logged time below — a vendor bill is only needed when you actually owe a vendor. To bill a vendor, add one:</div>' +
     (canEnter
       ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">' +
-          (hrs > 0
-            ? '<button class="btn small" onclick="hubBillUseLoggedTime(\'' + k + '\')" style="background:var(--accent);color:#fff;font-size:11px;padding:4px 10px">' +
-              '⏱ Bill my ' + hrs.toFixed(2) + 'h ($' + amt.toFixed(2) + ')</button>'
-            : '') +
+          groups.map(function(g) { return invHoursBillBtn(k, g); }).join('') +
           '<button class="btn small" onclick="hubBillOpen(\'' + k + '\')" style="background:var(--surface);color:var(--muted);font-size:11px;padding:4px 10px">✍ Enter a bill by hand</button>' +
         '</div>'
       : '<div style="color:var(--muted);font-size:10.5px;margin-top:5px">Open the work order to enter one.</div>');
@@ -12154,7 +12195,29 @@ function invBuildApprovalPayload(k, opts) {
 // ── One button: approve the bill, then preview and send it ───
 // This is the whole job now. It used to be: read the bill here, leave for Review Bills to
 // approve it, come back here to send it, with the approved number visible on neither screen.
-function invBillThisJob(k) {
+// Dec 28 2026 (WO-1224): the Worker refused because an outside vendor worked this job and has no bill. Say who and how much, and offer both ways out.
+function invVendorUnbilledHtml(k, res) {
+  var groups = invHoursByOwner(_invTime[k]);
+  return '<div style="background:#fdecea;border:1px solid var(--danger);border-radius:6px;padding:10px;color:#8a1c14;font-size:12px;line-height:1.5">' +
+    '<b>Not sent: the vendor has no bill.</b><br>' + esc(res.error || '') +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+      safeArray(res.vendors).map(function(v) {
+        var g = groups.find(function(x) { return x.vendorId === String(v.vendor_id); });
+        return document.getElementById('hubbill-form-' + k)
+          ? (g ? invHoursBillBtn(k, g) : '<button type="button" class="btn small" onclick="hubBillOpen(\'' + esc(String(k)) + '\')" style="font-size:11px;padding:4px 10px">Enter ' + esc(v.vendor_name) + "'s bill</button>")
+          : '<span>Open the work order to create ' + esc(v.vendor_name) + "'s bill.</span>";
+      }).join('') + '</div>' +
+    '<label for="inv-nobill-' + esc(String(k)) + '" style="display:block;margin-top:10px;font-size:11px">No bill owed? Say why, then invoice without one:</label>' +
+    '<div style="display:flex;gap:6px;margin-top:4px"><input id="inv-nobill-' + esc(String(k)) + '" type="text" placeholder="e.g. redo of his own work, no charge" style="flex:1;min-width:0;background:var(--surface);border:1px solid var(--border);color:var(--text);padding:6px;border-radius:4px;font-family:var(--font);font-size:12px">' +
+    '<button type="button" class="btn small" onclick="invBillNoVendor(\'' + esc(String(k)) + '\')" style="font-size:11px;padding:4px 10px;white-space:nowrap">Invoice without a bill</button></div></div>';
+}
+function invBillNoVendor(k) {
+  var why = String((document.getElementById('inv-nobill-' + k) || {}).value || '').trim();
+  if (why.length < 3) { toast('Type a short reason first.', 'error'); return; }
+  invBillThisJob(k, why);
+}
+
+function invBillThisJob(k, noBillReason) {
   var msg  = document.getElementById('inv-msg-' + k);
   var btn  = document.getElementById('inv-bill-btn-' + k);
 
@@ -12186,8 +12249,10 @@ function invBillThisJob(k) {
   if (btn) { btn.disabled = true; btn.textContent = 'Approving…'; }
   if (msg) msg.innerHTML = '<span style="color:var(--muted)">Approving the bill…</span>';
 
+  if (noBillReason) built.payload.no_vendor_bill_reason = noBillReason;
   api('POST', '/invoice-review/approve', built.payload).then(function(res) {
     if (btn) { btn.disabled = false; btn.textContent = '📤 Approve & send to QuickBooks'; }
+    if (res && res.code === 'vendor_unbilled') { if (msg) msg.innerHTML = invVendorUnbilledHtml(k, res); return; }
     if (!(res.success || res.id)) {
       if (msg) msg.innerHTML = '<span style="color:var(--danger)">Approve failed: ' + esc(res.error || '?') + '</span>';
       return;
@@ -13241,6 +13306,10 @@ function hubTimeNextStep(woId, entries) {
            !e.Billed_Bill_ID && invTimeAmount(e) > 0;
   });
   if (!free.length) return '';
+  var groups = invHoursByOwner(free);
+  var vendorOnly = !!groups[0].vendorId;   // yours sort first, so this means none of the hours are yours
+  if (_invBill[woId] && vendorOnly) return '';   // the billing panel says whose bill they need
+  if (_invBill[woId]) free = groups[0].entries;
   var hrs = free.reduce(function(s, e) { return s + (parseFloat(e.Duration_Minutes) || 0) / 60; }, 0);
 
   // With a bill already on the job, these hours go on top of it as supervision — which the
@@ -13253,9 +13322,8 @@ function hubTimeNextStep(woId, entries) {
   return '<div style="background:var(--surface);border:1px solid var(--warn);border-radius:6px;padding:9px;margin-top:10px">' +
     '<div style="color:var(--warn);font-size:11px;line-height:1.5">' +
       hrs.toFixed(2) + 'h billable, but there is no bill on this job — so none of it reaches an invoice yet. ' +
-      'If this was your work, bill it as your own.</div>' +
-    '<button class="btn small" onclick="hubBillUseLoggedTime(\'' + esc(String(woId)) + '\')" ' +
-      'style="background:var(--accent);color:#fff;font-size:11px;padding:4px 10px;margin-top:7px">⏱ Turn these hours into a bill</button>' +
+      (vendorOnly ? 'These are not your hours, so create the vendor\'s bill.' : 'Bill your own work as yours, and each vendor\'s hours as their bill.') + '</div>' +
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px">' + groups.map(function(g) { return invHoursBillBtn(woId, g); }).join('') + '</div>' +
   '</div>';
 }
 
@@ -14097,8 +14165,9 @@ function loadInvoiceReview() {
     });
     var fhost = document.getElementById('ir-filters');
     if (!_irBills.length) {
-      if (fhost) fhost.innerHTML = '';
+      if (fhost) fhost.innerHTML = '<input id="ir-q" type="text" aria-label="Find a bill" placeholder="Find an already handled bill: vendor, WO#, address…" oninput="irApplyFilters()" autocomplete="off" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:var(--font);font-size:13px;padding:8px 10px;border-radius:6px;box-sizing:border-box">';
       el.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:24px 0;text-align:center">✓ No vendor bills pending review.</div>';
+      irFindHandled('');
       return;
     }
     el.innerHTML = _irBills.map(function(b, i) { return renderIRCard(b, i); }).join('');
@@ -14233,9 +14302,53 @@ function irSortCompare(mode) {
   return function(a, b) { return (by ? by(a, b) : 0) || (a.i - b.i); };   // ties + "default" keep the queue order
 }
 
+// Dec 28 2026 (Brett, WO-1276): this page only lists bills WAITING for review, so searching for one already approved found nothing and looked
+// like the bill was missing. A search now also lists handled bills with where they stand. Reads the Hub's saved payment check, not QuickBooks.
+var _irHandledSeq = 0, _irHandledTimer = null;
+function irHandledState(r) {
+  var owner = String(r.customer_paid).toUpperCase() === 'TRUE' ? 'Owner paid. ' : String(r.customer_paid).toUpperCase() === 'FALSE' ? 'Owner has not paid. ' : '';
+  var cost = '$' + (parseFloat(r.vendor_cost) || 0).toFixed(2);
+  if (!r.qb_invoice_id) return { text: 'Approved, not sent to QuickBooks yet.', color: 'var(--warn)' };
+  if (r.payable_state === 'vendor bill missing' || r.qb_status === 'partial') return { text: owner + 'Vendor bill is missing in QuickBooks.', color: 'var(--danger)' };
+  if (String(r.vendor_paid).toUpperCase() === 'TRUE') return { text: owner + 'Vendor paid ' + cost + '.', color: 'var(--accent2)' };
+  if (!r.qb_bill_id) return { text: owner + 'No vendor bill on this one.', color: 'var(--muted)' };
+  if (String(r.vendor_paid).toUpperCase() === 'FALSE') return { text: owner + 'Vendor NOT paid yet: ' + cost + '.', color: 'var(--warn)' };
+  return { text: owner + 'Vendor payment not checked yet.', color: 'var(--muted)' };
+}
+function irFindHandled(q) {
+  clearTimeout(_irHandledTimer);
+  var host = document.getElementById('ir-handled'), seq = ++_irHandledSeq;
+  if (!host) return;
+  if (q.length < 3) { host.innerHTML = ''; return; }
+  _irHandledTimer = setTimeout(function() {
+    invQBRows().then(function(rows) {
+      if (seq !== _irHandledSeq) return;
+      if (!Array.isArray(rows)) throw new Error((rows && rows.error) || 'unexpected answer');
+      var hits = rows.filter(function(r) {
+        var c = irBillContext({ WO_ID: r.wo_id, Vendor_Name: r.vendor_name });
+        return [r.wo_id, r.vendor_name, r.qb_invoice_number, c.propAddr, c.ownerName, r.trade, r.description].join(' ').toLowerCase().indexOf(q) !== -1;
+      }).reverse();
+      host.innerHTML = !hits.length ? '<div style="color:var(--muted);font-size:12px;margin:8px 0 12px">No already handled bill matches. Signed-proposal jobs are on Who To Pay.</div>' :
+        '<div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:10px 0 14px">' +
+          '<div style="color:var(--muted);font-size:11px;margin-bottom:4px">Already handled (' + hits.length + ')' + (hits.length > 10 ? ', newest 10 shown' : '') + '</div>' +
+          hits.slice(0, 10).map(function(r) {
+            var c = irBillContext({ WO_ID: r.wo_id, Vendor_Name: r.vendor_name }), s = irHandledState(r);
+            return '<div style="border-top:1px solid var(--border);padding:7px 0;font-size:12px;line-height:1.5">' +
+              '<a href="javascript:void(0)" onclick="goToWorkOrder(\'' + esc(r.wo_id) + '\')" style="color:var(--info);font-weight:bold;text-decoration:none">' + esc(r.wo_id) + '</a> · ' + esc(r.vendor_name || 'no vendor') +
+              (c.propAddr ? ' · ' + esc(c.propAddr) : '') + (r.qb_invoice_number ? ' · invoice #' + esc(r.qb_invoice_number) : '') +
+              '<div style="color:' + s.color + '">' + esc(s.text) + (r.payment_checked ? ' <span style="color:var(--muted);font-size:10.5px">Checked ' + esc(new Date(r.payment_checked).toLocaleString()) + '</span>' : '') + '</div></div>';
+          }).join('') + '</div>';
+    }).catch(function(e) {
+      if (seq !== _irHandledSeq) return;
+      host.innerHTML = '<div style="color:var(--danger);font-size:12px;margin:8px 0">Could not look up already handled bills: ' + esc((e && e.message) || 'no answer') + ' <button type="button" class="btn small" onclick="irApplyFilters()">Retry</button></div>';
+    });
+  }, 300);
+}
+
 function irApplyFilters() {
-  if (!safeArray(_irBills).length) return;
   var q = ((document.getElementById('ir-q') || {}).value || '').toLowerCase().trim();
+  irFindHandled(q);
+  if (!safeArray(_irBills).length) return;
   var fv = (document.getElementById('ir-f-vendor') || {}).value || '';
   var fp = (document.getElementById('ir-f-prop') || {}).value || '';
   var fo = (document.getElementById('ir-f-owner') || {}).value || '';
@@ -15625,6 +15738,7 @@ function renderPayablesList() {
             ' · <a href="' + qbBillLink(r.bill_id) + '" target="_blank" rel="noopener" style="color:var(--info)">open bill in QB</a>'
           : (r.in_house ? ' · in-house, no vendor bill' : ' · no vendor bill')) +
       '</div>' +
+      (r.missing_reason ? '<div style="color:var(--danger);font-size:11.5px;line-height:1.5;margin-top:5px">' + esc(r.missing_reason) + '</div>' : '') +
       payClearChip(r) +
       ((r.bill_id && r.vendor_id && (r.state === 'vendor paid' || r.state === 'PAY THE VENDOR'))
         ? '<div style="margin-top:6px"><a href="javascript:void(0)" onclick="payTextVendor(\'' + esc(String(r.vendor_id)) + '\',\'' + esc(String(r.bill_id)) + '\',' + (parseFloat(r.vendor_balance > 0 ? r.vendor_balance : r.vendor_cost) || 0).toFixed(2) + ')" style="color:var(--info);font-size:11px;text-decoration:none">📱 Text ' + esc(r.vendor_name || 'vendor') + ': payment sent</a></div>'

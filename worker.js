@@ -18074,6 +18074,85 @@ async function qbUndoSend(env, body) {
   } catch (e) { return json({ ok: false, error: e.message }, 500); }
 }
 
+// ── Vendor work with no vendor bill (Dec 28 2026, WO-1224) ──
+// Oscar logged 5h and had a $250 estimate approved, but never submitted an invoice. His hours were ticked onto the customer invoice, saved as
+// Brett's own wage, no QuickBooks bill was made and Who To Pay said "nothing to pay". A job with an outside vendor's work on it is never bill-less
+// by accident again: approving refuses, and qbPayables calls it 'vendor bill missing'.
+// PURE. Returns [{ vendor_id, vendor_name, hours, amount, source }] for each OUTSIDE vendor with unbilled work on the job: billable hours, or an
+// approved estimate, and no live Vendor_Bills row of theirs on that job. In-house vendors (Brett) never count. A job on a SIGNED proposal is billed
+// through Scope_Signatures / Payment_Milestones, which have their own 'vendor bill missing' check, so it returns [].
+const VENDOR_WORK_TABS = ['Vendors', 'Vendor_Bills', 'Time_Entries', 'Estimates'];
+function vendorWorkWithoutBill(woId, d) {
+  const live = r => String(r.Active || '').toUpperCase() !== 'FALSE';
+  const onJob = r => String(r.WO_ID) === String(woId);
+  if (!String(woId || '').trim()) return [];
+  const scopeIds = (d.scopes || []).filter(onJob).map(s => String(s.ID));   // only a SIGNED proposal bills the vendor elsewhere; a draft does not
+  if (scopeIds.length && (d.sigs || []).some(r => live(r) && scopeIds.includes(String(r.Scope_ID)))) return [];
+  // Only a bill the money paths can act on counts (submitted / reviewed / legacy blank). A declined one leaves the work unbilled; one waiting on
+  // Brett's review is still owed, so it counts as unbilled work below.
+  const st = b => String(b.Status || '').trim().toLowerCase();
+  const jobBills = (d.bills || []).filter(b => live(b) && onJob(b));
+  const billed = new Set(jobBills.filter(b => ['', 'submitted', 'reviewed'].includes(st(b))).map(b => String(b.Vendor_ID)));
+  const outside = id => {
+    const v = (d.vendors || []).find(x => String(x.ID) === String(id));
+    return v && String(v.In_House || '').toUpperCase() !== 'TRUE' ? v : null;
+  };
+  const out = new Map();
+  const slot = id => {
+    const v = outside(id);
+    if (!v || billed.has(String(id))) return null;
+    if (!out.has(String(id))) out.set(String(id), { vendor_id: String(id), vendor_name: v.Name || v.Company || ('Vendor ' + id), hours: 0, amount: 0, source: '' });
+    return out.get(String(id));
+  };
+  for (const t of d.timeEntries || []) {
+    if (!live(t) || !onJob(t) || String(t.Role || '').toLowerCase() !== 'vendor' || String(t.Billable || '').toUpperCase() === 'FALSE') continue;
+    const hrs = (parseFloat(t.Duration_Minutes) || 0) / 60;
+    const amt = parseFloat(t.Billable_Amount) || hrs * (parseFloat(t.Hourly_Rate) || 0);
+    if (!(hrs > 0) && !(amt > 0)) continue;
+    const s = slot(t.Entered_By_ID);
+    if (s) { s.hours = +(s.hours + hrs).toFixed(2); s.amount = +(s.amount + amt).toFixed(2); s.source = 'hours'; }
+  }
+  const newest = {};
+  for (const e of d.estimates || []) {
+    if (!live(e) || !onJob(e) || !e.Vendor_ID) continue;
+    const cur = newest[e.Vendor_ID];
+    if (!cur || (parseInt(e.Version) || 0) >= (parseInt(cur.Version) || 0)) newest[e.Vendor_ID] = e;
+  }
+  for (const e of Object.values(newest)) {
+    if (String(e.Status || '').toLowerCase() !== 'approved') continue;
+    const s = slot(e.Vendor_ID);   // the approved estimate is the agreed price, so it wins over hours x rate
+    if (s) { s.amount = parseFloat(e.Subtotal) || s.amount; s.source = s.source ? 'hours + approved estimate' : 'approved estimate'; }
+  }
+  for (const b of jobBills.filter(b => st(b) === 'waiting_review')) {
+    const s = slot(b.Vendor_ID);
+    if (s) { s.amount = parseFloat(b.Total) || s.amount; s.source = 'bill waiting on your review'; }
+  }
+  return [...out.values()];
+}
+// Reads what vendorWorkWithoutBill needs. THROWS on a failed read: callers must never treat "could not read" as "no vendor work". A missing proposal tab is empty.
+async function vendorWorkData(env) {
+  const [vendors, bills, timeEntries, estimates] = await fetchTabs(env, VENDOR_WORK_TABS);
+  const orEmpty = e => { if (isMissingTabError(e)) return []; throw e; };
+  const [scopes, sigs] = await Promise.all([fetchTab(env, 'Scopes').catch(orEmpty), fetchTab(env, 'Scope_Signatures').catch(orEmpty)]);
+  return { vendors, bills, timeEntries, estimates, scopes, sigs };
+}
+function vendorUnbilledMessage(woId, list) {
+  return list.map(v => v.vendor_name + ' has ' + (v.source === 'bill waiting on your review' ? 'a bill waiting on your review' : v.hours > 0 ? v.hours + 'h logged' : 'an approved estimate') + ' on ' + woId + ' ($' + v.amount.toFixed(2) + ')').join('; ') +
+    ' but no approved vendor bill. Create or approve the vendor bill first, so the cost is not counted as your own money.';
+}
+// '' = clear to approve; otherwise { status, body } to return. `reason` (3+ characters) is Brett saying no bill is owed.
+async function vendorUnbilledBlock(env, woId, reason) {
+  if (String(reason || '').trim().length >= 3) return null;
+  let d;
+  try { d = await vendorWorkData(env); }
+  catch (e) {
+    await softFail(env, 'vendorUnbilledBlock', e, { severity: 'P1', ref: String(woId || ''), source: 'read', context: 'could not check whether a vendor worked this job without a bill, so the approval was refused' });
+    return { status: 503, body: { error: 'Could not check whether a vendor is owed for this job, so nothing was approved. Try again in a minute.', code: 'vendor_check_unreadable' } };
+  }
+  const list = vendorWorkWithoutBill(woId, d);
+  return list.length ? { status: 409, body: { error: vendorUnbilledMessage(woId, list), code: 'vendor_unbilled', vendors: list } } : null;
+}
+
 async function approveInvoiceReview(env, body) {
   const {
     bill_id, wo_id, vendor_id, vendor_name,
@@ -18096,6 +18175,24 @@ async function approveInvoiceReview(env, body) {
     if (!_wid && bill_id) { const _b = (await fetchTab(env, 'Vendor_Bills')).find(b => String(b.ID) === String(bill_id)); _wid = _b ? _b.WO_ID : ''; }
     const _blk = await bidGroupWriteBlock(env, _wid, 'invoice approvals', 'aprobaciones de factura', '/invoice-review/approve');
     if (_blk) return json({ error: _blk.message, code: 'bid_group_cancelled', refusal_logged: _blk.logged }, 409);
+  }
+  // Dec 28 2026 (WO-1224): an outside vendor worked this job and has no bill -> never invoice it as Brett's own time.
+  // A job already approved without a bill only gets that same row handed back below, so it is not re-judged here (its reason is saved if one is given).
+  const _noBillReason = bill_id ? '' : String(body.no_vendor_bill_reason || '').trim().slice(0, 300);
+  if (!bill_id) {
+    let _prior;
+    try { _prior = (await fetchTab(env, 'Invoice_Review')).find(r => r.Active !== 'FALSE' && !String(r.Bill_ID || '') && String(r.WO_ID) === String(wo_id)); }
+    catch (e) {
+      await softFail(env, 'approveInvoiceReview:priorNoBill', e, { severity: 'P1', ref: String(wo_id || ''), source: 'read', context: 'could not read the approvals list, so the approval was refused' });
+      return json({ error: 'Could not read the approvals list, so nothing was approved. Try again in a minute.', code: 'vendor_check_unreadable' }, 503);
+    }
+    if (!_prior) {
+      const _vb = await vendorUnbilledBlock(env, wo_id, _noBillReason);
+      if (_vb) return json(_vb.body, _vb.status);
+    } else if (_noBillReason.length >= 3 && !String(_prior.No_Vendor_Bill_Reason || '').trim()) {
+      await ensureColumns(env, 'Invoice_Review', ['No_Vendor_Bill_Reason']);
+      await updateRow(env, 'Invoice_Review', _prior.ID, { No_Vendor_Bill_Reason: _noBillReason });
+    }
   }
   // Server-side backstop for the Sep 22 2026 double-billing block: receipts on a signed scope
   // proposal's WO are already billed through its payment milestones. The picker disables them
@@ -18148,6 +18245,7 @@ async function approveInvoiceReview(env, body) {
       ensureColumns(env, 'Invoice_Review', ['Own_Wage', 'Profit', 'Own_Materials', 'Own_Material_IDs']),
     ]);
   } catch (e) { /* silent-ok: ensureColumns reports its own failure to the failure ledger */ }
+  if (_noBillReason) { await ensureColumns(env, 'Invoice_Review', ['No_Vendor_Bill_Reason']); }   // not in the try above: Who To Pay reads it
   if (padRes.pad > 0) { await ensureColumns(env, 'Invoice_Review', ['Instant_Pad']); }   // not in the try above: a pad that cannot be stored must stop the approval
 
   // 1. Update Vendor_Bills row: mark reviewed, save markup fields — only when there IS a
@@ -18199,6 +18297,7 @@ async function approveInvoiceReview(env, body) {
     Own_Wage:           own_wage || '0',
     Profit:             profit   || '0',
     ...(padRes.pad > 0 ? { Instant_Pad: String(padRes.pad) } : {}),
+    ...(_noBillReason ? { No_Vendor_Bill_Reason: _noBillReason } : {}),
     QB_Invoice_Status:  'pending',
     QB_Invoice_ID:      '',
     QB_Bill_ID:         '',
@@ -18322,6 +18421,10 @@ async function approveInvoiceReviewBulk(env, body) {
       results.push({ bill_id, wo_id, success: true, already_approved: true, id: String(already.ID),
         approved_total: already.Customer_Total || '', differs: !sameCents(already.Customer_Total, a.customer_total) });
       continue;
+    }
+    if (!bill_id) {   // Dec 28 2026 (WO-1224): same guard as the single approve; a reason can only be given on the job itself
+      const _vb = await vendorUnbilledBlock(env, wo_id, '');
+      if (_vb) { results.push(Object.assign({ bill_id, wo_id, success: false }, _vb.body)); continue; }
     }
 
     if (bill_id) {
@@ -19131,7 +19234,13 @@ async function approveEstimate(env, body) {
   let vendorSmsNote = '';
   if (skipVendorSms) vendorSmsNote = 'skipped (you chose not to text the vendor)';
   else if (latest.Vendor_ID) {
-    try { vendorSms = await notifyVendorTemplated(env, requestDeposit ? 'vendor_estimate_approved_deposit' : 'vendor_estimate_approved', woId, latest.Vendor_ID); }
+    // Dec 28 2026 (WO-1224): "you're clear to proceed" on a finished job left the vendor thinking there was nothing more to send. Ask for the invoice.
+    const _done = WOStatus.inSet('DONE_THROUGH_PAID', (findWO(_woRows, woId) || {}).Status);
+    try {
+      vendorSms = requestDeposit || !_done
+        ? await notifyVendorTemplated(env, requestDeposit ? 'vendor_estimate_approved_deposit' : 'vendor_estimate_approved', woId, latest.Vendor_ID)
+        : await notifyVendorTemplated(env, 'vendor_estimate_approved_done', woId, latest.Vendor_ID, { PortalUrl: vendorPortalLink(woId) });
+    }
     catch (e) {
       // The approval is saved; a failed text must be visible, not swallowed.
       vendorSmsNote = 'text failed: ' + String((e && e.message) || e).slice(0, 120);
@@ -24064,6 +24173,8 @@ const DEFAULT_MESSAGE_TEMPLATES = [
     "Deposit paid for {Job} at {Location}. Proposal is now Approved." },
   { Message_Type: 'vendor_estimate_approved', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, your estimate for work order {WO}{TradeNote} at {Location} has been approved. You're clear to proceed." },
+  { Message_Type: 'vendor_estimate_approved_done', Channel: 'sms', Subject: '', Body:
+    "Hi {FirstName}, your estimate for {WO} at {Location} is approved. The job is marked done, so please send your invoice now: {PortalUrl}" },
   { Message_Type: 'vendor_estimate_approved_deposit', Channel: 'sms', Subject: '', Body:
     "Hi {FirstName}, your estimate for work order {WO}{TradeNote} at {Location} has been approved. A deposit is being requested from the customer - we'll confirm once it's received." },
   { Message_Type: 'vendor_estimate_declined', Channel: 'sms', Subject: '', Body:
@@ -43708,6 +43819,39 @@ async function qbPayables(env, url) {
     }
     const billPayById = await loadBillPayDates(billById);
 
+    // Dec 28 2026 (WO-1224): an invoice with no vendor bill is only "nothing to pay" when no outside vendor is owed. A failed read is a warning
+    // on the page, never a quiet "nothing to pay".
+    let vendorWork = null;
+    if (candidates.some(ir => !(ir.QB_Bill_ID || '').trim() && String(ir.QB_In_House || '').toUpperCase() !== 'TRUE')) {
+      try { vendorWork = await vendorWorkData(env); }
+      catch (e) { await logAndCollectError(env, warnings, 'qb_payables_vendor_work_read', '/qb/payables', 'jobs with no vendor bill', e); }
+    }
+    // null = no gap; otherwise { why, vendor_id, vendor_name, amount }.
+    function vendorBillGap(ir) {
+      if (!vendorWork || String(ir.No_Vendor_Bill_Reason || '').trim()) return null;
+      const cost = Number(ir.Vendor_Cost) || 0, hubBill = String(ir.Bill_ID || '').trim();
+      if (hubBill) {
+        const b = vendorWork.bills.find(x => String(x.ID) === hubBill);
+        if (!(cost > 0) || !b || String(b.Active || '').toUpperCase() === 'FALSE') return null;   // a voided duplicate is not owed
+        const v = vendorWork.vendors.find(x => String(x.ID) === String(ir.Vendor_ID));
+        if (v && String(v.In_House || '').toUpperCase() === 'TRUE') return null;
+        return { why: 'The bill is in the Hub but never reached QuickBooks. Open the job and tap Finish sending. If you already entered it in QuickBooks by hand, do not send it again.', vendor_id: ir.Vendor_ID || '', vendor_name: ir.Vendor_Name || '', amount: cost };
+      }
+      const list = vendorWorkWithoutBill(ir.WO_ID, vendorWork);
+      if (!list.length) {
+        // The vendor does have a Hub bill on this job, but no approval row carries it and it is not linked to QuickBooks: still owed, still not billed.
+        const signedIds = vendorWork.scopes.filter(s => String(s.WO_ID) === String(ir.WO_ID)).map(s => String(s.ID));
+        if (vendorWork.sigs.some(r => String(r.Active || '').toUpperCase() !== 'FALSE' && signedIds.includes(String(r.Scope_ID)))) return null;
+        const loose = vendorWork.bills.find(b => String(b.WO_ID) === String(ir.WO_ID) && vendorBillBillable(b) && (parseFloat(b.Total) || 0) > 0 && !String(b.QB_Bill_ID || '').trim() &&
+          !irs.some(r => r.Active !== 'FALSE' && String(r.Bill_ID) === String(b.ID)) &&
+          vendorWork.vendors.some(v => String(v.ID) === String(b.Vendor_ID) && String(v.In_House || '').toUpperCase() !== 'TRUE'));
+        if (!loose) return null;
+        return { why: loose.Vendor_Name + ' has a $' + (parseFloat(loose.Total) || 0).toFixed(2) + ' bill in the Hub that never reached QuickBooks. The owner was already invoiced for this job, so check before you approve the bill: approving it normally creates a second owner invoice.',
+          vendor_id: loose.Vendor_ID, vendor_name: loose.Vendor_Name || '', amount: parseFloat(loose.Total) || 0 };
+      }
+      return { why: vendorUnbilledMessage(ir.WO_ID, list), vendor_id: list[0].vendor_id, vendor_name: list.map(v => v.vendor_name).join(', '), amount: +list.reduce((n, v) => n + v.amount, 0).toFixed(2) };
+    }
+
     const rows = [];
     for (const ir of candidates) {
       const invId = (ir.QB_Invoice_ID || '').trim();
@@ -43750,8 +43894,10 @@ async function qbPayables(env, url) {
       const vendorPartial = vendorBalance != null && vendorBalance > 0.005 && vendorTotal != null && vendorTotal > 0 && vendorBalance < (vendorTotal - 0.005);
 
       // The state that matters: money in, money not yet out.
+      const gap = (inHouse || billId) ? null : vendorBillGap(ir);
       let state;
-      if (inHouse || !billId)          state = 'nothing to pay';
+      if (gap)                         state = 'vendor bill missing';
+      else if (inHouse || !billId)     state = 'nothing to pay';
       else if (vendorPaid)             state = 'vendor paid';
       else if (customerPaid)           state = 'PAY THE VENDOR';        // owner has paid in full, vendor hasn't
       else if (customerPartial)        state = 'owner paid in part';    // some money in, not all
@@ -43772,13 +43918,14 @@ async function qbPayables(env, url) {
 
       rows.push({
         ir_id: ir.ID, wo_id: ir.WO_ID,
-        vendor_id: ir.Vendor_ID || '', vendor_name: ir.Vendor_Name || (vendor ? qbVendorDisplayName(vendor) : ''),
+        vendor_id: ir.Vendor_ID || (gap ? gap.vendor_id : ''), vendor_name: ir.Vendor_Name || (vendor ? qbVendorDisplayName(vendor) : (gap ? gap.vendor_name : '')),
+        missing_reason: gap ? gap.why : '',
         terms: vendorTermLabel(vendor),
         invoice_id: invId, invoice_number: invNumber,
         customer_total: custTotal, proposal_credit: propCreditPay, customer_balance: customerBalance, customer_paid: customerPaid,
         customer_partial: customerPartial, qb_invoice_total: isFinite(qbInvTotal) ? qbInvTotal : null,
         ...clearFields(ir.WO_ID, q, customerPaid === true || customerPartial, invPayments),
-        bill_id: billId, vendor_ref: vendorRef, vendor_cost: Number(ir.Vendor_Cost) || 0,
+        bill_id: billId, vendor_ref: vendorRef, vendor_cost: gap ? gap.amount : (Number(ir.Vendor_Cost) || 0),
         vendor_balance: vendorBalance, vendor_paid: vendorPaid, vendor_partial: vendorPartial, vendor_paid_date: vendorPaidDate,
         bill_due: billDue, in_house: inHouse, state, possible_duplicate: possibleDuplicate,
       });
@@ -48134,6 +48281,9 @@ async function qbReadyQueue(env, url) {
         approved_date: r.Approved_Date || '',
         qb_invoice_id: r.QB_Invoice_ID || '', qb_bill_id: r.QB_Bill_ID || '',
         qb_status: status,
+        // Review Bills "already handled" lookup (Dec 28 2026): the last saved payment check, no QuickBooks call.
+        qb_invoice_number: r.QB_Invoice_Number || '', customer_paid: r.Customer_Paid || '', vendor_paid: r.Vendor_Paid || '',
+        payable_state: r.Payable_State || '', payment_checked: r.Payment_Checked || '',
         // A blank status is NOT the same as 'pending'. approveInvoiceReview has always
         // written 'pending', so a blank one is legacy or hand-edited — quite possibly a job
         // already invoiced by hand before this integration existed. It carries no
@@ -49746,8 +49896,9 @@ async function qbSendInvoice(env, body) {
       QB_Invoice_ID: invoiceId, QB_Bill_ID: billId, QB_Invoice_Status: status,
       // The NUMBER, kept apart from the internal id. Screens were showing the id
       // (a five-digit QuickBooks key) under the label "invoice number".
-      QB_Invoice_Number: invoiceDocNumber,
-      QB_Bill_Number: billDocAssigned,
+      // Finishing a partly-sent row creates only the missing half: keep the number the other half already has (Dec 28 2026).
+      QB_Invoice_Number: invoiceDocNumber || (haveInv ? (ir.QB_Invoice_Number || '') : ''),
+      QB_Bill_Number: billDocAssigned || (haveBill ? (ir.QB_Bill_Number || '') : ''),
       QB_Bill_To: billTo.level + (billTo.display ? ': ' + billTo.display : ''),
       QB_In_House: vendorInHouse ? 'TRUE' : 'FALSE',
     }, (depCredit && billId && !haveBill) ? { Deposit_Credit: depCredit.amount.toFixed(2), Deposit_Credit_Bill: depCredit.bill_number || depCredit.bill_id } : {}));

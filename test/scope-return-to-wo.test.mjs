@@ -143,8 +143,9 @@ function build(db, calls, notifyImpl) {
   };
   const logTelemetry = async (env, rec) => { calls.telemetry.push(rec); };
   const logWOAuditMany = async (env, entries) => { calls.audit.push(...entries); };
-  return new Function('getAccessToken', 'fetch', 'setTimeout', 'notifyVendorTemplated', 'logTelemetry', 'logWOAuditMany', src)(
-    async () => 'tok', makeFetch(db), (fn) => fn(), notifyVendorTemplated, logTelemetry, logWOAuditMany);
+  const WOStatus = new Function(fs.readFileSync(new URL('../wo-status.js', import.meta.url), 'utf8') + '\nreturn WOStatus;')();   // approveEstimate asks whether the job is already done
+  return new Function('getAccessToken', 'fetch', 'setTimeout', 'notifyVendorTemplated', 'logTelemetry', 'logWOAuditMany', 'WOStatus', src)(
+    async () => 'tok', makeFetch(db), (fn) => fn(), notifyVendorTemplated, logTelemetry, logWOAuditMany, WOStatus);
 }
 const newCalls = () => ({ notify: [], telemetry: [], audit: [] });
 
