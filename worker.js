@@ -26,6 +26,9 @@ const CORS = {
 };
 const PIN_MAX_ATTEMPTS = 4;
 const PIN_LOCKOUT_MIN  = 5;
+const PIN_IP_MAX_ATTEMPTS = 10;   // queue #391: wrong PINs from ONE caller address before that address is locked
+const PIN_IP_LOCKOUT_MIN  = 15;
+const PIN_IP_WINDOW_MIN   = 60;   // failures older than this stop counting toward the address limit
 // ── Work-order status lists: ONE definition (Ops_Build_Queue #140). Mirror of wo-status.js; the two copies are
 // compared by test/wo-status-ssot.test.mjs. Add or change a status group in BOTH, never write a new status array here.
 /* WO_STATUS_SSOT:BEGIN */
@@ -239,7 +242,7 @@ const _hubWorkerCore = {
     // (Aug 20, 2026) to tell "Brett/admin creating a WO from the Hub" (always allowed) apart
     // from "a tenant creating their own WO via submit.html" (gated).
     let callerRole = null;
-    let schedRecheckToken = '';
+    let schedRows = null;
     let _idEmail = '';   // set when POST /intake/delivery-email was signed in with a verified Google identity token
     // The verified session's own id (Tenant.ID / Owner.ID / Vendor.ID, matching whichever
     // role was issued) — set alongside callerRole below. Session-identity hardening (Sep 16
@@ -587,7 +590,7 @@ const _hubWorkerCore = {
           const _schedAuth = _hubTestOk ? { ok: false } : await schedAuthCheck(env, _tok, request.method, path);
           if (_schedAuth.error) return json({ error: 'scheduler auth unavailable: could not read the Config sheet (' + _schedAuth.error + ')' }, 503);
           const _schedOk = _schedAuth.ok;
-          if (_schedAuth.recheck) schedRecheckToken = _tok;   // approved from a remembered copy: schedRunNext must confirm it live
+          if (_schedOk && path === '/cron/run') schedRows = _schedAuth.rows;   // the read that checked the token is the job's first read too
           if (!_syncOk && !_nudgeOk && !_opsQueueOk && !_signOk && !_cronSweepOk && !_alertPushOk && !_intakeOk && !_idOk && !_hubTestOk && !_scoutOk && !_prodRoOk && !_prodWriteOk && !_qbRoOk && !_schedOk) {
           const _session = await verifySessionToken(_tok, env.WORKER_SECRET);
           if (!_session || !isPathAllowedForRole(path, _session.role))
@@ -691,7 +694,7 @@ const _hubWorkerCore = {
         if (path === '/wo-audit')               return await getWOAudit(env, url, callerRole);
         if (path === '/wo/helpers')             return await woHelpersGet(env, url);   // ADMIN-ONLY (not in ROLE_SCOPES): Dec 18 2026 helper vendors
         if (path === '/wo/bid-group')           return await woBidGroupGet(env, url);
-        if (path === '/tenant-by-pin')          return await tenantByPin(env, url);
+        if (path === '/tenant-by-pin')          return await tenantByPin(env, url, pinCallerIp(request));
         if (path === '/demo/slots')             return await demoListSlots(env);   // admin only (in no role scope)
         if (path === '/demo/test-status')       return await demoTestStatus(env, callerRole, callerSessionId, callerDemoSlot);   // demo owner / demo tenant sessions only (the handler refuses anything else)
         if (path === '/portal-access')          return await portalAccessList(env, url);
@@ -705,10 +708,10 @@ const _hubWorkerCore = {
         // (callerSessionId), never a client-supplied id -- same identity-hardening pattern as
         // the /workorder tenant path above.
         if (path === '/tenant-session-refresh') return await tenantSessionRefresh(env, callerRole, callerSessionId);
-        if (path === '/owner-by-pin')           return await ownerByPin(env, url);
+        if (path === '/owner-by-pin')           return await ownerByPin(env, url, pinCallerIp(request));
         if (path === '/owner-onboard/info')     return await ownerOnboardInfo(env, url);
         if (path === '/owner-onboard/invites')  return await ownerOnboardInvites(env);
-        if (path === '/vendor-by-pin')          return await vendorByPin(env, url);
+        if (path === '/vendor-by-pin')          return await vendorByPin(env, url, pinCallerIp(request));
         if (path === '/owner-properties')       return await ownerProperties(env, url, callerRole);
         if (path === '/owner/tenant-roster')    return await ownerRosterList(env, callerRole, callerSessionId, url);   // owner session (own id) or admin ?owner_id=
         if (path === '/owner/approvals')        return await ownerApprovals(env, callerRole, callerSessionId, url);   // queue #138: owner session (own id) or admin ?owner_id=; behind Config owner_approvals_enabled
@@ -820,6 +823,7 @@ const _hubWorkerCore = {
         if (path === '/scope-proposal/view')    return await scopeProposalView(env, url, request.headers.get('User-Agent') || '', ctx);
         if (path === '/scope-proposal/px')      return await scopeProposalPixel(env, url, request.headers.get('User-Agent') || '', ctx);
         if (path === '/scope-proposal/signed')  return await scopeProposalSignedList(env, url);
+        if (path === '/scope-proposal/billing-summary') return await scopeProposalBillingSummary(env);
         if (path === '/insp/customers')         return await inspCustomersList(env);
         if (path === '/fi/list')                return await fiRoute(env, 'list', () => fiList(env));
         if (path === '/fi/wo/vendors')          return await fiRoute(env, 'wo-vendors', () => fiWoVendors(env));
@@ -1031,7 +1035,7 @@ const _hubWorkerCore = {
         if (path === '/wo/tenant-update-manual')  return await tenantManualUpdate(env, body);
         if (path === '/message/send-custom')      return await sendCustomMessage(env, body);
         if (path === '/cron/sweep')                return await cronSweep(env);
-        if (path === '/cron/run')                  return await schedRunHandler(env, ctx, body, schedRecheckToken);
+        if (path === '/cron/run')                  return await schedRunHandler(env, ctx, body, schedRows);
         if (path === '/admin-notify')              return await adminNotify(env, body);
         if (path === '/vendor-request/create')     return await createVendorRequest(env, body);
         if (path === '/vendor-task-request/create')       return await createVendorTaskRequest(env, body);
@@ -1579,6 +1583,23 @@ export class ReadMeterStore {
         let e = Number(await st.get('config_epoch')) || 0;
         if (request.method === 'POST') { e = Math.max(now, e + 1); await st.put('config_epoch', e); }
         return new Response(JSON.stringify({ epoch: e }), { headers: { 'content-type': 'application/json' } });
+      }
+      // Scheduler state (Dec 28 2026). Its OWN instance of this class (idFromName 'sched-v1'). A write that names the number it read (`expect`) lands only if
+      // nobody wrote in between: the check and the write are one transaction, so exactly one of two racing callers can win.
+      if (url.pathname === '/sched-state' && (request.method === 'GET' || request.method === 'POST')) {
+        const out = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { 'content-type': 'application/json' } });
+        const read = async (x) => (await x.get('sched_state')) || { seq: 0, text: '', meta: {} };
+        if (request.method === 'GET') return out(await read(st));
+        const b = JSON.parse(await request.text());   // the body is read BEFORE the transaction: waiting for it lets other requests in
+        if (!b || typeof b.text !== 'string' || !b.text) return out({ error: 'text required' }, 400);
+        let res;
+        await st.transaction(async () => {   // on this kind of storage the calls go to the storage object itself
+          const cur = await read(st);
+          if (b.expect !== null && b.expect !== cur.seq) { res = Object.assign({ conflict: true }, cur); return; }
+          await st.put('sched_state', { seq: cur.seq + 1, text: b.text, meta: b.meta && typeof b.meta === 'object' ? b.meta : cur.meta });
+          res = { ok: true, seq: cur.seq + 1 };
+        });
+        return out(res, res.conflict ? 409 : 200);
       }
       return new Response('not found', { status: 404 });
     } catch (e) { return new Response('store error: ' + String((e && e.message) || e).slice(0, 200), { status: 500 }); }
@@ -2306,7 +2327,7 @@ function buildAddressAliases(address) {
 
 // ── PIN LOCKOUT ──────────────────────────────────────────────
 
-async function checkPinLockout(env, pin) {
+async function checkPinLockout(env, pin, extraKeys) {
   try {
     const data = await sheetsRequest(env, 'GET', `/values/PIN_Lockout`);
     const rows = data.values || [];
@@ -2314,37 +2335,79 @@ async function checkPinLockout(env, pin) {
     const [headers, ...dataRows] = rows;
     const iP = headers.indexOf('PIN'), iF = headers.indexOf('Fail_Count'), iL = headers.indexOf('Locked_Until');
     const row = dataRows.find(r => (r[iP]||'').toLowerCase() === pin.toLowerCase());
-    if (!row) return { locked: false, fail_count: 0 };
-    const failCount = parseInt(row[iF]||'0');
-    const lockedUntil = row[iL] ? new Date(row[iL]) : null;
-    if (lockedUntil && lockedUntil > new Date())
-      return { locked: true, minutes_remaining: Math.ceil((lockedUntil - Date.now()) / 60000), fail_count: failCount };
+    const failCount = row ? parseInt(row[iF]||'0') : 0;
+    // Queue #391: the PIN's own row AND each extra key row (the caller's 'ip:<address>' row) can hold the lock.
+    let minutes = 0;
+    for (const k of [pin].concat(extraKeys || [])) {
+      const kr = dataRows.find(r => (r[iP]||'').toLowerCase() === String(k).toLowerCase());
+      const lu = kr && kr[iL] ? new Date(kr[iL]) : null;
+      if (lu && lu > new Date()) minutes = Math.max(minutes, Math.ceil((lu - Date.now()) / 60000));
+    }
+    if (minutes) return { locked: true, minutes_remaining: minutes, fail_count: failCount };
     return { locked: false, fail_count: failCount };
-  } catch(e) { await softFail(env, 'checkPinLockout', e, { severity: 'P0', ref: '', source: 'read', context: 'the PIN lockout sheet could not be read, so this sign-in was let through without a lockout check' }); return { locked: false, fail_count: 0 }; }
+  } catch(e) { await softFail(env, 'checkPinLockout', e, { severity: 'P0', ref: '', source: 'read', context: 'the PIN lockout sheet could not be read, so this sign-in was refused (busy message) instead of being let through unchecked' }); return { locked: false, fail_count: 0, unavailable: true }; }
 }
 
-async function recordPinFailure(env, pin) {
+// Queue #391: a stored 'ip:' Fail_Count cell reads "<count>@<window start, ISO>" ("3@2026-12-28T03:10:00.000Z"). parseInt of the cell still gives the count.
+// A window older than PIN_IP_WINDOW_MIN, or a lock that already ended, starts the count over, so one shared address (a phone carrier, an office) is not
+// locked by typos spread over days. A cell with no "@" (nothing writes one) counts as a fresh window.
+function pinIpCount(cell, now) {
+  const m = /^(\d+)@(.+)$/.exec(String(cell || ''));
+  if (!m) return { count: 0, start: now };
+  const start = Date.parse(m[2]);
+  if (!(start > 0) || now - start > PIN_IP_WINDOW_MIN * 60000) return { count: 0, start: now };
+  return { count: parseInt(m[1]), start };
+}
+
+// opts (queue #391): { ip, pinMatched }. The per-PIN row counts only when the PIN belongs to a real account (pinMatched true) or the caller passes no opts
+// (the share-link lock); the 'ip:<address>' row counts every failure with its own limit. One read, one batchUpdate, at most one append.
+async function recordPinFailure(env, pin, opts) {
   try {
+    const o = opts || null;
+    const ip = o && o.ip ? String(o.ip).trim().toLowerCase() : '';
+    const countPin = !o || o.pinMatched !== false;
     const data = await sheetsRequest(env, 'GET', `/values/PIN_Lockout`);
     const rows = data.values || [];
     const headers = rows.length ? rows[0] : ['PIN','Fail_Count','Locked_Until'];
     const dataRows = rows.slice(1);
     const iP = headers.indexOf('PIN'), iF = headers.indexOf('Fail_Count'), iL = headers.indexOf('Locked_Until');
-    const rowIndex = dataRows.findIndex(r => (r[iP]||'').toLowerCase() === pin.toLowerCase());
-    const existing = rowIndex >= 0 ? parseInt(dataRows[rowIndex][iF]||'0') : 0;
-    const newCount = existing + 1;
-    const lockedUntil = newCount >= PIN_MAX_ATTEMPTS ? new Date(Date.now() + PIN_LOCKOUT_MIN * 60000).toISOString() : '';
-    if (rowIndex >= 0) {
-      const sr = rowIndex + 2;
-      await sheetsRequest(env, 'POST', `/values:batchUpdate`, { valueInputOption: 'RAW', data: [
-        { range: `PIN_Lockout!${col(iF)}${sr}`, values: [[String(newCount)]] },
-        { range: `PIN_Lockout!${col(iL)}${sr}`, values: [[lockedUntil]] },
-      ]});
-    } else {
-      const newRow = headers.map(h => ({ PIN: pin, Fail_Count: String(newCount), Locked_Until: lockedUntil }[h] || ''));
-      await sheetsRequest(env, 'POST', `/values/PIN_Lockout:append?valueInputOption=RAW`, { values: [newRow] });
+    const now = Date.now();
+    const updates = [], appends = [];
+    const out = { fail_count: 0, locked: false, pin_counted: countPin, ip_count: 0, ip_locked: false, ip_tracked: !!ip };
+    if (countPin) {
+      const rowIndex = dataRows.findIndex(r => (r[iP]||'').toLowerCase() === pin.toLowerCase());
+      const existing = rowIndex >= 0 ? parseInt(dataRows[rowIndex][iF]||'0') : 0;
+      const newCount = existing + 1;
+      const lockedUntil = newCount >= PIN_MAX_ATTEMPTS ? new Date(now + PIN_LOCKOUT_MIN * 60000).toISOString() : '';
+      if (rowIndex >= 0) {
+        const sr = rowIndex + 2;
+        updates.push({ range: `PIN_Lockout!${col(iF)}${sr}`, values: [[String(newCount)]] }, { range: `PIN_Lockout!${col(iL)}${sr}`, values: [[lockedUntil]] });
+      } else {
+        appends.push(headers.map(h => ({ PIN: pin, Fail_Count: String(newCount), Locked_Until: lockedUntil }[h] || '')));
+      }
+      out.fail_count = newCount; out.locked = newCount >= PIN_MAX_ATTEMPTS;
     }
-    return { fail_count: newCount, locked: newCount >= PIN_MAX_ATTEMPTS };
+    if (ip) {
+      const key = 'ip:' + ip;
+      const rowIndex = dataRows.findIndex(r => (r[iP]||'').toLowerCase() === key);
+      const prev = rowIndex >= 0 ? dataRows[rowIndex] : null;
+      const lockEnded = !!(prev && prev[iL] && new Date(prev[iL]) <= new Date(now));   // the 15 minutes are over: start counting again
+      const st = prev && !lockEnded ? pinIpCount(prev[iF], now) : { count: 0, start: now };
+      const newCount = st.count + 1;
+      const lockedUntil = newCount >= PIN_IP_MAX_ATTEMPTS ? new Date(now + PIN_IP_LOCKOUT_MIN * 60000).toISOString() : '';
+      const cell = newCount + '@' + new Date(st.start).toISOString();
+      if (rowIndex >= 0) {
+        const sr = rowIndex + 2;
+        updates.push({ range: `PIN_Lockout!${col(iF)}${sr}`, values: [[cell]] }, { range: `PIN_Lockout!${col(iL)}${sr}`, values: [[lockedUntil]] });
+      } else {
+        appends.push(headers.map(h => ({ PIN: key, Fail_Count: cell, Locked_Until: lockedUntil }[h] || '')));
+      }
+      out.ip_count = newCount; out.ip_locked = newCount >= PIN_IP_MAX_ATTEMPTS;
+      if (out.ip_locked) out.locked = true;
+    }
+    if (updates.length) await sheetsRequest(env, 'POST', `/values:batchUpdate`, { valueInputOption: 'RAW', data: updates });
+    if (appends.length) await sheetsRequest(env, 'POST', `/values/PIN_Lockout:append?valueInputOption=RAW`, { values: appends });
+    return out;
   } catch(e) { await softFail(env, 'recordPinFailure', e, { severity: 'P0', ref: '', source: 'write', context: 'a wrong PIN could not be counted toward the lockout, so repeated guesses are not being limited' }); return { fail_count: 0, locked: false }; }
 }
 
@@ -3198,26 +3261,40 @@ async function portalBackfillApply(env) {
   return json({ ok: errors.length === 0, written, errors });
 }
 
-async function pinLookup(env, pin, finder) {
+// Queue #391: `ip` is the caller address. A wrong PIN counts against that address (10 failures in an hour lock it for 15 minutes) and the per-PIN
+// row counts only a PIN that belongs to a real account (finder sets _meta.pin_matched). An unreadable lockout sheet refuses the sign-in (503), never lets it through.
+async function pinLookup(env, pin, finder, ip) {
   if (!pin || pin.length < 5) return json({ error: 'Invalid PIN' }, 400);
-  const lock = await checkPinLockout(env, pin);
+  const lock = await checkPinLockout(env, pin, ip ? ['ip:' + String(ip).trim().toLowerCase()] : []);
+  if (lock.unavailable) return json({ error: 'Sign-in is busy right now. Please try again in a minute.', error_es: 'El inicio de sesión está ocupado. Inténtelo de nuevo en un minuto.', busy: true }, 503);
   if (lock.locked) return json({ error: 'Too many failed attempts', locked: true, minutes_remaining: lock.minutes_remaining }, 429);
   const _meta = {};   // the finder fills _meta.login = { tab, id, row } for the person who matched (portal login tracking)
   const result = await finder(pin, _meta);
   if (!result) {
-    const fail = await recordPinFailure(env, pin);
-    const left = PIN_MAX_ATTEMPTS - fail.fail_count;
-    if (fail.locked) return json({ error: `Too many failed attempts. Locked for ${PIN_LOCKOUT_MIN} minutes.`, locked: true, minutes_remaining: PIN_LOCKOUT_MIN }, 429);
-    return json({ error: `PIN not found. ${left} attempt${left !== 1 ? 's' : ''} remaining.` }, 404);
+    const fail = await recordPinFailure(env, pin, { ip: ip || '', pinMatched: !!_meta.pin_matched || !ip });
+    if (fail.locked) { const mins = fail.ip_locked && !(fail.pin_counted && fail.fail_count >= PIN_MAX_ATTEMPTS) ? PIN_IP_LOCKOUT_MIN : PIN_LOCKOUT_MIN; return json({ error: `Too many failed attempts. Locked for ${mins} minutes.`, locked: true, minutes_remaining: mins }, 429); }
+    const left = fail.pin_counted ? PIN_MAX_ATTEMPTS - fail.fail_count : (fail.ip_tracked ? PIN_IP_MAX_ATTEMPTS - fail.ip_count : 0);
+    return json({ error: left > 0 ? `PIN not found. ${left} attempt${left !== 1 ? 's' : ''} remaining.` : 'PIN not found.' }, 404);
   }
   await clearPinLockout(env, pin);
   if (_meta.login) await stampPortalLogin(env, _meta.login);   // first/last login + count; never blocks the login, failures go to Ops_Telemetry
   return result;
 }
 
+// Queue #391: first-name check shared by the tenant, owner and vendor sign-ins. Exact match, or a prefix of at least 3 letters ("Alb" for "Albert",
+// never "A"). A blank stored name never matches (the owner branch handles an owner with no name at all, on purpose, with a failure report).
+function pinNameMatches(stored, entered) {
+  const s = String(stored == null ? '' : stored).trim().toLowerCase(), e = String(entered == null ? '' : entered).trim().toLowerCase();
+  if (!s || !e) return false;
+  if (s === e) return true;
+  return e.length >= 3 && s.startsWith(e);
+}
+// The caller's address as Cloudflare saw it ('' when absent: then no 'ip:' row is used, same as before queue #391).
+function pinCallerIp(request) { return String((request && request.headers && request.headers.get('CF-Connecting-IP')) || '').trim(); }
+
 // ── PIN LOOKUPS ──────────────────────────────────────────────
 
-async function tenantByPin(env, url) {
+async function tenantByPin(env, url, ip) {
   const pin  = url.searchParams.get('pin')  || '';
   const name = (url.searchParams.get('name') || '').trim().toLowerCase();
   if (!name) return json({ error: 'First name is required', name_required: true }, 400);
@@ -3225,12 +3302,12 @@ async function tenantByPin(env, url) {
     const tenants = await fetchTab(env, 'Tenants');
     const tenant = tenants.find(t => t.PIN && t.PIN.toLowerCase() === p.toLowerCase() && t.Active !== 'FALSE');
     if (!tenant) return null;
+    _m.pin_matched = true;   // queue #391: a real account has this PIN, so a wrong name counts against the PIN as well as the address
     if (tenant.Move_Out_Date) {
       const moveOut = new Date(tenant.Move_Out_Date + 'T23:59:59');
       if (moveOut < new Date()) return null;
     }
-    const tFirst = (tenant.First_Name||'').toLowerCase();
-    if (tFirst !== name && !tFirst.startsWith(name)) return null;
+    if (!pinNameMatches(tenant.First_Name, name)) return null;
     { const _dg = await demoLoginGate(env, 'Tenants', tenant); if (_dg) return _dg; }   // demo login: refuses after the 10 days, starts the clock on the first login
     _m.login = { tab: 'Tenants', id: tenant.ID, row: tenant };
     return json({
@@ -3238,7 +3315,7 @@ async function tenantByPin(env, url) {
       token:            await makeSessionToken({ role: 'tenant', id: tenant.ID, ...demoTokenClaim(tenant) }, env.WORKER_SECRET),
       ...(demoTrue(tenant.Is_Demo) ? { demo: true } : {}),   // the tenant page shows its DEMO banner from this
     });
-  });
+  }, ip);
 }
 // The tenant portal's session fields. Shared by the PIN login and the admin "Open as tenant" view (Nov 24 2026) so the two never drift.
 async function tenantSessionFields(env, tenant) {
@@ -3302,7 +3379,7 @@ async function tenantSessionRefresh(env, callerRole, callerSessionId) {
   });
 }
 
-async function ownerByPin(env, url) {
+async function ownerByPin(env, url, ip) {
   const pin = url.searchParams.get('pin') || '';
   const _ownerName = (url.searchParams.get('name') || '').trim();
   if (!_ownerName) return json({ error: 'First name is required', name_required: true }, 400);
@@ -3312,8 +3389,8 @@ async function ownerByPin(env, url) {
     if (!enteredName) return null;
     const user = ownerUsers.find(u => u.PIN && u.PIN.toLowerCase() === p.toLowerCase() && u.Active !== 'FALSE');
     if (user) {
-      const uFirst = (user.First_Name||'').toLowerCase();
-      if (uFirst !== enteredName && !uFirst.startsWith(enteredName)) return null;
+      _m.pin_matched = true;   // queue #391
+      if (!pinNameMatches(user.First_Name, enteredName)) return null;
       _m.login = { tab: 'Owner_Users', id: user.ID, row: user };
       const owner = owners.find(o => o.ID === user.Owner_ID);
       return json({
@@ -3326,7 +3403,12 @@ async function ownerByPin(env, url) {
     }
     const owner = owners.find(o => o.PIN && o.PIN.toLowerCase() === p.toLowerCase() && o.Active !== 'FALSE');
     if (!owner) return null;
-    if (demoTrue(owner.Is_Demo)) { const _f = String(owner.First_Name || '').toLowerCase(); if (_f !== enteredName && !_f.startsWith(enteredName)) return null; }   // demo owners log in with first name + PIN like tenants do
+    _m.pin_matched = true;   // queue #391: a real owner has this PIN
+    // Queue #391: every main owner signs in with PIN + first name (before, only demo owners did). The name is First_Name, or the first word of Company when First_Name is blank.
+    // An owner with neither is let in on the PIN alone and reported (P2) so Brett fills the name in; never silent.
+    const _ownerLoginName = String(owner.First_Name || '').trim() || String(owner.Company || '').trim().split(/\s+/)[0] || '';
+    if (_ownerLoginName) { if (!pinNameMatches(_ownerLoginName, enteredName)) return null; }
+    else await softFail(env, 'ownerByPin:noName', `Owner ${owner.ID} has no first name or company`, { severity: 'P2', ref: String(owner.ID || ''), source: 'read', context: `Owner ${owner.ID} has no first name or company, so the sign-in name check was skipped for them. Fill in the owner's First_Name so the check can run.` });
     { const _dg = await demoLoginGate(env, 'Owners', owner); if (_dg) return _dg; }   // demo login: refuses after the 10 days, starts the clock on the first login
     _m.login = { tab: 'Owners', id: owner.ID, row: owner };
     return json({
@@ -3334,7 +3416,7 @@ async function ownerByPin(env, url) {
       token: await makeSessionToken({ role: 'owner', id: owner.ID, ...demoTokenClaim(owner) }, env.WORKER_SECRET),
       ...(demoTrue(owner.Is_Demo) ? { demo: true } : {}),   // the owner page shows its DEMO banner from this
     });
-  });
+  }, ip);
 }
 // The owner portal's session fields for a main owner login. Shared by the PIN login and the admin "Open as owner" view.
 function ownerSessionFields(owner) {
@@ -3461,7 +3543,7 @@ async function vendorUpdateContact(env, body) {
   });
 }
 
-async function vendorByPin(env, url) {
+async function vendorByPin(env, url, ip) {
   const pin  = url.searchParams.get('pin')  || '';
   const name = (url.searchParams.get('name') || '').trim().toLowerCase();
   if (!name) return json({ error: 'Name is required', name_required: true }, 400);
@@ -3469,11 +3551,12 @@ async function vendorByPin(env, url) {
     const vendors = await fetchTab(env, 'Vendors');
     const vendor = vendors.find(v => v.PIN && v.PIN.toLowerCase() === p.toLowerCase() && v.Active !== 'FALSE');
     if (!vendor) return null;
+    _m.pin_matched = true;   // queue #391
     const loginName = ((vendor.First_Name||'').trim() || (vendor.Name||'').split(' ')[0]).toLowerCase();
-    if (loginName !== name && !loginName.startsWith(name)) return null;
+    if (!pinNameMatches(loginName, name)) return null;
     _m.login = { tab: 'Vendors', id: vendor.ID, row: vendor };
     return json({ ...vendorSessionFields(vendor), token: await makeSessionToken({ role: 'vendor', id: vendor.ID }, env.WORKER_SECRET) });
-  });
+  }, ip);
 }
 // Fields the vendor portal keeps on its session (display only; every write is re-checked server-side against the live
 // Vendors row). Shared by the PIN login and the admin "Open as vendor" view so the two can never drift apart.
@@ -9014,6 +9097,9 @@ async function scopeProposalSignedList(env, url) {
   // (signed-proposals.html branches on milestones.length).
   let allMilestones = [];
   try { await paymentMilestonesTab(env); allMilestones = await fetchTab(env, 'Payment_Milestones'); } catch (e) { await softFail(env, 'scopeProposalSignedList:milestones', e, { severity: 'P1', ref: '', source: 'read', context: 'milestones could not be read, so signed proposals show the old deposit and final layout' }); }
+  // A payment closed through Review Bills can have its vendor bill recorded there. null = could not check, so the page offers no "Bill vendor share".
+  let reviewRows = null;
+  try { reviewRows = await fetchTab(env, 'Invoice_Review'); } catch (e) { await softFail(env, 'scopeProposalSignedList:reviews', e, { severity: 'P2', ref: '', source: 'read', context: 'review records could not be read, so a missing vendor bill is not offered on the proposals page' }); }
   // Receipts on each signed scope's work order = the ACTUAL side of Ridge Co materials budget
   // vs actual (Sep 22 2026). null (not []) on a read failure so the page says "couldn't check"
   // instead of a confident $0.
@@ -9048,6 +9134,8 @@ async function scopeProposalSignedList(env, url) {
         // Queue 459: what the auto-biller did. Hub-only page; none of this is ever shown in a vendor, tenant or owner view.
         vendor_bill_status: m.Vendor_Bill_Status || '', invoice_email_status: m.Invoice_Email_Status || '', invoice_sent_at: m.Invoice_Sent_At || '',
         auto_bill_state: m.Auto_Bill_State || '', auto_bill_error: m.Auto_Bill_Error || '',
+        // Dec 30 2026: the vendor's share of this payment that has no QuickBooks bill (refused, or set aside), so the page can offer to bill it.
+        vendor_unbilled: (vendInHouse || !m.QB_Invoice_ID || m.QB_Bill_ID || reviewRows === null || proposalReviewBillId(reviewRows, m.QB_Invoice_ID)) ? 0 : ((proposalBillingState(r, allMilestones).items.find(i => String(i.id) === String(m.ID)) || {}).vendor_payable || 0),
       }));
     return {
       id: r.ID, scope_id: r.Scope_ID, wo_id: sc.WO_ID || '', property: p.Address || ('Property ' + sc.Property_ID),
@@ -9364,8 +9452,12 @@ async function scopeProposalBillMilestones(env, body) {
     return json({ ok: true, resent: true, invoice_id: invIds[0], invoice_email_status: rsStatus, milestone_ids: picked.map(m => m.ID) });
   }
   if (vendorOnly) {
-    const notWaiting = picked.filter(m => (m.Status || '') !== 'billed' || !String(m.QB_Invoice_ID || '').trim() || String(m.QB_Bill_ID || '').trim() || String(m.Vendor_Bill_Status || '') !== 'waits_for_deposit');
+    const notWaiting = picked.filter(m => (m.Status || '') !== 'billed' || !String(m.QB_Invoice_ID || '').trim() || String(m.QB_Bill_ID || '').trim() || !['', 'waits_for_deposit'].includes(String(m.Vendor_Bill_Status || '')));   // '' = QuickBooks refused the bill when the payment was invoiced; until Dec 30 2026 the Hub had no way to finish it
     if (notWaiting.length) return json({ error: 'Vendor share is not waiting on: ' + notWaiting.map(m => m.Label).join(', ') + ' (already billed, or not set aside for later).' }, 400);
+    // The bill may be on the Review Bills record only. Never make a second one; if that cannot be checked, make none.
+    let irsV; try { irsV = await fetchTab(env, 'Invoice_Review'); } catch (e) { return json({ ok: false, error: 'Could not check whether this vendor share is already billed (' + String((e && e.message) || e).slice(0, 120) + '), so nothing was created. Try again in a minute.' }, 503); }
+    const onReview = picked.map(m => proposalReviewBillId(irsV, m.QB_Invoice_ID)).filter(Boolean);
+    if (onReview.length) return json({ ok: false, error: 'This vendor share already has QuickBooks bill ' + onReview.join(', ') + ' (from Review Bills). Nothing was created.' }, 409);
   } else {
     const notPending = picked.filter(m => (m.Status || 'pending') !== 'pending');
     if (notPending.length) return json({ error: 'Milestone(s) already billed: ' + notPending.map(m => m.Label).join(', ') }, 400);
@@ -9559,6 +9651,13 @@ async function scopeProposalBillMilestones(env, body) {
     // Queue 459: vendor share only. The invoice and its email are left alone, and nothing changes unless QuickBooks made the bill.
     if (!billId) return json({ ok: false, error: billSkipReason || 'QB bill failed: unknown error', warnings });
     for (const m of picked) await updateRow(env, 'Payment_Milestones', m.ID, { QB_Bill_ID: billId, QB_Bill_Number: billNumber, Vendor_Bill_Status: 'billed' });
+    // The share billed late may have been the last piece: then the vendor's own invoice can leave Review Bills now.
+    if (s.WO_ID) {
+      let woV = null;
+      try { woV = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID); }
+      catch (e) { warnings.push('⚠ The vendor share is billed, but the work order could not be read, so his invoice may still show on Review Bills.'); await softFail(env, 'scopeProposalBillMilestones:vendorOnlyWoRead', e, { severity: 'P1', ref: String(s.WO_ID), source: 'read', context: 'the vendor share is billed but his invoice may still show on Review Bills' }); }
+      if (woV) await proposalFullyBilledFollowUp(env, { woId: s.WO_ID, woStatus: woV.Status, billedCompletion: false, warnings, where: 'scopeProposalBillMilestones', scopeId: s.ID, vendorId: s.Vendor_ID, vendorCostTotal: +row.Vendor_Cost_Total || 0 });
+    }
     return json({ ok: true, vendor_only: true, bill_id: billId, bill_number: billNumber, milestone_ids: picked.map(m => m.ID), vendor_billed: vendTotal, vendor_fee: adj.fee, vendor_send_amount: adj.bill_total, warnings });
   }
   for (const m of picked) {
@@ -9601,11 +9700,9 @@ async function scopeProposalBillMilestones(env, body) {
         // The FINAL milestone is "whichever bill leaves nothing else pending" — not necessarily
         // the one tagged trigger:'completion' by label, since Brett can bill out of the label
         // order. Mirrors scopeProposalBookFinal's own reasoning (rule 143): once nothing is left
-        // to bill, the job is already done by definition, so this must not guess/overwrite a more
-        // specific WO status the job has already moved past — extended here, not duplicated. Any
-        // INTERIM bill (something still pending afterward) keeps this function's existing
-        // behavior from before this build: mark the WO Invoiced, same as scopeProposalBook's
-        // deposit stage does.
+        // to bill, the job becomes Invoiced (proposalFullyBilledFollowUp below). An INTERIM bill (something still
+        // pending afterward) NEVER touches the status: Dec 30 2026, Brett, WO-1310. It used to mark the job Invoiced
+        // at the deposit, so a running job looked finished everywhere. What is left shows as a label instead.
         const pickedIds = new Set(picked.map(m => m.ID));
         const stillPending = sigMilestones.some(m => !pickedIds.has(m.ID) && (m.Status || 'pending') === 'pending');
         const priorCharge = parseFloat(woRow.Customer_Charge) || 0;
@@ -9619,8 +9716,9 @@ async function scopeProposalBillMilestones(env, body) {
         // owners; this line carries the invoiced amount, invoice number, vendor pay and instant-pay fee (the WO-1253 leak).
         await ensureColumns(env, 'Work_Orders', ['Billing_Log']);
         const fields = { Customer_Charge: String(newCharge), Billing_Log: woRow.Billing_Log ? (woRow.Billing_Log + '\n' + noteLine) : noteLine };
-        if (stillPending) fields.Status = 'Invoiced';
         await updateWOFields(env, s.WO_ID, fields);
+        if (!stillPending) await proposalFullyBilledFollowUp(env, { woId: s.WO_ID, woStatus: woRow.Status, billedCompletion: picked.some(m => m.Trigger === 'completion'), warnings,
+          where: 'scopeProposalBillMilestones', scopeId: s.ID, vendorId: s.Vendor_ID, vendorCostTotal: +row.Vendor_Cost_Total || 0 });
       }
     } catch (e) { warnings.push('Invoice/bill succeeded, but updating the linked Work Order (' + s.WO_ID + ') failed: ' + (e.message || e)); }
   }
@@ -9762,7 +9860,7 @@ async function scopeProposalBook(env, body) {
     Bill_Skip_Reason: billId ? '' : billSkipReason,
   });
   try { await updateRow(env, 'Scopes', s.ID, { Status: 'invoiced', Updated_Date: new Date().toISOString() }); } catch (e) {}
-  try { if (s.WO_ID) await updateWOFields(env, s.WO_ID, { Status: 'Invoiced' }); } catch (e) {}
+  // Dec 30 2026: the deposit never marks the work order Invoiced (WO-1310). The status stays on the real work; the Hub shows "Deposit invoiced, $X left".
 
   return json({ ok: true, invoice_id: invoiceId, invoice_number: invoiceNumber, bill_id: billId, bill_number: billNumber, warnings });
 }
@@ -9803,8 +9901,12 @@ async function scopeProposalUnbook(env, body) {
     if (s) {
       await updateRow(env, 'Scopes', s.ID, { Status: 'signed', Updated_Date: new Date().toISOString() });
       // 'Pending Invoice' is the standing WO status for "ready to bill, not yet invoiced" (see
-      // OPEN_WO_STATUSES) — the correct inverse of the 'Invoiced' this same booking set.
-      if (s.WO_ID) await updateWOFields(env, s.WO_ID, { Status: 'Pending Invoice' });
+      // OPEN_WO_STATUSES) — the correct inverse of the 'Invoiced' a deposit booked before Dec 30 2026 set.
+      // Since then booking a deposit leaves the status alone, so the undo only touches a job that still reads Invoiced.
+      if (s.WO_ID) {
+        const w = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID);
+        if (w && w.Status === 'Invoiced') await updateWOFields(env, s.WO_ID, { Status: 'Pending Invoice' });
+      }
     }
   } catch (e) {}
 
@@ -9981,10 +10083,14 @@ async function scopeProposalBookFinal(env, body) {
     Final_Bill_Skip_Reason: billId ? '' : billSkipReason,
   });
   try { await updateRow(env, 'Scopes', s.ID, { Status: 'fully-invoiced', Updated_Date: new Date().toISOString() }); } catch (e) {}
-  // WO_Status intentionally left untouched here — unlike the deposit half, the job is already
-  // done by the time a final invoice is booked (that's the whole trigger for this call), so its
-  // Status should already reflect real-world completion; this function shouldn't guess and
-  // overwrite whatever more specific state the WO is actually in.
+  // Dec 30 2026: everything is billed now, so the job moves to Invoiced and the vendor's own invoice leaves Review Bills.
+  if (s.WO_ID) {
+    let woRow = null;
+    try { woRow = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID); }
+    catch (e) { warnings.push('⚠ The final is billed, but the work order could not be read, so its status was not changed.'); await softFail(env, 'scopeProposalBookFinal:woRead', e, { severity: 'P1', ref: String(s.WO_ID), source: 'read', context: 'the final is billed but the work order was not marked Invoiced' }); }
+    if (woRow) await proposalFullyBilledFollowUp(env, { woId: s.WO_ID, woStatus: woRow.Status, billedCompletion: true, warnings,
+      where: 'scopeProposalBookFinal', scopeId: s.ID, vendorId: s.Vendor_ID, vendorCostTotal });
+  }
 
   return json({ ok: true, invoice_id: invoiceId, invoice_number: invoiceNumber, bill_id: billId, bill_number: billNumber, warnings });
 }
@@ -10080,14 +10186,29 @@ async function scopeProposalUnbookFinal(env, body) {
   await updateRow(env, 'Scope_Signatures', row.ID, {
     QB_Final_Invoice_ID: '', QB_Final_Invoice_Number: '', QB_Final_Bill_ID: '', QB_Final_Bill_Number: '',
   });
+  const undoWarnings = [];
   try {
     await scopesTab(env);
     const scopes = await fetchTab(env, 'Scopes');
     const s = scopes.find(x => x.ID === row.Scope_ID);
     if (s) await updateRow(env, 'Scopes', s.ID, { Status: 'invoiced', Updated_Date: new Date().toISOString() });
-  } catch (e) {}
+    // Dec 30 2026: booking the final marked the job Invoiced and took the vendor's invoice off Review Bills. Undo both.
+    if (s && s.WO_ID) {
+      const w = findWO(await fetchTab(env, 'Work_Orders'), s.WO_ID);
+      if (w && w.Status === 'Invoiced') {
+        const was = (await fetchTab(env, 'WO_Audit')).filter(a => String(a.WO_ID) === String(s.WO_ID) && a.Field === 'Status' && a.New_Value === 'Invoiced' && a.Notes === PROPOSAL_ALL_INVOICED_NOTE).pop();
+        const back = (was && was.Old_Value) || 'Complete';
+        await updateWOFields(env, s.WO_ID, { Status: back }); await logWOAudit(env, s.WO_ID, 'admin', 'admin', 'Status', 'Invoiced', back, 'Final invoice undone on the signed proposal');
+      }
+      for (const b of (await fetchTab(env, 'Vendor_Bills')).filter(x => String(x.WO_ID) === String(s.WO_ID) && String(x.Vendor_ID) === String(s.Vendor_ID) && x.Approved_By === 'Billed on the signed proposal'))
+        await updateRowVerified(env, 'Vendor_Bills', b.ID, { Status: 'submitted', Approved_By: '', Reviewed_Date: '' });
+    }
+  } catch (e) {
+    undoWarnings.push('The invoice and bill were undone, but the work order status or the vendor invoice on Review Bills could not be put back (' + String((e && e.message) || e).slice(0, 120) + '). Check the work order.');
+    await softFail(env, 'scopeProposalUnbookFinal:restore', e, { severity: 'P1', ref: 'sig=' + row.ID, source: 'write', context: 'the final was undone but the work order still looks invoiced' });
+  }
 
-  return json({ ok: true, undone_invoice: row.QB_Final_Invoice_ID || '', undone_bill: row.QB_Final_Bill_ID || '' });
+  return json({ ok: true, undone_invoice: row.QB_Final_Invoice_ID || '', undone_bill: row.QB_Final_Bill_ID || '', warnings: undoWarnings });
 }
 
 // the Owners tab. Per-customer overrides live in Owners.Hourly_Rate (blank = this default).
@@ -22477,6 +22598,9 @@ async function processVendorNudges(env) {
       else results.push({ id: row.ID, action: 'skipped_addon_unapproved' });
       continue;
     }
+    // Dec 30 2026: signed but the deposit is not paid yet = the vendor was told to wait. Until now the deposit invoice stamped the job Invoiced, which
+    // happened to silence this; the status is honest now, so hold the "add your schedule" text until the deposit is in (Approval_Stage 'Approved').
+    if (row.Request_Type === 'status_update' && String(wo.Approval_Stage || '') === 'Pre-approved') { results.push({ id: row.ID, action: 'skipped_deposit_unpaid' }); continue; }
     // status_update is answered the moment the WO reaches Complete or later — the vendor told
     // us what we needed to know, regardless of billing. If invoicing isn't done yet, hand off
     // to a fresh 'invoice' request (below) rather than going silent — that's the ask that
@@ -22503,6 +22627,11 @@ async function processVendorNudges(env) {
     if (row.Request_Type === 'invoice' && WO_STATUS_INVOICED_OR_LATER.includes(wo.Status)) {
       await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'satisfied', Satisfied_Date: now.toISOString() });
       results.push({ id: row.ID, action: 'satisfied_invoiced' }); continue;
+    }
+    // Dec 30 2026: a job made from a proposal stays Complete until its final is billed. If the vendor's invoice is already in, stop asking for it.
+    if (row.Request_Type === 'invoice' && String(wo.Scope_ID || '').trim()) {
+      const inHand = (await fetchTab(env, 'Vendor_Bills')).some(b => String(b.WO_ID) === String(row.WO_ID) && String(b.Vendor_ID) === String(row.Vendor_ID) && String(b.Active || '').toUpperCase() !== 'FALSE' && String(b.Status || '').toLowerCase() !== 'declined');
+      if (inHand) { await updateRow(env, VENDOR_REQ_TAB, row.ID, { Status: 'satisfied', Satisfied_Date: now.toISOString() }); results.push({ id: row.ID, action: 'satisfied_invoice_in_hand' }); continue; }
     }
     if (row.Request_Type === 'photos') {
       const attachments = await fetchTab(env, 'Attachments'); // only fetched for an actually-due photos row
@@ -26209,10 +26338,13 @@ async function schedAuthCheck(env, tok, method, path) {
   const routeOk = (method === 'POST' && path === '/cron/run') || (method === 'GET' && path === '/cron/status') || (method === 'POST' && path === '/ops-queue/gemini-import');   // queue #255
   if (!routeOk || typeof tok !== 'string' || !tok) return { ok: false };
   try {
-    // Queue #419: this cost a Sheets read on every scheduler tick. For /cron/run the remembered copy may say YES, because schedRunNext checks the token
-    // again on the live read it always makes, before any job starts. Every other route, and every NO, is decided on a live read here.
-    if (path === '/cron/run' && typeof configCachedRows === 'function' && schedTokenOk(schedCell(await configCachedRows(env), SCHED_TOKEN_KEY), tok, method, path)) return { ok: true, recheck: true };
-    return { ok: schedTokenOk(schedCell(await schedReadConfigRows(env, false), SCHED_TOKEN_KEY), tok, method, path) };
+    // Dec 28 2026: always a LIVE read. For /cron/run the same rows are handed on to schedRunNext, so checking the token costs no extra Sheets read.
+    // A wrong token is turned away on the ~6 s tab copy, so a flood of bad calls cannot use up the Sheets limit.
+    const run = path === '/cron/run', held = run && typeof __tabCache !== 'undefined' && __cacheFresh(env, __tabCache.get('Config'));
+    const good = (r) => schedTokenOk(schedCell(r, SCHED_TOKEN_KEY), tok, method, path);
+    let rows = await schedReadConfigRows(env, false);
+    if (held && good(rows)) rows = await schedReadConfigRows(env, true);
+    return { ok: good(rows), rows };
   }
   catch (e) { return { ok: false, error: String((e && e.message) || e).slice(0, 300) }; }
 }
@@ -26241,6 +26373,210 @@ async function schedWriteVerified(env, state, rows, sleep, delayMs) {
   const rows2 = await schedReadConfigRows(env, true);
   const parsed = schedParseState(schedCell(rows2, SCHED_STATE_KEY));
   return { text, rows: rows2, parsed, landed: schedCell(rows2, SCHED_STATE_KEY) === text };
+}
+
+// ── Scheduler state outside the Sheet (Dec 28 2026, step 2 of the Sheets reads plan) ──────────────────────────────────────────────────────────
+// Every job used to cost 4 fresh reads of the whole Config tab (read, verify the claim, read again after the job, verify), about half of all the Hub's
+// Google reads. The state now lives in one Durable Object record; the Config row `Scheduler_State` stays as a COPY.
+//   compare mode (how it starts): the Sheet is in charge exactly as before; every write is also sent to the store, and each call checks that the two agree.
+//     After SCHED_STORE_CLEAN_MS and SCHED_STORE_CLEAN_N calls with no difference it switches itself to `on`. Any difference starts the count again and is filed.
+//   on: the store is in charge. A claim is a write that only lands if nothing changed since it was read, so there is nothing to wait for or re-read.
+//     The copy is written BEFORE a job starts, and again when a daily/weekly job, a failed job or the last job of a tick ends (otherwise the next call,
+//     a second later, writes it). So if the store is ever unreachable, the old Sheet method takes over from a copy that already shows the claim.
+//   When the store cannot be reached, a call does NOT guess: the store may have just let another caller claim a job. It stands aside, and the Sheet method takes
+//     over once the copy has been still for SCHED_TAKEOVER_MS (in practice at the next 15-minute tick). `in_store` on the copy says the store is in charge.
+//   When it is back, the two are merged job by job and the later run wins, so a run recorded only in the Sheet is never forgotten and repeated.
+//   Config `SCHED_STORE` = off puts the Sheet back in charge on the very next call.
+const SCHED_STORE_CLEAN_MS = 24 * 60 * 60 * 1000;
+const SCHED_STORE_CLEAN_N = 200;
+const SCHED_STORE_TIMEOUT_MS = 3000;
+const SCHED_TAKEOVER_MS = 10 * 60 * 1000;
+const SCHED_TAKEOVER_LOOK_MS = 5000;   // look twice before taking over: a caller that did reach the store writes its copy within this time
+const __schedStoreSaid = {};
+async function schedStoreCall(env, body) {
+  const ns = env && env.READ_METER_STORE;
+  let timer;
+  try {
+    return await Promise.race([
+      (async () => {
+        const r = await ns.get(ns.idFromName('sched-v1')).fetch('https://sched-store/sched-state', body ? { method: 'POST', body: JSON.stringify(body) } : { method: 'GET' });
+        if (!r.ok && r.status !== 409) throw new Error('scheduler store HTTP ' + r.status + ': ' + (await r.text()).slice(0, 120));
+        const j = await r.json();
+        if (!j || typeof j.seq !== 'number') throw new Error('scheduler store returned no number');
+        return j;
+      })(),
+      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('scheduler store did not answer in ' + SCHED_STORE_TIMEOUT_MS + ' ms')), SCHED_STORE_TIMEOUT_MS); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+// One report an hour for each kind of trouble. The time is kept in the state itself (`said`), because most calls land on a brand-new instance with no memory.
+async function schedStoreReport(env, state, where, message, severity) {
+  const n = Date.now(), said = (state && state.said) || {};
+  console.error('scheduler store: ' + where + ': ' + message);
+  if (n - Math.max(Number(said[where]) || 0, __schedStoreSaid[where] || 0) < 3600000) return;
+  __schedStoreSaid[where] = n;
+  if (state) state.said = Object.assign({}, said, { [where]: n });
+  try { await reportFailure(env, { system: 'hub', source: 'scheduler', where: 'sched_store_' + where, severity: severity || 'P2', message }); }
+  catch (e) { console.error('scheduler store: the report could not be saved either:', schedErrText(e)); }
+}
+const schedStoreFault = (env, state, e) => schedStoreReport(env, state, 'unreachable', 'The scheduler could not use its fast store (' + schedErrText(e) + '). A job is never started on a guess: this call may stand aside, and the Google Sheet method takes over from the next 15-minute tick until the store is back.');
+// PURE. Is state a newer than state b? last_tick moves on every claim and heartbeat, rev on every write.
+function schedStateNewer(a, b) {
+  const ta = Date.parse(a && a.last_tick || '') || 0, tb = Date.parse(b && b.last_tick || '') || 0;
+  return ta !== tb ? ta > tb : (Number(a && a.rev) || 0) > (Number(b && b.rev) || 0);
+}
+// PURE. a with every job run that b knows about and a does not (the later of last_start / last_end wins, job by job).
+function schedMergeJobs(a, b) {
+  const at = (j) => Math.max(Date.parse(j && j.last_end || '') || 0, Date.parse(j && j.last_start || '') || 0);
+  const out = Object.assign({}, a, { jobs: Object.assign({}, a.jobs) });
+  for (const [k, j] of Object.entries((b && b.jobs) || {})) if (!out.jobs[k] || at(j) > at(out.jobs[k])) out.jobs[k] = j;
+  if (a.said || (b && b.said)) { out.said = Object.assign({}, a.said); for (const [k, v] of Object.entries((b && b.said) || {})) out.said[k] = Math.max(Number(out.said[k]) || 0, Number(v) || 0); }
+  return out;
+}
+// PURE. The store's state and the Sheet's, as one: the newer is the base (claim, schedule), plus every later job run the other knows about.
+function schedCombine(mem, sheet) { return schedStateNewer(sheet, mem) ? schedMergeJobs(sheet, mem) : schedMergeJobs(mem, sheet); }
+// Decide who is in charge for this call and load the state. rows = a fresh Config read. -> h { on, usable, seq, meta, state, error, wait, rows }
+async function schedOpen(env, rows, nowMs, sleep) {
+  const cell = schedCell(rows, SCHED_STATE_KEY), sheet = schedParseState(cell), blank = !cell.trim();
+  const h = { on: false, usable: false, bound: false, seq: 0, meta: { mode: 'compare', clean: 0, since: '' }, state: sheet.state, error: sheet.error || '' };
+  // The copy is written by row number. If a row was inserted or deleted by hand in that instant, it lands on the wrong setting: say which one, loudly.
+  const hit = rows.find(r => r && String(r[0] || '').trim() !== SCHED_STATE_KEY && /^\{"v":1,"claim_until"/.test(String(r[1] || '')));
+  if (hit) await schedStoreReport(env, sheet.state, 'wrong_row', 'The Config setting "' + String(hit[0] || '(blank)').slice(0, 60) + '" was overwritten with the scheduler record (a Config row was probably added or removed at that moment). Put its value back from the Sheet version history.', 'P0');
+  if (!(env && env.READ_METER_STORE && typeof env.READ_METER_STORE.idFromName === 'function')) return h;
+  h.off = schedCell(rows, 'SCHED_STORE').trim().toLowerCase() === 'off'; h.bound = !h.off;
+  // The Sheet method is already running things (its copy is the newest and does not say the store is in charge), so it may simply carry on.
+  h.sheetRuns = !sheet.error && !sheet.state.in_store;
+  let rec;
+  try { rec = await schedStoreCall(env); }
+  catch (e) {
+    await schedStoreFault(env, sheet.state, e);
+    if (h.off || sheet.error || h.sheetRuns) return h;
+    const again = await schedTakeover(env, rows, nowMs, sleep);
+    if (!again) { h.wait = true; return h; }
+    h.rows = again.rows; h.state = again.state;
+    return h;
+  }
+  h.usable = true; h.seq = rec.seq;
+  const meta = Object.assign({}, h.meta, rec.meta || {}), restart = () => ({ mode: 'compare', clean: 0, since: new Date(nowMs).toISOString() });
+  if (!rec.text) { h.meta = restart(); return h; }
+  const mem = schedParseState(rec.text);
+  if (mem.error) { await schedStoreReport(env, sheet.state, 'corrupt', 'The scheduler store held a record that cannot be read; the Sheet copy is in charge again. ' + mem.error, 'P1'); h.meta = restart(); return h; }
+  if (h.off) {   // switched off by hand: the Sheet takes over, with anything only the store had recorded
+    if (meta.mode === 'on') { h.state = sheet.error ? mem.state : schedCombine(mem.state, sheet.state); h.error = ''; }
+    h.meta = restart(); return h;
+  }
+  if (meta.mode !== 'on') {
+    if (rec.text !== cell) {
+      await schedStoreReport(env, sheet.state, 'differs', 'Compare mode: the scheduler store and the Sheet did not match, so the 24-hour count starts again. The Sheet is in charge; nothing ran twice because of this.');
+      h.meta = restart(); return h;
+    }
+    h.meta = { mode: 'compare', clean: (Number(meta.clean) || 0) + 1, since: meta.since || new Date(nowMs).toISOString() };
+    if (h.meta.clean < SCHED_STORE_CLEAN_N || nowMs - Date.parse(h.meta.since) < SCHED_STORE_CLEAN_MS) return h;
+    h.meta = { mode: 'on', clean: h.meta.clean, since: h.meta.since, on_at: new Date(nowMs).toISOString() };
+    h.sheetRuns = false;
+  } else h.meta = meta;
+  h.on = true; h.error = '';
+  const newer = !blank && !sheet.error && schedStateNewer(sheet.state, mem.state);
+  h.sheetRuns = h.sheetRuns && newer;
+  h.state = blank || sheet.error ? mem.state : schedCombine(mem.state, sheet.state);
+  if (newer) await schedStoreReport(env, h.state, 'caught_up', 'The Sheet copy of the scheduler state was newer than the store (normal after a store outage), so the store took it over.');
+  return h;
+}
+// May the Sheet method take over from a store that cannot be used? Only when the copy has been still for SCHED_TAKEOVER_MS, seen twice. -> { rows, state } | null
+async function schedTakeover(env, rows, nowMs, sleep) {
+  const still = (r) => { const p = schedParseState(schedCell(r, SCHED_STATE_KEY)); return !p.error && nowMs - (Date.parse(p.state.last_tick || '') || 0) >= SCHED_TAKEOVER_MS ? p.state : null; };
+  if (!still(rows)) return null;
+  await sleep(SCHED_TAKEOVER_LOOK_MS);
+  const again = await schedReadConfigRows(env, true), state = still(again);
+  if (!state) return null;
+  delete state.in_store;
+  return { rows: again, state };
+}
+// Save the state. -> { landed, parsed, rows }. parsed = what is stored now: ours, or the other caller's when we lost.
+// o.copy === false: skip the Sheet copy (the next call of this tick writes it). o.seq: the number that came with the state being changed (schedReload). It is
+// passed along, never shared through h, because a timed-out job and its caller can both be saving at the same time.
+async function schedSave(env, h, state, rows, sleep, delayMs, o) {
+  const seq = o && o.seq !== undefined ? o.seq : h.seq, result = !!(o && o.result);
+  state.rev = (Number(state.rev) || 0) + 1;
+  if (h.on) {
+    state.in_store = true;
+    const text = JSON.stringify(state);
+    if (text.length > 40000) throw new Error('Scheduler_State grew past 40000 chars (' + text.length + ') - refusing to write');
+    let r = null, failed = null;
+    for (let a = 0; a < (result ? 3 : 1) && !r; a++) {   // a result is worth three tries: the job has already run
+      if (a) await sleep(1000 * a);
+      try { r = await schedStoreCall(env, { text, expect: seq, meta: h.meta }); }
+      catch (e) {
+        failed = e;
+        try { const now = await schedStoreCall(env); r = now.text === text ? { seq: now.seq } : (now.seq !== seq ? { conflict: true, seq: now.seq, text: now.text } : null); }   // it may have landed although the answer was lost
+        catch (e2) { r = null; }   // silent-ok: reported just below as unreachable
+      }
+    }
+    if (r && r.conflict) return { landed: false, parsed: schedParseState(r.text), rows };
+    if (r) {
+      h.seq = r.seq;
+      if (!o || o.copy !== false) {
+        try { await schedWriteState(env, state, rows); }
+        catch (e) {
+          // A claim without its copy must not start a job: if the store then failed, the Sheet method would not know about it. Same outcome as before the store.
+          if (!result) {
+            // The job will not start, so the claim and the try it counted are taken back (three tries a day is all a daily job gets).
+            if (o && o.undo) {
+              const back = Object.assign(JSON.parse(o.undo), { rev: state.rev + 1, in_store: true, said: state.said });
+              try { const u = await schedStoreCall(env, { text: JSON.stringify(back), expect: r.seq, meta: h.meta }); if (!u.conflict) h.seq = u.seq; }
+              catch (e2) { console.error('scheduler store: a claim could not be taken back (it expires by itself):', schedErrText(e2)); }
+            }
+            throw new Error('the Sheet copy of the claim could not be written: ' + schedErrText(e));
+          }
+          await schedStoreReport(env, state, 'copy', 'The Sheet copy of a finished job could not be written (' + schedErrText(e) + '). The store has it; the next call writes the copy again.');
+        }
+      }
+      return { landed: true, parsed: { state }, rows };
+    }
+    await schedStoreFault(env, state, failed);
+    if (result) rows = await schedReadConfigRows(env, true);   // the RESULT of a run that did happen: keep it in the Sheet, the store merges it when it is back
+    else if (!h.sheetRuns) {
+      const again = await schedTakeover(env, rows, Date.parse(state.last_tick || '') || Date.now(), sleep);
+      if (!again) return { landed: false, unreachable: true, parsed: { state }, rows };   // a claim or heartbeat: do not start anything on a guess
+      rows = again.rows;
+    }
+    h.on = false; h.usable = false;
+  }
+  delete state.in_store;
+  const w = await schedWriteVerified(env, state, rows, sleep, delayMs);
+  if (h.usable && w.landed) {
+    // Compare mode. If someone else wrote the store since we looked, leave theirs alone: the next call sees the difference and starts the count again.
+    try { const r = await schedStoreCall(env, { text: w.text, expect: seq, meta: h.meta }); if (!r.conflict) h.seq = r.seq; }
+    catch (e) { await schedStoreFault(env, state, e); h.usable = false; }
+  }
+  return w;
+}
+// The current state, for a change after the job. fresh = also read the Config tab (needed to write the copy, or to see a new AI pause).
+async function schedReload(env, h, rows, fresh) {
+  let seq = h.seq, rec = null, r = null;
+  if (h.bound) {   // asked again even if it was down when the job started
+    try { rec = await schedStoreCall(env); }
+    catch (e) { await schedStoreFault(env, h.state, e); h.on = false; h.usable = false; }
+  }
+  if (rec) {
+    seq = rec.seq;
+    // The store can take charge, or come back, while a long job is running: from then on its record is the complete one.
+    if (!h.on && rec.meta && rec.meta.mode === 'on') { h.on = true; h.usable = true; h.meta = rec.meta; fresh = true; }
+    if (h.on) {
+      const p = schedParseState(rec.text);
+      if (!p.error && rec.text) {
+        if (!fresh) return { rows, state: p.state, seq };
+        r = await schedReadConfigRows(env, true);   // the copy is about to be rewritten: first take in anything only it has (a result saved there while the store was down)
+        const q = schedParseState(schedCell(r, SCHED_STATE_KEY));
+        return { rows: r, state: q.error || !schedCell(r, SCHED_STATE_KEY).trim() ? p.state : schedCombine(p.state, q.state), seq, fresh: true };
+      }
+      await schedStoreReport(env, h.state, 'corrupt', 'The scheduler store held a record that cannot be read; this run went back to the Sheet copy. ' + (p.error || 'It was empty.'), 'P1');
+      h.on = false; h.usable = false;
+    }
+  }
+  r = await schedReadConfigRows(env, true);
+  const p = schedParseState(schedCell(r, SCHED_STATE_KEY));
+  return { rows: r, state: p.state, error: p.error, seq };
 }
 
 // ── Eastern wall-clock helpers (DST-correct via Intl, like etHour/nyOffsetMinutes) ─────────────────
@@ -27644,14 +27980,17 @@ async function schedRunNext(env, ctx, opts) {
   if (opts.force && !force) return { status: 400, body: Object.assign({}, base, { ok: false, error: 'force requires exactly one job in "only"' }) };
 
   let rows, parsed;
-  try { rows = await schedReadConfigRows(env, true); parsed = schedParseState(schedCell(rows, SCHED_STATE_KEY)); }
+  try { rows = opts.rows || await schedReadConfigRows(env, true); parsed = schedParseState(schedCell(rows, SCHED_STATE_KEY)); }
   catch (e) { return await infraFail('could not read Config (scheduler state): ' + schedErrText(e)); }
-  if (opts.recheckToken && !schedTokenOk(schedCell(rows, SCHED_TOKEN_KEY), opts.recheckToken, 'POST', '/cron/run')) {
-    if (typeof __cfgDrop === 'function') __cfgDrop();
-    return { status: 401, body: { ok: false, error: 'Unauthorized' } };
-  }
-  if (parsed.error) return await infraFail(parsed.error);
-  let st = parsed.state;
+  // Who is in charge of the state, the store or the Sheet (see "Scheduler state outside the Sheet"). A dry run writes nothing, so it only looks at the Sheet copy.
+  let h;
+  try { h = opts.dry ? { on: false, usable: false, state: parsed.state, error: parsed.error || '' } : await schedOpen(env, rows, nowMs(), sleep); }
+  catch (e) { return await infraFail('could not load the scheduler state: ' + schedErrText(e)); }
+  if (h.rows) rows = h.rows;
+  const standAside = () => ({ status: 200, body: Object.assign({}, base, { skipped: 'the scheduler store cannot be reached; nothing was started, the Sheet method takes over at the next tick' }) });
+  if (h.wait) return standAside();
+  if (h.error) return await infraFail(h.error);
+  let st = h.state;
   // The schedule in force: the map the caller just sent (the Apps Script JOBS table), else the last one remembered in state, else the defaults.
   const sentSchedule = opts.schedule !== undefined && opts.schedule !== null;
   const ov = schedApplyOverrides(baseJobs, sentSchedule ? opts.schedule : st.schedule);
@@ -27667,7 +28006,7 @@ async function schedRunNext(env, ctx, opts) {
   base.disabled = jobs.filter(j => j.disabled).map(j => j.name);
   const t = nowMs(), now = new Date(t), nowISO = now.toISOString();
   // First-ever tick (blank/absent Scheduler_State): seed daily/weekly jobs whose slot already passed today so nothing is re-sent.
-  const firstRun = !schedCell(rows, SCHED_STATE_KEY).trim();
+  const firstRun = !h.on && !schedCell(rows, SCHED_STATE_KEY).trim();   // a blank copy while the store is in charge is NOT a first run
   const seeded = firstRun ? schedSeedFirstRun(st, now, jobs) : [];
   if (firstRun && !opts.dry) { base.first_run = true; base.seeded = seeded; }
   const stamped = schedStampFirstSeen(st, now, jobs);   // Oct 20 2026: new / re-enabled jobs get a grace clock (persisted by the claim or heartbeat write below)
@@ -27696,7 +28035,9 @@ async function schedRunNext(env, ctx, opts) {
   if (!dueNow.length && !force) {
     st.last_tick = nowISO; st.claim_until = ''; st.claim_id = ''; st.claim_job = '';
     try {
-      const w = await schedWriteVerified(env, st, rows, sleep, 0);
+      const w = await schedSave(env, h, st, rows, sleep, 0);
+      if (w.unreachable) return standAside();
+      if (!w.landed && h.on) return { status: 200, body: Object.assign({}, base, { skipped: 'another caller wrote the scheduler state first' }) };
       if (!w.landed) return await infraFail('heartbeat write to Scheduler_State did not land (the cell does not hold what was written)');
     } catch (e) { return await infraFail('could not write Scheduler_State heartbeat: ' + schedErrText(e)); }
     return { status: 200, body: base };
@@ -27704,7 +28045,7 @@ async function schedRunNext(env, ctx, opts) {
   const job = jobs.find(j => j.name === (force ? only[0] : dueNow[0].name));
   const key = force ? 'forced' : dueNow[0].key;
   // Claim: write {claim_id, claim_until, job.last_start}, wait, re-read - only the caller whose claim_id is still there runs.
-  const myId = schedRand();
+  const myId = schedRand(), beforeClaim = JSON.stringify(st);
   st.last_tick = nowISO; st.claim_id = myId; st.claim_job = job.name; st.claim_until = new Date(t + SCHED_CLAIM_TTL_MS).toISOString();
   const prev = st.jobs[job.name] || {};
   st.jobs[job.name] = Object.assign({}, prev, { last_start: nowISO, last_status: 'running' });
@@ -27715,9 +28056,10 @@ async function schedRunNext(env, ctx, opts) {
     st.jobs[job.name].attempts = { key: dayKey, n: n0 + 1 };
   }
   try {
-    const w = await schedWriteVerified(env, st, rows, sleep, verifyDelay);
+    const w = await schedSave(env, h, st, rows, sleep, verifyDelay, { undo: beforeClaim });
+    if (w.unreachable) return standAside();
     if (w.parsed.error) return await infraFail(w.parsed.error);
-    if (!w.parsed.state.claim_id || w.parsed.state.claim_id !== myId) {
+    if ((h.on && !w.landed) || !w.parsed.state.claim_id || w.parsed.state.claim_id !== myId) {
       return { status: 200, body: Object.assign({}, base, { skipped: 'lost the claim race to another caller', claim_job: w.parsed.state.claim_job || null }) };
     }
   } catch (e) { return await infraFail('could not write the scheduler claim: ' + schedErrText(e)); }
@@ -27770,12 +28112,14 @@ async function schedRunNext(env, ctx, opts) {
     }
     // Record the outcome: fresh read-modify-write that preserves anyone else's claim, verified by re-read.
     let landed = false, stateErr = null, finalState = null, aiPausedFinal = aiPausedAt;
-    for (let attempt = 0; attempt < 2 && !landed; attempt++) {
+    for (let attempt = 0; attempt < (h.on ? 5 : 2) && !landed; attempt++) {
       try {
-        const r2 = await schedReadConfigRows(env, true);
-        const p2 = schedParseState(schedCell(r2, SCHED_STATE_KEY));
+        // The Sheet copy is needed now for a daily/weekly job, a failed, paused or forced run, or the last job of this tick; otherwise the next call writes it.
+        const othersDue = !force && dueNow.length > 1;
+        const copyNow = job.kind !== 'interval' || jobPaused || !jobOk || !othersDue;
+        const p2 = await schedReload(env, h, rows, copyNow);
         if (p2.error) { stateErr = p2.error; break; }
-        const cur = p2.state;
+        const cur = p2.state, r2 = p2.rows;
         const rec = Object.assign({}, cur.jobs[job.name] || {});
         delete rec.last_seeded; delete rec.seeded_at;   // a real run replaces the first-run seed marker
         aiPausedFinal = aiCreditPausedAtFromRows(r2);
@@ -27807,7 +28151,7 @@ async function schedRunNext(env, ctx, opts) {
         }
         cur.jobs[job.name] = rec;
         if (cur.claim_id === myId) { cur.claim_id = ''; cur.claim_until = ''; cur.claim_job = ''; }
-        const w2 = await schedWriteVerified(env, cur, r2, sleep, 0);
+        const w2 = await schedSave(env, h, cur, r2, sleep, 0, { copy: copyNow || !!p2.fresh, seq: p2.seq, result: true });
         landed = w2.landed; finalState = cur;
         if (!landed) stateErr = 'the end-of-run state write did not land (another writer overwrote Scheduler_State)';
       } catch (e) { stateErr = schedErrText(e); }
@@ -27836,15 +28180,17 @@ async function schedRunNext(env, ctx, opts) {
     // write re-reads fresh state so it cannot clobber anyone else's claim) and tell the caller whether more jobs are due.
     const others = dueNow.filter(d => d.name !== job.name).map(d => d.name);
     try {
-      const r3 = await schedReadConfigRows(env, true);
-      const p3 = schedParseState(schedCell(r3, SCHED_STATE_KEY));
-      if (p3.error) throw new Error(p3.error);
-      const cur = p3.state;
-      if (cur.claim_id === myId) {
+      let released = false;
+      for (let a = 0; a < 3 && !released; a++) {
+        const p3 = await schedReload(env, h, rows, true);
+        if (p3.error) throw new Error(p3.error);
+        const cur = p3.state;
+        if (cur.claim_id !== myId) { released = true; break; }
         cur.claim_id = ''; cur.claim_until = ''; cur.claim_job = '';
-        const w3 = await schedWriteVerified(env, cur, r3, sleep, 0);
-        if (!w3.landed) throw new Error('the claim release did not land (another writer overwrote Scheduler_State)');
+        released = (await schedSave(env, h, cur, p3.rows, sleep, 0, { seq: p3.seq, result: true })).landed;
+        if (!h.on) break;
       }
+      if (!released) throw new Error('the claim release did not land (another writer overwrote Scheduler_State)');
       tbody.claim_released = true;
       tbody.more = !force && others.length > 0;
       if (tbody.more) tbody.due = others;
@@ -27859,10 +28205,10 @@ async function schedRunNext(env, ctx, opts) {
   return { status: 200, body: done };
 }
 
-async function schedRunHandler(env, ctx, body, recheckToken) {
+async function schedRunHandler(env, ctx, body, rows) {
   body = body || {};
   const only = Array.isArray(body.only) ? body.only : (typeof body.only === 'string' && body.only ? [body.only] : []);
-  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule, recheckToken });
+  const r = await schedRunNext(env, ctx, { only, force: body.force === true, dry: body.dry === true || body.dry_run === true, schedule: body.schedule, rows });
   return json(r.body, r.status);
 }
 async function schedStatusHandler(env) {
@@ -30690,13 +31036,21 @@ async function agentWrite(env, body) {
 //   - Stage 'approved' or 'queued' (Brett approved it, or pinned / moved it to queued) — D-35, Dec 11 2026:
 //     ONLY the brief is saved; Status, Build_State, Stage and Pinned are not touched, so the nightly runner
 //     (which picks pinned / queued rows that have a brief) still picks it up. Such a row that already has a
-//     brief is refused (409) so a saved brief is never replaced behind Brett's back.
+//     brief is refused (409) so a saved brief is never replaced behind Brett's back. A "real" brief is
+//     50+ characters and does not start with "sha256:" (queue #619): a broken saved value (a file reference
+//     that never resolved, or a stub under 50 characters) counts as empty and is replaced, and the answer says
+//     replaced_broken so the Prepare agent can report it. A NEW brief that itself starts with "sha256:" is refused (400).
+//   - A row labelled Kind 'plan' is refused only while it waits for Brett (stage review); once he approves it
+//     (stage approved or queued) it gets its brief like any other row. Kind is never changed.
 //   - Everything else (review, building, pr_open, merged, live, done, blocked, snoozed, dropped) is refused (409).
 // It can never move a row to building or done, and never drop anything; those stay behind
 // /ops-queue-stage and the full admin secret. SAFE class: internal Ops_Build_Queue metadata only —
 // no money, PII, auth, or deploy. The write is read back; a write that did not stick is a 500 plus a failure row.
 const QUEUE_PREPARE_STAGES = ['approved', 'queued'];
 const QUEUE_BRIEF_MAX = 45000;
+const QUEUE_BRIEF_MIN = 50;
+// PURE - true when a saved Build_Brief is a real brief that must never be replaced (queue #619).
+function queueBriefIsReal(t) { t = String(t || '').trim(); return t.length >= QUEUE_BRIEF_MIN && !/^sha256:/i.test(t); }
 
 // PURE — what POST /ops-queue-prepare does to one row: { ok:true, fields, stage } or { ok:false, status, error }.
 function queuePreparePlan(row, brief, nowMs) {
@@ -30704,17 +31058,21 @@ function queuePreparePlan(row, brief, nowMs) {
   const text = String(brief || '');
   if (!text) return { ok: false, status: 400, error: 'brief required' };
   const st = String(row.Status || '');
-  // Queue v3 (C): a plan is waiting on Brett's OK, so no brief is written for it. A row with a Brief_Path is still prepared (the Prepare agent may use that path as its source).
-  if (String(row.Kind || '').trim().toLowerCase() === 'plan') return { ok: false, status: 409, error: 'this row is a plan waiting on Brett\'s OK: no brief is written for it' };
   const stage = queueStageOf(row, nowMs || Date.now());
+  // Queue v3 (C) + #619: a plan is waiting on Brett's OK only while it is still in review. Once he approves it (stage approved or queued) it gets a brief like any row; Kind is not changed. A row with a Brief_Path is still prepared (the Prepare agent may use that path as its source).
+  if (String(row.Kind || '').trim().toLowerCase() === 'plan' && !QUEUE_PREPARE_STAGES.includes(stage)) return { ok: false, status: 409, error: 'this row is a plan waiting on Brett\'s OK: no brief is written for it' };
   if (!QUEUE_PREPARE_STAGES.includes(stage)) {
     return { ok: false, status: 409, error: `item is '${st}' (stage '${stage}'), not greenlit, approved or queued — cannot prepare` };
   }
+  // #619: a brief that is only a file reference was never resolved; saving it would leave the row with no usable brief (#393 holds "sha256:PLACEHOLDER").
+  if (/^sha256:/i.test(text.trim())) return { ok: false, status: 400, error: 'the brief text did not resolve: it is a file reference, not the brief' };
   if (st === 'greenlit') return { ok: true, stage, fields: { Status: 'prepared', Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
-  if (String(row.Build_Brief || '').trim()) {
+  const saved = String(row.Build_Brief || '').trim();
+  if (queueBriefIsReal(saved)) {
     return { ok: false, status: 409, error: `item already has a saved brief (stage '${stage}') — not replaced; Brett can clear it first` };
   }
-  return { ok: true, stage, fields: { Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+  // A saved value under 50 characters or starting with "sha256:" is a broken brief: replaced, and reported.
+  return { ok: true, stage, replaced_broken: !!saved, fields: { Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
 }
 
 async function opsQueuePrepare(env, body) {
@@ -30740,7 +31098,7 @@ async function opsQueuePrepare(env, body) {
     await reportFailure(env, { system: 'hub', source: 'worker', where: 'queue_prepare_write_lost', ref: 'queue#' + id, severity: 'P1', message: 'Queue row #' + id + ' brief could not be confirmed as saved: ' + msg });
     return json({ ok: false, error: 'the brief could not be confirmed as saved (' + msg + '). Re-read the queue before trying again: a retry on a row that now has a brief is refused, so nothing is written twice.' }, 500);
   }
-  return json({ success: true, ok: true, id: String(id), stage: plan.stage, status: plan.fields.Status || String(row.Status || ''), brief_chars: plan.fields.Build_Brief.length });
+  return json({ success: true, ok: true, id: String(id), stage: plan.stage, status: plan.fields.Status || String(row.Status || ''), brief_chars: plan.fields.Build_Brief.length, replaced_broken: !!plan.replaced_broken });
 }
 
 // POST /ops-queue-status {id, status, note?} — the narrow per-item callback a Start-Build-fired
@@ -33971,6 +34329,9 @@ const SELFTEST_PROGRESS_KEY = 'selftest_progress';
 // The Notes on that row now name the slice count, summed check time and slowest three checks (queue #271).
 const SELFTEST_SLICE_MS = 30 * 1000;
 const SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;   // do not START the golden checks with less than this left in the slice
+// Dec 29 2026: Cloudflare allows 50 outside requests per call. A slice stops after this many Google calls (the golden checks and the final writes need the
+// rest) and the next call carries on. Time alone was not enough: when reads got faster, one slice ran all 36 checks, hit the limit, and every deploy read as RED.
+const SELFTEST_SLICE_CALLS = 20;
 async function selftestReadProgress(env, key) {
   key = key || SELFTEST_PROGRESS_KEY;   // queue #57: the deploy gate passes its own key; the daily run passes none and is unchanged
   const raw = schedCell(await schedReadConfigRows(env, true), key).trim();   // fresh read: sheetsRequest caches tab reads
@@ -33993,6 +34354,8 @@ async function selftestRunSlice(env, today, opts) {
   opts = opts || {};
   const now = opts.now || (() => Date.now());
   const t0 = now();
+  const calls = opts.calls || (() => (typeof __sheetsFetchCount === 'number' ? __sheetsFetchCount : 0)), calls0 = calls();
+  const room = () => calls() - calls0 < SELFTEST_SLICE_CALLS;
   const deadline = t0 + (opts.sliceMs != null ? opts.sliceMs : SELFTEST_SLICE_MS);
   const read = (opts.progress && opts.progress.read) || (() => selftestReadProgress(env));
   const write = (opts.progress && opts.progress.write) || ((p) => selftestWriteProgress(env, p));
@@ -34002,13 +34365,14 @@ async function selftestRunSlice(env, today, opts) {
   if (!prog || prog.date !== today) prog = { date: today, started: new Date(t0).toISOString(), endpoint: [], golden: null, complete: false };
   if (prog.complete) return { skipped: true, reason: `already finished today (${today})` };
   prog.slices = (Number(prog.slices) || 0) + 1;   // queue #271: a progress row from the previous version has no `slices`; it just starts counting here
-  while (prog.endpoint.length < checks.length && now() < deadline) prog.endpoint.push(await runOne(checks[prog.endpoint.length]));
+  const from = prog.endpoint.length;
+  while (prog.endpoint.length < checks.length && now() < deadline && (room() || prog.endpoint.length === from)) prog.endpoint.push(await runOne(checks[prog.endpoint.length]));
   if (prog.endpoint.length < checks.length) {
     await write(prog);
     return { ok: true, partial: true, progress: `${prog.endpoint.length}/${checks.length} endpoint checks done; the rest run on the next ticks` };
   }
   if (!prog.golden) {
-    if (deadline - now() < SELFTEST_GOLDEN_MARGIN_MS) {
+    if (deadline - now() < SELFTEST_GOLDEN_MARGIN_MS || (from < checks.length && calls() - calls0 > SELFTEST_SLICE_CALLS / 2)) {
       await write(prog);
       return { ok: true, partial: true, progress: 'all endpoint checks done; the golden checks run on the next tick' };
     }
@@ -34068,6 +34432,8 @@ async function selfTestDeployGate(env, url, body, hooks) {
   let diff = got.length ^ want.length;
   for (let i = 0; i < got.length && i < want.length; i++) diff |= got.charCodeAt(i) ^ want.charCodeAt(i);
   if (diff !== 0) return json({ error: 'Unauthorized' }, 401);
+  // Same spacing between Sheets reads as the daily self-test. Unspaced, each deploy spent a whole minute of the read allowance at once (62 reads, Dec 29) and locked vendors out.
+  env = __cronEnv(env);
   body = body || {};
   const runKey = String(body.run_key == null ? '' : body.run_key).trim();
   if (!/^[A-Za-z0-9_-]{1,40}$/.test(runKey)) return json({ error: 'run_key required (the GitHub run id)' }, 400);
@@ -36002,10 +36368,11 @@ function redactConfigForToken(obj, ctx) { // eslint-disable-line no-unused-vars
   }
   return out;
 }
-// Defense in depth for the READ-ONLY PRODUCTION token (HUB_PROD_RO_TOKEN): its GETs also reach
+// Defense in depth for the two narrow READ tokens: the READ-ONLY PRODUCTION token (HUB_PROD_RO_TOKEN) and, since queue #394,
+// the contacts-sync token (CONTACTS_SYNC_TOKEN). Their GETs also reach
 // every sheet-backed list (/vendors, /tenants, /owners, /owner-users, /hub-bootstrap, ...), whose
 // rows carry the plaintext login PIN. Deep-scrub those and any named Config secret from JSON
-// responses to that token only. Session, admin-secret and staging-test callers are unaffected.
+// responses to those tokens only. Session, admin-secret and staging-test callers are unaffected.
 function scrubSecretsDeep(node, depth) {
   if (depth > 12 || node == null) return node;
   if (Array.isArray(node)) return node.map(n => scrubSecretsDeep(n, depth + 1));
@@ -36023,7 +36390,10 @@ function scrubSecretsDeep(node, depth) {
 }
 async function scrubResponseForProdReadToken(request, env, res) {
   const tok = request.headers.get('X-Auth-Token') || '';
-  if (request.method !== 'GET' || !tok || !env.HUB_PROD_RO_TOKEN || tok !== env.HUB_PROD_RO_TOKEN || tok === env.WORKER_SECRET) return res;
+  // Queue #394: the contacts-sync token reads the same PIN-bearing lists (/tenants /owners /vendors ...), so it gets the same scrub. Both tokens are inert when unset.
+  const isRo = !!env.HUB_PROD_RO_TOKEN && tok === env.HUB_PROD_RO_TOKEN;
+  const isSync = !!env.CONTACTS_SYNC_TOKEN && tok === env.CONTACTS_SYNC_TOKEN;
+  if (request.method !== 'GET' || !tok || !(isRo || isSync) || tok === env.WORKER_SECRET) return res;
   if (!/json/i.test(res.headers.get('Content-Type') || '')) return res;
   try {
     const data = JSON.parse(await res.clone().text());
@@ -40665,7 +41035,13 @@ async function fetchTabs(env, tabs, opts) {
 async function hubBootstrap(env) {
   const [properties, units, tenants, vendors, workorders, invoices, owners, keys] =
     await fetchTabs(env, ['Properties','Units','Tenants','Vendors','Work_Orders','Invoices','Owners','Keys']);
-  return json({ properties: demoHide(properties), units: demoHide(units), tenants: demoHide(tenants), vendors, workorders: demoHide(workorders.filter(w => String(w.Addon_Status || '') !== 'Draft')), invoices, owners: demoHide(owners), keys });   // demo rows are managed on the Owners page (Demo prospects), not listed with real data
+  // Dec 30 2026: what is billed / left on each signed proposal, for the label next to the status. null (never []) = could not be read, and the page says so.
+  let proposal_billing = null;
+  try {
+    const [scopes, sigs, milestones, irs] = await fetchTabs(env, ['Scopes', 'Scope_Signatures', 'Payment_Milestones', 'Invoice_Review']);
+    proposal_billing = proposalBillingSummaryRows({ scopes, sigs, milestones, irs });
+  } catch (e) { await softFail(env, 'hubBootstrap:proposalBilling', e, { severity: 'P2', ref: '', source: 'read', context: 'the Hub could not read what is billed on signed proposals, so the billing labels are missing' }); }
+  return json({ proposal_billing, properties: demoHide(properties), units: demoHide(units), tenants: demoHide(tenants), vendors, workorders: demoHide(workorders.filter(w => String(w.Addon_Status || '') !== 'Draft')), invoices, owners: demoHide(owners), keys });   // demo rows are managed on the Owners page (Demo prospects), not listed with real data
 }
 
 // GET /twilio/message-status?sid=SM...,SM...  — admin-gated diagnostic. Message_Queue's
@@ -43270,6 +43646,7 @@ async function qbPayables(env, url) {
     // close. An id that doesn't come back (deleted/bad id) just falls through to the same
     // null/"unknown" treatment a failed single-entity GET used to produce for that one row —
     // it no longer takes the rest of the batch down with it either way.
+    let qbReadFailed = false;   // a batch QuickBooks did not answer: no proposal job is called paid on this run
     async function qbBatchById(entity, ids) {
       const map = new Map();
       const list = [...new Set(ids.filter(Boolean))];
@@ -43279,9 +43656,10 @@ async function qbPayables(env, url) {
         const q = encodeURIComponent(`select * from ${entity} where Id in (${idList}) maxresults 1000`);
         try {
           const r = await qbApi(env, `query?query=${q}&minorversion=73`, 'GET', null, token);
-          const found = (r && r.QueryResponse && r.QueryResponse[entity]) || [];
+          if (!r || !r.QueryResponse) throw new Error('QuickBooks did not answer the ' + entity + ' lookup: ' + String(qbFault(r) || 'no data').slice(0, 160));   // an error arrives as a Fault body, not an exception
+          const found = r.QueryResponse[entity] || [];
           for (const row of found) map.set(String(row.Id), row);
-        } catch (e) { await logAndCollectError(env, warnings, 'qb_payables_batch_fetch', '/qb/payables', `${entity} ids=${chunk.length}`, e); /* this chunk's ids still fall through to null/"unknown" below, but it is now reported */ }
+        } catch (e) { await logAndCollectError(env, warnings, 'qb_payables_batch_fetch', '/qb/payables', `${entity} ids=${chunk.length}`, e); qbReadFailed = true; /* this chunk's ids still fall through to null/"unknown" below, but it is now reported */ }
       }
       return map;
     }
@@ -43386,14 +43764,17 @@ async function qbPayables(env, url) {
     // real QuickBooks bill id — never an Invoice_Review row) — this page becomes the one real
     // list instead of two. Wrapped in its own try/catch: a failure here must never break the
     // Invoice_Review-based payables that already work.
+    let proposalJobs = [];   // null = could not be worked out: the payment sync then closes nothing that has a proposal
     try {
       const [sigRows, scopes] = await Promise.all([fetchTab(env, 'Scope_Signatures'), fetchTab(env, 'Scopes')]);
       // Payment_Milestones read ONCE (not per row). A milestone-billed scope (e.g. WO-1227 / Scope 8) keeps its deposit
       // invoice on milestone 1, with Scope_Signatures.QB_Invoice_ID blank -- fall back to it so the deposit row exists.
-      let allMilestones = [];
+      let allMilestones = [], milestonesRead = true;
       try { await paymentMilestonesTab(env); allMilestones = await fetchTab(env, 'Payment_Milestones'); }
-      catch (e) { await logAndCollectError(env, warnings, 'qb_payables_milestones_read', '/qb/payables', 'Payment_Milestones', e); }
+      catch (e) { milestonesRead = false; await logAndCollectError(env, warnings, 'qb_payables_milestones_read', '/qb/payables', 'Payment_Milestones', e); }
       const sigCandidates = [];
+      const sigPlans = [];   // one per signature, billed or not (an unbilled proposal keeps its job open): what the "is this job fully paid" verdict is worked out from
+      const irRows = rows.slice();
       for (const r of sigRows) {
         if (String(r.Active || '').toUpperCase() === 'FALSE') continue;
         const sc = scopes.find(x => x.ID === r.Scope_ID);
@@ -43403,19 +43784,29 @@ async function qbPayables(env, url) {
         if ((r.QB_Invoice_ID || '').trim()) {
           sigCandidates.push({ r, sc, phase: 'deposit', invId: (r.QB_Invoice_ID || '').trim(), billId: (r.QB_Bill_ID || '').trim(),
             custTotal: deposit, vendorCost: depositVendorAmt, skipReason: r.Bill_Skip_Reason || '' });
-        } else {
-          const dm = depositMilestoneForSignature(r, allMilestones);
-          if (dm) {
-            sigCandidates.push({ r, sc, phase: 'deposit', invId: (dm.QB_Invoice_ID || '').trim(), billId: (dm.QB_Bill_ID || '').trim(), milestoneId: dm.ID,
-              custTotal: +dm.Customer_Amount || deposit, vendorCost: +dm.Vendor_Amount || depositVendorAmt, skipReason: r.Bill_Skip_Reason || '' });
+        }
+        {
+          // Dec 30 2026: EVERY billed payment, not just the first. In-house work never has a vendor bill, so it says so instead of reading as a gap.
+          const pg = proposalInvoiceGroups(r, allMilestones);
+          const v0 = vendors.find(v => String(v.ID) === String(sc.Vendor_ID));
+          const inH = !!v0 && String(v0.In_House || '').toUpperCase() === 'TRUE';
+          if (pg.mode === 'milestones') for (const g of pg.groups) {
+            if (g.invId === (r.QB_Invoice_ID || '').trim()) continue;   // already added just above from the signature's own columns
+            sigCandidates.push({ r, sc, phase: g.phase, isFinal: g.isFinal, label: g.label, invId: g.invId, billId: g.billId, milestoneId: g.milestoneId,
+              custTotal: g.custTotal, vendorCost: g.vendorCost, skipReason: inH ? SCOPE_BILL_SKIP_INHOUSE : (g.phase === 'deposit' ? (r.Bill_Skip_Reason || '') : '') });
           }
         }
         if ((r.QB_Final_Invoice_ID || '').trim()) {
           sigCandidates.push({ r, sc, phase: 'final', invId: (r.QB_Final_Invoice_ID || '').trim(), billId: (r.QB_Final_Bill_ID || '').trim(),
             custTotal: +(subtotal - deposit).toFixed(2), vendorCost: +(vendorCostTotal - depositVendorAmt).toFixed(2),
-            skipReason: r.Final_Bill_Skip_Reason || '' });
+            skipReason: r.Final_Bill_Skip_Reason || '', isFinal: true });
         }
+        if (!milestonesRead) sigPlans.push({ r, sc, unreadable: true });
+        // The same proposals the label uses: the newest signature of a live proposal, unless its price already went out as a normal invoice.
+        else if (String(sc.Active || '').toUpperCase() !== 'FALSE' && !sigRows.some(x => x.Scope_ID === r.Scope_ID && String(x.Active || '').toUpperCase() !== 'FALSE' && (+x.ID || 0) > (+r.ID || 0))
+          && !proposalBilledElsewhere(proposalBillingState(r, allMilestones), sc, irs)) { const pg = proposalInvoiceGroups(r, allMilestones); sigPlans.push({ r, sc, fully_billed: pg.fully_billed, all_have_invoice: pg.all_have_invoice }); }
       }
+      const seenSigBill = new Set();
       if (sigCandidates.length) {
         const [sigInvById, sigBillById] = await Promise.all([
           qbBatchById('Invoice', sigCandidates.map(c => c.invId)),
@@ -43442,6 +43833,11 @@ async function qbPayables(env, url) {
           const customerPartial = isPartiallyPaid(customerBalance, qbInvTotal, custTotal);
           const vendorPartial = vendorBalance != null && vendorBalance > 0.005 && vendorTotal != null && vendorTotal > 0 && vendorBalance < (vendorTotal - 0.005);
 
+          c.part = { customer_paid: (q && Number(q.TotalAmt) > 0) ? customerPaid : null, vendor_paid: vendorTotal > 0 ? vendorPaid : null, vendor_due: !!c.billId || (!inHouse && c.vendorCost > 0) };
+          // Billed through Review Bills: the same QuickBooks invoice or bill is already a row above. Listing it twice is how a vendor gets paid twice.
+          if (irRows.some(x => (x.invoice_id && x.invoice_id === c.invId) || (c.billId && x.bill_id && x.bill_id === c.billId))) continue;
+          if (c.billId) { if (seenSigBill.has(c.billId)) continue; seenSigBill.add(c.billId); }   // one vendor bill covering two invoices is still one payment
+
           let state;
           // A bill that SHOULD exist and doesn't (a real gap — not in-house, not simply not-yet-
           // booked) must never fall into the same bucket as a genuinely nothing-owed job — that
@@ -43450,7 +43846,7 @@ async function qbPayables(env, url) {
           else if (!c.billId && c.milestoneId && !inHouse && c.vendorCost > 0 && c.sc.Vendor_ID) {
             // Milestone-billed deposit with a vendor cost but NO vendor bill and no recorded skip reason: that is a gap, not "nothing to pay".
             state = 'vendor bill missing';
-            warnings.push({ stage: 'vendor_bill_missing', ref: 'wo=' + c.sc.WO_ID + ' milestone=' + c.milestoneId, error: 'deposit milestone has a vendor cost ($' + c.vendorCost + ') but no vendor bill was created' });
+            warnings.push({ stage: 'vendor_bill_missing', ref: 'wo=' + c.sc.WO_ID + ' milestone=' + c.milestoneId, error: (c.phase === 'deposit' ? 'deposit' : 'proposal') + ' milestone has a vendor cost ($' + c.vendorCost + ') but no vendor bill was created' });
           }
           else if (inHouse || !c.billId)             state = 'nothing to pay';
           else if (vendorPaid)                        state = 'vendor paid';
@@ -43467,7 +43863,7 @@ async function qbPayables(env, url) {
           }
 
           rows.push({
-            ir_id: '', source: 'scope_signature', signature_id: c.r.ID, phase: c.phase, milestone_id: c.milestoneId || '',
+            ir_id: '', source: 'scope_signature', signature_id: c.r.ID, phase: c.phase, milestone_id: c.milestoneId || '', milestone_label: c.label || '', is_final: !!c.isFinal,
             wo_id: c.sc.WO_ID, vendor_id: c.sc.Vendor_ID || '', vendor_name: vendor ? qbVendorDisplayName(vendor) : '',
             terms: vendorTermLabel(vendor),
             invoice_id: c.invId, invoice_number: invNumber,
@@ -43479,7 +43875,12 @@ async function qbPayables(env, url) {
           });
         }
       }
-    } catch (e) { await logAndCollectError(env, warnings, 'qb_payables_signed_proposals', '/qb/payables', 'signed-proposal rows', e); /* additive only — never break the Invoice_Review-based rows above, but it is reported now */ }
+      for (const p of sigPlans) {
+        const parts = sigCandidates.filter(c => c.r === p.r).map(c => c.part || {});
+        proposalJobs.push({ wo_id: p.sc.WO_ID, signature_id: p.r.ID, fully_billed: !!p.fully_billed,
+          ...proposalPaidVerdict({ unreadable: p.unreadable, qb_read_failed: qbReadFailed, fully_billed: p.fully_billed, all_have_invoice: p.all_have_invoice, parts, others: irRows.filter(x => String(x.wo_id) === String(p.sc.WO_ID)) }) });
+      }
+    } catch (e) { proposalJobs = null; await logAndCollectError(env, warnings, 'qb_payables_signed_proposals', '/qb/payables', 'signed-proposal rows', e); /* additive only — never break the Invoice_Review-based rows above, but it is reported now */ }
 
     if (vendorPaidDateMissing.length) {
       await warnDateMissing('qb_payables_vendor_paid_date_missing', vendorPaidDateMissing.slice(0, 20).join(', '),
@@ -43496,6 +43897,7 @@ async function qbPayables(env, url) {
       owed_now: owed.length,
       owed_total: +owed.reduce((n, r) => n + (r.vendor_balance != null ? r.vendor_balance : r.vendor_cost), 0).toFixed(2),
       warnings,
+      proposal_jobs: proposalJobs,
       rows,
     });
   } catch (e) { return json({ ok: false, error: e.message }, 500); }
@@ -43656,6 +44058,9 @@ async function qbSyncPayments(env, body, opts) {
     let workorders = [];
     try { workorders = await fetchTab(env, 'Work_Orders'); } catch (e) { await logAndCollectError(env, syncErrors, 'qb_sync_read_work_orders', '/qb/sync-payments', 'Work_Orders (auto-close skipped)', e); }
 
+    // null = the proposals could not be read (already reported): no job is closed this run rather than closed on half the picture. The next run catches up.
+    const propJobs = data.proposal_jobs === undefined ? [] : data.proposal_jobs;
+    const onProposal = (woId) => propJobs === null || propJobs.some(p => String(p.wo_id) === String(woId));
     const woPaidDateSeen = new Map(); let woPaidDateColReady = false;
     const tl = clock();
     // The loop's own window: the rest of the slice, but never less than QB_SYNC_MIN_LOOP_MS after the loop starts (payables may have used the slice up).
@@ -43689,7 +44094,8 @@ async function qbSyncPayments(env, body, opts) {
       // it to a WO, so I can mark complete if the vendor did not, but this final will serve as the
       // vendor invoice" ask: the final vendor bill IS the completion signal now, exactly like every
       // other job's vendor bill already works — no separate Vendor Bill entry needed.
-      if (r.vendor_paid === true && r.wo_id && !(r.source === 'scope_signature' && r.phase !== 'final')) {
+      // Dec 30 2026 (Brett): a job on a signed proposal is Paid only when owner AND vendor are fully paid, so it is closed in its own pass after this loop.
+      if (r.vendor_paid === true && r.wo_id && r.source !== 'scope_signature' && !onProposal(r.wo_id)) {
         try {
           const wo = findWO(workorders, r.wo_id);
           const cur = wo ? String(wo.Status || '') : '';
@@ -43706,7 +44112,7 @@ async function qbSyncPayments(env, body, opts) {
       // Oct 19 2026 (vendor portal PAID tab): remember WHEN QuickBooks says the vendor was paid, on the work order itself, so the
       // vendor can sort/filter their paid jobs by payment date. Only ever moves forward (a later payment on the same job wins), is
       // read back after the write, and a failure is logged + returned -- it never blocks the Paid status change above.
-      if (r.vendor_paid === true && r.vendor_paid_date && r.wo_id && !(r.source === 'scope_signature' && r.phase !== 'final')) {
+      if (r.vendor_paid === true && r.vendor_paid_date && r.wo_id && !(r.source === 'scope_signature' && r.phase !== 'final' && r.is_final !== true)) {
         try {
           const wo = findWO(workorders, r.wo_id);
           const haveStr = [String((wo && wo.Vendor_Paid_Date) || ''), String(woPaidDateSeen.get(String(r.wo_id)) || '')].sort().pop();
@@ -43718,6 +44124,24 @@ async function qbSyncPayments(env, body, opts) {
         } catch (e) { await logAndCollectError(env, syncErrors, 'qb_sync_vendor_paid_date', '/qb/sync-payments', 'wo=' + r.wo_id + ' date=' + r.vendor_paid_date + ' (vendor portal PAID tab date not saved)', e); }
       }
       doneKeys.add(rk); rowsThisSlice++;
+    }
+    // Signed-proposal jobs. Fully paid on both sides -> Paid. Fully invoiced and the work is done but the status never moved (WO-1253 sat on Complete) -> Invoiced.
+    // Runs once the row loop has finished; safe to repeat, and only ever moves a job forward.
+    if (!stoppedEarly && workorders.length) for (const p of (propJobs || [])) {
+      try {
+        const wo = findWO(workorders, p.wo_id), cur = wo ? String(wo.Status || '') : '';
+        if (!wo || WO_DONE.includes(cur) || WOStatus.sets.DEAD.includes(cur)) continue;
+        // Every proposal on the job counts, and only a job whose work is done moves (one billed and paid 100% up front may still be running).
+        const all = propJobs.filter(x => String(x.wo_id) === String(p.wo_id));
+        if (!WOStatus.sets.DONE_THROUGH_PAID.includes(cur)) continue;
+        const to = all.every(x => x.paid) ? 'Paid' : (all.every(x => x.fully_billed) ? proposalInvoicedStatus(cur, false) : '');
+        if (!to || to === cur) continue;
+        await updateWOFields(env, p.wo_id, { Status: to });
+        wo.Status = to;
+        try { await logWOAudit(env, p.wo_id, 'system-qb', 'system', 'Status', cur, to, to === 'Paid' ? 'Signed proposal: every invoice paid by the owner and every vendor bill paid in QuickBooks' : 'Every payment on the signed proposal is invoiced'); }
+        catch (e2) { await logAndCollectError(env, syncErrors, 'qb_sync_wo_audit', '/qb/sync-payments', 'wo=' + p.wo_id + ' (status set to ' + to + ' but the audit row did not save)', e2); }
+        if (to === 'Paid') { closed++; closedWOs.push({ wo_id: p.wo_id, from: cur, vendor_ref: 'signed proposal' }); }
+      } catch (e) { await logAndCollectError(env, syncErrors, 'qb_sync_auto_close_wo', '/qb/sync-payments', 'wo=' + p.wo_id + ' (signed proposal)', e); }
     }
     timings.rows_ms = clock() - tl;
     rowsLeft = data.rows.filter(x => !doneKeys.has(qbSyncRowKey(x))).length;
@@ -48073,6 +48497,156 @@ function proposalBillingState(sig, milestonesAll) {
   ] };
 }
 
+// ── "Deposit invoiced" is not "Invoiced" (Dec 30 2026, Brett, WO-1310) ─────────────────────────────────
+// Billing a deposit used to stamp the work order 'Invoiced' while the job was still running: the owner, tenant and vendor pages
+// treated it as finished, the vendor's Complete was lost, and Review Bills offered "already handled, clear" before the final was billed.
+// Now the work status keeps moving and this summary says what is billed and what is left. ONE definition, used by the Hub's label,
+// filter and Review Bills card. Totals come from the payments themselves (an edited amount counts), not the signed subtotal.
+// PURE. A signed proposal nothing was billed on, whose whole price already went out as a normal invoice for the same job and vendor (sent through Review
+// Bills as "not part of a proposal", or before the Hub linked the two). It is settled: no label, no "bill it" button, and the job closes like any other.
+// A SMALLER invoice is extra work and leaves the proposal open.
+function proposalBilledElsewhere(state, scope, irs) {
+  if (!state.items.length || state.items.some(i => i.billed) || !(state.signed_total > 0)) return false;
+  return (irs || []).some(r => String(r.Active || '').toUpperCase() !== 'FALSE' && String(r.WO_ID) === String(scope.WO_ID) && String(r.Vendor_ID || '') === String(scope.Vendor_ID || '')
+    && String(r.QB_Invoice_ID || '').trim() && String(r.Proposal_Applied || '').toUpperCase() !== 'TRUE' && money2(+r.Customer_Total || 0) >= state.signed_total - 0.01);
+}
+// PURE. The vendor bill the Hub has on record for a payment's invoice when it is not on the payment itself (billed through Review Bills, or linked there by hand).
+function proposalReviewBillId(irs, invoiceId) {
+  const inv = String(invoiceId || '').trim();
+  const r = inv && (irs || []).find(x => String(x.Active || '').toUpperCase() !== 'FALSE' && String(x.QB_Invoice_ID || '').trim() === inv && String(x.QB_Bill_ID || '').trim());
+  return r ? String(r.QB_Bill_ID).trim() : '';
+}
+function proposalBillingSummaryRows(o) {
+  const out = [];
+  for (const scope of (o.scopes || [])) {
+    if (String(scope.Active || '').toUpperCase() === 'FALSE' || !scope.WO_ID) continue;
+    const sig = (o.sigs || []).filter(r => String(r.Scope_ID) === String(scope.ID) && String(r.Active || '').toUpperCase() !== 'FALSE')
+      .sort((a, b) => (+b.ID || 0) - (+a.ID || 0))[0];
+    if (!sig) continue;
+    const state = proposalBillingState(sig, o.milestones);
+    if (proposalBilledElsewhere(state, scope, o.irs)) continue;
+    const billed = state.items.filter(i => i.billed), open = state.items.filter(i => !i.billed);
+    const sum = (arr) => money2(arr.reduce((t, i) => t + i.customer_amount, 0));
+    out.push({
+      wo_id: String(scope.WO_ID), scope_id: String(scope.ID), signature_id: String(sig.ID), vendor_id: String(scope.Vendor_ID || ''), property_id: String(scope.Property_ID || ''), title: scope.Title || '', mode: state.mode,
+      stage: !billed.length ? 'none_billed' : (open.length ? 'part_billed' : 'all_billed'),
+      total: sum(state.items), billed_total: sum(billed), left: sum(open), vendor_cost_total: state.vendor_cost_total,
+      vendor_unbilled: money2(billed.reduce((t, i) => t + ((String(i.bill_id || '').trim() || proposalReviewBillId(o.irs, i.invoice_id)) ? 0 : i.vendor_payable), 0)),   // owner invoiced, vendor share not in QuickBooks
+      billed: billed.map(i => ({ label: i.label, amount: i.customer_amount, invoice: i.invoice_number || i.invoice_id })),
+      open: open.map(i => ({ label: i.label, amount: i.customer_amount })),
+    });
+  }
+  return out;
+}
+// GET /scope-proposal/billing-summary (admin only; carries vendor cost). A failed read is an error, never an empty list.
+async function scopeProposalBillingSummary(env) {
+  const [scopes, sigs, milestones, irs] = await fetchTabs(env, ['Scopes', 'Scope_Signatures', 'Payment_Milestones', 'Invoice_Review']);
+  return json({ ok: true, rows: proposalBillingSummaryRows({ scopes, sigs, milestones, irs }) });
+}
+// PURE. What the work order's status becomes once NOTHING is left to bill on its proposal ('' = leave it alone). A job billed 100% up front is
+// still running, so it only moves when the work is done or the payment just billed was the completion one.
+function proposalInvoicedStatus(woStatus, billedCompletion) {
+  const s = String(woStatus || '');
+  if (WOStatus.sets.INVOICED_OR_LATER.includes(s) || WOStatus.sets.CLOSED_FINAL.includes(s) || WOStatus.sets.DEAD.includes(s)) return '';
+  return (WOStatus.sets.DONE_THROUGH_PAID.includes(s) || billedCompletion) ? 'Invoiced' : '';
+}
+// The proposal's final billing also creates the vendor's bill in QuickBooks, so the invoice the vendor sent through the portal is settled by it and
+// must leave Review Bills (approving it there is how a job gets billed twice). Only when it is plainly the same bill: exactly one waiting bill from
+// this vendor on this job, for the amount the proposal pays him. Anything else stays in the queue and the caller is told why.
+async function proposalSettleVendorBill(env, o) {
+  const { woId, vendorId, vendorCostTotal, vendorBilled } = o;
+  if (!woId || !vendorId) return { settled: '', note: '' };
+  const mine = (await fetchTab(env, 'Vendor_Bills')).filter(b => String(b.WO_ID) === String(woId) && String(b.Vendor_ID) === String(vendorId)
+    && String(b.Active || '').toUpperCase() !== 'FALSE' && ['submitted', 'waiting_review'].includes(String(b.Status || '').toLowerCase()));
+  if (!mine.length) return { settled: '', note: '' };
+  const b = mine[0], total = money2(+b.Total || 0);
+  const stay = (why) => ({ settled: '', note: 'The vendor invoice on Review Bills was left there: ' + why + ' Check it before you clear it.' });
+  if (!vendorBilled) return stay('$' + money2(o.vendorUnbilled).toFixed(2) + ' of the vendor share has no bill in QuickBooks yet.');
+  if (mine.length > 1) return stay('there are ' + mine.length + ' waiting for this job.');
+  if (String(b.Pending_Info || '').toUpperCase() === 'TRUE') return stay('it is flagged as needing info.');
+  if (Math.abs(total - money2(vendorCostTotal)) > 0.01) return stay('it is for $' + total.toFixed(2) + ' but the proposal pays $' + money2(vendorCostTotal).toFixed(2) + '.');
+  await updateRowVerified(env, 'Vendor_Bills', b.ID, { Status: 'reviewed', Approved_By: 'Billed on the signed proposal', Reviewed_Date: new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }) });
+  return { settled: String(b.ID), note: '' };
+}
+// After a proposal's LAST payment is billed: the job becomes Invoiced and the vendor's waiting invoice leaves Review Bills. The QuickBooks invoice
+// already exists, so nothing here can fail the call: each problem is reported to the ledger AND returned as a warning.
+const PROPOSAL_ALL_INVOICED_NOTE = 'Every payment on the signed proposal is invoiced';
+async function proposalFullyBilledFollowUp(env, o) {
+  const { woId, woStatus, billedCompletion, warnings, where } = o;
+  // Read back what is billed now: another proposal on the same job may still have money left, and an EARLIER payment's vendor share may have no bill yet.
+  let mine = null, othersOpen = false;
+  try {
+    for (const tab of ['Scopes', 'Scope_Signatures', 'Payment_Milestones']) invalidateTabCache(tab);
+    const [scopes, sigs, milestones, irs] = await fetchTabs(env, ['Scopes', 'Scope_Signatures', 'Payment_Milestones', 'Invoice_Review']);
+    const rows = proposalBillingSummaryRows({ scopes, sigs, milestones, irs }).filter(r => r.wo_id === String(woId));
+    mine = rows.find(r => r.scope_id === String(o.scopeId)) || null;
+    othersOpen = rows.some(r => r.scope_id !== String(o.scopeId) && r.left > 0.005);
+    if (!mine) throw new Error('proposal ' + o.scopeId + ' was not found for ' + woId);
+  } catch (e) {
+    warnings.push('⚠ Billed, but the proposal could not be read back, so the work order status and the vendor invoice on Review Bills were left as they were.');
+    await softFail(env, where + ':readBack', e, { severity: 'P1', ref: String(woId), source: 'read', context: 'the proposal is billed but the work order status and the vendor invoice were not updated' });
+    return { vendor_bill_settled: '' };
+  }
+  if (mine.left > 0.005) return { vendor_bill_settled: '' };
+  o = { ...o, vendorBilled: mine.vendor_unbilled <= 0.005, vendorUnbilled: mine.vendor_unbilled };
+  try {
+    const st = othersOpen ? '' : proposalInvoicedStatus(woStatus, billedCompletion);
+    if (st) {
+      await updateWOFields(env, woId, { Status: st });
+      invalidateTabCache('Work_Orders');
+      const back = findWO(await fetchTab(env, 'Work_Orders'), woId);
+      if (!back || String(back.Status) !== st) throw new Error('status read back as "' + (back ? back.Status : 'no row') + '"');
+      await logWOAudit(env, woId, 'system', 'system', 'Status', String(woStatus || ''), st, PROPOSAL_ALL_INVOICED_NOTE);
+    }
+  } catch (e) {
+    warnings.push('⚠ Everything is billed, but the work order could not be marked Invoiced (' + String((e && e.message) || e).slice(0, 140) + '). Set it by hand on ' + woId + '.');
+    await softFail(env, where + ':woStatus', e, { severity: 'P1', ref: String(woId), source: 'write', context: 'the proposal is fully billed but the work order still shows its old status' });
+  }
+  try {
+    const r = await proposalSettleVendorBill(env, o);
+    if (r.note) warnings.push('⚠ ' + r.note);
+    return { vendor_bill_settled: r.settled };
+  } catch (e) {
+    warnings.push('⚠ Everything is billed, but the vendor invoice on Review Bills could not be cleared (' + String((e && e.message) || e).slice(0, 140) + '). Do not approve it there: this job is already billed.');
+    await softFail(env, where + ':vendorBill', e, { severity: 'P1', ref: String(woId), source: 'write', context: 'the vendor invoice still shows on Review Bills although the signed proposal billed the job' });
+    return { vendor_bill_settled: '' };
+  }
+}
+
+// PURE. A milestone-billed signature's payments as QuickBooks sees them: one group per invoice and vendor bill (several payments can share them). Who To Pay read only
+// the first milestone until Dec 30 2026, so no final vendor bill ever reached it (WO-1227, $556.61 open from Oct 28).
+//   phase: 'deposit' = the invoice carrying the first payment, 'final' = the last one once nothing is left to bill, 'interim' = anything between.
+function proposalInvoiceGroups(sig, milestones) {
+  const state = proposalBillingState(sig, milestones);
+  const billed = state.items.filter(i => String(i.invoice_id || '').trim());   // an invoice on file counts even if the payment's status cell was missed
+  const fully = state.items.length > 0 && state.items.every(i => i.billed);
+  // Keyed by invoice AND vendor bill: two upfront payments share one invoice but, when the vendor's share was billed later, each has its OWN bill. Keeping only
+  // the first would hide the other bill from Who To Pay and let the job close with it unpaid.
+  const byKey = new Map();
+  billed.forEach(i => { const k = String(i.invoice_id).trim() + '|' + String(i.bill_id || '').trim(); if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(i); });
+  const firstId = state.items.length ? state.items[0].id : '', lastId = billed.length ? billed[billed.length - 1].id : '';
+  const groups = [...byKey.values()].map((items) => {
+    const isFinal = fully && items.some(i => i.id === lastId);
+    return { invId: String(items[0].invoice_id).trim(), billId: String(items[0].bill_id || '').trim(), milestoneId: items[0].id, label: items.map(i => i.label).join(' + '),
+      custTotal: money2(items.reduce((t, i) => t + i.customer_amount, 0)), vendorCost: money2(items.reduce((t, i) => t + i.vendor_payable, 0)),
+      phase: items.some(i => i.id === firstId) ? 'deposit' : (isFinal ? 'final' : 'interim'), isFinal };
+  });
+  return { mode: state.mode, any_billed: billed.length > 0 || state.items.some(i => i.billed), fully_billed: fully, all_have_invoice: state.items.every(i => !i.billed || String(i.invoice_id || '').trim()), groups };
+}
+// PURE. Brett, Dec 30 2026: a proposal job is Paid only when every payment is invoiced, the owner has paid ALL of them and the vendor's bills are ALL
+// paid. Anything unknown is "not yet", never "paid". `parts` = [{ customer_paid, vendor_paid, vendor_due }] (one per invoice); `others` = Who To Pay
+// rows for other bills on the same job, which hold it back only when they are positively unpaid.
+function proposalPaidVerdict(o) {
+  if (o.unreadable) return { paid: false, why: 'the payment schedule could not be read' };
+  if (o.qb_read_failed) return { paid: false, why: 'QuickBooks could not be read in full' };   // a leftover id QuickBooks no longer has (WO-1246) is different: that read worked
+  if (!o.fully_billed) return { paid: false, why: 'part of the proposal is not invoiced yet' };
+  if (!o.all_have_invoice || !(o.parts || []).length) return { paid: false, why: 'a billed payment has no QuickBooks invoice on file' };
+  if (o.parts.some(p => p.customer_paid !== true)) return { paid: false, why: 'the owner has not paid every invoice' };
+  if (o.parts.some(p => p.vendor_due && p.vendor_paid !== true)) return { paid: false, why: 'a vendor bill is not paid' };
+  if ((o.others || []).some(r => r.customer_paid === false || r.vendor_paid === false || r.state === 'vendor bill missing')) return { paid: false, why: 'another bill on this job is not paid' };
+  return { paid: true, why: '' };
+}
+
 // Which signed proposals could this bill belong to? 'linked' = the proposal sits on the bill's own
 // work order (or the WO points at it). 'same_property_vendor' = a different WO, same property and the
 // same vendor (Fort Ave: the bill is on WO-1154, the proposal on WO-1180) — only offered while the
@@ -48455,12 +49029,12 @@ async function qbProposalCloseOut(env, o) {
     const note = '[' + ts + '] Final billing via Review Bills — invoice ' + (invoiceNumber || invoiceId) + ' for $' + money2(+o.netInvoice || 0).toFixed(2) +
       (p.credit_customer > 0 ? ' after $' + p.credit_customer.toFixed(2) + ' already invoiced (' + (p.customer_label || '').replace(/^Less: /, '') + ')' : '') + '; Scope #' + scopeId + ' closed.';
     const woIds = Array.from(new Set([String(ir.WO_ID || ''), String((applied.scope && applied.scope.WO_ID) || '')].filter(Boolean)));
-    await ensureColumns(env, 'Work_Orders', ['Customer_Charge']);
+    await ensureColumns(env, 'Work_Orders', ['Customer_Charge', 'Billing_Log']);
     const wosNow = await fetchTab(env, 'Work_Orders');
     for (const wid of woIds) {
       const w = findWO(wosNow, wid);
       if (!w) { warnings.push('Could not find work order ' + wid + ' to record the final billing on it.'); continue; }
-      const fields = { Notes: w.Notes ? (w.Notes + '\n' + note) : note };
+      const fields = { Billing_Log: w.Billing_Log ? (w.Billing_Log + '\n' + note) : note };   // Dec 30 2026: was Notes, which vendors, tenants and owners can read. Amounts never go there.
       if (wid === String((applied.scope && applied.scope.WO_ID) || ir.WO_ID)) fields.Customer_Charge = String(billedTotal);
       await updateWOFields(env, wid, fields);
     }

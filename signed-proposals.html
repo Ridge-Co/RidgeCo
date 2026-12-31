@@ -240,7 +240,7 @@ function load(){
       if(r.kind==='scope' && r.milestones && r.milestones.length){
         var msDone=r.milestones.filter(function(m){return m.status==='billed';}).length;
         var msAllDone=msDone===r.milestones.length;
-        html+='<div class="card"><div class="row">'
+        html+='<div class="card" id="sig-'+esc(r.id)+'"><div class="row">'
           +'<div><div class="name">'+esc(r.signer||'—')+'</div>'
           +'<div class="sub">'+esc(r.property||r.proposal_id)+' · '+esc(subLine)+'</div>'
           +'<div class="sub">Signed '+esc(r.signed_date||'')+'</div></div>'
@@ -255,7 +255,7 @@ function load(){
           // until cleared or deliberately overridden.
           var flagged=!!m.pending_info;
           html+='<label class="row" style="gap:8px;padding:6px 0;border-bottom:1px dotted var(--line);'+(billed?'opacity:.6':'')+'">'
-            +'<input type="checkbox"'+(billed?' disabled':(' onchange="toggleMilestone(\''+esc(r.id)+'\',\''+esc(m.id)+'\',this.checked)"'))+'>'
+            +'<input type="checkbox" data-ms="'+esc(m.id)+'"'+(billed?' disabled':(' onchange="toggleMilestone(\''+esc(r.id)+'\',\''+esc(m.id)+'\',this.checked)"'))+'>'
             +'<span style="flex:1">'+esc(m.label)+' <span class="muted">('+m.percent+'%'+(m.trigger==='upfront'?' · upfront':m.trigger==='completion'?' · completion':'')+')</span></span>'
             +'<span>'+money(m.customer_amount)+'</span>'
             +'<span class="chip '+(billed?'booked':(flagged?'gap':'signed'))+'" style="margin-left:2px">'+(billed?('billed'+(m.qb_invoice_number?(' #'+esc(m.qb_invoice_number)):'')):(flagged?'⏳ pending info':'pending'))+'</span>'
@@ -271,7 +271,7 @@ function load(){
         html+='</div>';
         return; // skip the legacy deposit/final rendering entirely for milestone rows
       }
-      html+='<div class="card"><div class="row">'
+      html+='<div class="card"'+(r.kind==='scope'?' id="sig-'+esc(r.id)+'"':'')+'><div class="row">'
         +'<div><div class="name">'+esc(r.signer||'—')+'</div>'
         +'<div class="sub">'+esc(r.property||r.proposal_id)+' · '+esc(subLine)+'</div>'
         +'<div class="sub">Signed '+esc(r.signed_date||'')+'</div></div>'
@@ -327,7 +327,20 @@ function load(){
       html+='</div>';
     });
     document.getElementById('list').innerHTML=html;
+    openFromLink();
   }).catch(function(e){document.getElementById('list').innerHTML='<div class="warn">'+esc(e.message)+'</div>';});
+}
+// signed-proposals.html?sig=<id>[&bill=open]: from the Hub's billing label and Review Bills (Dec 30 2026). Scrolls to that proposal and, with bill=open,
+// ticks what is not billed yet. It never bills: "Bill selected" still opens the preview. Runs once, so a reload after billing does not tick again.
+var linkOpened=false;
+function openFromLink(){
+  if(linkOpened)return; linkOpened=true;
+  var qs=new URLSearchParams(location.search), sig=qs.get('sig'); if(!sig)return;
+  var card=document.getElementById('sig-'+sig);
+  if(!card){toast('That proposal is not in this list');return;}
+  card.style.outline='3px solid var(--blue)'; card.scrollIntoView({block:'center'});
+  if(qs.get('bill')!=='open')return;
+  Array.prototype.forEach.call(card.querySelectorAll('input[data-ms]:not(:disabled)'),function(c){c.checked=true;toggleMilestone(sig,c.getAttribute('data-ms'),true);});
 }
 
 function bookPath(kind,phase){return kind==='scope' ? (phase==='final' ? '/scope-proposal/book-final' : '/scope-proposal/book') : '/proposal/book';}
@@ -346,7 +359,7 @@ function undoBook(id,kind,phase,el){
   var origText = el ? el.textContent : '';
   if(el){el.style.pointerEvents='none';el.style.opacity='.55';el.textContent='Undoing…';}
   api('POST',undoPath(kind,phase),{id:id}).then(function(r){
-    if(r&&r.ok){toast('Undone — invoice and bill deleted in QuickBooks');closeModal();load();}
+    if(r&&r.ok){toast((r.warnings&&r.warnings.length)?('⚠ '+r.warnings.join(' ')):'Undone — invoice and bill deleted in QuickBooks');closeModal();load();}
     else{toast('Could not undo: '+((r&&r.error)||'unknown error'));if(el){el.style.pointerEvents='';el.style.opacity='';el.textContent=origText;}}
   }).catch(function(e){toast('Error: '+e.message);if(el){el.style.pointerEvents='';el.style.opacity='';el.textContent=origText;}});
 }
@@ -539,6 +552,7 @@ function msStatusHtml(r,m){
   else if(ies==='no_email') s+=line('⚠ Invoice created, email NOT sent: no email address on the owner.'+resend,true);
   else if(ies.indexOf('failed')===0) s+=line('⚠ Invoice created, email NOT sent: '+esc(ies.replace(/^failed:\s*/,''))+resend,true);
   if(m.vendor_bill_status==='waits_for_deposit') s+=line('Vendor share waits for the deposit to be paid. <a href="#" onclick="previewVendorShare(\''+esc(r.id)+'\',\''+esc(m.id)+'\');return false;" style="color:var(--blue);font-weight:700;text-decoration:none">Bill vendor share</a>',false);
+  else if(Number(m.vendor_unbilled)>0) s+=line('⚠ The vendor\'s '+money(m.vendor_unbilled)+' has no QuickBooks bill on record. <a href="#" onclick="previewVendorShare(\''+esc(r.id)+'\',\''+esc(m.id)+'\');return false;" style="color:var(--blue);font-weight:700;text-decoration:none">Bill vendor share</a>',true);
   return s;
 }
 function milestonesOnSameInvoice(sigId,msId){

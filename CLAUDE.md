@@ -79,6 +79,14 @@ Stale docs are found weekly by `context/STALE_CONTEXT_SWEEP_v1.0.md` (report onl
 - Typical split: **plan in Cowork (conversational), implement in Claude Code (repo + tests).**
 - PAT-024 (verify before build) + PAT-025 (ask clarifying questions first) are mandatory.
 
+### How to change code (agent rules)
+- State your assumptions and open questions before coding; ask, or in an unattended run take the brief's default and list it in the PR.
+- Make the smallest change that meets the brief: no extra features, options or "while I'm here" refactors.
+- Touch only the lines the task needs: no reformatting, renaming or moving of code you were not asked to change.
+- Match the style already in the file you are editing.
+- Before coding, write down how you will prove it works (which test, which check); finish only when that check passes.
+- If the diff grows past what the row's size (S/M/L) suggests, stop and say why in the PR note.
+
 ## MANDATORY: pre-build design gate (Brett, Nov 3 2026)
 Before writing code for any feature, run `context/PRE_BUILD_GATE_v1.0.md`: tag the feature's shape, walk every matching item
 (plus the always-on standing parameters), pre-answer each from the file's default column, and ask Brett ONLY where the default is

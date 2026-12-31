@@ -48,8 +48,8 @@ const helpers = {
     Object.assign(r, f); return Object.assign({}, r);
   },
 };
-const CONSTS = ['OPS_QUEUE_COLS', 'QUEUE_STAGE_FAMILY', 'QUEUE_PREPARE_STAGES', 'QUEUE_BRIEF_MAX'];
-const FNS = ['isSnoozed', 'queueLegacyStage', 'queueStageOf', 'queuePreparePlan', 'opsQueuePrepare'];
+const CONSTS = ['OPS_QUEUE_COLS', 'QUEUE_STAGE_FAMILY', 'QUEUE_PREPARE_STAGES', 'QUEUE_BRIEF_MAX', 'QUEUE_BRIEF_MIN'];
+const FNS = ['isSnoozed', 'queueLegacyStage', 'queueStageOf', 'queueBriefIsReal', 'queuePreparePlan', 'opsQueuePrepare'];
 const code = CONSTS.map(grabConst).join('\n') + '\n' + FNS.map(grab).join('\n') + `
 const OPS_QUEUE_TAB = 'Ops_Build_Queue';
 return { OPS_QUEUE_COLS, QUEUE_BRIEF_MAX, ${FNS.join(', ')} };`;
@@ -96,11 +96,66 @@ for (const [label, extra, want] of [
 }
 
 // a queued/approved row that already has a brief is not overwritten
-reset([row({ Status: 'prepared', Stage: 'queued', Pinned: 'TRUE', Build_Brief: 'Brett wrote this' })]);
+// (#619: the fixture text is now a real 50+ character brief; a shorter saved value counts as broken and is replaced, see section 2b)
+const REAL = 'Brett wrote this brief by hand and it has enough text to be real.';
+reset([row({ Status: 'prepared', Stage: 'queued', Pinned: 'TRUE', Build_Brief: REAL })]);
 r = await prep({ id: '7', brief: BRIEF });
 eq(r.status, 409, 'queued row with a saved brief: 409');
-eq(S.rows[0].Build_Brief, 'Brett wrote this', 'saved brief not replaced');
+eq(S.rows[0].Build_Brief, REAL, 'saved brief not replaced');
 eq(S.writes, 0, 'nothing written');
+
+// ── 2b. queue #619: approved plans get briefs, broken saved briefs are replaced ─────────────
+// (a) an approved or queued Kind=plan row gets the brief; only Build_Brief changes, Kind stays
+for (const [label, extra] of [['approved', { Status: 'greenlit', Stage: 'approved' }], ['queued', { Status: 'prepared', Stage: 'queued' }]]) {
+  reset([row(Object.assign({ Kind: 'plan' }, extra))]);
+  const before = Object.assign({}, S.rows[0]);
+  r = await prep({ id: '7', brief: BRIEF });
+  eq(r.status, 200, 'plan row at ' + label + ': 200');
+  eq(S.rows[0].Build_Brief, BRIEF, 'plan row at ' + label + ': brief saved');
+  eq(S.rows[0].Kind, 'plan', 'plan row at ' + label + ': Kind stays plan');
+  for (const k of ['Stage', 'Pinned', 'Build_State']) eq(S.rows[0][k], before[k], 'plan row at ' + label + ': ' + k + ' unchanged');
+  eq(r.body.replaced_broken, false, 'plan row at ' + label + ': nothing broken was replaced');
+}
+// (b) a plan still in review is refused, with the plan wording, and nothing is written
+reset([row({ Kind: 'plan', Status: 'proposed', Stage: '' })]);
+r = await prep({ id: '7', brief: BRIEF });
+eq(r.status, 409, 'plan row in review: 409');
+ok(/plan/.test(r.body.error), 'plan row in review: plan wording kept');
+eq(S.writes, 0, 'plan row in review: nothing written');
+// (c) a saved "sha256:PLACEHOLDER" is replaced and reported
+reset([row({ Status: 'prepared', Stage: 'queued', Build_Brief: 'sha256:PLACEHOLDER' })]);
+r = await prep({ id: '7', brief: BRIEF });
+eq(r.status, 200, 'placeholder brief: replaced (200)');
+eq(S.rows[0].Build_Brief, BRIEF, 'placeholder brief: new text saved');
+eq(r.body.replaced_broken, true, 'placeholder brief: replaced_broken reported');
+// (d) a saved value under 50 characters is replaced; the same value at 60 characters is not
+reset([row({ Status: 'prepared', Stage: 'queued', Build_Brief: 'x'.repeat(30) })]);
+r = await prep({ id: '7', brief: BRIEF });
+eq(r.status, 200, '30-character saved brief: replaced');
+eq(r.body.replaced_broken, true, '30-character saved brief: reported');
+// (e) a real 60-character brief is never replaced (D-35)
+reset([row({ Status: 'prepared', Stage: 'queued', Build_Brief: 'y'.repeat(60) })]);
+r = await prep({ id: '7', brief: BRIEF });
+eq(r.status, 409, '60-character saved brief: refused');
+eq(S.rows[0].Build_Brief, 'y'.repeat(60), '60-character saved brief: untouched');
+eq(S.writes, 0, '60-character saved brief: nothing written');
+// 49 characters is broken, 50 is real
+eq(L.queueBriefIsReal('z'.repeat(49)), false, '49 characters is not a real brief');
+eq(L.queueBriefIsReal('z'.repeat(50)), true, '50 characters is a real brief');
+eq(L.queueBriefIsReal('sha256:' + 'a'.repeat(80)), false, 'a long file reference is not a real brief');
+eq(L.queueBriefIsReal('   '), false, 'blank is not a real brief');
+// (f) a NEW brief that is only a file reference is refused (400), on greenlit and on queued rows, nothing written
+for (const extra of [{ Status: 'greenlit' }, { Status: 'prepared', Stage: 'queued' }]) {
+  reset([row(extra)]);
+  r = await prep({ id: '7', brief: 'sha256:abc:/x' });
+  eq(r.status, 400, 'file-reference brief refused: 400 ' + JSON.stringify(extra));
+  ok(/did not resolve/.test(r.body.error), 'file-reference brief: plain message');
+  eq(S.writes, 0, 'file-reference brief: nothing written');
+}
+// short new briefs are still accepted (the other test files send 'b' and 'brief text')
+reset([row({})]);
+r = await prep({ id: '7', brief: 'b' });
+eq(r.status, 200, 'a short new brief is still accepted');
 
 // ── 3. every other stage is still refused, and nothing is written ─────────────────────────
 const refused = {

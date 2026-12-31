@@ -108,10 +108,11 @@ t('the number is kept apart from the read meter', storeCalls.every(c => c.endsWi
 // 9. scheduler token: remembered copy saves a read, but a removed token is refused at once and no job runs
 await snap(A); calls = [];
 const dry = await call(A, 'POST', '/cron/run', TOK, { dry: true, only: ['door_watchdog'], preflight: false }); t('scheduler tick works', dry.status === 200, dry);
-t('one Config read for a dry tick, not two', cfgReads() <= 1, calls);
+t('one Config read for a dry tick, not two', cfgReads() === 1, calls);
 cfg('Scheduler_Token', ''); const rev = await call(A, 'POST', '/cron/run', TOK, {});
 t('a token deleted in the Sheet is refused on the very next tick', rev.status === 401, rev);
 t('and nothing was claimed', !tabs.get('Config').some(r => r[0] === 'Scheduler_State' && String(r[1]).includes('claim')));
+skew += 11 * SEC; calls = []; for (let i = 0; i < 10; i++) await call(A, 'POST', '/cron/run', 'wrong-but-long-enough-to-be-checked', {}); t('ten bad scheduler calls cost one Sheet read at most', cfgReads() <= 1, cfgReads());
 cfg('Scheduler_Token', TOK); skew += 11 * SEC; t('the token works again when put back', (await call(A, 'POST', '/cron/run', TOK, { dry: true, preflight: false })).status === 200);
 cfg('Scheduler_Token', TOK + 'NEW'); skew += 11 * SEC; t('a new token typed in the Sheet works at once', (await call(A, 'POST', '/cron/run', TOK + 'NEW', { dry: true, preflight: false })).status === 200);
 

@@ -93,6 +93,7 @@ tab('Attachments', ['ID', 'WO_ID', 'File_Name', 'File_Type', 'Drive_URL', 'Activ
 tab('Invoices', ['ID', 'Status'], []);
 tab('Keys', ['ID', 'Property_ID'], []);
 tab('Owner_Users', ['ID', 'Owner_ID', 'First_Name', 'Last_Name', 'Phone', 'PIN', 'Active'], []);
+tab('PIN_Lockout', ['PIN', 'Fail_Count', 'Locked_Until'], []);   // queue #391: an unreadable lockout sheet now refuses sign-in, so the fake Sheets needs the tab the real sheet has
 tab('Vendors', ['ID', 'Name', 'Phone', 'PIN', 'Active'], [{ ID: '3', Name: 'Real Vendor', Phone: '+14105550177', PIN: 'VEN12345', Active: 'TRUE' }]);
 store.tabs.set('Config', [['TWILIO_ENABLED', 'TRUE'], ['admin_phone', '+14105550111'], ['SMS_TEST_MODE', 'FALSE']]);
 tab('Ops_Telemetry', ['ID', 'Timestamp', 'Source', 'Job_Type', 'Skill_Or_Endpoint', 'Success', 'Latency_ms', 'Notes', 'Model', 'Tokens_In', 'Tokens_Out', 'Cost_USD'], []);
