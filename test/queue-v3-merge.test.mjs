@@ -20,8 +20,8 @@ function grabConst(name) {
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); n++; };
 const CONSTS = ['OPS_QUEUE_COLS', 'QUEUE_STAGES', 'QUEUE_SHIPPED_STAGES', 'QUEUE_STAGE_FAMILY', 'QUEUE_STUCK_MS', 'QUEUE_KINDS', 'QUEUE_STAGE_FIELDS', 'QUEUE_STAGE_ADMIN_FIELDS',
-  'QUEUE_BLOCKED_ON', 'QUEUE_TOKEN_FROM', 'QUEUE_TOKEN_TO', 'QUEUE_PREPARE_STAGES', 'QUEUE_BRIEF_MAX', 'QUEUE_STAGE_LOG_MAX'];
-const FNS = ['queueBlockerIds', 'isSnoozed', 'snoozeUntilFromDays', 'cleanPrNumber', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queueLogAppend', 'queueResolveRisk', 'queueStagePlan', 'queuePreparePlan',
+  'QUEUE_BLOCKED_ON', 'QUEUE_TOKEN_FROM', 'QUEUE_TOKEN_TO', 'QUEUE_PREPARE_STAGES', 'QUEUE_BRIEF_MAX', 'QUEUE_BRIEF_MIN', 'QUEUE_STAGE_LOG_MAX'];
+const FNS = ['queueBlockerIds', 'isSnoozed', 'snoozeUntilFromDays', 'cleanPrNumber', 'queueLegacyStage', 'queueStageOf', 'queueStuckInfo', 'queueLogAppend', 'queueResolveRisk', 'queueStagePlan', 'queueBriefIsReal', 'queuePreparePlan',
   'validateScoutSubmitItems', 'buildScoutQueueRow', 'buildPrQueueRow', 'findQueuePrMatch', 'findQueueBriefPathMatch'];
 const L = new Function(CONSTS.map(grabConst).join('\n') + '\n' + FNS.map(grab).join('\n') + '\nreturn { ' + CONSTS.concat(FNS).join(', ') + ' };')();
 
@@ -147,8 +147,13 @@ ok(p.ok || p.noop, 'clearing a tap that is not there is harmless');
 {
   const base = { ID: '5', Status: 'greenlit', Title: 'x' };
   ok(L.queuePreparePlan(base, 'brief text', NOW).ok, 'an ordinary greenlit row can still be prepared');
-  let q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'plan' }), 'b', NOW);
-  ok(!q.ok && q.status === 409 && /plan/.test(q.error), 'a plan gets no brief written');
+  // queue #619: a plan is refused only while it waits for Brett (stage review); once approved or queued it is accepted
+  let q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'plan', Status: 'proposed' }), 'b', NOW);
+  ok(!q.ok && q.status === 409 && /plan/.test(q.error), 'a plan in review gets no brief written');
+  q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'plan', Stage: 'approved' }), 'b', NOW);
+  ok(q.ok, 'an approved plan gets its brief');
+  q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'plan', Status: 'prepared', Stage: 'queued' }), 'b', NOW);
+  ok(q.ok, 'a queued plan gets its brief');
   q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'brief', Brief_Path: 'repo: context/X.md' }), 'b', NOW);
   ok(q.ok, 'a brief row WITH a Brief_Path is still prepared (an approved backfilled brief needs a runnable Build_Brief)');
   q = L.queuePreparePlan(Object.assign({}, base, { Kind: 'brief' }), 'b', NOW);

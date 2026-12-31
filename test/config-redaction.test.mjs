@@ -87,6 +87,29 @@ ok(JSON.parse(await res.text())[0].PIN === '9999', 'no RO token configured ⇒ p
 res = await scrubResponseForProdReadToken(mk('ro-fake-token'), env, new Response('{not json', { headers: { 'Content-Type': 'application/json' } }));
 ok(res.status === 500, 'unparseable JSON to the RO token fails closed');
 
+// --- queue #394: the contacts-sync token gets the same scrub (GET only, only when CONTACTS_SYNC_TOKEN is set)
+const envSync = { HUB_PROD_RO_TOKEN: 'ro-fake-token', CONTACTS_SYNC_TOKEN: 'sync-fake-token', WORKER_SECRET: 'admin-fake-secret' };
+res = await scrubResponseForProdReadToken(mk('sync-fake-token'), envSync, jres([{ PIN: '9999', pin: '', Name: 'A', Email: 'a@x.test' }]));
+{ const b = JSON.parse(await res.text())[0]; ok(b.PIN === HID && b.pin === '' && b.Name === 'A' && b.Email === 'a@x.test' && res.status === 200, 'contacts-sync token GET: PIN scrubbed, blank stays blank, other fields untouched'); }
+res = await scrubResponseForProdReadToken(mk('sync-fake-token', 'POST'), envSync, jres([{ PIN: '9999' }]));
+ok(JSON.parse(await res.text())[0].PIN === '9999', 'contacts-sync token POST (augment) untouched');
+res = await scrubResponseForProdReadToken(mk('sync-fake-token'), env, jres([{ PIN: '9999' }]));
+ok(JSON.parse(await res.text())[0].PIN === '9999', 'CONTACTS_SYNC_TOKEN unset: that header value is untouched');
+res = await scrubResponseForProdReadToken(mk('sync-fake-token'), { CONTACTS_SYNC_TOKEN: '', WORKER_SECRET: 'admin-fake-secret' }, jres([{ PIN: '9999' }]));
+ok(JSON.parse(await res.text())[0].PIN === '9999', 'CONTACTS_SYNC_TOKEN blank: untouched');
+res = await scrubResponseForProdReadToken(mk(''), { CONTACTS_SYNC_TOKEN: '', HUB_PROD_RO_TOKEN: '' }, jres([{ PIN: '9999' }]));
+ok(JSON.parse(await res.text())[0].PIN === '9999', 'no header and blank tokens: untouched (a blank token never matches a blank header)');
+res = await scrubResponseForProdReadToken(mk('ro-fake-token'), envSync, jres([{ PIN: '9999' }]));
+ok(JSON.parse(await res.text())[0].PIN === HID, 'both tokens set: the read-only token is still scrubbed');
+res = await scrubResponseForProdReadToken(mk('admin-fake-secret'), envSync, jres([{ PIN: '9999' }]));
+ok(JSON.parse(await res.text())[0].PIN === '9999', 'both tokens set: the admin secret is untouched');
+res = await scrubResponseForProdReadToken(mk('sync-fake-token'), { CONTACTS_SYNC_TOKEN: 'admin-fake-secret', WORKER_SECRET: 'admin-fake-secret' }, jres([{ PIN: '9999' }]));
+ok(JSON.parse(await res.text())[0].PIN === '9999', 'a sync token equal to the admin secret is never scrubbed (admin wins)');
+res = await scrubResponseForProdReadToken(mk('sync-fake-token'), envSync, new Response('plain PIN 9999', { headers: { 'Content-Type': 'text/plain' } }));
+ok((await res.text()) === 'plain PIN 9999', 'contacts-sync token: non-JSON untouched');
+res = await scrubResponseForProdReadToken(mk('sync-fake-token'), envSync, new Response('{not json', { headers: { 'Content-Type': 'application/json' } }));
+ok(res.status === 500, 'unparseable JSON to the contacts-sync token fails closed');
+
 // --- source-level: route, handler, write guard, internal reads
 ok(/if \(path === '\/config'\)\s+return await getConfig\(env\);/.test(src), 'GET /config route -> getConfig');
 function grab(name) {

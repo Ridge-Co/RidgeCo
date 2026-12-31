@@ -13,7 +13,7 @@ function grab(name, isAsync) {
 }
 const make = new Function('stubs',
   'const { selftestDeliverDigest, selftestRecordResult, logTelemetry, SELFTEST_ENDPOINT_CHECKS } = stubs;\n' +
-  'const SELFTEST_SLICE_MS = 30 * 1000, SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;\n' +
+  'const SELFTEST_SLICE_MS = 30 * 1000, SELFTEST_GOLDEN_MARGIN_MS = 12 * 1000;\n' + /const SELFTEST_SLICE_CALLS = \d+;/.exec(src)[0] + '\n' +
   grab('schedErrText') + '\n' + grab('selftestAggregateResults') + '\n' + grab('selftestComposeDigest') + '\n' +
   grab('selftestTelemetryNotes') + '\n' + grab('selftestFinish', true) + '\n' + grab('selftestRunSlice', true) + '\n' +
   'return { selftestRunSlice, selftestFinish, selftestTelemetryNotes };');
@@ -164,5 +164,22 @@ function rig(over) {
   const g = rig(); let e; for (let k = 0; k < 4; k++) e = await g.tick({ finish: { deliver: false, trigger: 'deploy', record: false } });
   t('opts.finish deploy: no digest, no history row, Job_Type deploy_gate', g.log.delivered === 0 && g.log.recorded === 0 && g.log.telemetry.length === 1 && g.log.telemetry[0].Job_Type === 'deploy_gate' && e.ok === true);
 }
+// Dec 29 2026: Cloudflare allows 50 outside requests per call. Fast reads made one slice run every check, pass 50, and turn every deploy RED.
+for (const perCheck of [1, 2, 7]) {
+  let calls = 0; const used = [];
+  const checks = Array.from({ length: 36 }, (_, i) => ({ name: 'c' + i, path: '/c' + i })), r = rig();
+  const extra = { checks, now: () => 0, calls: () => calls, runOne: async (c) => { calls += perCheck; return { name: c.name, path: c.path, status: 200, ok: true, reason: 'r', latency_ms: 1 }; }, golden: async () => { calls += 9; return [{ name: 'g1', ok: true, reason: 'fine' }]; } };
+  let res, n = 0;
+  do { const was = calls; res = await r.tick(extra); used.push(calls - was); n++; } while (res.partial && n < 40);
+  t(`${perCheck} call(s) per check: finishes with every check run once`, res.total === 37 && res.passed === 37);
+  t(`${perCheck} call(s) per check: no slice passes 30 calls (${used.join(',')})`, Math.max(...used) <= 30);
+  t(`${perCheck} call(s) per check: done within 16 of the caller's 20 tries (${n})`, n <= 16);
+}
+{ // one very expensive check still makes progress: a slice always runs at least one
+  let calls = 0; const r = rig(); const extra = { now: () => 0, calls: () => calls, runOne: async (c) => { calls += 25; return { name: c.name, path: c.path, status: 200, ok: true, reason: 'r', latency_ms: 1 }; } };
+  let n = 0, res; do { res = await r.tick(extra); n++; } while (res.partial && n < 40);
+  t('a costly check never stalls the run', res.ok === true && !res.partial);
+}
+t('the deploy gate uses the paced reader', /env = __cronEnv\(env\);/.test(grab('selfTestDeployGate', true)));
 console.log(`selftest-slice: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

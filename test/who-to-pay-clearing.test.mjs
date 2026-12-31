@@ -107,7 +107,7 @@ ok(s.status === 'unknown' && s.count === 2, 'payments without a usable date -> u
 
 // ═════════════════ Part 2: qbPayables integration (fake QuickBooks) ═════════════════
 console.log('\nqbPayables — clearing integration — offline tests\n');
-const qbpSrc = ['function qbEscape(', 'async function qbFindLikelyUnlinkedPayment(', 'function depositMilestoneForSignature(', 'function firstMilestoneForSignature(', 'async function logAndCollectError(',
+const qbpSrc = ['function qbEscape(', 'async function qbFindLikelyUnlinkedPayment(', 'function depositMilestoneForSignature(', 'function firstMilestoneForSignature(', 'async function logAndCollectError(', 'function money2(', 'function scopeVendorPayableSchedule(', 'function proposalBillingState(', 'function proposalInvoiceGroups(', 'function proposalPaidVerdict(', 'function proposalBilledElsewhere(', 
   'function parseHolidayMap(', 'function nextBusinessDay(', 'function paymentClearDaysMap(', 'function classifyPaymentMethod(', 'function addBusinessDays(',
   'function summarizeInvoicePayments(', 'function money2(', 'function vendorBillPaymentIds(', 'function vendorBillPaidDate(', 'async function qbLoadInvoicePayments(', 'async function qbPayables(']
   .map(sg => { const isAsync = sg.startsWith('async '); const name = sg.replace('async ', '').replace('function ', '').replace('(', ''); return extractFn(name, isAsync); }).join('\n');
@@ -141,7 +141,7 @@ function build({ irs, invoices, payments, paymentMethods, config, throwOn, sig, 
     fetchConfig: async () => config || { US_HOLIDAYS: HOLS },
     etDateString: () => NOW,
     qbAccessToken: async () => 't', qbApi, qbVendorDisplayName: (v) => (v && v.Company) || 'Vendor', vendorTermLabel: () => 'Due on receipt', json: (b) => b,
-    scopeSigVendorBillAmount: (vc, dep, sub) => ({ amount: +(vc * dep / sub).toFixed(2) }), scopeSigSkipIsInHouse: () => false,
+    scopeSigVendorBillAmount: (vc, dep, sub) => ({ amount: +(vc * dep / sub).toFixed(2) }), scopeSigSkipIsInHouse: () => false, SCOPE_BILL_SKIP_INHOUSE: 'In-house vendor',
   };
   const names = Object.keys(stubs);
   const fn = new Function(...names, qbpSrc + '\nreturn qbPayables;')(...names.map(n => stubs[n]));

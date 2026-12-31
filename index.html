@@ -432,6 +432,7 @@ window.addEventListener('pageshow', function(e){
       <button class="btn secondary small" onclick="filterUnassignedWOs()" id="unassignedWOsBtn">🚫 Not Assigned</button>
       <button class="btn secondary small" onclick="fuOpenList()" id="fuListBtn" title="Tenant fix-checks: sent, answered, overdue">🔎 Fix-checks</button>
       <button class="btn secondary small" onclick="filterEstimatedWOs()" id="estimatedWOsBtn" title="Estimates waiting on my approve / push-to-proposal decision">📝 Estimated <span id="estimatedWOsCount" style="opacity:.7"></span></button>
+      <button class="btn secondary small" onclick="filterFinalToBill()" id="finalToBillBtn" style="display:none" title="The work is done but part of the signed proposal is not invoiced yet">Final to bill <span id="finalToBillCount"></span></button>
       <div style="margin-left:auto;display:flex;align-items:center;gap:6px;flex-shrink:0">
         <label style="margin:0;font-size:11px;color:var(--muted)">SORT</label>
         <select id="wo-sort" onchange="renderWOPage()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--radius);font-family:var(--font);font-size:11px">
@@ -507,6 +508,8 @@ window.addEventListener('pageshow', function(e){
             <option value="On Hold">On Hold</option><option value="Complete">Complete</option>
             <option value="Pending Invoice">Pending Invoice</option><option value="Invoiced">Invoiced</option>
             <option value="Paid">Paid</option><option value="Declined">Declined</option><option value="Cancelled">Cancelled</option>
+            <option value="__finaldue__">Work done, still money to bill</option>
+            <option value="__partbilled__">Deposit invoiced, final not billed</option>
             <option value="voided">Voided</option>
           </select></div>
         <div><label>OWNER</label>
@@ -2632,6 +2635,7 @@ function loadAll() {
       state[name] = Array.isArray(v) ? v : [];
       if (Array.isArray(v)) loaded++; else logError('Load '+name, 'Not array: '+JSON.stringify(v).substring(0,100));
     });
+    state.proposal_billing = Array.isArray(res.proposal_billing) ? res.proposal_billing : null;
     _loadAllFinish(loaded);
   }).catch(function(e) {
     // Nov 6 2026 (Brett): a plain phone network drop (weak signal, Chrome waking up, wifi/cell
@@ -2790,6 +2794,7 @@ function woCard(w) {
     '<div class="wo-desc">'+(w.Trade||'')+(w.Description?' · '+w.Description.substring(0,60):'')+(w.Owner_WO_Ref?' <span style="color:var(--muted);font-size:10px">[Ref: '+w.Owner_WO_Ref+']</span>':'')+(w.Turnover_Group_ID?' <span style="background:#e8f0fb;color:var(--accent);font-size:9px;padding:1px 5px;border-radius:3px;margin-left:4px">🔄 '+esc(w.Turnover_Group_ID)+' · '+esc(w.Turnover_Role||'')+'</span>':'')+'</div></div>' +
     '<div class="wo-right"><span class="badge '+sc+'">'+(w.Status||'New')+'</span>' +
     stageBadgeHTML(w) +
+    propBillBadgeHTML(w) +
     agingBadge +
     afterSkipBadgeHTML(w, false) +
     (hubDraftMarks(w).length ? '<span class="badge" title="An unfinished bill is saved on this job" style="background:#f6f1e3;border:1px solid var(--warn);color:#7a5b00;margin-left:4px">📝 draft bill</span>' : '') +
@@ -2862,6 +2867,65 @@ function filterUnassignedWOs() {
 
 // Approval-stage badge (FEATURE_LOG rule 200). Approved is calm; the three "needs a step" stages stand out.
 // Estimate_Revised means the vendor revised the estimate AFTER approval/proposal — needs Brett's review.
+// ── Signed proposals: what is billed and what is left (Dec 30 2026, Brett, WO-1310) ─────────────────────
+// Billing a deposit does not make a job Invoiced. The status stays on the real work and this label says what is left to bill.
+// Data: proposal_billing from /hub-bootstrap (or GET /scope-proposal/billing-summary). null = could not be read, which the page says.
+function propBillRows(woId) {
+  return safeArray(state.proposal_billing).filter(function(p) { return String(p.wo_id) === String(woId); });
+}
+// The one that matters for a job: money still to bill first, otherwise the newest.
+function propBillFor(woId) {
+  var rows = propBillRows(woId);
+  return rows.filter(function(p) { return p.left > 0.005; })[0] || rows[rows.length - 1] || null;
+}
+function propMoney(n) { return '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function propWorkDone(w) { return WOStatus.sets.DONE_THROUGH_PAID.indexOf(String((w && w.Status) || '')) > -1; }
+// '' | 'running' (part billed, work going on) | 'due' (work done, money left to bill)
+function propBillState(w) {
+  if (!w || w.Voided === 'TRUE' || w.Status === 'Paid' || WOStatus.sets.DEAD.indexOf(w.Status) > -1) return '';   // Paid = closed by hand or by the sync; never invite a second invoice
+  var p = propBillFor(w.ID);
+  if (!p || !(p.left > 0.005)) return '';
+  if (p.stage === 'none_billed') return propWorkDone(w) ? 'due' : '';
+  return propWorkDone(w) ? 'due' : 'running';
+}
+function propBillText(p) {
+  if (p.stage === 'none_billed') return 'Nothing invoiced yet, ' + propMoney(p.left) + ' to bill';
+  return safeArray(p.billed).map(function(b) { return b.label; }).join(' + ') + ' invoiced, ' + propMoney(p.left) + ' left to bill';
+}
+function propBillBadgeHTML(w) {
+  var st = propBillState(w); if (!st) return '';
+  var due = st === 'due';
+  return '<span class="badge" style="background:' + (due ? '#fdecea' : '#e8f0fb') + ';border:1px solid ' + (due ? 'var(--danger)' : 'var(--info)') + ';color:' + (due ? 'var(--danger)' : 'var(--info)') + ';margin-left:4px;font-size:12px;white-space:normal;text-transform:none">' + esc(propBillText(propBillFor(w.ID))) + '</span>';
+}
+function propBillAction(p) {
+  var open = safeArray(p.open);
+  return 'Bill the ' + (p.stage === 'none_billed' ? 'proposal' : open.length === 1 ? String(open[0].label || 'final').toLowerCase() : 'rest') + ' ' + propMoney(p.left);
+}
+function propBillUrl(p, tickOpen) { return 'signed-proposals.html?sig=' + encodeURIComponent(p.signature_id) + (tickOpen ? '&bill=open' : ''); }
+// Work order screen: one line plus the way to act on it.
+function propBillDetailHTML(w) {
+  if (state.proposal_billing === null) return '<tr><td style="color:var(--muted)">Proposal</td><td style="color:var(--danger)">Could not check what is billed on signed proposals. Reload the page.</td></tr>';
+  var p = propBillFor(w.ID); if (!p) return '';
+  var st = propBillState(w), lines = safeArray(p.billed).map(function(b) { return esc(b.label) + ' ' + propMoney(b.amount) + (b.invoice ? ' (invoice ' + esc(b.invoice) + ')' : ''); });
+  return '<tr><td style="color:var(--muted)">Proposal</td><td>' +
+    (p.left > 0.005 ? esc(propBillText(p)) : 'Fully invoiced') + (lines.length ? '<div style="color:var(--muted);font-size:13px">' + lines.join(', ') + '</div>' : '') +
+    '<div style="margin-top:6px"><a class="btn small' + (st === 'due' ? '' : ' secondary') + '" style="display:inline-flex;align-items:center;min-height:44px;text-decoration:none" target="_blank" rel="noopener" href="' + esc(propBillUrl(p, st === 'due')) + '">' + (st === 'due' ? esc(propBillAction(p)) : 'Open the proposal') + '</a></div></td></tr>';
+}
+function loadProposalBilling() {
+  return api('GET', '/scope-proposal/billing-summary').then(function(r) {
+    if (!r || r.ok !== true || !Array.isArray(r.rows)) throw new Error((r && r.error) || 'unexpected answer');
+    state.proposal_billing = r.rows; return r.rows;
+  }).catch(function(e) {
+    state.proposal_billing = null; logError('Signed proposal billing', (e && e.message) || 'Failed'); return null;
+  });
+}
+function filterFinalToBill() {
+  ['f-owner','f-property','f-unit','f-vendor','f-trade','f-priority','f-stage'].forEach(function(id){ var el=document.getElementById(id); if(el) el.value=''; });
+  var s = document.getElementById('wo-search'); if (s) s.value = '';
+  var f = document.getElementById('wo-filter'); if (f) f.value = '__finaldue__';
+  updateFilterBadge(); renderWOPage();
+}
+
 function stageBadgeHTML(w) {
   var st = w && w.Approval_Stage; if (!st) return '';
   var colors = { 'Estimated':['#fdf2e2','var(--warn)'], 'Proposed':['#e8f0fb','var(--accent)'], 'Pre-approved':['#f3ecfb','#6b3fa0'], 'Approved':['#e6f4ec','#1a8f4c'] };
@@ -2927,6 +2991,8 @@ function renderWOPage() {
   else {
     wos = wos.filter(function(w){ return w.Voided !== 'TRUE'; });
     if (filter === 'open') wos = wos.filter(function(w){ return OPEN.includes(w.Status); });
+    else if (filter === '__finaldue__') wos = wos.filter(function(w){ return propBillState(w) === 'due'; });
+    else if (filter === '__partbilled__') wos = wos.filter(function(w){ var p = propBillFor(w.ID); return !!propBillState(w) && !!p && p.stage === 'part_billed'; });
     else if (filter !== 'all') wos = wos.filter(function(w){ return w.Status===filter; });
   }
 
@@ -2943,6 +3009,13 @@ function renderWOPage() {
   if (stage === '__needs__') wos = wos.filter(function(w){ return !!w.Approval_Stage && w.Approval_Stage !== 'Approved'; });
   else if (stage) wos = wos.filter(function(w){ return (w.Approval_Stage||'') === stage; });
   try { var _ec = document.getElementById('estimatedWOsCount'); if (_ec) { var _n = safeArray(state.workorders).filter(function(w){ return w.Voided!=='TRUE' && w.Approval_Stage==='Estimated' && OPEN.includes(w.Status); }).length; _ec.textContent = _n ? '('+_n+')' : ''; } } catch(_) {}
+  // The button only shows when there is something to bill, or when it could not be checked.
+  var _fb = document.getElementById('finalToBillBtn');
+  if (_fb) {
+    var _due = safeArray(state.workorders).filter(function(w){ return propBillState(w) === 'due'; }).length, _unk = state.proposal_billing === null;
+    _fb.style.display = (_due || _unk) ? '' : 'none';
+    document.getElementById('finalToBillCount').textContent = _unk ? '(could not check)' : '(' + _due + ')';
+  }
   if (search) wos = wos.filter(function(w){
     var prop = state.properties.find(function(p){return p.ID===w.Property_ID;});
     var vendor = state.vendors.find(function(v){return v.ID===w.Vendor_ID;});
@@ -3100,6 +3173,7 @@ function openWODetail(woId) {
     esc(wo.Billing_Log) + '</div></div>' : '') +
     '<table class="data-table" style="margin-bottom:16px">' +
     '<tr><td style="color:var(--muted);width:120px">Status</td><td><span class="badge '+sc+'">'+(wo.Status||'New')+'</span>'+(wo.Status==='On Hold'&&wo.Hold_Reason?hubHoldBadge(wo.Hold_Reason):'')+'</td></tr>' +
+    propBillDetailHTML(wo) +
     '<tr><td style="color:var(--muted)">After photo</td><td>' + afterSkipBadgeHTML(wo, true) +
       '<label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer"><input type="checkbox" style="width:22px;height:22px;flex:none;margin:0"' + (woAfterSkipped(wo) ? ' checked' : '') + ' onchange="hubAfterSkipToggle(\'' + woId + '\',this)"><span>No after photo needed</span></label></td></tr>' +
     (wo.Turnover_Group_ID ? '<tr><td style="color:var(--muted)">Turnover</td><td>🔄 '+esc(wo.Turnover_Group_ID)+' · '+esc(wo.Turnover_Role||'')+(wo.Turnover_Release_Date?' · releases by '+esc(wo.Turnover_Release_Date):'')+'</td></tr>' : '') +
@@ -14006,6 +14080,9 @@ function loadInvoiceReview() {
     if (Array.isArray(r)) state.owners = r;
   }).catch(function() {}));
 
+  // Always fresh: a deposit or final billed on the proposals page a minute ago must change this page.
+  prep.push(loadProposalBilling());
+
   Promise.all(prep).then(function() {
     return api('GET', '/vendor-bills?status=submitted');
   }).then(function(bills) {
@@ -14465,7 +14542,11 @@ function renderIRCard(b, i) {
   // show the green "already handled" button on the plumber's unpaid bill, and one tap would
   // retire it. Only offer this when the WO has exactly one bill in the queue.
   var siblingBills = safeArray(_irBills).filter(function(x) { return String(x.WO_ID) === String(woId); }).length;
-  var alreadyHandled = SETTLED_WO_STATUSES.indexOf(woStatus) > -1 && siblingBills === 1;
+  // Dec 30 2026 (WO-1310): a job on a signed proposal is billed THERE. Only for the proposal's own vendor: another vendor's bill on the job bills here as always.
+  var propB = (!isStandalone && b.Vendor_ID) ? propBillRows(woId).filter(function(p) { return String(p.vendor_id) === String(b.Vendor_ID); }).sort(function(x, y) { return y.left - x.left; })[0] : null;
+  var propLeft = propB ? propB.left > 0.005 : false;
+  // "Already handled" must never show while part of the proposal is unbilled: clearing the bill then loses the final invoice.
+  var alreadyHandled = SETTLED_WO_STATUSES.indexOf(woStatus) > -1 && siblingBills === 1 && !propB && state.proposal_billing !== null;
   var handledHtml = '';
   if (SETTLED_WO_STATUSES.indexOf(woStatus) > -1 && siblingBills > 1) {
     handledHtml =
@@ -14485,6 +14566,8 @@ function renderIRCard(b, i) {
         '<button onclick="irClearFromQueue(' + i + ')" id="ir-clear-btn-' + i + '" style="background:var(--accent2);color:#fff;border:none;border-radius:6px;font-family:var(--font);font-size:12px;font-weight:bold;padding:9px 14px;cursor:pointer">✓ Already handled — clear from queue</button>' +
       '</div>';
   }
+
+  var propHtml = irProposalHtml(b, i, wo, propB, vendorTotal);
 
   // ── DEPOSIT ALREADY PAID? ─────────────────────────────────────
   // Sep 15 2026: a deposit approved via the Estimate panel (/wo/deposit-approve) is Hub-only
@@ -14583,9 +14666,9 @@ function renderIRCard(b, i) {
 
     // Header
     '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;gap:10px">' +
-      '<div class="ir-bulk-check-wrap" style="display:'+(_irBulkMode?'':'none')+';padding-top:2px">' +
+      ((propB || (wo && state.proposal_billing === null)) ? '' : '<div class="ir-bulk-check-wrap" style="display:'+(_irBulkMode?'':'none')+';padding-top:2px">' +
         '<input type="checkbox" class="ir-bulk-check" data-i="'+i+'" onchange="irUpdateBulkBar()">' +
-      '</div>' +
+      '</div>') +
       '<div style="flex:1">' +
         '<div style="color:var(--accent);font-weight:bold;font-size:.95rem">' + esc(vendorName) + '</div>' +
         '<div style="color:var(--muted);font-size:11px">' + esc(woId) + ' · ' + esc(addr) + '</div>' +
@@ -14600,6 +14683,7 @@ function renderIRCard(b, i) {
 
     // Already settled outside the Hub? Say so before anything else.
     handledHtml +
+    propHtml +
 
     // Vendor already has a deposit paid on this WO — say so before the number gets typed.
     depositHtml +
@@ -14631,7 +14715,10 @@ function renderIRCard(b, i) {
     // work-order detail renders, mounted under this card's own scope key — so you run the
     // queue top to bottom without leaving the page, and the two screens cannot show
     // different numbers because they are the same code.
+    // On a proposal job it is folded away, so there is one way to bill (Brett, Dec 30 2026). It is still there for extra work the proposal does not cover.
+    (propB ? '<details style="margin:4px 0 12px"><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center;font-size:13px;color:var(--info);text-decoration:underline">This bill is for extra work, not the proposal</summary>' : '') +
     invBuilderHtml('ir' + i, woId, wo || {}) +
+    (propB ? '</details>' : '') +
 
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">' +
       '<button onclick="irSkip('+i+')" title="Hides this card until the next refresh \u2014 the bill stays in the queue" style="background:var(--surface2);border:1px solid var(--border);color:var(--muted);border-radius:6px;font-family:var(--font);font-size:12px;padding:9px 14px;cursor:pointer">Hide for now</button>' +
@@ -15007,6 +15094,36 @@ function irBulkApprove() {
       if (btn) { btn.disabled = false; btn.textContent = '📤 Approve selected'; }
       if (statusEl) statusEl.innerHTML = '<div style="color:var(--danger);font-size:12px;margin-top:8px">Bulk approve failed: ' + esc(e.message || '?') + '</div>';
     });
+}
+
+// Review Bills card, signed-proposal part. `p` = the proposal on THIS job for THIS vendor (or null).
+function irProposalHtml(b, i, wo, p, vendorTotal) {
+  var box = function(danger, inner) { return '<div style="background:' + (danger ? '#fdf2e2' : '#e8f0fb') + ';border:1px solid ' + (danger ? 'var(--warn)' : 'var(--info)') + ';border-radius:6px;padding:12px;margin-bottom:12px;font-size:13px;line-height:1.55">' + inner + '</div>'; };
+  if (state.proposal_billing === null) return wo ? box(true, '<b>Could not check for a signed proposal.</b> Do not approve or clear this bill until this loads. <button type="button" class="btn small secondary" style="min-height:44px" onclick="loadInvoiceReview()">Retry</button>') : '';
+  if (!p) {
+    // A signed proposal left on a CANCELLED work order, same address and vendor (Fort Ave: bill on WO-1154, proposal on WO-1180). A live job's proposal is its own.
+    var propOrphaned = function(x) { var w = safeArray(state.workorders).find(function(y) { return String(y.ID) === String(x.wo_id); }); return !w || w.Voided === 'TRUE' || WOStatus.sets.DEAD.indexOf(w.Status) > -1; };
+    var near = wo ? safeArray(state.proposal_billing).filter(function(x) { return x.left > 0.005 && String(x.wo_id) !== String(wo.ID) && String(x.property_id) === String(wo.Property_ID) && String(x.vendor_id) === String(b.Vendor_ID || '-') && propOrphaned(x); })[0] : null;
+    if (!near) return '';
+    return box(false, '<b>There is a signed proposal for this address and vendor on ' + esc(near.wo_id) + ':</b> ' + esc(String(near.title || '').split('\n')[0].slice(0, 90)) + ', ' + propMoney(near.total) + ' (' + esc(propBillText(near)) + ').' +
+      '<div style="margin-top:6px">If this bill is for that job, charge the customer <b>' + propMoney(near.total) + '</b> below, then pick that proposal in the preview.</div>');
+  }
+  var billed = safeArray(p.billed).map(function(x) { return '<div>✓ ' + esc(x.label) + ' ' + propMoney(x.amount) + (x.invoice ? ', invoice ' + esc(x.invoice) : '') + '</div>'; }).join('');
+  var open = safeArray(p.open).map(function(x) { return '<div>• ' + esc(x.label) + ' ' + propMoney(x.amount) + ', not billed</div>'; }).join('');
+  var diff = Math.abs((Number(vendorTotal) || 0) - (Number(p.vendor_cost_total) || 0)) > 0.01
+    ? '<div style="color:var(--warn);margin-top:6px"><b>Check the amount:</b> this bill is ' + propMoney(vendorTotal) + ' but the proposal pays the vendor ' + propMoney(p.vendor_cost_total) + '.</div>' : '';
+  if (p.left > 0.005) return box(false, '<b>This job is on a signed proposal. Bill it there, not here.</b>' + billed + open + diff +
+    '<a class="btn" style="display:inline-flex;align-items:center;min-height:44px;margin-top:10px;text-decoration:none" target="_blank" rel="noopener" href="' + esc(propBillUrl(p, true)) + '">' + esc(propBillAction(p)) + '</a>' +
+    '<div style="color:var(--muted);margin-top:6px">Once it is billed there, this bill leaves the list by itself. Tap Refresh here to see it.</div>');
+  // The owner is invoiced but the vendor's share never reached QuickBooks (refused, or waiting for the deposit): clearing this bill would leave him unpaid.
+  var ven = safeArray(state.vendors).find(function(v) { return String(v.ID) === String(p.vendor_id); });
+  if (p.vendor_unbilled > 0.005 && !(ven && String(ven.In_House || '').toUpperCase() === 'TRUE')) return box(true, '<b>The owner is fully invoiced, but ' + propMoney(p.vendor_unbilled) + ' of the vendor\'s share has no QuickBooks bill on record.</b>' + billed + diff +
+    '<div style="margin-top:6px">Leave this bill here until his share is billed on the proposal.</div>' +
+    '<a class="btn" style="display:inline-flex;align-items:center;min-height:44px;margin-top:10px;text-decoration:none" target="_blank" rel="noopener" href="' + esc(propBillUrl(p, false)) + '">Open the proposal</a>');
+  return box(false, '<b>This job is fully invoiced on its signed proposal.</b>' + billed + diff +
+    '<div style="margin-top:6px">The vendor\'s share was billed with it, so there is nothing to approve here.</div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button type="button" onclick="irClearFromQueue(' + i + ')" id="ir-clear-btn-' + i + '" class="btn" style="min-height:44px">Clear from this list</button>' +
+    '<a class="btn secondary" style="display:inline-flex;align-items:center;min-height:44px;text-decoration:none" target="_blank" rel="noopener" href="' + esc(propBillUrl(p, false)) + '">Open the proposal</a></div>');
 }
 
 // Retire a bill that was settled outside the Hub — paid straight through QuickBooks, voided
@@ -15457,7 +15574,7 @@ function renderPayablesList() {
     // small badge says where this one actually came from, since "open WO" and "open bill in QB"
     // below both still work exactly the same either way.
     var sourceBadge = r.source === 'scope_signature'
-      ? ' <span style="color:var(--info);font-size:10px;font-weight:700">· via Signed Proposal' + (r.phase ? ' (' + esc(r.phase) + ')' : '') + '</span>'
+      ? ' <span style="color:var(--info);font-size:10px;font-weight:700">· via Signed Proposal' + ((r.milestone_label || r.phase) ? ' (' + esc(r.milestone_label || r.phase) + ')' : '') + '</span>'
       : '';
     var owe = r.vendor_balance != null ? r.vendor_balance : r.vendor_cost;
     // The vendor's own ref number (matches QuickBooks Pay Bills "REF NO"); when the vendor gave

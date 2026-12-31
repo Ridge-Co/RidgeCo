@@ -651,7 +651,7 @@ function doLogin() {
         } else {
           failCount++;
           updateDots();
-          showLoginMsg(data.error, 'error');
+          showLoginMsg(data.busy && data.error_es ? data.error + ' / ' + data.error_es : data.error, 'error');   // queue #391: 503 when the lockout check cannot run; the Worker sends both languages
         }
         return;
       }
