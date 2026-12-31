@@ -2,9 +2,9 @@
  "pr": "862",
  "head_ref": "fix/vendor-job-one-request",
  "base_ref": "main",
- "base_sha": "7542f8b2594f59a72a405efa37d078d746cfa244",
- "head_sha": "85ead4d82cd606ea4e7653c2989b69998fa5179b",
- "merge_base": "7542f8b2594f59a72a405efa37d078d746cfa244",
+ "base_sha": "bbce78b6736a671546b58dd234445a0c385b790c",
+ "head_sha": "c2423d8748a5e8d3e2b0277d3041054db0cee739",
+ "merge_base": "bbce78b6736a671546b58dd234445a0c385b790c",
  "files": [
   {
    "path": "context/notes/20261229-vendor-job-one-request.md",
@@ -120,24 +120,24 @@
      "qualified": "_hubWorkerCore.fetch",
      "kind": "method",
      "old_lines": [
-      222,
-      1532
+      225,
+      1536
      ],
      "new_lines": [
-      222,
-      1533
+      225,
+      1537
      ],
      "large": true,
      "windows": [
       {
        "side": "old",
-       "start": 750,
-       "end": 750
+       "start": 753,
+       "end": 753
       },
       {
        "side": "new",
-       "start": 751,
-       "end": 751
+       "start": 754,
+       "end": 754
       }
      ]
     },
@@ -146,38 +146,22 @@
      "kind": "function",
      "old_lines": null,
      "new_lines": [
-      19862,
-      19885
+      19983,
+      20006
      ]
     }
    ],
    "outside_functions": [
     {
      "side": "new",
-     "start": 39833,
-     "end": 39833
+     "start": 40203,
+     "end": 40203
     }
    ]
   }
  ],
  "conflicts_with_main": [],
  "trial_merges": [
-  {
-   "number": 860,
-   "head_sha": "b82dd8aba436caa3056c83562eb365f035f3c087",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 854,
-   "head_sha": "4e9f302c85ff352b19ca57fcc81fdf6a1799f4a3",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
   {
    "number": 842,
    "head_sha": "87455d17a18816543977623a323463b3ff8988eb",
@@ -187,29 +171,15 @@
    "caused_by_this_pr": []
   },
   {
-   "number": 837,
-   "head_sha": "7dec3e4b314674f9151bbd82604876e52eff0c9e",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
-   "number": 836,
-   "head_sha": "1ba805bfd3f977c781000b534e5a4410c00f0435",
-   "conflicted_files": [],
-   "conflicted_with_main": [],
-   "result": "clean",
-   "caused_by_this_pr": []
-  },
-  {
    "number": 835,
    "head_sha": "80e894ae66bfe04862452a4d628edfc1f5128476",
    "conflicted_files": [
+    "scripts/ui-check-baseline.json",
     "tenant-i18n.js",
     "vendor-i18n.js"
    ],
    "conflicted_with_main": [
+    "scripts/ui-check-baseline.json",
     "tenant-i18n.js",
     "vendor-i18n.js"
    ],
@@ -220,9 +190,11 @@
    "number": 834,
    "head_sha": "cfd09ed17920d79850d1b74edaa4e945188a6431",
    "conflicted_files": [
+    "test/vendor-invoice-v2-hub.test.mjs",
     "worker.js"
    ],
    "conflicted_with_main": [
+    "test/vendor-invoice-v2-hub.test.mjs",
     "worker.js"
    ],
    "result": "pre_existing",
@@ -231,15 +203,6 @@
    ]
   }
  ],
- "skipped_prs": [
-  {
-   "number": 863,
-   "reason": "base is staging, not main"
-  },
-  {
-   "number": 861,
-   "reason": "base is staging, not main"
-  }
- ],
- "built_at": "2026-12-29T20:39:03.567Z"
+ "skipped_prs": [],
+ "built_at": "2026-12-31T12:29:53.508Z"
 }
