@@ -30946,17 +30946,21 @@ function queuePreparePlan(row, brief, nowMs) {
   const text = String(brief || '');
   if (!text) return { ok: false, status: 400, error: 'brief required' };
   const st = String(row.Status || '');
-  // Queue v3 (C): a plan is waiting on Brett's OK, so no brief is written for it. A row with a Brief_Path is still prepared (the Prepare agent may use that path as its source).
-  if (String(row.Kind || '').trim().toLowerCase() === 'plan') return { ok: false, status: 409, error: 'this row is a plan waiting on Brett\'s OK: no brief is written for it' };
   const stage = queueStageOf(row, nowMs || Date.now());
+  // Queue v3 (C) + #619: a plan is waiting on Brett's OK only while it is still in review. Once he approves it (stage approved or queued) it gets a brief like any row; Kind is not changed. A row with a Brief_Path is still prepared (the Prepare agent may use that path as its source).
+  if (String(row.Kind || '').trim().toLowerCase() === 'plan' && !QUEUE_PREPARE_STAGES.includes(stage)) return { ok: false, status: 409, error: 'this row is a plan waiting on Brett\'s OK: no brief is written for it' };
   if (!QUEUE_PREPARE_STAGES.includes(stage)) {
     return { ok: false, status: 409, error: `item is '${st}' (stage '${stage}'), not greenlit, approved or queued — cannot prepare` };
   }
+  // #619: a brief that is only a file reference was never resolved; saving it would leave the row with no usable brief (#393 holds "sha256:PLACEHOLDER").
+  if (/^sha256:/i.test(text.trim())) return { ok: false, status: 400, error: 'the brief text did not resolve: it is a file reference, not the brief' };
   if (st === 'greenlit') return { ok: true, stage, fields: { Status: 'prepared', Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
-  if (String(row.Build_Brief || '').trim()) {
+  const saved = String(row.Build_Brief || '').trim();
+  if (queueBriefIsReal(saved)) {
     return { ok: false, status: 409, error: `item already has a saved brief (stage '${stage}') — not replaced; Brett can clear it first` };
   }
-  return { ok: true, stage, fields: { Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
+  // A saved value under 50 characters or starting with "sha256:" is a broken brief: replaced, and reported.
+  return { ok: true, stage, replaced_broken: !!saved, fields: { Build_Brief: text.slice(0, QUEUE_BRIEF_MAX) } };
 }
 
 async function opsQueuePrepare(env, body) {
