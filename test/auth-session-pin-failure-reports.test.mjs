@@ -12,7 +12,9 @@ const sev = (where, s, v = 'e') => new RegExp("softFail\\(env, '" + where + "', 
 
 console.log('PIN lockout');
 has(sev('checkPinLockout', 'P0'), 'unreadable lockout sheet reported P0');
-has(/softFail\(env, 'checkPinLockout'[^\n]*return \{ locked: false, fail_count: 0 \}/, 'sign-in behaviour unchanged (still lets the attempt through)');
+// Queue #391 tightened this on purpose (Brett's First_Step): an unreadable lockout sheet no longer lets the attempt through. It returns unavailable:true and pinLookup answers 503.
+has(/softFail\(env, 'checkPinLockout'[^\n]*return \{ locked: false, fail_count: 0, unavailable: true \}/, 'unreadable lockout sheet marks the check unavailable (sign-in is refused, not let through)');
+has(/if \(lock\.unavailable\) return json\(\{ error: 'Sign-in is busy right now[^\n]*\}, 503\)/, 'pinLookup answers 503 when the lockout check is unavailable');
 has(sev('recordPinFailure', 'P0'), 'an uncounted wrong PIN reported P0');
 has(/softFail\(env, 'recordPinFailure'[^\n]*return \{ fail_count: 0, locked: false \}/, 'recordPinFailure result unchanged');
 has(sev('clearPinLockout', 'P1'), 'a failed lockout reset reported P1');

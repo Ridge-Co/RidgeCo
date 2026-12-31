@@ -26,6 +26,9 @@ const CORS = {
 };
 const PIN_MAX_ATTEMPTS = 4;
 const PIN_LOCKOUT_MIN  = 5;
+const PIN_IP_MAX_ATTEMPTS = 10;   // queue #391: wrong PINs from ONE caller address before that address is locked
+const PIN_IP_LOCKOUT_MIN  = 15;
+const PIN_IP_WINDOW_MIN   = 60;   // failures older than this stop counting toward the address limit
 // ── Work-order status lists: ONE definition (Ops_Build_Queue #140). Mirror of wo-status.js; the two copies are
 // compared by test/wo-status-ssot.test.mjs. Add or change a status group in BOTH, never write a new status array here.
 /* WO_STATUS_SSOT:BEGIN */
@@ -691,7 +694,7 @@ const _hubWorkerCore = {
         if (path === '/wo-audit')               return await getWOAudit(env, url, callerRole);
         if (path === '/wo/helpers')             return await woHelpersGet(env, url);   // ADMIN-ONLY (not in ROLE_SCOPES): Dec 18 2026 helper vendors
         if (path === '/wo/bid-group')           return await woBidGroupGet(env, url);
-        if (path === '/tenant-by-pin')          return await tenantByPin(env, url);
+        if (path === '/tenant-by-pin')          return await tenantByPin(env, url, pinCallerIp(request));
         if (path === '/demo/slots')             return await demoListSlots(env);   // admin only (in no role scope)
         if (path === '/demo/test-status')       return await demoTestStatus(env, callerRole, callerSessionId, callerDemoSlot);   // demo owner / demo tenant sessions only (the handler refuses anything else)
         if (path === '/portal-access')          return await portalAccessList(env, url);
@@ -705,10 +708,10 @@ const _hubWorkerCore = {
         // (callerSessionId), never a client-supplied id -- same identity-hardening pattern as
         // the /workorder tenant path above.
         if (path === '/tenant-session-refresh') return await tenantSessionRefresh(env, callerRole, callerSessionId);
-        if (path === '/owner-by-pin')           return await ownerByPin(env, url);
+        if (path === '/owner-by-pin')           return await ownerByPin(env, url, pinCallerIp(request));
         if (path === '/owner-onboard/info')     return await ownerOnboardInfo(env, url);
         if (path === '/owner-onboard/invites')  return await ownerOnboardInvites(env);
-        if (path === '/vendor-by-pin')          return await vendorByPin(env, url);
+        if (path === '/vendor-by-pin')          return await vendorByPin(env, url, pinCallerIp(request));
         if (path === '/owner-properties')       return await ownerProperties(env, url, callerRole);
         if (path === '/owner/tenant-roster')    return await ownerRosterList(env, callerRole, callerSessionId, url);   // owner session (own id) or admin ?owner_id=
         if (path === '/owner/approvals')        return await ownerApprovals(env, callerRole, callerSessionId, url);   // queue #138: owner session (own id) or admin ?owner_id=; behind Config owner_approvals_enabled
@@ -2324,7 +2327,7 @@ function buildAddressAliases(address) {
 
 // ── PIN LOCKOUT ──────────────────────────────────────────────
 
-async function checkPinLockout(env, pin) {
+async function checkPinLockout(env, pin, extraKeys) {
   try {
     const data = await sheetsRequest(env, 'GET', `/values/PIN_Lockout`);
     const rows = data.values || [];
@@ -2332,37 +2335,79 @@ async function checkPinLockout(env, pin) {
     const [headers, ...dataRows] = rows;
     const iP = headers.indexOf('PIN'), iF = headers.indexOf('Fail_Count'), iL = headers.indexOf('Locked_Until');
     const row = dataRows.find(r => (r[iP]||'').toLowerCase() === pin.toLowerCase());
-    if (!row) return { locked: false, fail_count: 0 };
-    const failCount = parseInt(row[iF]||'0');
-    const lockedUntil = row[iL] ? new Date(row[iL]) : null;
-    if (lockedUntil && lockedUntil > new Date())
-      return { locked: true, minutes_remaining: Math.ceil((lockedUntil - Date.now()) / 60000), fail_count: failCount };
+    const failCount = row ? parseInt(row[iF]||'0') : 0;
+    // Queue #391: the PIN's own row AND each extra key row (the caller's 'ip:<address>' row) can hold the lock.
+    let minutes = 0;
+    for (const k of [pin].concat(extraKeys || [])) {
+      const kr = dataRows.find(r => (r[iP]||'').toLowerCase() === String(k).toLowerCase());
+      const lu = kr && kr[iL] ? new Date(kr[iL]) : null;
+      if (lu && lu > new Date()) minutes = Math.max(minutes, Math.ceil((lu - Date.now()) / 60000));
+    }
+    if (minutes) return { locked: true, minutes_remaining: minutes, fail_count: failCount };
     return { locked: false, fail_count: failCount };
-  } catch(e) { await softFail(env, 'checkPinLockout', e, { severity: 'P0', ref: '', source: 'read', context: 'the PIN lockout sheet could not be read, so this sign-in was let through without a lockout check' }); return { locked: false, fail_count: 0 }; }
+  } catch(e) { await softFail(env, 'checkPinLockout', e, { severity: 'P0', ref: '', source: 'read', context: 'the PIN lockout sheet could not be read, so this sign-in was refused (busy message) instead of being let through unchecked' }); return { locked: false, fail_count: 0, unavailable: true }; }
 }
 
-async function recordPinFailure(env, pin) {
+// Queue #391: a stored 'ip:' Fail_Count cell reads "<count>@<window start, ISO>" ("3@2026-12-28T03:10:00.000Z"). parseInt of the cell still gives the count.
+// A window older than PIN_IP_WINDOW_MIN, or a lock that already ended, starts the count over, so one shared address (a phone carrier, an office) is not
+// locked by typos spread over days. A cell with no "@" (nothing writes one) counts as a fresh window.
+function pinIpCount(cell, now) {
+  const m = /^(\d+)@(.+)$/.exec(String(cell || ''));
+  if (!m) return { count: 0, start: now };
+  const start = Date.parse(m[2]);
+  if (!(start > 0) || now - start > PIN_IP_WINDOW_MIN * 60000) return { count: 0, start: now };
+  return { count: parseInt(m[1]), start };
+}
+
+// opts (queue #391): { ip, pinMatched }. The per-PIN row counts only when the PIN belongs to a real account (pinMatched true) or the caller passes no opts
+// (the share-link lock); the 'ip:<address>' row counts every failure with its own limit. One read, one batchUpdate, at most one append.
+async function recordPinFailure(env, pin, opts) {
   try {
+    const o = opts || null;
+    const ip = o && o.ip ? String(o.ip).trim().toLowerCase() : '';
+    const countPin = !o || o.pinMatched !== false;
     const data = await sheetsRequest(env, 'GET', `/values/PIN_Lockout`);
     const rows = data.values || [];
     const headers = rows.length ? rows[0] : ['PIN','Fail_Count','Locked_Until'];
     const dataRows = rows.slice(1);
     const iP = headers.indexOf('PIN'), iF = headers.indexOf('Fail_Count'), iL = headers.indexOf('Locked_Until');
-    const rowIndex = dataRows.findIndex(r => (r[iP]||'').toLowerCase() === pin.toLowerCase());
-    const existing = rowIndex >= 0 ? parseInt(dataRows[rowIndex][iF]||'0') : 0;
-    const newCount = existing + 1;
-    const lockedUntil = newCount >= PIN_MAX_ATTEMPTS ? new Date(Date.now() + PIN_LOCKOUT_MIN * 60000).toISOString() : '';
-    if (rowIndex >= 0) {
-      const sr = rowIndex + 2;
-      await sheetsRequest(env, 'POST', `/values:batchUpdate`, { valueInputOption: 'RAW', data: [
-        { range: `PIN_Lockout!${col(iF)}${sr}`, values: [[String(newCount)]] },
-        { range: `PIN_Lockout!${col(iL)}${sr}`, values: [[lockedUntil]] },
-      ]});
-    } else {
-      const newRow = headers.map(h => ({ PIN: pin, Fail_Count: String(newCount), Locked_Until: lockedUntil }[h] || ''));
-      await sheetsRequest(env, 'POST', `/values/PIN_Lockout:append?valueInputOption=RAW`, { values: [newRow] });
+    const now = Date.now();
+    const updates = [], appends = [];
+    const out = { fail_count: 0, locked: false, pin_counted: countPin, ip_count: 0, ip_locked: false, ip_tracked: !!ip };
+    if (countPin) {
+      const rowIndex = dataRows.findIndex(r => (r[iP]||'').toLowerCase() === pin.toLowerCase());
+      const existing = rowIndex >= 0 ? parseInt(dataRows[rowIndex][iF]||'0') : 0;
+      const newCount = existing + 1;
+      const lockedUntil = newCount >= PIN_MAX_ATTEMPTS ? new Date(now + PIN_LOCKOUT_MIN * 60000).toISOString() : '';
+      if (rowIndex >= 0) {
+        const sr = rowIndex + 2;
+        updates.push({ range: `PIN_Lockout!${col(iF)}${sr}`, values: [[String(newCount)]] }, { range: `PIN_Lockout!${col(iL)}${sr}`, values: [[lockedUntil]] });
+      } else {
+        appends.push(headers.map(h => ({ PIN: pin, Fail_Count: String(newCount), Locked_Until: lockedUntil }[h] || '')));
+      }
+      out.fail_count = newCount; out.locked = newCount >= PIN_MAX_ATTEMPTS;
     }
-    return { fail_count: newCount, locked: newCount >= PIN_MAX_ATTEMPTS };
+    if (ip) {
+      const key = 'ip:' + ip;
+      const rowIndex = dataRows.findIndex(r => (r[iP]||'').toLowerCase() === key);
+      const prev = rowIndex >= 0 ? dataRows[rowIndex] : null;
+      const lockEnded = !!(prev && prev[iL] && new Date(prev[iL]) <= new Date(now));   // the 15 minutes are over: start counting again
+      const st = prev && !lockEnded ? pinIpCount(prev[iF], now) : { count: 0, start: now };
+      const newCount = st.count + 1;
+      const lockedUntil = newCount >= PIN_IP_MAX_ATTEMPTS ? new Date(now + PIN_IP_LOCKOUT_MIN * 60000).toISOString() : '';
+      const cell = newCount + '@' + new Date(st.start).toISOString();
+      if (rowIndex >= 0) {
+        const sr = rowIndex + 2;
+        updates.push({ range: `PIN_Lockout!${col(iF)}${sr}`, values: [[cell]] }, { range: `PIN_Lockout!${col(iL)}${sr}`, values: [[lockedUntil]] });
+      } else {
+        appends.push(headers.map(h => ({ PIN: key, Fail_Count: cell, Locked_Until: lockedUntil }[h] || '')));
+      }
+      out.ip_count = newCount; out.ip_locked = newCount >= PIN_IP_MAX_ATTEMPTS;
+      if (out.ip_locked) out.locked = true;
+    }
+    if (updates.length) await sheetsRequest(env, 'POST', `/values:batchUpdate`, { valueInputOption: 'RAW', data: updates });
+    if (appends.length) await sheetsRequest(env, 'POST', `/values/PIN_Lockout:append?valueInputOption=RAW`, { values: appends });
+    return out;
   } catch(e) { await softFail(env, 'recordPinFailure', e, { severity: 'P0', ref: '', source: 'write', context: 'a wrong PIN could not be counted toward the lockout, so repeated guesses are not being limited' }); return { fail_count: 0, locked: false }; }
 }
 
@@ -3216,26 +3261,40 @@ async function portalBackfillApply(env) {
   return json({ ok: errors.length === 0, written, errors });
 }
 
-async function pinLookup(env, pin, finder) {
+// Queue #391: `ip` is the caller address. A wrong PIN counts against that address (10 failures in an hour lock it for 15 minutes) and the per-PIN
+// row counts only a PIN that belongs to a real account (finder sets _meta.pin_matched). An unreadable lockout sheet refuses the sign-in (503), never lets it through.
+async function pinLookup(env, pin, finder, ip) {
   if (!pin || pin.length < 5) return json({ error: 'Invalid PIN' }, 400);
-  const lock = await checkPinLockout(env, pin);
+  const lock = await checkPinLockout(env, pin, ip ? ['ip:' + String(ip).trim().toLowerCase()] : []);
+  if (lock.unavailable) return json({ error: 'Sign-in is busy right now. Please try again in a minute.', error_es: 'El inicio de sesión está ocupado. Inténtelo de nuevo en un minuto.', busy: true }, 503);
   if (lock.locked) return json({ error: 'Too many failed attempts', locked: true, minutes_remaining: lock.minutes_remaining }, 429);
   const _meta = {};   // the finder fills _meta.login = { tab, id, row } for the person who matched (portal login tracking)
   const result = await finder(pin, _meta);
   if (!result) {
-    const fail = await recordPinFailure(env, pin);
-    const left = PIN_MAX_ATTEMPTS - fail.fail_count;
-    if (fail.locked) return json({ error: `Too many failed attempts. Locked for ${PIN_LOCKOUT_MIN} minutes.`, locked: true, minutes_remaining: PIN_LOCKOUT_MIN }, 429);
-    return json({ error: `PIN not found. ${left} attempt${left !== 1 ? 's' : ''} remaining.` }, 404);
+    const fail = await recordPinFailure(env, pin, { ip: ip || '', pinMatched: !!_meta.pin_matched || !ip });
+    if (fail.locked) { const mins = fail.ip_locked && !(fail.pin_counted && fail.fail_count >= PIN_MAX_ATTEMPTS) ? PIN_IP_LOCKOUT_MIN : PIN_LOCKOUT_MIN; return json({ error: `Too many failed attempts. Locked for ${mins} minutes.`, locked: true, minutes_remaining: mins }, 429); }
+    const left = fail.pin_counted ? PIN_MAX_ATTEMPTS - fail.fail_count : (fail.ip_tracked ? PIN_IP_MAX_ATTEMPTS - fail.ip_count : 0);
+    return json({ error: left > 0 ? `PIN not found. ${left} attempt${left !== 1 ? 's' : ''} remaining.` : 'PIN not found.' }, 404);
   }
   await clearPinLockout(env, pin);
   if (_meta.login) await stampPortalLogin(env, _meta.login);   // first/last login + count; never blocks the login, failures go to Ops_Telemetry
   return result;
 }
 
+// Queue #391: first-name check shared by the tenant, owner and vendor sign-ins. Exact match, or a prefix of at least 3 letters ("Alb" for "Albert",
+// never "A"). A blank stored name never matches (the owner branch handles an owner with no name at all, on purpose, with a failure report).
+function pinNameMatches(stored, entered) {
+  const s = String(stored == null ? '' : stored).trim().toLowerCase(), e = String(entered == null ? '' : entered).trim().toLowerCase();
+  if (!s || !e) return false;
+  if (s === e) return true;
+  return e.length >= 3 && s.startsWith(e);
+}
+// The caller's address as Cloudflare saw it ('' when absent: then no 'ip:' row is used, same as before queue #391).
+function pinCallerIp(request) { return String((request && request.headers && request.headers.get('CF-Connecting-IP')) || '').trim(); }
+
 // ── PIN LOOKUPS ──────────────────────────────────────────────
 
-async function tenantByPin(env, url) {
+async function tenantByPin(env, url, ip) {
   const pin  = url.searchParams.get('pin')  || '';
   const name = (url.searchParams.get('name') || '').trim().toLowerCase();
   if (!name) return json({ error: 'First name is required', name_required: true }, 400);
@@ -3243,12 +3302,12 @@ async function tenantByPin(env, url) {
     const tenants = await fetchTab(env, 'Tenants');
     const tenant = tenants.find(t => t.PIN && t.PIN.toLowerCase() === p.toLowerCase() && t.Active !== 'FALSE');
     if (!tenant) return null;
+    _m.pin_matched = true;   // queue #391: a real account has this PIN, so a wrong name counts against the PIN as well as the address
     if (tenant.Move_Out_Date) {
       const moveOut = new Date(tenant.Move_Out_Date + 'T23:59:59');
       if (moveOut < new Date()) return null;
     }
-    const tFirst = (tenant.First_Name||'').toLowerCase();
-    if (tFirst !== name && !tFirst.startsWith(name)) return null;
+    if (!pinNameMatches(tenant.First_Name, name)) return null;
     { const _dg = await demoLoginGate(env, 'Tenants', tenant); if (_dg) return _dg; }   // demo login: refuses after the 10 days, starts the clock on the first login
     _m.login = { tab: 'Tenants', id: tenant.ID, row: tenant };
     return json({
@@ -3256,7 +3315,7 @@ async function tenantByPin(env, url) {
       token:            await makeSessionToken({ role: 'tenant', id: tenant.ID, ...demoTokenClaim(tenant) }, env.WORKER_SECRET),
       ...(demoTrue(tenant.Is_Demo) ? { demo: true } : {}),   // the tenant page shows its DEMO banner from this
     });
-  });
+  }, ip);
 }
 // The tenant portal's session fields. Shared by the PIN login and the admin "Open as tenant" view (Nov 24 2026) so the two never drift.
 async function tenantSessionFields(env, tenant) {
@@ -3320,7 +3379,7 @@ async function tenantSessionRefresh(env, callerRole, callerSessionId) {
   });
 }
 
-async function ownerByPin(env, url) {
+async function ownerByPin(env, url, ip) {
   const pin = url.searchParams.get('pin') || '';
   const _ownerName = (url.searchParams.get('name') || '').trim();
   if (!_ownerName) return json({ error: 'First name is required', name_required: true }, 400);
@@ -3330,8 +3389,8 @@ async function ownerByPin(env, url) {
     if (!enteredName) return null;
     const user = ownerUsers.find(u => u.PIN && u.PIN.toLowerCase() === p.toLowerCase() && u.Active !== 'FALSE');
     if (user) {
-      const uFirst = (user.First_Name||'').toLowerCase();
-      if (uFirst !== enteredName && !uFirst.startsWith(enteredName)) return null;
+      _m.pin_matched = true;   // queue #391
+      if (!pinNameMatches(user.First_Name, enteredName)) return null;
       _m.login = { tab: 'Owner_Users', id: user.ID, row: user };
       const owner = owners.find(o => o.ID === user.Owner_ID);
       return json({
@@ -3344,7 +3403,12 @@ async function ownerByPin(env, url) {
     }
     const owner = owners.find(o => o.PIN && o.PIN.toLowerCase() === p.toLowerCase() && o.Active !== 'FALSE');
     if (!owner) return null;
-    if (demoTrue(owner.Is_Demo)) { const _f = String(owner.First_Name || '').toLowerCase(); if (_f !== enteredName && !_f.startsWith(enteredName)) return null; }   // demo owners log in with first name + PIN like tenants do
+    _m.pin_matched = true;   // queue #391: a real owner has this PIN
+    // Queue #391: every main owner signs in with PIN + first name (before, only demo owners did). The name is First_Name, or the first word of Company when First_Name is blank.
+    // An owner with neither is let in on the PIN alone and reported (P2) so Brett fills the name in; never silent.
+    const _ownerLoginName = String(owner.First_Name || '').trim() || String(owner.Company || '').trim().split(/\s+/)[0] || '';
+    if (_ownerLoginName) { if (!pinNameMatches(_ownerLoginName, enteredName)) return null; }
+    else await softFail(env, 'ownerByPin:noName', `Owner ${owner.ID} has no first name or company`, { severity: 'P2', ref: String(owner.ID || ''), source: 'read', context: `Owner ${owner.ID} has no first name or company, so the sign-in name check was skipped for them. Fill in the owner's First_Name so the check can run.` });
     { const _dg = await demoLoginGate(env, 'Owners', owner); if (_dg) return _dg; }   // demo login: refuses after the 10 days, starts the clock on the first login
     _m.login = { tab: 'Owners', id: owner.ID, row: owner };
     return json({
@@ -3352,7 +3416,7 @@ async function ownerByPin(env, url) {
       token: await makeSessionToken({ role: 'owner', id: owner.ID, ...demoTokenClaim(owner) }, env.WORKER_SECRET),
       ...(demoTrue(owner.Is_Demo) ? { demo: true } : {}),   // the owner page shows its DEMO banner from this
     });
-  });
+  }, ip);
 }
 // The owner portal's session fields for a main owner login. Shared by the PIN login and the admin "Open as owner" view.
 function ownerSessionFields(owner) {
@@ -3479,7 +3543,7 @@ async function vendorUpdateContact(env, body) {
   });
 }
 
-async function vendorByPin(env, url) {
+async function vendorByPin(env, url, ip) {
   const pin  = url.searchParams.get('pin')  || '';
   const name = (url.searchParams.get('name') || '').trim().toLowerCase();
   if (!name) return json({ error: 'Name is required', name_required: true }, 400);
@@ -3487,11 +3551,12 @@ async function vendorByPin(env, url) {
     const vendors = await fetchTab(env, 'Vendors');
     const vendor = vendors.find(v => v.PIN && v.PIN.toLowerCase() === p.toLowerCase() && v.Active !== 'FALSE');
     if (!vendor) return null;
+    _m.pin_matched = true;   // queue #391
     const loginName = ((vendor.First_Name||'').trim() || (vendor.Name||'').split(' ')[0]).toLowerCase();
-    if (loginName !== name && !loginName.startsWith(name)) return null;
+    if (!pinNameMatches(loginName, name)) return null;
     _m.login = { tab: 'Vendors', id: vendor.ID, row: vendor };
     return json({ ...vendorSessionFields(vendor), token: await makeSessionToken({ role: 'vendor', id: vendor.ID }, env.WORKER_SECRET) });
-  });
+  }, ip);
 }
 // Fields the vendor portal keeps on its session (display only; every write is re-checked server-side against the live
 // Vendors row). Shared by the PIN login and the admin "Open as vendor" view so the two can never drift apart.
