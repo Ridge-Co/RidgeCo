@@ -30936,6 +30936,9 @@ async function agentWrite(env, body) {
 // no money, PII, auth, or deploy. The write is read back; a write that did not stick is a 500 plus a failure row.
 const QUEUE_PREPARE_STAGES = ['approved', 'queued'];
 const QUEUE_BRIEF_MAX = 45000;
+const QUEUE_BRIEF_MIN = 50;
+// PURE - true when a saved Build_Brief is a real brief that must never be replaced (queue #619).
+function queueBriefIsReal(t) { t = String(t || '').trim(); return t.length >= QUEUE_BRIEF_MIN && !/^sha256:/i.test(t); }
 
 // PURE — what POST /ops-queue-prepare does to one row: { ok:true, fields, stage } or { ok:false, status, error }.
 function queuePreparePlan(row, brief, nowMs) {
