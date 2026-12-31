@@ -508,5 +508,37 @@ for (const [label, on, off] of [
   t('#12 who helps on a job never rides on a tenant / owner / vendor / shared-link copy of the work order', /delete base\.Helper_Vendor_IDs; delete base\.Helper_Vendor_IDs_Removed;/.test(grabFn('function enrichWO(')));
 }
 
+// ── One request per job (Dec 29 2026): GET /vendor-job must answer EXACTLY what the separate requests answer, for far fewer reads ──
+{
+  const reads = (n) => store.calls.slice(n).filter(c => c.startsWith('GET ')).length;
+  const V1 = mint('vendor', 'V1'), PATHS = ['/attachments', '/time-entries', '/receipts', '/vendor-bills', '/estimates', '/nearby-wos'];
+  setWo('WO-4', { Vendor_ID: 'V4', Status: 'Assigned' });
+  const helperNow = String(woRow('WO-1').Helper_Vendor_IDs || '') + String(woRow('WO-1').Helper_Vendor_IDs_Removed || '');
+  for (const [who, tok, id, wo, own] of [['the main vendor', V1, 'V1', 'WO-1', true], ['a helper', V2, 'V2', 'WO-1', false], ['another vendor on his own job', V4, 'V4', 'WO-4', true]]) {
+    if (id === 'V2') { t('joint request: the world still has V2 as a current or past helper', /V2/.test(helperNow), helperNow); }
+    if (woRow(wo).Vendor_ID !== id && own) setWo(wo, { Vendor_ID: id });
+    await call('GET', '/vendor-workorders?vendor_id=' + id, tok);   // settles the once-a-day portal stamp so it is not counted
+    let n = store.calls.length; const all = await call('GET', '/vendor-job?wo_id=' + wo, tok); const joint = reads(n);
+    t('joint request for ' + who + ' works', all.status === 200 && all.json && all.json.ok === true, all);
+    n = store.calls.length; let bad = [];
+    for (const p of PATHS) {
+      const one = await call('GET', p + '?wo_id=' + wo + '&vendor_id=' + id, tok), sec = all.json.sections[p];
+      if (!own && ['/estimates', '/nearby-wos'].includes(p)) { if (sec || one.status !== 403) bad.push(p + ' should be closed to a helper'); continue; }
+      if (!sec || sec.status !== one.status || JSON.stringify(sec.body) !== JSON.stringify(one.json)) bad.push({ p, sec, one: one.json });
+    }
+    t('joint request for ' + who + ': every section is identical to its own request', bad.length === 0, bad);
+    t('joint request for ' + who + ' takes at most 3 reads (' + joint + ' against ' + reads(n) + ')', joint <= 3 && reads(n) >= 8);
+  }
+  const V9 = mint('vendor', 'V9'), st = await call('GET', '/vendor-job?wo_id=WO-1', V9), sep = await call('GET', '/time-entries?wo_id=WO-1&vendor_id=V9', V9);
+  t('a vendor with nothing to do with the job gets the same refusal as before, and no data', st.status === sep.status && st.status === 404 && st.json.code === sep.json.code && !st.json.sections, st);
+  t('a vendor cannot ask as someone else', (await call('GET', '/vendor-job?wo_id=WO-1&vendor_id=V1', V9)).status >= 400);
+  for (const [who, tok] of [['an owner', OWNER], ['a tenant', TENANT], ['nobody', '']]) { const r = await call('GET', '/vendor-job?wo_id=WO-1', tok); t(who + ' is refused', r.status === 401 || r.status === 403, r.status); }
+  t('no work order named: a plain 400', (await call('GET', '/vendor-job', V1)).status === 400);
+  store.failWhen = (m, p) => m === 'GET' && p.startsWith('/values:batchGet') && p.includes('Receipts');
+  const f = await call('GET', '/vendor-job?wo_id=WO-1', V1); store.failWhen = null;
+  t('a failed read is an error, never half a job', f.status >= 500 && !(f.json && f.json.sections), f);
+  const txt = JSON.stringify((await call('GET', '/vendor-job?wo_id=WO-1', V1)).json);
+  t('no customer price, markup or invoice number in the joint answer', !/Customer_Charge|Customer_Total|Markup|QBO_Invoice_Number|Processing_Fee|Brett_Net|Profit/i.test(txt));
+}
 console.log(`helper-vendors: ${pass}/${pass + fail} passing`);
 if (fail) process.exit(1);

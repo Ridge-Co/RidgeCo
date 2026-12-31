@@ -18,10 +18,10 @@ const tick = () => new Promise(r => setImmediate(r));
 const BUSY = { error: "Sheets API error on GET /values/Estimates: Quota exceeded for quota metric 'Read requests'" };
 
 // ---------- vendor.html ----------
-const vendorSrc = [grab(v, 'function api(path, opts)'), grab(v, 'function sheetsBusy('), 'var _apiQ = { active: 0, max: 4, waiting: [] };', grab(v, 'function apiGate(')].join('\n');
+const vendorSrc = [grab(v, 'function api(path, opts)'), 'var _jobAll = {}, JOB_ALL_MS = 20000;', grab(v, 'function jobAll('), grab(v, 'function jobSection('), grab(v, 'function sheetsBusy('), 'var _apiQ = { active: 0, max: 4, waiting: [] };', grab(v, 'function apiGate(')].join('\n');
 function buildVendor(fetchImpl) {
   const delays = [];
-  const f = new Function('fetch', 'setTimeout', 'WORKER', 'SECRET', 'FormData', vendorSrc + '\nreturn { api, _apiQ };')(
+  const f = new Function('fetch', 'setTimeout', 'WORKER', 'SECRET', 'FormData', vendorSrc + '\nreturn { api, _apiQ, jobAll };')(
     fetchImpl, (fn, ms) => { delays.push(ms); fn(); }, 'https://w', 'tok', class {});
   return { ...f, delays };
 }
@@ -140,5 +140,27 @@ function buildVendor(fetchImpl) {
   t('the probe path is answered in memory (no Sheets read)', /path === '\/model-registry'\)\s+return json\(modelRegistryInfo\(\)\)/.test(w) && !/fetchTab|sheetsRequest|getConfig|fetchConfig/.test(grab(w, 'function modelRegistryInfo(')));
 }
 
+// One request per job (Dec 29 2026)
+{
+  const SEC = ['/attachments', '/estimates', '/nearby-wos', '/time-entries', '/receipts', '/vendor-bills'];
+  const url = (p, w) => p + '?wo_id=' + w + (/attach|estim/.test(p) ? '' : '&vendor_id=4');
+  const world = (joint) => { const asked = []; const m = buildVendor(async (u, o) => { const p = u.replace('https://w', ''); asked.push(p); return { json: async () => p.startsWith('/vendor-job') ? joint(asked) : (o && o.method === 'POST') ? { success: true } : ['own ' + p] }; }); return { m, asked }; };
+  const good = () => ({ ok: true, sections: Object.fromEntries(SEC.map(p => [p, { status: 200, body: ['joint ' + p] }])) });
+  let { m, asked } = world(good);
+  m.jobAll('WO-1'); let out = await Promise.all(SEC.map(p => m.api('GET', url(p, 'WO-1'))));
+  t('six sections, one request', asked.length === 1 && asked[0] === '/vendor-job?wo_id=WO-1' && out.every((r, i) => r[0] === 'joint ' + SEC[i]));
+  await m.api('GET', url('/receipts', 'WO-1')); t('asking again later reads fresh', asked[1] === url('/receipts', 'WO-1'));
+  await m.api('GET', url('/receipts', 'WO-2')); t('another job is not answered from this one', asked[2] === url('/receipts', 'WO-2'));
+  ({ m, asked } = world(good)); m.jobAll('WO-1'); await m.api('POST', '/receipt/add', { a: 1 }); out = await m.api('GET', url('/receipts', 'WO-1'));
+  t('after a save the section reads fresh, never the older joint copy', out[0].startsWith('own'));
+  for (const [why, bad] of [['an older Hub that does not know the request', () => ({ error: 'Not found' })], ['an unreadable answer', () => { throw new Error('not JSON'); }]]) {
+    ({ m, asked } = world(bad)); m.jobAll('WO-1'); out = await Promise.all(SEC.map(p => m.api('GET', url(p, 'WO-1'))));
+    t(why + ': every section loads by itself', out.every((r, i) => r[0] === 'own ' + url(SEC[i], 'WO-1')));
+  }
+  ({ m, asked } = world(() => BUSY)); m.jobAll('WO-1'); out = await Promise.all(SEC.map(p => m.api('GET', url(p, 'WO-1'))));
+  t('a busy minute: 4 tries in all, not 24, and every section is told', asked.length === 4 && out.every(r => /Quota/.test(r.error)));
+  ({ m, asked } = world(() => ({ error: 'moved', code: 'wo_not_yours' }))); out = null;
+}
+t('both layouts ask once per job', /wos\.forEach\(function\(wo, idx\) \{ jobAll\(wo\.ID\);/.test(v) && /jobAll\(wo\.ID\)/.test(fs.readFileSync('vendor-home.js', 'utf8')));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

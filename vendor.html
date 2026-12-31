@@ -450,7 +450,11 @@ function api(path, opts) {
   }
   function once() { return fetch(WORKER + path, opts).then(function(r){ return r.json(); }).then(function(d){ if (d && d.code === 'wo_not_yours') vendorJobMoved(path); return d; }); }
   var m = String(opts.method || 'GET').toUpperCase();
-  if (m !== 'GET') return once();   // writes are never queued behind reads and never re-sent from the browser
+  if (m !== 'GET') { _jobAll = {}; return once(); }   // writes are never queued behind reads and never re-sent from the browser; after a write every section is read fresh
+  var together = jobSection(path);
+  if (together) return together.then(function(hit) { return hit ? hit.body : direct(); });
+  return direct();
+  function direct() {
   // Reads (Oct 19 2026, Sheets quota): a portal with many work-order cards used to fire ~6 requests per card at the same
   // instant, and every one of them read Google Sheets, so the shared per-minute read quota ran out and cards showed
   // "Could not load estimate" or an empty "No estimate yet". Now (a) at most 4 reads are in flight at once, and (b) a
@@ -464,6 +468,29 @@ function api(path, opts) {
     });
   }
   return attempt(0);
+  }
+}
+// One request per job (Dec 29 2026). The sections of a card used to be 6 requests, 15-18 Google Sheets reads per job, enough for one vendor to lock everyone
+// out for a minute. jobAll(woId) asks for all of them once; each section's own api() call then takes its part (once, and only within 20 seconds), so the
+// section code is unchanged. If the joint request fails in any way, each section asks for itself exactly as before.
+var _jobAll = {}, JOB_ALL_MS = 20000;
+function jobAll(woId) {
+  var id = String(woId || ''); if (!id) return;
+  var e = { at: Date.now(), used: {} };
+  e.p = api('GET', '/vendor-job?wo_id=' + encodeURIComponent(id)).then(function(d) {
+    if (d && d.ok && d.sections) return d.sections;
+    if (d && (d.code === 'wo_not_yours' || sheetsBusy(d))) return { all: d };   // the real answer for every section: asking six more times would only make a busy minute worse
+    console.warn('[vendor-job] sections will load one by one:', (d && d.error) || 'unexpected answer');
+    return null;
+  }).catch(function(x) { console.warn('[vendor-job] sections will load one by one:', x && x.message); return null; });   // silent-ok: every section then loads itself and shows its own error
+  _jobAll[id] = e;
+}
+function jobSection(path) {
+  var m = /^(\/[a-z-]+)\?wo_id=([^&]+)(&vendor_id=[^&]*)?$/.exec(String(path || '')); if (!m || m[1] === '/vendor-job') return null;
+  var e = _jobAll[decodeURIComponent(m[2])], sec = m[1];
+  if (!e || e.used[sec] || Date.now() - e.at > JOB_ALL_MS) return null;
+  e.used[sec] = 1;
+  return e.p.then(function(s) { if (!s) return null; if (s.all) return { body: s.all }; return s[sec] ? { body: s[sec].body } : null; });
 }
 function sheetsBusy(data) { return !!data && typeof data.error === 'string' && /quota|rate.?limit|read requests/i.test(data.error); }
 var _apiQ = { active: 0, max: 4, waiting: [] };
@@ -1659,7 +1686,7 @@ function renderWOs(wos, opts) {
   window._wos = wos;
   window._pendingStatus = {};
   if (window.VendorHome && VendorHome.on()) VendorHome.resetLoaded();   // new layout: a card's six panels load when it is opened (toggleCard)
-  else wos.forEach(function(wo, idx) { loadPortalAttachments(wo.ID); if (!wo.is_helper) { loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); } loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx); });   // a helper never sees the estimate or nearby jobs
+  else wos.forEach(function(wo, idx) { jobAll(wo.ID); loadPortalAttachments(wo.ID); if (!wo.is_helper) { loadEstimateWidget(wo.ID, idx); loadVendorNearbyWOs(wo.ID, idx); } loadVendorTimeTracking(wo.ID, idx); loadVendorReceipts(wo.ID, idx); loadVendorBillSummary(wo.ID, idx); });   // a helper never sees the estimate or nearby jobs
   if (wos.some(awEligible)) loadVendorAddons();   // one request for every card's add-on list
   if (window.VendorInvoice && wos.some(function(w) { return w.invoice_v2 === true; })) VendorInvoice.resume();   // v2: receipts whose photo finished uploading while the page was closed get saved now
   // Deep-link from an SMS ("?wo=WO-1234") — filter straight to that job on first load only,
