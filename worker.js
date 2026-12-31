@@ -40960,7 +40960,12 @@ async function fetchTab(env, tab, opts) {
 async function fetchTabs(env, tabs, opts) {
   if(!tabs||!tabs.length) return [];
   const now = Date.now();
-  const missing = tabs.filter(t => !__cacheFresh(env, __tabCache.get(t)));
+  // Dec 30 2026 (WO-1007): `got` is THIS caller's own copy of every tab. The final map used to go back to the shared cache after the await, so a save
+  // that cleared a tab while the other tabs were still loading turned it into an EMPTY list with no error. The QuickBooks preview then said "Work order
+  // not found, trade defaulted to General" and "No owner found" about records that were fine. Never read __tabCache for the answer after an await.
+  const got = new Map();
+  for (const t of tabs) { const h = __tabCache.get(t); if (__cacheFresh(env, h)) got.set(t, h.data); }
+  const missing = tabs.filter(t => !got.has(t));
   if (tabs.length > missing.length) __meterSaved(env, 'hit', tabs.length - missing.length);
   if (missing.length) {
     const qs=missing.map(t=>`ranges=${encodeURIComponent(t)}`).join('&');
@@ -40975,10 +40980,13 @@ async function fetchTabs(env, tabs, opts) {
       const readBatch = async () => {
         const d = await sheetsRequest(env,'GET',`/values:batchGet?${qs}`);
         const ranges=d.valueRanges||[];
+        const read = new Map();
         missing.forEach((t,i)=>{
           const values=(ranges[i]&&ranges[i].values)||[];
           const _t = Date.now(); __tabCache.set(t, { data: { values }, exp: _t+TAB_CACHE_MS, at: _t });
+          read.set(t, { values });
         });
+        return read;   // handed to every caller sharing this read, so nobody depends on the cache still holding it
       };
       if (!bp) {
         bp = readBatch();
@@ -40988,26 +40996,30 @@ async function fetchTabs(env, tabs, opts) {
           bp.then(clear, clear);
         }
       }
-      try { await bp; }
+      let read;
+      try { read = await bp; }
       catch (e) {
         // Nov 17 2026 (Needs Attention F-1794619593801-52rc, -r8hm, -ljf6, -gvl8): PR #549 only taught the single-tab read (sheetsRequest) to
         // survive this. A joiner of a shared BATCH read whose leader's request ended first got "This promise was created by a request that has
         // since ended" thrown at it, which became a 500 on /hub-bootstrap, /vendor-workorders and the vendor/owner lists. Do our own read instead.
-        if (joined && __isCrossRequestPromiseError(e)) await readBatch();
+        if (joined && __isCrossRequestPromiseError(e)) read = await readBatch();
         else throw e;
       }
+      read.forEach((data, t) => got.set(t, data));
     }
     catch (e) {
       // Opt-in, read-only callers only: if EVERY tab we still need has a recent good copy,
-      // keep serving it (the final map below reads __tabCache regardless of expiry).
-      if (opts && opts.stale && missing.every(t => __staleTab(t))) {
+      // keep serving it.
+      const old = (opts && opts.stale) ? missing.map(t => __staleTab(t)) : [];
+      if (old.length && old.every(Boolean)) {
+        missing.forEach((t, i) => got.set(t, old[i]));
         console.warn('[stale-serve] batchGet failed, serving last good copy of ' + missing.join(',') + ': ' + (e && e.message));
       } else { throw e; }
     }
   }
   return tabs.map(t=>{
-    const hit = __tabCache.get(t);
-    const values = (hit && hit.data && hit.data.values) || [];
+    const data = got.get(t);
+    const values = (data && data.values) || [];
     if(values.length<2) return [];
     const [headers,...rows]=values; return rows.map(row=>{const o={};headers.forEach((h,idx)=>o[h]=row[idx]||'');return o;});
   });
@@ -49062,6 +49074,16 @@ async function qbProposalRevert(env, ir) {
   return out;
 }
 
+// Dec 30 2026 (WO-1007). A core list that comes back with no rows at all is a failed read, not "this property has no owner": those tabs are never
+// empty on a live Hub. Returns the 503 to send back (reported to the failure ledger), or null when every list has rows. Nothing is written first.
+async function qbCoreListsUnread(env, where, ref, lists) {
+  const empty = Object.keys(lists).filter(k => !(lists[k] && lists[k].length));
+  if (!empty.length) return null;
+  const names = empty.map(k => k.replace('_', ' ').toLowerCase()).join(' and ');
+  await softFail(env, where + ':coreListsUnread', new Error('Read 0 rows from ' + empty.join(', ')), { severity: 'P1', ref: String(ref || ''), source: 'read', context: 'the QuickBooks preview or send was stopped before it could show a wrong owner or trade; nothing was sent' });
+  return json({ ok: false, code: 'core_lists_unread', error: 'The Hub could not load the ' + names + ' list just now, so nothing was sent to QuickBooks. Your records are fine. Close this and open the preview again.' }, 503);
+}
+
 async function qbSendInvoice(env, body) {
   try {
     const previewOnly = !!body.preview_only;
@@ -49079,6 +49101,8 @@ async function qbSendInvoice(env, body) {
     const [wos, props, owners, vendors, bills, units, allTimeEntries, estRowsAll] = await fetchTabs(env, [
       'Work_Orders','Properties','Owners','Vendors','Vendor_Bills','Units','Time_Entries','Estimates',
     ]);
+    const unread = await qbCoreListsUnread(env, 'qbSendInvoice', ir.ID, { Work_Orders: wos, Properties: props, Owners: owners, Vendors: vendors });
+    if (unread) return unread;
     const billRowEarly = bills.find(b => String(b.ID) === String(ir.Bill_ID)) || {};
     if (['waiting_review', 'declined'].includes(String(billRowEarly.Status || '').toLowerCase())) return json({ ok: false, error: 'Bill ' + ir.Bill_ID + ' is ' + billRowEarly.Status + ': nothing is sent to QuickBooks for it.', code: 'bill_not_sendable' }, 409);   // Dec 1 2026, invoice v2
     if (String(billRowEarly.Standalone || '').toUpperCase() === 'TRUE') {
@@ -49102,7 +49126,7 @@ async function qbSendInvoice(env, body) {
     const trade = QB_TRADE_MAP[tradeName];
 
     const warnings = [];
-    if (!wo.WO_ID && !wo.ID) warnings.push('Work order ' + ir.WO_ID + ' not found — trade defaulted to General.');
+    if (!wo.WO_ID && !wo.ID) warnings.push('Work order ' + ir.WO_ID + ' was not found in the Hub, so its property, owner and trade are unknown and it cannot be sent. It may have been deleted or renumbered.');
     else if (!resolved.matched) warnings.push('WO trade "' + (wo.Trade || 'blank') + '" is not in the QuickBooks map — booking to General. Add it, or pick a listed trade.');
     else if (resolved.via) warnings.push('WO trade "' + resolved.via + '" booked as "' + tradeName + '".');
     // Locks and Pest Control resolve cleanly but share the General repairs account, so
@@ -49111,7 +49135,8 @@ async function qbSendInvoice(env, body) {
     if (trade && String(trade.expense) === '68' && tradeName !== 'General') {
       warnings.push(tradeName + ' has no dedicated QuickBooks account yet — booking to General repairs.');
     }
-    if (!owner) warnings.push('No owner found for this property — set the property owner before sending.');
+    // One cause, one message: with no work order there is no property to look an owner up from, so do not blame the property.
+    if (!owner && (wo.ID || wo.WO_ID)) warnings.push(prop.ID ? ('No owner is set on ' + (qbPropertyDisplayName(prop) || 'this property') + '. Set the property owner before sending.') : 'This work order is not linked to a property, so there is no owner to bill. Set the property on the work order before sending.');
     const billToNote = qbBillToNote(billTo, prop, unit);
     if (billToNote) warnings.push(billToNote);
     // CAP-036 #14: "Invoiced — Pending Info" — surfaced as a warning in every preview; the
