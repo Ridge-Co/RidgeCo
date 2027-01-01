@@ -160,7 +160,7 @@ const V1 = '+14105550001';
   t('compare: same strings match, different or empty ones do not', pure.smsSigSame('abc=', 'abc=') && !pure.smsSigSame('abc=', 'abd=') && !pure.smsSigSame('abc=', 'abc') && !pure.smsSigSame('', '') && !pure.smsSigSame('abc', ''));
 }
 
-// ── 2. LOG-ONLY is the default: nothing is refused, what would have been refused is recorded ─────────────────────────
+// ── 2. ENFORCE is the default (queue #395): with no switch in Config, a bad text is refused and changes nothing ─────────────────────────
 env.TWILIO_AUTH = AUTH;
 {
   t('the switch is not set in Config (so this is the default behaviour)', !('SMS_INBOUND_SIGNATURE_MODE' in store.cfg()));
