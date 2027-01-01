@@ -283,6 +283,12 @@ seedWOs(); setMode('log');
     const r = await sms(twilioParams(V1, 'NO'));
     t(`switch "${v}": enforcing`, r.status === 403, r);
   }
+  {
+    seedWOs();
+    store.tabs.set('Config', store.tabs.get('Config').filter(r => r[0] !== 'SMS_INBOUND_SIGNATURE_MODE')); nextWindow();
+    const r = await sms(twilioParams(V1, 'NO'));
+    t('switch MISSING from Config: enforcing (a missing key never leaves the door open)', r.status === 403 && woRow('WO-1').Status === 'Assigned', r);
+  }
   seedWOs(); setMode('log');
   store.failWhen = (m, p) => m === 'GET' && p === '/values/Config';
   const r = await sms(twilioParams(V1, 'NO'));
