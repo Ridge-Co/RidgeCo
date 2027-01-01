@@ -38951,10 +38951,18 @@ async function woSharedLogAttachment(env, body){
   // invoice while this one still records it and hands it an anyone-with-link permission.
   const allowed = ['before','after','report','receipt','photo'];
   if (!allowed.includes(ft)) return json({ error:'file_type_not_allowed', message:'That kind of file cannot be attached here — job photos and purchase receipts only. Send an invoice through the vendor portal instead.' }, 400);
+  // Queue #393: ask Drive whether this file really came from this link's upload session; take the link, name and folder from Drive, never from the body.
+  const v = await publicUploadVerifyFile(env, { fileId: body.file_id, woId: auth.wo, kind: 'shared', fileType: ft });
+  if (!v.ok) {
+    await publicUploadRefused(env, '/wo/shared/log-attachment', auth.wo, body.file_id, v.reason);
+    return json({ error:'file_not_from_this_link', message: PUBLIC_UPLOAD_REFUSED_MSG }, 403);
+  }
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), auth.wo);
+  const folderEmpty = !!wo && !String(wo.Drive_Folder_URL || '').trim();   // the folder link is only ever set from a verified file, and only when the job has none yet
   return await logAttachment(env, {
-    wo_id: auth.wo, file_id: body.file_id, file_url: body.file_url,
+    wo_id: auth.wo, file_id: v.id, file_url: v.fileUrl,
     file_name: body.file_name, file_type: ft,
-    mime_type: body.mime_type, wo_folder_id: body.wo_folder_id, wo_folder_url: body.wo_folder_url, drive_name: body.drive_name,
+    mime_type: body.mime_type, wo_folder_id: folderEmpty ? v.woFolderId : '', wo_folder_url: folderEmpty ? v.woFolderUrl : '', drive_name: v.name,
   });
 }
 
