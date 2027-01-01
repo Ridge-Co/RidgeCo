@@ -23029,11 +23029,12 @@ async function setWishlistStatus(env, body) {
 // The key is the Worker secret TWILIO_AUTH (the name wrangler.toml and CREDENTIALS_MAP already list). It must hold the primary
 // AUTH TOKEN: the API key pair the Hub SENDS with (TWILIO_API_SID / TWILIO_API_KEY) cannot check a signature.
 // The switch: Config SMS_INBOUND_SIGNATURE_MODE.
-//   - missing / anything else = LOG ONLY (the default): nothing is refused. A request that fails the check is handled exactly
-//     as before and one low-severity (P2) row goes to the failure ledger saying what WOULD have been refused and why.
-//   - 'enforce': a request that fails the check gets HTTP 403 and is not processed (same P2 row, worded "refused").
-//     With 'enforce' on and NO TWILIO_AUTH secret, every incoming text is refused and the row is P1: a check that is switched on
+//   - missing / blank / anything else = ENFORCE (the default since queue #395): a request that fails the check gets HTTP 403 and is
+//     not processed (one P2 row in the failure ledger, worded "refused"). A typo in the switch therefore fails safe.
+//     With enforcing on and NO TWILIO_AUTH secret, every incoming text is refused and the row is P1: a check that is switched on
 //     and cannot run must not quietly let everything through.
+//   - 'log' (any case, trimmed) = LOG ONLY, the escape hatch: nothing is refused. A request that fails the check is handled exactly
+//     as before and one low-severity (P2) row goes to the failure ledger saying what WOULD have been refused and why.
 // A correctly signed request never reads the switch and is never logged. Ledger rows are rate limited (smsSigReport) so a flood
 // of junk cannot fill the sheet: at most SMS_SIG_REPORT_MAX rows per SMS_SIG_REPORT_WINDOW_MS per Worker instance, the rest
 // are counted and the count rides on the next row. No phone number, message text or secret is ever written to a row.
