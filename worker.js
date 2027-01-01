@@ -21950,6 +21950,60 @@ async function createUploadSession(env, body) {
 // File types whose media stays PRIVATE — vendor cost docs never go anyone-with-link (FEATURE_LOG rule 13).
 const NON_SHARE_FILE_TYPES = ['receipt','bill','invoice','tax_id_doc'];
 
+// Queue #393 (Dec 31 2026): the two PUBLIC upload-log doors (/wo/shared/log-attachment and /fix/log-attachment) used to trust the browser for the
+// Drive file id, the file link and the work order's folder link. A link holder could therefore publish any Drive file whose id they knew (logAttachment
+// shares it anyone-with-link) and overwrite the folder link that prints on the customer's invoice. This asks Drive itself. A file this link really
+// uploaded has a server-chosen name and lives in the work order's own folder (or its Before Photos / After + Receipts subfolder), never in
+// "_Internal — Vendor Bills". opts: { fileId, woId, kind: 'shared' | 'fix', fileType, fixRowId }. Never throws; a refusal carries a reason.
+const PUBLIC_UPLOAD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+async function publicUploadVerifyFile(env, opts) {
+  const o = opts || {};
+  const fileId = String(o.fileId || '').trim(), woId = String(o.woId || '').trim();
+  const no = (reason) => ({ ok: false, reason: String(reason).slice(0, 200) });
+  try {
+    if (!/^[A-Za-z0-9_-]{10,200}$/.test(fileId)) return no('the file id is not a Drive id');
+    if (!woId) return no('no work order');
+    const tok = await getAccessToken(env);
+    const get = async (id, fields) => {
+      const r = await fetch('https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(id) + '?supportsAllDrives=true&fields=' + fields, { headers: { Authorization: 'Bearer ' + tok } });
+      if (!r.ok) throw new Error('Drive answered ' + r.status + ' when reading a file or folder');
+      return await r.json();
+    };
+    const f = await get(fileId, 'id,name,parents,createdTime,mimeType,trashed,webViewLink');
+    if (!f || f.id !== fileId) return no('Drive returned a different file');
+    if (f.trashed) return no('the file is in the trash');
+    if (String(f.mimeType || '') === 'application/vnd.google-apps.folder') return no('that id is a folder');
+    const made = Date.parse(f.createdTime || '');
+    if (!isFinite(made) || Date.now() - made > PUBLIC_UPLOAD_MAX_AGE_MS || made - Date.now() > 10 * 60 * 1000) return no('the file was not uploaded in the last 24 hours');
+    const name = String(f.name || '');
+    if (o.kind === 'fix') {
+      if (!o.fixRowId || !name.startsWith('FixCheck-' + o.fixRowId + '-')) return no('the file name is not a fix-check photo for this request');
+      if (!String(f.mimeType || '').startsWith('image/')) return no('the file is not an image');
+    } else {
+      const safeWo = woId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+      const ft = String(o.fileType || 'photo').toLowerCase().replace(/[^a-z_]/g, '');
+      const types = ft === 'photo' ? 'photo|video' : ft;
+      if (!new RegExp('^\\d{4}-\\d{2}-\\d{2}_WO-' + safeWo + '_(' + types + ')_\\d{6}-[a-z0-9]{4}\\.[a-z0-9]{1,5}$').test(name)) return no('the file name is not one this link created for this work order');
+    }
+    const parentId = f.parents && f.parents[0];
+    if (!parentId) return no('the file has no folder');
+    const p = await get(parentId, 'id,name,parents,webViewLink');
+    let woFolder = p;
+    if ((p.name === 'Before Photos' || p.name === 'After + Receipts') && p.parents && p.parents[0]) woFolder = await get(p.parents[0], 'id,name,parents,webViewLink');
+    if (String(woFolder.name || '') !== woId) return no('the file is not in this work order\'s folder');
+    const gp = woFolder.parents && woFolder.parents[0];
+    if (!gp) return no('the work order folder has no parent');
+    const up = await get(gp, 'id,name');
+    if (String(up.name || '') === '_Internal — Vendor Bills') return no('the file is in the internal vendor bills folder');
+    return { ok: true, id: f.id, fileUrl: f.webViewLink || ('https://drive.google.com/file/d/' + f.id + '/view'), name, woFolderId: woFolder.id, woFolderUrl: woFolder.webViewLink || '' };
+  } catch (e) { return no('Drive check failed: ' + ((e && e.message) || e)); }
+}
+async function publicUploadRefused(env, endpoint, woId, fileId, reason) {
+  try { await logTelemetry(env, { Source: 'worker', Job_Type: 'public_upload_refused', Skill_Or_Endpoint: endpoint, Success: 'FALSE', Notes: `wo=${woId} file=${String(fileId || '').slice(0, 12)} ${reason}`.slice(0, 480) }); }
+  catch (e) { await softFail(env, 'publicUploadRefused', e, { severity: 'P2', ref: String(woId || ''), source: 'write', context: 'a refused public upload was not logged' }); }
+}
+const PUBLIC_UPLOAD_REFUSED_MSG = 'This photo could not be added. Please upload it again from this page. / No se pudo agregar esta foto. Vuelva a subirla desde esta página.';
+
 async function logAttachment(env, body) {
   try {
     // Vendor Additional Work (Sep 30 2026): addon_item = the item index this photo belongs to. The row
@@ -38883,8 +38937,7 @@ async function woSharedUploadSession(env, body){
     property: prop.Address || 'Unknown Property',
     file_name: body.file_name, mime_type: body.mime_type,
     file_type: ft,
-    folder_id: body.folder_id, folder_url: body.folder_url,
-    origin: body.origin,
+    origin: body.origin,   // queue #393: the client's folder_id / folder_url are no longer passed on (a link holder could upload into any folder)
   });
 }
 
@@ -38898,10 +38951,18 @@ async function woSharedLogAttachment(env, body){
   // invoice while this one still records it and hands it an anyone-with-link permission.
   const allowed = ['before','after','report','receipt','photo'];
   if (!allowed.includes(ft)) return json({ error:'file_type_not_allowed', message:'That kind of file cannot be attached here — job photos and purchase receipts only. Send an invoice through the vendor portal instead.' }, 400);
+  // Queue #393: ask Drive whether this file really came from this link's upload session; take the link, name and folder from Drive, never from the body.
+  const v = await publicUploadVerifyFile(env, { fileId: body.file_id, woId: auth.wo, kind: 'shared', fileType: ft });
+  if (!v.ok) {
+    await publicUploadRefused(env, '/wo/shared/log-attachment', auth.wo, body.file_id, v.reason);
+    return json({ error:'file_not_from_this_link', message: PUBLIC_UPLOAD_REFUSED_MSG }, 403);
+  }
+  const wo = findWO(await fetchTab(env, 'Work_Orders'), auth.wo);
+  const folderEmpty = !!wo && !String(wo.Drive_Folder_URL || '').trim();   // the folder link is only ever set from a verified file, and only when the job has none yet
   return await logAttachment(env, {
-    wo_id: auth.wo, file_id: body.file_id, file_url: body.file_url,
+    wo_id: auth.wo, file_id: v.id, file_url: v.fileUrl,
     file_name: body.file_name, file_type: ft,
-    mime_type: body.mime_type, wo_folder_id: body.wo_folder_id, wo_folder_url: body.wo_folder_url, drive_name: body.drive_name,
+    mime_type: body.mime_type, wo_folder_id: folderEmpty ? v.woFolderId : '', wo_folder_url: folderEmpty ? v.woFolderUrl : '', drive_name: v.name,
   });
 }
 
@@ -39820,7 +39881,15 @@ async function fixLogAttachment(env, body) {
   if (!fileId) return json({ ok: false, error: 'file_id required' }, 400);
   const ids = fuS(row.Answer_Photo_IDs).split(',').filter(Boolean);
   if (ids.length >= FU_MAX_PHOTOS) return json({ ok: false, error: `You can add up to ${FU_MAX_PHOTOS} photos.` }, 400);
-  const r = await logAttachment(env, { wo_id: fuS(row.WO_ID), file_id: fileId, file_url: fuClip(body.file_url, 500), file_name: 'FixCheck-' + row.ID + '-' + fuClip(body.file_name, 80), file_type: 'photo', mime_type: fuClip(body.mime_type, 60), wo_folder_id: fuClip(body.wo_folder_id, 200), wo_folder_url: fuClip(body.wo_folder_url, 500) });
+  // Queue #393: ask Drive whether this file really came from this link's upload; the link and folder come from Drive, never from the body.
+  const v = await publicUploadVerifyFile(env, { fileId, woId: fuS(row.WO_ID), kind: 'fix', fixRowId: row.ID });
+  if (!v.ok) {
+    await fuTelemetry(env, { Job_Type: 'public_upload_refused', Skill_Or_Endpoint: '/fix/log-attachment', Success: 'FALSE', Notes: `followup=${row.ID} wo=${fuS(row.WO_ID)} file=${fileId.slice(0, 12)} ${v.reason}`.slice(0, 480) });
+    return json({ ok: false, error: 'This photo could not be added. Please upload it again from this page. / No se pudo agregar esta foto. Vuelva a subirla desde esta página.' }, 403);
+  }
+  const fixWo = findWO(await fetchTab(env, 'Work_Orders'), fuS(row.WO_ID));
+  const fixFolderEmpty = !!fixWo && !fuS(fixWo.Drive_Folder_URL);   // the folder link is only set from a verified file, and only when the job has none yet
+  const r = await logAttachment(env, { wo_id: fuS(row.WO_ID), file_id: v.id, file_url: v.fileUrl, file_name: 'FixCheck-' + row.ID + '-' + fuClip(body.file_name, 80), file_type: 'photo', mime_type: fuClip(body.mime_type, 60), wo_folder_id: fixFolderEmpty ? v.woFolderId : '', wo_folder_url: fixFolderEmpty ? v.woFolderUrl : '' });
   if (r.status && r.status >= 400) return r;
   ids.push(fileId);
   await fuWrite(env, row.ID, { Answer_Photo_IDs: ids.join(',') });

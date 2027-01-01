@@ -36,7 +36,7 @@ const helpers = [
 ].join('\n');
 function makeWorld(init) {
   const W = { tabs: JSON.parse(JSON.stringify(init.tabs || {})), cfg: Object.assign({ TWILIO_ENABLED: 'TRUE', TWILIO_TEST_MODE: 'FALSE', admin_phone: '+14105550100' }, init.cfg || {}),
-    sms: [], telemetry: [], audit: [], uploads: [], attachments: [], ensureTabCalls: [], fail: {}, smsResult: null, now: init.now || null };
+    sms: [], telemetry: [], audit: [], uploads: [], attachments: [], verifyCalls: [], verifyRefuse: null, ensureTabCalls: [], fail: {}, smsResult: null, now: init.now || null };
   const hasTab = t => Object.prototype.hasOwnProperty.call(W.tabs, t);
   const missing = t => { const e = new Error('Unable to parse range: ' + t); return e; };
   const deps = {
@@ -59,6 +59,8 @@ function makeWorld(init) {
     smsGatedSend: async (_e, o) => { W.sms.push(o); if (W.fail.sms) throw new Error('twilio down'); if (W.smsResult) return typeof W.smsResult === 'function' ? W.smsResult(o) : W.smsResult; return { queued_id: String(W.sms.length), send_ok: true, sent: true, gate_snapshot: 'all gates open', delivered_to: '+1', message_body: o.message_body }; },
     createUploadSession: async (_e, o) => { W.uploads.push(o); return deps.json({ success: true, upload_url: 'https://drive/upload', wo_folder_id: 'F1', wo_folder_url: 'u' }); },
     logAttachment: async (_e, o) => { W.attachments.push(o); return deps.json({ success: true }); },
+    // queue #393: stand-in for the real Drive check (its own test is test/public-upload-verify.test.mjs)
+    publicUploadVerifyFile: async (_e, o) => { W.verifyCalls.push(o); if (W.verifyRefuse && W.verifyRefuse(o.fileId)) return { ok: false, reason: 'not from this link' }; return { ok: true, id: o.fileId, fileUrl: 'https://drive.google.com/file/d/' + o.fileId + '/view', name: 'FixCheck-' + o.fixRowId + '-p.jpg', woFolderId: 'FOLD', woFolderUrl: 'https://drive.google.com/drive/folders/FOLD' }; },
     isStaging: () => false,
   };
   const names = Object.keys(deps);
@@ -381,6 +383,22 @@ async function sentWorld(extra) {
   for (let i = 0; i < 6; i++) { const lr = await A.api.fixLogAttachment(A.env, { t: A.token, file_id: 'f' + i, file_name: 'p.jpg', mime_type: 'image/jpeg' }); ok(D(lr).ok, 'photo ' + i + ' logged'); }
   ok((await A.api.fixLogAttachment(A.env, { t: A.token, file_id: 'f7' })).status === 400 && (await us({})).status === 400, 'capped at 6 photos');
   ok(A.attachments.length === 6 && A.attachments.every(a => a.wo_id === '1152' && a.file_type === 'photo') && A.tabs.WO_Followups[0].Answer_Photo_IDs.split(',').length === 6, 'attachments logged against the WO and the ids saved on the follow-up');
+}
+{
+  // queue #393: the public door asks Drive; the link and folder come from Drive, never from the body
+  const A = await sentWorld();
+  A.verifyRefuse = id => id === 'evil';
+  const bad = await A.api.fixLogAttachment(A.env, { t: A.token, file_id: 'evil', file_url: 'https://evil.example/x', wo_folder_url: 'https://evil.example/folder', file_name: 'p.jpg', mime_type: 'image/jpeg' });
+  ok(bad.status === 403 && D(bad).ok === false && /No se pudo agregar/.test(D(bad).error), 'a file Drive does not vouch for is refused (403, English and Spanish)', D(bad));
+  ok(A.attachments.length === 0 && !String(A.tabs.WO_Followups[0].Answer_Photo_IDs || '').includes('evil'), 'a refused file is not logged, shared or saved on the follow-up');
+  ok(A.telemetry.some(x => x.Job_Type === 'public_upload_refused' && x.Skill_Or_Endpoint === '/fix/log-attachment' && /not from this link/.test(x.Notes)), 'a refusal leaves one public_upload_refused telemetry row');
+  const good = await A.api.fixLogAttachment(A.env, { t: A.token, file_id: 'good1', file_url: 'https://evil.example/x', wo_folder_id: 'EVIL', wo_folder_url: 'https://evil.example/folder', file_name: 'p.jpg', mime_type: 'image/jpeg' });
+  const a0 = A.attachments[0] || {};
+  ok(D(good).ok && a0.file_url === 'https://drive.google.com/file/d/good1/view' && a0.wo_folder_url === 'https://drive.google.com/drive/folders/FOLD' && a0.wo_folder_id === 'FOLD', 'the logged link and folder come from Drive, not from the body', a0);
+  ok(A.verifyCalls[0].kind === 'fix' && A.verifyCalls[0].fixRowId === A.tabs.WO_Followups[0].ID && A.verifyCalls[0].woId === '1152', 'the check is told the follow-up row and the work order (from the token, not the client)', A.verifyCalls[0]);
+  A.tabs.Work_Orders[0].Drive_Folder_URL = 'https://drive.google.com/drive/folders/EXISTING';
+  await A.api.fixLogAttachment(A.env, { t: A.token, file_id: 'good2', file_name: 'q.jpg', mime_type: 'image/jpeg' });
+  ok(A.attachments[1].wo_folder_url === '' && A.attachments[1].wo_folder_id === '', 'a job that already has a folder link keeps it (nothing is overwritten)', A.attachments[1]);
 }
 
 // ═══ G. suggestions ════════════════════════════════════════════════════════════════════════
