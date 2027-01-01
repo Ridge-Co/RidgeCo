@@ -59,6 +59,8 @@ function makeWorld(init) {
     smsGatedSend: async (_e, o) => { W.sms.push(o); if (W.fail.sms) throw new Error('twilio down'); if (W.smsResult) return typeof W.smsResult === 'function' ? W.smsResult(o) : W.smsResult; return { queued_id: String(W.sms.length), send_ok: true, sent: true, gate_snapshot: 'all gates open', delivered_to: '+1', message_body: o.message_body }; },
     createUploadSession: async (_e, o) => { W.uploads.push(o); return deps.json({ success: true, upload_url: 'https://drive/upload', wo_folder_id: 'F1', wo_folder_url: 'u' }); },
     logAttachment: async (_e, o) => { W.attachments.push(o); return deps.json({ success: true }); },
+    // queue #393: stand-in for the real Drive check (its own test is test/public-upload-verify.test.mjs)
+    publicUploadVerifyFile: async (_e, o) => { W.verifyCalls.push(o); if (W.verifyRefuse && W.verifyRefuse(o.fileId)) return { ok: false, reason: 'not from this link' }; return { ok: true, id: o.fileId, fileUrl: 'https://drive.google.com/file/d/' + o.fileId + '/view', name: 'FixCheck-' + o.fixRowId + '-p.jpg', woFolderId: 'FOLD', woFolderUrl: 'https://drive.google.com/drive/folders/FOLD' }; },
     isStaging: () => false,
   };
   const names = Object.keys(deps);
