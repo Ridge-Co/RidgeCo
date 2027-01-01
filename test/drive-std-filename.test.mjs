@@ -43,7 +43,7 @@ t('the property folder is skipped only when a WO folder id came back and it is n
 const la = grab('logAttachment');
 t('logAttachment stores Drive_Name only after ensureColumns, never failing the log', /ensureColumns\(env, 'Attachments', \['Drive_Name'\]\)/.test(la) && /_driveName = ''; await softFail/.test(la) && /Drive_Name:_driveName/.test(la));
 t('File_Name still holds the original', /File_Name:body\.file_name\|\|''/.test(la));
-t('the shared-link log passes drive_name through', /drive_name: body\.drive_name/.test(grab('woSharedLogAttachment')));
+t('the shared-link log passes the VERIFIED drive name through (queue #393: from Drive, not the body)', /drive_name: v\.name/.test(grab('woSharedLogAttachment')) && !/body\.drive_name/.test(grab('woSharedLogAttachment')));
 for (const f of ['index.html', 'vendor.html', 'tenant.html', 'owner.html']) t(f + ' passes drive_name to /log-attachment', /wo_folder_url: res\.wo_folder_url, drive_name: res\.drive_name \|\| ''/.test(fs.readFileSync(f, 'utf8')));
 t('wo.html passes drive_name', /wo_folder_url:res\.wo_folder_url,drive_name:res\.drive_name\|\|''/.test(fs.readFileSync('wo.html', 'utf8')));
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
