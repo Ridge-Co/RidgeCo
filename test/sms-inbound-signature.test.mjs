@@ -278,7 +278,7 @@ seedWOs(); setMode('log');
     const r = await sms(twilioParams(V1, 'NO'));
     t(`switch "${v}": log-only (nothing refused)`, handled(r), r);
   }
-  for (const v of ['enforce', 'ENFORCE', ' Enforce ']) {
+  for (const v of ['', 'LOG ONLY', 'true', 'on', 'yes', 'enforced', 'enforce', 'ENFORCE', ' Enforce ']) {
     seedWOs(); setMode(v);
     const r = await sms(twilioParams(V1, 'NO'));
     t(`switch "${v}": enforcing`, r.status === 403, r);
