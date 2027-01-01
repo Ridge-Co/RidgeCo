@@ -163,7 +163,27 @@ const V1 = '+14105550001';
 // ── 2. ENFORCE is the default (queue #395): with no switch in Config, a bad text is refused and changes nothing ─────────────────────────
 env.TWILIO_AUTH = AUTH;
 {
+  const snap0 = () => JSON.stringify(['Work_Orders', 'WO_Audit', 'SMS_Logs'].map(n => store.tabs.get(n)));
   t('the switch is not set in Config (so this is the default behaviour)', !('SMS_INBOUND_SIGNATURE_MODE' in store.cfg()));
+  let before = snap0();
+  const unsigned0 = await sms(twilioParams(V1, 'NO'));
+  t('default: an UNSIGNED text is refused with 403 and changes nothing', unsigned0.status === 403 && snap0() === before && woRow('WO-1').Status === 'Assigned', unsigned0);
+  const rows0 = sigRows();
+  t('default: it leaves ONE low-severity "refused" row, with the reason', rows0.length === 1 && rows0[0].Severity === 'P2' && /REFUSED/.test(rows0[0].Message) && !/WOULD/.test(rows0[0].Message) && /no X-Twilio-Signature header/.test(rows0[0].Message), rows0);
+  nextWindow();
+  const p0 = twilioParams(V1, 'YES');
+  before = snap0();
+  const tampered0 = await sms(p0, { sign: AUTH, bodyParams: Object.assign({}, p0, { From: '+14105550002' }) });
+  t('default: a TAMPERED text is refused with 403 and changes nothing', tampered0.status === 403 && snap0() === before && woRow('WO-2').Status === 'Assigned', tampered0);
+  nextWindow();
+  const good0 = await sms(twilioParams(V1, 'YES'), { sign: AUTH });
+  t('default: a correctly signed vendor reply is handled and leaves no ledger row', handled(good0) && woRow('WO-1').Status === 'Accepted' && sigRows().length === 2, { good0, n: sigRows().length });
+}
+
+// ── 2b. LOG-ONLY (escape hatch, Config SMS_INBOUND_SIGNATURE_MODE = log): nothing is refused, what would have been refused is recorded
+tab('Failure_Events', ['ID', 'Timestamp', 'System', 'Source', 'Where', 'Ref', 'Severity', 'Message', 'Context'], []);
+seedWOs(); setMode('log');
+{
   const unsigned = await sms(twilioParams(V1, 'NO'));
   t('log-only: an UNSIGNED text is still handled exactly as before', handled(unsigned) && woRow('WO-1').Status === 'Declined' && woRow('WO-1').Vendor_ID === '', { unsigned, wo: woRow('WO-1') });
   let rows = sigRows();
