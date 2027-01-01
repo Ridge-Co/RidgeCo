@@ -38937,8 +38937,7 @@ async function woSharedUploadSession(env, body){
     property: prop.Address || 'Unknown Property',
     file_name: body.file_name, mime_type: body.mime_type,
     file_type: ft,
-    folder_id: body.folder_id, folder_url: body.folder_url,
-    origin: body.origin,
+    origin: body.origin,   // queue #393: the client's folder_id / folder_url are no longer passed on (a link holder could upload into any folder)
   });
 }
 
