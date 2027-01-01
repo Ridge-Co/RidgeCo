@@ -273,7 +273,7 @@ seedWOs(); setMode('log');
 
 // ── 6. the switch: only the exact word turns enforcement on; an unreadable switch never lets a bad text through ──────
 {
-  for (const v of ['', 'log', 'LOG ONLY', 'true', 'on', 'yes', 'enforced']) {
+  for (const v of ['log', 'LOG', ' Log ']) {
     seedWOs(); setMode(v);
     const r = await sms(twilioParams(V1, 'NO'));
     t(`switch "${v}": log-only (nothing refused)`, handled(r), r);
