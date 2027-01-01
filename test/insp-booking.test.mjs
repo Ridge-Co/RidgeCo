@@ -10,9 +10,9 @@ function grab(name, kind = 'function') {
   for (; j < src.length; j++) { if (src[j] === '{') d++; else if (src[j] === '}') { d--; if (!d) break; } }
   return src.slice(i, j + 1);
 }
-const consts = ['INSP_TZ', 'INSP_STEP_MIN', 'INSP_HORIZON_DAYS', 'INSP_MIN_NOTICE_MIN', 'INSP_DEFAULT_BUFFER_MIN', 'INSP_PARK_MIN', 'INSP_DRIVE_FACTOR', 'INSP_DEFAULT_BOOK_BY_HOURS', 'INSP_PACK_SLACK_MIN'].map(n => grab(n, 'const')).join('\n');
-const fns = ['nyOffsetMinutes', 'inspDurationMin', 'inspParseHHMM', 'inspEtWallToMs', 'inspEtDate', 'inspEtMinutes', 'inspEtDow', 'inspBlockExpiryMs', 'inspBlackoutsCover', 'inspEstimateDriveMin', 'inspPadDriveMin', 'inspComputeSlots', 'inspAdjacentDrive', 'inspEventsToBusy', 'inspPackSlackMin', 'inspBlockWindowEndMs'].map(n => grab(n)).join('\n');
-const E = new Function(consts + '\n' + fns + '\nreturn { inspBlockExpiryMs, inspDurationMin, inspParseHHMM, inspEtWallToMs, inspEtDate, inspEtMinutes, inspEtDow, inspBlackoutsCover, inspEstimateDriveMin, inspPadDriveMin, inspComputeSlots, inspAdjacentDrive, inspEventsToBusy, inspPackSlackMin, inspBlockWindowEndMs };')();
+const consts = ['INSP_TZ', 'INSP_STEP_MIN', 'INSP_HORIZON_DAYS', 'INSP_MIN_NOTICE_MIN', 'INSP_DEFAULT_BUFFER_MIN', 'INSP_PARK_MIN', 'INSP_DRIVE_FACTOR', 'INSP_DEFAULT_BOOK_BY_HOURS', 'INSP_PACK_SLACK_MIN', 'INSP_NEAR_MIN'].map(n => grab(n, 'const')).join('\n');
+const fns = ['nyOffsetMinutes', 'inspDurationMin', 'inspParseHHMM', 'inspEtWallToMs', 'inspEtDate', 'inspEtMinutes', 'inspEtDow', 'inspBlockExpiryMs', 'inspBlackoutsCover', 'inspEstimateDriveMin', 'inspPadDriveMin', 'inspComputeSlots', 'inspAdjacentDrive', 'inspEventsToBusy', 'inspPackSlackMin', 'inspBlockWindowEndMs', 'inspSlotFit', 'inspNearMin'].map(n => grab(n)).join('\n');
+const E = new Function(consts + '\n' + fns + '\nreturn { inspBlockExpiryMs, inspDurationMin, inspParseHHMM, inspEtWallToMs, inspEtDate, inspEtMinutes, inspEtDow, inspBlackoutsCover, inspEstimateDriveMin, inspPadDriveMin, inspComputeSlots, inspAdjacentDrive, inspEventsToBusy, inspPackSlackMin, inspBlockWindowEndMs, inspSlotFit, inspNearMin };')();
 
 let pass = 0, fail = 0;
 const t = (n, c, got) => { if (c) pass++; else { fail++; console.log('FAIL:', n, got !== undefined ? 'got ' + JSON.stringify(got) : ''); } };
@@ -363,6 +363,39 @@ t('grace: 502/503, 408, 429, "could not reach" are transient; also with the trie
 t('grace: 404/401/403, "not a calendar", "must be https", sheet-permission errors are NOT transient (alert at once)', ['404', '401', '403', '410'].every(c => !TF(new Error('Bookings feed (https://x/…(link hidden)) answered ' + c + '.'))) && !TF(new Error('Bookings feed (https://x/…(link hidden)) did not return a calendar.')) && !TF(new Error('Bookings feed must be an https:// iCal link: x')) && !TF(new Error('Sheets API error: The caller does not have permission')) && !TF(null));
 t('grace: feed transients log telemetry (…_feed) and only alert after the 45-min grace, wording names the feed', /isFeed \? 'bookings feed for ' \+ mins/.test(src) && /'Bookings feed unreadable'/.test(src));
 t('feed: both readers (guard tick/slot requests AND the cleaning scheduler) share the one retrying reader', (src.match(/await inspStrReadIcs\(env, src, (?:fromDay|stayFrom), toDay\)/g) || []).length === 2);
+
+// ── queue #432: slot fit (Best fit ranking, display only) ──
+{
+  const D = '2026-10-14', slot = { startMs: at(D, '10:30'), endMs: at(D, '11:45') };
+  const stop = (key, a, b, lat, lng, d) => ({ key, startMs: at(d || D, a), endMs: at(d || D, b), lat, lng });
+  const A = stop('b1', '09:00', '10:00', 39.2904, -76.6122), B = stop('b2', '13:00', '14:00', 39.2950, -76.6100);
+  const fa = E.inspSlotFit(slot, [], {});
+  t('fit (a): a day with no placed stop = open_day, added null', fa.kind === 'open_day' && fa.added_min === null, fa);
+  const fb = E.inspSlotFit(slot, [A], { b1: { from: 5, to: 5 } });
+  t('fit (b): right after a stop 5 min away, nothing after = near, 5', fb.kind === 'near' && fb.added_min === 5, fb);
+  const fc = E.inspSlotFit(slot, [A, B], { b1: { from: 5, to: 5 }, b2: { from: 5, to: 5 } });
+  t('fit (c): between two stops 5 min from each, the two stops about as far apart = near', fc.kind === 'near' && fc.added_min <= 10, fc);
+  const fd = E.inspSlotFit(slot, [A], { b1: { from: 30, to: 30 } });
+  t('fit (d): 30 min out from the previous stop = adds, 30', fd.kind === 'adds' && fd.added_min === 30, fd);
+  const fe = E.inspSlotFit(slot, [stop('b9', '09:00', '10:00', 39.29, -76.61, '2026-10-15')], { b9: { from: 5, to: 5 } });
+  t('fit (e): a stop on another date is ignored', fe.kind === 'open_day', fe);
+  const ff = E.inspSlotFit(slot, [{ key: 'e1', startMs: at(D, '09:00'), endMs: at(D, '10:00') }], { e1: { from: 5, to: 5 } });
+  t('fit (f): a calendar item with no lat/lng is ignored', ff.kind === 'open_day', ff);
+  const fg = E.inspSlotFit(slot, [A], {});
+  t('fit (g): a missing drive entry uses the default buffer (30), never NaN', fg.kind === 'adds' && fg.added_min === 30 && !Number.isNaN(fg.added_min), fg);
+  t('fit: threshold is a parameter (nearMin 40 turns a 30 into near)', E.inspSlotFit(slot, [A], { b1: { from: 30, to: 30 } }, undefined, 40).kind === 'near');
+  t('fit: INSP_NEAR_MIN default 10; Config override a number >= 0, else the default', E.inspNearMin({}) === 10 && E.inspNearMin({ INSP_NEAR_MIN: '0' }) === 0 && E.inspNearMin({ INSP_NEAR_MIN: '15' }) === 15 && E.inspNearMin({ INSP_NEAR_MIN: 'x' }) === 10 && E.inspNearMin({ INSP_NEAR_MIN: '-3' }) === 10);
+  // The slot list itself must not change: fit is attached on a copy, after inspComputeSlots.
+  const s0 = E.inspComputeSlots({ ...base, blocks: blk, busy: [], driveMap: {} });
+  const s1 = s0.map(sl => ({ ...sl, fit: E.inspSlotFit(sl, [], {}) }));
+  t('fit: the offered slot list is identical before and after the fit mapping (count and every start)', s0.length > 0 && s0.length === s1.length && s0.every((x, i) => x.startMs === s1[i].startMs && x.endMs === s1[i].endMs));
+  // Source pins: partner response carries fit_kind only; three routes share one helper; Brett's line is text only.
+  const out = src.slice(src.indexOf('function inspSlotOut('), src.indexOf('function inspSlotOut(') + 700);
+  t('partner slot output carries fit_kind and never minutes, neighbour address or title', /fit_kind:/.test(out) && !/added_min|added_drive|title|\.address/.test(out.slice(0, out.indexOf('\n'))));
+  t('inspSlotsOut is used by /insp-book/slots and both slot_taken answers (no raw inspSlotOut map left in the booking flow)', (src.match(/inspSlotsOut\(/g) || []).length === 4 && !/\.map\(inspSlotOut\)/.test(src));
+  t('slots and slot_taken answers say when the ranking is approximate (drive_estimated)', (src.match(/drive_estimated:/g) || []).length === 3);
+  t('Brett line is email text only: never written to the Sheet (set after addRow, not a column)', src.indexOf('rec._fit_line =') > src.indexOf("await addRow(env, 'Insp_Bookings', rec)") && !/_fit_line/.test(src.slice(src.indexOf('const INSP_BOOKING_HEADERS'), src.indexOf('const INSP_BOOKING_HEADERS') + 900)));
+}
 
 console.log(`insp-booking: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

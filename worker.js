@@ -53544,6 +53544,7 @@ const INSP_PARK_MIN = 5;           // parking + walk to the door, added to every
 const INSP_DRIVE_FACTOR = 1.25;    // Routes returns free-flow time; pad it for real traffic
 const INSP_MAX_UNITS = 60;
 const INSP_PACK_SLACK_MIN = 30;     // back-to-back routing: once a day has a placed stop, offered starts must sit within this many idle minutes (beyond drive time) of a neighbouring stop (Config INSP_PACK_SLACK_MIN; OFF disables)
+const INSP_NEAR_MIN = 10;          // ranking only (queue #432): a slot adds this many minutes of driving or less to Brett's route = "near" / Best fit (Config INSP_NEAR_MIN; display only, never changes which slots are offered)
 const INSP_DEFAULT_BOOK_BY_HOURS = 48; // a block stops accepting bookings this long before it starts (Config INSP_DEFAULT_BOOK_BY_HOURS, or per block)
 const INSP_ACTIVE_BOOKING = ['pending', 'approved'];
 
@@ -53731,6 +53732,29 @@ function inspAdjacentDrive(busy, driveMap, s, e, dflt) {
     after: next ? { key: next.key, title: next.title || '', min: (dm[next.key] && dm[next.key].to != null) ? dm[next.key].to : dflt } : null,
   };
 }
+// Added driving for one offered slot (queue #432, ranking only): drive in from the placed stop before it + drive out to the placed stop after it,
+// minus the drive those two stops would have had anyway (haversine estimate). Only stops on the same Eastern date with a known place count.
+// No placed neighbour that day = 'open_day' (nothing to compare; never labelled "far"). Never returns NaN: a missing drive entry uses the default buffer.
+function inspSlotFit(slot, busy, driveMap, dflt, nearMin) {
+  dflt = dflt == null ? INSP_DEFAULT_BUFFER_MIN : dflt;
+  nearMin = Number.isFinite(nearMin) ? nearMin : INSP_NEAR_MIN;
+  const d = inspEtDate(slot.startMs), dm = driveMap || {};
+  const placed = x => Number.isFinite(x.lat) && Number.isFinite(x.lng) && inspEtDate(x.startMs) === d;
+  let prev = null, next = null;
+  for (const x of (busy || [])) {
+    if (!placed(x)) continue;
+    if (x.endMs <= slot.startMs && (!prev || x.endMs > prev.endMs)) prev = x;
+    if (x.startMs >= slot.endMs && (!next || x.startMs < next.startMs)) next = x;
+  }
+  if (!prev && !next) return { kind: 'open_day', added_min: null };
+  const inMin = prev ? ((dm[prev.key] && dm[prev.key].from != null) ? dm[prev.key].from : dflt) : 0;
+  const outMin = next ? ((dm[next.key] && dm[next.key].to != null) ? dm[next.key].to : dflt) : 0;
+  const direct = prev && next ? inspEstimateDriveMin(prev.lat, prev.lng, next.lat, next.lng) : 0;
+  const added = Math.max(0, Math.round((inMin + outMin - direct) / 5) * 5);
+  return { kind: added <= nearMin ? 'near' : 'adds', added_min: added };
+}
+// Config INSP_NEAR_MIN overrides the const (number >= 0, else the const).
+function inspNearMin(cfg) { const raw = String((cfg && cfg.INSP_NEAR_MIN) == null ? '' : cfg.INSP_NEAR_MIN).trim(); const n = raw === '' ? NaN : parseFloat(raw); return Number.isFinite(n) && n >= 0 ? n : INSP_NEAR_MIN; }
 // Google Calendar events.list items -> busy intervals. Skips: cancelled, "free" (transparent),
 // declined-by-me, and events this feature created itself (they are represented by Insp_Bookings).
 function inspEventsToBusy(items) {
@@ -57139,7 +57163,12 @@ async function inspAvailability(env, customer, input) {
   const slots = inspComputeSlots({ blocks, busy: relevant, blackouts, durationMin, nowMs, driveMap: drive.map, key, keyFirstByDate, bookByHours, closedDates, packSlackMin: inspPackSlackMin(cfg) });
   return { geo, durationMin, slots, busy: relevant, driveMap: drive.map, driveSource: drive.source, warnings, cfg, blocksCount: blocks.length, key, bookByHours };
 }
-function inspSlotOut(s) { return { start_iso: new Date(s.startMs).toISOString(), end_iso: new Date(s.endMs).toISOString(), date: inspEtDate(s.startMs), label: inspFmtEtTime(s.startMs) + '–' + inspFmtEtTime(s.endMs), closes_iso: Number.isFinite(s.expiresMs) ? new Date(s.expiresMs).toISOString() : '', closes_label: Number.isFinite(s.expiresMs) ? inspFmtEt(s.expiresMs) : '' }; }
+function inspSlotOut(s) { return { fit_kind: s.fit ? s.fit.kind : undefined, start_iso: new Date(s.startMs).toISOString(), end_iso: new Date(s.endMs).toISOString(), date: inspEtDate(s.startMs), label: inspFmtEtTime(s.startMs) + '–' + inspFmtEtTime(s.endMs), closes_iso: Number.isFinite(s.expiresMs) ? new Date(s.expiresMs).toISOString() : '', closes_label: Number.isFinite(s.expiresMs) ? inspFmtEt(s.expiresMs) : '' }; }
+// Slots for a partner response (queue #432): same list, same order, each tagged with fit_kind only (never minutes, addresses or titles of Brett's other stops).
+function inspSlotsOut(a) {
+  const near = inspNearMin(a.cfg);
+  return a.slots.slice(0, 600).map(sl => inspSlotOut(Object.assign({}, sl, { fit: inspSlotFit(sl, a.busy, a.driveMap, undefined, near) })));
+}
 function inspHandleErr(e) {
   if (e && e.code) return json({ ok: false, error: e.code, message: e.message }, e.status || 500);
   return json({ ok: false, error: 'internal', message: 'Something went wrong. Brett has been notified.' }, 500);
@@ -57167,8 +57196,8 @@ async function inspBookSlots(env, body) {
     if (!c) return json({ ok: false, error: 'invalid_link', message: 'This booking link is not valid.' }, 404);
     const input = inspCleanInput(body);
     const a = await inspAvailability(env, c, input);
-    const slots = a.slots.slice(0, 600).map(inspSlotOut);
-    return json({ ok: true, address: a.geo.formatted, duration_min: a.durationMin, units: input.units, buildings: input.buildings, slots, warnings: a.warnings.filter(w => /partial match/.test(w)), no_blocks: a.blocksCount === 0 });
+    const slots = inspSlotsOut(a);
+    return json({ ok: true, drive_estimated: a.driveSource !== 'routes', address: a.geo.formatted, duration_min: a.durationMin, units: input.units, buildings: input.buildings, slots, warnings: a.warnings.filter(w => /partial match/.test(w)), no_blocks: a.blocksCount === 0 });
   } catch (e) { if (!(e && e.code)) await inspAlert(env, 'slots_internal', String(e && e.message)); return inspHandleErr(e); }
 }
 // Booking-time work order rule (Nov 3 2026): a billed-by-work-order customer must give a valid WO number, EXCEPT one set to "create in QuickBooks only" (Premier),
@@ -57208,8 +57237,8 @@ async function inspBookRequest(env, body) {
     cfgForCleanup.v = a.cfg;
     const slot = a.slots.find(s => s.startMs === startMs);
     if (!slot) {
-      const fresh = a.slots.slice(0, 600).map(inspSlotOut);
-      return json({ ok: false, error: 'slot_taken', message: 'Sorry — that time was just taken or is no longer available. Please pick another.', slots: fresh }, 409);
+      const fresh = inspSlotsOut(a);
+      return json({ ok: false, error: 'slot_taken', message: 'Sorry — that time was just taken or is no longer available. Please pick another.', slots: fresh, drive_estimated: a.driveSource !== 'routes' }, 409);
     }
     const adj = inspAdjacentDrive(a.busy, a.driveMap, slot.startMs, slot.endMs);
     const nowIso = new Date().toISOString();
@@ -57240,14 +57269,15 @@ async function inspBookRequest(env, body) {
     if (racers.length) {
       if (!inspCalStaged(env, a.cfg)) { try { await inspCalFetch(env, a.cfg, 'DELETE', '/events/' + encodeURIComponent(ev.id)); createdEventId = ''; } catch (e2) { await inspAlert(env, 'calendar_orphan', 'A booking hold (' + ev.id + ') hit a conflict but could not be removed: ' + e2.message); } } else createdEventId = '';
       console.log('insp: booking race caught, slot taken between check and hold:', JSON.stringify(racers.map(r => r.kind)));
-      let fresh = []; try { fresh = (await inspAvailability(env, c, input)).slots.slice(0, 600).map(inspSlotOut); } catch (e3) { console.error('insp: fresh slots after race failed:', e3 && e3.message); }
-      return json({ ok: false, error: 'slot_taken', message: 'Sorry — that time was just taken. Please pick another.', slots: fresh }, 409);
+      let fresh = [], freshEst = false; try { const fa = await inspAvailability(env, c, input); fresh = inspSlotsOut(fa); freshEst = fa.driveSource !== 'routes'; } catch (e3) { console.error('insp: fresh slots after race failed:', e3 && e3.message); }
+      return json({ ok: false, error: 'slot_taken', message: 'Sorry — that time was just taken. Please pick another.', slots: fresh, drive_estimated: freshEst }, 409);
     }
     // 2) Then the Sheet row. If that fails, take the event back off the calendar (and say so).
     const addRes = await addRow(env, 'Insp_Bookings', rec);
     const added = await addRes.json();
     if (!added || !added.success) throw inspErr('booking_save_failed', 'Could not save the booking. Please try again.', 500);
     const id = added.id; rec.ID = id;
+    { const f = inspSlotFit(slot, a.busy, a.driveMap, undefined, inspNearMin(a.cfg)); rec._fit_line = f.kind === 'open_day' ? '' : ('Adds about ' + f.added_min + ' min of driving' + (f.kind === 'near' ? ' (best fit)' : '') + (a.driveSource === 'routes' ? '' : ' (estimate: drive times are not exact today)') + '.'); } // email text only, never saved to the sheet
     const approveUrl = inspBookUrl('a=' + encodeURIComponent(await inspApproveToken(env, id)));
     // 3) Put the approve link + booking id into the calendar event (best effort but never silent).
     const notify = [];
@@ -57323,7 +57353,7 @@ async function inspNotifyBrett(env, cfg, subject, text, link, rec) {
   const log = [];
   try { if (!cfg.admin_phone) log.push('sms: no admin_phone configured'); else { const r = await sendSMS(env, cfg.admin_phone, text.slice(0, 320)); log.push(r && r.skipped ? 'sms: skipped (' + r.reason + ')' : (r && r.error ? 'sms: FAILED ' + r.error : 'sms: ok')); } } catch (e) { log.push('sms: FAILED ' + e.message); }
   try {
-    const html = `<p><b>${String(rec.Contact_Name || '').replace(/</g, '&lt;')}</b> requested an inspection.</p><p>${String(rec.Formatted_Address || rec.Address).replace(/</g, '&lt;')}<br>${rec.Units} unit(s) / ${rec.Buildings} building(s) · ${rec.Duration_Min} min<br>${inspFmtEt(Date.parse(rec.Start_ISO))}–${inspFmtEtTime(Date.parse(rec.End_ISO))}</p>${rec.Key_Pickup ? '<p><b>Key pickup first:</b> ' + String(rec.Key_Pickup).replace(/</g, '&lt;') + '</p>' : ''}<p>Drive: ${rec.Drive_Before_Min || '–'} min from previous stop, ${rec.Drive_After_Min || '–'} min to next (${rec.Drive_Source}).</p><p><a href="${link}">Approve or decline</a></p>`;
+    const html = `<p><b>${String(rec.Contact_Name || '').replace(/</g, '&lt;')}</b> requested an inspection.</p><p>${String(rec.Formatted_Address || rec.Address).replace(/</g, '&lt;')}<br>${rec.Units} unit(s) / ${rec.Buildings} building(s) · ${rec.Duration_Min} min<br>${inspFmtEt(Date.parse(rec.Start_ISO))}–${inspFmtEtTime(Date.parse(rec.End_ISO))}</p>${rec.Key_Pickup ? '<p><b>Key pickup first:</b> ' + String(rec.Key_Pickup).replace(/</g, '&lt;') + '</p>' : ''}<p>Drive: ${rec.Drive_Before_Min || '–'} min from previous stop, ${rec.Drive_After_Min || '–'} min to next (${rec.Drive_Source}).</p>${rec._fit_line ? '<p>' + String(rec._fit_line).replace(/</g, '&lt;') + '</p>' : ''}<p><a href="${link}">Approve or decline</a></p>`;
     const r = await gmailSendEmail(env, { to: cfg.INSP_NOTIFY_EMAIL || 'brett@bmoremanagement.com', subject, html });
     log.push(r && r.staged ? 'email: staged' : 'email: ok');
   } catch (e) { log.push('email: FAILED ' + e.message); }
