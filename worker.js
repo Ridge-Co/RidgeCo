@@ -23083,7 +23083,7 @@ async function smsSigReadMode(env, nowMs) {
   if (_smsSigMode.mode && nowMs - _smsSigMode.at < SMS_SIG_MODE_TTL_MS) return _smsSigMode.mode;
   const data = await sheetsRequest(env, 'GET', `/values/Config`);
   const row = ((data && data.values) || []).find(r => r && r[0] === SMS_SIG_MODE_KEY);
-  _smsSigMode.mode = String((row && row[1]) || '').trim().toLowerCase() === 'enforce' ? 'enforce' : 'log';
+  _smsSigMode.mode = String((row && row[1]) || '').trim().toLowerCase() === 'log' ? 'log' : 'enforce';
   _smsSigMode.at = nowMs;
   return _smsSigMode.mode;
 }
