@@ -384,6 +384,22 @@ async function sentWorld(extra) {
   ok((await A.api.fixLogAttachment(A.env, { t: A.token, file_id: 'f7' })).status === 400 && (await us({})).status === 400, 'capped at 6 photos');
   ok(A.attachments.length === 6 && A.attachments.every(a => a.wo_id === '1152' && a.file_type === 'photo') && A.tabs.WO_Followups[0].Answer_Photo_IDs.split(',').length === 6, 'attachments logged against the WO and the ids saved on the follow-up');
 }
+{
+  // queue #393: the public door asks Drive; the link and folder come from Drive, never from the body
+  const A = await sentWorld();
+  A.verifyRefuse = id => id === 'evil';
+  const bad = await A.api.fixLogAttachment(A.env, { t: A.token, file_id: 'evil', file_url: 'https://evil.example/x', wo_folder_url: 'https://evil.example/folder', file_name: 'p.jpg', mime_type: 'image/jpeg' });
+  ok(bad.status === 403 && D(bad).ok === false && /No se pudo agregar/.test(D(bad).error), 'a file Drive does not vouch for is refused (403, English and Spanish)', D(bad));
+  ok(A.attachments.length === 0 && !String(A.tabs.WO_Followups[0].Answer_Photo_IDs || '').includes('evil'), 'a refused file is not logged, shared or saved on the follow-up');
+  ok(A.telemetry.some(x => x.Job_Type === 'public_upload_refused' && x.Skill_Or_Endpoint === '/fix/log-attachment' && /not from this link/.test(x.Notes)), 'a refusal leaves one public_upload_refused telemetry row');
+  const good = await A.api.fixLogAttachment(A.env, { t: A.token, file_id: 'good1', file_url: 'https://evil.example/x', wo_folder_id: 'EVIL', wo_folder_url: 'https://evil.example/folder', file_name: 'p.jpg', mime_type: 'image/jpeg' });
+  const a0 = A.attachments[0] || {};
+  ok(D(good).ok && a0.file_url === 'https://drive.google.com/file/d/good1/view' && a0.wo_folder_url === 'https://drive.google.com/drive/folders/FOLD' && a0.wo_folder_id === 'FOLD', 'the logged link and folder come from Drive, not from the body', a0);
+  ok(A.verifyCalls[0].kind === 'fix' && A.verifyCalls[0].fixRowId === A.tabs.WO_Followups[0].ID && A.verifyCalls[0].woId === '1152', 'the check is told the follow-up row and the work order (from the token, not the client)', A.verifyCalls[0]);
+  A.tabs.Work_Orders[0].Drive_Folder_URL = 'https://drive.google.com/drive/folders/EXISTING';
+  await A.api.fixLogAttachment(A.env, { t: A.token, file_id: 'good2', file_name: 'q.jpg', mime_type: 'image/jpeg' });
+  ok(A.attachments[1].wo_folder_url === '' && A.attachments[1].wo_folder_id === '', 'a job that already has a folder link keeps it (nothing is overwritten)', A.attachments[1]);
+}
 
 // ═══ G. suggestions ════════════════════════════════════════════════════════════════════════
 {
