@@ -39881,7 +39881,15 @@ async function fixLogAttachment(env, body) {
   if (!fileId) return json({ ok: false, error: 'file_id required' }, 400);
   const ids = fuS(row.Answer_Photo_IDs).split(',').filter(Boolean);
   if (ids.length >= FU_MAX_PHOTOS) return json({ ok: false, error: `You can add up to ${FU_MAX_PHOTOS} photos.` }, 400);
-  const r = await logAttachment(env, { wo_id: fuS(row.WO_ID), file_id: fileId, file_url: fuClip(body.file_url, 500), file_name: 'FixCheck-' + row.ID + '-' + fuClip(body.file_name, 80), file_type: 'photo', mime_type: fuClip(body.mime_type, 60), wo_folder_id: fuClip(body.wo_folder_id, 200), wo_folder_url: fuClip(body.wo_folder_url, 500) });
+  // Queue #393: ask Drive whether this file really came from this link's upload; the link and folder come from Drive, never from the body.
+  const v = await publicUploadVerifyFile(env, { fileId, woId: fuS(row.WO_ID), kind: 'fix', fixRowId: row.ID });
+  if (!v.ok) {
+    await fuTelemetry(env, { Job_Type: 'public_upload_refused', Skill_Or_Endpoint: '/fix/log-attachment', Success: 'FALSE', Notes: `followup=${row.ID} wo=${fuS(row.WO_ID)} file=${fileId.slice(0, 12)} ${v.reason}`.slice(0, 480) });
+    return json({ ok: false, error: 'This photo could not be added. Please upload it again from this page. / No se pudo agregar esta foto. Vuelva a subirla desde esta página.' }, 403);
+  }
+  const fixWo = findWO(await fetchTab(env, 'Work_Orders'), fuS(row.WO_ID));
+  const fixFolderEmpty = !!fixWo && !fuS(fixWo.Drive_Folder_URL);   // the folder link is only set from a verified file, and only when the job has none yet
+  const r = await logAttachment(env, { wo_id: fuS(row.WO_ID), file_id: v.id, file_url: v.fileUrl, file_name: 'FixCheck-' + row.ID + '-' + fuClip(body.file_name, 80), file_type: 'photo', mime_type: fuClip(body.mime_type, 60), wo_folder_id: fixFolderEmpty ? v.woFolderId : '', wo_folder_url: fixFolderEmpty ? v.woFolderUrl : '' });
   if (r.status && r.status >= 400) return r;
   ids.push(fileId);
   await fuWrite(env, row.ID, { Answer_Photo_IDs: ids.join(',') });
