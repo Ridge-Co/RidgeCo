@@ -5,7 +5,8 @@
 // What it proves:
 //   - the Worker computes the documented example signature exactly;
 //   - a correctly signed text from a vendor is handled (real replies keep working) in both modes, and writes no ledger row;
-//   - LOG-ONLY (the default): unsigned / tampered / wrong-key texts are still handled, and each leaves a low-severity row
+//   - ENFORCE is the default since queue #395 (a missing, blank or misspelled switch enforces; only the word "log" is log-only);
+//   - LOG-ONLY (Config switch = log): unsigned / tampered / wrong-key texts are still handled, and each leaves a low-severity row
 //     saying what would have been refused;
 //   - ENFORCE: the same texts get 403, change nothing, and leave a row; with no secret everything is refused, loudly (P1);
 //   - the ledger rows are rate limited and never hold a phone number, the message text or the secret.
