@@ -41347,8 +41347,10 @@ async function health(env, url) {
   out.twilio.api_key_sid_set = !!(env && env.TWILIO_API_SID);
   out.twilio.api_key_secret_set = !!(env && env.TWILIO_API_KEY);
   out.twilio.from_set = !!(env && env.TWILIO_FROM);
+  out.twilio.auth_token_set = !!(env && String(env.TWILIO_AUTH || '').trim());   // presence only (queue #395): the incoming-text signature check needs it
   try {
     const cfg = await fetchConfig(env);
+    out.twilio.inbound_signature_mode = String(cfg[SMS_SIG_MODE_KEY] || '').trim().toLowerCase() === 'log' ? 'log' : 'enforce';
     out.twilio.twilio_enabled = String(cfg.TWILIO_ENABLED || '').toUpperCase() === 'TRUE';
     out.twilio.test_mode = String(cfg.TWILIO_TEST_MODE || '').toUpperCase() !== 'FALSE';
   } catch (e) { healthWarn('Twilio kill-switch unreadable, so the defaults shown may be wrong', e); }
