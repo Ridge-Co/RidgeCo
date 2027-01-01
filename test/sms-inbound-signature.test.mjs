@@ -5,7 +5,8 @@
 // What it proves:
 //   - the Worker computes the documented example signature exactly;
 //   - a correctly signed text from a vendor is handled (real replies keep working) in both modes, and writes no ledger row;
-//   - LOG-ONLY (the default): unsigned / tampered / wrong-key texts are still handled, and each leaves a low-severity row
+//   - ENFORCE is the default since queue #395 (a missing, blank or misspelled switch enforces; only the word "log" is log-only);
+//   - LOG-ONLY (Config switch = log): unsigned / tampered / wrong-key texts are still handled, and each leaves a low-severity row
 //     saying what would have been refused;
 //   - ENFORCE: the same texts get 403, change nothing, and leave a row; with no secret everything is refused, loudly (P1);
 //   - the ledger rows are rate limited and never hold a phone number, the message text or the secret.
@@ -159,10 +160,30 @@ const V1 = '+14105550001';
   t('compare: same strings match, different or empty ones do not', pure.smsSigSame('abc=', 'abc=') && !pure.smsSigSame('abc=', 'abd=') && !pure.smsSigSame('abc=', 'abc') && !pure.smsSigSame('', '') && !pure.smsSigSame('abc', ''));
 }
 
-// ── 2. LOG-ONLY is the default: nothing is refused, what would have been refused is recorded ─────────────────────────
+// ── 2. ENFORCE is the default (queue #395): with no switch in Config, a bad text is refused and changes nothing ─────────────────────────
 env.TWILIO_AUTH = AUTH;
 {
+  const snap0 = () => JSON.stringify(['Work_Orders', 'WO_Audit', 'SMS_Logs'].map(n => store.tabs.get(n)));
   t('the switch is not set in Config (so this is the default behaviour)', !('SMS_INBOUND_SIGNATURE_MODE' in store.cfg()));
+  let before = snap0();
+  const unsigned0 = await sms(twilioParams(V1, 'NO'));
+  t('default: an UNSIGNED text is refused with 403 and changes nothing', unsigned0.status === 403 && snap0() === before && woRow('WO-1').Status === 'Assigned', unsigned0);
+  const rows0 = sigRows();
+  t('default: it leaves ONE low-severity "refused" row, with the reason', rows0.length === 1 && rows0[0].Severity === 'P2' && /REFUSED/.test(rows0[0].Message) && !/WOULD/.test(rows0[0].Message) && /no X-Twilio-Signature header/.test(rows0[0].Message), rows0);
+  nextWindow();
+  const p0 = twilioParams(V1, 'YES');
+  before = snap0();
+  const tampered0 = await sms(p0, { sign: AUTH, bodyParams: Object.assign({}, p0, { From: '+14105550002' }) });
+  t('default: a TAMPERED text is refused with 403 and changes nothing', tampered0.status === 403 && snap0() === before && woRow('WO-2').Status === 'Assigned', tampered0);
+  nextWindow();
+  const good0 = await sms(twilioParams(V1, 'YES'), { sign: AUTH });
+  t('default: a correctly signed vendor reply is handled and leaves no ledger row', handled(good0) && woRow('WO-1').Status === 'Accepted' && sigRows().length === 2, { good0, n: sigRows().length });
+}
+
+// ── 2b. LOG-ONLY (escape hatch, Config SMS_INBOUND_SIGNATURE_MODE = log): nothing is refused, what would have been refused is recorded
+tab('Failure_Events', ['ID', 'Timestamp', 'System', 'Source', 'Where', 'Ref', 'Severity', 'Message', 'Context'], []);
+seedWOs(); setMode('log');
+{
   const unsigned = await sms(twilioParams(V1, 'NO'));
   t('log-only: an UNSIGNED text is still handled exactly as before', handled(unsigned) && woRow('WO-1').Status === 'Declined' && woRow('WO-1').Vendor_ID === '', { unsigned, wo: woRow('WO-1') });
   let rows = sigRows();
@@ -252,15 +273,21 @@ env.TWILIO_AUTH = AUTH;
 
 // ── 6. the switch: only the exact word turns enforcement on; an unreadable switch never lets a bad text through ──────
 {
-  for (const v of ['', 'log', 'LOG ONLY', 'true', 'on', 'yes', 'enforced']) {
+  for (const v of ['log', 'LOG', ' Log ']) {
     seedWOs(); setMode(v);
     const r = await sms(twilioParams(V1, 'NO'));
     t(`switch "${v}": log-only (nothing refused)`, handled(r), r);
   }
-  for (const v of ['enforce', 'ENFORCE', ' Enforce ']) {
+  for (const v of ['', 'LOG ONLY', 'true', 'on', 'yes', 'enforced', 'enforce', 'ENFORCE', ' Enforce ']) {
     seedWOs(); setMode(v);
     const r = await sms(twilioParams(V1, 'NO'));
     t(`switch "${v}": enforcing`, r.status === 403, r);
+  }
+  {
+    seedWOs();
+    store.tabs.set('Config', store.tabs.get('Config').filter(r => r[0] !== 'SMS_INBOUND_SIGNATURE_MODE')); nextWindow();
+    const r = await sms(twilioParams(V1, 'NO'));
+    t('switch MISSING from Config: enforcing (a missing key never leaves the door open)', r.status === 403 && woRow('WO-1').Status === 'Assigned', r);
   }
   seedWOs(); setMode('log');
   store.failWhen = (m, p) => m === 'GET' && p === '/values/Config';
@@ -268,6 +295,21 @@ env.TWILIO_AUTH = AUTH;
   store.failWhen = null;
   t('switch cannot be read: an unsigned text is NOT handled (503) and nothing changes', r.status === 503 && woRow('WO-1').Status === 'Assigned', r);
   nextWindow();
+}
+
+// ── 6b. /health reports two presence-only facts (queue #395) and never the token ─────────────────────────────────────
+{
+  const h = async () => { const res = await worker.fetch(new Request(BASE + '/health'), env, { waitUntil() {} }); return { status: res.status, text: await res.text() }; };
+  setMode('');
+  let r = await h(); let j = {}; try { j = JSON.parse(r.text); } catch (_) {}
+  t('health: auth_token_set is true when TWILIO_AUTH is set', r.status === 200 && j.twilio && j.twilio.auth_token_set === true, j.twilio);
+  t('health: inbound_signature_mode is "enforce" with a blank switch', j.twilio && j.twilio.inbound_signature_mode === 'enforce', j.twilio);
+  t('health: the token value never appears', !r.text.includes(AUTH));
+  setMode('log'); r = await h(); j = JSON.parse(r.text);
+  t('health: inbound_signature_mode is "log" when the switch is log', j.twilio.inbound_signature_mode === 'log', j.twilio);
+  const saved = env.TWILIO_AUTH; delete env.TWILIO_AUTH; r = await h(); j = JSON.parse(r.text); env.TWILIO_AUTH = saved;
+  t('health: auth_token_set is false when TWILIO_AUTH is missing', j.twilio.auth_token_set === false, j.twilio);
+  setMode('');
 }
 
 // ── 7. what the ledger rows hold ─────────────────────────────────────────────────────────────────────────────────────
