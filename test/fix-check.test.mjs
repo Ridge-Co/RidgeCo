@@ -36,7 +36,7 @@ const helpers = [
 ].join('\n');
 function makeWorld(init) {
   const W = { tabs: JSON.parse(JSON.stringify(init.tabs || {})), cfg: Object.assign({ TWILIO_ENABLED: 'TRUE', TWILIO_TEST_MODE: 'FALSE', admin_phone: '+14105550100' }, init.cfg || {}),
-    sms: [], telemetry: [], audit: [], uploads: [], attachments: [], ensureTabCalls: [], fail: {}, smsResult: null, now: init.now || null };
+    sms: [], telemetry: [], audit: [], uploads: [], attachments: [], verifyCalls: [], verifyRefuse: null, ensureTabCalls: [], fail: {}, smsResult: null, now: init.now || null };
   const hasTab = t => Object.prototype.hasOwnProperty.call(W.tabs, t);
   const missing = t => { const e = new Error('Unable to parse range: ' + t); return e; };
   const deps = {
