@@ -297,6 +297,21 @@ seedWOs(); setMode('log');
   nextWindow();
 }
 
+// ── 6b. /health reports two presence-only facts (queue #395) and never the token ─────────────────────────────────────
+{
+  const h = async () => { const res = await worker.fetch(new Request(BASE + '/health'), env, { waitUntil() {} }); return { status: res.status, text: await res.text() }; };
+  setMode('');
+  let r = await h(); let j = {}; try { j = JSON.parse(r.text); } catch (_) {}
+  t('health: auth_token_set is true when TWILIO_AUTH is set', r.status === 200 && j.twilio && j.twilio.auth_token_set === true, j.twilio);
+  t('health: inbound_signature_mode is "enforce" with a blank switch', j.twilio && j.twilio.inbound_signature_mode === 'enforce', j.twilio);
+  t('health: the token value never appears', !r.text.includes(AUTH));
+  setMode('log'); r = await h(); j = JSON.parse(r.text);
+  t('health: inbound_signature_mode is "log" when the switch is log', j.twilio.inbound_signature_mode === 'log', j.twilio);
+  const saved = env.TWILIO_AUTH; delete env.TWILIO_AUTH; r = await h(); j = JSON.parse(r.text); env.TWILIO_AUTH = saved;
+  t('health: auth_token_set is false when TWILIO_AUTH is missing', j.twilio.auth_token_set === false, j.twilio);
+  setMode('');
+}
+
 // ── 7. what the ledger rows hold ─────────────────────────────────────────────────────────────────────────────────────
 {
   const all = JSON.stringify(sigRows());
