@@ -222,6 +222,7 @@ For every build and every PR, no exceptions:
 7. **Audit mandate.** A full audit of ALL existing repos, Workers, Apps Scripts, sheets and
    automations for silent-failure risk, with fixes for every finding, is in progress — see the
    "Silent-Failure Audit Plan" doc in the Continuous Improvement project.
+8. **Secrets.** Run `node scripts/secret-scan.mjs` before any PR that adds docs, skills or prompts; a finding is never exempted to get green, the value is rotated.
 
 ## Regression rules — DON'T break working features (full log in /context/FEATURE_LOG.md)
 - **A silent `catch(e){}`/`catch(_){}` around a Sheets/Drive write is a real blind spot, not a
