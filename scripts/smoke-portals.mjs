@@ -130,6 +130,7 @@ export async function run(o = {}) {
       const page = await ctx.newPage(); page.setDefaultTimeout(15000);
       const errs = [];
       page.on('pageerror', (e) => errs.push(String(e && e.message || e)));
+      watchPage(page, errs, opts, secrets);
       results.push(await runStep(`${label} / sign-in screen renders, no page errors, build matches /version`, async () => {
         errs.length = 0;
         await page.goto(liveUrl(opts.pagesUrl, pg.file), { waitUntil: 'domcontentloaded' });
