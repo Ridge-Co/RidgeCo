@@ -36,6 +36,20 @@ export async function closeWindow(opts) {
   if (!windowClosed(body)) throw new Error('the staging test window did NOT report closed: ' + JSON.stringify(body));
 }
 
+// Queue #354: besides uncaught page errors, a page also fails the run on a console.error and on a failed or 5xx call to the Hub Worker.
+// Paths only (never a query string) and every message is redacted, because the test token can appear in a URL.
+// A request the look-only rule aborted (ERR_BLOCKED_BY_CLIENT, Chromium adds a suffix such as ".Inspector") is already reported as
+// "look-only rule broken", so it is not counted twice.
+function watchPage(page, errs, opts, secrets) {
+  const origins = [opts.stagingUrl, opts.prodUrl];
+  page.on('console', (m) => { const p = consoleProblem(m.type(), m.text()); if (p) errs.push('console: ' + redact(p, ...secrets)); });
+  page.on('requestfailed', (r) => {
+    const f = r.failure();
+    if (isWorkerUrl(r.url(), origins) && f && !String(f.errorText).includes('ERR_BLOCKED_BY_CLIENT')) errs.push(redact('request failed: ' + pathOf(r.url()) + ' ' + f.errorText, ...secrets));
+  });
+  page.on('response', (r) => { const p = workerCallProblem(r.url(), r.status(), origins); if (p) errs.push(redact(p, ...secrets)); });
+}
+
 export async function run(o = {}) {
   const opts = {
     token: o.token ?? process.env.HUB_TEST_TOKEN ?? '',
