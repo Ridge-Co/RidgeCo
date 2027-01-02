@@ -1,5 +1,5 @@
 // Queue #226: the pure helpers behind scripts/smoke-portals.mjs. Run: node test/portal-smoke-lib.test.mjs
-import { PAGES, PHONE, isLookOnlyMethod, testUrl, liveUrl, windowOpened, windowClosed, versionsMatch, hasSidewaysScroll, listState, redact, runStep, summarize, shotName } from '../scripts/portal-smoke-lib.mjs';
+import { PAGES, PHONE, isLookOnlyMethod, testUrl, liveUrl, windowOpened, windowClosed, versionsMatch, hasSidewaysScroll, listState, redact, runStep, summarize, shotName, consoleProblem, workerCallProblem, isWorkerUrl, pathOf, IGNORED_CONSOLE } from '../scripts/portal-smoke-lib.mjs';
 let pass = 0, fail = 0;
 const t = (n, c, x) => { if (c) pass++; else { fail++; console.log('FAIL:', n, x === undefined ? '' : JSON.stringify(x)); } };
 t('phone size is 412x915 touch', PHONE.viewport.width === 412 && PHONE.viewport.height === 915 && PHONE.hasTouch === true);
@@ -27,5 +27,17 @@ const red = summarize([{ label: 'staging / tenant.html / list leaves Loading', o
 t('red summary names page and step, counts extras', red.red && /RED \(2 problems\)/.test(red.text) && /staging \/ tenant\.html \/ list leaves Loading: the list is loading/.test(red.text) && red.failedLabels.length === 2);
 t('an empty result list with an extra problem is red', summarize([], ['setup: x']).red === true);
 t('screenshot names are file-safe', shotName('A', 'tenant.html', 'Signed in!') === 'A-tenant-signed-in-.png');
+// Queue #354: console and Worker-call watch
+const ORI = ['https://maintenance-hub-staging.brett-2f8.workers.dev', 'https://maintenance-hub.brett-2f8.workers.dev/'];
+t('the ignore list starts empty', Array.isArray(IGNORED_CONSOLE) && IGNORED_CONSOLE.length === 0);
+t('a console error is a problem, cut to 200 characters', consoleProblem('error', 'boom') === 'boom' && consoleProblem('error', 'x'.repeat(500)).length === 200);
+t('warnings, logs and info are not problems', ['warning', 'log', 'info', 'debug', 'warn'].every((ty) => consoleProblem(ty, 'boom') === null));
+t('the browser own "Failed to load resource" line is left to the network checks', consoleProblem('error', 'Failed to load resource: the server responded with a status of 401 ()') === null);
+t('a missing text is handled', consoleProblem('error', undefined) === '' || consoleProblem('error', undefined) === null);
+t('pathOf drops the query string', pathOf('https://maintenance-hub.brett-2f8.workers.dev/tenant-workorders?tok=SECRET&x=1') === '/tenant-workorders' && pathOf('not a url?a=1') === 'not a url');
+t('isWorkerUrl matches staging and production origins only', isWorkerUrl(ORI[0] + '/version', ORI) && isWorkerUrl(ORI[1] + 'x', ORI) && !isWorkerUrl('https://fonts.gstatic.com/a.woff', ORI) && !isWorkerUrl('garbage', ORI) && !isWorkerUrl(ORI[0], []) && !isWorkerUrl(ORI[0], undefined));
+t('a Worker 5xx is a problem that names the path and status, no query string', workerCallProblem(ORI[0] + '/tenant-workorders?tok=SECRET', 500, ORI) === '/tenant-workorders answered HTTP 500' && workerCallProblem(ORI[1] + 'version', 503, ORI) === '/version answered HTTP 503');
+t('a Worker 4xx, 2xx and 3xx are not problems in Phase 1', [200, 204, 301, 304, 401, 403, 404, 429].every((c) => workerCallProblem(ORI[0] + '/x', c, ORI) === null));
+t('a 5xx from another origin is not ours to judge', workerCallProblem('https://example.com/x', 502, ORI) === null);
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

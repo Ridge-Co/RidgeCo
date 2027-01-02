@@ -45,6 +45,38 @@ export function listState(m) {
   return 'blank';
 }
 
+// Console and network watch (queue #354). Exact known-benign browser console messages go here, each with a one-line reason.
+// Starts EMPTY on purpose: a real but harmless message is added in a follow-up with its reason, never as a blanket filter.
+export const IGNORED_CONSOLE = [];
+
+// A console.error the page printed. The browser's own "Failed to load resource: ..." line is skipped because the same event is judged
+// by workerCallProblem (Worker answered 5xx) and the request-failed listener; a 4xx (for example a signed-out 401) is not a problem in Phase 1.
+export function consoleProblem(type, text) {
+  if (type !== 'error') return null;
+  const s = String(text == null ? '' : text);
+  if (/^Failed to load resource:/.test(s)) return null;
+  if (IGNORED_CONSOLE.includes(s)) return null;
+  return s.slice(0, 200);
+}
+
+// Path only, never the query string (the token can travel in a URL).
+export function pathOf(url) {
+  try { return new URL(String(url)).pathname; } catch (e) { return String(url == null ? '' : url).split('?')[0].slice(0, 120); }
+}
+
+// True when the URL belongs to one of the Worker origins (staging or production).
+export function isWorkerUrl(url, origins) {
+  let o = '';
+  try { o = new URL(String(url)).origin; } catch (e) { return false; }
+  return (origins || []).some((b) => { try { return new URL(String(b)).origin === o; } catch (e) { return false; } });
+}
+
+// A Worker answering 5xx is a problem; 4xx is not in Phase 1 (a signed-out page may get 401 on purpose).
+export function workerCallProblem(url, status, origins) {
+  if (!isWorkerUrl(url, origins)) return null;
+  return Number(status) >= 500 ? `${pathOf(url)} answered HTTP ${status}` : null;
+}
+
 // Never let the token reach a log, a summary or an annotation.
 export function redact(text, ...secrets) {
   let s = String(text == null ? '' : text);

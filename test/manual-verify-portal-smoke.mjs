@@ -10,6 +10,7 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 let broken = '';
 const server = http.createServer((req, res) => { const u = new URL(req.url, 'http://x'); const p = path.join(ROOT, decodeURIComponent(u.pathname)); fs.readFile(p, (e, d) => { if (e) { res.writeHead(404); return res.end('nf'); }
   let body = d; if (broken === 'script-error' && u.pathname.endsWith('/tenant.html')) body = Buffer.from(String(d).replace('</head>', '<script>throw new Error("deliberate smoke break")</script></head>'));
+  if (broken === 'console-error' && u.pathname.endsWith('/tenant.html')) body = Buffer.from(String(d).replace('</head>', '<script>console.error("deliberate console break")</script></head>'));
   res.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream' }); res.end(body); }); });
 await new Promise(r => server.listen(0, r)); const PAGES = `http://localhost:${server.address().port}`;
 let pass = 0, fail = 0; const t = async (n, f) => { try { await f(); pass++; console.log('PASS', n); } catch (e) { fail++; console.log('FAIL', n, '-', String(e.message).split('\n')[0]); } };
@@ -20,6 +21,7 @@ function world(opts = {}) {
     if (method === 'OPTIONS') return J({});
     if (host === 'stg' && p === '/staging/ui-test-window') { w.stagingToken.push(hdr['x-auth-token']); if (hdr['x-auth-token'] !== TOKEN) return J({ error: 'Unauthorized' }, 401); const m = JSON.parse(body).minutes; w.windowCalls.push(m); if (opts.closeFails && m === 0) return J({ ok: false }, 500); w.windowOpen = m > 0; return J({ ok: true, open: m > 0, until: m > 0 ? new Date(Date.now() + m * 60000).toISOString() : null, max_minutes: 120 }); }
     if (host === 'stg' && p === '/staging/ui-test-session') return J({ token: 'sess', tenant_id: 'T1', tenant_name: 'TEST Tenant', property_address: '1 TEST St', can_submit_wo: true, _testmode: true });
+    if (opts.worker500 && host === 'stg' && p === '/version') return J({ error: 'boom' }, 500);
     if (p === '/version') return J({ version: (opts.stale && hdr['x-node'] ? 'v0+0' : w.ver) });
     if (host === 'stg' && p === '/tenant-workorders') return opts.listError ? J({ error: 'boom' }, 500) : J(w.woList);
     if (host === 'prd' && method !== 'GET') w.prodWrites++;
@@ -47,5 +49,8 @@ await t('a window that will not close is itself red', async () => { const { r } 
 await t('production write is blocked and fails the run', async () => { // a page variant that POSTs to prod on load
   broken = ''; const w = world({ woList: [card] }); globalThis.fetch = (u, i) => (String(u).startsWith(STG) || String(u).startsWith(PRD)) ? w.fetch(String(u), i) : realFetch(u, i);
   const r = await run({ token: TOKEN, stagingUrl: STG, prodUrl: PRD, pagesUrl: PAGES, outDir: '/tmp/smoke-w', log: () => {}, onContext: async (ctx, part) => { await w.onContext(ctx, part); if (part === 'B') await ctx.addInitScript(() => { window.addEventListener('DOMContentLoaded', () => fetch('https://maintenance-hub.brett-2f8.workers.dev/workorder', { method: 'POST', body: '{}' }).catch(() => {})); }); } });
-  globalThis.fetch = realFetch; assert(r.red && /look-only rule broken/.test(r.text) && /POST \/workorder/.test(r.text), r.text); assert.strictEqual(w.prodWrites, 0); });
+  globalThis.fetch = realFetch; assert(r.red && /look-only rule broken/.test(r.text) && /POST \/workorder/.test(r.text), r.text); assert(!/request failed/.test(r.text), 'a blocked non-GET must not also be counted as a failed request: ' + r.text); assert.strictEqual((r.text.match(/look-only rule broken/g) || []).length, 1, r.text); assert.strictEqual(w.prodWrites, 0); });
+await t('a console.error on tenant.html turns it red and names the page and step; token never printed', async () => { broken = 'console-error'; const { w, r, logs } = await go({ woList: [card] }); broken = ''; assert(r.red && /staging \/ tenant\.html \/ no page errors, no sideways scroll: page error: console: deliberate console break/.test(r.text), r.text); assert(!w.windowOpen); assert(!(r.text + logs.join('\n')).includes(TOKEN)); });
+await t('a Worker call answering 500 turns it red, path only, no query string, token never printed', async () => { const { w, r, logs } = await go({ woList: [card], worker500: true }); assert(r.red && /staging \/ tenant\.html \/ no page errors, no sideways scroll: page error: \/version answered HTTP 500/.test(r.text), r.text); assert(!/\?/.test((r.text.match(/answered HTTP 500[^\n]*/) || [''])[0])); assert(!w.windowOpen); assert(!(r.text + logs.join('\n')).includes(TOKEN)); });
+await t('the green path stays green with the console and network watch on (no console errors, no 5xx from the mock Workers)', async () => { broken = ''; const { r } = await go({ woList: [card] }); assert(!r.red, r.text); });
 server.close(); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { PAGES, PHONE, isLookOnlyMethod, testUrl, liveUrl, windowOpened, windowClosed, versionsMatch, hasSidewaysScroll, listState, redact, runStep, summarize, shotName } from './portal-smoke-lib.mjs';
+import { PAGES, PHONE, consoleProblem, workerCallProblem, isWorkerUrl, pathOf, isLookOnlyMethod, testUrl, liveUrl, windowOpened, windowClosed, versionsMatch, hasSidewaysScroll, listState, redact, runStep, summarize, shotName } from './portal-smoke-lib.mjs';
 
 const DEFAULTS = {
   staging: 'https://maintenance-hub-staging.brett-2f8.workers.dev',
@@ -34,6 +34,20 @@ async function windowCall(stagingUrl, token, minutes) {
 export async function closeWindow(opts) {
   const body = await windowCall(opts.stagingUrl, opts.token, 0);
   if (!windowClosed(body)) throw new Error('the staging test window did NOT report closed: ' + JSON.stringify(body));
+}
+
+// Queue #354: besides uncaught page errors, a page also fails the run on a console.error and on a failed or 5xx call to the Hub Worker.
+// Paths only (never a query string) and every message is redacted, because the test token can appear in a URL.
+// A request the look-only rule aborted (ERR_BLOCKED_BY_CLIENT, Chromium adds a suffix such as ".Inspector") is already reported as
+// "look-only rule broken", so it is not counted twice.
+function watchPage(page, errs, opts, secrets) {
+  const origins = [opts.stagingUrl, opts.prodUrl];
+  page.on('console', (m) => { const p = consoleProblem(m.type(), m.text()); if (p) errs.push('console: ' + redact(p, ...secrets)); });
+  page.on('requestfailed', (r) => {
+    const f = r.failure();
+    if (isWorkerUrl(r.url(), origins) && f && !String(f.errorText).includes('ERR_BLOCKED_BY_CLIENT')) errs.push(redact('request failed: ' + pathOf(r.url()) + ' ' + f.errorText, ...secrets));
+  });
+  page.on('response', (r) => { const p = workerCallProblem(r.url(), r.status(), origins); if (p) errs.push(redact(p, ...secrets)); });
 }
 
 export async function run(o = {}) {
@@ -71,6 +85,7 @@ export async function run(o = {}) {
         const page = await ctx.newPage(); page.setDefaultTimeout(15000);
         const errs = [];
         page.on('pageerror', (e) => errs.push(String(e && e.message || e)));
+        watchPage(page, errs, opts, secrets);
         const shot = async (step) => { try { await page.screenshot({ path: path.join(opts.outDir, shotName('A', pg.file, step)) }); } catch (e) { log('  (screenshot failed: ' + redact(e.message, ...secrets) + ')'); } };
         // sequential on purpose: staging's Sheets read quota is shared
         results.push(await runStep(`${label} / signed-in view appears`, async () => {
@@ -115,6 +130,7 @@ export async function run(o = {}) {
       const page = await ctx.newPage(); page.setDefaultTimeout(15000);
       const errs = [];
       page.on('pageerror', (e) => errs.push(String(e && e.message || e)));
+      watchPage(page, errs, opts, secrets);
       results.push(await runStep(`${label} / sign-in screen renders, no page errors, build matches /version`, async () => {
         errs.length = 0;
         await page.goto(liveUrl(opts.pagesUrl, pg.file), { waitUntil: 'domcontentloaded' });
