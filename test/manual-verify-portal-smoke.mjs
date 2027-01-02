@@ -10,6 +10,7 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 let broken = '';
 const server = http.createServer((req, res) => { const u = new URL(req.url, 'http://x'); const p = path.join(ROOT, decodeURIComponent(u.pathname)); fs.readFile(p, (e, d) => { if (e) { res.writeHead(404); return res.end('nf'); }
   let body = d; if (broken === 'script-error' && u.pathname.endsWith('/tenant.html')) body = Buffer.from(String(d).replace('</head>', '<script>throw new Error("deliberate smoke break")</script></head>'));
+  if (broken === 'console-error' && u.pathname.endsWith('/tenant.html')) body = Buffer.from(String(d).replace('</head>', '<script>console.error("deliberate console break")</script></head>'));
   res.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream' }); res.end(body); }); });
 await new Promise(r => server.listen(0, r)); const PAGES = `http://localhost:${server.address().port}`;
 let pass = 0, fail = 0; const t = async (n, f) => { try { await f(); pass++; console.log('PASS', n); } catch (e) { fail++; console.log('FAIL', n, '-', String(e.message).split('\n')[0]); } };
