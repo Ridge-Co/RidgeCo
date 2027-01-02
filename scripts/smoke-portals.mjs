@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { PAGES, PHONE, isLookOnlyMethod, testUrl, liveUrl, windowOpened, windowClosed, versionsMatch, hasSidewaysScroll, listState, redact, runStep, summarize, shotName } from './portal-smoke-lib.mjs';
+import { PAGES, PHONE, consoleProblem, workerCallProblem, isWorkerUrl, pathOf, isLookOnlyMethod, testUrl, liveUrl, windowOpened, windowClosed, versionsMatch, hasSidewaysScroll, listState, redact, runStep, summarize, shotName } from './portal-smoke-lib.mjs';
 
 const DEFAULTS = {
   staging: 'https://maintenance-hub-staging.brett-2f8.workers.dev',
