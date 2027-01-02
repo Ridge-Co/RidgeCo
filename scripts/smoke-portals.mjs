@@ -85,6 +85,7 @@ export async function run(o = {}) {
         const page = await ctx.newPage(); page.setDefaultTimeout(15000);
         const errs = [];
         page.on('pageerror', (e) => errs.push(String(e && e.message || e)));
+        watchPage(page, errs, opts, secrets);
         const shot = async (step) => { try { await page.screenshot({ path: path.join(opts.outDir, shotName('A', pg.file, step)) }); } catch (e) { log('  (screenshot failed: ' + redact(e.message, ...secrets) + ')'); } };
         // sequential on purpose: staging's Sheets read quota is shared
         results.push(await runStep(`${label} / signed-in view appears`, async () => {
