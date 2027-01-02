@@ -21,6 +21,7 @@ function world(opts = {}) {
     if (method === 'OPTIONS') return J({});
     if (host === 'stg' && p === '/staging/ui-test-window') { w.stagingToken.push(hdr['x-auth-token']); if (hdr['x-auth-token'] !== TOKEN) return J({ error: 'Unauthorized' }, 401); const m = JSON.parse(body).minutes; w.windowCalls.push(m); if (opts.closeFails && m === 0) return J({ ok: false }, 500); w.windowOpen = m > 0; return J({ ok: true, open: m > 0, until: m > 0 ? new Date(Date.now() + m * 60000).toISOString() : null, max_minutes: 120 }); }
     if (host === 'stg' && p === '/staging/ui-test-session') return J({ token: 'sess', tenant_id: 'T1', tenant_name: 'TEST Tenant', property_address: '1 TEST St', can_submit_wo: true, _testmode: true });
+    if (opts.worker500 && host === 'stg' && p === '/version') return J({ error: 'boom' }, 500);
     if (p === '/version') return J({ version: (opts.stale && hdr['x-node'] ? 'v0+0' : w.ver) });
     if (host === 'stg' && p === '/tenant-workorders') return opts.listError ? J({ error: 'boom' }, 500) : J(w.woList);
     if (host === 'prd' && method !== 'GET') w.prodWrites++;
